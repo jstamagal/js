@@ -2,7 +2,7 @@
 
 Research and proposed interface, 2026-11-24. The `js generate` examples below are designs. The GitHub examples identify the tools that already implement the underlying behaviors.
 
-The design ideas below also include possible future workflows.
+This research note records the broader options considered.
 
 ## The one-line command
 
