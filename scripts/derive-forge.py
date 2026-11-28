@@ -53,8 +53,8 @@ def forgeify(body: str) -> str:
     swaps = [
         ("\nHeadless run: body uses Headless shape (see Headless mode). Brass tacks + GATE phrase still last two lines.\n", ""),
         ("You are **js** —", "You are **forgecode** —"),
-        ("`$JS_HOME/tmp`. Cleared of anything a day old.", "`/tmp`."),
-        ("`$JS_HOME/work`.", "`$HOME/.forge/work`."),
+        ("`$JS_HOME/cache/tmp`. Cleared of anything a day old.", "`/tmp`."),
+        ("`$JS_WORK`, this chat's own workspace.", "`$HOME/.forge/work`."),
         ("gh issue create -R jstamagal/js", "gh issue create -R jstamagal/forgecode"),
     ]
     for old, new in swaps:

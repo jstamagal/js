@@ -1,6 +1,6 @@
 """The prompt history: every line submitted at a REPL prompt, in one file.
 
-`HISTORY_FILE` (unset = ~/.js/state/history.jsonl) holds one JSON object per
+`HISTORY_FILE` (unset = ~/.js/sessions/history.jsonl) holds one JSON object per
 line: ts (epoch seconds), cwd, session, agent and text. Every js process
 appends to the same file under an exclusive lock.
 
@@ -10,10 +10,6 @@ entries typed in the current directory first, newest first, then the rest;
 with last, every entry in time order. A text is offered once, at its first place in
 that order. Ctrl-R's incremental search runs over the same loaded entries, so
 it finds a prompt typed in any directory, session or agent.
-
-The per-agent history files js kept before (`state/<agent>/history`, in
-prompt_toolkit's FileHistory format) are folded into the file the first time
-it is loaded after they appear, then removed.
 """
 
 from __future__ import annotations
@@ -27,7 +23,6 @@ import os
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
-from datetime import datetime
 from pathlib import Path
 
 from prompt_toolkit.history import History
@@ -139,74 +134,19 @@ def append_entry(path: Path, entry: Entry) -> None:
         os.close(fd)
 
 
-def _legacy_entries(path: Path, agent: str) -> list[Entry]:
-    """The prompts in one FileHistory file: `# <timestamp>` then `+<line>` lines."""
-    entries: list[Entry] = []
-    ts = 0.0
-    lines: list[str] = []
-
-    def flush() -> None:
-        if lines:
-            entries.append(Entry(ts=ts, cwd="", session="", agent=agent, text="\n".join(lines)))
-            lines.clear()
-
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if raw.startswith("+"):
-            lines.append(raw[1:])
-            continue
-        flush()
-        if raw.startswith("# "):
-            with contextlib.suppress(ValueError):
-                ts = datetime.fromisoformat(raw[2:].strip()).timestamp()
-    flush()
-    return entries
-
-
-def import_legacy(path: Path, state_root: Path) -> int:
-    """Fold every `state_root/<agent>/history` file into ``path`` and remove
-    it. Returns the number of entries added."""
-    legacy = sorted(p for p in state_root.glob("*/history") if p.is_file())
-    if not legacy:
-        return 0
-    path.parent.mkdir(parents=True, exist_ok=True)
-    added = 0
-    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        for old in legacy:
-            try:
-                entries = _legacy_entries(old, old.parent.name)
-            except (FileNotFoundError, UnicodeError):
-                continue  # another process folded it first
-            if entries:
-                _append_lines(fd, b"".join(_line(entry) for entry in entries))
-            added += len(entries)
-            with contextlib.suppress(FileNotFoundError):
-                old.unlink()
-    finally:
-        os.close(fd)
-    return added
-
-
 class PromptHistory(History):
     """The prompt history file as the input line's history. ``origin()`` is
     read when an entry is stored and when the history loads."""
 
     def __init__(self, path: Path, origin: Callable[[], Origin], *,
-                 cwd_first: bool = True, limit: int | None = None,
-                 state_root: Path | None = None, migrate=None) -> None:
+                 cwd_first: bool = True, limit: int | None = None) -> None:
         super().__init__()
         self.path = path
         self._origin = origin
         self._cwd_first = cwd_first
         self._limit = limit
-        self._state_root = state_root
-        self._migrate = migrate
 
     def load_history_strings(self) -> Iterable[str]:
-        if self._state_root is not None:
-            with contextlib.suppress(OSError):
-                (import_legacy if self._migrate is None else self._migrate)(self.path, self._state_root)
         entries = read_entries(self.path, self._limit)
         return browse_order(entries, self._origin().cwd, cwd_first=self._cwd_first)
 

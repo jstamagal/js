@@ -22,7 +22,6 @@ from typing import Any
 
 from . import (
     dotenv,
-    home,
     login_cli,
     logins,
     messages as msgs,
@@ -187,7 +186,6 @@ def _add_provider() -> None:
 
 def main(argv: list[str] | None = None, environ: MutableMapping[str, str] | None = None) -> int:
     env = os.environ if environ is None else environ
-    home.migrate_once()
     paths.ensure_home()
     env_file = paths.global_env_file()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):

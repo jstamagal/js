@@ -312,7 +312,6 @@ def _repl_history(cfg: Config) -> prompt_history.PromptHistory:
         lambda: _prompt_origin(cfg),
         cwd_first=settings.knob(cfg.settings, "HISTORY_ORDER") == "cwd",
         limit=settings.knob(cfg.settings, "HISTORY_SIZE"),
-        state_root=_paths.state_root(),
     )
 
 

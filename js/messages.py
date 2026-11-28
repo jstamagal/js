@@ -748,7 +748,7 @@ OPT_PROMPT = Message("Run one prompt and print the final answer. Reads stdin whe
 OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the files are the prompt. Repeatable. '-' reads stdin bytes.")
 OPT_AGENT = Message(
     "Select an agent by name. Use ':' between nested directory names, e.g. -a meta:workflow-creator. "
-    "Sessions live in ~/.js/sessions/<start dir>, runtime state in ~/.js/state/<agent>.")
+    "Chats live in ~/.js/sessions/<project>/<chat>, runtime state in ~/.js/state/<agent>.")
 OPT_MODEL = Message("Override the configured or env model for this session or prompt.")
 OPT_URL = Message(
     "Reach an endpoint with no saved login in one string: [wire+]scheme://model[:key]@host/path. "
@@ -926,9 +926,7 @@ OPT_NO_SHELL_HISTORY = Message(
     "Set ENVCTX_HIST=0 in your environment to make that permanent.")
 OPT_TARGET = Message("Target path for built-in commit mode.")
 
-# `python -m js.home`, `python -m js.toolstats`, `python -m js.tooldiag`.
-HOME_DESCRIPTION = Message("Move the pre-~/.js locations into ~/.js.")
-OPT_HOME_APPLY = Message("Move. Without it, a dry run.")
+# `python -m js.toolstats`, `python -m js.tooldiag`.
 TOOLSTATS_DESCRIPTION = Message(
     "Summarize one js session's tool traffic as a single JSON object: calls per tool, results that came "
     "back as errors, assistant turns, bytes of arguments and results, and shell commands that reached for "
@@ -1220,45 +1218,9 @@ TOOL_INSTALL_FAILED = Message("Tool install failed: {error}")
 URLLIB_FALLBACK = Message(
     "aria2c unavailable. {purpose} falls back to urllib: no segmented transfer, no resume across attempts.")
 
-# --- Moving into ~/.js -------------------------------------------------------
+# --- The home ------------------------------------------------------------------
 
-HOME_MOVED = Message("Moved {source} to {target}")
-HOME_WOULD_MOVE = Message("Would move {source} to {target}")
-HOME_REMOVED_DUPLICATE = Message("Removed {source}: identical to {target}")
-HOME_WOULD_REMOVE_DUPLICATE = Message("Would remove {source}: identical to {target}")
-HOME_REMOVED_EMPTY = Message("Removed empty {source}")
-HOME_WOULD_REMOVE_EMPTY = Message("Would remove empty {source}")
-HOME_REFUSED = Message("Refused {source}: {reason}")
-HOME_WOULD_REFUSE = Message("Would refuse {source}: {reason}")
-HOME_KIND_LINK = Message("a symlink")
-HOME_KIND_DIR = Message("a directory")
-HOME_KIND_FILE = Message("a file")
-HOME_NOT_EXAMINED = Message("not examined: {error}")
-HOME_NOT_EXAMINED_WITH = Message("it or {target} not examined: {error}")
-HOME_NOT_LISTED = Message("not listed: {error}")
-HOME_NOT_COMPARED = Message("not compared with {target}: {error}")
-HOME_DUPLICATE_NOT_REMOVED = Message("identical to {target} but not removed: {error}")
-HOME_TARGET_DIFFERS = Message("{target} already exists with different content")
-HOME_TARGET_OTHER_KIND = Message("{target} already exists as {kind}. This is {source_kind}")
-HOME_OLD_COPY_LEFT = Message("copied to {target}, but the old copy is left: {error}")
-HOME_NOT_MOVED = Message("not moved to {target}: {error}")
-HOME_NOT_A_DIR = Message("is {kind}, not a directory. Move it by hand")
-HOME_MIGRATION_FAILED = Message("Move into {home} failed: {error}")
-HOME_NOTHING_TO_MOVE = Message("Nothing to move into {home}.")
-HOME_RELINKED = Message("Relinked {source} to {target}")
-HOME_WOULD_RELINK = Message("Would relink {source} to {target}")
-HOME_CONVERTED = Message("Converted {source}: {reason}")
-HOME_WOULD_CONVERT = Message("Would convert {source}: {reason}")
-HOME_DROPPED = Message("Dropped from {source}, matching no tool: {reason}")
-HOME_WOULD_DROP = Message("Would drop from {source}, matching no tool: {reason}")
-HOME_LEFT = Message("Left {source}: {reason}")
-HOME_WOULD_LEAVE = Message("Would leave {source}: {reason}")
-HOME_REFILED = Message("Filed {reason} from {source} by start directory")
-HOME_WOULD_REFILE = Message("Would file {reason} from {source} by start directory")
-HOME_SESSION_IN_USE = Message("a js process has it open")
-HOME_NOT_EMPTY = Message("not empty after filing its sessions")
-HOME_UNUSED = Message("Left in place, js does not use it: {source}")
-HOME_WOULD_LEAVE_UNUSED = Message("Would leave in place, js does not use it: {source}")
+HOME_OLD_LAYOUT = Message("{home} has sessions in the old layout, which js no longer reads.")
 
 # --- Agent manifests to agent.yaml -------------------------------------------
 

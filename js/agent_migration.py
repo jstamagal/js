@@ -13,8 +13,7 @@ is `js.toolkit.policy`'s, over the registry `registry_for_roots` builds, as
 `warn_unmatched` does at load time. An entry the policy grammar refuses is kept
 for the manifest loader to report.
 
-`js.home` converts every moved agent with this; `scripts/migrate_agents.py`
-runs it over any agent root.
+`scripts/migrate_agents.py` runs it over any agent root.
 """
 
 from __future__ import annotations

@@ -367,13 +367,6 @@ tool-bytes *args:
 migrate-agents *args:
     uv run {{ extras }} python scripts/migrate_agents.py "$@"
 
-# move the old js config, data and inbox directories into ~/.js, convert the
-# moved agents and file the old sessions by start directory. dry run unless
-# --apply. js does this once by itself on first start.
-[positional-arguments]
-migrate-home *args:
-    uv run python -m js.home "$@"
-
 # ── build / lockfile / housekeeping ─────────────────────────────────────────
 
 # build sdist + wheel into dist/.

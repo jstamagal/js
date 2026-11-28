@@ -381,11 +381,10 @@ def _main(argv: list[str] | None = None) -> int:
 
 def _startup() -> int | None:
     display_mod.blocking_stdio()
-    # Before anything reads or writes ~/.js: move the old locations in, once,
-    # then make sure every directory of the layout is there.
-    _home.migrate_once()
+    # Before anything reads or writes ~/.js: every directory of the layout is there.
     with contextlib.suppress(OSError):
         _paths.ensure_home()
+    _home.note_old_layout()
     try:
         _home.sweep_tmp()
     except (OSError, ValueError) as exc:
