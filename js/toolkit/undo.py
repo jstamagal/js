@@ -1,6 +1,6 @@
 """Undo snapshots: the state of each path before a tool changed it, newest
-last, kept in memory and, for a saved chat, in a bounded store in the chat's
-directory so js restarted on the chat can still undo.
+last, kept in memory and, for a saved chat, in the chat's directory so js
+restarted on the chat can still undo.
 
 On disk a snapshot of a file is a plain copy of it, at
 `undo/<the file's path>/<HH.MM.SS><ext>` in the chat (`paths.undo_copy_path`);
@@ -11,13 +11,15 @@ says: one `{"op": "copy"}` line per snapshot, in the order taken, with its
 unavailable), the `copy` relative to the chat when there is one, and the
 file's `mode`, a directory's `modes`, a symlink's `target`, the
 `read_coverage` of a file, the `reason` a snapshot is unavailable; and one
-`{"op": "drop", "id"}` line when a snapshot is undone, discarded or pruned,
-its copy removed. The copies of one chat are capped at
-`_SNAPSHOT_MAX_ENTRIES` and `_SNAPSHOT_MAX_DISK_BYTES`, oldest pruned first.
+`{"op": "drop", "id"}` line when a snapshot is undone or discarded, its
+copy removed. Nothing is pruned. Every process on the chat takes ids and
+writes the index holding `undo.jsonl` exclusive, and a copy is published by
+an exclusive create, so no copy ever replaces another.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -29,12 +31,10 @@ from pathlib import Path
 from typing import Any
 
 from .. import paths
-from .reads import Coverage, atomic_write
+from .reads import Coverage
 
 Snapshot = bytes | None | dict[str, Any]
 
-_SNAPSHOT_MAX_ENTRIES = 100
-_SNAPSHOT_MAX_DISK_BYTES = 64 * 1024 * 1024
 _NAME_TRIES = 1000
 
 
@@ -47,31 +47,10 @@ def session_directory(session_file: Path) -> Path | None:
     return session.resolve(strict=False).parent
 
 
-def _snapshot_raw_size(snapshot: Snapshot) -> int:
-    if snapshot is None:
-        return 0
-    if isinstance(snapshot, bytes):
-        return len(snapshot)
-    if snapshot.get("kind") == "directory":
-        return sum(
-            len(str(rel).encode("utf-8", "surrogateescape")) + _snapshot_raw_size(data)
-            for rel, data in snapshot.get("entries", {}).items()
-        )
-    if snapshot.get("kind") == "file":
-        return len(snapshot["data"])
-    return len(str(snapshot.get("target", "")).encode("utf-8", "surrogateescape"))
-
-
 def _snapshot_mode(mode: Any) -> int:
     if type(mode) is not int or not 0 <= mode <= 0o7777:
         raise ValueError("invalid snapshot mode")
     return mode
-
-
-def _tree_size(path: Path) -> int:
-    if path.is_symlink() or path.is_file():
-        return path.lstat().st_size
-    return sum(child.lstat().st_size for child in path.rglob("*") if child.is_file() or child.is_symlink())
 
 
 def _remove_copy(copy: Path) -> None:
@@ -93,7 +72,6 @@ def _write_tree(target: Path, snapshot: dict[str, Any]) -> None:
             raise ValueError("unsafe directory snapshot path")
         if any(entries.get(parent.as_posix()) is not None for parent in rel_path.parents):
             raise ValueError("directory entry has a non-directory ancestor")
-    target.mkdir(parents=True)
     for rel, data in sorted(entries.items()):
         entry = target / rel.rstrip("/")
         if rel.endswith("/"):
@@ -127,6 +105,40 @@ def _read_tree(copy: Path, modes: Any) -> dict[str, Any]:
     return result
 
 
+def _publish_file(candidate: Path, data: bytes) -> bool:
+    """``data`` at ``candidate`` by an exclusive create, fsynced; False when
+    something is already there."""
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return True
+
+
+def _publish_tree(candidate: Path, snapshot: dict[str, Any]) -> bool:
+    """The tree ``snapshot`` holds at ``candidate``, made by an exclusive
+    create of the directory; False when something is already there."""
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        candidate.mkdir()
+    except FileExistsError:
+        return False
+    try:
+        _write_tree(candidate, snapshot)
+    except BaseException:
+        _remove_copy(candidate)
+        raise
+    return True
+
+
 class UndoStore:
     """The undo entries of one ToolContext, by path."""
 
@@ -136,11 +148,8 @@ class UndoStore:
         # The index id behind each entry of _stacks; None for an entry kept
         # only in memory.
         self._ids: dict[Path, list[str | None]] = {}
-        # Each persisted entry's copy (None when it has none) and bytes on disk.
-        self._copies: dict[str, tuple[Path | None, int]] = {}
-        # Persisted entry ids, oldest first.
-        self._order: list[str] = []
-        self._next_id = 1
+        # Each persisted entry's copy, None when it has none.
+        self._copies: dict[str, Path | None] = {}
         # The chat whose `undo/` the entries persist in; None keeps them in memory only.
         self.directory: Path | None = None
         # Notices for the call running in each thread, by thread id.
@@ -154,8 +163,6 @@ class UndoStore:
             self._stacks.clear()
             self._ids.clear()
             self._copies.clear()
-            self._order.clear()
-            self._next_id = 1
             self.directory = directory
             if directory is not None:
                 self._load()
@@ -179,13 +186,44 @@ class UndoStore:
         assert self.directory is not None
         return self.directory / paths.UNDO_INDEX
 
-    def _append_index(self, line: dict[str, Any]) -> None:
-        data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogateescape") + b"\n"
-        fd = os.open(self._index, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    @contextmanager
+    def _indexed(self):
+        """The index open to append, held exclusive: ids are taken and lines
+        written by one process at a time."""
+        assert self.directory is not None
+        self.directory.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self._index, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            os.write(fd, data)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield fd
         finally:
             os.close(fd)
+
+    @staticmethod
+    def _write_line(fd: int, line: dict[str, Any]) -> None:
+        os.write(fd, json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogateescape")
+                 + b"\n")
+        os.fsync(fd)
+
+    def _lines(self) -> list[dict[str, Any]]:
+        lines: list[dict[str, Any]] = []
+        try:
+            with open(self._index, "rb") as stream:
+                for raw in stream:
+                    try:
+                        line = json.loads(raw.decode("utf-8", "surrogateescape"))
+                    except ValueError:
+                        continue
+                    if isinstance(line, dict) and isinstance(line.get("id"), str):
+                        lines.append(line)
+        except OSError:
+            pass
+        return lines
+
+    def _next_id(self) -> str:
+        """One more than every id the index has, read under `_indexed`."""
+        taken = [int(line["id"]) for line in self._lines() if line["id"].isdigit()]
+        return str(max(taken, default=0) + 1)
 
     def _decode(self, line: dict[str, Any]) -> Snapshot:
         kind = line.get("kind")
@@ -212,26 +250,12 @@ class UndoStore:
         raise ValueError(f"unsupported snapshot kind {kind!r}")
 
     def _load(self) -> None:
-        lines: list[dict[str, Any]] = []
-        try:
-            with open(self._index, "rb") as stream:
-                for raw in stream:
-                    try:
-                        line = json.loads(raw.decode("utf-8", "surrogateescape"))
-                    except ValueError:
-                        continue
-                    if isinstance(line, dict) and isinstance(line.get("id"), str):
-                        lines.append(line)
-        except OSError:
-            return
         live: dict[str, dict[str, Any]] = {}
-        for line in lines:
+        for line in self._lines():
             if line.get("op") == "copy":
                 live[line["id"]] = line
             elif line.get("op") == "drop":
                 live.pop(line["id"], None)
-            if line["id"].isdigit():
-                self._next_id = max(self._next_id, int(line["id"]) + 1)
         assert self.directory is not None
         for entry_id, line in live.items():
             try:
@@ -243,22 +267,23 @@ class UndoStore:
             copy = self.directory / line["copy"] if isinstance(line.get("copy"), str) else None
             try:
                 snapshot = self._decode(line)
-                size = _tree_size(copy) if copy is not None else 0
             except (OSError, ValueError, TypeError) as exc:
                 snapshot = {"kind": "corrupt", "reason": f"{type(exc).__name__}: {exc}"}
-                size = 0
             self._stacks.setdefault(target, []).append(snapshot)
             self._ids.setdefault(target, []).append(entry_id)
-            self._copies[entry_id] = (copy, size)
-            self._order.append(entry_id)
-        self._prune()
+            self._copies[entry_id] = copy
 
-    def _copy_path(self, path: Path, snapshot: Snapshot, taken: datetime) -> Path:
+    def _published_copy(self, path: Path, snapshot: Snapshot, taken: datetime) -> Path:
+        """The snapshot's copy, published under the first free name."""
         assert self.directory is not None
         directory = isinstance(snapshot, dict) and snapshot.get("kind") == "directory"
         for number in range(1, _NAME_TRIES + 1):
             candidate = paths.undo_copy_path(self.directory, path, taken, number, directory=directory)
-            if not candidate.exists() and not candidate.is_symlink():
+            if directory:
+                made = _publish_tree(candidate, snapshot)
+            else:
+                made = _publish_file(candidate, snapshot if isinstance(snapshot, bytes) else snapshot["data"])
+            if made:
                 return candidate
         raise FileExistsError(str(candidate))
 
@@ -266,61 +291,42 @@ class UndoStore:
         if self.directory is None:
             return None
         taken = datetime.now()
-        line: dict[str, Any] = {"op": "copy", "id": str(self._next_id), "path": str(path),
-                                "ts": taken.timestamp()}
         copy: Path | None = None
         try:
-            too_large = _snapshot_raw_size(snapshot) > _SNAPSHOT_MAX_DISK_BYTES
-            if too_large:
-                reason = f'snapshot exceeds the {_SNAPSHOT_MAX_DISK_BYTES // (1024 * 1024)} MiB session undo cap'
-                line.update(kind="unavailable", reason=reason)
-                self._notice(f'{reason}; this undo is available only until the process exits')
-            elif snapshot is None:
-                line["kind"] = "missing"
-            elif isinstance(snapshot, bytes) or snapshot.get("kind") == "file":
-                data = snapshot if isinstance(snapshot, bytes) else snapshot["data"]
-                copy = self._copy_path(path, snapshot, taken)
-                atomic_write(copy, data)
-                line.update(kind="file", copy=copy.relative_to(self.directory).as_posix())
-                if isinstance(snapshot, dict):
-                    line.update(mode=snapshot.get("mode"), read_coverage=snapshot.get("read_coverage"))
-            elif snapshot.get("kind") == "directory":
-                copy = self._copy_path(path, snapshot, taken)
-                try:
-                    _write_tree(copy, snapshot)
-                except ValueError as exc:
-                    # Refused before anything was written.
-                    copy = None
-                    line.update(kind="unavailable", reason=f"{type(exc).__name__}: {exc}")
+            with self._indexed() as index:
+                line: dict[str, Any] = {"op": "copy", "id": self._next_id(), "path": str(path),
+                                        "ts": taken.timestamp()}
+                if snapshot is None:
+                    line["kind"] = "missing"
+                elif isinstance(snapshot, bytes) or snapshot.get("kind") == "file":
+                    copy = self._published_copy(path, snapshot, taken)
+                    line.update(kind="file", copy=copy.relative_to(self.directory).as_posix())
+                    if isinstance(snapshot, dict):
+                        line.update(mode=snapshot.get("mode"), read_coverage=snapshot.get("read_coverage"))
+                elif snapshot.get("kind") == "directory":
+                    try:
+                        copy = self._published_copy(path, snapshot, taken)
+                    except ValueError as exc:
+                        # Refused before anything was written.
+                        line.update(kind="unavailable", reason=f"{type(exc).__name__}: {exc}")
+                    else:
+                        line.update(kind="directory", copy=copy.relative_to(self.directory).as_posix())
+                        if "modes" in snapshot:
+                            line["modes"] = snapshot["modes"]
+                elif snapshot.get("kind") == "symlink":
+                    line.update(kind="symlink", target=str(snapshot.get("target", "")))
+                elif snapshot.get("kind") == "unavailable":
+                    line.update(kind="unavailable", reason=str(snapshot["reason"]))
                 else:
-                    line.update(kind="directory", copy=copy.relative_to(self.directory).as_posix())
-                    if "modes" in snapshot:
-                        line["modes"] = snapshot["modes"]
-            elif snapshot.get("kind") == "symlink":
-                line.update(kind="symlink", target=str(snapshot.get("target", "")))
-            elif snapshot.get("kind") == "unavailable":
-                line.update(kind="unavailable", reason=str(snapshot["reason"]))
-            else:
-                raise ValueError("unsupported snapshot kind")
-            self.directory.mkdir(parents=True, exist_ok=True)
-            self._append_index(line)
+                    raise ValueError("unsupported snapshot kind")
+                self._write_line(index, line)
         except OSError as exc:
             if copy is not None:
                 _remove_copy(copy)
             self._notice(f'could not persist undo snapshot for {path}: {exc}')
             return None
-        entry_id = line["id"]
-        self._next_id += 1
-        self._copies[entry_id] = (copy, _tree_size(copy) if copy is not None else 0)
-        self._order.append(entry_id)
-        self._prune()
-        return entry_id if entry_id in self._copies else None
-
-    def _forget_id(self, victim: str) -> None:
-        for ids in self._ids.values():
-            for index, entry_id in enumerate(ids):
-                if entry_id == victim:
-                    ids[index] = None
+        self._copies[line["id"]] = copy
+        return line["id"]
 
     def _cleanup_dirs(self, copy: Path) -> None:
         assert self.directory is not None
@@ -334,26 +340,16 @@ class UndoStore:
             directory = directory.parent
 
     def _drop(self, entry_id: str) -> None:
-        """Remove a persisted entry's copy and record that it is gone."""
-        copy, _size = self._copies.pop(entry_id, (None, 0))
-        if entry_id in self._order:
-            self._order.remove(entry_id)
+        """Record that a persisted entry is gone, then remove its copy."""
+        copy = self._copies.pop(entry_id, None)
         try:
+            with self._indexed() as index:
+                self._write_line(index, {"op": "drop", "id": entry_id})
             if copy is not None:
                 _remove_copy(copy)
                 self._cleanup_dirs(copy)
-            self._append_index({"op": "drop", "id": entry_id})
         except OSError:
             pass
-
-    def _prune(self) -> None:
-        assert self.directory is not None
-        total = sum(size for _copy, size in self._copies.values())
-        while self._order and (len(self._order) > _SNAPSHOT_MAX_ENTRIES or total > _SNAPSHOT_MAX_DISK_BYTES):
-            victim = self._order[0]
-            total -= self._copies.get(victim, (None, 0))[1]
-            self._drop(victim)
-            self._forget_id(victim)
 
     def record(self, path: Path, snapshot: Snapshot) -> None:
         """Keep ``snapshot`` as the latest entry of ``path``."""
@@ -380,7 +376,8 @@ class UndoStore:
 
     @contextmanager
     def restoring(self, path: Path):
-        """Consume the latest entry only on normal exit; retain it on restore errors."""
+        """Consume the latest entry only on normal exit, once the restore made
+        under it is durable; retain it on restore errors."""
         with self._lock:
             stack = self._stacks.get(path) or []
             found = bool(stack)

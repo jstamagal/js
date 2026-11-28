@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import errno
 import json
 import os
 import re
+import secrets
 import shutil
+import stat
 from pathlib import Path
 
 from .. import held, imagefit, jail, settings as _settings, tool_args as _tool_args
@@ -834,59 +838,24 @@ def undo(path: str, context: ToolContext | None = None) -> str:
                 reason = str(previous.get("reason", "snapshot data is unavailable"))
                 return f"ERROR: discarded unusable snapshot for {target}: {reason}; retry undo for an older entry"
             if isinstance(previous, dict) and previous.get("kind") == "symlink":
-                if target.is_symlink() or target.is_file():
-                    target.unlink()
-                elif target.is_dir():
-                    shutil.rmtree(target)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.symlink_to(previous["target"])
+                _put_in_place(target, lambda aside: aside.symlink_to(previous["target"]))
                 return f"restored symlink {target}"
             if isinstance(previous, dict) and previous.get("kind") == "directory":
-                if target.is_symlink() or target.is_file():
-                    target.unlink()
-                elif target.is_dir():
-                    shutil.rmtree(target)
-                target.mkdir(parents=True, exist_ok=True)
-                modes = previous.get("modes", {})
-                entries = previous.get("entries", {})
-                for rel, data in entries.items():
-                    child = target / rel.rstrip("/")
-                    if isinstance(data, dict):
-                        child.parent.mkdir(parents=True, exist_ok=True)
-                        child.symlink_to(data["target"])
-                    elif rel.endswith("/"):
-                        child.mkdir(parents=True, exist_ok=True)
-                    else:
-                        child.parent.mkdir(parents=True, exist_ok=True)
-                        if rel in modes:
-                            child.touch(mode=0o600)
-                        child.write_bytes(data or b"")
-                        if rel in modes:
-                            child.chmod(modes[rel])
-                for rel in sorted(modes, key=lambda rel: len(Path(rel).parts), reverse=True):
-                    if rel == "." or rel.endswith("/"):
-                        (target / rel).chmod(modes[rel])
+                _put_in_place(target, lambda aside: _build_tree(aside, previous))
                 return f"restored directory {target}"
             if previous is None:
-                if target.is_symlink() or target.is_file():
-                    target.unlink()
-                elif target.is_dir():
-                    shutil.rmtree(target)
+                _put_in_place(target, None)
                 return f"restored deletion state for {target}"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.is_symlink():
-                target.unlink()
             mode = None
             coverage = None
             if isinstance(previous, dict):
                 mode = previous["mode"]
                 coverage = previous.get("read_coverage")
                 previous = previous["data"]
-                if not target.exists():
-                    target.touch(mode=0o600)
-            target.write_bytes(previous)
-            if mode is not None:
-                target.chmod(mode)
+            elif target.is_file() and not target.is_symlink():
+                mode = stat.S_IMODE(target.stat().st_mode)
+            data = previous
+            _put_in_place(target, lambda aside: _build_file(aside, data, mode))
             content_hash = file_bytes.hash_bytes(previous)
             # Legacy snapshots have no evidence of what was displayed. Never
             # carry transformed coverage from the edited version across undo.
@@ -901,6 +870,115 @@ def undo(path: str, context: ToolContext | None = None) -> str:
             return f"restored {target} (hash {content_hash})"
     except OSError as exc:
         return f"ERROR: {exc}"
+
+
+_AT_FDCWD = -100
+_RENAME_EXCHANGE = 2
+
+
+def _exchange(first: Path, second: Path) -> bool:
+    """Swap two entries in one step (renameat2 RENAME_EXCHANGE); False where
+    the kernel or file system has no such rename."""
+    import ctypes
+
+    try:
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        return False
+    if renameat2(_AT_FDCWD, os.fsencode(first), _AT_FDCWD, os.fsencode(second), _RENAME_EXCHANGE) == 0:
+        return True
+    code = ctypes.get_errno()
+    if code in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+        return False
+    raise OSError(code, os.strerror(code), str(second))
+
+
+def _fsync_path(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | (os.O_DIRECTORY if path.is_dir() and not path.is_symlink() else 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _remove_entry(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif path.exists() or path.is_symlink():
+        path.unlink()
+
+
+def _put_in_place(target: Path, build) -> None:
+    """``target`` becomes what ``build(aside)`` makes at a name beside it
+    (nothing, with no ``build``), swapped in by a rename once it is built
+    and fsynced, so a stop at any point leaves the current entry or the
+    restored one whole. The parent's entries are fsynced before this
+    returns."""
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    present = target.exists() or target.is_symlink()
+    if build is None:
+        if present:
+            _remove_entry(target)
+        _fsync_path(parent)
+        return
+    aside = parent / f".{target.name}.undo-{secrets.token_hex(4)}"
+    try:
+        build(aside)
+        if not aside.is_symlink():
+            _fsync_path(aside)
+        if present and _exchange(aside, target):
+            _fsync_path(parent)
+            _remove_entry(aside)
+        elif present:
+            # No exchange here: the current entry is set aside first, so the
+            # restored one is renamed onto a free name; both stay whole.
+            old = parent / f".{target.name}.undo-old-{secrets.token_hex(4)}"
+            os.rename(target, old)
+            os.rename(aside, target)
+            _fsync_path(parent)
+            _remove_entry(old)
+        else:
+            os.rename(aside, target)
+        _fsync_path(parent)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            _remove_entry(aside)
+        raise
+
+
+def _build_file(path: Path, data: bytes, mode: int | None) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        if mode is not None:
+            os.fchmod(fd, mode)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _build_tree(root: Path, snapshot: dict) -> None:
+    root.mkdir()
+    modes = snapshot.get("modes", {})
+    for rel, data in snapshot.get("entries", {}).items():
+        child = root / rel.rstrip("/")
+        if isinstance(data, dict):
+            child.parent.mkdir(parents=True, exist_ok=True)
+            child.symlink_to(data["target"])
+        elif rel.endswith("/"):
+            child.mkdir(parents=True, exist_ok=True)
+        else:
+            child.parent.mkdir(parents=True, exist_ok=True)
+            _build_file(child, data or b"", modes.get(rel))
+    for rel in sorted(modes, key=lambda rel: len(Path(rel).parts), reverse=True):
+        if rel == "." or rel.endswith("/"):
+            (root / rel).chmod(modes[rel])
+    for directory in sorted((path for path in root.rglob("*") if path.is_dir() and not path.is_symlink()),
+                            key=lambda path: len(path.parts), reverse=True):
+        _fsync_path(directory)
 
 
 def unified_diff(source: str, updated: str, fromfile: str, tofile: str) -> str:
