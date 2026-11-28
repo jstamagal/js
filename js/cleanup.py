@@ -16,7 +16,8 @@ modification:
   worktree is retired once its repository has its work, with a patch of what
   the repository lacks written first;
 - gzipped at `CLEANUP_GZIP_AGE_MAX`: each file compressed in place, one `.gz`
-  per file;
+  per file, `NAME` becoming `NAME.gz` whatever it was, so `report.txt` and
+  `report.txt.gz` beside it become two files;
 - tarred at `CLEANUP_TAR_AGE_MAX`: one `.tar` beside the index, for good.
 
 Each stage change leaves the piece whole in one stage or the other when it is
@@ -33,6 +34,7 @@ archive area; `_inside` refuses anything else.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import gzip
 import json
@@ -45,7 +47,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import paths as _paths
+from . import messages as msgs, oslock, paths as _paths
 from .session_store import slug
 
 INDEX = "INDEX.md"
@@ -86,6 +88,10 @@ _MAGIC = (
     (b"\xff\xfb", "MP3 audio"), (b"OggS", "Ogg audio/video"), (b"fLaC", "FLAC audio"), (b"%PDF", "PDF"),
 )
 _ELF_TYPES = {1: "ELF object", 2: "ELF executable", 3: "ELF shared object or PIE executable", 4: "core file"}
+
+
+class Busy(Exception):
+    """Another cleanup run holds the archive area."""
 
 
 @dataclass(frozen=True)
@@ -374,9 +380,27 @@ class Cleanup:
 
     # --- the run ----------------------------------------------------------
 
+    @contextlib.contextmanager
+    def alone(self):
+        """Hold the archive area alone for a run, an OS lock on its
+        directory; `Busy` when another run holds it."""
+        if self.dry:
+            yield
+            return
+        self.area.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = oslock.take(self.area, oslock.EXCLUSIVE, wait=False)
+        except oslock.Busy as exc:
+            raise Busy(msgs.CLEANUP_RUNNING.said(area=self.area)) from exc
+        try:
+            yield
+        finally:
+            os.close(fd)
+
     def run(self) -> Report:
         """Finish any interrupted stage change, move each piece of work to
-        the stage its age calls for, then write the indexes and the log."""
+        the stage its age calls for, then write the indexes and the log.
+        The caller holds `alone`."""
         if not self.dry:
             self._recover()
         for entry in sorted(self.workspace.iterdir()):
@@ -710,25 +734,23 @@ class Cleanup:
             mirror.mkdir(parents=True, exist_ok=True)
             for name in files:
                 source = here / name
+                # Every name gains `.gz`: one name per file, whatever it was.
+                target = mirror / f"{name}.gz"
                 if source.is_symlink():
                     link = os.readlink(source)
                     pointed = here / link
-                    if not os.path.isabs(link) and pointed.is_file() and not link.endswith(".gz"):
+                    if not os.path.isabs(link) and pointed.is_file():
                         link += ".gz"
-                    made = mirror / (name if name.endswith(".gz") else f"{name}.gz")
-                    made.symlink_to(link)
+                    target.symlink_to(link)
                     stat = source.lstat()
-                    os.utime(made, (stat.st_atime, stat.st_mtime), follow_symlinks=False)
+                    os.utime(target, (stat.st_atime, stat.st_mtime), follow_symlinks=False)
                     continue
                 stat = source.lstat()
-                if name.endswith(".gz"):
-                    target = mirror / name
-                    shutil.copy2(source, target)
-                else:
-                    target = mirror / f"{name}.gz"
-                    with source.open("rb") as raw, gzip.GzipFile(target, "wb", mtime=int(stat.st_mtime)) as packed:
-                        shutil.copyfileobj(raw, packed, 1 << 20)
-                    shutil.copymode(source, target)
+                # "x": the staging tree never has a file written over.
+                with source.open("rb") as raw, open(target, "xb") as out, \
+                        gzip.GzipFile(fileobj=out, mode="wb", mtime=int(stat.st_mtime), filename="") as packed:
+                    shutil.copyfileobj(raw, packed, 1 << 20)
+                shutil.copymode(source, target)
                 os.utime(target, (stat.st_atime, stat.st_mtime))
         os.rename(piece, old)
         os.rename(new, piece)

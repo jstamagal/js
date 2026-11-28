@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import cleanup, jail, messages as msgs, paths as _paths, settings, snippets
+from . import cleanup, home, jail, messages as msgs, paths as _paths, settings, snippets
 from .config import run_settings
 
 AGENT = "cleanup"
@@ -187,20 +187,30 @@ def main(argv: list[str]) -> int:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
     code = 0
+    old_home = home.has_old_layout()
     for workspace in targets:
+        if old_home and workspace.is_relative_to(_paths.home()):
+            msgs.warn(msgs.CLEANUP_OLD_LAYOUT, directory=workspace, home=_paths.home())
+            code = 1
+            continue
         if not workspace.is_dir():
             msgs.warn(msgs.CLEANUP_NOT_A_DIRECTORY, directory=workspace)
             code = 2
             continue
         run = cleanup.Cleanup(workspace, ages, dry=args.dry_run)
         try:
-            report = run.run()
+            with run.alone():
+                report = run.run()
+                if not args.dry_run and not args.no_model:
+                    _describe(run, live, args)
+        except cleanup.Busy as exc:
+            msgs.warn(msgs.FAILED, error=exc)
+            code = 1
+            continue
         except OSError as exc:
             msgs.warn(msgs.FAILED, error=exc)
             code = 1
             continue
-        if not args.dry_run and not args.no_model:
-            _describe(run, live, args)
         _say_report(report, dry=args.dry_run)
         if report.failed:
             code = 1
