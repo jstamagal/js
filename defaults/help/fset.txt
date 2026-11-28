@@ -38,7 +38,7 @@ PALETTE
     slot 04 for failures shows the theme's red.
 
 THEME
-    A palette under the entries set here: the file ~/.js/themes/THEME, else
+    A palette under the entries set here: the file ~/.js/config/themes/THEME, else
     the built-in js/themes/THEME (claude, crush, bitchx, github, paper,
     splash3). A theme file holds fset PALETTE_nn #rrggbb lines and nothing
     else. Empty, the default, is no theme: the palette is js/fset's. A

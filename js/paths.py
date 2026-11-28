@@ -12,24 +12,30 @@ whole structure is always there:
 
     ~/.js/
       jsrc           operator overrides; /save writes session changes
-      JS.md  tools.yaml  keys   files; not created, only read
-      agents/  skills/  toolbox/
-      logins/        credentials and the model-list cache
-      sessions/      every session, filed by its project (`project_namespace`)
-      state/         prompt history, undo store, kernel output, spilled results,
-                     commit backups
-      logs/          logs, transcripts
-      cache/         models.dev catalog, env probe cache, session search index
-      work/          agent keepers; `:n` notes
-      tmp/           agent junk; entries older than a day are cleared on start
-      plans/         plan tool output
-      probes/        browser screenshots, terminal snapshots
+      JS.md  tools.yaml   files; not created, only read
+      agents/  skills/  commands/  toolbox/  custom/
+      auth/          logins.toml and .env
+      config/        themes/ and the keybindings file
+      sessions/      every chat, filed by its project (`project_namespace`),
+                     and history.jsonl, the prompt history
+      state/         commit backups, kernel output, the jail's private
+                     directories, each agent's latest.json and run.lock
+      logs/          logs that belong to no chat
+      cache/         what js can rebuild exactly; cache/tmp is scratch,
+                     entries older than TMP_AGE_MAX are cleared on start
+      work/          work/<agent>/<chat>/, the workspace a chat's agent is given
+      worktrees/  plans/  probes/
+
+One chat is one directory, `sessions/<project>/<chat>/` (`chat_dir`):
+
+    session.jsonl  session.txt  screen.log  debug.log
+    undo/          copies of files as they were before an edit (`undo_copy_path`)
+    images/        the images the chat sent, hard links of `shared_image_path`
+    tool-results/  results too large to inline
+    agents/<name>-NN/   each subagent the chat started, the same shape
 
 `archive/` is not part of it: `js rotate` makes it, a mirror of the paths
 above holding the files it compressed (`archive_root`).
-
-The locations js used before this layout are listed in `legacy_homes()`;
-`js.home` moves them here.
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ import os
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from . import agent_files
@@ -582,8 +589,13 @@ def tools_config_file() -> Path:
     return home() / "tools.yaml"
 
 
+def auth_dir() -> Path:
+    """Credentials: `logins.toml` and `.env`."""
+    return home() / "auth"
+
+
 def global_env_file() -> Path:
-    return home() / ".env"
+    return auth_dir() / ".env"
 
 
 def global_instruction_files() -> tuple[Path, Path]:
@@ -600,7 +612,23 @@ def global_instruction_files() -> tuple[Path, Path]:
 
 
 def login_store_dir() -> Path:
-    return home() / "logins"
+    """Where `logins.toml` lives."""
+    return auth_dir()
+
+
+def models_cache_file() -> Path:
+    """The model lists the logins' servers last reported (`js.logins`)."""
+    return cache_root() / "models-cache.json"
+
+
+def config_dir() -> Path:
+    """`themes/` and the key bindings file."""
+    return home() / "config"
+
+
+def keybindings_file() -> Path:
+    """The key bindings file (`js.keys`)."""
+    return config_dir() / "keybindings"
 
 
 def sessions_root() -> Path:
@@ -623,45 +651,44 @@ def kernel_state_root() -> Path:
     return state_root() / "kernel"
 
 
-def tool_results_dir() -> Path:
-    """Tool results too large to inline, spilled whole for byte-range reads."""
-    return state_root() / "tool-results"
-
-
-def media_dir() -> Path:
-    """The image and media bytes sessions send, one file per sha256 (`js.media`)."""
-    return state_root() / "media"
-
-
 def commit_backups_dir() -> Path:
     return state_root() / "commit-backups"
 
 
 def prompt_history_file() -> Path:
     """Every prompt sent at a REPL prompt, from every run (`js.prompt_history`)."""
-    return state_root() / "history.jsonl"
-
-
-def keys_file() -> Path:
-    """The key bindings file (`js.keys`)."""
-    return home() / "keys"
-
-
-def home_migration_marker() -> Path:
-    """Present once the automatic first-run migration has run."""
-    return state_root() / "home-migrated"
+    return sessions_root() / "history.jsonl"
 
 
 def logs_root() -> Path:
+    """Logs that belong to no chat: an unsaved run's, and js's own."""
     return home() / "logs"
 
 
 def transcript_root() -> Path:
+    """The screen logs of runs that save no chat."""
     return logs_root() / "transcript"
 
 
 def cache_root() -> Path:
     return home() / "cache"
+
+
+def locks_dir() -> Path:
+    """Lock files: none sits in or beside a chat directory."""
+    return cache_root() / "locks"
+
+
+def lock_file(target: Path, purpose: str) -> Path:
+    """The lock file for ``purpose`` on ``target``: under `locks_dir()`, at
+    ``target``'s path relative to the home (or its absolute path outside it),
+    named for the purpose."""
+    absolute = Path(os.path.abspath(target))
+    try:
+        relative = absolute.relative_to(home())
+    except ValueError:
+        relative = Path("@", *absolute.parts[1:])
+    return locks_dir() / relative.parent / f"{relative.name}.{purpose}.lock"
 
 
 def model_catalog_dir() -> Path:
@@ -685,9 +712,14 @@ def notes_dir() -> Path:
     return work_dir() / "notes"
 
 
+def tmp_root() -> Path:
+    """js's scratch directory, swept of entries a day old (`js.home.sweep_tmp`)."""
+    return cache_root() / "tmp"
+
+
 def tmp_dir() -> Path:
     """js's scratch directory, created on demand."""
-    path = home() / "tmp"
+    path = tmp_root()
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -713,14 +745,18 @@ def layout_dirs() -> tuple[Path, ...]:
     return (
         global_agents_dir(),
         global_skills_dir(),
+        global_commands_dir(),
         global_toolbox_dir(),
-        login_store_dir(),
+        home() / "custom",
+        auth_dir(),
+        config_dir(),
         sessions_root(),
         state_root(),
         logs_root(),
         cache_root(),
+        tmp_root(),
         work_dir(),
-        home() / "tmp",
+        home() / "worktrees",
         plans_dir(),
         probes_dir(),
     )
@@ -732,22 +768,114 @@ def ensure_home() -> None:
         directory.mkdir(parents=True, exist_ok=True)
 
 
-def _xdg_base(variable: str, default: Path) -> Path:
-    value = os.environ.get(variable, "").strip()
-    return Path(value) if value else user_home() / default
+# --- one chat ----------------------------------------------------------------
+#
+# The functions below only name paths: none of them reads or writes anything.
+
+SESSION_FILE = "session.jsonl"
+TEXT_FILE = "session.txt"
+SCREEN_LOG = "screen.log"
+DEBUG_LOG = "debug.log"
+UNDO_DIR = "undo"
+# The order of a chat's undo copies and what each one is (`js.toolkit.undo`).
+UNDO_INDEX = "undo.jsonl"
+# The read ledger beside the undo copies (`js.toolkit.reads`).
+READS_FILE = "reads.json"
+IMAGES_DIR = "images"
+TOOL_RESULTS_DIR = "tool-results"
+COMPACTIONS_DIR = "compactions"
+AGENTS_DIR = "agents"
+
+# The kinds a chat's name starts with: `js -p`, the REPL, piped stdin, a
+# subagent run with no parent chat, and a swarm run.
+CHAT_KINDS = ("prompt", "repl", "pipe", "task", "swarm")
 
 
-def legacy_homes() -> dict[str, Path]:
-    """The pre-`~/.js` locations the home migration reads, by name.
+def project_slug(directory: Path | str) -> str:
+    """The directory name the chats of project ``directory`` are filed under:
+    its absolute path with `/` and `_` replaced by `-`."""
+    absolute = str(Path(directory).expanduser().resolve(strict=False))
+    return absolute.replace("/", "-").replace("_", "-")
 
-    config and data are where js kept them: the XDG config and data homes
-    (their defaults when the variables are unset), each with a `js` directory.
-    """
-    return {
-        "config": _xdg_base("XDG_CONFIG_HOME", Path(".config")) / "js",
-        "data": _xdg_base("XDG_DATA_HOME", Path(".local") / "share") / "js",
-        "inbox": user_home() / "inbox" / "agents" / "js",
-    }
+
+def chat_name(kind: str, started: datetime, number: int = 1) -> str:
+    """A generated chat name: ``kind``, then the local start time to the
+    minute, then ``-number`` from the second chat of that kind in that minute."""
+    if kind not in CHAT_KINDS:
+        raise ValueError(f"unknown chat kind: {kind!r}")
+    name = f"{kind}-{started:%Y-%m-%d-%H-%M}"
+    return name if number == 1 else f"{name}-{number}"
+
+
+def chat_dir(project: Path | str, kind: str, started: datetime, number: int = 1) -> Path:
+    """Where the ``number``-th chat of ``kind`` started at ``started`` (local
+    time) in project directory ``project`` lives."""
+    return sessions_root() / project_slug(project) / chat_name(kind, started, number)
+
+
+def subagent_dir(parent_chat: Path, agent: str, number: int) -> Path:
+    """Where the ``number``-th run of subagent ``agent`` started by the chat in
+    ``parent_chat`` lives. A `:` of a nested agent's name becomes `-`."""
+    return Path(parent_chat) / AGENTS_DIR / f"{agent.replace(':', '-')}-{number:02d}"
+
+
+def swarm_member_dir(swarm_chat: Path, session: str) -> Path:
+    """Where the swarm member whose session is named ``session`` lives, in the
+    swarm run's own directory ``swarm_chat``."""
+    return Path(swarm_chat) / session
+
+
+def undo_relative(file: Path | str) -> Path:
+    """The path an undo copy of ``file`` is filed under: relative to the
+    user's home when it is under it, else its absolute path under `@`."""
+    absolute = Path(os.path.abspath(Path(file).expanduser()))
+    try:
+        return absolute.relative_to(user_home())
+    except ValueError:
+        return Path("@", *absolute.parts[1:])
+
+
+def undo_copy_name(file: Path | str, taken: datetime, number: int = 1, *, directory: bool = False) -> str:
+    """The name of an undo copy of ``file`` taken at ``taken`` (local time):
+    `HH.MM.SS` and the file's own extension, `-number` from the second copy
+    of one file in one second. A copy of a directory has no extension."""
+    stamp = f"{taken:%H.%M.%S}" + ("" if number == 1 else f"-{number}")
+    return stamp if directory else stamp + Path(file).suffix
+
+
+def undo_copy_path(chat: Path, file: Path | str, taken: datetime, number: int = 1, *,
+                   directory: bool = False) -> Path:
+    """Where, in the chat ``chat``, the undo copy of ``file`` taken at
+    ``taken`` lives: `undo/<file's path>/<HH.MM.SS><ext>`."""
+    return (Path(chat) / UNDO_DIR / undo_relative(file)
+            / undo_copy_name(file, taken, number, directory=directory))
+
+
+def shared_images_dir() -> Path:
+    """The one copy of every image a chat sent, by sha256; each chat's
+    `images/` holds hard links of these, so this is rebuilt from them."""
+    return cache_root() / "images"
+
+
+def shared_image_path(sha256: str) -> Path:
+    return shared_images_dir() / sha256
+
+
+def image_path(chat: Path, sha256: str) -> Path:
+    """Where the image with digest ``sha256`` that chat ``chat`` sent lives."""
+    return Path(chat) / IMAGES_DIR / sha256
+
+
+def tool_results_dir(chat: Path | None = None) -> Path:
+    """Where chat ``chat`` spills a tool result too large to inline; a run
+    that saves no chat spills into the scratch directory."""
+    return Path(chat) / TOOL_RESULTS_DIR if chat is not None else tmp_root() / TOOL_RESULTS_DIR
+
+
+def chat_work_dir(agent: str, chat_name: str) -> Path:
+    """The workspace js gives agent ``agent`` in chat ``chat_name`` (the
+    chat's name under its project, subagent path included)."""
+    return work_dir() / agent.replace(":", "-") / chat_name
 
 
 def file_stamp(path: str | os.PathLike[str]) -> tuple[int, int] | None:

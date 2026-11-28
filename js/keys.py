@@ -1,6 +1,6 @@
 """Named key actions for the REPL input and the keys file that remaps them.
 
-The keys file (`KEYBINDS_FILE`, unset = ~/.js/keys) is a script in jsrc's
+The keys file (`KEYBINDS_FILE`, unset = ~/.js/config/keybindings) is a script in jsrc's
 grammar, one command per line; blank lines and `#` comments, whole-line or
 after the last word, are skipped:
 
@@ -75,10 +75,10 @@ _KEY_NAMES = frozenset(key.value for key in Keys if not key.value.startswith("<"
 
 
 def keys_file(settings: dict | None) -> Path:
-    """The keys file `KEYBINDS_FILE` names, or ~/.js/keys when it is unset."""
+    """The keys file `KEYBINDS_FILE` names, or ~/.js/config/keybindings when it is unset."""
 
     value = _settings.knob(settings, "KEYBINDS_FILE")
-    return Path(value).expanduser() if value else paths.keys_file()
+    return Path(value).expanduser() if value else paths.keybindings_file()
 
 
 def default_keymap(actions: tuple[Action, ...] | None = None) -> Keymap:

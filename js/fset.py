@@ -10,7 +10,7 @@ entries are:
   colours    `COLOR_<ROLE>`: what each part of the screen is drawn in, a
              palette slot in `defaults/fset`.
   THEME      a palette under the entries the operator set: the file
-             `~/.js/themes/<THEME>`, else the built-in `defaults/themes/<THEME>`.
+             `~/.js/config/themes/<THEME>`, else the built-in `defaults/config/themes/<THEME>`.
              None by default.
   HOST_COLOR this box's colour; `defaults/fset` points the prompt, the speaker
              marks and the status bar's accent at it.
@@ -138,18 +138,18 @@ def defaults() -> dict[str, str]:
 
 
 def themes() -> list[str]:
-    """Every theme THEME can name: the operator's in `~/.js/themes`, then
+    """Every theme THEME can name: the operator's in `~/.js/config/themes`, then
     the built-ins, by name."""
-    return [name for name in paths.names("themes")
-            if not name.startswith(".") and paths.find(Path("themes") / name) is not None]
+    return [name for name in paths.names("config/themes")
+            if not name.startswith(".") and paths.find(Path("config") / "themes" / name) is not None]
 
 
 def theme_path(name: str) -> Path | None:
-    """The file theme ``name`` is read from: `~/.js/themes/<name>`, else the
+    """The file theme ``name`` is read from: `~/.js/config/themes/<name>`, else the
     built-in; None when neither exists."""
     if not name or "/" in name or name in {".", ".."}:
         return None
-    return paths.find(Path("themes") / name)
+    return paths.find(Path("config") / "themes" / name)
 
 
 
@@ -174,7 +174,7 @@ def theme_error(name: str) -> str | None:
         return None
     path = theme_path(name)
     if path is None:
-        return f"unknown theme {name!r}; searched " + paths.searched("themes")
+        return f"unknown theme {name!r}; searched " + paths.searched("config/themes")
     _themes.pop(path, None)
     for entry, value in theme_entries(name).items():
         if not _PALETTE_NAME.fullmatch(entry) or int(entry[-2:]) >= PALETTE_SIZE or not _HEX.fullmatch(value):

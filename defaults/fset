@@ -1,6 +1,6 @@
 # js/fset: the /fset defaults. Every line here is an `fset NAME value` line,
 # the same lines a jsrc carries and /save writes. A theme (THEME, a file of
-# PALETTE_nn lines in ~/.js/themes or js/themes) sits over these; the
+# PALETTE_nn lines in ~/.js/config/themes or defaults/config/themes) sits over these; the
 # operator's own fset lines sit over the theme. No theme is set here.
 #
 # A message's format defaults to its js/messages.py text; the ones below

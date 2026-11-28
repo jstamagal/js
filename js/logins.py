@@ -1,6 +1,6 @@
 """Multi-provider login state and cached model lists.
 
-Logins and model caches live in ~/.js/logins.  Provider ids
+Logins live in ~/.js/auth, the model lists they report in ~/.js/cache.  Provider ids
 are user-facing js ids; the registry decides the SDK/API shape used at runtime.
 """
 
@@ -65,7 +65,9 @@ def _logins_path() -> Path:
 
 
 def _cache_path() -> Path:
-    return _config_dir() / _CACHE_FILE
+    """The model-list cache: `cache/models-cache.json`, or beside the
+    logins in a directory `set_config_dir` named."""
+    return _CONFIG_DIR_OVERRIDE / _CACHE_FILE if _CONFIG_DIR_OVERRIDE else paths.models_cache_file()
 
 
 def lock_path() -> Path:
@@ -728,6 +730,7 @@ def _write_model_cache_records(records: dict[str, dict[str, Any]]) -> None:
 def _write_raw_model_cache(payload: dict[str, Any]) -> None:
     _ensure_config_dir()
     path = _cache_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
