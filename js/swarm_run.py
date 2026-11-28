@@ -66,6 +66,7 @@ from . import (
     paths,
     run_assembly,
     runtime,
+    session_store,
     settings as _settings,
     standalone_hooks,
     swarm,
@@ -189,19 +190,30 @@ def _slots(cfg: Any, spec_slots: Any) -> int:
         return 0
 
 
-def _agent_config(spec: AgentSpec, *, save_session: bool = True) -> Any:
+def _member_session(spec: AgentSpec, swarm_chat: Path) -> str:
+    """The session file of member ``spec``: the chat named by its spec's
+    `session`, as given, else by its name, in the swarm run's directory
+    ``swarm_chat``; an absolute session path as it is."""
+    if spec.session and Path(spec.session).is_absolute():
+        return spec.session
+    return str(session_store.named(swarm_chat, spec.session or spec.name))
+
+
+def _agent_config(spec: AgentSpec, *, save_session: bool = True, swarm_chat: Path | None = None) -> Any:
     """The config one agent's run starts from: its opts, its agent, its
-    directory and its session. ``save_session`` off makes no session file."""
+    directory and its session, a chat in the swarm run's directory
+    ``swarm_chat``. ``save_session`` off makes no session file."""
     extras = tuple(f"{k}={v}" for k, v in spec.opts.items())
     cwd = Path(spec.cwd).expanduser() if spec.cwd else Path.cwd()
+    session = _member_session(spec, swarm_chat) if save_session and swarm_chat is not None else spec.session
     return from_env(save_session=save_session, sources=InvocationSources(extras=extras), agent_id=spec.agent,
-                    session=spec.session, cwd=cwd)
+                    session=session, cwd=cwd, sessions_dir=swarm_chat)
 
 
-def _configure(spec: AgentSpec) -> run_assembly.SettledRun:
+def _configure(spec: AgentSpec, swarm_chat: Path | None = None) -> run_assembly.SettledRun:
     """The settled run of one agent: the bus tools on its surface and its
     seat file after its system prompt."""
-    cfg = _agent_config(spec)
+    cfg = _agent_config(spec, swarm_chat=swarm_chat)
     if spec.effort is not None:
         # The spec's own effort is set for this run like a flag; agent.yaml's
         # effort is then left out of the agent layer.
@@ -219,6 +231,25 @@ def _configure(spec: AgentSpec) -> run_assembly.SettledRun:
     return replace(settled, system=system, registry=bus_tools.with_bus_tools(settled.registry).with_public_aliases(
         settled.prompt_spec.tool_aliases, strict=True,
     ))
+
+
+# The file in a bus's ROOT naming the swarm run's directory in the sessions.
+SWARM_CHAT_FILE = ".swarm-chat"
+
+
+def swarm_chat(root: Path) -> Path:
+    """The directory of the swarm run on the bus ``root``: the one its
+    `SWARM_CHAT_FILE` names, else a new one of kind `swarm` in the project's
+    directory, recorded there. Every runner of the bus takes the same one."""
+    with _recruiting(root):
+        pointer = root / SWARM_CHAT_FILE
+        with contextlib.suppress(OSError):
+            named = Path(pointer.read_text(encoding="utf-8").strip())
+            if named.is_absolute() and named.is_dir():
+                return named
+        chat = session_store.claim_dir(session_store.project_folder(Path.cwd()), "swarm")
+        pointer.write_text(f"{chat}\n", encoding="utf-8")
+        return chat
 
 
 @contextlib.contextmanager
@@ -240,6 +271,8 @@ class Runner:
     def __init__(self, root: Path, specs: list[AgentSpec], slots: int | None, out: TextIO, *, configure=None,
                  control: int | None = None) -> None:
         self.configure = configure
+        # The swarm run's directory in the sessions, taken at the first start.
+        self.chat: Path | None = None
         self.control = control
         self.unread = ""
         self.orphaned = False
@@ -429,8 +462,12 @@ class Runner:
             agent = swarm.Agent(self.root / spec.name)
             agent.recruiter = self.recruiter(spec, agent)
             context.swarm = agent
-            configure = _configure if self.configure is None else self.configure
-            settled = configure(spec)
+            if self.configure is None:
+                if self.chat is None:
+                    self.chat = swarm_chat(self.root)
+                settled = _configure(spec, self.chat)
+            else:
+                settled = self.configure(spec)
             cfg, system = settled.config, settled.system
             if spec.tools is not None:
                 # Every turn on this context, and every subagent it starts,

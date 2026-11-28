@@ -94,7 +94,7 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any) ->
         "route": _route(cfg.model, cfg.provider_id),
         "effort": effort or "",
         "tools": _tool_count(registry),
-        "session": session.stem if saved else "",
+        "session": session_store.chat_label(session) if saved else "",
         "session_file": str(session) if saved else "",
     }
 
@@ -116,37 +116,40 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
 
 
 def _session_file_for_id(agent_dir: Path, sessions_dir: Path, session_id: str, *, write_latest=None) -> Path:
+    """The session file of the subagent chat ``session_id`` names in
+    ``sessions_dir`` (a parent chat's `agents/`): a chat name as the task
+    result gave it, or an absolute path to a chat or its record inside it.
+    The chat is made when it is not there."""
     raw = Path(session_id).expanduser()
-    if raw.is_absolute():
-        path = raw
-    else:
-        path = sessions_dir / (raw if raw.suffix else raw.with_suffix(".jsonl"))
-        if path.suffix != ".jsonl":
-            raise ValueError(f"session_id must resolve to a .jsonl file: {session_id}")
-    resolved = path.resolve(strict=False)
-    if resolved.suffix != ".jsonl" or not resolved.is_relative_to(sessions_dir.resolve(strict=False)):
-        raise ValueError(f"session path must be a .jsonl file inside {sessions_dir}: {session_id}")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if raw.name == session_store.SESSION_FILE:
+        raw = raw.parent
+    chat = raw if raw.is_absolute() else sessions_dir / raw
+    resolved = chat.resolve(strict=False)
+    if not str(session_id).strip() or not resolved.is_relative_to(sessions_dir.resolve(strict=False)) \
+            or resolved == sessions_dir.resolve(strict=False):
+        raise ValueError(f"session must name a chat inside {sessions_dir}: {session_id}")
+    path = session_store.session_file_of(chat)
     session_store.restore_rotated(path)
-    if not path.exists():
-        path.write_text("", encoding="utf-8")
+    path = session_store.named(chat.parent, chat.name)
     (session_store.write_latest if write_latest is None else write_latest)(agent_dir, path)
     return path
 
 
-def _reserve_worker_session(agent_dir: Path, sessions_dir: Path, *, write_latest=None) -> Path:
-    session_file = session_store.reserve(sessions_dir, session_store.task_name)
+def _reserve_worker_session(agent_dir: Path, parent_chat: Path, agent: str, *, write_latest=None) -> Path:
+    session_file = session_store.claim_subagent(parent_chat, agent)
     (session_store.write_latest if write_latest is None else write_latest)(agent_dir, session_file)
     return session_file
 
 
 @contextmanager
 def worker_session(session_file: Path):
-    """Hold one worker's conversation through replay, execution and persistence."""
+    """Hold one worker's conversation through replay, execution and
+    persistence, by a lock under the home's lock directory."""
     if session_file == Path(os.devnull):
         yield
         return
-    lock_path = session_file.resolve().with_suffix(".task.lock")
+    lock_path = paths.lock_file(session_file.resolve(), "task")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -159,8 +162,8 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_lat
     from .. import persona as P
 
     # The per-agent data dir holds that agent's latest.json and input history.
-    # A subagent run is filed in the folder named after its parent session; a
-    # parent that is not saved has children that are not saved either. MCP
+    # A subagent run is filed in its parent chat's `agents/`; a parent that is
+    # not saved has children that are not saved either. MCP
     # policy is an agent authorization boundary, so resolve it for the child
     # from the merged settings instead of copying the parent's already-resolved
     # policy.
@@ -171,9 +174,10 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_lat
         sessions_dir = parent_cfg.sessions_dir
         session_file = parent_file
     else:
-        sessions_dir = session_store.subagent_folder(parent_file)
+        parent_chat = session_store.chat_of(parent_file)
+        sessions_dir = parent_chat / paths.AGENTS_DIR
         session_file = (_session_file_for_id(agent_dir, sessions_dir, session_id, write_latest=write_latest) if session_id
-                        else _reserve_worker_session(agent_dir, sessions_dir, write_latest=write_latest))
+                        else _reserve_worker_session(agent_dir, parent_chat, agent, write_latest=write_latest))
     return replace(
         parent_cfg,
         agent_id=agent,
@@ -569,7 +573,8 @@ def _prepare_fan_out(
     config_factory = config.from_env if assembly.config_factory is None else assembly.config_factory
     registry_factory = build_default_registry if assembly.registry_factory is None else assembly.registry_factory
     worker = _run_one_task_async if assembly.worker is None else assembly.worker
-    parent_cfg = context.config or config_factory(save_session=True)
+    # With no chat to file it under, the run is a chat of its own, kind `task`.
+    parent_cfg = context.config or config_factory(save_session=True, chat_kind="task")
     # Honor the subagent-model lock at every depth: when locked, rebuild the
     # nested registry without the `model_override` flag so the task tool's
     # `model` param is gone from the schema/description, not just ignored
@@ -656,6 +661,7 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
         agent_id=agent_id,
         depth=context.task_depth,
         owner=context.task_owner,
+        results_dir=context.tool_results_dir,
         # A subagent can write anything, so the parent's memoized fs_search
         # results are stale once it is done.
         on_done=context.invalidate_search_cache,

@@ -13,7 +13,6 @@ import sys
 from base64 import b64decode
 from contextlib import ExitStack, contextmanager, redirect_stdout, suppress
 from dataclasses import dataclass
-from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -22,7 +21,7 @@ from uuid import uuid4
 from acp import RequestError, run_agent, schema as acp
 from acp.stdio import stdio_streams
 
-from . import command_line, headless, logins, paths, settings
+from . import command_line, headless, logins, paths, session_store, settings
 from .acp_turn import TurnInput
 from .config import run_settings
 from .mcp_config import MCPConfigError, parse_servers
@@ -119,8 +118,10 @@ def _cwd(value: str) -> Path:
 
 
 def _session_marker(cwd: Path, session_id: str) -> Path:
-    namespace = sha256(os.fsencode(cwd)).hexdigest()
-    return paths.sessions_root() / "acp" / namespace / session_id
+    """The chat of ACP session ``session_id`` started in ``cwd``: named by the
+    id, in the project's directory, where the worker's `--session` finds
+    it. Its `model` and `attachments/` sit beside its record."""
+    return session_store.project_folder(cwd) / session_id
 
 
 def _saved_model(marker: Path) -> str:
