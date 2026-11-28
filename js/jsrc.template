@@ -40,7 +40,7 @@
 
 # The model js talks to when you don't pass -m. Write it as
 # provider/model. The provider part is the name of a login in
-# ~/.js/logins/logins.toml or a provider js knows. A bare model name with no
+# ~/.js/auth/logins.toml or a provider js knows. A bare model name with no
 # provider/ in front goes to PROVIDER, or with none set, to BASE_URL as an
 # OpenAI-compatible endpoint.
 #   example:  set MODEL cpa/claude-opus-5-5
@@ -238,7 +238,7 @@
 # --- colours, palette and formats ---
 
 # How everything looks is /fset: `/fset` lists it, `/fset THEME bitchx`
-# picks a palette from ~/.js/themes, else a built-in one (claude, crush,
+# picks a palette from ~/.js/config/themes, else a built-in one (claude, crush,
 # bitchx, github, paper, splash3); no theme is set by default.
 # `/fset COLOR_STATUS_BACKGROUND #1e1e2e` changes one colour, and /save
 # writes your fset lines here.
@@ -279,7 +279,7 @@
 ################################################################################
 
 # Where every line you type at the prompt is saved, for all js runs.
-# Unset: ~/.js/state/history.jsonl
+# Unset: ~/.js/sessions/history.jsonl
 #set -HISTORY_FILE
 
 # Up arrow order.
@@ -302,7 +302,7 @@
 # line. Actions: submit, history_search, ex_open, ex_run, ex_cancel,
 # interrupt, eof, suspend, reasoning_toggle, redraw, scroll_up,
 # scroll_down, complete.
-# Unset: ~/.js/keys when it exists.
+# Unset: ~/.js/config/keybindings when it exists.
 #   example line in that file:  bind c-t reasoning_toggle
 #set -KEYBINDS_FILE
 
@@ -567,19 +567,19 @@
 #  LOGS
 ################################################################################
 
-# Keep a full log of every request in ~/.js/logs/<agent>/<session>.log:
+# Keep a full log of every request in the chat's debug.log:
 # the whole system prompt, the tool definitions and every message sent.
 # It's only written to the file, never shown.
 #set REQUEST_LOG on
 
-# Where that log goes. Unset: ~/.js/logs/<agent>
+# Where that log goes, as <chat>.log. Unset: the chat's directory
 #set -REQUEST_LOG_DIR
 
 # Keep a copy of what printed on your screen in
-# ~/.js/logs/transcript/<agent>/<session>.log
+# the chat's screen.log
 #set TRANSCRIPT_LOG on
 
-# Where that copy goes. Unset: ~/.js/logs/transcript/<agent>
+# Where that copy goes, as <chat>.log. Unset: the chat's directory
 #set -TRANSCRIPT_LOG_DIR
 
 # In `js -p`, print a short line for each tool call while it runs.
@@ -706,7 +706,7 @@
 #set -COMPACTION_HINT_COMMAND
 
 # Where js keeps a full copy of the conversation from just before each
-# compaction. Unset: ~/.js/logs/<agent>/compactions
+# compaction. Unset: the chat's compactions/
 #set -COMPACTION_LOG_DIR
 
 # Characters per token js assumes until it learns the real ratio from the
@@ -958,7 +958,7 @@
 #set WRITE_REQUIRE_OVERWRITE off
 
 # A failed write whose content is at least this many bytes keeps the content
-# in ~/.js/tmp/held, the jail's ~/.js/tmp under -C. The ERROR names its held
+# in ~/.js/cache/tmp/held, the jail's ~/.js/cache/tmp under -C. The ERROR names its held
 # id, and write with from_held finishes the write without the model sending
 # it again.
 #set HELD_WRITE_MIN 512
@@ -1218,11 +1218,11 @@
 # start directory only.
 #set DOTENV_WALK_UP on
 
-# Seconds an entry in ~/.js/tmp may go unmodified before startup removes it.
+# Seconds an entry in ~/.js/cache/tmp may go unmodified before startup removes it.
 #set TMP_AGE_MAX 86400
 
-# Workspaces `js cleanup` cleans; "DIR/*" is each directory in DIR. Empty: the home's work directory.
-#set CLEANUP_DIRS ["~/.js/work", "~/inbox/agents/*"]
+# Workspaces `js cleanup` cleans; "DIR/*" is each directory in DIR. Empty: each agent's ~/.js/work/<agent>.
+#set CLEANUP_DIRS ["~/.js/work/*", "~/inbox/agents/*"]
 
 # Seconds unmodified before `js cleanup` archives a piece of work, gzips it, and tars it.
 #set CLEANUP_ARCHIVE_AGE_MAX 2592000

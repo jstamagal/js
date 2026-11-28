@@ -33,8 +33,9 @@ continues. A file over `FILE_BYTES_MAX` is read by seeking to the page,
 and that read authorizes no edit; within the limit, the lines a page shows whole
 count as read for `patch`.
 
-A tool result over `TOOL_RESULT_INLINE_MAX` is spilled to
-`~/.js/state/tool-results/` and replaced by a preview plus a notice naming
+A tool result over `TOOL_RESULT_INLINE_MAX` is spilled to the chat's
+`tool-results/` (`~/.js/cache/tmp/tool-results/` for a run that saves no
+chat) and replaced by a preview plus a notice naming
 the file and the `range` that continues past the preview: always a byte range,
 plus a line range when the result has more than one line. A single-line
 payload, such as a JSON tool response, is reachable only by byte range.
@@ -117,7 +118,7 @@ snapshotted for `undo`. With `WRITE_REQUIRE_OVERWRITE` on, the call must also
 set `overwrite=true`.
 
 A write that fails, before or after its arguments parse, keeps content of at
-least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's `~/.js/tmp` under
+least `HELD_WRITE_MIN` bytes in `~/.js/cache/tmp/held` (the jail's `~/.js/cache/tmp` under
 `-C`, mode 0600) and its ERROR names a held id, the call that finishes the
 write, and where the model is: agent, model, cwd, jail root and writable paths,
 and whether the target exists and was read. A jail refusal also names a path

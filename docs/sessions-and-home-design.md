@@ -10,74 +10,13 @@ The harness is for the agent. Layouts and formats here are chosen first for
 an agent working with ripgrep and head; the operator's picker reads the same
 files.
 
-## 1. The ~/.js home migration, done right
+## 1. The ~/.js home migration (removed)
 
-The first migration (js-l7e.1) moved `~/.config/js`, `~/.local/share/js` and
-`~/inbox/agents/js` into `~/.js` on the first js start. It was wrong in three
-ways:
-
-- It moved the agents but did not convert them. js on the same commit
-  refuses `00-tools.yaml`, so every agent stopped loading until a separate
-  `just migrate-agents` ran.
-- The agent conversion (`scripts/migrate_agents.py`) copied tool names
-  verbatim. Tools js deleted long ago (`multi_patch` in 23 agents,
-  `sem_search` in 23, `grep` in 9, `serve`, `followup`, `artifact_*`) landed
-  in `agent.yaml` as eager entries, and js warns about each on every load.
-- A relative symlink moved to a directory at a different depth points
-  somewhere else afterwards (yoda's `agents/research` was
-  `../../../darkstar/...`).
-
-The automatic migration stays. The fixed one:
-
-1. Moves each old location into the layout below. Of the old config and
-   data directories only the entries js reads move (config: `jsrc`,
-   `config.toml`, `JS.md`, `JS.local.md`, `agents`, `skills`, `toolbox`,
-   `tools.yaml`, `.env`, `logins.toml`, `models-cache.json`; data:
-   `sessions`, `state`, `logs`, `transcript`, `modelsdotdev`, `notes`,
-   `commit-backups`). Anything else (`sessions2`, `logs2`, `workspace`,
-   `jsrc.bak`, `js.zsh`, which a shell sources by its path) is left in place
-   with one line naming it, so nothing lands in `~/.js` that js does not
-   use. `~/inbox/agents/js` moves whole to `~/.js/work`.
-2. Converts every moved agent to `agent.yaml` in the same step. A tools
-   entry is kept only when it matches a tool: a `tag:` entry, a glob that
-   matches at least one tool, or a name that is a tool or an agent in the
-   roots being loaded. Every dropped entry is printed, per agent.
-3. Rewrites a moved relative symlink so it resolves to the same absolute
-   target it did before the move.
-4. Re-files sessions by start directory, puts subagent runs under their
-   parent, and writes each session's `.txt` transcript (see §2). Doing it
-   here means sessions move once. Migrated sessions keep their file names,
-   so `--session <old name or hash tail>` still resolves.
-5. Prints one line per move, as today, and writes the marker.
-
-Separately, `paths.ensure_home()` creates every directory of the layout on
-each start, so `ls ~/.js` always shows the whole structure:
-
-    ~/.js/
-      jsrc           operator overrides; /save writes session changes
-      JS.md  tools.yaml  keys   files; not created, only read
-      agents/  skills/  toolbox/
-      logins/        credentials and the model-list cache
-      sessions/      every session, filed by the directory it started in
-      state/         prompt history, undo store, kernel output, spilled results,
-                     commit backups
-      logs/          logs, transcripts
-      cache/         models.dev catalog, env probe cache, session search index
-      work/          agent keepers (was ~/inbox/agents/js); `:n` notes
-      tmp/           agent junk; entries older than a day are cleared on start
-      plans/         plan tool output
-      probes/        browser screenshots, terminal snapshots
-
-### Redoing it on the three hosts
-
-- **vader:** old layout already restored. Delete the copies placed in
-  `~/.js` (`agents/`, `sessions/`, the marker), then one start of the fixed
-  js migrates for real.
-- **yoda, darkstar:** migrated by the broken code. Restore the old layout
-  (the moves are listed in the first run's output; `00-tools.yaml` files come
-  back from `~/.js-backups/pre-js-home-20260929.tgz`), then one start of the
-  fixed js.
-- The operator sees each host's migration output.
+The automatic first-run migration this section designed is gone: js moves,
+renames and rewrites nothing in a home any more. The layout is one directory
+per chat (configuration-and-sessions.md, "Directory Layout"); a home of the
+layout before it is read by nothing and gets one line saying so at start.
+Moving old data into a new home is the operator's own script.
 
 ### Agent prompts
 
@@ -98,30 +37,30 @@ yoda's and darkstar's lists are gathered and shown before editing.
 
 ### Storage
 
-Sessions are filed by the directory they were started in, as Claude Code
-does. The directory name is the start path with `/` and `_` replaced by `-`;
-the exact path is in the session header.
+Chats are filed by the project they were started in. The directory name is
+the project path with `/` and `_` replaced by `-`; the exact start directory
+is in the session header. Each chat is one directory holding everything about
+it:
 
 ```
 ~/.js/sessions/
-  -home-ronald-rump/
   -home-ronald-rump-js/
-    2026-09-29T0802-6d65.jsonl     the record (source of truth, append-only)
-    2026-09-29T0802-6d65.txt       readable transcript, regenerated from the jsonl
-    merrygoround6969420.jsonl      a named session, filed where it was created
-    merrygoround6969420.txt
-    2026-09-29T0802-6d65/          that session's subagent runs
-      task-1789016792-c0d9.jsonl
-  -home-ronald-rump-js-js-toolkit/
+    repl-2026-09-29-08-02/
+      session.jsonl                the record (source of truth, append-only)
+      session.txt                  readable transcript, regenerated from the jsonl
+      screen.log  debug.log
+      undo/  images/  tool-results/
+      agents/explore-01/           a subagent run, the same shape
+    merrygoround6969420/           a named chat, its name as given
 ```
 
-- An agent in `~/js/js/toolkit` greps
-  `~/.js/sessions/-home-ronald-rump-js-js-toolkit/*.txt`. A prefix glob
-  (`-home-ronald-rump-js*`) covers a whole tree, like `dir:~/js/**`.
-- New generated names are `YYYY-MM-DDTHHMM-xxxx`: readable, short, and `ls`
-  order is time order. Named sessions keep their names.
-- Subagent runs live in a folder named after their parent, so a plain grep of
-  a project folder does not hit them.
+- An agent greps `~/.js/sessions/-home-ronald-rump-js/*/session.txt`. A prefix
+  glob (`-home-ronald-rump-js*`) covers a whole tree, like `dir:~/js/**`.
+- Generated names are `<kind>-YYYY-MM-DD-HH-MM`, `-2` for a second in that
+  minute: readable, no hex, and `ls` order is time order within a kind.
+  Named chats keep their names exactly as given.
+- Subagent runs live inside their parent chat's `agents/`, so a grep of the
+  top-level `*/session.txt` does not hit them.
 
 **The `.txt` transcript**, rewritten whenever the session changes:
 
@@ -169,8 +108,6 @@ branched-from: -
   it split at, not an index: indexes shift when the tool-result heal or a
   rollback rewrites the replayed list. The `.txt` shows that message's
   `#NNNN`; ids are not in the `.txt`.
-- The migration (§1) rewrites each re-filed session once to give its records
-  ids and parents, so old and new sessions have one format.
 - `/name <text>` appends a pinned title record. There are no model-written
   titles: the operator's first message is nearly always "APE", and
   generated titles in other harnesses are usually wrong.
@@ -178,10 +115,10 @@ branched-from: -
 **`--session`:**
 
 - `js --session` alone opens the picker.
-- `js --session NAME` creates or resumes a session by name, as today; scripts
-  rely on it. Lookup is the current directory's folder first, then every
-  folder. A name found in two folders is refused with both paths listed.
-- A generated name or a unique tail of it (`--session 6d65`) resumes, as today.
+- `js --session NAME` creates or resumes a chat by name; scripts rely on it.
+  Lookup is the current project's directory first, then every project's. A
+  name found in two places is refused with both paths listed.
+- A generated name resumes by its whole name.
 
 ### Session kinds
 

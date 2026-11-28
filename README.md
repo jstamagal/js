@@ -129,17 +129,18 @@ in place: the settings you `/set`, the model you picked, the formats you
 its line. Nothing from the environment, a login or the defaults goes in, every
 other line is left alone, and no backup copy is made.
 
-Everything js keeps outside a project lives in `~/.js/`: `jsrc`, `logins/`,
-saved sessions at `sessions/<project>/<session>.jsonl`, filed by the
-project root (else the directory js started in), each with a readable `.txt` transcript beside it,
-global prompt-directory agents in `agents/`, skills in
-`skills/`, and per-agent runtime state in `state/`. On first start js moves its
-old XDG config and data directories in; `just migrate-home` previews that. Session memory is append-only JSONL
-with control marks; see the compaction section for compaction commands.
+Everything js keeps outside a project lives in `~/.js/`: `jsrc`, `auth/`
+for logins, one directory per chat at `sessions/<project>/<chat>/`, filed by
+the project root (else the directory js started in), holding the record
+`session.jsonl`, its readable `session.txt`, its logs, undo copies, images
+and subagent runs; global prompt-directory agents in `agents/`, skills in
+`skills/`, and per-agent runtime state in `state/`. Session memory is
+append-only JSONL with control marks; see the compaction section for
+compaction commands.
 
 ## Setup Layers And Profiles
 
-Stock files live under `defaults/`. A file such as `~/.js/themes/paper`
+Stock files live under `defaults/`. A file such as `~/.js/config/themes/paper`
 shadows the stock file at the same relative path, even when empty.
 Agents and skills replace a whole directory by name. Nested agents use colons
 between directory names, so `js -a meta:workflow-creator` selects

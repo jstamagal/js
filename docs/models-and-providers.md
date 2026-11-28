@@ -106,8 +106,8 @@ js --models-edit deepseek      # curate only DeepSeek's already-cached model lis
 js --logout deepseek           # remove saved DeepSeek login and cached models
 ```
 
-Successful logins are saved in `~/.js/logins/logins.toml`, and the fetched
-model ids are cached in `~/.js/logins/models-cache.json`. Multiple providers
+Successful logins are saved in `~/.js/auth/logins.toml`, and the fetched
+model ids are cached in `~/.js/cache/models-cache.json`. Multiple providers
 can be logged in at the same time. `--models-edit <provider>` opens the cached
 model checklist with every current entry selected and allows adding model ids
 without logging in, fetching, or making a model call. `--logout <provider>`

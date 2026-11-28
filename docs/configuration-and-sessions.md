@@ -341,7 +341,6 @@ project.
 ```text
 ~/.js/
   jsrc                   # the user layer; only /save writes it, in place
-  .env
   JS.md                  # always-on operator context, whatever dir js runs in
   JS.local.md
   tools.yaml
@@ -350,29 +349,49 @@ project.
   skills/
   toolbox/               # global tools flat at the top (*.py)
     <project>/           # a project's shelf: its local saves, when it has no .js/toolbox
-  logins/
+  custom/                # the add-in layer the shipped agents include
+  auth/
     logins.toml
-    models-cache.json
-  sessions/<project>/    # the project root, / and _ as - (~/js -> -home-me-js)
-    <session>.jsonl      # the record, append-only
-    <session>.txt        # its readable transcript
-    <session>/           # its subagent runs
-  keys                   # key bindings (KEYBINDS_FILE), read at REPL start
-  state/
+    .env
+  config/
+    themes/
+    keybindings          # key bindings (KEYBINDS_FILE), read at REPL start
+  sessions/
     history.jsonl        # every prompt sent at a REPL prompt (HISTORY_FILE)
+    <project>/           # the project root, / and _ as - (~/js -> -home-me-js)
+      <chat>/            # one chat: repl-2026-11-28-15-35, or the name it was given
+        session.jsonl    # the record, append-only
+        session.txt      # its readable transcript
+        screen.log       # what the terminal showed (TRANSCRIPT_LOG)
+        debug.log        # requests and responses (REQUEST_LOG)
+        compactions/     # compaction flights
+        undo/            # copies of files as they were before an edit
+        undo.jsonl       # the order of those copies and what each one is
+        reads.json       # what the model has read, for read-before-write
+        images/          # images the chat sent: hard links of cache/images
+        tool-results/    # results too large to inline
+        agents/<name>-NN/   # each subagent run the chat started, the same shape
+      swarm-<time>/      # a swarm run: one chat directory per member
+        <member>/
+  state/
     <agent_id>/debug.log
-    <agent_id>/undo/
-    <agent_id>/latest.json   # the agent's latest session, for --last
+    <agent_id>/latest.json   # the agent's latest chat, for --last
+    <agent_id>/run.lock
     kernel/<run>/        # kernel.log and rich-output images
-    tool-results/        # oversized results, spilled whole
+    jail/                # the jail's private directories
     commit-backups/
-  logs/
-    <agent_id>/          # debug autolog, compaction flights
-    transcript/<agent_id>/
-  cache/modelsdotdev/
-  cache/sessions.sqlite  # the picker's catalog and search index
-  work/                  # what the agent must not lose; notes/ holds :n and :w
-  tmp/                   # js scratch; entries a day old are removed at start
+  logs/                  # logs that belong to no chat (a run that saves none)
+  cache/                 # only what js can rebuild exactly
+    modelsdotdev/
+    models-cache.json    # the model lists the logins' servers reported
+    sessions.sqlite      # the picker's catalog and search index
+    images/<sha256>      # one copy of each image a chat sent
+    locks/               # every lock file, and each chat's liveness state
+    tmp/                 # js scratch; entries a day old are removed at start
+  work/
+    <agent>/<chat>/      # the workspace a chat's agent is given ($JS_WORK)
+    notes/               # :n and :w
+  worktrees/
   plans/                 # the plan tool
   probes/
     browser/             # browser_probe runs
@@ -382,60 +401,16 @@ project.
 Running js from the home directory makes `~/.js` the project `.js/` too; its
 `jsrc` then loads once, as the global layer.
 
-### Moving in from the old locations
+Every start creates each directory of the layout above that is missing
+(`paths.layout_dirs`, which is also what `js init` lays). js moves, renames
+and rewrites nothing else in a home. A home whose `sessions/` holds session
+files of the layout before one directory per chat (`sessions/<project>/<id>.jsonl`)
+gets one line on stderr at each start saying so; js does not read them.
 
-Before `~/.js`, js kept config in the XDG config directory
-(`~/.config/js`), state in the XDG data directory (`~/.local/share/js`), and
-agent keepers in `~/inbox/agents/js`. On the first start that finds any of
-them, js moves them in and prints one line per move on stderr, then writes
-`~/.js/state/home-migrated` so it never runs again. `just migrate-home` shows
-the same moves without making them; `just migrate-home --apply` makes them,
-marker or not.
-
-- Of the old config directory, only what js reads moves: `jsrc`,
-  `config.toml` (for `js --migrate-config`), `JS.md`, `JS.local.md`,
-  `agents`, `skills`, `toolbox`, `tools.yaml` and `.env` land at
-  `~/.js/<name>`; `logins.toml` and `models-cache.json` go to `~/.js/logins/`.
-- Of the old data directory, only what js reads moves: `sessions`, `state`
-  and `logs` land at `~/.js/<name>`; `transcript` goes to `logs/transcript`,
-  `modelsdotdev` to `cache/modelsdotdev`, `notes` to `work/notes` and
-  `commit-backups` to `state/commit-backups`.
-- Every other entry of the two (`sessions2`, `jsrc.bak`, a `js.zsh` your
-  shell sources, …) is left where it is, with one line naming it, and its
-  old directory stays.
-- `~/inbox/agents/js` becomes `~/.js/work`.
-
-Each entry moves by one rename, so a directory lands whole or not at all. A
-symlink moves as the link and is never followed. A relative symlink that the
-move would point somewhere else is rewritten to the absolute path it reached
-before; one that points at something that moved with it is left as it is. When the destination already
-exists, a directory is merged entry by entry, an identical file or link drops
-the old copy, and anything else is refused with the reason and left in place.
-An entry that cannot be read or compared is refused the same way; the rest
-still move. The dry run accounts for its own planned moves, so two old entries
-that land in the same place show the same merges and refusals as `--apply`.
-A refused entry is reported once at startup; the marker is written anyway, so
-`just migrate-home` is how to see it again.
-
-In the same step every agent in `~/.js/agents` is converted to `agent.yaml`
-(see `just migrate-agents` in [tool-system.md](tool-system.md)): a tools entry
-that matches no tool is dropped, and one line per agent names what was
-dropped. A symlinked agent is left for the host it lives on.
-
-Every start creates each directory of the layout above that is missing. Across filesystems an entry is copied beside its destination, renamed into
-place, and only then removed from the old location.
-
-Sessions of the old per-agent folders (`sessions/<agent>/`) are filed in the
-same step: each under the folder of the working directory in its first start
-record, or under `~`'s folder when it has none. An old subagent run carries no
-start record; it goes under the parent session whose `task` call carried its
-first message. File names are kept, so an old name or hash tail still resumes
-with `--session`. Each filed session is rewritten once so every record has an
-`id` and a `parent` (see JSONL Record Shape); its modification time is kept.
-A filed session without an agent in its start record then gets one naming the
-old folder, and each gets its `.txt`. The folder's `.history`
-and `latest.json` go to `state/<agent>/`. A session a running js holds open is
-left where it is.
+A chat's whole footprint is its directory. The exceptions are the files
+that belong to no single chat: the agent's `latest.json`, the shared image
+copies, lock files and the search index under `cache/`, the prompt history,
+and the chat's workspace under `work/`.
 
 The per-agent `state/` directory is created when an agent runs. The agent id is
 validated (`^[A-Za-z0-9_-]+$`) *before* any directory is created, so a bad id
@@ -469,40 +444,43 @@ entries in `noun:modifier` form, and optional `model:`, `secondary_model:`,
 
 ## Session Resolution
 
-Sessions are filed by the project js started in:
-`~/.js/sessions/<project>/`, where `<project>` is the project root (the
+Chats are filed by the project js started in:
+`~/.js/sessions/<project>/<chat>/`, where `<project>` is the project root (the
 project chain's root: the nearest `.git`, lifted out of a submodule), else the
 directory js started in, as an absolute path with `/` and `_` replaced by
-`-`. A run in `~/js/js/toolkit` files its sessions in
+`-`. A run in `~/js/js/toolkit` files its chats in
 `~/.js/sessions/-home-me-js/`; each start record holds the directory the run
 started in (`cwd`).
 
 When the repository root is your home directory, sessions are filed by the
 start directory or its isolation border.
 
-`--session NAME` looks in the project's folder first, then in the start
-directory's own folder (sessions filed there before they were filed by
-project stay there, unmoved), then in every folder. A tail of a generated name
-that several sessions in one folder share resolves to the one started in this
-directory, when exactly one was.
+`--session NAME` looks in the project's directory first, then in the start
+directory's own, then in every project's; in each, a swarm run's members are
+found by their own names too.
 
-Prompt and pipe runs save by default. Without `--session`, a saved run reserves
-a new session named `YYYY-MM-DDTHHMM-xxxx` (local time, four hex digits) in the
-project's folder and prints a resume command after the answer. This
+Prompt and pipe runs save by default. Without `--session`, a saved run claims
+a new chat named `<kind>-YYYY-MM-DD-HH-MM` (local time) in the project's
+directory, where the kind is `prompt` (`js -p`), `repl`, `pipe`, `task` (a
+subagent run with no parent chat) or `swarm`; a second chat of that kind in
+that minute is `-2`, then `-3`. js claims the name by creating the directory,
+so two processes never get the same one. The run prints a resume command
+after the answer. This
 is the normal choice for an agent driver: use the same session for review and
 correction rounds so the model does not have to re-read all prior context.
 
-`--session NAME` resumes an existing session or creates that safe relative name
-in the current directory's folder when absent. An existing name is looked up in
-the current directory's folder first, then in every folder, so a named session
-resumes from any directory. A name that more than one other folder holds is
-refused with the paths. A generated name also resumes from a unique tail of
-four or more characters. Names may use `/` to group work:
+`--session NAME` resumes an existing chat or creates one in the current
+project's directory when absent; NAME is the chat directory's name exactly as
+given. An existing name is looked up in the current project's directory first,
+then in every project's, so a named chat resumes from any directory. A name
+that more than one other place holds is refused with the paths. A generated
+name that names nothing is a lookup that missed, not a new name. Names may use
+`/` to group work, and a subagent run is named by its path in its parent:
 
 ```bash
 js --session reviews/parser-fix -p "implement the first pass"
 js --session reviews/parser-fix -p "apply the review corrections"
-js --session 6d65 -p "resume 2026-09-29T0802-6d65"
+js --session repl-2026-11-28-15-35/agents/explore-01 -p "go on"
 ```
 
 `--session` with no name, and `/session` in the REPL, open the session picker
@@ -550,12 +528,25 @@ keeping stdout answer-only. It does not warn in the interactive REPL, where
 expensive throwaway choice because the next run cannot resume and must re-read
 context.
 
-Absolute session paths are accepted only when they are existing `.jsonl` files
-under `~/.js/sessions`. Relative traversal is rejected after resolution.
+An absolute session path is accepted only when it names an existing chat
+under `~/.js/sessions`, its directory or its `session.jsonl`. Relative
+traversal is rejected after resolution.
 
-A subagent run is filed in the folder named after its parent session
-(`<session>/task-<epoch>-xxxx.jsonl`), so a plain grep of a directory's folder
-does not hit it. The children of an unsaved run are not saved either.
+A subagent run is filed inside the chat that started it, as
+`<chat>/agents/<agent>-NN/`, numbered from 01 per agent; its start record
+names its parent by the parent's path under `~/.js/sessions`
+(`parent_session`), so the link survives the home moving. The children of an
+unsaved run are not saved either.
+
+A swarm run (`js.swarm_run`) is not inside any chat: it claims a directory of
+kind `swarm` in the project's directory, names it in the bus's
+`ROOT/.swarm-chat` so every runner of the bus takes the same one, and each
+member's chat is a directory in it named by the spec's `session`, as given,
+else by the member's name.
+
+An ACP session (`js acp`) is a chat named by the session id the client holds,
+in the project's directory of its `cwd`; its `model` and `attachments/` sit
+in the chat directory beside its record.
 
 ## The Session Picker
 
@@ -621,9 +612,9 @@ entry (a turn's saves between tool batches wait for the turn's end). On open, a 
 again, an entry whose file is gone is dropped, and a missing or unreadable
 index is built again from the sessions.
 
-## The `.txt` Transcript
+## The `session.txt` Transcript
 
-Every write to a session's `.jsonl` brings the `.txt` beside it up to date, except
+Every write to a chat's `session.jsonl` brings the `session.txt` beside it up to date, except
 the saves after each tool batch inside a turn: the turn's end catches those up.
 
 ```text
@@ -637,7 +628,7 @@ branched-from: -
 #0016 08:32 ape  the file has no real newlines, it's escaped JSON
 ```
 
-Four header lines and a blank line (`head -5 *.txt` summarises a folder), then
+Four header lines and a blank line (`head -5 */session.txt` summarises a project), then
 one line per message, numbered by its place among the message records of the
 `.jsonl`; a multi-line message continues on indented lines. An assistant
 message that calls tools is not a line of its own: its text labels each call,
@@ -774,27 +765,29 @@ object; `--json-stream` includes them in `end` ([Headless JSON](headless-json.md
 
 ## Wipe
 
-`/wipe` moves the active session file, and its `.txt` beside it, to a new
-session name in the same directory. The moved conversation is a session of
-its own and can be resumed. The in-process REPL message list is cleared. No
-backup file is made.
+`/wipe` moves the active chat's conversation (its `session.jsonl`,
+`session.txt`, `images/` and `agents/`) to a new chat of the same kind in
+the same project directory (`repl` for a named chat). The moved conversation
+is a chat of its own and can be resumed. The chat keeps its name, logs, undo
+copies and spilled results, and starts its conversation again. The
+in-process REPL message list is cleared. No backup file is made.
 
 ## Rotation
 
-`js rotate [AGE]` moves old files out of `sessions/` and `logs/` into
-`~/.js/archive/`, compressed, one archive file per original. The archive
-mirrors the home: a file's archive path is its path under the home, under
-`archive/`, with the compression suffix added.
+`js rotate [AGE]` moves old chats out of `sessions/`, and old logs that
+belong to no chat out of `logs/`, into `~/.js/archive/`, compressed, one
+archive file per original. The archive mirrors the home: a file's archive
+path is its path under the home, under `archive/`, with the compression
+suffix added, so a chat's directory is archived as files under
+`archive/sessions/<project>/<chat>/`.
 
 ```
-~/.js/sessions/-home-me-proj/2026-10-01T1200-ab12.jsonl
-  -> ~/.js/archive/sessions/-home-me-proj/2026-10-01T1200-ab12.jsonl.xz
-~/.js/sessions/-home-me-proj/2026-10-01T1200-ab12.txt
-  -> ~/.js/archive/sessions/-home-me-proj/2026-10-01T1200-ab12.txt.xz
-~/.js/logs/defaultagent/2026-10-01T1200-ab12.log
-  -> ~/.js/archive/logs/defaultagent/2026-10-01T1200-ab12.log.xz
-~/.js/logs/transcript/defaultagent/2026-10-01T1200-ab12.log
-  -> ~/.js/archive/logs/transcript/defaultagent/2026-10-01T1200-ab12.log.xz
+~/.js/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl
+  -> ~/.js/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl.xz
+~/.js/sessions/-home-me-proj/repl-2026-10-01-12-00/screen.log
+  -> ~/.js/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/screen.log.xz
+~/.js/sessions/-home-me-proj/repl-2026-10-01-12-00/agents/explore-01/session.jsonl
+  -> ~/.js/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/agents/explore-01/session.jsonl.xz
 ```
 
 AGE is `ROTATE_AGE` (default `30d`) when the command names none. `30d` and `>30d`
@@ -803,17 +796,18 @@ within the last 7 days. Units are `h`, `d` and `w`. Nothing modified within
 `ROTATE_AGE_MIN` (default `1h`) is taken, whatever AGE says.
 `ROTATE_FORMAT` is `xz` (default) or `gz`.
 
-A rotation takes each session file under the project folders of `sessions/`
-(the ones named `-...`, subagent runs too) whose modification time falls in
-AGE, with its `.txt`; the empty lock files beside it go when nothing holds
-them. Then it takes every file under `logs/` whose own modification time
-falls in AGE, except a file already compressed, anything under
-`logs/archive/`, and the logs named like a session that stays live. It
-leaves alone a session whose liveness record names a running process or
-cannot be read, a session whose write lock is held, and any file another
-process has open, asked again just before the original is removed. Other
-directories under `sessions/` (`acp/`, the old per-agent folders) are not
-rotated.
+A rotation takes each chat in the project directories of `sessions/` (the
+ones named `-...`, a swarm run's members each as a chat) whose newest session
+file, its subagent runs' included, was last modified in AGE: every file of
+the chat's directory but its `images/` (hard links of the shared copies,
+compressed already) and files already compressed. The chat's lock files
+under `cache/locks/` go when nothing holds them. Then it takes every file
+under `logs/` whose own modification time falls in AGE, except a file
+already compressed and anything under `logs/archive/`. It leaves alone a
+chat any of whose sessions has a liveness record naming a running process or
+one that cannot be read, a chat whose record's write lock is held, and any
+file another process has open, asked again just before the original is
+removed.
 
 Each file is compressed beside its archive name, checked to decompress to
 exactly the original bytes, given the original's mode and times, fsynced and
@@ -831,14 +825,14 @@ after, how many it skipped.
 A rotated session stays in the picker, in `--list-sessions --json` (with
 `"archived": true`; `size` is then the archive's) and in search, and its
 transcript reads from the archive. Resuming it (`--session`, `--last`, the
-picker, `/session`) puts the session and its `.txt` back at their live path
+picker, `/session`) puts every file of the chat back at its live path
 first and says so in one line on stderr, as does anything that loads or
 appends to the conversation; a rotated log is put back when it is next
 written.
 
 `js rotate --restore` puts every archived file back; `js rotate --restore
-SESSION` puts back that session's record, its `.txt`, its subagent runs and the
-logs named by any of their stems. `--dry-run` lists what it would restore.
+SESSION` puts back every file of that chat's directory, its subagent runs'
+included. `--dry-run` lists what it would restore.
 `js rotate --extra KEY=VALUE` sets `ROTATE_*` for one run, as `JS_ROTATE_AGE`
 and the other env names do.
 

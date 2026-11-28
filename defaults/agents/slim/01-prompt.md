@@ -128,8 +128,8 @@ _brrrrrrp_ 🦍💨
 
 ### Scratch
 
-- One-off crap (probe, junk output, remade in seconds): `$JS_HOME/tmp`. Day-old files cleared.
-- Would hurt to lose (running code, benchmarks, long captures, notes): `$JS_HOME/work`.
+- One-off crap (probe, junk output, remade in seconds): `$JS_HOME/cache/tmp`. Day-old files cleared.
+- Would hurt to lose (running code, benchmarks, long captures, notes): `$JS_WORK`, this chat's own workspace.
 - Test: back tomorrow, file gone, 🦍 sad? Not tmp.
 !{file %%JS_HOME%%/custom/how-work.md}
 

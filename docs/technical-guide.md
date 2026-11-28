@@ -45,7 +45,7 @@ persists each completed turn.
 | `js/commit_cli.py` | `--commit`: snapshot the worktree, then run the commit agent over it |
 | `js/init_cli.py` | `js init [--full]`, `js init agent NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/scaffold/`, never overwriting; in the home, `js.init_home` |
 | `js/init_home.py` | `js init [-f\|-b\|-a]` in the home: `defaults/` whole and the layout directories laid into it; `-a`'s tarball checked byte for byte before the moved home is removed |
-| `js/rotate.py`, `js/rotate_cli.py` | old sessions and logs into `~/.js/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
+| `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
 | `js/migrate_config.py` | `--migrate-config`: a legacy `config.toml` as a jsrc set-script |
 | `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from |
@@ -130,7 +130,7 @@ persists each completed turn.
 | `js/toolkit/results.py` | tool results: the adapters output sinks share, and the spill and cut that bound what a model gets |
 | `js/toolkit/presentation.py` | how the screen shows a tool (`Presentation`), and its result parsed for drawing |
 | `js/toolkit/reads.py` | the read ledger: what of each file the model has seen, so an edit of unread or changed lines is refused |
-| `js/toolkit/undo.py` | undo snapshots, in memory and, for a saved session, in a bounded store on disk |
+| `js/toolkit/undo.py` | undo snapshots, in memory and, for a saved chat, as plain copies under the chat's `undo/` with their order in `undo.jsonl` |
 | `js/toolkit/wiki/` | deterministic tools for installed wiki agents |
 
 ## Prompt Loading
@@ -520,7 +520,8 @@ See [Subagents](subagents.md).
 the model is vision-capable; other tools return image or audio blocks. The
 history record of the result (`tool_result_messages.tool_result_record`) keeps
 the text and lists the media under `media.MEDIA_KEY`; the bytes are stored once
-by content under the media directory (`js/media.py`), so the session file
+by content in `cache/images/<sha256>` and hard-linked into the chat's
+`images/` when the record is appended (`js/media.py`), so the session file
 stays small and every later request, resumed or not, sends the same bytes.
 
 Image result shape (`history_record.history_to_ai_messages`):
@@ -668,8 +669,9 @@ retain phase, context-token count, window and effective input limit.
 
 ### Compaction flight records
 
-Every compaction js runs writes a unique attempt under
-`logs/<agent>/compactions/<session>-<attempt>.jsonl`. `COMPACTION_LOG_DIR`
+Every compaction js runs writes a unique attempt under the chat's
+`compactions/<YYYY-MM-DD-HH-MM-SS>.jsonl` (for a run that saves no chat,
+`logs/<agent>/compactions/<agent>-<pid>-<attempt>.jsonl`). `COMPACTION_LOG_DIR`
 changes that directory. The directory is the `log_dir` argument of
 `compact_now`, `recover_overflow` and `clear_for_budget`; js's callers pass
 `compaction.flight_log_dir(cfg)`, and None writes no record. Records contain caller stack/PIDs, active model and

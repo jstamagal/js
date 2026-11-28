@@ -23,11 +23,12 @@ variables and of any filename convention:
 
 | Variable | Value |
 | --- | --- |
-| `CURRENT_SESSION` | Session filename without `.jsonl`, e.g. `2026-10-04T1947-31ef`. Empty when no session file is selected. |
+| `CURRENT_SESSION` | The chat's name under its project, e.g. `repl-2026-10-04-19-47`, or `repl-2026-10-04-19-47/agents/explore-01` for a subagent run. Empty when no session file is selected. |
 | `CURRENT_SESSION_FULLPATH` | Absolute session JSONL path. `/dev/null` for runs without a session, including benchmarks. |
 | `CURRENT_SESSION_AGENT` | Active agent id. |
 | `CURRENT_SESSION_MODEL` | Effective model id, after agent and command-line model selection. |
 | `JS_HOME` | Absolute home selected by `--home`, `JS_HOME` or `~/.js`; always set. |
+| `JS_WORK` | The workspace js gives the agent in this chat, `<home>/work/<agent>/<chat>`, made when it is named; `<home>/work/<agent>` for a run that saves no chat. |
 | `CURRENT_PROJECT` | The project's name: the last component of `CURRENT_PROJECT_ROOT`, e.g. `monorepo`. |
 | `CURRENT_PROJECT_ROOT` | Absolute project root: the project chain's root, else the directory js started in. Sessions are filed under it. |
 | `PROMPT` | In user message files only: the run's `-p` text (`-p -` reads it from stdin). Empty with no `-p`. A user file that names it takes the prompt, which is then not sent again after the exchanges. See [message files](technical-guide.md#message-files). |
@@ -66,6 +67,7 @@ js exports these variables before it expands a prompt:
 | --- | --- |
 | `JS_ROOT` | The directory holding js itself: the `js` package, `defaults/` and `tools/`. The stock agent runs `sh "$JS_ROOT/tools/envctx.c"`. |
 | `JS_HOME` | The resolved profile home; available as `{{JS_HOME}}`, `%%JS_HOME%%` and `$JS_HOME` in shell commands. |
+| `JS_WORK` | The chat's workspace (see above); also `$JS_WORK` in the shell tool's commands. |
 | `JS_SHELL` | The shell the shell tool runs commands in (`SHELL_PROGRAM`, resolved on PATH). |
 | `JS_SECRET_PATTERNS` | The secret-patterns file envctx's scrubber reads: `<home>/secret-patterns` when it exists, else `defaults/secret-patterns` in `JS_ROOT`. |
 
@@ -131,7 +133,7 @@ or `JS_INLINE_CODE_TIMEOUT` to override it. `SHELL_OUTPUT_MAX` caps output.
   in a temp dir under js's tmp dir, but the snippet itself runs in the
   invocation directory, so it sees the same paths `!{sh pwd}` does.
 - **Environment.** Directives inherit js's environment, including the
-  exported `JS_ROOT`, `JS_HOME`, `JS_SHELL` and `JS_SECRET_PATTERNS`.
+  exported `JS_ROOT`, `JS_HOME`, `JS_WORK`, `JS_SHELL` and `JS_SECRET_PATTERNS`.
 - **How often.** The system prompt is expanded each time js loads the agent:
   every js run, `--session` resumes included. A side effect in a prompt file
   (making a directory, writing a file, downloading something) happens again on

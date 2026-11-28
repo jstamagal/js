@@ -80,21 +80,30 @@ home included, and the nearest marker wins; outside a repository it is a
 root; `--isolate`/`--no-isolate` force or
 ignore it per run. Config layers
 `defaults/jsrc` < home `jsrc` < each chain `.js/jsrc` then `.js/jsrc.local` <
-presets < env < `--extra`; `set -KEY` falls back to the layer below. Sessions are filed by project root (`paths.project_namespace`; the start directory outside a project), are append-only JSONL and
-compaction leaves history intact. Inline-directive expansion
+presets < env < `--extra`; `set -KEY` falls back to the layer below. A chat is one
+directory, `sessions/<project>/<chat>/` (`paths.chat_dir`; the project from
+`paths.project_namespace`, the start directory outside a project): its
+append-only `session.jsonl`, `session.txt`, `screen.log`, `debug.log`, `undo/`,
+`images/` (hard links of `cache/images`), `tool-results/`, and each subagent run
+inside it as `agents/<name>-NN/`. A generated chat name is
+`<kind>-YYYY-MM-DD-HH-MM[-N]`, claimed by mkdir; a caller-given name is used as
+given. A swarm run has its own `swarm-…` directory holding one per member.
+Lock files live under `cache/locks`, never beside a chat. Compaction leaves
+history intact. Inline-directive expansion
 (`js/promptexpand.py`) is single-pass on purpose — that is the injection
 guard; preserve it. Instructions: `JS.md`/`JS.local.md` from the home and
 each chain `.js/`, and from each chain directory `JS.md` else `AGENTS.md` (and
 the `.local` pair the same way). Nothing above the root is read. Deep dives belong in `docs/technical-guide.md`.
 
-Stock setup lives in `defaults/`: jsrc, fset, agents, themes, tool descriptions,
+Stock setup lives in `defaults/`: jsrc, fset, agents, `config/themes`, tool descriptions,
 skills, help, snippets, secret-patterns and the `js init` templates in `scaffold/`. A home file replaces only the same
 relative stock file; an empty file shadows it too. Listings union names across
 layers. Skills shadow whole directories by name. Only agents, skills, commands,
 toolbox, tools.yaml and jsrc use the project chain. Missing named setup is a hard error.
 `--home DIR` beats `JS_HOME`, then `~/.js`; the selected absolute directory holds
 all configuration, sessions, logs, state, cache and tmp. Prompts and shell commands
-receive `JS_HOME`; inline prompts also support `{{JS_HOME}}` and `%%JS_HOME%%`, and
+receive `JS_HOME` and `JS_WORK` (the chat's workspace, `work/<agent>/<chat>/`, made
+when named); inline prompts also support `{{JS_HOME}}`, `%%JS_HOME%%`, `%%JS_WORK%%`, and
 `%%CURRENT_PROJECT%%`/`%%CURRENT_PROJECT_ROOT%%` for the project.
 
 `--json` prints one final object; `--json-stream` streams typed JSON Lines.

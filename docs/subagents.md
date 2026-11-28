@@ -118,9 +118,11 @@ For each child task:
 1. The parent config is copied with `dataclasses.replace`.
 2. `agent_id`, `agent_dir`, `sessions_dir`, `session_file`, and `prompts_dir`
    are changed for the child agent.
-3. If `session_id` is provided, that child session is opened or created inside
-   the parent session's subagent directory.
-4. Otherwise a fresh `task-<timestamp>-<random>.jsonl` is reserved.
+3. If `session_id` is provided, that child chat is opened or created inside
+   the parent chat's `agents/` directory, named as given.
+4. Otherwise the next `<chat>/agents/<agent>-NN/` is claimed, numbered from
+   01 per agent. A task call with no parent chat to live in claims a chat of
+   kind `task`, and its runs go in that chat's `agents/`.
 5. The child's new messages are persisted on success, error, or cancellation.
    Its terminal sessions and private Python kernel are closed when it exits.
 

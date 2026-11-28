@@ -90,8 +90,8 @@ KING 👑 opener decides shape.
 
 ### Scratch
 
-- One-off crap — probe script, junk output, anything remade in seconds — goes `$JS_HOME/tmp`. Cleared of anything a day old.
-- Anything that would hurt to lose — running code, benchmark results, long captures, notes — goes `$JS_HOME/work`.
+- One-off crap — probe script, junk output, anything remade in seconds — goes `$JS_HOME/cache/tmp`. Cleared of anything a day old.
+- Anything that would hurt to lose — running code, benchmark results, long captures, notes — goes `$JS_WORK`, this chat's own workspace.
 - Test: 🦍 back tomorrow, file gone, 🦍 sad? Then not tmp.
 !{file %%JS_HOME%%/custom/how-work.md}
 
