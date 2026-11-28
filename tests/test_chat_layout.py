@@ -220,12 +220,11 @@ def test_no_lock_file_sits_in_or_beside_a_chat(tmp_path):
     lease = session_catalog.acquire_session(chat)
     memory.append_mark(chat, "mark")
     session_text.refresh(chat)
+    lease.release()
     with worker_session(chat):
         pass
-    lease.release()
-    sessions = list(paths.sessions_root().rglob("*"))
-    assert not [path for path in sessions if "lock" in path.name or path.name.endswith((".json", ".tmp"))]
-    assert list(paths.locks_dir().rglob("*.lock"))
+    made = list(paths.home().rglob("*"))
+    assert not [path for path in made if "lock" in path.name or path.name.endswith((".json", ".tmp"))]
 
 
 # --- a whole chat ---------------------------------------------------------------

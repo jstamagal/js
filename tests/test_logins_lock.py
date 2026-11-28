@@ -30,7 +30,7 @@ def _hold_in_subprocess(lock: Path, seconds: float) -> subprocess.Popen:
     code = textwrap.dedent(
         f"""
         import fcntl, os, sys, time
-        fd = os.open({str(lock)!r}, os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open({str(lock)!r}, os.O_RDONLY | os.O_DIRECTORY)
         fcntl.flock(fd, fcntl.LOCK_EX)
         print("held", flush=True)
         time.sleep({seconds})

@@ -139,8 +139,8 @@ def test_session_key_derives_from_the_resolved_agent(monkeypatch, tmp_path, js_a
 
     [session] = _sessions(tmp_path)
     expected_file = (
-        tmp_path / "home" / ".js" / "sessions" / session_store.slug(project) / "derived"
-        / derive_session_name(expected, project, 'job-7').removeprefix('derived/') / "session.jsonl"
+        tmp_path / "home" / ".js" / "sessions" / session_store.slug(project)
+        / derive_session_name(expected, project, 'job-7') / "session.jsonl"
     )
     assert session == expected_file
     assert [m["content"] for m in load_messages(session)] == ["hello", "OK"]

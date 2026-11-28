@@ -74,24 +74,17 @@ def test_memory_loader_heals_orphaned_tool_calls(tmp_path):
     assert actual[0] == {"role": "user", "content": "go"}
 
 
-def test_memory_append_mark_append_message_and_wipe_moves_session(tmp_path):
+def test_memory_append_mark_and_append_message_replay(tmp_path):
     session = tmp_path / "sessions" / "-project" / "active" / "session.jsonl"
 
     memory.append_mark(session, "session_start")
     memory.append_message(session, {"role": "user", "content": "hello"})
     memory.append_message(session, {"role": "assistant", "content": "world"})
-    actual_messages = memory.load_messages(session)
-    moved = memory.wipe(session)
 
-    expected_messages = [
+    assert memory.load_messages(session) == [
         {"role": "user", "content": "hello"},
         {"role": "assistant", "content": "world"},
     ]
-    assert actual_messages == expected_messages
-    assert moved.parent.parent == session.parent.parent and moved.name == "session.jsonl"
-    assert moved.parent != session.parent
-    assert not session.exists()
-    assert memory.load_messages(moved) == expected_messages
 
 
 def test_from_env_jsrc_boolean_numeric_settings_fall_back_to_defaults(monkeypatch, tmp_path):
@@ -190,14 +183,14 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     assert actual.debug_log == expected_state_dir / "debug.log"
 
 
-def test_resolve_session_file_creates_and_resumes_nested_named_session(tmp_path):
+def test_resolve_session_file_creates_and_resumes_a_named_session(tmp_path):
     sessions_dir = tmp_path / "sessions" / "agent"
 
-    created = resolve_session_file(sessions_dir, "mcp/lazy-integration/slice02", create=True)
+    created = resolve_session_file(sessions_dir, "mcp-lazy-integration.slice02", create=True)
     created.write_text("keep me\n", encoding="utf-8")
-    resumed = resolve_session_file(sessions_dir, "mcp/lazy-integration/slice02", create=True)
+    resumed = resolve_session_file(sessions_dir, "mcp-lazy-integration.slice02", create=True)
 
-    assert created == sessions_dir / "mcp" / "lazy-integration" / "slice02" / "session.jsonl"
+    assert created == sessions_dir / "mcp-lazy-integration.slice02" / "session.jsonl"
     assert resumed == created
     assert resumed.read_text(encoding="utf-8") == "keep me\n"
 
@@ -207,14 +200,14 @@ def test_named_session_creation_respects_save_flag_and_updates_latest(monkeypatc
     monkeypatch.delenv("JS_SESSION", raising=False)
 
     with pytest.raises(ValueError):
-        from_env(session="batch/slice01", save_session=False)
+        from_env(session="batch-slice01", save_session=False)
 
-    actual = from_env(session="batch/slice01", save_session=True)
+    actual = from_env(session="batch-slice01", save_session=True)
     latest = json.loads((actual.agent_dir / "latest.json").read_text(encoding="utf-8"))
 
-    assert actual.session_file == actual.sessions_dir / "batch" / "slice01" / "session.jsonl"
+    assert actual.session_file == actual.sessions_dir / "batch-slice01" / "session.jsonl"
     assert actual.session_file.is_file()
-    assert latest["session_name"] == "batch/slice01"
+    assert latest["session_name"] == "batch-slice01"
     assert session_store.read_latest(actual.agent_dir) == actual.session_file
 
 
@@ -230,6 +223,13 @@ def test_named_session_creation_respects_save_flag_and_updates_latest(monkeypatc
         "nested/./outside",
         "session.jsonl",
         r"nested\outside",
+        "nested/new",
+        " padded",
+        "padded ",
+        "nul\x00name",
+        "line\nbreak",
+        "bad\udcffbytes",
+        "x" * 256,
     ],
 )
 def test_resolve_session_file_rejects_unsafe_names_without_creating_files(tmp_path, session):
@@ -251,27 +251,27 @@ def test_resolve_session_file_resumes_pasted_relative_path_of_existing_session(t
     existing.write_text("history\n", encoding="utf-8")
 
     for pasted in (
-        ".js/sessions/-project/repl-2026-08-30-13-02/session.jsonl",
         ".js/sessions/-project/repl-2026-08-30-13-02",
-        "-project/repl-2026-08-30-13-02/session.jsonl",
-        "repl-2026-08-30-13-02/session.jsonl",
+        "-project/repl-2026-08-30-13-02",
         "repl-2026-08-30-13-02",
     ):
         assert resolve_session_file(sessions_dir, pasted, create=True) == existing
+    # A name is used as given: one naming the record, not the chat, is refused.
+    for pasted in ("-project/repl-2026-08-30-13-02/session.jsonl", "repl-2026-08-30-13-02/session.jsonl"):
+        with pytest.raises(ValueError):
+            resolve_session_file(sessions_dir, pasted, create=True)
 
     assert existing.read_text(encoding="utf-8") == "history\n"
     assert not (sessions_dir / ".local").exists()
 
 
-def test_resolve_session_file_creates_literal_path_when_no_existing_tail_matches(tmp_path):
-    # Tail matching only ever finds. A genuinely new nested name is still created
-    # exactly where it was asked for.
+def test_a_new_nested_name_is_refused_and_creates_nothing(tmp_path):
+    # Tail matching only ever finds; a new chat's name is one directory name.
     sessions_dir = tmp_path / "sessions" / "agent"
 
-    created = resolve_session_file(sessions_dir, "batch/slice01", create=True)
-
-    assert created == sessions_dir / "batch" / "slice01" / "session.jsonl"
-    assert created.is_file()
+    with pytest.raises(ValueError):
+        resolve_session_file(sessions_dir, "batch/slice01", create=True)
+    assert not (sessions_dir / "batch").exists()
 
 
 def test_resolve_session_file_rejects_relative_traversal_even_when_target_exists(tmp_path):
@@ -330,9 +330,8 @@ def test_derived_session_names_are_stable_safe_and_isolated(tmp_path):
     same = derive_session_name("agent-a", cwd / "missing" / "..", "opaque-key")
 
     assert same == derive_session_name("agent-a", cwd, "opaque-key")
-    assert same.startswith("derived/")
-    assert Path(same).parts[0] == "derived"
-    assert len(Path(same).name) == 64
+    assert same.startswith("derived-")
+    assert len(same) == len("derived-") + 64
     assert same != derive_session_name("agent-b", cwd, "opaque-key")
     assert same != derive_session_name("agent-a", tmp_path / "elsewhere", "opaque-key")
     assert same != derive_session_name("agent-a", cwd, "other-key")

@@ -1,0 +1,379 @@
+"""What keeps the owner's data from being lost or orphaned: the kernel locks
+that guard a chat, the undo copies, the images and results a chat names,
+`/wipe`, workspaces, names, old-layout homes, ACP resumes and `js cleanup`."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from js import (
+    acp_agent,
+    archive,
+    cleanup,
+    cleanup_cli,
+    config,
+    init_home,
+    media,
+    memory,
+    oslock,
+    paths,
+    repl_session_commands,
+    rotate,
+    rotate_cli,
+    session_catalog,
+    session_index,
+    session_store,
+)
+from js.toolkit import ToolContext, fs, undo
+
+
+def _chat(name: str = "-p", kind: str = "repl") -> Path:
+    return session_store.claim(paths.sessions_root() / name, kind)
+
+
+def _child(code: str) -> subprocess.Popen:
+    """A python process running ``code`` with this test's home; it prints
+    `ready` once it holds what it takes."""
+    child = subprocess.Popen([sys.executable, "-c", textwrap.dedent(code)], stdout=subprocess.PIPE, text=True,
+                             env={**os.environ, "JS_HOME": str(paths.home())})
+    assert child.stdout.readline().strip() == "ready"
+    return child
+
+
+def _files(root: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in root.rglob("*") if path.is_file() and not path.is_symlink()}
+
+
+# --- locks and liveness ---------------------------------------------------------
+
+
+def test_deleting_the_cache_does_not_make_a_live_chat_look_idle(tmp_path):
+    chat = _chat()
+    lease = session_catalog.acquire_session(chat)
+    try:
+        shutil.rmtree(paths.cache_root(), ignore_errors=True)
+        assert session_catalog.session_in_flight(chat) is True
+    finally:
+        lease.release()
+    assert session_catalog.session_in_flight(chat) is False
+    assert not [path for path in paths.home().rglob("*") if path.name.endswith(".lock")]
+
+
+def test_a_second_process_waits_for_the_journal_even_with_the_cache_gone(tmp_path):
+    chat = _chat()
+    child = _child(f"""
+        import time
+        from pathlib import Path
+        from js import session_store
+        with session_store.journal(Path({str(chat)!r})):
+            print("ready", flush=True)
+            time.sleep(1.0)
+    """)
+    shutil.rmtree(paths.cache_root(), ignore_errors=True)
+    started = time.monotonic()
+    session_store.append(chat, {"kind": "mark", "marker": "after"})
+    assert time.monotonic() - started > 0.5
+    child.wait()
+
+
+def test_a_rotation_skips_a_chat_another_process_is_in(tmp_path):
+    chat = _chat()
+    session_store.append(chat, {"kind": "mark", "marker": "x"})
+    child = _child(f"""
+        import time
+        from pathlib import Path
+        from js import session_catalog
+        lease = session_catalog.acquire_session(Path({str(chat)!r}))
+        print("ready", flush=True)
+        time.sleep(1.5)
+    """)
+    tally = rotate.Tally()
+    assert not rotate._rotate_session(chat, "xz", tally, set())
+    assert chat.is_file() and not archive.is_archived(chat)
+    child.wait()
+
+
+def test_a_chat_opened_during_a_rotation_waits_for_it(tmp_path):
+    chat = _chat()
+    session_store.append(chat, {"kind": "mark", "marker": "x"})
+    with oslock.hold_chat(chat.parent, oslock.EXCLUSIVE):
+        archive.archive_file(chat, "xz")
+        child = subprocess.Popen([sys.executable, "-c", textwrap.dedent(f"""
+            from pathlib import Path
+            from js import session_store
+            print(session_store.restore_rotated(Path({str(chat)!r})), flush=True)
+        """)], stdout=subprocess.PIPE, text=True, env={**os.environ, "JS_HOME": str(paths.home())})
+        time.sleep(0.5)
+        assert child.poll() is None
+    assert child.communicate()[0].strip() == "True"
+    assert chat.is_file()
+
+
+def test_a_log_a_writer_holds_is_not_rotated(tmp_path):
+    log = paths.logs_root() / "agent" / "agent-1.log"
+    with archive.open_log(log) as stream:
+        stream.write("line\n")
+        stream.flush()
+        tally = rotate.Tally()
+        rotate._rotate_log(log, "xz", tally)
+        assert log.is_file() and not archive.archives_of(log)
+        assert tally.skipped
+
+
+def test_two_stores_on_one_chat_never_share_an_id_or_a_copy(tmp_path):
+    chat = _chat()
+    target = paths.user_home() / "f.py"
+    first, second = undo.UndoStore(), undo.UndoStore()
+    first.attach(chat.parent)
+    second.attach(chat.parent)
+    first.record(target, b"one")
+    second.record(target, b"two")
+    lines = [json.loads(line) for line in (chat.parent / paths.UNDO_INDEX).read_text().splitlines()]
+    assert len({line["id"] for line in lines}) == 2
+    assert sorted((chat.parent / line["copy"]).read_bytes() for line in lines) == [b"one", b"two"]
+
+
+def test_init_backup_refuses_while_a_chat_is_held(tmp_path):
+    chat = _chat()
+    child = _child(f"""
+        import time
+        from pathlib import Path
+        from js import oslock
+        with oslock.hold_chat(Path({str(chat.parent)!r})):
+            print("ready", flush=True)
+            time.sleep(1.5)
+    """)
+    home = paths.home()
+    assert init_home.run(home, backup=True) == 1
+    assert chat.is_file()
+    child.wait()
+
+
+def test_init_backup_refuses_while_a_process_holds_the_home(tmp_path):
+    paths.ensure_home()
+    child = _child(f"""
+        import time
+        from pathlib import Path
+        from js import oslock
+        oslock.hold_home(Path({str(paths.home())!r}))
+        print("ready", flush=True)
+        time.sleep(1.5)
+    """)
+    assert init_home.run(paths.home(), backup=True) == 1
+    assert paths.sessions_root().is_dir()
+    child.wait()
+
+
+# --- undo -----------------------------------------------------------------------
+
+
+def test_undo_keeps_every_snapshot(tmp_path):
+    chat = _chat()
+    target = paths.user_home() / "many.txt"
+    store = undo.UndoStore()
+    store.attach(chat.parent)
+    for number in range(150):
+        store.record(target, f"v{number}".encode())
+    again = undo.UndoStore()
+    again.attach(chat.parent)
+    assert again.count(target) == 150
+
+
+def test_a_directory_restore_that_fails_leaves_the_current_tree_whole(tmp_path, monkeypatch):
+    chat = _chat()
+    tree = paths.user_home() / "tree"
+    tree.mkdir()
+    (tree / "a.txt").write_text("old a")
+    context = ToolContext(cwd=paths.user_home())
+    context.configure_snapshot_store(chat)
+    context.snapshot(tree)
+    (tree / "a.txt").write_text("new a")
+    (tree / "b.txt").write_text("new b")
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(fs, "_build_file", fail)
+    assert fs.undo(str(tree), context=context).startswith("ERROR")
+    assert {p.name: p.read_text() for p in tree.iterdir()} == {"a.txt": "new a", "b.txt": "new b"}
+    assert context.undo.count(tree) == 1
+    monkeypatch.undo()
+    assert fs.undo(str(tree), context=context).startswith("restored directory")
+    assert {p.name: p.read_text() for p in tree.iterdir()} == {"a.txt": "old a"}
+    assert not [p for p in tree.parent.iterdir() if ".undo" in p.name]
+
+
+# --- images and spilled results ---------------------------------------------------
+
+
+def test_a_record_is_not_written_when_its_image_cannot_be_placed(tmp_path):
+    part = media.store(b"\x89PNG" + os.urandom(16), "image/png")
+    shutil.rmtree(paths.cache_root())
+    media._known.clear()
+    chat = _chat()
+    with pytest.raises(OSError):
+        session_store.append(chat, {"kind": "message", "message": {"role": "user", "content": "x", "media": [part]}})
+    assert chat.read_text() == ""
+
+
+def test_an_open_chat_reads_its_images_with_the_cache_gone(tmp_path):
+    data = b"\x89PNG" + os.urandom(16)
+    part = media.store(data, "image/png")
+    chat = _chat()
+    session_store.append(chat, {"kind": "message", "message": {"role": "user", "content": "x", "media": [part]}})
+    shutil.rmtree(paths.cache_root())
+    assert media.load(part) == data
+
+
+def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path):
+    data = b"\x89PNG" + os.urandom(16)
+    part = media.store(data, "image/png")
+    parent = _chat()
+    spilled = parent.parent / paths.TOOL_RESULTS_DIR / "result-1.txt"
+    spilled.parent.mkdir()
+    spilled.write_text("the whole result")
+    memory.append_message(parent, {"role": "user", "content": "look", "media": [part]})
+    memory.append_message(parent, {"role": "assistant", "content": "",
+                                   "tool_calls": [{"id": "c1", "type": "function",
+                                                   "function": {"name": "shell", "arguments": "{}"}}]})
+    memory.append_message(parent, {"role": "tool", "tool_call_id": "c1", "name": "shell",
+                                   "content": f"spilled to {spilled}"})
+    assert str(parent.parent) not in parent.read_text()
+    memory.append_message(parent, {"role": "user", "content": "go on"})
+    last = [json.loads(line) for line in parent.read_text().splitlines()][-1]["id"]
+
+    branch = session_catalog.branch_session(parent, last, cwd=tmp_path)
+
+    image = paths.image_path(branch.parent, part["sha256"])
+    assert image.stat().st_ino == paths.image_path(parent.parent, part["sha256"]).stat().st_ino
+    copied = branch.parent / paths.TOOL_RESULTS_DIR / "result-1.txt"
+    assert copied.read_text() == "the whole result"
+    replayed = memory.load_replay_messages(branch)
+    tool = next(message for message in replayed if message["role"] == "tool")
+    assert tool["content"] == f"spilled to {copied}"
+
+
+# --- /wipe, workspaces, names --------------------------------------------------------
+
+
+def test_wipe_leaves_the_old_chat_whole_and_continues_in_a_new_one(tmp_path, monkeypatch):
+    chat = _chat()
+    memory.append_message(chat, {"role": "user", "content": "old turn"})
+    (chat.parent / "screen.log").write_text("shown\n")
+    before = _files(chat.parent)
+    state = SimpleNamespace(messages=[{"role": "user", "content": "old turn"}], switch_session=None, running=True)
+    cfg = SimpleNamespace(session_file=chat, agent_dir=paths.state_root() / "agent", agent_id="agent")
+
+    repl_session_commands._cmd_wipe("", state, cfg)
+
+    assert _files(chat.parent) == before
+    fresh = Path(state.switch_session.path)
+    assert fresh.parent.parent == chat.parent.parent and fresh != chat
+    assert fresh.read_text() == "" and state.running is False
+
+
+def test_two_chats_of_one_name_get_their_own_workspaces(tmp_path):
+    started = time.time()
+    first = session_store.claim(paths.sessions_root() / "-a", "repl", started)
+    second = session_store.claim(paths.sessions_root() / "-b", "repl", started)
+    assert first.parent.name == second.parent.name
+    one = session_store.work_dir("agent", first)
+    two = session_store.work_dir("agent", second)
+    assert one != two
+    assert session_store.work_dir("agent", first) == one
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "a/b", " lead", "trail ", "nul\0", "tab\tbed",
+                                  "\udcff", "session.jsonl", "x" * 256])
+def test_a_name_that_cannot_be_used_as_given_is_refused(tmp_path, name):
+    folder = paths.sessions_root() / "-p"
+    with pytest.raises(ValueError):
+        config.resolve_session_file(folder, name, create=True)
+    assert not folder.exists() or not any(folder.iterdir())
+
+
+def test_a_name_is_used_exactly_as_given(tmp_path):
+    folder = paths.sessions_root() / "-p"
+    session = config.resolve_session_file(folder, "Ça va?", create=True)
+    assert session == folder / "Ça va?" / "session.jsonl"
+
+
+# --- ACP ----------------------------------------------------------------------------
+
+
+def test_a_resumed_acp_session_gets_its_model_from_a_rotated_chat(tmp_path):
+    marker = paths.sessions_root() / "-p" / "0123456789ab4def8123456789abcdef"
+    marker.mkdir(parents=True)
+    (marker / "session.jsonl").write_text("")
+    (marker / "model").write_text("chosen/model")
+    os.utime(marker / "model", (0, 0))
+    archive.archive_file(marker / "model", "xz")
+    assert acp_agent._saved_model(acp_agent._restored(marker)) == "chosen/model"
+
+
+# --- js cleanup -------------------------------------------------------------------------
+
+
+def _area_piece(tmp_path) -> tuple[cleanup.Cleanup, Path]:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    run = cleanup.Cleanup(workspace, cleanup.Ages(1, 1, 1e12), archive=tmp_path / "area", log=tmp_path / "log")
+    piece = run.area / "piece"
+    piece.mkdir(parents=True)
+    return run, piece
+
+
+def test_gzip_keeps_a_file_and_its_compressed_twin(tmp_path):
+    run, piece = _area_piece(tmp_path)
+    (piece / "report.txt").write_text("plain")
+    (piece / "report.txt.gz").write_bytes(gzip.compress(b"packed"))
+    run._gzip(piece)
+    assert gzip.decompress((piece / "report.txt.gz").read_bytes()) == b"plain"
+    twin = gzip.decompress((piece / "report.txt.gz.gz").read_bytes())
+    assert gzip.decompress(twin) == b"packed"
+
+
+def test_two_cleanup_runs_on_one_archive_area_do_not_overlap(tmp_path):
+    run, _piece = _area_piece(tmp_path)
+    second = cleanup.Cleanup(run.workspace, run.ages, archive=run.area, log=tmp_path / "log")
+    with run.alone(), pytest.raises(cleanup.Busy), second.alone():
+        pass
+
+
+# --- a home of the old layout ----------------------------------------------------------
+
+
+def test_an_old_home_is_left_byte_identical_by_listing_indexing_rotate_and_cleanup(tmp_path):
+    home = paths.home()
+    old = {
+        "sessions/-home-me-proj/session.jsonl": b'{"kind":"message","role":"user"}\n',
+        "sessions/-home-me-proj/2026-10-01T1200-ab12.jsonl": b'{"kind":"session_metadata"}\n',
+        "sessions/-home-me-proj/2026-10-01T1200-ab12/undo/x/session.jsonl": b'{"a":1}\n',
+        "state/agent/undo/s-0011/x/session.jsonl": b'{"b":2}\n',
+        "state/agent/latest.json": b'{"session_file":"/old/x.jsonl","session_name":"x"}\n',
+        "logs/agent/2026-10-01T1200-ab12.log": b"log\n",
+        "work/keeper/notes.txt": b"keep\n",
+    }
+    for rel, data in old.items():
+        (home / rel).parent.mkdir(parents=True, exist_ok=True)
+        (home / rel).write_bytes(data)
+        os.utime(home / rel, (0, 0))
+
+    assert session_catalog.catalog_sessions(paths.sessions_root()) == []
+    assert session_index.catalog() == []
+    assert rotate_cli.main(["0h"]) == 1
+    assert cleanup_cli.main(["--no-model"]) == 1
+    session_store.write_latest(paths.state_root() / "agent", _chat())
+
+    assert {home / rel: (home / rel).read_bytes() for rel in old} == {home / rel: data for rel, data in old.items()}

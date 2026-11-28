@@ -135,16 +135,6 @@ def test_the_txt_drops_rows_a_rollback_took_back_and_names_each_model_change(tmp
     assert "m1" in lines[1] and "m2" in lines[1] and "#0005" in lines[1]
 
 
-def test_a_wipe_takes_the_txt_with_it(tmp_path):
-    session = session_store.claim(session_store.folder_for(tmp_path), "repl")
-    M.append_message(session, {"role": "user", "content": "gone"})
-
-    moved = M.wipe(session)
-
-    assert not session_store.text_path(session).exists()
-    assert session_store.text_path(moved).is_file()
-
-
 # --- subagent runs -------------------------------------------------------------
 
 

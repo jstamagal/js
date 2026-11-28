@@ -389,8 +389,12 @@ def test_config_existing_session_id_loads_by_name_and_by_record(monkeypatch, tmp
 
     monkeypatch.setenv("JS_SESSION", "foo")
     by_name = from_env()
-    monkeypatch.setenv("JS_SESSION", "foo/session.jsonl")
+    monkeypatch.setenv("JS_SESSION", str(existing))
     by_record = from_env()
+    # A relative name is used as given, and names a chat, not its record.
+    monkeypatch.setenv("JS_SESSION", "foo/session.jsonl")
+    with pytest.raises(ValueError):
+        from_env()
 
     assert by_name.session_file == existing
     assert by_record.session_file == existing
@@ -1353,16 +1357,16 @@ def test_model_context_window_beats_the_multi_model_map(tmp_path):
         context_window.set_context_window_overrides(None)
 
 
-def test_named_nested_sessions_append_stably(monkeypatch, tmp_path):
+def test_named_sessions_append_stably(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_kwargs: _fake_stream_result("OK"))
 
-    assert js(monkeypatch, "--session", "caller/nested", "--quiet", "-p", "first") == 0
-    assert js(monkeypatch, "--session", "caller/nested", "--quiet", "-p", "second") == 0
-    nested = session_store.folder_for(tmp_path) / "caller" / "nested" / "session.jsonl"
+    assert js(monkeypatch, "--session", "caller-nested", "--quiet", "-p", "first") == 0
+    assert js(monkeypatch, "--session", "caller-nested", "--quiet", "-p", "second") == 0
+    nested = session_store.folder_for(tmp_path) / "caller-nested" / "session.jsonl"
     assert [message["content"] for message in load_messages(nested)] == ["first", "OK", "second", "OK"]
 
 
@@ -1387,7 +1391,7 @@ def test_generated_prompt_emits_machine_session_metadata_even_when_quiet(monkeyp
 def test_list_table_and_json_cover_same_nested_records_without_config(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     old = session_store.folder_for(tmp_path / "old") / "legacy" / "session.jsonl"
-    nested = session_store.folder_for(tmp_path) / "caller" / "nested" / "session.jsonl"
+    nested = session_store.folder_for(tmp_path) / "caller-nested" / "session.jsonl"
     old.parent.mkdir(parents=True)
     old.write_text('{"role":"user","content":"old"}\n', encoding="utf-8")
     cli.M.append_message(nested, {"role": "user", "content": "new"})
@@ -1397,14 +1401,14 @@ def test_list_table_and_json_cover_same_nested_records_without_config(monkeypatc
 
     assert listings.print_session_list(as_json=False) == 0
     table = capsys.readouterr().out
-    assert "legacy" in table and "caller/nested" in table
+    assert "legacy" in table and "caller-nested" in table
     assert "job-key" in table and str(tmp_path) in table
 
     assert listings.print_session_list(as_json=True) == 0
     records = json.loads(capsys.readouterr().out)
     assert {(item["agent"], item["name"]) for item in records} == {
         (None, "legacy"),
-        ("agent", "caller/nested"),
+        ("agent", "caller-nested"),
     }
     assert next(item for item in records if item["name"] == "legacy")["user_turns"] == 1
     expected_fields = {"agent", "name", "folder", "path", "mtime", "size", "user_turns", "in_flight", "archived",
@@ -1452,7 +1456,7 @@ def test_list_flag_prints_the_session_list(monkeypatch):
 
 def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
-    session = tmp_path / ".js" / "sessions" / "agent" / "open" / "session.jsonl"
+    session = tmp_path / ".js" / "sessions" / "-agent" / "open" / "session.jsonl"
     session.parent.mkdir(parents=True)
     session.touch()
     ready = tmp_path / "ready"
@@ -1460,7 +1464,7 @@ def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypat
         "import sys,time\n"
         "from pathlib import Path\n"
         "from js.session_catalog import acquire_session\n"
-        "acquire_session(Path(sys.argv[1]))\n"
+        "lease = acquire_session(Path(sys.argv[1]))\n"
         "Path(sys.argv[2]).touch()\n"
         "time.sleep(30)\n"
     )

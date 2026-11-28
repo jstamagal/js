@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from js import memory, paths, session_catalog as C
+from js import memory, paths
 from js.session_catalog import (
     acquire_session,
     catalog_sessions,
@@ -63,7 +62,7 @@ def test_catalog_lists_chats_subagent_runs_and_swarm_members_with_exact_stats(tm
 
 def test_metadata_round_trips_without_becoming_a_model_message(tmp_path):
     root = tmp_path / "sessions"
-    session = root / "-proj" / "derived" / "key" / "session.jsonl"
+    session = root / "-proj" / "derived-key" / "session.jsonl"
     _message(session, "user", "hello")
     record_session_start(
         session,
@@ -131,35 +130,35 @@ def test_liveness_tracks_acquire_release_and_concurrent_opens(tmp_path):
     assert session_in_flight(session) is False
 
 
-def test_stale_pid_is_pruned_and_mtime_never_implies_liveness(tmp_path):
-    session = tmp_path / "sessions" / "-proj" / "stale" / "session.jsonl"
+def _hold_in_subprocess(chat: Path, seconds: float) -> subprocess.Popen:
+    """Another process holds ``chat``'s directory shared for ``seconds``."""
+    code = f"""
+import fcntl, os, time
+fd = os.open({str(chat)!r}, os.O_RDONLY | os.O_DIRECTORY)
+fcntl.flock(fd, fcntl.LOCK_SH)
+print("held", flush=True)
+time.sleep({seconds})
+"""
+    process = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    assert process.stdout is not None and process.stdout.readline().strip() == "held"
+    return process
+
+
+def test_another_process_holding_the_chat_is_in_flight_until_it_ends(tmp_path):
+    session = tmp_path / "sessions" / "-proj" / "held" / "session.jsonl"
     session.parent.mkdir(parents=True)
     session.touch()
     os.utime(session, None)
 
-    state_path = C.liveness_paths(session)[0]
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "opens": [
-                    {
-                        "token": "crashed",
-                        "pid": 999_999_999,
-                        "process_start": None,
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-
+    process = _hold_in_subprocess(session.parent, 30)
+    try:
+        assert session_in_flight(session) is True
+        assert catalog_sessions(tmp_path / "sessions")[0]["in_flight"] is True
+    finally:
+        process.kill()
+        process.wait(timeout=5)
+    # A process that is gone holds nothing, however recently it wrote.
     assert session_in_flight(session) is False
-    assert catalog_sessions(tmp_path / "sessions")[0]["in_flight"] is False
-    # Inspection is read-only; the next acquire prunes the dead opener.
-    acquire_session(session).release()
-    assert not state_path.exists()
 
 
 def test_exited_unreaped_opener_is_not_in_flight(tmp_path):
@@ -207,21 +206,9 @@ def test_context_manager_releases_liveness(tmp_path):
     assert session_in_flight(session) is False
 
 
-# --- read-only, tri-state liveness -------------
+# --- liveness is a held lock, and leaves no file behind -------------
 
 import pytest  # noqa: E402
-
-
-def _sidecars(session: Path) -> tuple[Path, Path]:
-    state, lock = C._sidecar_paths(session)
-    state.parent.mkdir(parents=True, exist_ok=True)
-    return state, lock
-
-
-def _state_live(session: Path) -> None:
-    state, _ = _sidecars(session)
-    state.write_text(json.dumps({"version": C._LIVENESS_VERSION, "opens": [
-        {"pid": os.getpid(), "process_start": C._process_start(os.getpid()), "token": "alive"}]}))
 
 
 @pytest.fixture
@@ -232,78 +219,50 @@ def session(tmp_path):
     return path
 
 
-def test_no_state_file_is_idle_and_inspecting_creates_no_lock(session):
+def _files_in_home() -> set[Path]:
+    return {path for path in paths.home().rglob("*") if path.is_file()}
+
+
+def test_inspecting_and_holding_a_chat_writes_no_file(session):
+    before = _files_in_home()
     assert session_in_flight(session) is False
-    assert not C.liveness_paths(session)[1].exists()
-
-
-def test_the_liveness_state_and_its_lock_sit_under_the_lock_directory(session):
     with acquire_session(session):
-        state, lock = C.liveness_paths(session)
-        assert state.is_file() and lock.is_file()
-        assert state.is_relative_to(paths.locks_dir()) and lock.is_relative_to(paths.locks_dir())
+        assert session_in_flight(session) is True
+    assert _files_in_home() == before
     assert sorted(path.name for path in session.parent.iterdir()) == ["session.jsonl"]
 
 
-@pytest.mark.parametrize("data", [
-    b"{", b"\xff", b"null", b"[]", b'{"version":999,"opens":[]}',
-    b'{"version":1,"opens":[42]}', b'{"version":1,"opens":[{"pid":"bad"}]}',
-    b'{"version":1,"opens":[{"pid":true}]}', b'{"version":1}',
-    b'{"version":1,"opens":[{"pid":0}]}', b'{"version":1,"opens":[{"pid":-3}]}',
-    b'{"version":1,"opens":[{"pid":999999999,"process_start":7}]}',
-    b'{"version":1,"opens":[{"pid":1' + b'0' * 100 + b'}]}',
-])
-def test_unparseable_state_is_unknown(session, data):
-    state, lock = _sidecars(session)
-    state.write_bytes(data)
-    assert session_in_flight(session) is None
-    assert not lock.exists()
+def test_deleting_the_cache_does_not_make_a_live_chat_look_idle(session):
+    import shutil
+
+    with acquire_session(session):
+        shutil.rmtree(paths.cache_root(), ignore_errors=True)
+        assert session_in_flight(session) is True
 
 
-def test_a_read_only_directory_lists_and_reports_live_without_a_lock(session):
-    _state_live(session)
+def test_a_read_only_directory_lists_and_reports_live(session):
+    process = _hold_in_subprocess(session.parent, 30)
     session.parent.chmod(0o555)
     try:
         assert session_in_flight(session) is True
         assert catalog_sessions(session.parent.parent.parent)[0]["in_flight"] is True
-        assert not _sidecars(session)[1].exists()
     finally:
         session.parent.chmod(0o700)
+        process.kill()
+        process.wait(timeout=5)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
-def test_an_unreadable_state_is_unknown_and_the_listing_survives(session):
-    _state_live(session)
-    state, _ = _sidecars(session)
-    state.chmod(0)
+def test_a_chat_that_cannot_be_opened_is_unknown_and_the_listing_survives(session):
+    session.parent.chmod(0)
     try:
         assert session_in_flight(session) is None
-        assert catalog_sessions(session.parent.parent.parent)[0]["in_flight"] is False
     finally:
-        state.chmod(0o600)
-
-
-@pytest.mark.parametrize("data", [b'{"version":1,"opens":[]}', b'{"version":1,"opens":[{"pid":999999999}]}'])
-def test_well_formed_state_with_no_live_opener_is_idle(session, data):
-    _sidecars(session)[0].write_bytes(data)
-    assert session_in_flight(session) is False
+        session.parent.chmod(0o700)
+    assert catalog_sessions(session.parent.parent.parent)[0]["in_flight"] is False
 
 
 def test_a_symlink_loop_is_unknown_not_a_crash(tmp_path):
     loop = tmp_path / "loop.jsonl"
     loop.symlink_to(loop)
-    # No liveness record exists beside this unresolvable journal.
     assert session_in_flight(loop) is False
-
-
-def test_a_symlink_loop_still_honors_its_liveness_sidecar(tmp_path):
-    loop = tmp_path / "loop.jsonl"
-    loop.symlink_to(loop)
-    _state_live(loop)
-    assert session_in_flight(loop) is True
-
-
-def test_a_live_pid_with_a_malformed_start_is_unknown(session):
-    _sidecars(session)[0].write_text(json.dumps(
-        {"version": 1, "opens": [{"pid": os.getpid(), "process_start": 42}]}))
-    assert session_in_flight(session) is None

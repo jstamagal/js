@@ -274,9 +274,13 @@ def test_wipe_starts_the_totals_again(tmp_path, monkeypatch, capsys):
     cfg = _priced_cfg(tmp_path)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(100, 10))])
 
-    _repl(cfg, monkeypatch, ["/wipe"])
+    cfg.prompts_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
+    state = run_async(monkeypatch, cfg, ["/wipe"])
 
-    assert usage.totals(Path(cfg.session_file)).calls == 0
+    # The chat it left keeps what it was charged; the new one starts at zero.
+    assert usage.totals(Path(cfg.session_file)).calls == 1
+    assert usage.totals(state.switch_session.path).calls == 0
 
 
 def test_concurrent_charges_leave_the_file_with_the_final_totals(tmp_path):

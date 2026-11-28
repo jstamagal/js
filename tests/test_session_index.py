@@ -6,6 +6,7 @@ runs in the tmp HOME the conftest installs."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -134,14 +135,14 @@ def test_rebuilding_the_index_keeps_sessions_with_lone_surrogates_searchable(tmp
     assert path.read_bytes() == source
 
 
-def test_a_wiped_session_is_catalogued_where_it_moved_and_a_deleted_one_leaves(tmp_path):
-    wiped = _session(tmp_path / "a")
-    _say(wiped, "hello", "hi")
+def test_a_deleted_session_leaves_the_catalog(tmp_path):
+    kept = _session(tmp_path / "a")
+    _say(kept, "hello", "hi")
     deleted = _session(tmp_path / "b")
     _say(deleted, "bye", "ok")
-    moved = M.wipe(wiped)
+    assert set(_by_path(session_index.catalog())) == {_key(kept), _key(deleted)}
     deleted.unlink()
-    assert set(_by_path(session_index.catalog())) == {_key(moved)}
+    assert set(_by_path(session_index.catalog())) == {_key(kept)}
 
 
 def test_subagent_runs_and_titles_are_catalogued(tmp_path):
@@ -306,20 +307,16 @@ def test_a_catalog_walk_that_hits_a_damaged_search_index_rebuilds_it(tmp_path):
     assert set(_search("gamma")) == {_key(second)}
 
 
-def test_a_failed_rebuild_lock_closes_its_stream(tmp_path):
+def test_a_failed_rebuild_lock_closes_its_descriptor_and_makes_no_file(tmp_path):
     lock = session_index._RebuildLock(tmp_path / "index.sqlite")
-    opened = []
-    real_open = open
+    before = set(os.listdir("/proc/self/fd"))
+    entries = set(tmp_path.iterdir())
 
-    def spy(*args, **kwargs):
-        stream = real_open(*args, **kwargs)
-        opened.append(stream)
-        return stream
-
-    with patch("builtins.open", spy), patch.object(fcntl, "flock", side_effect=PermissionError("no")):
+    with patch.object(fcntl, "flock", side_effect=PermissionError("no")):
         with pytest.raises(PermissionError):
             lock.__enter__()
-    assert opened and all(stream.closed for stream in opened)
+    assert set(os.listdir("/proc/self/fd")) <= before
+    assert set(tmp_path.iterdir()) == entries
 
 
 class _Corrupt(sqlite3.DatabaseError):

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from turn_driver import one_turn
 
-from js.toolkit import ToolContext, call_tool, fs, patch, undo
+from js.toolkit import ToolContext, fs, patch
 from js.toolkit.registry import build_default_registry
 
 
@@ -124,8 +124,11 @@ def test_mode_restore_failure_retains_persisted_snapshot(tmp_path, monkeypatch, 
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "chmod", fail)
+        patch.setattr(os, "fchmod", fail)
         assert fs.undo(str(target), context=context) == "ERROR: injected chmod failure"
-    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    # Nothing half restored is left: not the target, not the copy built beside it.
+    assert not target.exists()
+    assert not [path for path in tmp_path.iterdir() if path.name.startswith(".")]
     context = _persistent_context(tmp_path, "chmod-retry")
     assert fs.undo(str(target), context=context).startswith("restored")
     assert secret.read_bytes() == b"private"
@@ -208,13 +211,14 @@ def test_failed_undo_retains_snapshot_for_retry(tmp_path, monkeypatch, restart, 
             target.write_text("changed")
     entries = _index(context)
     copies = _copies(context)
-    method = {"file": "write_bytes", "directory": "write_bytes", "symlink": "symlink_to", "missing": "unlink"}[kind]
+    owner, method = {"file": (fs, "_build_file"), "directory": (fs, "_build_file"),
+                     "symlink": (Path, "symlink_to"), "missing": (Path, "unlink")}[kind]
 
     def fail(*args, **kwargs):
         raise PermissionError("injected restore failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, method, fail)
+        patch.setattr(owner, method, fail)
         assert fs.undo(str(target), context=context) == "ERROR: injected restore failure"
     assert context.undo.count(target) == 1
     assert _index(context) == entries
@@ -306,58 +310,6 @@ def test_corrupt_persisted_snapshot_costs_one_undo_entry(tmp_path):
     assert discarded.startswith(f"ERROR: discarded unusable snapshot for {target}:")
     assert restored.startswith(f"restored {target}")
     assert target.read_text(encoding="utf-8") == "zero\n"
-
-
-def test_snapshot_store_evicts_oldest_entry_at_count_cap(tmp_path, monkeypatch):
-    monkeypatch.setattr(undo, "_SNAPSHOT_MAX_ENTRIES", 2)
-    target = tmp_path / "bounded.txt"
-    context = _persistent_context(tmp_path, "bounded")
-    for body in ("zero\n", "one\n", "two\n"):
-        target.write_text(body, encoding="utf-8")
-        context.snapshot(target)
-
-    persisted = _copies(context)
-    restarted = _persistent_context(tmp_path, "bounded")
-    target.write_text("three\n", encoding="utf-8")
-    latest = fs.undo("bounded.txt", context=restarted)
-    older = fs.undo("bounded.txt", context=restarted)
-
-    assert len(persisted) == 2
-    assert latest.startswith(f"restored {target}")
-    assert older.startswith(f"restored {target}")
-    assert target.read_text(encoding="utf-8") == "one\n"
-
-
-def test_oversized_snapshot_stays_bounded_and_warns_that_restart_undo_is_unavailable(tmp_path, monkeypatch):
-    monkeypatch.setattr(undo, "_SNAPSHOT_MAX_DISK_BYTES", 1024 * 1024)
-    target = tmp_path / "oversized.txt"
-    original = "x" * (1024 * 1024 + 1)
-    target.write_text(original, encoding="utf-8")
-    first_process = ToolContext(
-        cwd=tmp_path,
-        max_file_bytes=2 * 1024 * 1024,
-        max_read_bytes=2 * 1024 * 1024,
-    )
-    first_process.configure_snapshot_store(tmp_path / "sessions" / "oversized" / "session.jsonl")
-    fs.fs_read("oversized.txt", show_line_numbers=False, context=first_process)
-    patch_tool = build_default_registry().resolve("patch")
-
-    result = call_tool(
-        patch_tool,
-        {"file_path": "oversized.txt", "old_string": original, "new_string": "changed\n"},
-        first_process,
-    )
-    persisted = _index(first_process)
-    assert [line["kind"] for line in persisted] == ["unavailable"]
-    assert not _copies(first_process)
-    second_process = _persistent_context(tmp_path, "oversized")
-    restarted_undo = fs.undo("oversized.txt", context=second_process)
-
-    assert result.endswith(
-        "WARNING: snapshot exceeds the 1 MiB session undo cap; this undo is available only until the process exits"
-    )
-    assert restarted_undo.startswith(f"ERROR: discarded unusable snapshot for {target}:")
-    assert target.read_text(encoding="utf-8") == "changed\n"
 
 
 def test_an_undo_copy_is_the_file_under_its_path_named_by_the_time(tmp_path):

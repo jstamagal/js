@@ -90,39 +90,19 @@ def _other_sessions(cfg) -> list:
     return sorted(path for path in cfg.session_file.parent.parent.glob("*/session.jsonl") if path != cfg.session_file)
 
 
-def test_wipe_moves_the_conversation_to_a_new_session_and_clears_it_here(tmp_path, monkeypatch):
+def test_wipe_leaves_the_chat_and_continues_in_a_new_one(tmp_path, monkeypatch):
     cfg = repl_cfg(tmp_path, monkeypatch)
     append_message(cfg.session_file, {"role": "user", "content": "old"})
     turns = record_turns(monkeypatch)
-    session_after_wipe: list[bool] = []
 
-    async def typing(enter):
-        await enter("/wipe")
-        session_after_wipe.append(cfg.session_file.exists())
-        await enter("new")
+    state = run_async(monkeypatch, cfg, ["/wipe", "new"])
 
-    run_async(monkeypatch, cfg, typing)
-
-    assert session_after_wipe == [False]
-    [turn] = turns
-    assert [message["content"] for message in turn.messages] == ["new"]
-    moved = _other_sessions(cfg)
-    assert len(moved) == 1
-    assert load_messages(moved[0]) == [{"role": "user", "content": "old"}]
-
-
-def test_each_wipe_keeps_its_conversation_in_a_session_of_its_own(tmp_path, monkeypatch):
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    append_message(cfg.session_file, {"role": "user", "content": "first"})
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/wipe", "second", "/wipe"], wait=True)
-
-    assert [turn.messages[-1]["content"] for turn in turns] == ["second"]
-    kept = sorted(load_messages(path)[0]["content"] for path in _other_sessions(cfg))
-    assert kept == ["first", "second"]
-    assert not list(cfg.session_file.parent.glob("*.bak*"))
-
+    # The REPL ends to start again in the new chat; nothing ran here after it.
+    assert turns == []
+    assert load_messages(cfg.session_file) == [{"role": "user", "content": "old"}]
+    [fresh] = _other_sessions(cfg)
+    assert state.switch_session.path == fresh
+    assert load_messages(fresh) == []
 
 def test_unknown_commands_that_share_prefixes_are_refused_not_swallowed(tmp_path, monkeypatch):
     cfg = repl_cfg(tmp_path, monkeypatch)

@@ -1,5 +1,6 @@
 """Latest-session lookup skips candidates removed during discovery."""
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ from js import toolstats
 
 
 def session(data_dir, name, modified, agent="worker"):
-    path = data_dir / "sessions" / "project" / name / "session.jsonl"
+    path = data_dir / "sessions" / "-project" / name / "session.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"kind": "session_metadata", "agent": agent}) + "\n")
     os.utime(path, (modified, modified))
@@ -30,13 +31,14 @@ def test_disappearing_stat_candidate_does_not_hide_next_session(tmp_path, monkey
             stat_counts[path] = stat_counts.get(path, 0) + 1
         if path == newest:
             newest.unlink()
-            raise FileNotFoundError(str(path))
+            raise FileNotFoundError(errno.ENOENT, "gone", str(path))
         return real_stat(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", stat)
-    expected = older if agent else tmp_path / "sessions" / "project" / "other" / "session.jsonl"
+    expected = older if agent else tmp_path / "sessions" / "-project" / "other" / "session.jsonl"
     assert toolstats.latest_session(tmp_path, agent) == expected
-    assert set(stat_counts.values()) == {1}
+    # Discovery asks each record exists, then its time is read once: no retry loop.
+    assert max(stat_counts.values()) <= 2
 
 
 @pytest.mark.parametrize("keep_older", [False, True])
@@ -49,7 +51,7 @@ def test_disappearing_agent_read_skips_to_next_or_none(tmp_path, monkeypatch, ke
     def read(path, *args, **kwargs):
         if path == newest:
             newest.unlink()
-            raise FileNotFoundError(str(path))
+            raise FileNotFoundError(errno.ENOENT, "gone", str(path))
         return real_read(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", read)
