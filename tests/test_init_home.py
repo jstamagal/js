@@ -424,3 +424,13 @@ def test_full_is_refused_in_the_home(where):
         _init(home, "--full")
     assert refused.value.code == 2
     assert not (home / "jsrc").exists()
+
+
+def test_a_stock_skill_the_user_keeps_in_the_shared_directory_is_not_laid(where):
+    _work, home = where
+    shared = home / ".agents" / "skills" / "grilling"
+    shared.mkdir(parents=True)
+    (shared / "SKILL.md").write_text("---\nname: grilling\ndescription: mine\n---\nmine\n")
+    assert _init(home) == 0
+    assert not (home / "skills" / "grilling").exists()
+    assert (home / "skills" / "handoff" / "SKILL.md").is_file()

@@ -121,6 +121,13 @@ def lay(home: Path, *, force: bool = False) -> Laid:
     laid = Laid()
     blocked: set[str] = set()
     stock_dirs, stock_files = _stock()
+    # A skill the user already keeps in the cross-client directory is the one
+    # js loads; a stock copy of the same name in the home would only make js
+    # announce the clash on every start.
+    shared = paths.shared_skills_dir()
+    blocked.update(rel for rel in stock_dirs
+                   if Path(rel).parent == Path("skills") and (shared / Path(rel).name).is_dir())
+    laid.kept.extend(sorted(rel + "/" for rel in blocked))
     for rel in stock_dirs:
         if _under_kept(rel, blocked):
             continue
