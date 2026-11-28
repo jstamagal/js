@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import os
 from collections.abc import Callable
+from pathlib import Path
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.styles import Style
@@ -203,10 +205,10 @@ def status_line(
 
 
 def session_short(session_file) -> str:
-    """The session as the bar names it: the first 8 hex chars of a generated
-    `<timestamp>-<hex>` stem, else the whole stem, the name it was given."""
-    stem = getattr(session_file, "stem", "") or ""
-    return stem.rsplit("-", 1)[-1][:8] if session_store.is_generated(stem) else stem
+    """The session as the bar names it: its chat's name."""
+    if not session_file or Path(session_file) == Path(os.devnull):
+        return ""
+    return session_store.chat_label(Path(session_file))
 
 
 def _cut(text: str, room: int) -> str:

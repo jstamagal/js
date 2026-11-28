@@ -133,14 +133,14 @@ class Session:
 
     @cached_property
     def stem(self) -> str:
-        """The session file's name without its suffix."""
-        return Path(self.path).stem
+        """The chat's own name: its directory's."""
+        return session_store.chat_label(Path(self.path))
 
     @property
     def name(self) -> str | None:
         """The name `--session` takes for a session that was given one; None
         for a generated name."""
-        if not self.path or not session_store.is_named(self.stem):
+        if not self.path or not session_store.is_named(Path(self.path)):
             return None
         return session_store.display_name(Path(self.path))
 
@@ -185,10 +185,10 @@ class KindRules:
 def kind(session: Session, rules: KindRules | None = None) -> str:
     """Subagent and script-started runs first, then empty (nothing came back),
     then quick (one message, at most two tool calls, a short final reply). A
-    subagent run filed before mode and parent were recorded is known by its
-    task name. ``rules`` default to the current settings."""
+    subagent run is also known by where it is filed, and a `task` chat by its
+    name. ``rules`` default to the current settings."""
     if (session.mode == "subagent" or session.parent is not None
-            or session_store.is_task(session.stem)):
+            or session_store.is_subagent(Path(session.path)) or session_store.is_task(session.stem)):
         return SUBAGENT
     rules = KindRules.current() if rules is None else rules
     if session.mode in rules.script_modes:

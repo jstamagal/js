@@ -41,7 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import archive, memory, session_index, session_store, settings
+from . import archive, memory, paths, session_index, session_store, settings
 from .text_bytes import well_formed
 
 USER = "you"
@@ -284,7 +284,7 @@ class _Transcript:
         if self.command is None and isinstance(record.get("command"), list):
             self.command = [str(part) for part in record["command"]]
         if self.parent is None and isinstance(record.get("parent_session"), str):
-            self.parent = record["parent_session"]
+            self.parent = str(session_store.linked_file(record["parent_session"]))
         if isinstance(record.get("model"), str) and record["model"]:
             self.last_stamp = {"model": record["model"]}
             if isinstance(record.get("provider"), str) and record["provider"]:
@@ -509,8 +509,9 @@ def _write(path: Path, text: str) -> None:
 
 
 def refresh_lock_path(session_file: Path) -> Path:
-    """The lock `refresh` holds while it rebuilds `session_file`'s `.txt`."""
-    return Path(f"{session_file}.refresh.lock")
+    """The lock `refresh` holds while it rebuilds `session_file`'s `.txt`,
+    under the home's lock directory (`paths.lock_file`)."""
+    return paths.lock_file(Path(session_file), "refresh")
 
 
 def refresh(session_file: Path) -> None:
@@ -522,12 +523,14 @@ def refresh(session_file: Path) -> None:
     if not settings.live_value("SESSION_TEXT_AUTO_REFRESH"):
         return
     session_file = Path(session_file)
-    if session_file.suffix != session_store.SUFFIX:
+    if not session_store.is_session_file(session_file):
         return
     key = session_store.file_key(str(session_file))
     with _lock:
         try:
-            guard = open(refresh_lock_path(session_file), "a+b")  # noqa: SIM115 - held through publication
+            lock = refresh_lock_path(session_file)
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            guard = open(lock, "a+b")  # noqa: SIM115 - held through publication
         except OSError:
             return
         with guard:

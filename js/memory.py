@@ -27,7 +27,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from . import history_record, message_times, messages as msgs, output, session_store, session_text
+from . import (
+    history_record,
+    media,
+    message_times,
+    messages as msgs,
+    output,
+    paths,
+    session_store,
+    session_text,
+)
 
 SCHEMA_VERSION = 1
 
@@ -51,8 +60,9 @@ class _Snapshot(list):
 
 
 def save_lock_path(path: Path) -> Path:
-    """The lock `_save_lock` takes for the session in `path`."""
-    return Path(f"{_file_key(path)}.save.lock")
+    """The lock `_save_lock` takes for the session in `path`, under the
+    home's lock directory (`paths.lock_file`)."""
+    return paths.lock_file(Path(_file_key(path)), "save")
 
 
 @contextlib.contextmanager
@@ -61,8 +71,9 @@ def _save_lock(path: Path):
     if path == Path(os.devnull):
         yield
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(save_lock_path(path), "a+b") as guard:
+    lock = save_lock_path(path)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a+b") as guard:
         fcntl.flock(guard.fileno(), fcntl.LOCK_EX)
         yield
 
@@ -301,6 +312,8 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
     replay policy.
     """
     memory_file = Path(memory_file)
+    if memory_file != Path(os.devnull):
+        media.adopt(session_store.chat_of(memory_file))
     try:
         with _open_locked(memory_file, "r") as stream:
             messages, skipped_versions = _replay(memory_file)
@@ -1045,19 +1058,22 @@ def compaction_mark(live: list[dict], keep_from: int, *, summary: str, forced: b
 
 
 def wipe(memory_file: Path) -> Path | None:
-    """Move the memory file, its transcript, and subagent runs to a new session
-    under a fresh name in the same directory, leaving ``memory_file`` gone. Returns
-    the new session's path, or None when there was nothing to move."""
+    """Move the conversation of the chat ``memory_file`` is the record of (its
+    record, transcript, images and subagent runs) to a new chat in the same
+    project directory, of the same kind (`repl` for a named chat), leaving
+    ``memory_file`` gone. The chat's logs, undo copies and spilled results
+    stay with it. Returns the new session's path, or None when there was
+    nothing to move."""
     if memory_file == Path(os.devnull) or not memory_file.exists():
         return None
-    moved = session_store.reserve(memory_file.parent)
+    chat = session_store.chat_of(memory_file)
+    moved_chat = session_store.claim_dir(session_store.folder_for_chat(memory_file),
+                                         session_store.chat_kind(chat.name) or "repl")
+    moved = session_store.session_file_of(moved_chat)
     os.replace(memory_file, moved)
-    text = session_store.text_path(memory_file)
-    if text.exists():
-        os.replace(text, session_store.text_path(moved))
-    runs = session_store.subagent_folder(memory_file)
-    if runs.exists():
-        os.replace(runs, session_store.subagent_folder(moved))
+    for name in (paths.TEXT_FILE, paths.IMAGES_DIR, paths.AGENTS_DIR):
+        if (chat / name).exists():
+            os.replace(chat / name, moved_chat / name)
     session_text.forget(memory_file)
     return moved
 

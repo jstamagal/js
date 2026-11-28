@@ -17,6 +17,7 @@ from . import (
     model_profiles,
     paths,
     secret_patterns,
+    session_store,
     settings,
     snippets,
 )
@@ -481,6 +482,7 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None) -
     environ = dict(os.environ)
     environ["JS_SHELL"] = shutil.which(program) or program
     environ["JS_HOME"] = str(paths.home())
+    environ["JS_WORK"] = str(session_store.work_dir(getattr(cfg, "agent_id", ""), getattr(cfg, "session_file", None)))
     # JS_ROOT is where js itself is: the directory holding the js package,
     # defaults/ and tools/, so a prompt reaches `$JS_ROOT/tools/envctx.c`
     # wherever js is installed.

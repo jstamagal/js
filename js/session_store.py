@@ -1,32 +1,34 @@
-"""Where session files live and how a name finds one.
+"""Where chats live and how a name finds one.
 
-Sessions are filed by the project they were started in
+Chats are filed by the project they were started in
 (`paths.project_namespace`: the project root, or the start directory outside
-any project):
+any project), one directory each (`paths.chat_dir`):
 
-    ~/.js/sessions/<slug>/<name>.jsonl     the record, append-only
-    ~/.js/sessions/<slug>/<name>.txt       its readable transcript (js.session_text)
-    ~/.js/sessions/<slug>/<name>/          that session's subagent runs
+    ~/.js/sessions/<slug>/<chat>/session.jsonl   the record, append-only
+    ~/.js/sessions/<slug>/<chat>/session.txt     its readable transcript (js.session_text)
+    ~/.js/sessions/<slug>/<chat>/agents/<name>-NN/   each subagent run it started
 
 The slug is the project's absolute path with `/` and `_` replaced by `-`, so
-every folder name starts with `-`: a run in `~/monorepo/packages/dingus` files
-its sessions in `-home-me-monorepo`. Each session's start record holds the
-directory it started in. A generated name is `YYYY-MM-DDTHHMM-xxxx` in local
-time; `ls` order is time order.
+every project directory's name starts with `-`: a run in
+`~/monorepo/packages/dingus` files its chats in `-home-me-monorepo`. Each
+chat's start record holds the directory it started in. A generated name is
+`<kind>-YYYY-MM-DD-HH-MM` in local time, `-2`, `-3` for later chats of that
+kind in that minute; js claims it by creating the directory. A name a caller
+gives (`--session NAME`, a swarm spec's `session`) is the directory's name
+as given. A swarm run has a directory of its own, kind `swarm`, holding one
+directory per member.
 
-A name resolves in the project's folder first, then in the start directory's
-own folder (sessions filed before they were filed by project stay there),
-then in every folder. A name found in more than one other folder is refused
-with the paths. A generated name also resolves from a unique tail of at least
-four characters (`6d65`), the same way; among several in one folder, the one
-started in this directory wins.
+A name resolves in the project's directory first, then in the start
+directory's own, then in every project's; in each, a swarm run's members are
+found by their own names too. A name found in more than one other place is
+refused with the paths.
 
 Every record of a session file carries an `id`, eight hex digits unique within
 the file, and a `parent`. The message and mark records form the conversation
 path: each one's parent is the id of the message or mark before it in the file,
 null for the first. A start or title record's parent is the message or mark it
 was written after; nothing names it as parent. `id` and `parent` are the first
-two keys of every record `append` writes. A branch is a new file whose copied
+two keys of every record `append` writes. A branch is a new chat whose copied
 records keep their ids, so the parent's message it split at is named by id.
 """
 
@@ -42,47 +44,34 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import archive, messages as msgs, paths
+from . import archive, media, messages as msgs, paths
 
 if TYPE_CHECKING:
     from .config import Config
 
-SUFFIX = ".jsonl"
-TEXT_SUFFIX = ".txt"
-_GENERATED = (
-    re.compile(r"\d{4}-\d{2}-\d{2}T\d{4}-[0-9a-f]{4}"),
-    # Before this layout: UTC timestamp to the microsecond and 16 hex digits.
-    re.compile(r"\d{8}T\d{12}Z-[0-9a-f]{16}"),
-)
-_TASK = (
-    re.compile(r"task-\d+-[0-9a-f]{4}"),
-    # Before this layout: milliseconds and 16 hex digits.
-    re.compile(r"task-\d+-[0-9a-f]{16}"),
-)
-_TAIL_MIN = 4
+SESSION_FILE = paths.SESSION_FILE
+_GENERATED = re.compile("(?:" + "|".join(paths.CHAT_KINDS) + r")-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?")
+_SUBAGENT = re.compile(r".+-\d{2,}")
 # The kind of a session's start record (`js.session_catalog.record_session_start`).
 START_KIND = "session_metadata"
-_RESERVE_TRIES = 64
+_CLAIM_TRIES = 1000
 
 
 class AmbiguousSession(ValueError):
-    """A session name that more than one folder holds."""
+    """A session name that more than one place holds."""
 
     def __init__(self, session: str, found: list[Path]) -> None:
         self.found = found
         super().__init__(msgs.SESSION_AMBIGUOUS.said(session=session, paths=", ".join(str(p) for p in found)))
 
 
-def slug(directory: Path | str) -> str:
-    """The folder name for sessions filed under `directory`."""
-    absolute = str(Path(directory).expanduser().resolve(strict=False))
-    return absolute.replace("/", "-").replace("_", "-")
+slug = paths.project_slug
 
 
 def folder_for(directory: Path | str) -> Path:
@@ -90,13 +79,13 @@ def folder_for(directory: Path | str) -> Path:
 
 
 def project_folder(directory: Path | str) -> Path:
-    """The folder for sessions started in `directory`: its project's
+    """The directory for chats started in `directory`: its project's
     (`paths.project_namespace`)."""
     return folder_for(paths.project_namespace(Path(directory).expanduser()))
 
 
 def is_folder_name(name: str) -> bool:
-    """Whether a sessions/ entry name is a start-directory folder."""
+    """Whether a sessions/ entry name is a project directory."""
     return name.startswith("-")
 
 
@@ -109,72 +98,158 @@ def folders() -> list[Path]:
     return [entry for entry in entries if is_folder_name(entry.name) and entry.is_dir()]
 
 
-def generated_name(now: float | None = None) -> str:
-    stamp = datetime.fromtimestamp(time.time() if now is None else now)
-    return f"{stamp:%Y-%m-%dT%H%M}-{secrets.token_hex(2)}"
+def folder_for_chat(session_file: Path) -> Path:
+    """The project directory the chat of `session_file` is filed in."""
+    try:
+        relative = Path(session_file).relative_to(paths.sessions_root())
+    except ValueError:
+        return chat_of(session_file).parent
+    return paths.sessions_root() / relative.parts[0]
 
 
-def task_name(now: float | None = None) -> str:
-    return f"task-{int(time.time() if now is None else now)}-{secrets.token_hex(2)}"
+def chat_of(session_file: Path) -> Path:
+    """The chat directory of `session_file`."""
+    return Path(session_file).parent
 
 
-def is_generated(stem: str) -> bool:
-    return any(pattern.fullmatch(stem) for pattern in _GENERATED)
+def session_file_of(chat: Path) -> Path:
+    return Path(chat) / SESSION_FILE
 
 
-def is_task(stem: str) -> bool:
-    """Whether a session file's stem is a subagent run's task name."""
-    return any(pattern.fullmatch(stem) for pattern in _TASK)
+def is_session_file(path: Path) -> bool:
+    """Whether `path` names a chat's record, by its name."""
+    return Path(path).name == SESSION_FILE
 
 
-def is_named(stem: str) -> bool:
-    """Whether a session file's stem is a name someone gave it (`--session
-    NAME`): neither a generated name nor a subagent run's task name."""
-    return bool(stem) and not is_generated(stem) and not is_task(stem)
+def chat_label(session_file: Path) -> str:
+    """The chat's own name: its directory's."""
+    return chat_of(session_file).name
 
 
-def subagent_folder(parent_file: Path) -> Path:
-    """Where the subagent runs of the session in `parent_file` are filed."""
-    return parent_file.with_suffix("")
+def is_generated(name: str) -> bool:
+    """Whether a chat name is one js generated (`paths.chat_name`)."""
+    return bool(_GENERATED.fullmatch(name))
+
+
+def is_subagent(session_file: Path) -> bool:
+    """Whether `session_file` is a subagent run's, by where it is filed."""
+    chat = chat_of(session_file)
+    return chat.parent.name == paths.AGENTS_DIR and bool(_SUBAGENT.fullmatch(chat.name))
+
+
+def is_task(name: str) -> bool:
+    """Whether a chat name is a subagent run's with no parent chat (kind `task`)."""
+    return is_generated(name) and name.startswith("task-")
+
+
+def is_named(session_file: Path) -> bool:
+    """Whether the chat of `session_file` has a name someone gave it
+    (`--session NAME`): neither a generated name nor a subagent run's."""
+    name = chat_label(session_file)
+    return bool(name) and not is_generated(name) and not is_subagent(session_file)
+
+
+def chat_kind(name: str) -> str | None:
+    """The kind a generated chat name starts with, None for any other name."""
+    return name.split("-", 1)[0] if is_generated(name) else None
 
 
 def text_path(session_file: Path) -> Path:
-    return session_file.with_suffix(TEXT_SUFFIX)
+    return chat_of(session_file) / paths.TEXT_FILE
 
 
 def restore_rotated(session_file: Path) -> bool:
-    """Bring a rotated session (`js rotate`) back to its live path, its
-    `.txt` with it, and say so on stderr. True when it was rotated."""
+    """Bring a rotated chat (`js rotate`) back to its live paths, every file
+    of its directory, and say so on stderr. True when its record was rotated."""
     session_file = Path(session_file)
-    if session_file == Path(os.devnull) or not archive.restore(session_file):
+    if session_file == Path(os.devnull):
         return False
-    archive.restore(text_path(session_file))
-    msgs.warn(msgs.SESSION_RESTORED, path=session_file)
+    rotated = archive.is_archived(session_file)
+    for live in archive.files_under(chat_of(session_file), "*"):
+        if archive.is_archived(live):
+            archive.restore(live)
+    if rotated:
+        msgs.warn(msgs.SESSION_RESTORED, path=session_file)
+    return rotated
+
+
+def _new_dir(path: Path) -> bool:
+    try:
+        path.mkdir()
+    except FileExistsError:
+        return False
     return True
 
 
-def reserve(folder: Path, make_name: Callable[[], str] = generated_name) -> Path:
-    """Create a new empty session file in `folder` under a fresh name."""
+def _claimed(chat: Path) -> Path:
+    session_file = session_file_of(chat)
+    with session_file.open("x", encoding="utf-8"):
+        pass
+    return session_file
+
+
+def claim_dir(folder: Path, kind: str, now: float | None = None) -> Path:
+    """Claim a new directory of `kind` in `folder` under a generated name
+    (`paths.chat_name`). The name is held by creating the directory, so two
+    processes never get the same one."""
+    started = datetime.fromtimestamp(time.time() if now is None else now)
     folder.mkdir(parents=True, exist_ok=True)
-    for _ in range(_RESERVE_TRIES):
-        path = folder / f"{make_name()}{SUFFIX}"
-        try:
-            with path.open("x", encoding="utf-8"):
-                pass
-        except FileExistsError:
-            continue
-        return path
+    for number in range(1, _CLAIM_TRIES + 1):
+        chat = folder / paths.chat_name(kind, started, number)
+        if _new_dir(chat):
+            return chat
     raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=folder))
 
 
+def claim(folder: Path, kind: str, now: float | None = None) -> Path:
+    """Claim a new chat of `kind` in `folder` (`claim_dir`) and return its
+    empty session file."""
+    return _claimed(claim_dir(folder, kind, now))
+
+
+def claim_subagent(parent_chat: Path, agent: str) -> Path:
+    """Claim the next run directory of subagent `agent` in the chat
+    `parent_chat` and return its empty session file."""
+    (Path(parent_chat) / paths.AGENTS_DIR).mkdir(parents=True, exist_ok=True)
+    for number in range(1, _CLAIM_TRIES + 1):
+        chat = paths.subagent_dir(parent_chat, agent, number)
+        if _new_dir(chat):
+            return _claimed(chat)
+    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=Path(parent_chat) / paths.AGENTS_DIR))
+
+
+def named(folder: Path, name: str | Path) -> Path:
+    """The session file of the chat named `name` in `folder`, created empty
+    when it is not there yet."""
+    chat = Path(folder) / name
+    chat.mkdir(parents=True, exist_ok=True)
+    session_file = session_file_of(chat)
+    if not archive.exists(session_file):
+        with session_file.open("a", encoding="utf-8"):
+            pass
+    return session_file
+
+
 def _named(folder: Path, relative: Path) -> Path | None:
-    candidate = folder / relative
+    candidate = folder / relative / SESSION_FILE
     return candidate if archive.exists(candidate) else None
 
 
-def _tails(folder: Path, tail: str) -> list[Path]:
-    return [entry for entry in archive.files_in(folder, f"*{SUFFIX}")
-            if entry.stem.endswith(tail) and is_generated(entry.stem)]
+def _swarms(folder: Path) -> list[Path]:
+    """The swarm run directories in a project's directory."""
+    try:
+        return sorted(entry for entry in folder.glob("swarm-*") if entry.is_dir() and is_generated(entry.name))
+    except OSError:
+        return []
+
+
+def _in(folder: Path, relative: Path) -> list[Path]:
+    """The chats `relative` names in `folder`: the one at that path, else
+    the swarm members of that name."""
+    found = _named(folder, relative)
+    if found is not None:
+        return [found]
+    return [path for swarm in _swarms(folder) if (path := _named(swarm, relative)) is not None]
 
 
 def _one(session: str, found: list[Path]) -> Path | None:
@@ -198,44 +273,24 @@ def started_in(session_file: Path) -> str | None:
     return cwd if isinstance(cwd, str) and cwd else None
 
 
-def _prefer_start(found: list[Path], start: Path | None) -> list[Path]:
-    """`found` narrowed to the sessions started in `start`, when that leaves
-    exactly one; else `found`."""
-    if start is None or len(found) < 2:
-        return found
-    here = str(start)
-    narrowed = [path for path in found if started_in(path) == here]
-    return narrowed if len(narrowed) == 1 else found
-
-
 def find(session: str, relative: Path, current: Path, start: Path | None = None) -> Path | None:
-    """The existing session a validated relative name names, or None.
+    """The session file of the existing chat a validated relative name names,
+    or None.
 
-    `current` is the project's folder and `start` the directory the run
-    started in. Exact names first, in `current`, then in `start`'s own folder
-    (where sessions were filed before they were filed by project), then in
-    every folder; then, for a name of one component, a unique tail of a
-    generated name, in the same order. Among several tail matches in one
-    folder, the one session started in `start` wins."""
+    `current` is the project's directory and `start` the directory the run
+    started in: the chat is looked for in `current`, then in `start`'s own
+    directory, then in every project's; in each, at that path and among its
+    swarm runs' members. More than one in one place, or in the others, is
+    refused."""
     start = None if start is None else Path(start).expanduser().resolve(strict=False)
     own = folder_for(start) if start is not None else None
     near = [current] if own is None or own == current else [current, own]
+    for folder in near:
+        found = _one(session, _in(folder, relative))
+        if found is not None:
+            return found
     others = [folder for folder in folders() if folder not in near]
-    for folder in near:
-        found = _named(folder, relative)
-        if found is not None:
-            return found
-    found = _one(session, [path for folder in others if (path := _named(folder, relative)) is not None])
-    if found is not None:
-        return found
-    tail = relative.with_suffix("").as_posix()
-    if "/" in tail or len(tail) < _TAIL_MIN:
-        return None
-    for folder in near:
-        found = _one(session, _prefer_start(_tails(folder, tail), start))
-        if found is not None:
-            return found
-    return _one(session, _prefer_start([path for folder in others for path in _tails(folder, tail)], start))
+    return _one(session, [path for folder in others for path in _in(folder, relative)])
 
 
 def branch_parent(metadata: Any) -> tuple[str, Any] | None:
@@ -243,11 +298,26 @@ def branch_parent(metadata: Any) -> tuple[str, Any] | None:
     when the record is not a branch's start.
 
     The point is the `message` of the record's `branched_from`: the id of the
-    message record `js.session_catalog.branch_session` split at."""
+    message record `js.session_catalog.branch_session` split at. The file is
+    an absolute path (`linked_file`)."""
     branch = metadata.get("branched_from") if isinstance(metadata, dict) else None
     if not isinstance(branch, dict) or not isinstance(branch.get("session"), str):
         return None
-    return branch["session"], branch.get("message")
+    return str(linked_file(branch["session"])), branch.get("message")
+
+
+def link_name(session_file: Path) -> str:
+    """How one record names another chat's session file: its path under the
+    sessions directory, so the link survives the home moving."""
+    try:
+        return Path(session_file).relative_to(paths.sessions_root()).as_posix()
+    except ValueError:
+        return str(session_file)
+
+
+def linked_file(name: str) -> Path:
+    """The session file a `link_name` names."""
+    return paths.sessions_root() / name
 
 
 def point_label(number: int) -> str:
@@ -256,12 +326,13 @@ def point_label(number: int) -> str:
 
 
 def display_name(session_file: Path, root: Path | None = None) -> str:
-    """The name `--session` takes for this file: its path under its folder, no suffix."""
+    """The name `--session` takes for this file: its chat's path under its
+    project's directory."""
     try:
-        relative = Path(session_file).relative_to(paths.sessions_root() if root is None else root)
+        relative = chat_of(session_file).relative_to(paths.sessions_root() if root is None else root)
     except ValueError:
         return str(session_file)
-    parts = relative.with_suffix("").parts
+    parts = relative.parts
     return "/".join(parts[1:] if len(parts) > 1 else parts)
 
 
@@ -270,7 +341,7 @@ def write_latest(agent_state_dir: Path, session_file: Path) -> None:
     agent_state_dir.mkdir(parents=True, exist_ok=True)
     tmp = agent_state_dir / f".latest.{secrets.token_hex(6)}.tmp"
     tmp.write_text(
-        json.dumps({"session_file": str(session_file), "session_name": display_name(session_file)},
+        json.dumps({"chat": link_name(chat_of(session_file)), "session_name": display_name(session_file)},
                    separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
@@ -283,10 +354,11 @@ def read_latest(agent_state_dir: Path) -> Path | None:
         payload = json.loads((agent_state_dir / "latest.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    session_file = payload.get("session_file") if isinstance(payload, dict) else None
-    if not isinstance(session_file, str) or not archive.exists(Path(session_file)):
+    chat = payload.get("chat") if isinstance(payload, dict) else None
+    if not isinstance(chat, str) or not chat or Path(chat).is_absolute() or ".." in Path(chat).parts:
         return None
-    return Path(session_file)
+    session_file = session_file_of(linked_file(chat))
+    return session_file if archive.exists(session_file) else None
 
 
 # --- record ids ------------------------------------------------------------------
@@ -431,7 +503,8 @@ def file_key(session_file: str) -> str:
 
 def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
     """Append `record` to `session_file` under an exclusive lock, with a fresh
-    id and its parent, and fsync. Returns the record as written. A record for
+    id and its parent, and fsync, and link the images it names into the
+    chat's `images/` (`js.media`). Returns the record as written. A record for
     os.devnull, the file of a session that is not saved, is discarded."""
     session_file = Path(session_file)
     if session_file == Path(os.devnull):
@@ -456,6 +529,9 @@ def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
             if on_path(linked):
                 chain.leaf = linked["id"]
             chain.offset = os.fstat(fd).st_size
+    parts = media.parts_of(linked)
+    if parts:
+        media.link_into(chat_of(session_file), parts)
     return linked
 
 
@@ -514,8 +590,23 @@ def link_file(session_file: Path) -> int:
     return given
 
 
+def work_dir(agent_id: str, session_file: Path | None) -> Path:
+    """The workspace js gives agent ``agent_id`` in the chat of
+    ``session_file`` (`paths.chat_work_dir`), made when missing; a run that
+    saves no chat works in the agent's own `work/<agent>/`."""
+    agent = agent_id or "none"
+    if session_file is None or Path(session_file) == Path(os.devnull):
+        directory = paths.work_dir() / agent.replace(":", "-")
+    else:
+        name = display_name(Path(session_file))
+        # A chat outside the sessions directory is named by its own directory.
+        if Path(name).is_absolute():
+            name = chat_label(Path(session_file))
+        directory = paths.chat_work_dir(agent, name)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
 def session_hint_arg(cfg: Config) -> str:
-    try:
-        return cfg.session_file.relative_to(cfg.sessions_dir).with_suffix("").as_posix()
-    except ValueError:
-        return display_name(cfg.session_file)
+    """The `--session` value that resumes `cfg`'s chat."""
+    return display_name(cfg.session_file)

@@ -51,7 +51,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from pathlib import Path
 
-from . import messages as msgs, paths, settings
+from . import messages as msgs, paths, session_store, settings
 from .capped_process import CappedProcessResult, run_capped, truncation_marker
 
 __all__ = ["expand_prompt", "session_variables", "PromptExpansionError"]
@@ -85,9 +85,10 @@ def session_variables(cfg) -> dict[str, str]:
     project = paths.project_namespace(Path(getattr(cfg, "project_dir", None) or Path.cwd()))
     return {
         "JS_HOME": str(paths.home()),
+        "JS_WORK": str(session_store.work_dir(getattr(cfg, "agent_id", ""), path)),
         "CURRENT_PROJECT": project.name or str(project),
         "CURRENT_PROJECT_ROOT": str(project),
-        "CURRENT_SESSION": path.stem if path != Path(os.devnull) else "",
+        "CURRENT_SESSION": session_store.display_name(path) if path != Path(os.devnull) else "",
         "CURRENT_SESSION_FULLPATH": str(path),
         "CURRENT_SESSION_AGENT": getattr(cfg, "agent_id", ""),
         "CURRENT_SESSION_MODEL": getattr(cfg, "model", ""),

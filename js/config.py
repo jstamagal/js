@@ -157,6 +157,8 @@ class Config(_turn_settings.ConfigSettings):
     reasoning_effort: str | None = None   # deepseek/o1 thinking: low|medium|high|minimal (None = provider default)
     debug_log: Path | None = None
     history_file: Path = field(default_factory=lambda: _paths.prompt_history_file())
+    # Where this run's chats are filed and its session names looked up first:
+    # the project's directory, a swarm run's, or a parent chat's agents/.
     sessions_dir: Path = field(default_factory=lambda: _session_store.project_folder(Path.cwd()))
     session_file: Path = field(default_factory=lambda: Path(os.devnull))
     prompts_dir: Path | tuple[Path, ...] = None  # type: ignore[assignment]  # None: found in prompt_roots
@@ -217,8 +219,18 @@ def _unknown_setting_keys(store: dict) -> list[str]:
     return sorted(unknown)
 
 
-def _reserve_session(agent_dir: Path, sessions_dir: Path) -> Path:
-    path = _session_store.reserve(sessions_dir)
+# The chat kind of each start mode a run records (`session_catalog.session_leases`).
+_MODE_KINDS = {"-p": "prompt", "pipe": "pipe", "repl": "repl", "commit": "prompt"}
+
+
+def chat_kind_for(mode: str | None) -> str:
+    """The kind a new chat started in ``mode`` is named for; `prompt` when
+    the mode is not known."""
+    return _MODE_KINDS.get(mode or "", "prompt")
+
+
+def _reserve_session(agent_dir: Path, sessions_dir: Path, kind: str) -> Path:
+    path = _session_store.claim(sessions_dir, kind)
     _session_store.write_latest(agent_dir, path)
     return path
 
@@ -234,25 +246,29 @@ def derive_session_name(agent_id: str, cwd: Path, caller_key: str) -> str:
 
 
 def _relative_session_path(session: str) -> Path:
+    """The chat path a session name names: the name as given, a pasted
+    `.../session.jsonl` naming its chat."""
     if not session or "\\" in session:
         raise ValueError(msgs.SESSION_NAME_UNSAFE.said(session=session))
-    components = session.split("/")
+    components = session.rstrip("/").split("/")
     if any(not component or component in {".", ".."} for component in components):
         raise ValueError(msgs.SESSION_NAME_TRAVERSAL.said(session=session))
 
     raw_path = Path(session)
     if raw_path.is_absolute():
         raise ValueError(msgs.SESSION_NAME_ABSOLUTE.said(session=session))
-    if raw_path.suffix and raw_path.suffix != ".jsonl":
-        raise ValueError(msgs.SESSION_NAME_SUFFIX.said(session=session))
-    return raw_path if raw_path.suffix else raw_path.with_suffix(".jsonl")
+    if raw_path.name == _session_store.SESSION_FILE:
+        raw_path = raw_path.parent
+        if not raw_path.parts:
+            raise ValueError(msgs.SESSION_NAME_SUFFIX.said(session=session))
+    return raw_path
 
 
 def _existing_tail_match(root: Path, relative_path: Path, resolved_root: Path, first: int = 1) -> Path | None:
-    """Find an existing session named by the trailing components of *relative_path*.
+    """Find an existing chat named by the trailing components of *relative_path*.
 
-    `<name>`, `<name>.jsonl`, `<folder>/<name>` and a whole pasted
-    `~/.js/sessions/<folder>/<name>.jsonl` all name one session, because
+    `<chat>`, `<project>/<chat>` and a whole pasted
+    `~/.js/sessions/<project>/<chat>/session.jsonl` all name one chat, because
     that is how the flag reads to anyone pasting a path back out of `--list`.
     Without this, the leading components are taken literally and mkdir'd, so the
     paste silently opens an empty session instead of the one it names.
@@ -260,7 +276,7 @@ def _existing_tail_match(root: Path, relative_path: Path, resolved_root: Path, f
     Only ever resolves to a file that already exists; never creates."""
     parts = relative_path.parts
     for start in range(first, len(parts)):
-        candidate = root.joinpath(*parts[start:])
+        candidate = root.joinpath(*parts[start:], _session_store.SESSION_FILE)
         if not _archive.exists(candidate):
             continue
         if not _resolved(candidate).is_relative_to(resolved_root):
@@ -302,10 +318,13 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
     resolved_root = root.resolve(strict=False)
     resolved_sessions_dir = sessions_dir.resolve(strict=False)
 
-    # An existing absolute path to any session is accepted as it is. New
-    # sessions, however, can only be named with relative paths.
+    # An existing absolute path to any chat, its directory or its record, is
+    # accepted as it is. New sessions, however, can only be named with
+    # relative paths.
     if raw_path.is_absolute():
-        if raw_path.suffix != ".jsonl" or not _archive.exists(raw_path):
+        if raw_path.name != _session_store.SESSION_FILE:
+            raw_path = raw_path / _session_store.SESSION_FILE
+        if not _archive.exists(raw_path):
             raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_AN_EXISTING_JSONL.format(session=session))
         resolved_path = _resolved(raw_path)
         if not resolved_path.is_relative_to(resolved_root):
@@ -313,8 +332,9 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
         return raw_path
 
     relative_path = _relative_session_path(session)
-    concrete_path = sessions_dir / relative_path
-    resolved_path = concrete_path.resolve(strict=False)
+    chat = sessions_dir / relative_path
+    concrete_path = chat / _session_store.SESSION_FILE
+    resolved_path = chat.resolve(strict=False)
     if not resolved_path.is_relative_to(resolved_sessions_dir):
         raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE_273.format(sessions_dir=sessions_dir, session=session))
 
@@ -331,15 +351,14 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
     if found is not None:
         return found
 
-    # A generated or subagent-task name is only ever js's own: one that
-    # matches nothing is a lookup that missed, not a new name.
-    stem = relative_path.with_suffix("").name
-    if not create or _session_store.is_generated(stem) or _session_store.is_task(stem):
+    # A generated name is only ever js's own: one that matches nothing is a
+    # lookup that missed, not a new name.
+    if not create or _session_store.is_generated(relative_path.name):
         raise ValueError(msgs.CONFIG_SESSION_MUST_IDENTIFY_AN_EXISTING_JSONL_FILE.format(session=session))
 
     sessions_dir.mkdir(parents=True, exist_ok=True)
     parent = sessions_dir
-    for component in relative_path.parent.parts:
+    for component in relative_path.parts:
         parent /= component
         try:
             parent.mkdir()
@@ -501,8 +520,15 @@ def from_env(
     session: str | None = None,
     cwd: Path | None = None,
     assembly: ConfigAssembly | None = None,
+    chat_kind: str | None = None,
+    sessions_dir: Path | None = None,
 ) -> Config:
     """Read jsrc + env + CLI extras once, populate everything explicitly.
+
+    A saved run with no session name claims a new chat of ``chat_kind``
+    (default: the kind of the start mode, `chat_kind_for`) in
+    ``sessions_dir`` (default: the project's directory), where a session name
+    is also looked for first.
 
     Provider/model resolution is centralized here:
 
@@ -598,7 +624,7 @@ def from_env(
     # Sessions are filed by the project js started in; what belongs to the
     # agent across directories (its latest session) lives in its state dir.
     # The REPL's prompt history is one file for every agent.
-    sessions_dir = _session_store.project_folder(project_dir)
+    sessions_dir = _session_store.project_folder(project_dir) if sessions_dir is None else Path(sessions_dir)
     state_dir = _paths.state_root() / agent_id
     state_dir.mkdir(parents=True, exist_ok=True)
     history_setting = _settings.knob(js_root_settings, "HISTORY_FILE")
@@ -610,7 +636,11 @@ def from_env(
         if save_session:
             _session_store.write_latest(state_dir, session_file)
     elif save_session:
-        session_file = _reserve_session(state_dir, sessions_dir)
+        if chat_kind is None:
+            from .session_catalog import session_leases
+
+            chat_kind = chat_kind_for((getattr(session_leases, "start", None) or {}).get("mode"))
+        session_file = _reserve_session(state_dir, sessions_dir, chat_kind)
     else:
         session_file = Path(os.devnull)
     debug = state_dir / "debug.log" if runtime_debug else None

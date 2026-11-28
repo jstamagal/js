@@ -289,7 +289,7 @@ def _index_file(session_file: Path, info: os.stat_result) -> dict[str, Any] | No
 
 
 def _session_files(root: Path) -> list[Path]:
-    return archive.files_under(root, f"*{session_store.SUFFIX}")
+    return archive.files_under(root, session_store.SESSION_FILE)
 
 
 def catalog(root: Path | None = None) -> list[dict[str, Any]]:
@@ -358,7 +358,7 @@ def _catalog(root: Path | None) -> list[dict[str, Any]]:
             entry = {**summary, "path": key, "mtime": info.st_mtime}
             for link in ("branch_of", "parent"):
                 if isinstance(entry.get(link), str):
-                    entry[link] = _file_key(Path(entry[link]))
+                    entry[link] = _file_key(session_store.linked_file(entry[link]))
             found.append(entry)
         for gone in stored:
             forget(Path(gone))

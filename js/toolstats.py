@@ -160,7 +160,7 @@ def latest_session(data_dir: Path, agent: str | None) -> Path | None:
     root = data_dir / "sessions"
     candidates = []
     if root.is_dir():
-        for path in root.rglob("*.jsonl"):
+        for path in root.rglob(_paths.SESSION_FILE):
             try:
                 candidates.append((path.stat().st_mtime, path))
             except OSError:

@@ -308,6 +308,7 @@ def from_env(
     save_session: bool = True,
     sources: InvocationSources = InvocationSources(),
     agent_id: str | None = None,
+    chat_kind: str | None = None,
 ) -> Config:
     if inherit_session_chat(session):
         agent_id = current().agent or (None if agent_id == "none" else agent_id)
@@ -316,4 +317,5 @@ def from_env(
         sources=sources,
         session=session,
         agent_id=agent_id,
+        chat_kind=chat_kind,
     )

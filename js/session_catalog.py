@@ -8,8 +8,8 @@ session and the id of the message it split at. `/name` appends a title record;
 `/model` appends a model_switch record with the stamp it switched to and the
 one it left.
 Every record carries an `id` and a `parent` (`js.session_store`). Open-process
-state lives in adjacent hidden sidecars so it can be updated without touching
-conversation history.
+state lives in a file under the home's lock directory (`paths.lock_file`) so
+it can be updated without touching conversation history.
 """
 
 from __future__ import annotations
@@ -67,13 +67,13 @@ class SessionLease:
 
 
 def _sidecar_paths(session_file: Path) -> tuple[Path, Path]:
-    session_file = Path(session_file)
-    stem = f".{session_file.name}.liveness"
-    return session_file.parent / f"{stem}.json", session_file.parent / f"{stem}.lock"
+    lock = paths.lock_file(Path(session_file), "liveness")
+    return lock.with_name(lock.name[: -len(".lock")] + ".json"), lock
 
 
 def liveness_paths(session_file: Path) -> tuple[Path, Path]:
-    """The liveness state file and its lock beside `session_file`."""
+    """The liveness state file and its lock of `session_file`, under the
+    home's lock directory (`paths.lock_file`)."""
     return _sidecar_paths(session_file)
 
 
@@ -252,8 +252,9 @@ def record_session_start(
     *agent*, *model* and *provider* are recorded so a later resume with no
     flags can come back on what was actually in use rather than the config
     default; *model* is the bare model id, *provider* the id it ran on. *parent*
-    is the session file a subagent run belongs to, recorded as `parent_session`;
-    *branched_from* is `{"session": <parent path>, "message": <message id>}`.
+    is the session file a subagent run belongs to, recorded as `parent_session`
+    by its path under the sessions directory (`session_store.link_name`);
+    *branched_from* is `{"session": <parent link name>, "message": <message id>}`.
     *chat* records `"chat": true` for a --chat run."""
     record = {
         "kind": _METADATA_KIND,
@@ -275,7 +276,7 @@ def record_session_start(
     if chat:
         record["chat"] = True
     if parent is not None:
-        record["parent_session"] = str(parent)
+        record["parent_session"] = session_store.link_name(Path(parent))
     if branched_from is not None:
         record["branched_from"] = branched_from
     _append_record(session_file, record)
@@ -353,8 +354,9 @@ def _metadata_stamp(record: dict[str, Any]) -> dict[str, Any]:
 
 def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: str | None = None,
                    mode: str | None = None) -> Path:
-    """A new session in the parent's folder holding the parent's records up to
-    and including the message record whose id is `message`, with its branch
+    """A new chat in the parent's project directory, of the parent's kind
+    (`repl` for a named or subagent parent), holding the parent's records up
+    to and including the message record whose id is `message`, with its branch
     point recorded. The copied records keep their ids. Usage records are not
     copied: the branch's usage totals start at zero."""
     parent_file = Path(parent_file)
@@ -369,14 +371,16 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
             break
     if not found:
         raise ValueError(msgs.SESSION_BRANCH_NO_MESSAGE.said(path=parent_file, message=message))
-    branch = session_store.reserve(parent_file.parent)
+    parent_chat = session_store.chat_of(parent_file)
+    kind = session_store.chat_kind(parent_chat.name) if not session_store.is_subagent(parent_file) else None
+    branch = session_store.claim(session_store.folder_for_chat(parent_file), kind or "repl")
     with branch.open("a", encoding="utf-8") as stream:
         stream.writelines(kept)
     stamp = last_stamp(branch)
     record_session_start(branch, cwd=cwd, agent=agent, model=stamp.get("model") if stamp else None,
                          provider=stamp.get("provider") if stamp else None, mode=mode,
                          chat=bool((first_metadata(parent_file) or {}).get("chat")),
-                         branched_from={"session": str(parent_file), "message": message})
+                         branched_from={"session": session_store.link_name(parent_file), "message": message})
     return branch
 
 
@@ -417,11 +421,11 @@ def last_session_model(session_file: Path) -> str | None:
 
 
 def _session_files(root: Path):
-    yield from archive.files_under(root, f"*{session_store.SUFFIX}")
+    yield from archive.files_under(root, session_store.SESSION_FILE)
 
 
 def catalog_sessions(sessions_root: Path) -> list[dict[str, Any]]:
-    """Catalog every session JSONL file under *sessions_root*, subagent runs included."""
+    """Catalog every chat under *sessions_root*, subagent runs and swarm members included."""
     root = Path(sessions_root)
     records: list[dict[str, Any]] = []
     if not root.is_dir():
@@ -434,8 +438,6 @@ def catalog_sessions(sessions_root: Path) -> list[dict[str, Any]]:
         user_turns, metadata = _session_details(path)
         folder = path.relative_to(root).parts[0]
         agent = metadata.get("agent") if metadata else None
-        if agent is None and not session_store.is_folder_name(folder):
-            agent = folder
         records.append(
             {
                 "agent": agent,
