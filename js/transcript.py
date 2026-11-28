@@ -26,6 +26,7 @@ from . import (
     network_display,
     output,
     paths as _paths,
+    session_store as _session_store,
     settings as _settings,
     text_layout,
     tool_display,
@@ -425,21 +426,23 @@ def open_transcript_sink(paths: list[Path]) -> TranscriptLogSink | None:
 
 
 def _transcript_log_path(cfg: Config, live_settings: dict) -> Path | None:
-    """Resolve the per-session visible transcript path, or None when disabled."""
+    """Resolve the per-session visible transcript path, or None when disabled:
+    the chat's `screen.log`, `<chat>.log` in TRANSCRIPT_LOG_DIR, or for a run
+    that saves no chat `logs/transcript/<agent>/<agent>-<pid>.log`."""
     if not _settings.live_bool_setting(
         live_settings, ("TRANSCRIPT_LOG",), getattr(cfg, "transcript_log", True)
     ):
         return None
-    session = cfg.session_file
-    if not session or session == Path(os.devnull):
-        stem = f"{cfg.agent_id}-{os.getpid()}"
-    else:
-        stem = session.stem
     override = _settings.live_optional_str_setting(
         live_settings, ("TRANSCRIPT_LOG_DIR",), getattr(cfg, "transcript_log_dir", None)
     )
-    root = Path(override).expanduser() if override else (_paths.transcript_root() / cfg.agent_id)
-    return root / f"{stem}.log"
+    session = cfg.session_file
+    if not session or Path(session) == Path(os.devnull):
+        root = Path(override).expanduser() if override else (_paths.transcript_root() / cfg.agent_id)
+        return root / f"{cfg.agent_id}-{os.getpid()}.log"
+    if override:
+        return Path(override).expanduser() / f"{_session_store.chat_label(Path(session))}.log"
+    return _session_store.chat_of(Path(session)) / _paths.SCREEN_LOG
 
 
 def _open_transcript_log_sink(paths: list[Path]):

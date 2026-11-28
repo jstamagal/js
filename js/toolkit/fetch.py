@@ -402,7 +402,7 @@ def _format_payload(
             else "TOOL_RESULT_MAX"
         )
         return spill_oversized_result(text, spill_cap, limit_name=limit_name, force=True,
-                                      registry=context.tool_registry)
+                                      registry=context.tool_registry, spill_dir=context.tool_results_dir)
     return text
 
 

@@ -8,7 +8,7 @@ hostile model. Under `-C`:
   are empty tmpfs mounts, and so is `/run/user`. A network filesystem
   mount shows as an empty directory: its parent gets the tmpfs and the
   parent's other entries are bound back, so nothing is mounted on the
-  network mount itself (a dead server would stall that). The jail's `/tmp` and `~/.js/tmp` are directories private
+  network mount itself (a dead server would stall that). The jail's `/tmp` and `~/.js/cache/tmp` are directories private
   to this js process. DIR is bound read-write at its real path. The PATH
   directories, rustup's toolchains and the kernel's interpreter under a hidden
   tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/add` binds are bound back.
@@ -16,7 +16,7 @@ hostile model. Under `-C`:
   is mounted empty, so a jail rooted at $HOME still shows no keys. The
   network is shared.
 - the file tools resolve every path and refuse one outside DIR and the bound
-  paths (`confine`). Their results name the jail's /tmp and ~/.js/tmp as the
+  paths (`confine`). Their results name the jail's /tmp and ~/.js/cache/tmp as the
   jail shows them, not the private directory behind them (`shown`).
 
 The stock jail is process-wide; assemblies can scope their own jail state.
@@ -362,7 +362,7 @@ def hidden_roots() -> list[Path]:
 class Jail:
     root: Path
     bwrap: str
-    private: Path                       # holds the jail's /tmp and ~/.js/tmp
+    private: Path                       # holds the jail's /tmp and ~/.js/cache/tmp
     added: list[Bind] = field(default_factory=list)   # /add binds
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
 
@@ -411,7 +411,7 @@ class Jail:
     def hidden_test(self, hide: object = None) -> Callable[[Path], bool]:
         """`hidden` with the `JAIL_HIDE` paths read once, for a tool that
         asks about every entry of a walk."""
-        own = [real_path(self.private), real_path(paths.tool_results_dir())]
+        own = [real_path(self.private), *(b.path for b in _results_binds())]
         named = [real_path(entry.parent) / entry.name for entry in self._hide_entries(hide)]
         hidden = [*self.hides(hide), *named]
         return lambda real: (any(_under(real, h) for h in hidden)
@@ -435,7 +435,7 @@ class Jail:
         explicit = [Bind(self.root, True), *self.binds(setting)]
         areas = [Bind(self.root, True), Bind(self.private, True)]
         areas += [Bind(real_path(b.path), b.rw) for b in self.binds(setting)]
-        areas.append(Bind(real_path(paths.tool_results_dir()), False))
+        areas += _results_binds()
         # A PATH directory inside DIR or a bind is not bound back read-only by
         # `argv` (its `covered` check), so it keeps that bind's access here too.
         areas += [Bind(p, False) for p in self._path_dirs(os.environ.get("PATH", ""))
@@ -464,11 +464,11 @@ class Jail:
         return out
 
     def host_path(self, path: Path, setting: object = ()) -> Path:
-        """``path`` as the host sees it: under the jail's /tmp or ~/.js/tmp it
+        """``path`` as the host sees it: under the jail's /tmp or ~/.js/cache/tmp it
         names a file in the private directory, anywhere else itself."""
         path = Path(os.path.abspath(path))
-        # `argv` binds the private ~/.js/tmp last, over DIR and every bind.
-        js_tmp = paths.home() / "tmp"
+        # `argv` binds the private ~/.js/cache/tmp last, over DIR and every bind.
+        js_tmp = paths.tmp_root()
         if _under(path, js_tmp):
             return self.js_tmp / path.relative_to(js_tmp)
         if any(_under(path, b.path) or _under(path, real_path(b.path))
@@ -485,8 +485,8 @@ class Jail:
         return path
 
     def shown(self, text: str) -> str:
-        """``text`` with every host path into the jail's /tmp or ~/.js/tmp
-        written as the jail shows it: ``/tmp/…``, and ``~/.js/tmp/…`` with the
+        """``text`` with every host path into the jail's /tmp or ~/.js/cache/tmp
+        written as the jail shows it: ``/tmp/…``, and ``~/.js/cache/tmp/…`` with the
         operator's home spelled out. The inverse of `host_path` for those two
         trees."""
         views: dict[str, str] = {}
@@ -494,7 +494,7 @@ class Jail:
             # Under a /tmp bind the private one shows only at its own path.
             if not self.tmp_covered:
                 views[str(private / "tmp")] = "/tmp"
-            views[str(private / "js-tmp")] = str(paths.home() / "tmp")
+            views[str(private / "js-tmp")] = str(paths.tmp_root())
         # A host path ends where a file name character does not follow.
         pattern = "(" + "|".join(re.escape(p) for p in sorted(views, key=len, reverse=True)) + r")(?![\w.-])"
         return re.sub(pattern, lambda m: views[m.group(1)], text)
@@ -534,7 +534,7 @@ class Jail:
         for area in areas:
             if _under(real, area.path) and (best is None or len(area.path.parts) >= len(best.path.parts)):
                 best = area
-        # The jail's /tmp and ~/.js/tmp hold only what this process's tools put
+        # The jail's /tmp and ~/.js/cache/tmp hold only what this process's tools put
         # there; a missing path in them is a host path the jail does not show.
         private_miss = (not write and _under(mapped, self.private)
                         and not _under(Path(os.path.abspath(path)), self.private)
@@ -587,7 +587,7 @@ class Jail:
         over it; what js binds inside one is bound again on top."""
         hidden = hidden_roots()
         home = paths.user_home()
-        js_tmp = paths.home() / "tmp"
+        js_tmp = paths.tmp_root()
         js_tmp.mkdir(parents=True, exist_ok=True)
         network = ({m.point for m in _mounts() if m.fstype in NETWORK_FS}
                    if _settings.live_value("JAIL_HIDE_NETWORK_FILESYSTEMS") else set())
@@ -613,13 +613,13 @@ class Jail:
             return any(_under(path, real_path(b.path)) for b in explicit)
 
         implicit = [Bind(p, False) for p in self._path_binds(env_path)]
-        implicit.append(Bind(real_path(paths.tool_results_dir()), False))
+        implicit += _results_binds()
         implicit += [Bind(p, False) for p in _toolchain_homes(home)]
         implicit += [Bind(p, False) for extra in extra_ro for p in reach(Path(extra))]
         # What a JAIL_HIDE path may not cover: js's own binds (spilled tool
         # results, this command's kernel paths), never DIR, a JAIL_BIND or
         # /add entry, or a PATH directory.
-        candidates = [Bind(real_path(paths.tool_results_dir()), False),
+        candidates = [*_results_binds(),
                       *(Bind(p, False) for extra in extra_ro for p in reach(Path(extra))),
                       *(Bind(Path(p), True) for p in extra_rw)]
         # The host /tmp is replaced by the private one, so a path under it is
@@ -885,9 +885,32 @@ def hidden_under(root: Path, context: object) -> list[Path]:
     return jail.hidden_under(root, getattr(context, "jail_hide", None))
 
 
+# The tool-results directories of the chats this process works for
+# (`share_results`), each shown read-only in the jail.
+_RESULT_DIRS: dict[Path, None] = {}
+
+
+def share_results(directory: Path) -> None:
+    """Show ``directory``, a chat's `tool-results/`, read-only to every
+    jailed command and file tool of this process from now on."""
+    _RESULT_DIRS[Path(directory)] = None
+
+
+def _results_binds() -> list[Bind]:
+    """The read-only binds of spilled tool results: every shared chat's, each
+    made when missing. A run that saves no chat spills into the jail's own
+    scratch directory, which needs no bind."""
+    found = []
+    for directory in _RESULT_DIRS:
+        with contextlib.suppress(OSError):
+            directory.mkdir(parents=True, exist_ok=True)
+        found.append(Bind(real_path(directory), False))
+    return list(dict.fromkeys(found))
+
+
 def scratch_dir() -> Path:
     """Where js puts a scratch file a jailed command must reach: the jail's
-    ~/.js/tmp (visible inside at the host path), else js's scratch directory."""
+    ~/.js/cache/tmp (visible inside at the host path), else js's scratch directory."""
     jail = active()
     if jail is not None:
         return jail.js_tmp

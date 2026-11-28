@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
-from . import archive, messages as msgs, output, paths, setcmd
+from . import archive, messages as msgs, output, paths, session_store, setcmd
 from .console import compaction_events
 
 ACTIVE_FLIGHT: ContextVar[CompactionFlight | None] = ContextVar("compaction_flight", default=None)
@@ -92,23 +92,41 @@ def _snapshot_settings(settings: dict) -> dict:
 _LIFECYCLE = frozenset({"start", "success", "failure", "cancelled", "skipped"})
 
 
-def _stem(cfg) -> str:
-    """The session file's name, or `<agent>-<pid>` for a one-shot run with no
-    persisted session (whose session file is /dev/null), the same rule as the
-    debug autolog in debug_trace.py. One-shot runs no longer share `null.log` and
-    `null-<id>.jsonl`."""
+def _saved(cfg) -> bool:
     session = getattr(cfg, "session_file", None)
-    if not session or Path(session) == Path(os.devnull):
+    return bool(session) and Path(session) != Path(os.devnull)
+
+
+def _stem(cfg) -> str:
+    """The chat's name, or `<agent>-<pid>` for a one-shot run with no
+    persisted session (whose session file is /dev/null), the same rule as the
+    debug autolog in debug_trace.py."""
+    if not _saved(cfg):
         return f"{cfg.agent_id}-{os.getpid()}"
-    return Path(session).stem
+    return session_store.chat_label(Path(cfg.session_file))
 
 
 def flight_log_dir(cfg) -> Path:
-    """The directory js writes its flight logs to: ``COMPACTION_LOG_DIR``, or
+    """The directory js writes its flight logs to: ``COMPACTION_LOG_DIR``,
+    else the chat's `compactions/`, else for a run that saves no chat
     ``~/.js/logs/<agent>/compactions``."""
     settings = getattr(cfg, "settings", {}) or {}
     override = settings.get("COMPACTION_LOG_DIR")
-    return Path(override).expanduser() if override else paths.logs_root() / cfg.agent_id / "compactions"
+    if override:
+        return Path(override).expanduser()
+    if _saved(cfg):
+        return session_store.chat_of(Path(cfg.session_file)) / paths.COMPACTIONS_DIR
+    return paths.logs_root() / cfg.agent_id / "compactions"
+
+
+def _flight_file(cfg, directory: Path, flight_id: str, number: int) -> Path:
+    """A flight log's name: in a chat's own `compactions/`, the local time it
+    started, `-number` from the second in one second; elsewhere the chat's
+    name and the flight's id."""
+    if _saved(cfg) and directory == session_store.chat_of(Path(cfg.session_file)) / paths.COMPACTIONS_DIR:
+        stamp = time.strftime("%Y-%m-%d-%H-%M-%S")
+        return directory / (f"{stamp}.jsonl" if number == 1 else f"{stamp}-{number}.jsonl")
+    return directory / f"{_stem(cfg)}-{flight_id}.jsonl"
 
 
 NOTICE = "compaction_notice"
@@ -139,11 +157,18 @@ class CompactionFlight:
             return
         settings = getattr(cfg, "settings", {}) or {}
         directory = Path(directory).expanduser()
-        self.path = directory / f"{_stem(cfg)}-{self.id}.jsonl"
         try:
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-            self.stream = os.fdopen(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
-                                    "w", encoding="utf-8", errors="backslashreplace")
+            for number in range(1, 1000):
+                self.path = _flight_file(cfg, directory, self.id, number)
+                try:
+                    fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    continue
+                break
+            else:
+                raise FileExistsError(str(self.path))
+            self.stream = os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace")
             self._start(system, messages, settings, operation=operation, trigger=trigger, forced=forced,
                         focus=focus, preserve_from=preserve_from, details=details)
         except OSError as exc:
@@ -204,12 +229,13 @@ class CompactionFlight:
         os.fsync(self.stream.fileno())
         if event in _LIFECYCLE:
             settings = getattr(self.cfg, "settings", {}) or {}
-            directory = settings.get("REQUEST_LOG_DIR")
-            directory = Path(directory).expanduser() if directory else paths.logs_root() / self.cfg.agent_id
+            from .debug_trace import chat_log_path
+
+            request_log = chat_log_path(self.cfg, paths.DEBUG_LOG, settings.get("REQUEST_LOG_DIR"),
+                                        paths.logs_root() / self.cfg.agent_id)
             if settings.get("REQUEST_LOG", True):
                 try:
-                    directory.mkdir(parents=True, exist_ok=True)
-                    request_log = directory / f"{_stem(self.cfg)}.log"
+                    request_log.parent.mkdir(parents=True, exist_ok=True)
                     # A rotated log is put back first, so the append continues it.
                     archive.restore(request_log)
                     with request_log.open("a", encoding="utf-8") as log:

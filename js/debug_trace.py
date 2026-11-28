@@ -15,7 +15,7 @@ from typing import Any
 import ai
 from ai.models.core import params as ai_params
 
-from . import archive, output, paths as _paths, settings, transcript
+from . import archive, output, paths as _paths, session_store, settings, transcript
 from .config import Config
 
 
@@ -109,23 +109,30 @@ class StdoutTee:
             return False
 
 
+def chat_log_path(cfg: Config, name: str, override: str | None, unsaved_root: Path) -> Path:
+    """Where a chat's log ``name`` goes: in the chat's directory, or as
+    `<chat>.log` in the directory ``override`` names. A run that saves no
+    chat logs to `<agent>-<pid>.log` in ``override`` or ``unsaved_root``."""
+    session = cfg.session_file
+    if not session or Path(session) == Path(os.devnull):
+        root = Path(override).expanduser() if override else unsaved_root
+        return root / f"{cfg.agent_id}-{os.getpid()}.log"
+    if override:
+        return Path(override).expanduser() / f"{session_store.chat_label(Path(session))}.log"
+    return session_store.chat_of(Path(session)) / name
+
+
 def debug_autolog_path(cfg: Config, live_settings: dict) -> Path | None:
-    """Resolve the per-session autolog path, or None when autolog is off. Mirrors
-    the session file's name, under logs/<agent>/."""
+    """Resolve the per-session autolog path, or None when autolog is off: the
+    chat's `debug.log` (`chat_log_path`)."""
     if not settings.live_bool_setting(
         live_settings, ("REQUEST_LOG",), settings.knob_attr(cfg, "debug_autolog", "REQUEST_LOG")
     ):
         return None
-    session = cfg.session_file
-    if not session or session == Path(os.devnull):
-        stem = f"{cfg.agent_id}-{os.getpid()}"  # one-shot with no persisted session
-    else:
-        stem = session.stem
     override = settings.live_optional_str_setting(
         live_settings, ("REQUEST_LOG_DIR",), getattr(cfg, "debug_autolog_dir", None)
     )
-    root = Path(override).expanduser() if override else (_paths.logs_root() / cfg.agent_id)
-    return root / f"{stem}.log"
+    return chat_log_path(cfg, _paths.DEBUG_LOG, override, _paths.logs_root() / cfg.agent_id)
 
 
 def open_debug_trace_sink(paths: list[Path]) -> DebugTraceSink | None:

@@ -224,7 +224,7 @@ def _cache_key(cfg: Config) -> str | None:
 def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelRequest,
                           registry: ToolRegistry, event_hooks: Any,
                           approve: event_mod.Approve | event_mod.Approval | None = None,
-                          *, state_dir: Path | None = None) -> context_budget.TokenState:
+                          ) -> context_budget.TokenState:
     """Set ``context`` up for this turn and return its token state, which
     persists across the turns of one context."""
     # Delegation inherits this turn's effective settings, not a fresh env load
@@ -237,7 +237,7 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     )
     context.tool_registry = registry
     context.agent_id = cfg.agent_id
-    context.configure_snapshot_store(cfg.agent_id, cfg.session_file, state_dir=state_dir)
+    context.configure_snapshot_store(cfg.session_file)
     _turn_settings.install(context, cfg)
     context_window.install_context_window_overrides(cfg)
     context.model = request.model
@@ -617,7 +617,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
              event_sink: Callable[[str, dict], None] | None = None,
              approve: event_mod.Approve | event_mod.Approval | None = None,
              *, skill_catalog: skills.SkillCatalog | None = None,
-             state_dir: Path | None = None,
              checkpoint: Callable[[], None] | None = None) -> None:
     """One user turn → tool-use loop until the model stops. The real primitive:
     it awaits the model stream and runs tool dispatch in a thread executor, so it
@@ -642,9 +641,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
 
     ``skill_catalog`` supplies this turn's skill discovery policy and the
     built-in skill tool's catalog. None discovers skills from the usual roots.
-
-    ``state_dir`` is the root of this session's persistent undo store. None
-    uses the usual state root.
 
     ``checkpoint`` is called, off the loop, after each batch of tool results is
     recorded: `messages` then holds every assistant message with all its
@@ -694,8 +690,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
     active_context.skill_catalog = skill_catalog
     surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
                              cwd=active_context.cwd, registry=active_registry)
-    token_state = _prepare_turn_context(active_context, cfg, request, active_registry, event_hooks, approve,
-                                       state_dir=state_dir)
+    token_state = _prepare_turn_context(active_context, cfg, request, active_registry, event_hooks, approve)
     turn_approval = active_context.tool_approval
     turn_status = active_context.turn_status
 

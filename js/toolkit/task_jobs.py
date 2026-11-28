@@ -311,6 +311,7 @@ def start(
     agent_id: str,
     depth: int,
     owner: str,
+    results_dir: Path | None = None,
     on_done: Callable[[], None] | None = None,
     on_loop: bool = False,
     schedule: Callable | None = None,
@@ -320,10 +321,11 @@ def start(
 
     ``on_loop`` means the caller is a coroutine on the supervisor's loop;
     otherwise the caller is a thread off any loop. ``label`` names its
-    supervisor job; "task tN (background)" by default.
+    supervisor job; "task tN (background)" by default. ``results_dir`` is
+    where the job's result is kept, the chat's `tool-results/`.
     """
     job_id = _next_id()
-    result_path = paths.tool_results_dir() / f"task-{job_id}-{secrets.token_hex(4)}.txt"
+    result_path = (paths.tool_results_dir() if results_dir is None else results_dir) / f"task-{job_id}-{secrets.token_hex(4)}.txt"
     job = TaskJob(job_id, agent_id, len(indexed_items), depth, result_path, owner)
     job.workers = [Worker(job, idx, str(item)) for idx, item in indexed_items]
 

@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .. import jail, paths, settings as _settings
+from .. import jail, paths, session_store, settings as _settings
 from ..capped_process import (
     CappedProcess,
     CappedProcessResult,
@@ -115,10 +115,11 @@ def _register_job(job: _ShellJob) -> None:
             _DROPPED[stale.id] = stale.owner
 
 
-def _spill_prefix(job_id: str) -> Path:
-    """Where a job's streams go whole once they pass the cap. Job ids restart
-    at 1 in every js process, so the name carries a random part too."""
-    return paths.tool_results_dir() / f"shell-{job_id}-{secrets.token_hex(4)}"
+def _spill_prefix(job_id: str, context: ToolContext) -> Path:
+    """Where a job's streams go whole once they pass the cap, in the chat's
+    `tool-results/`. Job ids restart at 1 in every js process, so the name
+    carries a random part too."""
+    return context.tool_results_dir / f"shell-{job_id}-{secrets.token_hex(4)}"
 
 
 def _next_job_id() -> str:
@@ -438,6 +439,9 @@ def shell_environment(context: ToolContext, env: list[str] | None = None) -> tup
     allowed = {str(key) for key in configured_allow if str(key)} | set(env or [])
     safe_env = {key: os.environ[key] for key in (*allowed, *_TOOLCHAIN_ENV) if key in os.environ}
     safe_env["JS_HOME"] = str(paths.home())
+    cfg = context.config
+    safe_env["JS_WORK"] = str(session_store.work_dir(getattr(cfg, "agent_id", "") or context.agent_id or "",
+                                                     getattr(cfg, "session_file", None)))
     # The managed binaries are downloaded for a command to call by name, so the
     # directory holding them leads PATH. Without this fd, bat and fzf are
     # installed and unreachable.
@@ -488,7 +492,7 @@ def shell(
             cwd=str(workdir),
             env=safe_env,
             cap=cap,
-            spill_prefix=_spill_prefix(job_id),
+            spill_prefix=_spill_prefix(job_id, context),
         )
     except OSError as exc:
         return f"ERROR: {exc}"

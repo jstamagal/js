@@ -843,6 +843,7 @@ def compose(context: Any, head: list[str], output: CellOutput,
         reserve = max(0, inline - budget) if budget > 0 else 0
         model = spill_oversized_result(
             whole, inline, registry=current_registry() or getattr(context, "tool_registry", None),
+            spill_dir=getattr(context, "tool_results_dir", None),
             preview=lambda room: _preview(head, body, tail, footer, max(0, room - reserve)),
         )
         if model is not whole:

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import jail as _jail, turn_settings as _turn_settings
+from .. import jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
 from . import reads as _reads
 from .presentation import Presentation
@@ -412,16 +412,11 @@ class ToolContext(_turn_settings.ContextSettings):
             return Path(os.path.abspath(path))
         return path.resolve()
 
-    def configure_snapshot_store(
-        self,
-        agent_id: str,
-        session_file: Path,
-        *,
-        state_dir: Path | None = None,
-    ) -> None:
-        """Attach this context to one session's bounded persistent undo store,
-        and keep the read ledger beside it."""
-        store = session_directory(agent_id, session_file, state_dir=state_dir)
+    def configure_snapshot_store(self, session_file: Path) -> None:
+        """Attach this context to one chat: its bounded persistent undo store,
+        its read ledger and its spilled tool results are kept in the chat's
+        directory."""
+        store = session_directory(session_file)
         previous = self.undo.directory
         if store == previous:
             return
@@ -429,7 +424,24 @@ class ToolContext(_turn_settings.ContextSettings):
         if previous is not None:
             self.reads.clear()
         self.undo.attach(store)
-        self.reads.persist_to(None if store is None else store / "reads.json")
+        self.reads.persist_to(None if store is None else store / _paths.READS_FILE)
+        if store is not None:
+            _jail.share_results(_paths.tool_results_dir(store))
+
+    @property
+    def chat_dir(self) -> Path | None:
+        """The directory of the chat this context works for; None for a run
+        that saves no chat."""
+        return self.undo.directory
+
+    @property
+    def tool_results_dir(self) -> Path:
+        """Where a result too large to inline is spilled (`paths.tool_results_dir`):
+        the chat's `tool-results/`, else under the scratch directory as a
+        jailed command sees it (`jail.scratch_dir`)."""
+        if self.chat_dir is None:
+            return _jail.scratch_dir() / _paths.TOOL_RESULTS_DIR
+        return _paths.tool_results_dir(self.chat_dir)
 
     def invalidate_search_cache(self) -> None:
         """Drop memoized fs_search results after anything may have changed the tree.
@@ -527,7 +539,7 @@ def _with_notices(result: Any, notices: str) -> Any:
 
 
 def _as_jail_shows(result: Any) -> Any:
-    """``result`` with host paths into the jail's /tmp and ~/.js/tmp named as
+    """``result`` with host paths into the jail's /tmp and ~/.js/cache/tmp named as
     the jail shows them. The path field of an image marker stays the host
     path: the model client reads the image from it. An `Output` stays one."""
     if _jail.active() is None or not isinstance(result, str) or isinstance(result, _jail.Refusal):

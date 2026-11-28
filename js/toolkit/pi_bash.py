@@ -8,7 +8,7 @@ import secrets
 import shutil
 from pathlib import Path
 
-from .. import jail, paths
+from .. import jail, session_store
 from ..capped_process import start_capped
 from .core import Tool, ToolContext, ToolResult, view
 from .descriptions import load_description, load_parameter_description
@@ -66,7 +66,7 @@ def bash(command: str, timeout: float | None = None, *, context: ToolContext) ->
     if cfg is not None:
         if cfg.session_file and cfg.session_file != Path(os.devnull):
             env["PI_SESSION_FILE"] = str(cfg.session_file)
-            env["PI_SESSION_ID"] = cfg.session_file.stem
+            env["PI_SESSION_ID"] = session_store.display_name(cfg.session_file)
         for key, value in (("PI_MODEL", cfg.model), ("PI_PROVIDER", cfg.provider_id),
                            ("PI_REASONING_LEVEL", cfg.reasoning_effort)):
             if value:
@@ -77,7 +77,7 @@ def bash(command: str, timeout: float | None = None, *, context: ToolContext) ->
     try:
         process = start_capped(
             argv, cwd=str(context.cwd), env=env, merge_stderr=True, cap=2 * (_MAX_BYTES + 5),
-            spill_prefix=paths.tool_results_dir() / f"pi-bash-{secrets.token_hex(8)}",
+            spill_prefix=context.tool_results_dir / f"pi-bash-{secrets.token_hex(8)}",
         )
     except OSError as exc:
         return ToolResult.text(str(exc), is_error=True)

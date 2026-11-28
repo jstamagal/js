@@ -1,8 +1,8 @@
 """Held write content: the text of a failed `write` call, kept on disk so the
 model finishes the write by naming it (`from_held`) instead of sending it again.
 
-A held file lives in `held_dir()`: the jail's ~/.js/tmp under `js -C` (the
-model can read it there), else ~/.js/tmp. It is mode 0600 and named
+A held file lives in `held_dir()`: the jail's ~/.js/cache/tmp under `js -C` (the
+model can read it there), else ~/.js/cache/tmp. It is mode 0600 and named
 `<session>-<n>-<basename>`; its id is `h<n>`, never reused within the
 session: `.<session>.seq` keeps the last number handed out, so an id whose
 content was written and deleted cannot later name other content.
@@ -24,7 +24,7 @@ from json.decoder import JSONDecoder, scanstring
 from pathlib import Path
 from typing import Any
 
-from . import jail, paths, settings as _settings, snippets
+from . import jail, paths, session_store, settings as _settings, snippets
 
 _LOCK = threading.Lock()
 _MADE: set[Path] = set()
@@ -60,11 +60,11 @@ def held_dir() -> Path:
 
 def _session_key(context: Any) -> str:
     """The session this context writes to, as a file-name part without `-`:
-    the session file's stem, or the context's own token when it has none."""
+    the chat's name, or the context's own token when it has none."""
     session_file = None if context.config is None else context.config.session_file
     name = ""
     if session_file is not None and Path(session_file).name not in ("", os.devnull, "null"):
-        name = Path(session_file).stem
+        name = session_store.display_name(Path(session_file))
     name = name or context.task_owner or "session"
     return "".join(ch if ch.isalnum() else "_" for ch in name)
 
@@ -226,7 +226,7 @@ def _orientation(context: Any, target_raw: str | None) -> list[str]:
     else:
         writable = [str(active.root)]
         writable += [str(b.path) for b in active.binds(context.jail_bind) if b.rw]
-        writable += ["/tmp", str(paths.home() / "tmp")]
+        writable += ["/tmp", str(paths.tmp_root())]
         lines = ['You: agent {agent}, model {model}; cwd {cwd}; jail root {root} (writable: {writable}).'.format(
             agent=agent, model=model, cwd=context.cwd, root=active.root,
             writable=", ".join(dict.fromkeys(writable)))]
