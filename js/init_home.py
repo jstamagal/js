@@ -483,7 +483,7 @@ def _live_session(home: Path) -> Path | None:
         if not folder.is_relative_to(home):
             continue
         with contextlib.suppress(OSError):
-            for session in folder.rglob(f"*{session_store.SUFFIX}"):
+            for session in folder.rglob(session_store.SESSION_FILE):
                 if session.is_file() and session_catalog.session_in_flight(session) is True:
                     return session
     return None

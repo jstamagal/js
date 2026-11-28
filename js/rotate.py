@@ -1,21 +1,22 @@
-"""Move old session records and logs into the archive tree, compressed one
-file per original (`js.archive`), and bring them back. `js rotate` is the
-command (`js.rotate_cli`).
+"""Move old chats and logs into the archive tree, compressed one file per
+original (`js.archive`), and bring them back. `js rotate` is the command
+(`js.rotate_cli`).
 
-What one rotation takes, for every session file under the sessions folders
-(`js.session_store.folders`, subagent runs included) whose modification
-time falls in AGE: the `.jsonl`, the `.txt` beside it, and the lock files
-beside it that nothing holds. Then every file under `paths.logs_root()` whose
-own modification time falls in AGE, except the logs named like a session
-that was left live (the debug log `logs/<agent>/<name>.log` and the screen
-log `logs/transcript/<agent>/<name>.log` of a session are named by the
-session file's stem: `js.debug_trace.debug_autolog_path`,
-`js.transcript._transcript_log_path`). A file already compressed (`.xz`,
-`.zst`, ...) is not rotated.
+What one rotation takes, for every chat under the project directories
+(`js.session_store.folders`: each directory holding a `session.jsonl`, a
+swarm run's members included) whose newest session file, its subagent runs'
+included, was last modified in AGE: every file of the chat's directory, the
+subagent runs inside it included, except its `images/` (hard links of the
+shared store, compressed already) and files already compressed (`.xz`,
+`.zst`, ...). They land at the same paths under `archive/sessions/`. The
+chat's lock files that nothing holds are removed from the lock directory.
+Then every file under `paths.logs_root()`, the logs that belong to no chat,
+whose own modification time falls in AGE.
 
-Never rotated: a file modified within `ROTATE_AGE_MIN`, a file any process
-has open, a session whose liveness record names a live process (or cannot be
-read), and a session whose lock a writer holds.
+Never rotated: a chat modified within `ROTATE_AGE_MIN`, a file any process
+has open, a chat any of whose sessions has a liveness record naming a live
+process (or one that cannot be read), and a chat whose record a writer has
+locked.
 """
 
 from __future__ import annotations
@@ -60,11 +61,6 @@ class Age:
         if idle < floor:
             return False
         return idle >= self.seconds if self.older else idle < self.seconds
-
-    def too_young(self, mtime: float, now: float, floor: float) -> bool:
-        """Whether a file this new is past the window's young edge: a session
-        this new keeps its logs live."""
-        return now - mtime < (self.seconds if self.older else floor)
 
 
 def parse_age(text: str) -> Age:
@@ -116,27 +112,59 @@ def _identity(path: Path) -> tuple[int, int] | None:
 
 @dataclass
 class Plan:
-    """The files one rotation takes: sessions (each with its `.txt`) and logs,
-    and the sessions left live because they are in use."""
+    """The files one rotation takes: chats, each by its record, and logs,
+    and the chats left live because they are in use."""
 
     sessions: list[Path] = field(default_factory=list)
     logs: list[Path] = field(default_factory=list)
     in_use: list[Path] = field(default_factory=list)
-    kept_stems: set[str] = field(default_factory=set)
 
     def files(self) -> list[Path]:
-        texts = [text for session in self.sessions
-                 if (text := session_store.text_path(session)).is_file()]
-        return [*self.sessions, *texts, *self.logs]
+        return [*(path for session in self.sessions for path in chat_files(session)), *self.logs]
+
+
+def _chats_in(directory: Path) -> list[Path]:
+    """The session files of the chats directly in ``directory``, and of the
+    members of its swarm runs."""
+    found: list[Path] = []
+    with contextlib.suppress(OSError):
+        for entry in sorted(directory.iterdir()):
+            if entry.name.startswith(".") or entry.is_symlink() or not entry.is_dir():
+                continue
+            record = session_store.session_file_of(entry)
+            if record.is_file():
+                found.append(record)
+            elif entry.name.startswith("swarm-"):
+                found.extend(_chats_in(entry))
+    return found
 
 
 def _session_files() -> list[Path]:
+    """The record of every top-level chat and swarm member."""
+    return sorted(path for folder in session_store.folders() for path in _chats_in(folder))
+
+
+def _records(session: Path) -> list[Path]:
+    """The session files of a chat: its own and its subagent runs'."""
+    chat = session_store.chat_of(session)
+    with contextlib.suppress(OSError):
+        return [session, *sorted(path for path in (chat / paths.AGENTS_DIR).rglob(session_store.SESSION_FILE)
+                                 if path.is_file() and not path.is_symlink())]
+    return [session]
+
+
+def chat_files(session: Path) -> list[Path]:
+    """The files a rotation of the chat of ``session`` takes: every file in
+    its directory but its images, hidden files and files already compressed."""
+    chat = session_store.chat_of(session)
+    images = chat / paths.IMAGES_DIR
     found: list[Path] = []
-    for folder in session_store.folders():
-        with contextlib.suppress(OSError):
-            found.extend(path for path in folder.rglob(f"*{session_store.SUFFIX}")
-                         if not path.name.startswith(".") and path.is_file() and not path.is_symlink())
-    return sorted(found)
+    with contextlib.suppress(OSError):
+        found.extend(path for path in chat.rglob("*")
+                     if not path.name.startswith(".") and path.suffix not in _COMPRESSED
+                     and not path.is_relative_to(images) and path.is_file() and not path.is_symlink())
+    # The record first: it is archived under its own lock.
+    return sorted(found, key=lambda path: (path != session, str(path)))
 
 
 def _log_files() -> list[Path]:
@@ -151,8 +179,17 @@ def _log_files() -> list[Path]:
     return sorted(found)
 
 
-def _stem(log: Path) -> str:
-    return log.name[: -len(log.suffix)] if log.suffix else log.name
+def _in_flight(session: Path, open_files: set[tuple[int, int]]) -> bool:
+    return any(session_catalog.session_in_flight(record) is not False or _identity(record) in open_files
+               for record in _records(session))
+
+
+def _newest(session: Path) -> float | None:
+    times = []
+    for record in _records(session):
+        with contextlib.suppress(OSError):
+            times.append(record.stat().st_mtime)
+    return max(times) if times else None
 
 
 def plan(age: Age, *, now: float | None = None, floor: float = 0.0,
@@ -163,27 +200,19 @@ def plan(age: Age, *, now: float | None = None, floor: float = 0.0,
     open_files = _open_files() if open_files is None else open_files
     result = Plan()
     for session in _session_files():
-        try:
-            mtime = session.stat().st_mtime
-        except OSError:
+        mtime = _newest(session)
+        if mtime is None or not age.selects(mtime, now, floor):
             continue
-        selected = age.selects(mtime, now, floor)
-        live = selected and (session_catalog.session_in_flight(session) is not False
-                             or _identity(session) in open_files)
-        if selected and not live:
-            result.sessions.append(session)
-            continue
-        if live:
+        if _in_flight(session, open_files):
             result.in_use.append(session)
-        if live or age.too_young(mtime, now, floor):
-            result.kept_stems.add(session.stem)
+        else:
+            result.sessions.append(session)
     for log in _log_files():
         try:
             mtime = log.stat().st_mtime
         except OSError:
             continue
-        if (age.selects(mtime, now, floor) and _stem(log) not in result.kept_stems
-                and _identity(log) not in open_files):
+        if age.selects(mtime, now, floor) and _identity(log) not in open_files:
             result.logs.append(log)
     return result
 
@@ -284,8 +313,8 @@ def _remove_unheld(lock: Path) -> None:
 
 
 def _rotate_session(session: Path, fmt: str, tally: Tally, open_files: set[tuple[int, int]]) -> bool:
-    """Rotate one session file and its `.txt` under the session's own write
-    lock; False when it is in use or could not be rotated."""
+    """Rotate one chat, its record under its own write lock; False when it is
+    in use or its record could not be rotated."""
     try:
         stream = open(session, "rb")  # noqa: SIM115 - closed below
     except OSError as exc:
@@ -298,20 +327,21 @@ def _rotate_session(session: Path, fmt: str, tally: Tally, open_files: set[tuple
         except OSError:
             tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
             return False
-        if session_catalog.session_in_flight(session) is not False or _identity(session) in open_files:
+        if _in_flight(session, open_files):
             tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
             return False
         if not _archive_one(session, fmt, tally, source=stream):
             return False
-        text = session_store.text_path(session)
-        if text.is_file():
-            _archive_one(text, fmt, tally)
-    state, liveness_lock = session_catalog.liveness_paths(session)
-    for lock in (liveness_lock, session_text.refresh_lock_path(session), memory.save_lock_path(session)):
-        _remove_unheld(lock)
-    if session_catalog.session_in_flight(session) is False:
-        with contextlib.suppress(OSError):
-            state.unlink()
+    for path in chat_files(session):
+        if path != session and path.is_file():
+            _archive_one(path, fmt, tally)
+    for record in _records(session):
+        state, liveness_lock = session_catalog.liveness_paths(record)
+        for lock in (liveness_lock, session_text.refresh_lock_path(record), memory.save_lock_path(record)):
+            _remove_unheld(lock)
+        if session_catalog.session_in_flight(record) is False:
+            with contextlib.suppress(OSError):
+                state.unlink()
     return True
 
 
@@ -319,13 +349,9 @@ def rotate(age: Age, fmt: str, *, floor: float = 0.0) -> Tally:
     open_files = _open_files()
     selected = plan(age, floor=floor, open_files=open_files)
     tally = Tally()
-    kept = set(selected.kept_stems)
     for session in selected.sessions:
-        if not _rotate_session(session, fmt, tally, open_files):
-            kept.add(session.stem)
+        _rotate_session(session, fmt, tally, open_files)
     for log in selected.logs:
-        if _stem(log) in kept:
-            continue
         if _identity(log) in _open_files():
             tally.skipped.append((log, msgs.ROTATE_SKIP_IN_USE.text()))
             continue
@@ -351,14 +377,9 @@ def archived_files() -> list[Path]:
 
 
 def session_archived_files(session: Path) -> list[Path]:
-    """The archived files of one session: its record, its `.txt`, its
-    subagent runs (and theirs), and the logs named by any of their stems."""
-    own = [session, session_store.text_path(session),
-           *archive.files_under(session_store.subagent_folder(session), "*")]
-    stems = {path.stem for path in own if path.suffix == session_store.SUFFIX}
-    logs = [path for path in archived_files()
-            if path.is_relative_to(paths.logs_root()) and _stem(path) in stems]
-    return [path for path in [*own, *logs] if archive.is_archived(path)]
+    """The archived files of one chat: every file of its directory, its
+    subagent runs' included."""
+    return [path for path in archive.files_under(session_store.chat_of(session), "*") if archive.is_archived(path)]
 
 
 def restore_all(files: list[Path]) -> tuple[int, int, list[tuple[Path, str]]]:

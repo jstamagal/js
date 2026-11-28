@@ -4,10 +4,10 @@ that decides whether a file is read from its live path or from its archive.
 A rotated file lives at `paths.archive_root()` / its path relative to the
 home, with the compression suffix added:
 
-    ~/.js/sessions/-home-me-proj/2026-10-01T1200-ab12.jsonl
-      -> ~/.js/archive/sessions/-home-me-proj/2026-10-01T1200-ab12.jsonl.xz
-    ~/.js/logs/defaultagent/2026-10-01T1200-ab12.log
-      -> ~/.js/archive/logs/defaultagent/2026-10-01T1200-ab12.log.xz
+    ~/.js/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl
+      -> ~/.js/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl.xz
+    ~/.js/logs/defaultagent/defaultagent-4242.log
+      -> ~/.js/archive/logs/defaultagent/defaultagent-4242.log.xz
 
 One archive file holds one original file, byte for byte. Everything outside
 this module names a file by its live path; `located` says where its bytes

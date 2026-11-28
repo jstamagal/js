@@ -1,9 +1,9 @@
 """The rules of `js cleanup`, as code: no model call, the same answer every
 run.
 
-A workspace is a directory agents work in (`~/.js/work`, each harness
-directory of `~/inbox/agents`). Each directory at its top is one piece of
-work; each loose file at its top is gathered by the day it was last modified.
+A workspace is a directory agents work in (each agent's `~/.js/work/<agent>`,
+whose pieces are its chats' workspaces, each harness directory of
+`~/inbox/agents`). Each directory at its top is one piece of work; each loose file at its top is gathered by the day it was last modified.
 A piece of work moves through stages on a clock counted from its newest file
 modification:
 
@@ -124,20 +124,35 @@ def log_file() -> Path:
 
 
 def archive_area(workspace: Path) -> Path:
-    """The archive area of ``workspace``: `<home>/archive/work` for the
-    home's work directory, `<home>/archive/<slug>` for any other."""
+    """The archive area of ``workspace``: `<home>/archive/work/<agent>` for an
+    agent's work directory, `<home>/archive/<slug>` for any other."""
     root = _paths.archive_root()
-    if workspace == _paths.work_dir().resolve(strict=False):
-        return root / "work"
+    work = _paths.work_dir().resolve(strict=False)
+    if workspace.parent == work:
+        return root / "work" / workspace.name
     return root / slug(workspace)
+
+
+def agent_workspaces() -> list[Path]:
+    """Each agent's work directory, `work/<agent>/`: every directory in the
+    home's work directory but the notes."""
+    work = _paths.work_dir().resolve(strict=False)
+    notes = _paths.notes_dir().resolve(strict=False)
+    try:
+        return sorted(child for child in work.iterdir()
+                      if child.is_dir() and not child.name.startswith(".") and child.resolve(strict=False) != notes)
+    except OSError:
+        return []
 
 
 def workspaces(entries: list[str]) -> list[Path]:
     """The directories `CLEANUP_DIRS` names, absolute; an entry ending `/*`
-    names each directory inside it. No entries names the home's work
-    directory. Raises ValueError for an entry that is not absolute or ~."""
+    names each directory inside it, the notes directory left out. No entries
+    names each agent's work directory (`agent_workspaces`). Raises ValueError
+    for an entry that is not absolute or ~."""
     if not entries:
-        return [_paths.work_dir()]
+        return agent_workspaces()
+    notes = _paths.notes_dir().resolve(strict=False)
     out: list[Path] = []
     for entry in entries:
         text = str(entry).strip()
@@ -147,7 +162,8 @@ def workspaces(entries: list[str]) -> list[Path]:
             raise ValueError(f"CLEANUP_DIRS: {entry!r} is not an absolute or ~ path")
         path = path.resolve(strict=False)
         if each:
-            out.extend(sorted(child for child in path.iterdir() if child.is_dir() and not child.name.startswith(".")))
+            out.extend(sorted(child for child in path.iterdir()
+                              if child.is_dir() and not child.name.startswith(".") and child != notes))
         else:
             out.append(path)
     return list(dict.fromkeys(out))
@@ -387,8 +403,6 @@ class Cleanup:
         if name.startswith(".") or name in _OWN_FILES or entry.is_symlink():
             return
         resolved = entry.resolve(strict=False)
-        if self.workspace == _paths.work_dir().resolve(strict=False) and resolved == _paths.notes_dir().resolve(strict=False):
-            return
         if resolved in self.tracked or self.area.is_relative_to(resolved):
             return
         age = self.now - newest(entry, arrived=True)
