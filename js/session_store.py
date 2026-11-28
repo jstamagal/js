@@ -34,6 +34,7 @@ records keep their ids, so the parent's message it split at is named by id.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
 import functools
@@ -50,7 +51,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import archive, media, messages as msgs, paths
+from . import archive, media, messages as msgs, oslock, paths
 
 if TYPE_CHECKING:
     from .config import Config
@@ -160,10 +161,20 @@ def text_path(session_file: Path) -> Path:
 
 def restore_rotated(session_file: Path) -> bool:
     """Bring a rotated chat (`js rotate`) back to its live paths, every file
-    of its directory, and say so on stderr. True when its record was rotated."""
+    of its directory, and say so on stderr. True when its record was rotated.
+    It holds the chat's directory while it does, so a rotation of the chat
+    under way is waited for, not raced."""
     session_file = Path(session_file)
     if session_file == Path(os.devnull):
         return False
+    chat = chat_of(session_file)
+    if not chat.is_dir() or oslock.holds_chat(chat):
+        return _restore_files(session_file)
+    with oslock.hold_chat(chat):
+        return _restore_files(session_file)
+
+
+def _restore_files(session_file: Path) -> bool:
     rotated = archive.is_archived(session_file)
     for live in archive.files_under(chat_of(session_file), "*"):
         if archive.is_archived(live):
@@ -171,6 +182,49 @@ def restore_rotated(session_file: Path) -> bool:
     if rotated:
         msgs.warn(msgs.SESSION_RESTORED, path=session_file)
     return rotated
+
+
+_NAME_BYTES_MAX = 255
+
+
+def name_problem(name: str) -> str | None:
+    """Why `name` cannot be a chat directory's name as given, or None. A
+    name must be a directory name that comes back the same through
+    `--session`, the index and the picker."""
+    if not name:
+        return "it is empty"
+    if name in (".", ".."):
+        return "it is . or .."
+    if "/" in name or "\\" in name:
+        return "it holds a path separator"
+    if name != name.strip():
+        return "it starts or ends with white space"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        return "it holds a control character"
+    try:
+        encoded = name.encode("utf-8")
+    except UnicodeEncodeError:
+        return "it is not UTF-8"
+    if len(encoded) > _NAME_BYTES_MAX:
+        return f"it is longer than {_NAME_BYTES_MAX} bytes"
+    if name == SESSION_FILE:
+        return f"{SESSION_FILE} is a chat's record, not a chat"
+    return None
+
+
+def check_name(name: str) -> str:
+    """`name`, or ValueError saying why it cannot be a chat's name (`name_problem`)."""
+    why = name_problem(name)
+    if why is not None:
+        raise ValueError(msgs.SESSION_NAME_REFUSED.said(session=name, why=why))
+    return name
+
+
+def hold_home_for(path: Path) -> None:
+    """Hold the home for the rest of the process (`oslock.hold_home`) when
+    `path` is in it, before anything is made there."""
+    if Path(os.path.abspath(path)).is_relative_to(paths.home()):
+        oslock.hold_home(paths.home())
 
 
 def _new_dir(path: Path) -> bool:
@@ -193,6 +247,7 @@ def claim_dir(folder: Path, kind: str, now: float | None = None) -> Path:
     (`paths.chat_name`). The name is held by creating the directory, so two
     processes never get the same one."""
     started = datetime.fromtimestamp(time.time() if now is None else now)
+    hold_home_for(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for number in range(1, _CLAIM_TRIES + 1):
         chat = folder / paths.chat_name(kind, started, number)
@@ -210,6 +265,7 @@ def claim(folder: Path, kind: str, now: float | None = None) -> Path:
 def claim_subagent(parent_chat: Path, agent: str) -> Path:
     """Claim the next run directory of subagent `agent` in the chat
     `parent_chat` and return its empty session file."""
+    hold_home_for(Path(parent_chat))
     (Path(parent_chat) / paths.AGENTS_DIR).mkdir(parents=True, exist_ok=True)
     for number in range(1, _CLAIM_TRIES + 1):
         chat = paths.subagent_dir(parent_chat, agent, number)
@@ -220,7 +276,9 @@ def claim_subagent(parent_chat: Path, agent: str) -> Path:
 
 def named(folder: Path, name: str | Path) -> Path:
     """The session file of the chat named `name` in `folder`, created empty
-    when it is not there yet."""
+    when it is not there yet. A name that cannot be one is refused (`check_name`)."""
+    check_name(str(name))
+    hold_home_for(Path(folder))
     chat = Path(folder) / name
     chat.mkdir(parents=True, exist_ok=True)
     session_file = session_file_of(chat)
@@ -228,6 +286,55 @@ def named(folder: Path, name: str | Path) -> Path:
         with session_file.open("a", encoding="utf-8"):
             pass
     return session_file
+
+
+def _child_dirs(directory: Path) -> list[Path]:
+    """The directories in `directory`, live or only in its archive mirror
+    (`js.archive`), hidden names left out."""
+    names: set[str] = set()
+    for place in (directory, archive.archive_base(directory)):
+        if place is None:
+            continue
+        with contextlib.suppress(OSError):
+            names.update(entry.name for entry in place.iterdir()
+                         if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith("."))
+    return [directory / name for name in sorted(names)]
+
+
+def with_runs(chat: Path) -> list[Path]:
+    """The record of the chat `chat` and of every subagent run inside it,
+    each in its own `agents/<name>/`."""
+    found = [session_file_of(chat)]
+    for run in _child_dirs(chat / paths.AGENTS_DIR):
+        if archive.exists(session_file_of(run)):
+            found.extend(with_runs(run))
+    return found
+
+
+def chats_in(folder: Path) -> list[Path]:
+    """The record of each top-level chat in the project directory `folder`
+    and of each member of its swarm runs, live or rotated, without their
+    subagent runs."""
+    found: list[Path] = []
+    for entry in _child_dirs(folder):
+        record = session_file_of(entry)
+        if archive.exists(record):
+            found.append(record)
+        elif entry.name.startswith("swarm-") and is_generated(entry.name):
+            found.extend(session_file_of(member) for member in _child_dirs(entry)
+                         if archive.exists(session_file_of(member)))
+    return found
+
+
+def chats(root: Path | None = None) -> list[Path]:
+    """The record of every chat under the sessions directory `root`
+    (default: the home's), live or rotated, in exactly the shapes js makes:
+    `<project>/<chat>/session.jsonl`, `<project>/swarm-<time>/<member>/session.jsonl`,
+    and `agents/<name>/session.jsonl` under any of them. Nothing else named
+    `session.jsonl` is one."""
+    root = paths.sessions_root() if root is None else Path(root)
+    return [record for folder in _child_dirs(root) if is_folder_name(folder.name)
+            for chat in chats_in(folder) for record in with_runs(chat_of(chat))]
 
 
 def _named(folder: Path, relative: Path) -> Path | None:
@@ -337,7 +444,15 @@ def display_name(session_file: Path, root: Path | None = None) -> str:
 
 
 def write_latest(agent_state_dir: Path, session_file: Path) -> None:
-    """Record `session_file` as this agent's most recent session, for --last."""
+    """Record `session_file` as this agent's most recent session, for --last.
+    A `latest.json` of the layout before one directory per chat is left as it
+    is: js does not change the files of that layout."""
+    try:
+        before = json.loads((agent_state_dir / "latest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = None
+    if isinstance(before, dict) and "chat" not in before:
+        return
     agent_state_dir.mkdir(parents=True, exist_ok=True)
     tmp = agent_state_dir / f".latest.{secrets.token_hex(6)}.tmp"
     tmp.write_text(
@@ -462,10 +577,15 @@ def _linked(record: dict, record_id: str, parent: str | None) -> dict:
 
 def _open_locked(session_file: Path, mode: str, **open_kw):
     """Open `session_file`, take the exclusive lock, and make sure the
-    descriptor still names the file the path names. A `link_file` that
-    replaced the file between our open and our lock, or a rotation that moved
-    it to the archive, leaves us locked on the unlinked old inode; a write
-    there is lost. Reopen and relock until the descriptor is the named file."""
+    descriptor still names the file the path names. A rotation that moved it
+    to the archive while we waited leaves us locked on the unlinked old inode;
+    a write there is lost. Reopen and relock until the descriptor is the
+    named file. Under this thread's own hold (`journal`) it only opens."""
+    if oslock.holds_journal(session_file):
+        stream = open(session_file, mode, **open_kw)
+        if "a" in mode:
+            stream.seek(0, os.SEEK_END)
+        return stream
     attempt_mode = mode
     for attempt in range(3):
         if attempt:
@@ -493,6 +613,26 @@ def _open_locked(session_file: Path, mode: str, **open_kw):
     raise OSError(errno.ESTALE, "session file kept being replaced", str(session_file))
 
 
+@contextlib.contextmanager
+def journal(session_file: Path):
+    """Hold the journal `session_file` exclusive for this thread, reentrantly
+    (`oslock.hold_journal`): every read and append it makes meanwhile, and
+    no other open, in this process or another, gets in. A file that is not
+    there (a session not saved, or removed) is not held."""
+    session_file = Path(session_file)
+    if session_file == Path(os.devnull):
+        yield
+        return
+    if not session_file.exists():
+        restore_rotated(session_file)
+    if not session_file.exists():
+        yield
+        return
+    opened = contextlib.nullcontext() if oslock.holds_journal(session_file) else _open_locked(session_file, "rb")
+    with oslock.hold_journal(session_file, opened):
+        yield
+
+
 @functools.lru_cache(maxsize=4096)
 def file_key(session_file: str) -> str:
     """The resolved path that names ``session_file`` in this process's
@@ -503,8 +643,9 @@ def file_key(session_file: str) -> str:
 
 def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
     """Append `record` to `session_file` under an exclusive lock, with a fresh
-    id and its parent, and fsync, and link the images it names into the
-    chat's `images/` (`js.media`). Returns the record as written. A record for
+    id and its parent, and fsync, once the images it names are linked into
+    the chat's `images/` (`js.media`; OSError when one cannot be). Returns
+    the record as written. A record for
     os.devnull, the file of a session that is not saved, is discarded."""
     session_file = Path(session_file)
     if session_file == Path(os.devnull):
@@ -514,6 +655,10 @@ def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
         # Appending to a rotated session's live path would start it empty.
         restore_rotated(session_file)
     key = file_key(str(session_file))
+    parts = media.parts_of(record)
+    if parts:
+        # The images first: a record must never be durable while its image is not.
+        media.link_into(chat_of(session_file), parts)
     with _open_locked(session_file, "a+b") as stream:
         fd = stream.fileno()
         with _chains_lock:
@@ -529,9 +674,6 @@ def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
             if on_path(linked):
                 chain.leaf = linked["id"]
             chain.offset = os.fstat(fd).st_size
-    parts = media.parts_of(linked)
-    if parts:
-        media.link_into(chat_of(session_file), parts)
     return linked
 
 
@@ -592,19 +734,53 @@ def link_file(session_file: Path) -> int:
 
 def work_dir(agent_id: str, session_file: Path | None) -> Path:
     """The workspace js gives agent ``agent_id`` in the chat of
-    ``session_file`` (`paths.chat_work_dir`), made when missing; a run that
-    saves no chat works in the agent's own `work/<agent>/`."""
+    ``session_file``: the one the chat records (`paths.WORKSPACE_FILE`), else
+    the first free `paths.chat_work_dir`, claimed by creating it and then
+    recorded, so no two chats share one and a resume gets the same. A run
+    that saves no chat works in the agent's own `work/<agent>/`."""
     agent = agent_id or "none"
     if session_file is None or Path(session_file) == Path(os.devnull):
         directory = paths.work_dir() / agent.replace(":", "-")
-    else:
-        name = display_name(Path(session_file))
-        # A chat outside the sessions directory is named by its own directory.
-        if Path(name).is_absolute():
-            name = chat_label(Path(session_file))
-        directory = paths.chat_work_dir(agent, name)
-    directory.mkdir(parents=True, exist_ok=True)
-    return directory
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+    chat = chat_of(Path(session_file))
+    record = chat / paths.WORKSPACE_FILE
+    recorded = _recorded_workspace(record)
+    if recorded is not None:
+        recorded.mkdir(parents=True, exist_ok=True)
+        return recorded
+    name = display_name(Path(session_file))
+    # A chat outside the sessions directory is named by its own directory.
+    if Path(name).is_absolute():
+        name = chat_label(Path(session_file))
+    for number in range(1, _CLAIM_TRIES + 1):
+        directory = paths.chat_work_dir(agent, name, number)
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        if not _new_dir(directory):
+            continue
+        chat.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            # Another process gave this chat its workspace first.
+            directory.rmdir()
+            return _recorded_workspace(record) or directory
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(directory.relative_to(paths.home()).as_posix() + "\n")
+        return directory
+    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=paths.chat_work_dir(agent, name).parent))
+
+
+def _recorded_workspace(record: Path) -> Path | None:
+    """The workspace a chat's `WORKSPACE_FILE` records, or None."""
+    try:
+        text = record.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    relative = Path(text)
+    if not text or relative.is_absolute() or ".." in relative.parts:
+        return None
+    return paths.home() / relative
 
 
 def session_hint_arg(cfg: Config) -> str:

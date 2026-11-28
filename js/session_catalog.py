@@ -7,28 +7,29 @@ command line; a subagent run names its parent session, a branch its parent
 session and the id of the message it split at. `/name` appends a title record;
 `/model` appends a model_switch record with the stamp it switched to and the
 one it left.
-Every record carries an `id` and a `parent` (`js.session_store`). Open-process
-state lives in a file under the home's lock directory (`paths.lock_file`) so
-it can be updated without touching conversation history.
+Every record carries an `id` and a `parent` (`js.session_store`). A process
+in a chat holds the chat's directory (`js.oslock`); a chat is live while it is
+held.
 """
 
 from __future__ import annotations
 
-import fcntl
 import functools
 import json
 import os
-import secrets
+import re
+import shutil
 import sys
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
     archive,
+    media,
     messages as msgs,
+    oslock,
     paths,
     providers,
     session_store,
@@ -47,17 +48,16 @@ _MODEL_SWITCH_KIND = "model_switch"
 _LIVENESS_VERSION = 1
 
 
-@dataclass(frozen=True)
 class SessionLease:
-    """One independently releasable open of a session by a process."""
+    """One independently releasable open of a session by a process: a shared
+    hold on the chat's directory (`oslock.hold_chat`)."""
 
-    session_file: Path
-    token: str
-    pid: int
-    process_start: str | None
+    def __init__(self, session_file: Path, hold: oslock.ChatHold) -> None:
+        self.session_file = session_file
+        self._hold = hold
 
     def release(self) -> None:
-        release_session(self)
+        self._hold.release()
 
     def __enter__(self) -> SessionLease:
         return self
@@ -66,164 +66,36 @@ class SessionLease:
         self.release()
 
 
-def _sidecar_paths(session_file: Path) -> tuple[Path, Path]:
-    lock = paths.lock_file(Path(session_file), "liveness")
-    return lock.with_name(lock.name[: -len(".lock")] + ".json"), lock
-
-
-def liveness_paths(session_file: Path) -> tuple[Path, Path]:
-    """The liveness state file and its lock of `session_file`, under the
-    home's lock directory (`paths.lock_file`)."""
-    return _sidecar_paths(session_file)
-
-
-def _process_status(pid: int) -> tuple[str, str] | None:
-    """Return Linux's process state and start tick when procfs is available."""
-    try:
-        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        fields = raw[raw.rfind(")") + 2 :].split()
-        return fields[0], fields[19]
-    except (OSError, IndexError):
-        return None
-
-
-def _process_start(pid: int) -> str | None:
-    """Return Linux's process start tick, when available, to defeat PID reuse."""
-    status = _process_status(pid)
-    return status[1] if status is not None else None
-
-
-def _pid_alive(pid: int, process_start: str | None) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    except OSError:
-        return False
-    status = _process_status(pid)
-    if status is not None:
-        state, current_start = status
-        if state in {"Z", "X", "x"}:
-            return False
-        if process_start is not None and current_start != process_start:
-            return False
-    return True
-
-
-def _read_liveness(path: Path) -> list[dict[str, Any]]:
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    if not isinstance(raw, dict) or raw.get("version") != _LIVENESS_VERSION:
-        return []
-    opens = raw.get("opens")
-    if not isinstance(opens, list):
-        return []
-    return [item for item in opens if isinstance(item, dict)]
-
-
-def _write_liveness(path: Path, opens: list[dict[str, Any]]) -> None:
-    if not opens:
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
-    temporary.write_text(
-        json.dumps({"version": _LIVENESS_VERSION, "opens": opens}, separators=(",", ":")) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(temporary, path)
-
-
-def _with_liveness_lock(session_file: Path, operation):
-    state_path, lock_path = _sidecar_paths(session_file)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+", encoding="utf-8") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        opens = _read_liveness(state_path)
-        result, updated = operation(opens)
-        if updated is not None:
-            _write_liveness(state_path, updated)
-        return result
-
-
 def acquire_session(session_file: Path) -> SessionLease:
-    """Record one open of *session_file* and return its release handle."""
+    """Record one open of *session_file*: hold its chat's directory shared,
+    and the home (`oslock.hold_home`). A process that holds the chat alone
+    (a rotation, a worker) is waited for, said once on stderr; the chat's
+    rotated files are put back once it is held."""
     session_file = Path(session_file).resolve(strict=False)
-    owner_pid = os.getpid()
-    lease = SessionLease(session_file, secrets.token_hex(16), owner_pid, _process_start(owner_pid))
-
-    def add(opens):
-        live = [
-            item
-            for item in opens
-            if isinstance(item.get("pid"), int)
-            and _pid_alive(item["pid"], item.get("process_start"))
-        ]
-        live.append(
-            {
-                "token": lease.token,
-                "pid": lease.pid,
-                "process_start": lease.process_start,
-                "acquired_at": time.time(),
-            }
-        )
-        return lease, live
-
-    return _with_liveness_lock(session_file, add)
+    chat = session_store.chat_of(session_file)
+    if chat.is_relative_to(paths.home()):
+        oslock.hold_home(paths.home())
+    chat.mkdir(parents=True, exist_ok=True)
+    try:
+        hold = oslock.ChatHold(chat, wait=False)
+    except oslock.Busy:
+        msgs.warn(msgs.SESSION_WAITING, path=chat)
+        hold = oslock.ChatHold(chat)
+    session_store.restore_rotated(session_file)
+    return SessionLease(session_file, hold)
 
 
 def release_session(lease: SessionLease) -> None:
     """Release exactly one acquired open, preserving concurrent opens."""
-
-    def remove(opens):
-        return None, [item for item in opens if item.get("token") != lease.token]
-
-    _with_liveness_lock(lease.session_file, remove)
+    lease.release()
 
 
 def session_in_flight(session_file: Path) -> bool | None:
-    """Whether a recorded opener of *session_file* is still alive: True when
-    one is, False when none is or no state file exists, None when the state
-    cannot be read or parsed (a permission, a torn or foreign file).
-
-    Read-only: it takes no lock and creates nothing, so a listing in a
-    read-only directory works and leaves no lock files behind. Dead openers
-    are pruned by the next acquire. Each caller chooses what None means: a
-    listing shows the session as not live; anything destructive (moving the
-    journal, tagging it) must treat it as live."""
-    try:
-        state_path, _ = _sidecar_paths(Path(os.path.realpath(session_file)))
-        raw = json.loads(state_path.read_bytes().decode("utf-8"))
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw, dict) or raw.get("version") != _LIVENESS_VERSION:
-        return None
-    opens = raw.get("opens")
-    if not isinstance(opens, list):
-        return None
-    # A row this version cannot read is not evidence the opener is dead.
-    if not all(
-        isinstance(item, dict)
-        and type(item.get("pid")) is int and item["pid"] > 0
-        and (item.get("process_start") is None or isinstance(item["process_start"], str))
-        for item in opens
-    ):
-        return None
-    try:
-        return any(_pid_alive(item["pid"], item.get("process_start")) for item in opens)
-    except (OverflowError, ValueError):
-        return None  # a pid no kernel call can take proves nothing
+    """Whether a process holds *session_file*'s chat (`oslock.locked`): True
+    when one does, False when none does, None when the chat's directory
+    cannot be opened. Each caller chooses what None means: a listing shows
+    the session as not live; anything destructive must treat it as live."""
+    return oslock.locked(session_store.chat_of(Path(os.path.realpath(session_file))))
 
 
 def _append_record(session_file: Path, record: dict[str, Any]) -> None:
@@ -352,13 +224,46 @@ def _metadata_stamp(record: dict[str, Any]) -> dict[str, Any]:
     return stamp
 
 
+# A path inside a chat as a record names it (`paths.CHAT_TOKEN`).
+_IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\]+)")
+
+
+def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None:
+    """Give a branch its own link of every image and every file inside the
+    parent chat (a spilled tool result) that the copied ``lines`` name,
+    before the lines are written: the branch holds what its records name."""
+    parts: list[dict] = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(record, dict):
+            parts.extend(media.parts_of(record))
+    if parts:
+        media.link_into(branch_chat, parts, sources=[parent_chat])
+    for line in lines:
+        for relative in _IN_CHAT.findall(line):
+            source = parent_chat / relative
+            target = branch_chat / relative
+            if ".." in Path(relative).parts or not source.is_file() or target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(source, target)
+            except OSError:
+                shutil.copy2(source, target)
+
+
 def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: str | None = None,
                    mode: str | None = None) -> Path:
     """A new chat in the parent's project directory, of the parent's kind
     (`repl` for a named or subagent parent), holding the parent's records up
     to and including the message record whose id is `message`, with its branch
-    point recorded. The copied records keep their ids. Usage records are not
-    copied: the branch's usage totals start at zero."""
+    point recorded. The copied records keep their ids, and the images and
+    spilled results they name are linked into the branch first
+    (`_carry_files`). Usage records are not copied: the branch's usage
+    totals start at zero."""
     parent_file = Path(parent_file)
     kept: list[str] = []
     found = False
@@ -374,8 +279,11 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     parent_chat = session_store.chat_of(parent_file)
     kind = session_store.chat_kind(parent_chat.name) if not session_store.is_subagent(parent_file) else None
     branch = session_store.claim(session_store.folder_for_chat(parent_file), kind or "repl")
+    _carry_files(parent_chat, session_store.chat_of(branch), kept)
     with branch.open("a", encoding="utf-8") as stream:
         stream.writelines(kept)
+        stream.flush()
+        os.fsync(stream.fileno())
     stamp = last_stamp(branch)
     record_session_start(branch, cwd=cwd, agent=agent, model=stamp.get("model") if stamp else None,
                          provider=stamp.get("provider") if stamp else None, mode=mode,
@@ -421,7 +329,7 @@ def last_session_model(session_file: Path) -> str | None:
 
 
 def _session_files(root: Path):
-    yield from archive.files_under(root, session_store.SESSION_FILE)
+    yield from session_store.chats(root)
 
 
 def catalog_sessions(sessions_root: Path) -> list[dict[str, Any]]:
@@ -503,6 +411,8 @@ def activate_saved_session(
     start = getattr(session_leases, "start", None) or {}
     provider, bare = _recorded_model(model, cfg)
     options = current()
+    lease = acquire_session(cfg.session_file)
+    session_leases.items.append(lease)
     record_session_start(
         cfg.session_file,
         cwd=Path.cwd(),
@@ -515,8 +425,6 @@ def activate_saved_session(
         command=start.get("command"),
         chat=options.chat,
     )
-    lease = acquire_session(cfg.session_file)
-    session_leases.items.append(lease)
     if announce_generated:
         _announce_generated_session(cfg)
 

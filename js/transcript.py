@@ -411,12 +411,7 @@ def open_transcript_sink(paths: list[Path]) -> TranscriptLogSink | None:
     opened: list[Path] = []
     for path in paths:
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # A rotated log is put back first, so the append continues it.
-            archive.restore(path)
-            files.append(
-                open(path, "a", encoding="utf-8", errors="backslashreplace")  # noqa: SIM115 - sink owns lifetime
-            )
+            files.append(archive.open_log(path))
             opened.append(path)
         except OSError:
             pass

@@ -5,7 +5,8 @@ A history message lists its media parts, ``{"type": "media", "sha256", "mime",
 once, at ``paths.shared_image_path(<sha256>)``, and each chat that sent them
 holds a hard link of that file in its own `images/` (`paths.image_path`):
 ten chats sending one image cost one copy on disk. Across filesystems the
-link is a copy. The session file stays small, and every later request, in
+link is a copy. A chat's own copy is what it reads: the shared store is the
+cache, and a chat keeps working with it deleted. The session file stays small, and every later request, in
 this run or after a resume, sends the same bytes in the same place, so a
 provider's prompt cache keeps matching past the image.
 """
@@ -13,6 +14,7 @@ provider's prompt cache keeps matching past the image.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import os
 import re
@@ -51,6 +53,24 @@ def _place(source: Path | None, data: bytes | None, target: Path) -> None:
         partial.unlink(missing_ok=True)
 
 
+# Every copy this process knows of each digest: chats' own copies first.
+_known: dict[str, list[Path]] = {}
+
+
+def _remember(digest: str, path: Path) -> None:
+    found = _known.setdefault(digest, [])
+    if path not in found:
+        found.insert(0, path)
+
+
+def _copies(digest: str, chats: list[Path] = ()) -> list[Path]:
+    """Where the bytes of ``digest`` may be, in the order they are read:
+    each of ``chats``' own copy, every chat copy this process knows, then
+    the shared store."""
+    return [*(paths.image_path(chat, digest) for chat in chats), *_known.get(digest, ()),
+            paths.shared_image_path(digest)]
+
+
 def store(data: bytes, mime: str) -> dict:
     """Keep ``data`` in the store and return the media part naming it."""
     digest = hashlib.sha256(data).hexdigest()
@@ -73,23 +93,28 @@ def parts_of(record: dict) -> list[dict]:
     return [part for part in message.get(MEDIA_KEY) or () if is_part(part)]
 
 
-def link_into(chat: Path, parts: Iterable[dict]) -> None:
-    """Give chat ``chat`` its own link of each image ``parts`` name."""
+def link_into(chat: Path, parts: Iterable[dict], *, sources: Iterable[Path] = ()) -> None:
+    """Give chat ``chat`` its own link of each image ``parts`` name, from the
+    chats ``sources``, any chat copy known, or the shared store. OSError when
+    an image's bytes are nowhere: a record must not name an image its chat
+    does not hold."""
+    sources = list(sources)
     for part in parts:
         digest = part["sha256"]
         if not _DIGEST.fullmatch(digest):
             continue
         target = paths.image_path(chat, digest)
-        shared = paths.shared_image_path(digest)
-        if target.exists() or not shared.is_file():
-            continue
-        with contextlib.suppress(OSError):
-            _place(shared, None, target)
+        if not target.is_file():
+            source = next((path for path in _copies(digest, sources) if path.is_file()), None)
+            if source is None:
+                raise FileNotFoundError(errno.ENOENT, "image bytes are gone", digest)
+            _place(source, None, target)
+        _remember(digest, target)
 
 
 def adopt(chat: Path) -> None:
-    """Put back in the shared store every image of chat ``chat`` it lacks,
-    linked from the chat's own copy."""
+    """Read the images of chat ``chat`` from its own copies from now on, and
+    put back in the shared store every one it lacks, linked from them."""
     try:
         entries = list((Path(chat) / paths.IMAGES_DIR).iterdir())
     except OSError:
@@ -97,6 +122,7 @@ def adopt(chat: Path) -> None:
     for entry in entries:
         if not _DIGEST.fullmatch(entry.name) or not entry.is_file():
             continue
+        _remember(entry.name, entry)
         shared = paths.shared_image_path(entry.name)
         if not shared.exists():
             with contextlib.suppress(OSError):
@@ -108,7 +134,9 @@ def load(part: dict) -> bytes | None:
     digest = part["sha256"]
     if not _DIGEST.fullmatch(digest):
         return None
-    try:
-        return paths.shared_image_path(digest).read_bytes()
-    except OSError:
-        return None
+    for path in _copies(digest):
+        try:
+            return path.read_bytes()
+        except OSError:
+            continue
+    return None

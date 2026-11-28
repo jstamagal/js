@@ -21,7 +21,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from . import messages as msgs, paths as _paths
+from . import messages as msgs, paths as _paths, session_store
 
 _SEGMENT_SPLIT = re.compile(r"\s*(?:\|\||&&|\||;)\s*")
 _READ_CMDS = {"cat", "head", "tail", "less", "more", "bat"}
@@ -160,7 +160,7 @@ def latest_session(data_dir: Path, agent: str | None) -> Path | None:
     root = data_dir / "sessions"
     candidates = []
     if root.is_dir():
-        for path in root.rglob(_paths.SESSION_FILE):
+        for path in session_store.chats(root):
             try:
                 candidates.append((path.stat().st_mtime, path))
             except OSError:

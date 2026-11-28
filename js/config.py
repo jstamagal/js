@@ -242,26 +242,21 @@ def derive_session_name(agent_id: str, cwd: Path, caller_key: str) -> str:
         encoded = value.encode("utf-8")
         digest.update(len(encoded).to_bytes(8, "big"))
         digest.update(encoded)
-    return f"derived/{digest.hexdigest()}"
+    return f"derived-{digest.hexdigest()}"
 
 
 def _relative_session_path(session: str) -> Path:
-    """The chat path a session name names: the name as given, a pasted
-    `.../session.jsonl` naming its chat."""
-    if not session or "\\" in session:
-        raise ValueError(msgs.SESSION_NAME_UNSAFE.said(session=session))
-    components = session.rstrip("/").split("/")
-    if any(not component or component in {".", ".."} for component in components):
-        raise ValueError(msgs.SESSION_NAME_TRAVERSAL.said(session=session))
-
-    raw_path = Path(session)
-    if raw_path.is_absolute():
+    """The chat path a session name names, exactly as given: a chat's name,
+    or the path of an existing chat under its project's directory
+    (`repl-…/agents/explore-01`). Each component must be a name a chat can
+    have (`session_store.check_name`)."""
+    if session.startswith("/"):
         raise ValueError(msgs.SESSION_NAME_ABSOLUTE.said(session=session))
-    if raw_path.name == _session_store.SESSION_FILE:
-        raw_path = raw_path.parent
-        if not raw_path.parts:
-            raise ValueError(msgs.SESSION_NAME_SUFFIX.said(session=session))
-    return raw_path
+    for component in session.split("/"):
+        why = _session_store.name_problem(component)
+        if why is not None:
+            raise ValueError(msgs.SESSION_NAME_REFUSED.said(session=session, why=why))
+    return Path(session)
 
 
 def _existing_tail_match(root: Path, relative_path: Path, resolved_root: Path, first: int = 1) -> Path | None:
@@ -355,7 +350,10 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
     # lookup that missed, not a new name.
     if not create or _session_store.is_generated(relative_path.name):
         raise ValueError(msgs.CONFIG_SESSION_MUST_IDENTIFY_AN_EXISTING_JSONL_FILE.format(session=session))
+    if len(relative_path.parts) != 1:
+        raise ValueError(msgs.SESSION_NAME_NESTED.said(session=session))
 
+    _session_store.hold_home_for(sessions_dir)
     sessions_dir.mkdir(parents=True, exist_ok=True)
     parent = sessions_dir
     for component in relative_path.parts:

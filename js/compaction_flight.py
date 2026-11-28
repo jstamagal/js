@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -168,6 +169,8 @@ class CompactionFlight:
                 break
             else:
                 raise FileExistsError(str(self.path))
+            # Held shared while it is written: `js rotate` takes a log only alone.
+            fcntl.flock(fd, fcntl.LOCK_SH)
             self.stream = os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace")
             self._start(system, messages, settings, operation=operation, trigger=trigger, forced=forced,
                         focus=focus, preserve_from=preserve_from, details=details)
@@ -235,10 +238,7 @@ class CompactionFlight:
                                         paths.logs_root() / self.cfg.agent_id)
             if settings.get("REQUEST_LOG", True):
                 try:
-                    request_log.parent.mkdir(parents=True, exist_ok=True)
-                    # A rotated log is put back first, so the append continues it.
-                    archive.restore(request_log)
-                    with request_log.open("a", encoding="utf-8") as log:
+                    with archive.open_log(request_log) as log:
                         log.write("FLIGHT " + json.dumps({"ts": time.time(), "kind": "compaction_" + event,
                                   "attempt_id": self.id, "flight_path": str(self.path),
                                   "operation": self.operation, "model": self.cfg.model, "session": str(self.cfg.session_file)}, default=_json) + "\n")

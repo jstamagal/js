@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import (
     compaction,
+    jail,
     memory as M,
     messages as msgs,
     repl_state,
@@ -141,15 +142,24 @@ def _cmd_copy(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _cmd_wipe(arg: str, state: ReplState, cfg: Config) -> str | None:
-    bak = M.wipe(cfg.session_file)
-    usage_mod.forget(cfg.session_file)
-    state.messages = M.load_replay_messages(cfg.session_file)
+    """Start over in a new chat: the one this was is left as it is, whole,
+    and js starts again in a new chat of its kind in the same project."""
+    state.messages = []
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
-    if bak:
-        msgs.say(msgs.WIPE_ROTATED, path=bak.name)
-    else:
+    if cfg.session_file == Path(os.devnull):
         msgs.say(msgs.WIPE_NOTHING)
+        return None
+    left = Path(cfg.session_file)
+    kind = session_store.chat_kind(session_store.chat_label(left)) if not session_store.is_subagent(left) else None
+    fresh = session_store.claim(session_store.folder_for_chat(left), kind or "repl")
+    session_store.write_latest(cfg.agent_dir, fresh)
+    active = jail.active()
+    state.switch_session = session_picker.SessionTarget(
+        path=fresh, cwd=str(active.root) if active is not None else os.getcwd(), agent=cfg.agent_id,
+        jailed=active is not None)
+    state.running = False
+    msgs.say(msgs.WIPE_DONE, left=session_store.display_name(left), fresh=session_store.display_name(fresh))
     return None
 
 

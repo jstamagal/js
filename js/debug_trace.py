@@ -141,10 +141,7 @@ def open_debug_trace_sink(paths: list[Path]) -> DebugTraceSink | None:
     opened: list[Path] = []
     for p in paths:
         try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            # A rotated log is put back first, so the append continues it.
-            archive.restore(p)
-            files.append(open(p, "a", encoding="utf-8", errors="backslashreplace"))  # noqa: SIM115 — sink owns the lifetime
+            files.append(archive.open_log(p))
             opened.append(p)
         except OSError:
             pass  # a bad log path degrades to no logging, never a crash

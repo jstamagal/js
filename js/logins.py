@@ -29,7 +29,6 @@ from . import login_defaults, messages as msgs, output, paths, providers, served
 _CONFIG_DIR_OVERRIDE: Path | None = None
 _LOGINS_FILE = "logins.toml"
 _CACHE_FILE = "models-cache.json"
-_LOCK_FILE = "logins.toml.lock"
 # How long a caller waits for the store lock.
 _LOCK_TIMEOUT_S = 30.0
 _LOCK_POLL_S = 0.05
@@ -71,19 +70,18 @@ def _cache_path() -> Path:
 
 
 def lock_path() -> Path:
-    """The sidecar the store lock lives on.
+    """What the store lock is taken on: the directory holding ``logins.toml``.
 
     flock belongs to an open file description, and ``logins.toml`` itself is
     replaced by ``os.replace`` on every save, so a lock on the data file would
-    be lost with the old inode. The sidecar is only ever opened and locked,
-    never replaced or unlinked.
+    be lost with the old inode. The directory is never replaced.
     """
-    return _config_dir() / _LOCK_FILE
+    return _config_dir()
 
 
 def _open_lock_fd() -> int:
     _ensure_config_dir()
-    return os.open(lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
+    return os.open(lock_path(), os.O_RDONLY | os.O_DIRECTORY)
 
 
 def _try_flock(fd: int) -> bool:

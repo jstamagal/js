@@ -49,7 +49,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import messages as msgs, paths, session_catalog, session_store
+from . import messages as msgs, oslock, paths, session_store
 
 
 @dataclass
@@ -477,16 +477,17 @@ def remove_archived(moved: Path, held: dict[str, tuple[int, int, int]]) -> list[
     return left
 
 
-def _live_session(home: Path) -> Path | None:
-    """A session under ``home`` whose liveness record names a live process."""
-    for folder in session_store.folders():
-        if not folder.is_relative_to(home):
-            continue
-        with contextlib.suppress(OSError):
-            for session in folder.rglob(session_store.SESSION_FILE):
-                if session.is_file() and session_catalog.session_in_flight(session) is True:
-                    return session
-    return None
+def in_use(home: Path) -> str | None:
+    """What keeps ``home`` from being moved, or None: a chat in it a process
+    holds (`oslock.locked`, a swarm member waiting on its bus included), or
+    another process with a file under it open (a js of the layout before,
+    which holds no lock). Asked under the home's exclusive hold, so no chat
+    starts while it is asked and the home is moved."""
+    for session in session_store.chats(root=home / "sessions"):
+        if oslock.locked(session_store.chat_of(session)):
+            return msgs.INIT_HOME_CHAT_HELD.text(chat=session_store.chat_of(session))
+    others = oslock.processes_in(home)
+    return msgs.INIT_HOME_OPEN_BY.text(pids=", ".join(str(pid) for pid in others)) if others else None
 
 
 def _say(home: Path, laid: Laid) -> None:
@@ -533,14 +534,26 @@ def run(home: Path, *, force: bool = False, backup: bool = False, archive: Path 
     moved = None
     try:
         if backup:
-            live = _live_session(home)
-            if live is not None:
-                msgs.warn(msgs.INIT_HOME_LIVE, session=live)
+            # This process lets go of its own hold: only other processes keep it.
+            oslock.release_home(home)
+            try:
+                target = oslock.home_lock_target(home)
+                target.mkdir(parents=True, exist_ok=True)
+                hold = oslock.take(target, oslock.EXCLUSIVE, wait=False)
+            except oslock.Busy:
+                msgs.warn(msgs.INIT_HOME_LIVE, reason=msgs.INIT_HOME_HELD.text())
                 return 1
-            moved = backup_name(home, archive)
-            os.rename(home, moved)
-            msgs.say(msgs.INIT_HOME_MOVED, home=home, moved=moved)
-            home.mkdir()
+            try:
+                live = in_use(home)
+                if live is not None:
+                    msgs.warn(msgs.INIT_HOME_LIVE, reason=live)
+                    return 1
+                moved = backup_name(home, archive)
+                os.rename(home, moved)
+                msgs.say(msgs.INIT_HOME_MOVED, home=home, moved=moved)
+                home.mkdir(exist_ok=True)
+            finally:
+                os.close(hold)
         laid = lay(home, force=force)
     except OSError as exc:
         msgs.warn(msgs.FAILED, error=exc)

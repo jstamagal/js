@@ -29,6 +29,7 @@ conflict `archive_file` refuses: it leaves both files alone.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import gzip
 import hashlib
@@ -153,6 +154,32 @@ def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) ->
     else:
         with opener(found, "rt", encoding="utf-8", errors="replace") as stream:
             yield stream
+
+
+def open_log(live: Path) -> IO[str]:
+    """``live`` open to append text, held shared for as long as it is open
+    (`js.rotate` takes a log only while it can hold it alone), a rotated log
+    put back first. A log rotated while this waited for the hold is put back
+    and opened again."""
+    live = Path(live)
+    live.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(3):
+        restore(live)
+        stream = open(live, "a", encoding="utf-8", errors="backslashreplace")  # noqa: SIM115 - the caller closes it
+        try:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
+            opened = os.fstat(stream.fileno())
+            try:
+                named = os.stat(live)
+            except FileNotFoundError:
+                named = None
+        except BaseException:
+            stream.close()
+            raise
+        if named is not None and (opened.st_dev, opened.st_ino) == (named.st_dev, named.st_ino):
+            return stream
+        stream.close()
+    raise OSError(errno.ESTALE, "log kept being rotated", str(live))
 
 
 def files_under(live_root: Path, pattern: str) -> list[Path]:

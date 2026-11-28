@@ -440,8 +440,8 @@ LOAD_NEEDS_ONE_PATH = Message("load needs exactly one path.")
 SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
 LOADED = Message("Loaded {path}")
 RESET_DONE = Message("Cleared in-process. Session log preserved.")
-WIPE_ROTATED = Message("The conversation moved to session {path}")
-WIPE_NOTHING = Message("No memory file to rotate.")
+WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
+WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
 PERSONA_TRUNCATED = Message("Truncated. {size} bytes in all.")
 REPL_ONLY = Message("{command} is unavailable outside the REPL.")
 NO_JOBS = Message("No running jobs.")
@@ -908,7 +908,10 @@ INIT_HOME_ARCHIVE_DIFFERS = Message("the tarball's {member} differs from the mov
 INIT_HOME_ARCHIVE_UNREADABLE = Message("the tarball does not read back: {error}")
 INIT_HOME_REMOVE_FAILED = Message("The tarball is complete, but removing {moved} stopped: {error}")
 INIT_HOME_LEFT = Message("Left {paths} in {moved} that the tarball does not hold.")
-INIT_HOME_LIVE = Message("Not moving the home: session {session} is running.")
+INIT_HOME_LIVE = Message("Not moving the home: {reason}.")
+INIT_HOME_HELD = Message("a js process holds it")
+INIT_HOME_CHAT_HELD = Message("chat {chat} is in use")
+INIT_HOME_OPEN_BY = Message("processes {pids} have files in it open")
 INIT_HOME_DIFFER = Message("Differ from the stock setup, and js init -f replaces them: {files}")
 INIT_HOME_DIFFER_PATH = Message("  {path}", banner=False)
 INIT_GIT_FAILED = Message("git init failed: {error}")
@@ -1020,10 +1023,9 @@ CLIPBOARD_NONE = Message("No clipboard: no Wayland or X11 display. PASTE_IMAGE_C
 CLIPBOARD_TOOL_MISSING = Message("Clipboard image not read: {tool} is not installed.")
 CLIPBOARD_READ_FAILED = Message("Clipboard image not read: {tool}: {error}")
 CLIPBOARD_NO_IMAGE = Message("No image on the clipboard.")
-SESSION_NAME_UNSAFE = Message("Session name is not a safe relative path: {session}")
-SESSION_NAME_TRAVERSAL = Message("Session name has an empty or traversal component: {session}")
 SESSION_NAME_ABSOLUTE = Message("Session name is not a relative path: {session}")
-SESSION_NAME_SUFFIX = Message("Session name has a suffix other than .jsonl: {session}")
+SESSION_NAME_REFUSED = Message("Not a session name: {session!r}: {why}")
+SESSION_NAME_NESTED = Message("A new session's name is one directory name, without /: {session}")
 NOT_SAVED_NO_RESUME = Message("Session not saved. Resume unavailable.")
 
 # --- REPL startup ------------------------------------------------------------
@@ -1221,6 +1223,9 @@ URLLIB_FALLBACK = Message(
 # --- The home ------------------------------------------------------------------
 
 HOME_OLD_LAYOUT = Message("{home} has sessions in the old layout, which js no longer reads.")
+ROTATE_OLD_LAYOUT = Message("Not rotating: {home} has sessions in the old layout, which js leaves as they are.")
+CLEANUP_RUNNING = Message("Another js cleanup is still running on {area}")
+CLEANUP_OLD_LAYOUT = Message("Not cleaning {directory}: {home} has sessions in the old layout, which js leaves as they are.")
 
 # --- Agent manifests to agent.yaml -------------------------------------------
 
@@ -1240,6 +1245,7 @@ AGENT_MIGRATE_SYMLINK = Message("symlink to {target}; convert it where it lives"
 SESSION_AMBIGUOUS = Message("Session {session} is in more than one directory: {paths}")
 SESSION_NOT_RESERVED = Message("No free session name in {directory}")
 SESSION_RESTORED = Message("Restored rotated session {path} from the archive.")
+SESSION_WAITING = Message("Waiting for {path}: another process holds it alone.")
 ROTATE_BAD_AGE = Message("Not an age: {age!r}. Use 30d, >30d, <7d, 12h or 2w.")
 ROTATE_BAD_FORMAT = Message("ROTATE_FORMAT is {format!r}; it takes one of: {formats}.")
 ROTATE_SIZE_BYTES = Message("{count} B", banner=False)

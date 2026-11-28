@@ -124,16 +124,27 @@ def _session_marker(cwd: Path, session_id: str) -> Path:
     return session_store.project_folder(cwd) / session_id
 
 
+def _restored(marker: Path) -> Path:
+    """``marker``, its rotated files put back first (`js rotate`), so what is
+    read from it is what the session saved."""
+    session_store.restore_rotated(marker / session_store.SESSION_FILE)
+    return marker
+
+
 def _saved_model(marker: Path) -> str:
     try:
-        return (marker / "model").read_text(encoding="utf-8")
+        return (marker / "model").read_text(encoding="utf-8") or MODEL_VALUE
     except FileNotFoundError:
         return MODEL_VALUE
 
 
 @contextmanager
 def _session_lock(marker: Path):
-    fd = os.open(marker, os.O_RDONLY | os.O_DIRECTORY)
+    """Hold the session's `model` file alone: one prompt or model change at a
+    time per session, over every ACP process. Yields its descriptor, which a
+    model change writes in place, so the lock is never on a replaced inode.
+    The chat's directory is the worker's, which holds it while it runs."""
+    fd = os.open(marker / "model", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -141,7 +152,7 @@ def _session_lock(marker: Path):
             raise RequestError.invalid_request(
                 {"message": "A prompt or model change is already running for this session"}
             ) from exc
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -324,6 +335,7 @@ class Agent:
             raise RequestError.invalid_params({"message": "Invalid ACP session ID"})
         if not _session_marker(path, session_id).is_dir():
             raise RequestError.resource_not_found(session_id)
+        _restored(_session_marker(path, session_id))
         session = self.sessions.get(session_id)
         if session and session.turn is not None and not session.turn.done():
             raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
@@ -338,13 +350,16 @@ class Agent:
         session = self.sessions.get(session_id)
         if session is None or config_id != MODEL_CONFIG_ID or not isinstance(value, str):
             raise RequestError.invalid_params({"message": "Unknown session, config option or value"})
-        marker = _session_marker(session.cwd, session_id)
-        with _session_lock(marker):
+        marker = _restored(_session_marker(session.cwd, session_id))
+        with _session_lock(marker) as fd:
             options = self._model_options(session.cwd, _saved_model(marker))
             if not any(option.value == value for option in options[0].options):
                 raise RequestError.invalid_params({"message": "Unknown model"})
             if self.pinned_model is None:
-                atomic_write(marker / "model", value.encode("utf-8"))
+                data = value.encode("utf-8")
+                os.ftruncate(fd, 0)
+                os.pwrite(fd, data, 0)
+                os.fsync(fd)
                 options[0].current_value = value
         return acp.SetSessionConfigOptionResponse(config_options=options)
 
@@ -352,7 +367,7 @@ class Agent:
         session = self.sessions.get(session_id)
         if session is None:
             raise RequestError.invalid_params({"message": "Unknown session"})
-        marker = _session_marker(session.cwd, session_id)
+        marker = _restored(_session_marker(session.cwd, session_id))
         text, files = _prompt_parts(prompt, marker)
         if session.turn is not None and not session.turn.done():
             if session.stop is None:

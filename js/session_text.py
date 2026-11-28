@@ -28,7 +28,6 @@ records appended since the last one.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -41,7 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import archive, memory, paths, session_index, session_store, settings
+from . import archive, memory, session_index, session_store, settings
 from .text_bytes import well_formed
 
 USER = "you"
@@ -508,12 +507,6 @@ def _write(path: Path, text: str) -> None:
             pass
 
 
-def refresh_lock_path(session_file: Path) -> Path:
-    """The lock `refresh` holds while it rebuilds `session_file`'s `.txt`,
-    under the home's lock directory (`paths.lock_file`)."""
-    return paths.lock_file(Path(session_file), "refresh")
-
-
 def refresh(session_file: Path) -> None:
     """Bring the `.txt` beside `session_file` up to date with it.
 
@@ -528,17 +521,12 @@ def refresh(session_file: Path) -> None:
     key = session_store.file_key(str(session_file))
     with _lock:
         try:
-            lock = refresh_lock_path(session_file)
-            lock.parent.mkdir(parents=True, exist_ok=True)
-            guard = open(lock, "a+b")  # noqa: SIM115 - held through publication
+            # Held through publication: no other refresh, and no append, gets
+            # between this read and the `.txt` it publishes.
+            with session_store.journal(session_file):
+                _refresh(session_file, key)
         except OSError:
             return
-        with guard:
-            try:
-                fcntl.flock(guard.fileno(), fcntl.LOCK_EX)
-            except OSError:
-                return
-            _refresh(session_file, key)
 
 
 def _refresh(session_file: Path, key: str) -> None:

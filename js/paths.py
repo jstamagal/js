@@ -674,23 +674,6 @@ def cache_root() -> Path:
     return home() / "cache"
 
 
-def locks_dir() -> Path:
-    """Lock files: none sits in or beside a chat directory."""
-    return cache_root() / "locks"
-
-
-def lock_file(target: Path, purpose: str) -> Path:
-    """The lock file for ``purpose`` on ``target``: under `locks_dir()`, at
-    ``target``'s path relative to the home (or its absolute path outside it),
-    named for the purpose."""
-    absolute = Path(os.path.abspath(target))
-    try:
-        relative = absolute.relative_to(home())
-    except ValueError:
-        relative = Path("@", *absolute.parts[1:])
-    return locks_dir() / relative.parent / f"{relative.name}.{purpose}.lock"
-
-
 def model_catalog_dir() -> Path:
     return cache_root() / "modelsdotdev"
 
@@ -784,7 +767,12 @@ READS_FILE = "reads.json"
 IMAGES_DIR = "images"
 TOOL_RESULTS_DIR = "tool-results"
 COMPACTIONS_DIR = "compactions"
+# How a session record names a path inside its own chat (a spilled tool
+# result): `$JS_CHAT/tool-results/...`, the chat's directory when it is read.
+CHAT_TOKEN = "$JS_CHAT"
 AGENTS_DIR = "agents"
+# The chat's workspace, as its path under the home (`chat_work_dir`).
+WORKSPACE_FILE = "workspace"
 
 # The kinds a chat's name starts with: `js -p`, the REPL, piped stdin, a
 # subagent run with no parent chat, and a swarm run.
@@ -872,10 +860,13 @@ def tool_results_dir(chat: Path | None = None) -> Path:
     return Path(chat) / TOOL_RESULTS_DIR if chat is not None else tmp_root() / TOOL_RESULTS_DIR
 
 
-def chat_work_dir(agent: str, chat_name: str) -> Path:
-    """The workspace js gives agent ``agent`` in chat ``chat_name`` (the
-    chat's name under its project, subagent path included)."""
-    return work_dir() / agent.replace(":", "-") / chat_name
+def chat_work_dir(agent: str, chat_name: str, number: int = 1) -> Path:
+    """The ``number``-th candidate for the workspace js gives agent ``agent``
+    in chat ``chat_name`` (the chat's name under its project, subagent path
+    included): `-number` from the second, for a name another chat took.
+    The one a chat got is recorded in its `WORKSPACE_FILE`."""
+    directory = work_dir() / agent.replace(":", "-") / chat_name
+    return directory if number == 1 else directory.with_name(f"{directory.name}-{number}")
 
 
 def file_stamp(path: str | os.PathLike[str]) -> tuple[int, int] | None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from . import archive, config, messages as msgs, paths, rotate, session_store, settings
+from . import archive, config, home, messages as msgs, paths, rotate, session_store, settings
 
 
 def parser() -> argparse.ArgumentParser:
@@ -24,6 +24,9 @@ def main(argv: list[str]) -> int:
     args = p.parse_args(argv)
     if args.restore is not None and args.age is not None:
         p.error(msgs.ROTATE_RESTORE_WITH_AGE.text(age=args.age))
+    if home.has_old_layout():
+        msgs.warn(msgs.ROTATE_OLD_LAYOUT, home=paths.home())
+        return 1
     # The ROTATE_* settings this run reads take its --extra values.
     config.set_invocation(config.InvocationSources(extras=tuple(args.extras)))
     return run_restore(args) if args.restore is not None else run_rotate(args)

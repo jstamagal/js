@@ -32,6 +32,7 @@ from . import (
     media,
     message_times,
     messages as msgs,
+    oslock,
     output,
     paths,
     session_store,
@@ -59,22 +60,11 @@ class _Snapshot(list):
         return _Snapshot(self, Path(self.path), self.revision)
 
 
-def save_lock_path(path: Path) -> Path:
-    """The lock `_save_lock` takes for the session in `path`, under the
-    home's lock directory (`paths.lock_file`)."""
-    return paths.lock_file(Path(_file_key(path)), "save")
-
-
 @contextlib.contextmanager
 def _save_lock(path: Path):
-    """Serialize history-changing transactions across processes."""
-    if path == Path(os.devnull):
-        yield
-        return
-    lock = save_lock_path(path)
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock, "a+b") as guard:
-        fcntl.flock(guard.fileno(), fcntl.LOCK_EX)
+    """Serialize history-changing transactions across processes: this
+    thread holds the journal exclusive (`session_store.journal`)."""
+    with session_store.journal(path):
         yield
 
 
@@ -171,8 +161,9 @@ def _open_locked(path: Path, mode: str):
     # Text reads replace bytes that are not UTF-8 (a torn multibyte char from
     # a crashed writer) instead of raising on every later read of the file.
     f = open(path, mode) if "b" in mode else open(path, mode, encoding="utf-8", errors="replace")
-    lock = fcntl.LOCK_EX if "a" in mode or "w" in mode else fcntl.LOCK_SH
-    fcntl.flock(f.fileno(), lock)
+    if not oslock.holds_journal(path):
+        lock = fcntl.LOCK_EX if "a" in mode or "w" in mode else fcntl.LOCK_SH
+        fcntl.flock(f.fileno(), lock)
     return f
 
 
@@ -650,7 +641,7 @@ def _replay_records(memory_file: Path, stamps: dict[int, tuple[dict, dict]] | No
                     next_epoch()
                 undo.reset()
                 continue
-            message = rec.message
+            message = _loaded(memory_file, rec.message)
             for call_id in _tool_call_ids(message):
                 if call_id in call_ids:
                     repeated.add(epoch)
@@ -698,8 +689,42 @@ def _append(memory_file: Path, rec: Record, *, refresh: bool = True) -> None:
         session_text.refresh(memory_file)
 
 
+def _chat_prefix(memory_file: Path) -> str:
+    return str(session_store.chat_of(Path(memory_file).absolute())) + "/"
+
+
+def _swap_paths(message: dict, old: str, new: str) -> dict:
+    """``message`` with ``old`` written ``new`` in a tool result's text: a
+    copy when anything changes."""
+    if message.get("role") != "tool" or not old:
+        return message
+    content = message.get("content")
+    if isinstance(content, str) and old in content:
+        return {**message, "content": content.replace(old, new)}
+    if isinstance(content, list) and any(isinstance(part, dict) and old in str(part.get("text", "")) for part in content):
+        parts = [{**part, "text": part["text"].replace(old, new)}
+                 if isinstance(part, dict) and isinstance(part.get("text"), str) else part for part in content]
+        return {**message, "content": parts}
+    return message
+
+
+def _stored(memory_file: Path, message: dict) -> dict:
+    """``message`` as its record holds it: a path inside its chat written
+    relative to the chat (`paths.CHAT_TOKEN`), so the chat can be moved or
+    branched and the reference still names its own copy."""
+    return _swap_paths(message, _chat_prefix(memory_file), paths.CHAT_TOKEN + "/")
+
+
+def _loaded(memory_file: Path, message: dict) -> dict:
+    """``message`` as replay hands it on: the inverse of `_stored`."""
+    return _swap_paths(message, paths.CHAT_TOKEN + "/", _chat_prefix(memory_file))
+
+
 def _append_owned(memory_file: Path, rec: Record) -> None:
-    linked = session_store.append(memory_file, rec.as_dict())
+    record = rec.as_dict()
+    if isinstance(record.get("message"), dict) and memory_file != Path(os.devnull):
+        record["message"] = _stored(memory_file, record["message"])
+    linked = session_store.append(memory_file, record)
     if "id" in linked:
         _owned_records.setdefault((os.getpid(), _file_key(memory_file)), set()).add(linked["id"])
 
@@ -1055,27 +1080,6 @@ def compaction_mark(live: list[dict], keep_from: int, *, summary: str, forced: b
     after = list(live)
     rewrite_history(after, marker)
     return marker, after
-
-
-def wipe(memory_file: Path) -> Path | None:
-    """Move the conversation of the chat ``memory_file`` is the record of (its
-    record, transcript, images and subagent runs) to a new chat in the same
-    project directory, of the same kind (`repl` for a named chat), leaving
-    ``memory_file`` gone. The chat's logs, undo copies and spilled results
-    stay with it. Returns the new session's path, or None when there was
-    nothing to move."""
-    if memory_file == Path(os.devnull) or not memory_file.exists():
-        return None
-    chat = session_store.chat_of(memory_file)
-    moved_chat = session_store.claim_dir(session_store.folder_for_chat(memory_file),
-                                         session_store.chat_kind(chat.name) or "repl")
-    moved = session_store.session_file_of(moved_chat)
-    os.replace(memory_file, moved)
-    for name in (paths.TEXT_FILE, paths.IMAGES_DIR, paths.AGENTS_DIR):
-        if (chat / name).exists():
-            os.replace(chat / name, moved_chat / name)
-    session_text.forget(memory_file)
-    return moved
 
 
 def append_tool_surface(memory_file: Path, state: dict) -> None:

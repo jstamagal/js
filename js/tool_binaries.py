@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import messages as msgs, output, paths, settings as _settings
+from . import messages as msgs, output, settings as _settings
 
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools" / "bin"
 class InstallError(RuntimeError):
@@ -297,13 +297,10 @@ def download_with_aria2(
     """Download to a resumable hidden partial and atomically publish on success."""
     started = time.monotonic()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    # The persistent lock inode covers partials, identity metadata and publication.
-    # It lives in js's tmp directory, keyed by the destination, not beside it.
-    locks = paths.tmp_dir() / "aria2-locks"
-    locks.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(str(destination.resolve(strict=False)).encode()).hexdigest()
-    lock_path = locks / f"{key}.lock"
-    with lock_path.open("ab") as lock:
+    # The lock is on the directory the download is published into: it covers
+    # partials, identity metadata and publication, and is never replaced.
+    lock = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -317,6 +314,8 @@ def download_with_aria2(
                 time.sleep(min(0.05, remaining))
         _download_with_aria2(binary, url, destination, timeout_s=timeout_s, headers=headers,
                              max_bytes=max_bytes, before_publish=before_publish, started=started)
+    finally:
+        os.close(lock)
 
 
 def _download_with_aria2(

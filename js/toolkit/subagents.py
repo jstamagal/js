@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import os
 import time
 from contextlib import contextmanager, nullcontext
@@ -15,6 +14,7 @@ from typing import Any
 from .. import (
     config,
     login_defaults,
+    oslock,
     output,
     owning_loop,
     paths,
@@ -118,11 +118,11 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
 def _session_file_for_id(agent_dir: Path, sessions_dir: Path, session_id: str, *, write_latest=None) -> Path:
     """The session file of the subagent chat ``session_id`` names in
     ``sessions_dir`` (a parent chat's `agents/`): a chat name as the task
-    result gave it, or an absolute path to a chat or its record inside it.
+    result gave it, used as given, or an absolute path to a chat inside it.
     The chat is made when it is not there."""
     raw = Path(session_id).expanduser()
-    if raw.name == session_store.SESSION_FILE:
-        raw = raw.parent
+    if not raw.is_absolute():
+        session_store.check_name(str(session_id))
     chat = raw if raw.is_absolute() else sessions_dir / raw
     resolved = chat.resolve(strict=False)
     if not str(session_id).strip() or not resolved.is_relative_to(sessions_dir.resolve(strict=False)) \
@@ -144,18 +144,22 @@ def _reserve_worker_session(agent_dir: Path, parent_chat: Path, agent: str, *, w
 @contextmanager
 def worker_session(session_file: Path):
     """Hold one worker's conversation through replay, execution and
-    persistence, by a lock under the home's lock directory."""
+    persistence: its chat's directory, held alone (`oslock.hold_chat`)."""
     if session_file == Path(os.devnull):
         yield
         return
-    lock_path = paths.lock_file(session_file.resolve(), "task")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError(f"worker session is already running: {session_file}") from exc
+    chat = session_store.chat_of(session_file.resolve())
+    if chat.is_relative_to(paths.home()):
+        oslock.hold_home(paths.home())
+    try:
+        hold = oslock.hold_chat(chat, oslock.EXCLUSIVE, wait=False)
+        hold.__enter__()
+    except oslock.Busy as exc:
+        raise ValueError(f"worker session is already running: {session_file}") from exc
+    try:
         yield
+    finally:
+        hold.__exit__(None, None, None)
 
 
 def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_latest=None) -> Any:

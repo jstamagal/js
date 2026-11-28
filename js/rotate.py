@@ -31,12 +31,11 @@ from pathlib import Path
 
 from . import (
     archive,
-    memory,
     messages as msgs,
+    oslock,
     paths,
     session_catalog,
     session_store,
-    session_text,
 )
 
 _UNITS = {"h": 3600, "d": 86400, "w": 7 * 86400}
@@ -123,34 +122,15 @@ class Plan:
         return [*(path for session in self.sessions for path in chat_files(session)), *self.logs]
 
 
-def _chats_in(directory: Path) -> list[Path]:
-    """The session files of the chats directly in ``directory``, and of the
-    members of its swarm runs."""
-    found: list[Path] = []
-    with contextlib.suppress(OSError):
-        for entry in sorted(directory.iterdir()):
-            if entry.name.startswith(".") or entry.is_symlink() or not entry.is_dir():
-                continue
-            record = session_store.session_file_of(entry)
-            if record.is_file():
-                found.append(record)
-            elif entry.name.startswith("swarm-"):
-                found.extend(_chats_in(entry))
-    return found
-
-
 def _session_files() -> list[Path]:
     """The record of every top-level chat and swarm member."""
-    return sorted(path for folder in session_store.folders() for path in _chats_in(folder))
+    return sorted(path for folder in session_store.folders() for path in session_store.chats_in(folder)
+                  if path.is_file() and not path.is_symlink())
 
 
 def _records(session: Path) -> list[Path]:
-    """The session files of a chat: its own and its subagent runs'."""
-    chat = session_store.chat_of(session)
-    with contextlib.suppress(OSError):
-        return [session, *sorted(path for path in (chat / paths.AGENTS_DIR).rglob(session_store.SESSION_FILE)
-                                 if path.is_file() and not path.is_symlink())]
-    return [session]
+    """The session files of a chat that are live: its own and its subagent runs'."""
+    return [path for path in session_store.with_runs(session_store.chat_of(session)) if path.is_file()]
 
 
 def chat_files(session: Path) -> list[Path]:
@@ -297,52 +277,51 @@ def _archive_one(path: Path, fmt: str, tally: Tally, *, source=None) -> bool:
     return True
 
 
-def _remove_unheld(lock: Path) -> None:
-    """Remove the lock file `lock` when no process holds it."""
+def _rotate_session(session: Path, fmt: str, tally: Tally, open_files: set[tuple[int, int]]) -> bool:
+    """Rotate one chat, holding its directory and its subagent runs' alone,
+    and each of their records, from its first file to its last; False when
+    any is held by another process or its record could not be rotated."""
+    with contextlib.ExitStack() as held:
+        try:
+            for record in _records(session):
+                held.enter_context(oslock.hold_chat(session_store.chat_of(record), oslock.EXCLUSIVE, wait=False))
+            streams = {record: held.enter_context(open(record, "rb")) for record in _records(session)}
+            for stream in streams.values():
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (oslock.Busy, BlockingIOError):
+            tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
+            return False
+        except OSError as exc:
+            tally.skipped.append((session, str(exc)))
+            tally.failed += 1
+            return False
+        if any(_identity(record) in open_files for record in streams):
+            tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
+            return False
+        if not _archive_one(session, fmt, tally, source=streams[session]):
+            return False
+        for path in chat_files(session):
+            if path != session and path.is_file():
+                _archive_one(path, fmt, tally, source=streams.get(path))
+    return True
+
+
+def _rotate_log(log: Path, fmt: str, tally: Tally) -> None:
+    """Rotate one log while no writer holds it (`archive.open_log`): its
+    writers hold it shared, so this one holding it alone is the proof none
+    is writing, until it is gone."""
     try:
-        stream = open(lock, "rb")  # noqa: SIM115 - closed below
-    except OSError:
+        stream = open(log, "rb")  # noqa: SIM115 - closed below
+    except OSError as exc:
+        tally.skipped.append((log, str(exc)))
         return
     with stream:
         try:
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except BlockingIOError:
+            tally.skipped.append((log, msgs.ROTATE_SKIP_IN_USE.text()))
             return
-        if _identity(lock) == (os.fstat(stream.fileno()).st_dev, os.fstat(stream.fileno()).st_ino):
-            lock.unlink()
-
-
-def _rotate_session(session: Path, fmt: str, tally: Tally, open_files: set[tuple[int, int]]) -> bool:
-    """Rotate one chat, its record under its own write lock; False when it is
-    in use or its record could not be rotated."""
-    try:
-        stream = open(session, "rb")  # noqa: SIM115 - closed below
-    except OSError as exc:
-        tally.skipped.append((session, str(exc)))
-        tally.failed += 1
-        return False
-    with stream:
-        try:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
-            return False
-        if _in_flight(session, open_files):
-            tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
-            return False
-        if not _archive_one(session, fmt, tally, source=stream):
-            return False
-    for path in chat_files(session):
-        if path != session and path.is_file():
-            _archive_one(path, fmt, tally)
-    for record in _records(session):
-        state, liveness_lock = session_catalog.liveness_paths(record)
-        for lock in (liveness_lock, session_text.refresh_lock_path(record), memory.save_lock_path(record)):
-            _remove_unheld(lock)
-        if session_catalog.session_in_flight(record) is False:
-            with contextlib.suppress(OSError):
-                state.unlink()
-    return True
+        _archive_one(log, fmt, tally, source=stream)
 
 
 def rotate(age: Age, fmt: str, *, floor: float = 0.0) -> Tally:
@@ -352,10 +331,7 @@ def rotate(age: Age, fmt: str, *, floor: float = 0.0) -> Tally:
     for session in selected.sessions:
         _rotate_session(session, fmt, tally, open_files)
     for log in selected.logs:
-        if _identity(log) in _open_files():
-            tally.skipped.append((log, msgs.ROTATE_SKIP_IN_USE.text()))
-            continue
-        _archive_one(log, fmt, tally)
+        _rotate_log(log, fmt, tally)
     return tally
 
 

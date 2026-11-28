@@ -16,7 +16,6 @@ unreadable one is built again from the sessions.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import sqlite3
@@ -26,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import archive, paths, session_store, session_text
+from . import archive, oslock, paths, session_store, session_text
 
 _SCHEMA = 2  # Rebuild summaries written before model_switch stamps were parsed.
 _MARK_OPEN = "\x01"
@@ -118,25 +117,19 @@ def _remove(path: Path) -> None:
 
 class _RebuildLock:
     """Cross-process lock held while the index file is deleted and built
-    again. It lives on a sidecar file that is never deleted, so every
-    process locks the same inode."""
+    again: the directory that holds the index, which a rebuild never
+    replaces, so every process locks the same inode."""
 
     def __init__(self, path: Path) -> None:
-        self._path = Path(f"{path}.rebuild.lock")
-        self._stream = None
+        self._path = Path(path).parent
+        self._fd: int | None = None
 
     def __enter__(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        stream = open(self._path, "a+b")  # noqa: SIM115 - closed in __exit__
-        try:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-        except BaseException:
-            stream.close()  # __exit__ does not run when __enter__ raises
-            raise
-        self._stream = stream
+        self._path.mkdir(parents=True, exist_ok=True)
+        self._fd = oslock.take(self._path, oslock.EXCLUSIVE)
 
     def __exit__(self, *exc_info) -> None:
-        self._stream.close()
+        os.close(self._fd)
 
 
 def _intact(connection: sqlite3.Connection) -> bool:
@@ -289,7 +282,7 @@ def _index_file(session_file: Path, info: os.stat_result) -> dict[str, Any] | No
 
 
 def _session_files(root: Path) -> list[Path]:
-    return archive.files_under(root, session_store.SESSION_FILE)
+    return session_store.chats(root)
 
 
 def catalog(root: Path | None = None) -> list[dict[str, Any]]:
