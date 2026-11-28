@@ -681,7 +681,7 @@ def _spill_to(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
         result_caps,
         "spill_oversized_result",
-        lambda text, cap, **kwargs: real_spill(text, cap, spill_dir=tmp_path, **kwargs),
+        lambda text, cap, **kwargs: real_spill(text, cap, **{**kwargs, "spill_dir": tmp_path}),
     )
 
 

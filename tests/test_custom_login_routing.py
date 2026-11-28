@@ -843,7 +843,7 @@ def test_a_child_session_stamps_the_effort_its_turn_resolves(monkeypatch, tmp_pa
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     cfg = replace(from_env(cwd=tmp_path, save_session=False), prompts_dir=root / "parent",
-                  prompt_roots=(root,), session_file=tmp_path / "parent.jsonl")
+                  prompt_roots=(root,), session_file=tmp_path / "parent" / "session.jsonl")
     seen = {}
 
     async def child_turn(child_cfg, system, messages, telemetry, **kwargs):
@@ -894,7 +894,7 @@ def test_a_child_whose_manifest_omits_reasoning_keeps_the_parent_agents(monkeypa
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     base = replace(from_env(cwd=tmp_path, save_session=False), prompts_dir=root / "parent",
-                   prompt_roots=(root,), session_file=tmp_path / "parent.jsonl")
+                   prompt_roots=(root,), session_file=tmp_path / "parent" / "session.jsonl")
     parent_spec = persona.load_configured_prompt_spec(base, expand=False)
     cfg = login_defaults.for_turn(login_defaults.with_agent(base, parent_spec))
     seen = {}
@@ -931,7 +931,7 @@ def test_a_child_takes_the_effort_its_parents_turn_ran_with(monkeypatch, tmp_pat
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     base = replace(from_env(cwd=tmp_path, save_session=False), prompts_dir=root / "parent",
-                   prompt_roots=(root,), session_file=tmp_path / "parent.jsonl")
+                   prompt_roots=(root,), session_file=tmp_path / "parent" / "session.jsonl")
     # The parent's turn as the runtime hands it to delegation: a resumed
     # session's effort, sent as the request's override.
     parent = replace(login_defaults.for_turn(base), reasoning_effort="low")
@@ -968,7 +968,7 @@ def test_a_parents_resumed_effort_sits_below_the_childs_agent_yaml(monkeypatch, 
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     base = replace(from_env(cwd=tmp_path, save_session=False), prompts_dir=root / "parent",
-                   prompt_roots=(root,), session_file=tmp_path / "parent.jsonl")
+                   prompt_roots=(root,), session_file=tmp_path / "parent" / "session.jsonl")
     parent = login_defaults.for_turn(replace(base, layer_resume={"EFFORT": "low"}))
     seen = {}
 
@@ -1003,7 +1003,7 @@ def test_a_task_calls_reasoning_is_the_effort_the_childs_requests_send(monkeypat
         (root / name / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     parent = replace(from_env(cwd=tmp_path, save_session=False), prompts_dir=root / "parent",
-                     prompt_roots=(root,), session_file=tmp_path / "parent.jsonl")
+                     prompt_roots=(root,), session_file=tmp_path / "parent" / "session.jsonl")
     seen = {}
 
     async def child_turn(child_cfg, system, messages, telemetry, **kwargs):

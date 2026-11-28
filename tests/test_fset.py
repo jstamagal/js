@@ -156,9 +156,9 @@ def test_a_theme_in_the_home_wins_over_the_built_in_and_an_unknown_one_is_refuse
     from js import paths
 
     monkeypatch.setattr(paths, "home", lambda: tmp_path)
-    (tmp_path / "themes").mkdir()
-    (tmp_path / "themes" / "crush").write_text("fset PALETTE_04 #123456\n", encoding="utf-8")
-    (tmp_path / "themes" / "broken").write_text("fset COLOR_ERROR #123456\n", encoding="utf-8")
+    (tmp_path / "config" / "themes").mkdir(parents=True)
+    (tmp_path / "config" / "themes" / "crush").write_text("fset PALETTE_04 #123456\n", encoding="utf-8")
+    (tmp_path / "config" / "themes" / "broken").write_text("fset COLOR_ERROR #123456\n", encoding="utf-8")
     assert setcmd.fset_command({}, "THEME crush").error is None
     assert fset.hex_for("COLOR_ERROR") == "#123456"
     assert setcmd.fset_command({}, "THEME no-such-theme").error is not None

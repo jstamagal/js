@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from js import memory, paths, settings
+from js import memory, paths, session_store, settings
 from js.config import derive_session_name, from_env, resolve_session_file
 
 
@@ -75,7 +75,7 @@ def test_memory_loader_heals_orphaned_tool_calls(tmp_path):
 
 
 def test_memory_append_mark_append_message_and_wipe_moves_session(tmp_path):
-    session = tmp_path / "agent" / "sessions" / "active.jsonl"
+    session = tmp_path / "sessions" / "-project" / "active" / "session.jsonl"
 
     memory.append_mark(session, "session_start")
     memory.append_message(session, {"role": "user", "content": "hello"})
@@ -88,7 +88,8 @@ def test_memory_append_mark_append_message_and_wipe_moves_session(tmp_path):
         {"role": "assistant", "content": "world"},
     ]
     assert actual_messages == expected_messages
-    assert moved.parent == session.parent and moved.suffix == ".jsonl"
+    assert moved.parent.parent == session.parent.parent and moved.name == "session.jsonl"
+    assert moved.parent != session.parent
     assert not session.exists()
     assert memory.load_messages(moved) == expected_messages
 
@@ -162,7 +163,7 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     assert actual.agent_id == "agent_one"
     assert actual.agent_dir == expected_state_dir
     assert actual.session_file == Path(os.devnull)
-    assert actual.history_file == tmp_path / ".js" / "state" / "history.jsonl"
+    assert actual.history_file == tmp_path / ".js" / "sessions" / "history.jsonl"
     assert all(path.name == "agent_one" for path in actual.prompts_dir)
     assert actual.model == "custom-model"
     assert actual.provider_id == "openai"
@@ -196,7 +197,7 @@ def test_resolve_session_file_creates_and_resumes_nested_named_session(tmp_path)
     created.write_text("keep me\n", encoding="utf-8")
     resumed = resolve_session_file(sessions_dir, "mcp/lazy-integration/slice02", create=True)
 
-    assert created == sessions_dir / "mcp" / "lazy-integration" / "slice02.jsonl"
+    assert created == sessions_dir / "mcp" / "lazy-integration" / "slice02" / "session.jsonl"
     assert resumed == created
     assert resumed.read_text(encoding="utf-8") == "keep me\n"
 
@@ -211,12 +212,10 @@ def test_named_session_creation_respects_save_flag_and_updates_latest(monkeypatc
     actual = from_env(session="batch/slice01", save_session=True)
     latest = json.loads((actual.agent_dir / "latest.json").read_text(encoding="utf-8"))
 
-    assert actual.session_file == actual.sessions_dir / "batch" / "slice01.jsonl"
+    assert actual.session_file == actual.sessions_dir / "batch" / "slice01" / "session.jsonl"
     assert actual.session_file.is_file()
-    assert latest == {
-        "session_file": str(actual.session_file),
-        "session_name": "batch/slice01",
-    }
+    assert latest["session_name"] == "batch/slice01"
+    assert session_store.read_latest(actual.agent_dir) == actual.session_file
 
 
 @pytest.mark.parametrize(
@@ -229,8 +228,7 @@ def test_named_session_creation_respects_save_flag_and_updates_latest(monkeypatc
         "nested/../outside",
         "nested//outside",
         "nested/./outside",
-        "wrong.txt",
-        "nested/wrong.txt",
+        "session.jsonl",
         r"nested\outside",
     ],
 )
@@ -247,17 +245,17 @@ def test_resolve_session_file_resumes_pasted_relative_path_of_existing_session(t
     # A path pasted back out of `--list`/`latest.json` names the session it points
     # at. Taken literally the leading components are mkdir'd under the agent dir
     # and the resume silently lands in a new empty session.
-    sessions_dir = tmp_path / "sessions" / "defaultagent"
-    sessions_dir.mkdir(parents=True)
-    existing = sessions_dir / "20260830T130250464430Z-53b4fd3cc19a55c8.jsonl"
+    sessions_dir = tmp_path / "sessions" / "-project"
+    existing = sessions_dir / "repl-2026-08-30-13-02" / "session.jsonl"
+    existing.parent.mkdir(parents=True)
     existing.write_text("history\n", encoding="utf-8")
 
     for pasted in (
-        ".js/sessions/defaultagent/20260830T130250464430Z-53b4fd3cc19a55c8.jsonl",
-        ".js/sessions/defaultagent/20260830T130250464430Z-53b4fd3cc19a55c8",
-        "defaultagent/20260830T130250464430Z-53b4fd3cc19a55c8.jsonl",
-        "20260830T130250464430Z-53b4fd3cc19a55c8.jsonl",
-        "20260830T130250464430Z-53b4fd3cc19a55c8",
+        ".js/sessions/-project/repl-2026-08-30-13-02/session.jsonl",
+        ".js/sessions/-project/repl-2026-08-30-13-02",
+        "-project/repl-2026-08-30-13-02/session.jsonl",
+        "repl-2026-08-30-13-02/session.jsonl",
+        "repl-2026-08-30-13-02",
     ):
         assert resolve_session_file(sessions_dir, pasted, create=True) == existing
 
@@ -272,7 +270,7 @@ def test_resolve_session_file_creates_literal_path_when_no_existing_tail_matches
 
     created = resolve_session_file(sessions_dir, "batch/slice01", create=True)
 
-    assert created == sessions_dir / "batch" / "slice01.jsonl"
+    assert created == sessions_dir / "batch" / "slice01" / "session.jsonl"
     assert created.is_file()
 
 
@@ -290,21 +288,23 @@ def test_resolve_session_file_rejects_relative_traversal_even_when_target_exists
 def test_resolve_session_file_only_resumes_existing_absolute_path_inside_the_sessions_tree(tmp_path):
     sessions_dir = paths.sessions_root() / "-work"
     sessions_dir.mkdir(parents=True)
-    existing = sessions_dir / "existing.jsonl"
+    existing = sessions_dir / "existing" / "session.jsonl"
+    existing.parent.mkdir()
     existing.write_text("history\n", encoding="utf-8")
-    elsewhere = paths.sessions_root() / "-other" / "there.jsonl"
-    elsewhere.parent.mkdir()
+    elsewhere = paths.sessions_root() / "-other" / "there" / "session.jsonl"
+    elsewhere.parent.mkdir(parents=True)
     elsewhere.write_text("there\n", encoding="utf-8")
     outside = tmp_path / "outside.jsonl"
     outside.write_text("outside\n", encoding="utf-8")
 
     assert resolve_session_file(sessions_dir, str(existing), create=True) == existing
+    assert resolve_session_file(sessions_dir, str(existing.parent), create=True) == existing
     assert existing.read_text(encoding="utf-8") == "history\n"
     assert resolve_session_file(sessions_dir, str(elsewhere), create=True) == elsewhere
     with pytest.raises(ValueError):
         resolve_session_file(sessions_dir, str(outside), create=True)
 
-    missing = sessions_dir / "missing.jsonl"
+    missing = sessions_dir / "missing" / "session.jsonl"
     with pytest.raises(ValueError):
         resolve_session_file(sessions_dir, str(missing), create=True)
     assert not missing.exists()
@@ -321,8 +321,8 @@ def test_generated_sessions_remain_unique_and_latest_tracks_each(monkeypatch, tm
     assert first.session_file != second.session_file
     assert first.session_file.is_file()
     assert second.session_file.is_file()
-    assert latest["session_file"] == str(second.session_file)
-    assert latest["session_name"] == second.session_file.stem
+    assert session_store.read_latest(second.agent_dir) == second.session_file
+    assert latest["session_name"] == session_store.display_name(second.session_file)
 
 
 def test_derived_session_names_are_stable_safe_and_isolated(tmp_path):

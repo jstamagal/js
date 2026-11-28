@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import ai
 import pytest
 
-from js import cli, home, paths, persona, promptexpand, runtime, session_catalog, skills
+from js import cli, paths, persona, promptexpand, runtime, session_catalog, skills
 from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext, shell
 
@@ -112,17 +112,6 @@ def test_home_is_exported_in_all_prompt_forms_and_shell_tool(tmp_path, monkeypat
     assert str(selected) in str(result)
 
 
-def test_custom_home_does_not_run_legacy_migration(tmp_path, monkeypatch):
-    legacy = paths.legacy_homes()['config']
-    legacy.mkdir(parents=True)
-    old = legacy / 'jsrc'
-    old.write_text('set MODEL old\n')
-    paths.configure_home(tmp_path / 'selected')
-    assert home.migrate_once() == []
-    assert old.read_text() == 'set MODEL old\n'
-    assert not paths.home_migration_marker().exists()
-
-
 def test_session_metadata_records_current_home(tmp_path):
     selected = paths.configure_home(tmp_path / 'selected')
     path = tmp_path / 's.jsonl'
@@ -174,5 +163,5 @@ def test_jail_host_tmp_mapping_uses_selected_profile(tmp_path):
     selected = paths.configure_home(tmp_path / 'selected')
     private = tmp_path / 'private'
     instance = jail.Jail(root=tmp_path / 'project', bwrap='bwrap', private=private)
-    assert instance.host_path(selected / 'tmp/probe') == private / 'js-tmp/probe'
-    assert instance.shown(str(private / 'js-tmp/probe')) == str(selected / 'tmp/probe')
+    assert instance.host_path(selected / 'cache/tmp/probe') == private / 'js-tmp/probe'
+    assert instance.shown(str(private / 'js-tmp/probe')) == str(selected / 'cache/tmp/probe')

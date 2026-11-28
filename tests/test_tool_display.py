@@ -388,7 +388,7 @@ def test_a_resumed_tool_row_folds_with_its_whole_form_like_a_live_one(monkeypatc
         {"role": "assistant", "content": "done"},
     ]
     monkeypatch.chdir(tmp_path)
-    session = session_store.folder_for(tmp_path) / "resumed.jsonl"
+    session = session_store.folder_for(tmp_path) / "resumed" / "session.jsonl"
     session.parent.mkdir(parents=True)
     for message in messages:
         memory.append_message(session, message)

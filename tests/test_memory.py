@@ -277,7 +277,7 @@ def test_an_unanswered_tool_call_saved_mid_history_replays_healed(tmp_path: Path
 def test_a_save_that_skipped_the_transcript_is_caught_up_by_the_next_one(tmp_path: Path):
     from js import session_store
 
-    f = tmp_path / "s.jsonl"
+    f = tmp_path / "s" / "session.jsonl"
     live = [{"role": "user", "content": "first words"}]
     M.persist_messages(f, live, refresh_text=False)
     assert not session_store.text_path(f).exists()

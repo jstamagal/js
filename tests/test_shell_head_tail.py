@@ -77,7 +77,7 @@ def test_binary_output_still_fits_the_inline_limit(tmp_path):
 
 def test_both_streams_under_a_long_spill_path_fit_the_inline_limit(tmp_path, monkeypatch):
     deep = tmp_path / ("d" * 200) / ("e" * 60)
-    monkeypatch.setattr(paths, "tool_results_dir", lambda: deep)
+    monkeypatch.setattr(paths, "tool_results_dir", lambda chat=None: deep)
     context = ToolContext(cwd=tmp_path)
     result = shell(
         "head -c 400000 /dev/zero | tr '\\0' o; head -c 400000 /dev/zero | tr '\\0' e >&2; seq 1 50000",

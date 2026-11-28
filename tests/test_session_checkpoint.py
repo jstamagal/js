@@ -77,7 +77,7 @@ def test_prompt_mode_sigterm_keeps_the_turn(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
     before = signal.getsignal(signal.SIGTERM)
     assert js(monkeypatch, "--session", "termed", "-p", "look") == 130
-    session = session_store.folder_for(Path.cwd()) / "termed.jsonl"
+    session = session_store.folder_for(Path.cwd()) / "termed" / "session.jsonl"
     assert load_messages(session)[:3] == [{"role": "user", "content": "look"}, *EXCHANGE]
     assert signal.getsignal(signal.SIGTERM) is before
 

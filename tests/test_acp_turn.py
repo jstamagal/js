@@ -68,7 +68,7 @@ def test_saved_literal_prompt_and_runtime_denial(tmp_path, monkeypatch, acp_prov
     starts = [event for event in output if event["type"] == "start"]
     assert [event["resumed"] for event in starts] == [False, True]
     assert starts[0]["file"] == starts[1]["file"]
-    assert Path(starts[0]["file"]).stem == session_id
+    assert Path(starts[0]["file"]).parent.name == session_id
 
 
 def test_a_steer_joins_the_conversation_at_the_tool_boundary(tmp_path, monkeypatch, acp_provider):

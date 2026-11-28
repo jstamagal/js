@@ -13,7 +13,7 @@ from js import memory, session_index, session_store, session_text
 def _session(tmp_path: Path) -> Path:
     cwd = tmp_path / "proj"
     cwd.mkdir(exist_ok=True)
-    path = session_store.reserve(session_store.folder_for(cwd))
+    path = session_store.claim(session_store.folder_for(cwd), "repl")
     memory.append_message(path, {"role": "user", "content": "hi"})
     return path
 

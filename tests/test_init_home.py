@@ -111,16 +111,16 @@ def test_an_existing_home_gains_only_what_is_missing(where, capsys):
     (home / "jsrc").write_text("set BANNER mine\n")
     (home / "agents" / "slim" / "01-prompt.md").write_text("my slim\n")
     (home / "agents" / "mine.md").write_text("mine\n")
-    (home / "themes").mkdir()
-    (home / "themes" / "paper").symlink_to(home / "nowhere")
+    (home / "config" / "themes").mkdir(parents=True)
+    (home / "config" / "themes" / "paper").symlink_to(home / "nowhere")
     before = _files(home)
 
     assert _init(home) == 0
 
     after = _files(home)
     assert {rel: after[rel] for rel in before} == before
-    assert (home / "themes" / "paper").is_symlink()
-    missing = set(_stock()) - set(before) - {"themes/paper"}
+    assert (home / "config" / "themes" / "paper").is_symlink()
+    missing = set(_stock()) - set(before) - {"config/themes/paper"}
     assert all(after[rel] == _stock()[rel] for rel in missing)
     out = capsys.readouterr().out
     assert str(home / "jsrc") in out and str(home / "agents/slim/01-prompt.md") in out
@@ -132,15 +132,15 @@ def test_force_replaces_a_changed_stock_file_and_leaves_the_users_own(where, cap
     assert _init(home) == 0
     (home / "jsrc").write_text("set BANNER mine\n")
     (home / "agents" / "mine.md").write_text("mine\n")
-    (home / "themes" / "paper").unlink()
-    (home / "themes" / "paper").symlink_to(home / "nowhere")
+    (home / "config" / "themes" / "paper").unlink()
+    (home / "config" / "themes" / "paper").symlink_to(home / "nowhere")
     capsys.readouterr()
 
     assert _init(home, "-f") == 0
 
     assert (home / "jsrc").read_bytes() == (paths.defaults_dir() / "jsrc").read_bytes()
     assert (home / "agents" / "mine.md").read_text() == "mine\n"
-    assert (home / "themes" / "paper").is_symlink()
+    assert (home / "config" / "themes" / "paper").is_symlink()
     assert str(home / "jsrc") in capsys.readouterr().out
 
 
@@ -149,7 +149,7 @@ def test_backup_moves_the_whole_home_aside_and_starts_over(where):
     assert _init(home) == 0
     (home / "jsrc").write_text("set BANNER mine\n")
     (home / "sessions" / "s.jsonl").write_text("{}\n")
-    (home / "logins" / "token").write_text("secret\n")
+    (home / "auth" / "token").write_text("secret\n")
     before = _files(home)
 
     assert _init(home, "--backup") == 0
@@ -313,7 +313,7 @@ def test_a_running_session_stops_a_backup(where, monkeypatch):
 
     work, home = where
     assert _init(home) == 0
-    session = paths.sessions_root() / "-proj" / "2026-11-27T1200-ab12.jsonl"
+    session = paths.sessions_root() / "-proj" / "repl-2026-11-27-12-00" / "session.jsonl"
     session.parent.mkdir(parents=True)
     memory.append_message(session, {"role": "user", "content": "here"})
     with acquire_session(session):

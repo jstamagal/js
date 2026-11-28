@@ -41,8 +41,7 @@ def _overwrite(context: ToolContext, path, content: str) -> str:
 
 def _session_context(tmp_path, session: str) -> ToolContext:
     context = ToolContext(cwd=tmp_path)
-    context.configure_snapshot_store("agent", tmp_path / "sessions" / f"{session}.jsonl",
-                                     state_dir=tmp_path / "state")
+    context.configure_snapshot_store(tmp_path / "sessions" / session / "session.jsonl")
     return context
 
 
@@ -191,7 +190,7 @@ def test_another_session_starts_without_coverage(tmp_path):
     context = _session_context(tmp_path, "one")
     _read(context, target)
 
-    context.configure_snapshot_store("agent", tmp_path / "sessions" / "two.jsonl", state_dir=tmp_path / "state")
+    context.configure_snapshot_store(tmp_path / "sessions" / "two" / "session.jsonl")
     assert _patch(context, target, "line 2\n", "line two\n") == "unread"
     assert _outcome(fs.undo(str(target), context=context)) != "accepted"
 
@@ -202,7 +201,7 @@ def test_reads_before_the_first_session_carry_into_it(tmp_path):
     context = ToolContext(cwd=tmp_path)
     _read(context, target, 1, 3)
 
-    context.configure_snapshot_store("agent", tmp_path / "sessions" / "one.jsonl", state_dir=tmp_path / "state")
+    context.configure_snapshot_store(tmp_path / "sessions" / "one" / "session.jsonl")
     assert _patch(context, target, "line 2\n", "line two\n") == "accepted"
     assert _patch(context, target, "line 8\n", "line eight\n") == "unseen lines"
 

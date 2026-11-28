@@ -24,9 +24,7 @@ def trashless_box(tmp_path, monkeypatch):
 def _context(root, *, persistent: bool) -> ToolContext:
     context = ToolContext(cwd=root)
     if persistent:
-        context.configure_snapshot_store(
-            "test-agent", root / "sessions" / "trashless.jsonl", state_dir=root / "state"
-        )
+        context.configure_snapshot_store(root / "sessions" / "trashless" / "session.jsonl")
     return context
 
 

@@ -25,7 +25,7 @@ def context(tmp_path, monkeypatch):
     monkeypatch.setattr(
         result_caps,
         "spill_oversized_result",
-        lambda text, cap, **kwargs: real_spill(text, cap, spill_dir=tmp_path / "spill", **kwargs),
+        lambda text, cap, **kwargs: real_spill(text, cap, **{**kwargs, "spill_dir": tmp_path / "spill"}),
     )
     return ctx
 

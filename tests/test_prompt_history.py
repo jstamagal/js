@@ -146,37 +146,6 @@ def test_reading_skips_broken_lines_and_keeps_the_newest(tmp_path):
     assert [e.text for e in ph.read_entries(path, limit=2)] == ["b", "c"]
 
 
-def test_the_old_per_agent_history_files_are_folded_in_once(tmp_path):
-    state = tmp_path / "state"
-    (state / "coder").mkdir(parents=True)
-    old = state / "coder" / "history"
-    old.write_text(
-        "\n# 2026-01-02 03:04:05.000000\n+one line\n"
-        "\n# 2026-01-02 03:04:06.000000\n+two\n+lines\n",
-        encoding="utf-8",
-    )
-    path = state / "history.jsonl"
-    _write(path, (1.0, "/p", "older than all"))
-
-    assert ph.import_legacy(path, state) == 2
-    assert ph.import_legacy(path, state) == 0
-
-    entries = ph.read_entries(path)
-    assert [(e.agent, e.text) for e in entries[1:]] == [("coder", "one line"), ("coder", "two\nlines")]
-    assert entries[1].ts < entries[2].ts
-    assert not old.exists()
-
-
-def test_loading_the_history_folds_in_the_old_files(tmp_path):
-    state = tmp_path / "state"
-    (state / "coder").mkdir(parents=True)
-    (state / "coder" / "history").write_text("\n# 2026-01-02 03:04:05\n+legacy\n", encoding="utf-8")
-
-    history = _history(state / "history.jsonl", state_root=state)
-
-    assert list(history.load_history_strings()) == ["legacy"]
-
-
 def test_the_history_loads_only_max_entries(tmp_path):
     path = tmp_path / "history.jsonl"
     _write(path, *((float(i), "/proj", f"p{i}") for i in range(5)))
@@ -218,24 +187,14 @@ def test_the_incremental_search_finds_a_prompt_from_any_directory(tmp_path):
     assert buffer.text == "cargo build --release"
 
 
-def test_config_puts_the_history_in_state_unless_history_file_says(tmp_path, monkeypatch):
+def test_config_puts_the_history_in_sessions_unless_history_file_says(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     for name in list(os.environ):
         if name.startswith("JS_"):
             monkeypatch.delenv(name)
 
-    assert from_env(save_session=False).history_file == tmp_path / ".js" / "state" / "history.jsonl"
+    assert from_env(save_session=False).history_file == tmp_path / ".js" / "sessions" / "history.jsonl"
 
     monkeypatch.setenv("JS_HISTORY_FILE", "~/hist.jsonl")
     assert from_env(save_session=False).history_file == tmp_path / "hist.jsonl"
-
-
-def test_history_migration_can_be_supplied_by_the_caller(tmp_path):
-    seen = []
-    path = tmp_path / "history.jsonl"
-    state = tmp_path / "state"
-    history = _history(path, state_root=state, migrate=lambda *args: seen.append(args))
-    assert list(history.load_history_strings()) == []
-    assert seen == [(path, state)]
-    assert not path.exists()

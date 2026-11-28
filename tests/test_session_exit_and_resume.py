@@ -39,7 +39,7 @@ def _session(monkeypatch, tmp_path, lines, **state_kwargs):
 
 
 def _only_session(tmp_path):
-    found = list((tmp_path / ".js" / "sessions").rglob("*.jsonl"))
+    found = list((tmp_path / ".js" / "sessions").rglob("session.jsonl"))
     assert len(found) == 1, found
     return found[0]
 
@@ -53,7 +53,7 @@ def test_exit_prints_a_runnable_resume_command(monkeypatch, tmp_path, capsys):
     assert _repl(monkeypatch, tmp_path, ["--model", "cliapiproxy/claude-opus-5"], ["hello"], run_turn=_reply) == 0
 
     args = _resume_args(capsys.readouterr().out)
-    assert args == ["js", "--model", "cliapiproxy/claude-opus-5", "--session", _only_session(tmp_path).stem]
+    assert args == ["js", "--model", "cliapiproxy/claude-opus-5", "--session", _only_session(tmp_path).parent.name]
 
 
 def test_leaving_the_repl_prints_the_resume_command(monkeypatch, tmp_path, capsys):

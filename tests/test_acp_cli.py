@@ -10,7 +10,7 @@ from js import cli
 def test_acp_forwards_run_options_with_absolute_home(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "stdin", object())
-    monkeypatch.setattr(cli._home, "migrate_once", lambda: print("migration diagnostic"))
+    monkeypatch.setattr(cli._home, "note_old_layout", lambda: print("startup diagnostic"))
 
     def run(options):
         assert options == ["--agent", "example", "-m", "provider/model", "-r", "high",
@@ -25,7 +25,7 @@ def test_acp_forwards_run_options_with_absolute_home(monkeypatch, tmp_path, caps
                      "--extra", "ALLOW_INLINE_CODE=off", "--"]) == 7
     streams = capsys.readouterr()
     assert streams.out == '{"jsonrpc":"2.0"}\n'
-    assert "migration diagnostic" in streams.err
+    assert "startup diagnostic" in streams.err
 
 
 @pytest.mark.parametrize("options", [

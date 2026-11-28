@@ -357,8 +357,8 @@ def test_prompt_mode_displays_reasoning_separately_and_persists_it(monkeypatch, 
     else:
         assert messages[-1]["content"] == "answer"
         assert "answer" in displayed.out
-    [log_path] = (paths.logs_root() / "transcript").rglob("*.log")
-    assert log_path.stem == cfg.session_file.stem
+    log_path = cfg.session_file.parent / paths.SCREEN_LOG
+    assert log_path.is_file()
     assert THOUGHT not in log_path.read_text()
 
 

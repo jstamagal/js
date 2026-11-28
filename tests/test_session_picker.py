@@ -274,7 +274,7 @@ def test_esc_from_messages_returns_to_the_list_with_both_positions_kept():
 
 
 def test_i_shows_the_path_model_stamps_token_count_and_branch_parent():
-    parent = str(session_store.paths.sessions_root() / "-home-op-js" / "2026-09-17T1001-abcd.jsonl")
+    parent = str(session_store.paths.sessions_root() / "-home-op-js" / "2026-09-17T1001-abcd" / "session.jsonl")
     picker = _picker([_session("/s/branch.jsonl", branch_of=parent, branch_point=31,
                                model_changes=(("deepseek-v4-flash", 2), ("mimo", 31)),
                                last_stamp={"model": "mimo", "provider": "xiaomi"})],
@@ -293,7 +293,7 @@ def test_i_shows_the_path_model_stamps_token_count_and_branch_parent():
 
 
 def test_tool_rows_are_labelled_by_the_models_text_or_else_the_call(tmp_path):
-    path = session_store.reserve(session_store.folder_for(tmp_path))
+    path = session_store.claim(session_store.folder_for(tmp_path), "repl")
     stamp = M.stamp_for("deepseek-v4-flash", "deepseek", None)
     M.append_message(path, {"role": "user", "content": "why is it slow"})
     M.append_message(path, {"role": "assistant", "content": "sniff the fbcon timings", "tool_calls": [
@@ -524,7 +524,7 @@ def _indexed(tmp_path: Path, chats: dict[str, list[str]]) -> dict[str, str]:
     answered with "ok"; name -> path."""
     paths = {}
     for name, said in chats.items():
-        path = session_store.reserve(session_store.folder_for(tmp_path / name))
+        path = session_store.claim(session_store.folder_for(tmp_path / name), "repl")
         (tmp_path / name).mkdir(parents=True, exist_ok=True)
         record_session_start(path, cwd=tmp_path / name, agent="defaultagent", model="deepseek-v4-flash", mode="repl")
         for text in said:
@@ -598,7 +598,7 @@ def test_a_hit_shows_the_part_of_its_matching_row_around_the_match(tmp_path):
 
 def _write_session(cwd: Path, agent: str = "defaultagent") -> Path:
     cwd.mkdir(parents=True, exist_ok=True)
-    path = session_store.reserve(session_store.folder_for(cwd))
+    path = session_store.claim(session_store.folder_for(cwd), "repl")
     record_session_start(path, cwd=cwd, agent=agent, model="deepseek-v4-flash", mode="repl")
     M.append_message(path, {"role": "user", "content": "hello"})
     M.append_message(path, {"role": "assistant", "content": "hi"}, M.stamp_for("mimo", "xiaomi", None))
@@ -658,9 +658,9 @@ def test_a_branch_choice_creates_the_branch_in_the_parents_folder(tmp_path):
     first = session_text.rows(parent)[0]
     target = session_picker.session_target(_choice(parent, tmp_path / "proj", action=session_picker.BRANCH,
                                          message=first.number, message_id=first.id))
-    assert target.path != parent and target.path.parent == parent.parent
+    assert target.path != parent and target.path.parent.parent == parent.parent.parent
     start = first_metadata(target.path)
-    assert start["branched_from"] == {"session": str(parent.resolve()), "message": first.id}
+    assert start["branched_from"] == {"session": session_store.link_name(parent.resolve()), "message": first.id}
     assert [m["role"] for m in M.load_replay_messages(target.path)] == ["user"]
     assert session_text.render(target.path).splitlines()[3].endswith("#0001")
 

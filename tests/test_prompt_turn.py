@@ -25,7 +25,7 @@ def _answer(kwargs: dict, text: str, prompt_tokens: int = 0) -> ModelStreamResul
 
 
 def _session(tmp_path, name: str):
-    return session_store.folder_for(tmp_path) / f"{name}.jsonl"
+    return session_store.folder_for(tmp_path) / name / "session.jsonl"
 
 
 def test_the_prompt_is_in_the_session_before_the_model_is_called(tmp_path, monkeypatch):

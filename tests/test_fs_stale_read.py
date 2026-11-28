@@ -57,11 +57,11 @@ def test_hash_mismatch_is_named_when_no_copy_of_the_read_is_held(tmp_path):
     target.write_text("as read\n", encoding="utf-8")
     session = tmp_path / "session.jsonl"
     first = ToolContext(cwd=tmp_path)
-    first.configure_snapshot_store("agent", session, state_dir=tmp_path / "state")
+    first.configure_snapshot_store(session)
     fs.fs_read(file_path=str(target), context=first)
     # A restarted process keeps the coverage but not the content that was read.
     context = ToolContext(cwd=tmp_path)
-    context.configure_snapshot_store("agent", session, state_dir=tmp_path / "state")
+    context.configure_snapshot_store(session)
     target.write_text("moved underneath\n", encoding="utf-8")
 
     result = patch.patch(file_path=str(target), old_string="moved", new_string="kept", context=context)

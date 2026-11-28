@@ -67,7 +67,7 @@ def make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
         trace=False,
         history_file=tmp_path / ".js" / "sessions" / agent / ".history",
         sessions_dir=tmp_path / ".js" / "sessions" / agent,
-        session_file=tmp_path / ".js" / "sessions" / agent / "auto.jsonl",
+        session_file=tmp_path / ".js" / "sessions" / agent / "auto" / "session.jsonl",
         prompts_dir=prompts,
     )
 
@@ -81,11 +81,11 @@ def prompt_dir(tmp_path: Path, agent: str, manifest: str = "tools: []\n", body: 
 
 
 def patch_from_env(monkeypatch, tmp_path: Path, prompt_root: Path):
-    def from_env_stub(*, save_session: bool = True):
+    def from_env_stub(*, save_session: bool = True, **_kwargs):
         agent = "defaultagent"
         prompts = prompt_root / agent
         cfg = make_cfg(tmp_path, agent, prompts)
-        cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
+        cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
         if save_session and not cfg.session_file.exists():
             cfg.session_file.write_text("", encoding="utf-8")
         return cfg
@@ -111,11 +111,11 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
         (worker / "agent.yaml").write_text(f"tools:\n  - {tool}:lazy\n", encoding="utf-8")
         (worker / "01-prompt.md").write_text(body, encoding="utf-8")
 
-    def from_env_stub(*, save_session: bool = True):
+    def from_env_stub(*, save_session: bool = True, **_kwargs):
         agent = "defaultagent"
         cfg = make_cfg(tmp_path, agent, repo / agent)
         cfg = replace(cfg, prompt_roots=(repo, glob, proj))
-        cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
+        cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
         if save_session and not cfg.session_file.exists():
             cfg.session_file.write_text("", encoding="utf-8")
         return cfg
@@ -510,8 +510,8 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
 
     actual = task(["hello"], agent_id="workerx", session_id="child-session", context=ToolContext(cwd=tmp_path))
 
-    # A subagent run is filed in the folder named after its parent session (auto.jsonl).
-    session_file = tmp_path / ".js" / "sessions" / "defaultagent" / "auto" / "child-session.jsonl"
+    # A subagent run is filed in its parent chat's agents/, by the name it was given.
+    session_file = tmp_path / ".js" / "sessions" / "defaultagent" / "auto" / "agents" / "child-session" / "session.jsonl"
     assert "AGENTX_DONE" in actual
     assert set(seen["tools"]) == {"plan", "tool_discovery"}
     assert "WORKERX SYSTEM" in str(seen["system"])
@@ -563,7 +563,7 @@ def test_task_session_id_resumes_named_agent_conversation(monkeypatch, tmp_path)
     first = task(["first"], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
     second = task(["second"], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
 
-    session_file = tmp_path / ".js" / "sessions" / "defaultagent" / "auto" / "resume-me.jsonl"
+    session_file = tmp_path / ".js" / "sessions" / "defaultagent" / "auto" / "agents" / "resume-me" / "session.jsonl"
     assert "TURN_1" in first
     assert "TURN_2" in second
     assert len(seen_tools) == 2
@@ -624,10 +624,10 @@ def test_subagent_reresolves_mcp_policy_and_cannot_see_parent_server(monkeypatch
             },
     }
 
-    def from_env_stub(*, save_session: bool = True):
+    def from_env_stub(*, save_session: bool = True, **_kwargs):
         cfg = make_cfg(tmp_path, "parent", prompts.parent / "parent")
         cfg = replace(cfg, settings=settings, mcp=resolve_mcp(settings, "parent"))
-        cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
+        cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
         if save_session and not cfg.session_file.exists():
             cfg.session_file.write_text("", encoding="utf-8")
         return cfg

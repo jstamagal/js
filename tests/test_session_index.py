@@ -18,7 +18,7 @@ STAMP = M.stamp_for("deepseek-v4-flash", "deepseek", "high")
 
 def _session(cwd: Path, *, agent: str = "defaultagent", mode: str = "repl") -> Path:
     cwd.mkdir(parents=True, exist_ok=True)
-    path = session_store.reserve(session_store.folder_for(cwd))
+    path = session_store.claim(session_store.folder_for(cwd), "repl")
     record_session_start(path, cwd=cwd, agent=agent, model="deepseek-v4-flash", mode=mode)
     return path
 
@@ -147,7 +147,7 @@ def test_a_wiped_session_is_catalogued_where_it_moved_and_a_deleted_one_leaves(t
 def test_subagent_runs_and_titles_are_catalogued(tmp_path):
     parent = _session(tmp_path / "proj")
     _say(parent, "fan out", "done")
-    child = session_store.reserve(session_store.subagent_folder(parent), session_store.task_name)
+    child = session_store.claim_subagent(session_store.chat_of(parent), "worker")
     record_session_start(child, cwd=tmp_path / "proj", agent="worker", mode="subagent", parent=parent)
     append_title(parent, "the fan-out")
     entries = _by_path(session_index.catalog())

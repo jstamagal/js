@@ -72,7 +72,7 @@ def _make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
         trace=False,
         history_file=base / ".history",
         sessions_dir=base,
-        session_file=base / "auto.jsonl",
+        session_file=base / "auto" / "session.jsonl",
         prompts_dir=prompts,
     )
 
@@ -99,7 +99,7 @@ def test_nested_fan_out_does_not_deadlock_bounded_pool(monkeypatch, tmp_path):
     (worker / "01-body.md").write_text("WORKER\n", encoding="utf-8")
     prompt_root = worker.parent
 
-    def from_env_stub(*, save_session: bool = True):
+    def from_env_stub(*, save_session: bool = True, **_kwargs):
         cfg = _make_cfg(tmp_path, "defaultagent", prompt_root / "defaultagent")
         cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
         return cfg

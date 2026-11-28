@@ -426,7 +426,7 @@ def test_a_tool_call_guard_vets_a_subagents_calls(monkeypatch, tmp_path):
     (worker / "agent.yaml").write_text("tools:\n  - write:lazy\n", encoding="utf-8")
     (worker / "01-body.md").write_text("WORKER\n", encoding="utf-8")
 
-    def from_env_stub(*, save_session: bool = True):
+    def from_env_stub(*, save_session: bool = True, **_kwargs):
         cfg = make_cfg(tmp_path, "defaultagent", worker.parent / "defaultagent")
         cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
         return cfg
@@ -614,7 +614,7 @@ def _check_session_events(tmp_path, sent, log):
     reminder = "<js-reminder>you are on branch main</js-reminder>"
     assert sent[0].startswith("first") and reminder in sent[0]
     assert sent[1] == "second"
-    [session_file] = list((tmp_path / ".js" / "sessions").rglob(f"{SESSION}.jsonl"))
+    [session_file] = list((tmp_path / ".js" / "sessions").rglob(f"{SESSION}/session.jsonl"))
     assert sum(reminder in str(m.get("content", "")) for m in load_messages(session_file)) == 1
     ended = json.loads(log.read_text(encoding="utf-8"))
     assert ended["event"] == "session_end"

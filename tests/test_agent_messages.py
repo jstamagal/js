@@ -55,7 +55,7 @@ def _model(monkeypatch, answers):
 
 
 def _saved(tmp_path):
-    return session_store.folder_for(tmp_path) / "seeded.jsonl"
+    return session_store.folder_for(tmp_path) / "seeded" / "session.jsonl"
 
 
 def test_only_keyword_files_load_and_other_markdown_is_not_read(tmp_path, monkeypatch):
@@ -280,9 +280,10 @@ def test_task_agents_initialize_their_own_session(tmp_path, monkeypatch, agent_i
     requests = _model(monkeypatch, ["done"])
     result = task(["work"], agent_id=agent_id, context=context)
     assert "done" in result
-    [child_session] = list(cfg.session_file.with_suffix("").glob("*.jsonl"))
-    assert requests[0][1:3] == [("user", agent_id), ("assistant", child_session.stem)]
-    assert [message["content"] for message in memory.load_replay_messages(child_session)][:2] == [agent_id, child_session.stem]
+    [child_session] = list((session_store.chat_of(cfg.session_file) / "agents").glob("*/session.jsonl"))
+    name = session_store.display_name(child_session)
+    assert requests[0][1:3] == [("user", agent_id), ("assistant", name)]
+    assert [message["content"] for message in memory.load_replay_messages(child_session)][:2] == [agent_id, name]
 
 
 def test_benchmarks_use_examples_in_each_fresh_context(tmp_path, monkeypatch):
@@ -296,7 +297,7 @@ def test_benchmarks_use_examples_in_each_fresh_context(tmp_path, monkeypatch):
         [("system", "SYSTEM\n"), ("user", "example"), ("assistant", "example reply"), ("user", "benchmark one")],
         [("system", "SYSTEM\n"), ("user", "example"), ("assistant", "example reply"), ("user", "benchmark two")],
     ]
-    assert not list(session_store.folder_for(tmp_path).glob("*.jsonl"))
+    assert not list(session_store.folder_for(tmp_path).glob("*/session.jsonl"))
 
 
 @pytest.mark.parametrize("args", [[], ["--agent", "voice"]])
@@ -306,7 +307,7 @@ def test_benchmark_files_select_bench_mode_without_a_flag_or_prompt(tmp_path, mo
     requests = _model(monkeypatch, ["measured"])
     assert cli.main([*args, "-q"]) == 0
     assert requests[0][-1] == ("user", "measure me")
-    assert not list(session_store.folder_for(tmp_path).glob("*.jsonl"))
+    assert not list(session_store.folder_for(tmp_path).glob("*/session.jsonl"))
 
 
 def test_even_an_empty_benchmark_file_prevents_entering_repl(tmp_path, monkeypatch):

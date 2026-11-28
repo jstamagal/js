@@ -45,7 +45,7 @@ def mono(tmp_path):
 
 def _sessions() -> list[Path]:
     root = paths.sessions_root()
-    return sorted(path for path in root.rglob("*.jsonl")) if root.is_dir() else []
+    return sorted(path for path in root.rglob("session.jsonl")) if root.is_dir() else []
 
 
 def test_the_namespace_is_the_project_root_else_the_directory(tmp_path, mono):
@@ -65,7 +65,7 @@ def test_every_directory_of_a_project_files_sessions_in_the_root_folder(monkeypa
 
     found = _sessions()
     assert len(found) == 2
-    assert {path.parent for path in found} == {session_store.folder_for(root)}
+    assert {path.parent.parent for path in found} == {session_store.folder_for(root)}
     assert sorted(first_metadata(path)["cwd"] for path in found) == sorted([str(root), str(package)])
 
 
@@ -80,37 +80,23 @@ def test_a_named_session_is_one_session_across_the_project(monkeypatch, mono):
     assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
 
 
-def _generated(folder: Path, stem: str, cwd: Path) -> Path:
-    path = folder / f"{stem}.jsonl"
-    folder.mkdir(parents=True, exist_ok=True)
+def _named(folder: Path, name: str, cwd: Path) -> Path:
+    path = folder / name / "session.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
     record_session_start(path, cwd=cwd, agent="defaultagent", model="m")
     M.append_message(path, {"role": "user", "content": str(cwd)})
     M.append_message(path, {"role": "assistant", "content": "OK"})
     return path
 
 
-def test_a_tail_two_project_sessions_share_takes_the_one_started_here(monkeypatch, mono):
-    root, package = mono
-    folder = session_store.folder_for(root)
-    at_root = _generated(folder, "2026-11-24T1000-beef", root)
-    in_package = _generated(folder, "2026-11-24T1100-beef", package)
-
-    monkeypatch.chdir(package)
-    assert cli.main(["--session", "beef", "-p", "more"]) == 0
-    assert load_messages(in_package)[-2]["content"] == "more"
-    monkeypatch.chdir(root)
-    assert cli.main(["--session", "beef", "-p", "more"]) == 0
-    assert load_messages(at_root)[-2]["content"] == "more"
-
-
 def test_a_session_filed_under_its_start_directory_stays_findable(monkeypatch, tmp_path, mono):
     root, package = mono
-    old = _generated(session_store.folder_for(package), "2026-11-01T0900-cafe", package)
-    # The same tail elsewhere: the start directory's own folder comes before it.
-    _generated(session_store.folder_for(tmp_path / "elsewhere"), "2026-11-01T0800-cafe", tmp_path / "elsewhere")
+    old = _named(session_store.folder_for(package), "notes", package)
+    # The same name elsewhere: the start directory's own folder comes before it.
+    _named(session_store.folder_for(tmp_path / "elsewhere"), "notes", tmp_path / "elsewhere")
 
     monkeypatch.chdir(package)
-    assert cli.main(["--session", "cafe", "-p", "again"]) == 0
+    assert cli.main(["--session", "notes", "-p", "again"]) == 0
 
     assert load_messages(old)[-2]["content"] == "again"
 
@@ -153,7 +139,7 @@ def test_an_isolated_directory_outside_git_is_its_own_namespace(monkeypatch, tmp
 
     found = _sessions()
     assert len(found) == 2
-    assert {path.parent for path in found} == {session_store.folder_for(scratch)}
+    assert {path.parent.parent for path in found} == {session_store.folder_for(scratch)}
     assert sorted(first_metadata(path)["cwd"] for path in found) == sorted([str(scratch), str(sub)])
 
 

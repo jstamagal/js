@@ -111,7 +111,7 @@ def _cfg(tmp_path):
         provider_base_url=None, provider_api_key=None, reasoning_effort=None, max_output_tokens=None,
         max_tool_iterations=4, max_bash_output_bytes=65536, max_tool_result_bytes=65536,
         fetch_timeout_s=5, debug_log=None, trace=False, history_file=base / ".history",
-        sessions_dir=base, session_file=base / "auto.jsonl", prompts_dir=tmp_path / "p" / "a",
+        sessions_dir=base, session_file=base / "auto" / "session.jsonl", prompts_dir=tmp_path / "p" / "a",
     )
 
 
@@ -507,7 +507,15 @@ def test_recruit_in_process_adds_an_agent_to_the_same_loop(tmp_path, monkeypatch
     events = _events(out)
     starts = {e["agent"]: e for e in events if e["type"] == "agent_start"}
     assert set(starts) == {"a", "twig"}
-    assert starts["twig"]["session"].endswith("s-a-twig.jsonl")
+    twig = Path(starts["twig"]["session"])
+    assert (twig.name, twig.parent.name) == ("session.jsonl", "s-a-twig")
+    # The recruit's chat sits in the swarm run's own directory, beside its recruiter's.
+    assert twig.parent.parent.name.startswith("swarm-")
+    assert Path(starts["a"]["session"]).parent.parent == twig.parent.parent
+    # A session the spec names is the chat directory's name, as given.
+    assert Path(starts["a"]["session"]).parent.name == "s-a"
+    # Every runner of the bus finds the swarm run's directory in its ROOT.
+    assert (tmp_path / "bus" / swarm_run.SWARM_CHAT_FILE).read_text().strip() == str(twig.parent.parent)
     assert "twig" in seen
     assert json.loads((tmp_path / "bus" / "twig" / "spawned").read_text())["by"] == "a"
     assert {e["agent"] for e in events if e["type"] == "agent_end"} == {"a", "twig"}

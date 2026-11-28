@@ -14,7 +14,6 @@ import pytest
 from js import (
     cli,
     commit_helper,
-    home,
     messages as msgs,
     settings,
     tool_binaries,
@@ -127,7 +126,7 @@ class _Terminal(io.StringIO):
 
 @pytest.mark.parametrize(("main", "flag"), [
     (cli.main, "--help"), (cli.main, "--help-full"),
-    (home.main, "--help"), (toolstats.main, "--help"), (tooldiag.main, "--help"),
+    (toolstats.main, "--help"), (tooldiag.main, "--help"),
 ])
 def test_the_help_screens_carry_no_paren_aside_or_dead_word(main, flag, capsys):
     with pytest.raises(SystemExit) as exc:

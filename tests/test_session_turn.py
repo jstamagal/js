@@ -180,7 +180,7 @@ def _parent(tmp_path: Path) -> ToolContext:
 
 
 def _child_session(context: ToolContext) -> Path:
-    (session,) = sorted(session_store.subagent_folder(Path(context.config.session_file)).glob("*.jsonl"))
+    (session,) = sorted((session_store.chat_of(Path(context.config.session_file)) / "agents").glob("*/session.jsonl"))
     return session
 
 

@@ -23,14 +23,14 @@ def test_find_uses_files_and_preserves_empty_override(tmp_path, monkeypatch):
     _write(stock / 'agents/a/01-prompt.md', 'stock')
     _write(own / 'agents/a/01-prompt.md', '')
     _write(tmp_path / '.js/agents/a/02-env.md', 'project')
-    _write(stock / 'themes/stock', '00 black')
-    _write(own / 'themes/own', '')
-    _write(tmp_path / '.js/themes/stock', 'project must not select themes')
+    _write(stock / 'config/themes/stock', '00 black')
+    _write(own / 'config/themes/own', '')
+    _write(tmp_path / '.js/config/themes/stock', 'project must not select themes')
     assert paths.find('agents/a/01-prompt.md') == own / 'agents/a/01-prompt.md'
     assert paths.find('agents/a/01-prompt.md').read_text() == ''
     assert paths.find('agents/a/02-env.md') == tmp_path / '.js/agents/a/02-env.md'
-    assert paths.names('themes') == ['own', 'stock']
-    assert paths.find('themes/stock') == stock / 'themes/stock'
+    assert paths.names('config/themes') == ['own', 'stock']
+    assert paths.find('config/themes/stock') == stock / 'config/themes/stock'
     assert paths.find('absent') is None
 
 
@@ -47,9 +47,9 @@ def test_find_answers_when_its_cache_is_cleared_under_it(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, 'home', lambda: own)
     monkeypatch.setattr(paths, '_FOUND', ClearedAfterStore())
     monkeypatch.chdir(tmp_path)
-    _write(stock / 'themes/stock', '00 black')
+    _write(stock / 'config/themes/stock', '00 black')
 
-    assert paths.find('themes/stock') == stock / 'themes/stock'
+    assert paths.find('config/themes/stock') == stock / 'config/themes/stock'
 
 
 def test_a_home_default_agent_replaces_the_stock_one_whole(tmp_path, monkeypatch):
@@ -64,11 +64,11 @@ def test_a_home_default_agent_replaces_the_stock_one_whole(tmp_path, monkeypatch
 
 def test_home_and_stock_themes_list_and_empty_theme_wins(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    stock_names = {p.name for p in (paths.defaults_dir() / 'themes').iterdir()}
-    theme = _write(paths.home() / 'themes/personal', '00 #123456\n')
+    stock_names = {p.name for p in (paths.defaults_dir() / 'config' / 'themes').iterdir()}
+    theme = _write(paths.home() / 'config/themes/personal', '00 #123456\n')
     assert set(fset.themes()) == stock_names | {'personal'}
     assert fset.theme_path('personal') == theme
-    _write(paths.home() / 'themes/bitchx', '')
+    _write(paths.home() / 'config/themes/bitchx', '')
     assert fset.theme_entries('bitchx') == {}
 
 
@@ -117,7 +117,7 @@ def test_help_descriptions_and_fset_follow_home_when_profiles_change(tmp_path, m
         _write(own / 'help/set.txt', f'TEST\n  {name}\n')
         _write(own / 'tool_descriptions/shell.md', name)
         _write(own / 'fset', f'fset TEST {name}\n')
-        _write(own / 'themes/custom', f'fset 00 {name}\n')
+        _write(own / 'config/themes/custom', f'fset 00 {name}\n')
         assert settings.setting_help()['TEST'] == name
         assert descriptions.load_description('shell') == name
         assert fset.defaults()['TEST'] == name
@@ -127,7 +127,7 @@ def test_help_descriptions_and_fset_follow_home_when_profiles_change(tmp_path, m
 def test_unknown_theme_names_searched_directories():
     error = str(fset.theme_error('missing'))
     assert 'missing' in error
-    assert all(str(root / 'themes') in error for root in paths.layers()[:2])
+    assert all(str(root / 'config' / 'themes') in error for root in paths.layers()[:2])
     with pytest.raises(ValueError):
         fset.theme_entries('missing')
 
@@ -141,7 +141,7 @@ def test_unknown_theme_in_jsrc_exits_two_before_model(tmp_path, monkeypatch, cap
     assert cli.main(['-p', 'hello']) == 2
     error = capsys.readouterr().err
     assert 'missing-theme' in error
-    assert all(str(root / 'themes') in error for root in paths.layers()[:2])
+    assert all(str(root / 'config' / 'themes') in error for root in paths.layers()[:2])
 
 
 def test_parameter_prose_follows_the_selected_tool_file(tmp_path, monkeypatch):

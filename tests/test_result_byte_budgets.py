@@ -54,7 +54,7 @@ def test_dispatch_spills_by_the_active_context_inline_limit(tmp_path, monkeypatc
 
     delivered = turn.results()["p"]
     assert byte_size(delivered) < byte_size(payload)
-    saved = next(paths.tool_results_dir().glob("result-*.txt"))
+    saved = next(paths.tool_results_dir(tmp_path / ".js" / "sessions" / "turn-test").glob("result-*.txt"))
     assert saved.read_bytes() == payload.encode("utf-8")
     assert str(saved) in delivered
 

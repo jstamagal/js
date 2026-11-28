@@ -23,7 +23,7 @@ CONTINUE = msgs.CONTINUE_HINT.text(command="")
 
 
 def _session(tmp_path, name: str):
-    return session_store.folder_for(tmp_path) / f"{name}.jsonl"
+    return session_store.folder_for(tmp_path) / name / "session.jsonl"
 
 
 def _records(out: str) -> list[dict]:

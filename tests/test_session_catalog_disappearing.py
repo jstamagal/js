@@ -5,9 +5,10 @@ from js import memory, session_catalog
 
 def test_catalog_keeps_neighbors_when_enumerated_session_disappears(tmp_path, monkeypatch):
     root = tmp_path / "sessions"
-    paths = [root / "agent" / f"{name}.jsonl" for name in ("a", "b", "c")]
+    paths = [root / "-proj" / name / "session.jsonl" for name in ("a", "b", "c")]
     for path in paths:
-        memory.append_message(path, {"role": "user", "content": path.stem})
+        session_catalog.record_session_start(path, cwd=tmp_path, agent="agent")
+        memory.append_message(path, {"role": "user", "content": path.parent.name})
     victim = paths[1]
     real_files = session_catalog._session_files
 
@@ -31,7 +32,7 @@ def test_catalog_keeps_neighbors_when_enumerated_session_disappears(tmp_path, mo
 
 def test_catalog_all_candidates_disappear_without_recreating_paths(tmp_path, monkeypatch):
     root = tmp_path / "sessions"
-    victim = root / "agent" / "one.jsonl"
+    victim = root / "-proj" / "one" / "session.jsonl"
     victim.parent.mkdir(parents=True)
     victim.write_text('{"role":"user","content":"gone"}\n', encoding="utf-8")
     real_files = session_catalog._session_files

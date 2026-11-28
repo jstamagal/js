@@ -37,7 +37,7 @@ def make_cfg(tmp_path: Path) -> Config:
         trace=False,
         history_file=tmp_path / ".js" / "sessions" / "repl-agent" / ".history",
         sessions_dir=tmp_path / ".js" / "sessions" / "repl-agent",
-        session_file=tmp_path / ".js" / "sessions" / "repl-agent" / "repl.jsonl",
+        session_file=tmp_path / ".js" / "sessions" / "repl-agent" / "repl" / "session.jsonl",
         prompts_dir=tmp_path / "prompts" / "repl-agent",
     )
 
@@ -87,7 +87,7 @@ def test_refresh_model_catalog_command_forces_refresh(tmp_path, monkeypatch, cap
 
 
 def _other_sessions(cfg) -> list:
-    return sorted(path for path in cfg.session_file.parent.glob("*.jsonl") if path != cfg.session_file)
+    return sorted(path for path in cfg.session_file.parent.parent.glob("*/session.jsonl") if path != cfg.session_file)
 
 
 def test_wipe_moves_the_conversation_to_a_new_session_and_clears_it_here(tmp_path, monkeypatch):

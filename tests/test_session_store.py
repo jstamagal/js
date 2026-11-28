@@ -68,7 +68,7 @@ def _replies(monkeypatch, *results: ModelStreamResult) -> None:
 
 def _all_sessions() -> list[Path]:
     root = session_store.paths.sessions_root()
-    return sorted(root.rglob("*.jsonl")) if root.is_dir() else []
+    return sorted(root.rglob(session_store.SESSION_FILE)) if root.is_dir() else []
 
 
 def _dir(tmp_path: Path, name: str) -> Path:
@@ -93,9 +93,9 @@ def test_a_new_session_lands_in_its_start_directory_folder_under_a_dated_name(mo
     assert cli.main(["-p", "hello"]) == 0
 
     [session] = _all_sessions()
-    assert session.parent == session_store.paths.sessions_root() / session_store.slug(work)
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{4}-[0-9a-f]{4}", session.stem)
-    assert session.with_suffix(".txt").is_file()
+    assert session.parent.parent == session_store.paths.sessions_root() / session_store.slug(work)
+    assert re.fullmatch(r"prompt-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}", session.parent.name)
+    assert session_store.text_path(session).is_file()
 
 
 # --- the .txt transcript -----------------------------------------------------
@@ -110,7 +110,7 @@ def test_the_txt_follows_the_record_as_the_session_goes_on(monkeypatch, tmp_path
     assert cli.main(["--session", "ongoing", "-p", "two"]) == 0
 
     [session] = _all_sessions()
-    txt = session.with_suffix(".txt").read_text(encoding="utf-8")
+    txt = session_store.text_path(session).read_text(encoding="utf-8")
     assert "turns: 2" in txt.splitlines()[2]
     rows = [line for line in txt.splitlines() if line.startswith("#")]
     assert [row.split()[0] for row in rows] == ["#0001", "#0002", "#0003", "#0004"]
@@ -118,7 +118,7 @@ def test_the_txt_follows_the_record_as_the_session_goes_on(monkeypatch, tmp_path
 
 
 def test_the_txt_drops_rows_a_rollback_took_back_and_names_each_model_change(tmp_path):
-    session = tmp_path / "s.jsonl"
+    session = tmp_path / "s" / "session.jsonl"
     question = {"role": "user", "content": "question"}
     M.append_message(session, question)
     M.append_message(session, {"role": "assistant", "content": "withdrawn"}, stamp=M.stamp_for("m1", "p", None))
@@ -127,7 +127,7 @@ def test_the_txt_drops_rows_a_rollback_took_back_and_names_each_model_change(tmp
     M.append_message(session, {"role": "user", "content": "again"})
     M.append_message(session, {"role": "assistant", "content": "other"}, stamp=M.stamp_for("m2", "p", None))
 
-    lines = session.with_suffix(".txt").read_text(encoding="utf-8").splitlines()
+    lines = session_store.text_path(session).read_text(encoding="utf-8").splitlines()
 
     rows = [line for line in lines if line.startswith("#")]
     assert [row.split()[0] for row in rows] == ["#0001", "#0003", "#0004", "#0005"]
@@ -136,12 +136,13 @@ def test_the_txt_drops_rows_a_rollback_took_back_and_names_each_model_change(tmp
 
 
 def test_a_wipe_takes_the_txt_with_it(tmp_path):
-    session = tmp_path / "s.jsonl"
+    session = session_store.claim(session_store.folder_for(tmp_path), "repl")
     M.append_message(session, {"role": "user", "content": "gone"})
 
-    M.wipe(session)
+    moved = M.wipe(session)
 
-    assert not session.with_suffix(".txt").exists()
+    assert not session_store.text_path(session).exists()
+    assert session_store.text_path(moved).is_file()
 
 
 # --- subagent runs -------------------------------------------------------------
@@ -157,14 +158,15 @@ def test_a_subagent_run_is_filed_under_its_parent_session(monkeypatch, tmp_path)
 
     assert "child done" in task(["do the thing"], agent_id="defaultagent", context=context)
 
-    children = sorted(session_store.subagent_folder(parent.session_file).glob("*.jsonl"))
+    children = sorted((session_store.chat_of(parent.session_file) / "agents").glob("*/session.jsonl"))
     assert len(children) == 1
-    assert children[0].name.startswith("task-")
-    assert children[0].with_suffix(".txt").is_file()
+    assert children[0].parent.name == "defaultagent-01"
+    assert session_store.text_path(children[0]).is_file()
     metadata = first_metadata(children[0])
     assert metadata["mode"] == "subagent"
-    assert metadata["parent_session"] == str(parent.session_file)
-    assert sorted(p.name for p in parent.sessions_dir.glob("*.jsonl")) == [parent.session_file.name]
+    assert metadata["parent_session"] == session_store.link_name(parent.session_file)
+    assert session_store.linked_file(metadata["parent_session"]) == parent.session_file
+    assert [p.parent for p in parent.sessions_dir.glob("*/session.jsonl")] == [parent.session_file.parent]
 
 
 # --- stamps and resume -----------------------------------------------------------
@@ -189,7 +191,7 @@ def test_a_session_resumes_on_the_model_it_was_switched_to(monkeypatch, tmp_path
     [session] = _all_sessions()
     assert models == ["model-x", "model-y"]
 
-    _repl(monkeypatch, ["--session", session.stem], ["resumed"], models)
+    _repl(monkeypatch, ["--session", session.parent.name], ["resumed"], models)
 
     assert models[-1] == "model-y"
     stamps = [json.loads(line).get("stamp") for line in session.read_text(encoding="utf-8").splitlines()
@@ -285,7 +287,7 @@ def test_a_start_record_keeps_the_provider_a_resume_comes_back_on(monkeypatch, t
     assert (calls[-1]["provider_id"], calls[-1]["model_id"]) == ("deepseek", "deepseek-v4-pro")
 
 
-@pytest.mark.parametrize("name", ["2026-09-29T0802-6d65", "task-3-beef"])
+@pytest.mark.parametrize("name", ["prompt-2026-09-29-08-02", "task-2026-09-29-08-02-3"])
 def test_a_generated_session_name_that_matches_nothing_is_an_error(monkeypatch, tmp_path, name):
     monkeypatch.chdir(_dir(tmp_path, "work"))
     _replies(monkeypatch, _text("OK"))
@@ -359,8 +361,8 @@ def test_model_is_remembered_by_resume_before_any_turn_runs_on_it(monkeypatch, t
     _repl(monkeypatch, ["--model", "model-x"], ["hello"], models)
     [session] = _all_sessions()
 
-    _repl(monkeypatch, ["--session", session.stem], ["/model model-y"], models)
-    _repl(monkeypatch, ["--session", session.stem], ["resumed"], models)
+    _repl(monkeypatch, ["--session", session.parent.name], ["/model model-y"], models)
+    _repl(monkeypatch, ["--session", session.parent.name], ["resumed"], models)
 
     assert models == ["model-x", "model-y"]
     [switch] = [record for record in _lines(session) if record.get("kind") == "model_switch"]
@@ -397,10 +399,10 @@ def test_each_start_records_its_mode_and_command_line(monkeypatch, tmp_path):
     _repl(monkeypatch, ["--session", "chat"], ["hello"], [])
 
     folder = session_store.folder_for(Path.cwd())
-    assert first_metadata(folder / "oneshot.jsonl")["mode"] == "-p"
-    assert first_metadata(folder / "oneshot.jsonl")["command"] == ["js", "--session", "oneshot", "-p", "hi"]
-    assert first_metadata(folder / "piped.jsonl")["mode"] == "pipe"
-    assert first_metadata(folder / "chat.jsonl")["mode"] == "repl"
+    assert first_metadata(folder / "oneshot" / "session.jsonl")["mode"] == "-p"
+    assert first_metadata(folder / "oneshot" / "session.jsonl")["command"] == ["js", "--session", "oneshot", "-p", "hi"]
+    assert first_metadata(folder / "piped" / "session.jsonl")["mode"] == "pipe"
+    assert first_metadata(folder / "chat" / "session.jsonl")["mode"] == "repl"
 
 
 def _lines(path: Path) -> list[dict]:
@@ -426,7 +428,7 @@ def test_linking_legacy_records_preserves_unicode_line_separators(tmp_path):
 
 
 def test_a_branch_records_its_parent_and_the_id_of_the_message_it_split_at(tmp_path):
-    parent = session_store.reserve(session_store.folder_for(tmp_path))
+    parent = session_store.claim(session_store.folder_for(tmp_path), "repl")
     record_session_start(parent, cwd=tmp_path, agent="defaultagent", mode="repl")
     for index, role in enumerate(("user", "assistant", "user", "assistant"), 1):
         M.append_message(parent, {"role": role, "content": f"m{index}"}, stamp=M.stamp_for("m", "p", None))
@@ -435,32 +437,32 @@ def test_a_branch_records_its_parent_and_the_id_of_the_message_it_split_at(tmp_p
 
     branch = branch_session(parent, split, cwd=tmp_path, agent="defaultagent", mode="repl")
 
-    assert branch.parent == parent.parent and branch != parent
+    assert branch.parent.parent == parent.parent.parent and branch != parent
     assert [m["content"] for m in load_messages(branch)] == ["m1", "m2"]
     metadata = first_metadata(branch)
-    assert metadata["branched_from"] == {"session": str(parent), "message": split}
+    assert metadata["branched_from"] == {"session": session_store.link_name(parent), "message": split}
     copied = [record for record in _lines(branch) if record["kind"] == "message"]
     assert [(r["id"], r["parent"]) for r in copied] == [(r["id"], r["parent"]) for r in messages[:2]]
     assert metadata["parent"] == split
-    header = branch.with_suffix(".txt").read_text(encoding="utf-8").splitlines()[3]
-    assert parent.stem in header and "#0002" in header
-    assert split not in branch.with_suffix(".txt").read_text(encoding="utf-8")
+    header = session_store.text_path(branch).read_text(encoding="utf-8").splitlines()[3]
+    assert parent.parent.name in header and "#0002" in header
+    assert split not in session_store.text_path(branch).read_text(encoding="utf-8")
 
 
 def test_a_branch_at_an_id_the_parent_lacks_is_refused(tmp_path):
-    parent = session_store.reserve(session_store.folder_for(tmp_path))
+    parent = session_store.claim(session_store.folder_for(tmp_path), "repl")
     M.append_message(parent, {"role": "user", "content": "m1"})
 
     with pytest.raises(ValueError):
         branch_session(parent, "00000000", cwd=tmp_path)
-    assert list(parent.parent.glob("*.jsonl")) == [parent]
+    assert list(parent.parent.parent.glob("*/session.jsonl")) == [parent]
 
 
 # --- record ids ------------------------------------------------------------------
 
 
 def test_every_record_gets_a_unique_id_and_the_parent_on_its_path(tmp_path):
-    session = session_store.reserve(session_store.folder_for(tmp_path))
+    session = session_store.claim(session_store.folder_for(tmp_path), "repl")
     record_session_start(session, cwd=tmp_path, agent="defaultagent")
     M.append_system_prompt(session, "sys")
     M.append_message(session, {"role": "user", "content": "one"})
@@ -485,7 +487,7 @@ def test_every_record_gets_a_unique_id_and_the_parent_on_its_path(tmp_path):
 
 
 def test_an_id_the_file_already_holds_is_drawn_again(tmp_path, monkeypatch):
-    session = session_store.reserve(session_store.folder_for(tmp_path))
+    session = session_store.claim(session_store.folder_for(tmp_path), "repl")
     M.append_message(session, {"role": "user", "content": "one"})
     taken = _lines(session)[0]["id"]
     draws = iter([taken, taken, "bbbbbbbb"])
@@ -497,7 +499,7 @@ def test_an_id_the_file_already_holds_is_drawn_again(tmp_path, monkeypatch):
 
 
 def test_ids_chain_across_writers_to_the_same_file(tmp_path):
-    session = session_store.reserve(session_store.folder_for(tmp_path))
+    session = session_store.claim(session_store.folder_for(tmp_path), "repl")
     M.append_message(session, {"role": "user", "content": "one"})
     # Another process appends behind this one's back.
     with session.open("a", encoding="utf-8") as stream:
@@ -510,7 +512,7 @@ def test_ids_chain_across_writers_to_the_same_file(tmp_path):
 
 
 def test_a_torn_last_line_does_not_swallow_the_next_record(tmp_path):
-    session = session_store.reserve(session_store.folder_for(tmp_path))
+    session = session_store.claim(session_store.folder_for(tmp_path), "repl")
     M.append_message(session, {"role": "user", "content": "one"})
     with session.open("a", encoding="utf-8") as stream:
         stream.write('{"id":"deadbeef","kind":"mess')
@@ -521,7 +523,7 @@ def test_a_torn_last_line_does_not_swallow_the_next_record(tmp_path):
 
 
 def test_replay_ignores_ids_and_parents(tmp_path):
-    session = session_store.reserve(session_store.folder_for(tmp_path))
+    session = session_store.claim(session_store.folder_for(tmp_path), "repl")
     live = [{"role": "user", "content": "one"},
             {"role": "assistant", "content": "", "tool_calls": [
                 {"id": "c1", "type": "function", "function": {"name": "shell", "arguments": "{}"}}]},
@@ -545,7 +547,7 @@ def test_name_pins_a_title_on_the_session(monkeypatch, tmp_path, capsys):
     _repl(monkeypatch, ["--session", "titled"], ["/name fbcon lag", "hello"], [])
     capsys.readouterr()
 
-    session = session_store.folder_for(Path.cwd()) / "titled.jsonl"
+    session = session_store.folder_for(Path.cwd()) / "titled" / "session.jsonl"
     assert session_title(session) == "fbcon lag"
     assert cli.main(["--list-sessions", "--json"]) == 0
     [record] = json.loads(capsys.readouterr().out)
@@ -564,14 +566,14 @@ def test_session_name_resumes_from_any_directory(monkeypatch, tmp_path):
     assert cli.main(["--session", "shared", "-p", "two"]) == 0
 
     [session] = _all_sessions()
-    assert session.parent == session_store.folder_for(tmp_path / "a")
+    assert session.parent == session_store.folder_for(tmp_path / "a") / "shared"
     assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
 
 
 def test_a_name_in_two_other_folders_is_refused_with_both_paths(monkeypatch, tmp_path, capsys):
     found = []
     for name in ("a", "b"):
-        path = session_store.folder_for(_dir(tmp_path, name)) / "dup.jsonl"
+        path = session_store.folder_for(_dir(tmp_path, name)) / "dup" / "session.jsonl"
         M.append_message(path, {"role": "user", "content": name})
         M.append_message(path, {"role": "assistant", "content": "OK"})
         found.append(path)
@@ -589,14 +591,14 @@ def test_a_name_in_two_other_folders_is_refused_with_both_paths(monkeypatch, tmp
     assert [m["content"] for m in load_messages(found[0])][-2:] == ["mine", "OK"]
 
 
-def test_a_unique_tail_of_a_generated_name_resumes_it(monkeypatch, tmp_path):
+def test_a_generated_name_resumes_from_another_directory(monkeypatch, tmp_path):
     _replies(monkeypatch, _text("OK"))
     monkeypatch.chdir(_dir(tmp_path, "a"))
     assert cli.main(["-p", "one"]) == 0
     [session] = _all_sessions()
     monkeypatch.chdir(_dir(tmp_path, "b"))
 
-    assert cli.main(["--session", session.stem[-4:], "-p", "two"]) == 0
+    assert cli.main(["--session", session.parent.name, "-p", "two"]) == 0
 
     assert _all_sessions() == [session]
     assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
@@ -652,7 +654,7 @@ def test_lp_with_p_is_refused(monkeypatch, tmp_path):
 
 
 def test_a_branch_starts_its_usage_totals_at_zero(tmp_path):
-    parent = session_store.reserve(session_store.folder_for(tmp_path))
+    parent = session_store.claim(session_store.folder_for(tmp_path), "repl")
     record_session_start(parent, cwd=tmp_path, agent="defaultagent", mode="repl")
     M.append_message(parent, {"role": "user", "content": "m1"})
     usage.charge(parent, usage.CallUsage(model="m", provider=None, input_tokens=50))
@@ -664,3 +666,45 @@ def test_a_branch_starts_its_usage_totals_at_zero(tmp_path):
     assert usage.load(parent).input_tokens == 50
     assert usage.load(branch).calls == 0
     assert [m["content"] for m in load_messages(branch)] == ["m1", "m2"]
+
+
+# --- chat names ------------------------------------------------------------------
+
+
+def test_two_processes_claiming_in_one_minute_get_the_name_and_its_second(tmp_path):
+    import subprocess
+    import sys
+
+    folder = tmp_path / "sessions" / "-proj"
+    code = ("import sys; from pathlib import Path; from js import session_store; "
+            "print(session_store.claim(Path(sys.argv[1]), 'prompt', now=float(sys.argv[2])))")
+    now = "1790000000"
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(folder), now], stdout=subprocess.PIPE, text=True)
+            for _ in range(2)]
+    claimed = sorted(Path(run.communicate()[0].strip()).parent.name for run in runs)
+
+    stamp = session_store.datetime.fromtimestamp(float(now)).strftime("%Y-%m-%d-%H-%M")
+    assert claimed == [f"prompt-{stamp}", f"prompt-{stamp}-2"]
+
+
+def test_a_given_name_is_the_directory_name_as_given_and_resumes(monkeypatch, tmp_path):
+    monkeypatch.chdir(_dir(tmp_path, "work"))
+    _replies(monkeypatch, _text("OK"))
+
+    assert cli.main(["--session", "troop-1-kivu.v2", "-p", "one"]) == 0
+    assert cli.main(["--session", "troop-1-kivu.v2", "-p", "two"]) == 0
+
+    [session] = _all_sessions()
+    assert session.parent == session_store.folder_for(Path.cwd()) / "troop-1-kivu.v2"
+    assert [m["content"] for m in load_messages(session)] == ["one", "OK", "two", "OK"]
+
+
+def test_no_lock_file_sits_in_or_beside_a_chat_directory(monkeypatch, tmp_path):
+    monkeypatch.chdir(_dir(tmp_path, "work"))
+    _replies(monkeypatch, _text("OK"))
+
+    assert cli.main(["--session", "locked", "-p", "one"]) == 0
+
+    [session] = _all_sessions()
+    near = [*session.parent.rglob("*"), *session.parent.parent.iterdir()]
+    assert not [path for path in near if path.name.endswith(".lock")]

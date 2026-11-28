@@ -57,7 +57,7 @@ def _make_cfg(tmp_path: Path, log_dir: Path, *, trace: bool = False) -> Config:
         trace=trace,
         history_file=tmp_path / ".history",
         sessions_dir=sessions_dir,
-        session_file=sessions_dir / "sess.jsonl",
+        session_file=sessions_dir / "sess" / "session.jsonl",
         prompts_dir=prompts,
         # Pin the autolog directory so the test does not depend on platformdirs.
         settings={"REQUEST_LOG_DIR": str(log_dir)},

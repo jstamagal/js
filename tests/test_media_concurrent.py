@@ -11,7 +11,7 @@ from js import media
 def test_concurrent_stores_use_independent_partial_files(tmp_path, monkeypatch):
     tmp_path = tmp_path / "media"
     tmp_path.mkdir()
-    monkeypatch.setattr(media.paths, "media_dir", lambda: tmp_path)
+    monkeypatch.setattr(media.paths, "shared_images_dir", lambda: tmp_path)
     write_bytes = Path.write_bytes
     barrier = threading.Barrier(4)
     data = b"same media" * 1000
@@ -36,7 +36,7 @@ def test_concurrent_stores_use_independent_partial_files(tmp_path, monkeypatch):
 def test_store_failure_removes_partial_file(tmp_path, monkeypatch, failure):
     tmp_path = tmp_path / "media"
     tmp_path.mkdir()
-    monkeypatch.setattr(media.paths, "media_dir", lambda: tmp_path)
+    monkeypatch.setattr(media.paths, "shared_images_dir", lambda: tmp_path)
     write_bytes = Path.write_bytes
 
     def failed_write(path, data):
@@ -59,3 +59,32 @@ def test_store_failure_removes_partial_file(tmp_path, monkeypatch, failure):
         assert list(tmp_path.iterdir()) == [destination]
     else:
         assert list(tmp_path.iterdir()) == []
+
+
+def test_an_image_two_chats_sent_is_one_file_on_disk(tmp_path):
+    from js import memory, paths, session_store
+
+    folder = paths.sessions_root() / "-proj"
+    part = media.store(b"\x89PNG one image", "image/png")
+    chats = [session_store.claim(folder, "repl") for _ in range(2)]
+    for session in chats:
+        memory.append_message(session, {"role": "user", "content": "look", media.MEDIA_KEY: [part]})
+
+    copies = [paths.image_path(session.parent, part["sha256"]) for session in chats]
+    shared = paths.shared_image_path(part["sha256"])
+    inodes = {(path.stat().st_dev, path.stat().st_ino) for path in (*copies, shared)}
+    assert len(inodes) == 1
+    assert all(path.read_bytes() == b"\x89PNG one image" for path in copies)
+
+
+def test_a_chat_puts_back_a_shared_image_the_cache_lost(tmp_path):
+    from js import memory, paths, session_store
+
+    part = media.store(b"\x89PNG kept", "image/png")
+    session = session_store.claim(paths.sessions_root() / "-proj", "repl")
+    memory.append_message(session, {"role": "user", "content": "look", media.MEDIA_KEY: [part]})
+    paths.shared_image_path(part["sha256"]).unlink()
+
+    memory.load_replay_messages(session)
+
+    assert media.load(part) == b"\x89PNG kept"

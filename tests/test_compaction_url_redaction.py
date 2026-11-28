@@ -41,7 +41,8 @@ def test_all_flight_url_copies_mask_credentials_but_preserve_routing(tmp_path, m
     assert cfg.provider_base_url == url
     assert cfg.settings == settings_before
     assert messages == before
-    sidecar = (tmp_path / "logs" / "session.log").read_text()
+    [sidecar_log] = (tmp_path / "logs").glob("*.log")
+    sidecar = sidecar_log.read_text()
     assert "sentinel" not in sidecar
 
 

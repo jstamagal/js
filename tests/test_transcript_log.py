@@ -50,7 +50,7 @@ def _cfg(tmp_path: Path, log_dir: Path, *, session_name: str = "sess.jsonl") -> 
         trace=False,
         history_file=sessions / ".history",
         sessions_dir=sessions,
-        session_file=sessions / session_name,
+        session_file=sessions / Path(session_name).stem / "session.jsonl",
         prompts_dir=prompts,
         settings={
             "REQUEST_LOG": False, "TRANSCRIPT_LOG_DIR": str(log_dir)
@@ -69,11 +69,9 @@ def test_transcript_log_knob_defaults_on(monkeypatch, tmp_path):
 
     assert js(monkeypatch, "-p", "hello") == 0
 
-    [path] = (tmp_path / ".js" / "logs" / "transcript").rglob("*.log")
-    [session] = (tmp_path / ".js" / "sessions").rglob("*.jsonl")
-    assert path.parent.parent.name == "transcript"
-    assert path.parent.name == settings.default_value("DEFAULT_AGENT")
-    assert path.stem == session.stem
+    [session] = (tmp_path / ".js" / "sessions").rglob("session.jsonl")
+    assert (session.parent / "screen.log").is_file()
+    assert not (tmp_path / ".js" / "logs" / "transcript" / settings.default_value("DEFAULT_AGENT")).exists()
 
 
 def test_prompt_mode_transcript_logs_final_answer_with_ape(monkeypatch, tmp_path, capsys):

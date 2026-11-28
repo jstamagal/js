@@ -88,9 +88,9 @@ def test_summarize_skips_non_object_records_between_valid_lines(tmp_path, invali
 
 
 def test_cli_prints_one_tagged_line_with_extras(tmp_path, capsys):
-    data = tmp_path / "js" / "sessions" / "full"
+    data = tmp_path / "js" / "sessions" / "-proj" / "a"
     data.mkdir(parents=True)
-    (data / "a.jsonl").write_text(json.dumps({"kind": "session_metadata", "ts": 1.0, "agent": "full", "model": "m"}) + "\n")
+    (data / "session.jsonl").write_text(json.dumps({"kind": "session_metadata", "ts": 1.0, "agent": "full", "model": "m"}) + "\n")
     assert toolstats.main(["--latest", "--data-dir", str(tmp_path / "js"), "--agent", "full", "--tag", "TOOLSTATS", "--extra", "exit=0"]) == 0
     line = capsys.readouterr().out.strip()
     assert line.startswith("TOOLSTATS {")

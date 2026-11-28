@@ -55,7 +55,7 @@ def _repl(monkeypatch, tmp_path, argv, lines=()):
 
 
 def _only_session(tmp_path):
-    found = list((tmp_path / ".js" / "sessions").rglob("*.jsonl"))
+    found = list((tmp_path / ".js" / "sessions").rglob("session.jsonl"))
     assert len(found) == 1, found
     return found[0]
 
@@ -72,7 +72,7 @@ def test_a_resumed_session_sends_the_prompt_it_started_with(monkeypatch, tmp_pat
 
     # The agent prompt changes on disk between runs, as a live clock in it would.
     _agent_prompt(tmp_path, "REBUILT PROMPT\n")
-    second = _repl(monkeypatch, tmp_path, ["--session", _only_session(tmp_path).stem], lines=["two"])
+    second = _repl(monkeypatch, tmp_path, ["--session", _only_session(tmp_path).parent.name], lines=["two"])
 
     assert "ORIGINAL PROMPT" in first[0]
     assert second[0] == first[0]
@@ -93,10 +93,10 @@ def test_prompt_drift_is_reported_as_a_message_not_a_new_prefix(monkeypatch, tmp
     assert _notices(session_file) == []
 
     _agent_prompt(tmp_path, "REBUILT PROMPT\n")
-    _repl(monkeypatch, tmp_path, ["--session", session_file.stem])
+    _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name])
     assert len(_notices(session_file)) == 1
 
-    _repl(monkeypatch, tmp_path, ["--session", session_file.stem])
+    _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name])
     assert len(_notices(session_file)) == 1
 
 
@@ -105,7 +105,7 @@ def test_an_unchanged_prompt_reports_no_drift(monkeypatch, tmp_path):
     _repl(monkeypatch, tmp_path, [], lines=["one"])
     session_file = _only_session(tmp_path)
 
-    _repl(monkeypatch, tmp_path, ["--session", session_file.stem])
+    _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name])
 
     assert _notices(session_file) == []
 
@@ -119,7 +119,7 @@ def test_expanded_output_that_differs_per_launch_is_not_a_prompt_change(monkeypa
     session_file = _only_session(tmp_path)
 
     monkeypatch.setenv("JS_TEST_CLOCK", "10:05")
-    second = _repl(monkeypatch, tmp_path, ["--session", session_file.stem], lines=["two"])
+    second = _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name], lines=["two"])
 
     assert "10:00" in first[0]
     assert second[0] == first[0]

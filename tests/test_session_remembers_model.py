@@ -79,7 +79,7 @@ def _repl(monkeypatch, tmp_path, argv, lines=()):
 
 
 def _only_session(tmp_path):
-    found = list((tmp_path / ".js" / "sessions").rglob("*.jsonl"))
+    found = list((tmp_path / ".js" / "sessions").rglob("session.jsonl"))
     assert len(found) == 1, found
     return found[0]
 
@@ -88,7 +88,7 @@ def test_resume_without_a_model_flag_reuses_the_recorded_model(monkeypatch, tmp_
     _repl(monkeypatch, tmp_path, ["--model", "cliapiproxy/claude-opus-5"])
     session_file = _only_session(tmp_path)
 
-    models = _repl(monkeypatch, tmp_path, ["--session", session_file.stem], lines=["go on"])
+    models = _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name], lines=["go on"])
 
     assert models == ["cliapiproxy/claude-opus-5"]
 
@@ -97,7 +97,7 @@ def test_an_explicit_model_flag_still_wins_over_the_recorded_one(monkeypatch, tm
     _repl(monkeypatch, tmp_path, ["--model", "cliapiproxy/claude-opus-5"])
     session_file = _only_session(tmp_path)
 
-    models = _repl(monkeypatch, tmp_path, ["--session", session_file.stem, "--model", "other/model"], lines=["go on"])
+    models = _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name, "--model", "other/model"], lines=["go on"])
 
     assert models == ["other/model"]
 
@@ -111,7 +111,7 @@ def test_pick_model_is_remembered_before_the_next_turn(monkeypatch, tmp_path):
     _repl(monkeypatch, tmp_path, ["--model", "original-model"], lines=["/pick-model"])
     session_file = _only_session(tmp_path)
 
-    models = _repl(monkeypatch, tmp_path, ["--session", session_file.stem], lines=["continue"])
+    models = _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name], lines=["continue"])
 
     assert models == ["picked-model"]
 
@@ -120,6 +120,6 @@ def test_set_model_is_remembered_before_the_next_turn(monkeypatch, tmp_path):
     _repl(monkeypatch, tmp_path, ["--model", "original-model"], lines=["/set MODEL replacement-model"])
     session_file = _only_session(tmp_path)
 
-    models = _repl(monkeypatch, tmp_path, ["--session", session_file.stem], lines=["continue"])
+    models = _repl(monkeypatch, tmp_path, ["--session", session_file.parent.name], lines=["continue"])
 
     assert models == ["replacement-model"]

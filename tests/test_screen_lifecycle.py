@@ -80,7 +80,7 @@ def _install_screen(monkeypatch, script, terminal: _Recorder) -> list[_Screen]:
 
 
 def _session_file(tmp_path):
-    found = list((tmp_path / ".js" / "sessions").rglob("*.jsonl"))
+    found = list((tmp_path / ".js" / "sessions").rglob("session.jsonl"))
     assert len(found) == 1, found
     return found[0]
 
@@ -118,7 +118,7 @@ def test_resume_notices_and_last_exchanges_are_in_the_scrollback_before_the_prom
 
     terminal = _Recorder()
     _install_screen(monkeypatch, script, terminal)
-    assert cli.main(["--session", session_file.stem, "--extra", "RESUME_EXCHANGES=2"]) == 0
+    assert cli.main(["--session", session_file.parent.name, "--extra", "RESUME_EXCHANGES=2"]) == 0
 
     shown = seen[0]
     assert "Model: cliapiproxy/claude-opus-5" in shown
@@ -182,7 +182,7 @@ def test_quitting_mid_turn_interrupts_it_and_writes_nothing_after_the_screen_clo
     assert screens[0].exits == 1
     # After the screen closes the terminal gets js's resume hint and nothing else.
     [hint] = SGR.sub("", terminal.after_close).splitlines()
-    assert session_file.stem in hint
+    assert session_file.parent.name in hint
     shown = SGR.sub("", screens[0].scrollback.buffer.text)
     assert "The answer so far" in shown
     assert "interrupted" in shown.lower()

@@ -5,7 +5,7 @@ import ai.types.usage
 import pytest
 from turn_driver import js
 
-from js import logins, persona, run_assembly, runtime
+from js import logins, paths, persona, run_assembly, runtime
 from js.config import from_env
 from js.model_client import ModelStreamResult
 from js.promptexpand import expand_prompt
@@ -56,13 +56,13 @@ def test_ordinary_system_files_have_current_session_values(tmp_path, monkeypatch
         "%%CURRENT_SESSION%%\n%%CURRENT_SESSION_FULLPATH%%\n"
         "%%CURRENT_SESSION_AGENT%%\n%%CURRENT_SESSION_MODEL%%\n", encoding="utf-8",
     )
-    session = tmp_path / "2026-10-04T1947-31ef.jsonl"
+    session = paths.sessions_root() / "-x" / "repl-2026-10-04-19-47" / "session.jsonl"
     cfg = replace(
         from_env(save_session=False, agent_id="troop-matriarch"),
         session_file=session, model="opus:latest",
     )
     assert persona.load_configured_prompt_spec(cfg).system == (
-        f"2026-10-04T1947-31ef\n{session}\ntroop-matriarch\nopus:latest\n"
+        f"repl-2026-10-04-19-47\n{session}\ntroop-matriarch\nopus:latest\n"
     )
 
 

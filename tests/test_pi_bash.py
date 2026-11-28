@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from js import paths
 from js.toolkit import pi_bash
 from js.toolkit.core import ToolContext, call_tool
 
@@ -28,7 +29,7 @@ def test_timeout_terminates_process_group(tmp_path):
 
 
 def test_tail_and_full_output(tmp_path, monkeypatch):
-    monkeypatch.setattr(pi_bash.paths, "tool_results_dir", lambda: tmp_path / "spills")
+    monkeypatch.setattr(paths, "tool_results_dir", lambda chat=None: tmp_path / "spills")
     result = run(tmp_path, "seq 2003")
     assert not result.is_error
     text = result.dehydrated()
@@ -39,7 +40,7 @@ def test_tail_and_full_output(tmp_path, monkeypatch):
 
 
 def test_long_line_keeps_the_end(tmp_path, monkeypatch):
-    monkeypatch.setattr(pi_bash.paths, "tool_results_dir", lambda: tmp_path)
+    monkeypatch.setattr(paths, "tool_results_dir", lambda chat=None: tmp_path)
     result = run(tmp_path, "head -c 180000 /dev/zero | tr '\\0' x; printf last")
     text, _, note = result.dehydrated().partition("\n\n[")
     assert text == "x" * (50 * 1024 - 4) + "last"

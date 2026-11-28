@@ -61,14 +61,16 @@ def test_the_cleanup_agent_loads_with_its_tool_surface():
     assert spec.system.strip()
 
 
-def test_cleanup_with_no_directory_cleans_the_home_work_directory(monkeypatch):
+def test_cleanup_with_no_directory_cleans_each_agents_work_directory(monkeypatch):
     seen = []
     monkeypatch.setattr(cleanup.Cleanup, "run", lambda self: seen.append(self.workspace) or self.report)
-    paths.work_dir().mkdir(parents=True, exist_ok=True)
+    for name in ("defaultagent", "slim"):
+        (paths.work_dir() / name).mkdir(parents=True, exist_ok=True)
+    paths.notes_dir().mkdir(parents=True, exist_ok=True)
 
     assert cli.main(["cleanup", "--no-model"]) == 0
 
-    assert seen == [paths.work_dir().resolve()]
+    assert seen == [(paths.work_dir() / name).resolve() for name in ("defaultagent", "slim")]
 
 
 def test_cleanup_dirs_names_the_workspaces(monkeypatch, tmp_path):

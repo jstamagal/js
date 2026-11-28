@@ -62,10 +62,10 @@ def test_subagent_and_commit_runs_are_their_own_kinds_whatever_their_size():
     assert Q.kind(_session("a", mode="commit", turns=1, replied=False)) == Q.SCRIPT
 
 
-@pytest.mark.parametrize("stem", ["task-1790000000-ab12", "task-1789647867292-45d82d1580a3c4ed"])
-def test_a_task_named_run_without_mode_or_parent_is_a_nameless_subagent(stem):
-    # Subagent runs filed before mode and parent were recorded carry neither.
-    session = _session(str(paths.sessions_root() / "-home-op" / f"{stem}.jsonl"), mode=None)
+@pytest.mark.parametrize("relative", ["repl-2026-09-29-08-00/agents/explore-01", "task-2026-09-29-08-00"])
+def test_a_run_filed_as_a_subagent_or_named_task_is_a_nameless_subagent(relative):
+    # Known by where it is filed or by its kind, with no mode or parent recorded.
+    session = _session(str(paths.sessions_root() / "-home-op" / relative / "session.jsonl"), mode=None)
     assert Q.kind(session) == Q.SUBAGENT
     assert session.name is None
 
@@ -143,15 +143,15 @@ def test_a_nested_branch_row_names_its_branch_point_and_keeps_the_count_columns(
 
 def test_a_named_session_row_shows_its_name_and_a_generated_one_does_not():
     folder = paths.sessions_root() / "-home-op-js"
-    named = _session(str(folder / "modelswap.jsonl"))
-    generated = _session(str(folder / "2026-09-29T0800-6d65.jsonl"))
-    subagent = _session(str(folder / "modelswap" / "task-1790000000-ab12.jsonl"))
+    named = _session(str(folder / "modelswap" / "session.jsonl"))
+    generated = _session(str(folder / "repl-2026-09-29-08-00" / "session.jsonl"))
+    subagent = _session(str(folder / "modelswap" / "agents" / "explore-01" / "session.jsonl"))
 
     named_row = Q.session_line(Q.Item(named), now=NOW, home=HOME)
     generated_row = Q.session_line(Q.Item(generated), now=NOW, home=HOME)
 
     assert "modelswap" in named_row
-    assert "modelswap" not in generated_row and "6d65" not in generated_row
+    assert "modelswap" not in generated_row and "repl-2026" not in generated_row
     assert (named.name, generated.name, subagent.name) == ("modelswap", None, None)
 
 

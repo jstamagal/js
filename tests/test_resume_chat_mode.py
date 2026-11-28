@@ -40,7 +40,7 @@ def _capture(monkeypatch, tmp_path):
 def test_chat_resumes_without_tools_env_or_project_instructions(resume, tmp_path, monkeypatch):
     requests = _capture(monkeypatch, tmp_path)
     assert cli.main(["--chat", "--session", "chatty", "-p", "first"]) == 0
-    path = session_store.folder_for(tmp_path) / "chatty.jsonl"
+    path = session_store.folder_for(tmp_path) / "chatty" / "session.jsonl"
     assert session_catalog.first_metadata(path)["chat"] is True
     assert current().chat is False
     assert "JS_NOENV" not in os.environ
@@ -84,7 +84,7 @@ def test_direct_prompt_resume_restores_chat_and_named_persona(tmp_path, monkeypa
 def test_branch_keeps_chat_metadata(tmp_path, monkeypatch):
     _capture(monkeypatch, tmp_path)
     assert cli.main(["--chat", "--session", "parent", "-p", "first"]) == 0
-    parent = session_store.folder_for(Path.cwd()) / "parent.jsonl"
+    parent = session_store.folder_for(Path.cwd()) / "parent" / "session.jsonl"
     point = next(record["id"] for record in (json.loads(line) for line in parent.read_text().splitlines()) if record.get("kind") == "message")
     branch = session_catalog.branch_session(parent, point, cwd=tmp_path)
     assert session_catalog.first_metadata(branch)["chat"] is True

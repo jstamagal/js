@@ -13,7 +13,7 @@ from js import memory, session_store, session_text
 def test_shell_command_summary_uses_same_width_cap(tmp_path, length, encoded):
     arguments = {"command": "x" * length + "\nsecond line"}
     before = copy.deepcopy(arguments)
-    path = session_store.reserve(session_store.folder_for(tmp_path))
+    path = session_store.claim(session_store.folder_for(tmp_path), "repl")
     memory.append_message(path, {"role": "assistant", "content": "", "tool_calls": [{
         "id": "c1", "function": {"name": "shell", "arguments": json.dumps(arguments) if encoded else arguments},
     }]})
@@ -32,7 +32,7 @@ def test_shell_command_summary_uses_same_width_cap(tmp_path, length, encoded):
 
 
 def test_command_summary_cap_preserves_full_journal_and_tool_name(tmp_path):
-    path = session_store.reserve(session_store.folder_for(tmp_path))
+    path = session_store.claim(session_store.folder_for(tmp_path), "repl")
     command = "x" * 1000 + "\nsecond line"
     message = {"role": "assistant", "content": "run command", "tool_calls": [{
         "id": "cmd1", "function": {"name": "shell", "arguments": json.dumps({"command": command})},

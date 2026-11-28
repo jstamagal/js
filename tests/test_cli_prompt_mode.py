@@ -59,7 +59,7 @@ def _fake_stream_result(text: str = "ok"):
     )
 
 def _prompt_cfg(tmp_path: Path, prompts: Path, session_stem: str) -> Config:
-    """A test-agent Config whose session file is sessions/test-agent/<session_stem>.jsonl."""
+    """A test-agent Config whose session file is sessions/test-agent/<session_stem>/session.jsonl."""
     agent_dir = tmp_path / ".js" / "sessions" / "test-agent"
     return Config(
         agent_id="test-agent",
@@ -78,7 +78,7 @@ def _prompt_cfg(tmp_path: Path, prompts: Path, session_stem: str) -> Config:
         trace=False,
         history_file=tmp_path / ".history",
         sessions_dir=agent_dir,
-        session_file=agent_dir / f"{session_stem}.jsonl",
+        session_file=agent_dir / session_stem / "session.jsonl",
         prompts_dir=prompts,
     )
 
@@ -130,11 +130,10 @@ def test_config_default_sessions_are_unique_and_latest_is_recorded(monkeypatch, 
 
     assert len(set(session_files)) == 10
     for session_file in session_files:
-        assert session_file.parent == session_store.folder_for(Path.cwd())
-        assert session_store.is_generated(session_file.stem)
+        assert session_file.parent.parent == session_store.folder_for(Path.cwd())
+        assert session_store.is_generated(session_file.parent.name)
         assert session_file.exists()
-    latest = json.loads((tmp_path / ".js" / "state" / "defaultagent" / "latest.json").read_text(encoding="utf-8"))
-    assert latest["session_file"] == str(session_files[-1])
+    assert session_store.read_latest(tmp_path / ".js" / "state" / "defaultagent") == session_files[-1]
 
 
 def test_config_rejects_unsafe_agent_id_from_env(monkeypatch, tmp_path):
@@ -328,7 +327,7 @@ def test_unknown_single_dash_word_is_refused(monkeypatch, tmp_path, capsys, word
     assert word in refusal
     assert "--system-prompt" not in refusal
     sessions = tmp_path / ".js" / "sessions"
-    assert not any(sessions.rglob("*.jsonl"))
+    assert not any(sessions.rglob("session.jsonl"))
 
 
 def test_boolean_short_flags_cluster(monkeypatch, tmp_path):
@@ -376,7 +375,7 @@ def test_positional_target_reaches_commit_mode(monkeypatch, tmp_path):
     assert seen["target"] == "some/path"
 
 
-def test_config_existing_session_id_loads_with_and_without_suffix(monkeypatch, tmp_path):
+def test_config_existing_session_id_loads_by_name_and_by_record(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
@@ -384,18 +383,18 @@ def test_config_existing_session_id_loads_with_and_without_suffix(monkeypatch, t
     from js.config import from_env
 
     sessions_dir = session_store.folder_for(Path.cwd())
-    sessions_dir.mkdir(parents=True)
-    existing = sessions_dir / "foo-20260519T010203000000Z-deadbeefcafebabe.jsonl"
+    existing = sessions_dir / "foo" / "session.jsonl"
+    existing.parent.mkdir(parents=True)
     existing.write_text('{"role":"user","content":"hello"}\n', encoding="utf-8")
 
-    monkeypatch.setenv("JS_SESSION", existing.stem)
-    without_suffix = from_env()
-    monkeypatch.setenv("JS_SESSION", existing.name)
-    with_suffix = from_env()
+    monkeypatch.setenv("JS_SESSION", "foo")
+    by_name = from_env()
+    monkeypatch.setenv("JS_SESSION", "foo/session.jsonl")
+    by_record = from_env()
 
-    assert without_suffix.session_file == existing
-    assert with_suffix.session_file == existing
-    assert list(sessions_dir.glob("foo-*.jsonl")) == [existing]
+    assert by_name.session_file == existing
+    assert by_record.session_file == existing
+    assert list(sessions_dir.glob("*/session.jsonl")) == [existing]
 
 
 def test_config_missing_session_id_creates_named_session(monkeypatch, tmp_path):
@@ -409,7 +408,7 @@ def test_config_missing_session_id_creates_named_session(monkeypatch, tmp_path):
 
     actual = from_env()
 
-    assert actual.session_file == sessions_dir / "foo.jsonl"
+    assert actual.session_file == sessions_dir / "foo" / "session.jsonl"
     assert actual.session_file.is_file()
 
 
@@ -417,8 +416,8 @@ def test_config_existing_absolute_session_path_loads_exact_file(monkeypatch, tmp
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     sessions_dir = session_store.folder_for(Path.cwd())
-    sessions_dir.mkdir(parents=True)
-    existing = sessions_dir / "foo-20260519T010203000000Z-deadbeefcafebabe.jsonl"
+    existing = sessions_dir / "foo" / "session.jsonl"
+    existing.parent.mkdir(parents=True)
     existing.write_text('{"role":"user","content":"hello"}\n', encoding="utf-8")
     monkeypatch.setenv("JS_SESSION", str(existing))
 
@@ -427,7 +426,7 @@ def test_config_existing_absolute_session_path_loads_exact_file(monkeypatch, tmp
     actual = from_env()
 
     assert actual.session_file == existing
-    assert list(sessions_dir.glob("foo-*.jsonl")) == [existing]
+    assert list(sessions_dir.glob("*/session.jsonl")) == [existing]
 
 
 def test_config_rejects_absolute_session_outside_sessions(monkeypatch, tmp_path):
@@ -542,10 +541,10 @@ def test_prompt_model_override_is_preserved_in_continue_hint(monkeypatch, tmp_pa
 
     captured = capsys.readouterr()
     output = captured.out
-    session_file = next((session_store.folder_for(Path.cwd())).glob("*.jsonl"))
+    session_file = next((session_store.folder_for(Path.cwd())).glob("*/session.jsonl"))
     assert actual == 0
     assert output.splitlines()[0] == "MODEL_HINT_OK"
-    _assert_continue_contains(_continue_args(captured.err), ["js", "--model", "hint-model", "--session", session_file.stem])
+    _assert_continue_contains(_continue_args(captured.err), ["js", "--model", "hint-model", "--session", session_file.parent.name])
 
 
 def test_resumed_prompt_uses_js_model_over_me_model_and_config(monkeypatch, tmp_path, capsys):
@@ -559,7 +558,7 @@ def test_resumed_prompt_uses_js_model_over_me_model_and_config(monkeypatch, tmp_
     (config_dir / "jsrc").write_text("set MODEL from-config\n", encoding="utf-8")
     session_dir = session_store.folder_for(Path.cwd())
     session_dir.mkdir(parents=True)
-    session_file = session_dir / "resume-env-model.jsonl"
+    session_file = session_dir / "resume-env-model" / "session.jsonl"
     cli.M.append_message(session_file, {"role": "user", "content": "old"})
     seen: list[str | None] = []
 
@@ -592,18 +591,17 @@ def test_js_prompt_mode_generated_session_prints_usable_continue_hint(monkeypatc
 
     captured = capsys.readouterr()
     # Sessions are filed by the directory js started in.
-    session_files = list(session_store.folder_for(Path.cwd()).glob("*.jsonl"))
+    session_files = list(session_store.folder_for(Path.cwd()).glob("*/session.jsonl"))
     assert actual == 0
     assert len(session_files) == 1
     session_file = session_files[0]
     assert captured.out.splitlines()[0] == "GENERATED_OK"
-    _assert_continue_contains(_continue_args(captured.err), ["js", "--session", session_file.stem])
+    _assert_continue_contains(_continue_args(captured.err), ["js", "--session", session_file.parent.name])
     assert load_messages(session_file) == [
         {"role": "user", "content": "Reply with GENERATED_OK"},
         {"role": "assistant", "content": "GENERATED_OK"},
     ]
-    latest = json.loads((tmp_path / ".js" / "state" / "defaultagent" / "latest.json").read_text(encoding="utf-8"))
-    assert latest["session_file"] == str(session_file)
+    assert session_store.read_latest(tmp_path / ".js" / "state" / "defaultagent") == session_file
 
 
 def test_the_continue_hint_goes_to_stderr_and_stdout_keeps_only_the_answer(monkeypatch, tmp_path, capsys):
@@ -653,7 +651,7 @@ def test_js_prompt_mode_no_save_writes_no_session_or_latest(monkeypatch, tmp_pat
     assert actual == 0
     assert captured.out == "NO_SAVE_OK\n"
     assert not (tmp_path / ".js" / "state" / "defaultagent" / "latest.json").exists()
-    assert not list((tmp_path / ".js" / "sessions").rglob("*.jsonl"))
+    assert not list((tmp_path / ".js" / "sessions").rglob("session.jsonl"))
 
 
 def test_empty_one_shot_reply_records_failed_statistics(monkeypatch, tmp_path):
@@ -873,7 +871,7 @@ def test_offline_compact_model_flag_overrides_same_model(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     session_dir = session_store.folder_for(Path.cwd())
     session_dir.mkdir(parents=True)
-    session_file = session_dir / "compact-session.jsonl"
+    session_file = session_dir / "compact-session" / "session.jsonl"
     cli.M.append_message(session_file, {"role": "user", "content": "old"})
     seen: list[str] = []
 
@@ -957,7 +955,7 @@ def test_resumed_prompt_model_override_is_used_and_preserved_in_continue_hint(mo
     monkeypatch.delenv("JS_SESSION", raising=False)
     session_dir = session_store.folder_for(Path.cwd())
     session_dir.mkdir(parents=True)
-    session_file = session_dir / "resume-model.jsonl"
+    session_file = session_dir / "resume-model" / "session.jsonl"
     cli.M.append_message(session_file, {"role": "user", "content": "old"})
     seen: list[str | None] = []
 
@@ -992,7 +990,7 @@ def test_a_session_run_under_an_agent_names_it_in_the_hint(monkeypatch, tmp_path
     # session whatever agent runs it.
     folder = session_store.folder_for(Path.cwd())
     folder.mkdir(parents=True)
-    scoped_session = folder / "scoped-session.jsonl"
+    scoped_session = folder / "scoped-session" / "session.jsonl"
     cli.M.append_message(scoped_session, {"role": "user", "content": "scoped old"})
     cli.M.append_message(scoped_session, {"role": "assistant", "content": "old reply"})
     loaded_prompt_dirs = []
@@ -1364,7 +1362,7 @@ def test_named_nested_sessions_append_stably(monkeypatch, tmp_path):
 
     assert js(monkeypatch, "--session", "caller/nested", "--quiet", "-p", "first") == 0
     assert js(monkeypatch, "--session", "caller/nested", "--quiet", "-p", "second") == 0
-    nested = session_store.folder_for(tmp_path) / "caller" / "nested.jsonl"
+    nested = session_store.folder_for(tmp_path) / "caller" / "nested" / "session.jsonl"
     assert [message["content"] for message in load_messages(nested)] == ["first", "OK", "second", "OK"]
 
 
@@ -1383,13 +1381,13 @@ def test_generated_prompt_emits_machine_session_metadata_even_when_quiet(monkeyp
     metadata = machine_lines[0]["js_session"]
     assert metadata["agent"] == "defaultagent"
     assert Path(metadata["path"]).is_absolute()
-    assert Path(metadata["path"]).stem == metadata["session_id"]
+    assert Path(metadata["path"]).parent.name == metadata["session_id"]
 
 
 def test_list_table_and_json_cover_same_nested_records_without_config(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
-    old = session_store.folder_for(tmp_path / "old") / "legacy.jsonl"
-    nested = session_store.folder_for(tmp_path) / "caller" / "nested.jsonl"
+    old = session_store.folder_for(tmp_path / "old") / "legacy" / "session.jsonl"
+    nested = session_store.folder_for(tmp_path) / "caller" / "nested" / "session.jsonl"
     old.parent.mkdir(parents=True)
     old.write_text('{"role":"user","content":"old"}\n', encoding="utf-8")
     cli.M.append_message(nested, {"role": "user", "content": "new"})
@@ -1423,7 +1421,7 @@ def test_list_is_newest_first_across_folders_in_local_time(monkeypatch, tmp_path
         # Folder order is a, b; time order is b-new, a-mid, b-old.
         made = {}
         for folder, name, age in (("a", "a-mid", 120), ("b", "b-old", 180), ("b", "b-new", 60)):
-            path = session_store.folder_for(tmp_path / folder) / f"{name}.jsonl"
+            path = session_store.folder_for(tmp_path / folder) / name / "session.jsonl"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('{"role":"user","content":"hi"}\n', encoding="utf-8")
             os.utime(path, (now - age, now - age))
@@ -1454,7 +1452,7 @@ def test_list_flag_prints_the_session_list(monkeypatch):
 
 def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
-    session = tmp_path / ".js" / "sessions" / "agent" / "open.jsonl"
+    session = tmp_path / ".js" / "sessions" / "agent" / "open" / "session.jsonl"
     session.parent.mkdir(parents=True)
     session.touch()
     ready = tmp_path / "ready"
@@ -1494,7 +1492,7 @@ def test_json_is_scoped_to_list(monkeypatch):
 def test_prompt_failure_preserves_tool_work_and_resumes(monkeypatch, tmp_path, debug, failure, status):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
-    session = session_store.folder_for(Path.cwd()) / "interrupted.jsonl"
+    session = session_store.folder_for(Path.cwd()) / "interrupted" / "session.jsonl"
     user = {"role": "user", "content": "inspect tests"}
     exchange = [
         {"role": "assistant", "content": "checking", "tool_calls": [
@@ -1545,7 +1543,7 @@ def test_prompt_interrupt_keeps_streamed_partial(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", interrupted)
     assert js(monkeypatch, "--session", "partial", "-p", "explain") == 130
-    session = session_store.folder_for(Path.cwd()) / "partial.jsonl"
+    session = session_store.folder_for(Path.cwd()) / "partial" / "session.jsonl"
     assert load_messages(session) == [
         {"role": "user", "content": "explain"},
         {"role": "assistant", "content": "partial answer", "incomplete_reason": "cancelled"},
@@ -1560,7 +1558,7 @@ def test_prompt_interrupt_without_save(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(interrupted))
     assert js(monkeypatch, "--no-save", "-p", "explain") == 130
-    assert not list((tmp_path / ".js/sessions").rglob("*.jsonl"))
+    assert not list((tmp_path / ".js/sessions").rglob("session.jsonl"))
 
 
 def test_one_shot_model_override_sends_that_models_saved_sampling(monkeypatch, tmp_path):
@@ -1681,7 +1679,7 @@ def test_a_chat_session_records_chat_and_its_persona(monkeypatch, tmp_path, agen
     agent_flag = ["--agent", agent] if agent else []
     assert js(monkeypatch, "--chat", *agent_flag, "--session", "chatty", "-p", "hi") == 0
 
-    record = _session_metadata(session_store.folder_for(Path.cwd()) / "chatty.jsonl")
+    record = _session_metadata(session_store.folder_for(Path.cwd()) / "chatty" / "session.jsonl")
     assert record["chat"] is True
     assert record["agent"] == recorded
 
@@ -1695,7 +1693,7 @@ def test_a_tools_session_records_no_chat(monkeypatch, tmp_path):
 
     assert js(monkeypatch, "--session", "tooly", "-p", "hi") == 0
 
-    record = _session_metadata(session_store.folder_for(Path.cwd()) / "tooly.jsonl")
+    record = _session_metadata(session_store.folder_for(Path.cwd()) / "tooly" / "session.jsonl")
     assert "chat" not in record
     assert record["agent"] == "defaultagent"
 

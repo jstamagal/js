@@ -214,7 +214,8 @@ def test_continue_command_after_a_prefix(monkeypatch, printed):
 ])
 def test_resume_hint_command(monkeypatch, printed, agent, settings, model, custom_home, line):
     monkeypatch.setattr(paths, "custom_home", lambda: custom_home)
-    cfg = SimpleNamespace(session_file=Path("/s/dir/sub/name.jsonl"), sessions_dir=Path("/s/dir"),
+    folder = paths.sessions_root() / "-s-dir"
+    cfg = SimpleNamespace(session_file=folder / "sub" / "name" / "session.jsonl", sessions_dir=folder,
                           agent_id=agent, settings=settings)
     repl.print_resume_hint(cfg, ReplState(messages=["one"], model=model))
     assert printed == [line]

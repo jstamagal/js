@@ -40,7 +40,7 @@ BAR = dict(
 )
 
 
-def _cfg(tmp_path, *, session_name: str = "s.jsonl", model: str = "test-model") -> Config:
+def _cfg(tmp_path, *, session_name: str = "s", model: str = "test-model") -> Config:
     return Config(
         agent_id="defaultagent",
         agent_dir=tmp_path,
@@ -58,7 +58,7 @@ def _cfg(tmp_path, *, session_name: str = "s.jsonl", model: str = "test-model") 
         trace=False,
         history_file=tmp_path / "history",
         sessions_dir=tmp_path,
-        session_file=tmp_path / session_name,
+        session_file=tmp_path / session_name / "session.jsonl",
         prompts_dir=tmp_path,
     )
 
@@ -139,13 +139,13 @@ def test_turn_status_estimates_tokens_until_the_provider_counts_them():
     assert status == TurnStatus()
 
 
-def test_session_short_is_the_hex_of_the_session_stem(tmp_path):
-    path = tmp_path / "20260918T101010000000Z-b61643c8deadbeef.jsonl"
-    assert status_bar.session_short(path) == "b61643c8"
+def test_session_short_is_the_chat_name(tmp_path):
+    path = tmp_path / "repl-2026-09-18-10-10" / "session.jsonl"
+    assert status_bar.session_short(path) == "repl-2026-09-18-10-10"
 
 
 def test_a_named_session_is_whole_or_elided_never_cut_mid_word(tmp_path):
-    name = status_bar.session_short(tmp_path / "model-swap-comparison.jsonl")
+    name = status_bar.session_short(tmp_path / "model-swap-comparison" / "session.jsonl")
     assert name == "model-swap-comparison"
 
     for width in range(12, 120):
@@ -186,7 +186,7 @@ def test_turn_status_climbs_during_a_turn_and_ends_zeroed(monkeypatch, tmp_path)
 @pytest.mark.parametrize("turn_active", [False, True])
 def test_status_bar_line_never_raises_on_sparse_state(tmp_path, monkeypatch, turn_active):
 
-    cfg = _cfg(tmp_path, session_name="20260918T101010000000Z-0123456789abcdef.jsonl")
+    cfg = _cfg(tmp_path, session_name="repl-2026-09-18-10-10")
     (tmp_path / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     built: dict = {}
     lines: list[str] = []
@@ -209,7 +209,7 @@ def test_status_bar_line_never_raises_on_sparse_state(tmp_path, monkeypatch, tur
     assert state.settings == {}
     [line] = lines
     assert len(line) == 60
-    assert "01234567" in line
+    assert "repl-2026" in line
 
 
 def test_status_colour_survives_save_and_load(tmp_path):

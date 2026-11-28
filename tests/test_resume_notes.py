@@ -69,7 +69,7 @@ def _repl(monkeypatch, argv, lines) -> Turns:
 
 
 def _session(name: str, messages: list[dict], stamp: dict | None = None) -> Path:
-    path = session_store.folder_for(Path.cwd()) / f"{name}.jsonl"
+    path = session_store.folder_for(Path.cwd()) / name / "session.jsonl"
     for message in messages:
         M.append_message(path, message, stamp=stamp)
     return path

@@ -24,8 +24,6 @@ def test_subprocess_inherits_isolated_profile(tmp_path):
     assert result.stdout.strip() == str(tmp_path / ".js" / "sessions")
 
 
-def test_xdg_variables_locate_only_the_directories_the_migration_reads(monkeypatch, tmp_path):
-    data = tmp_path / "explicit-data"
-    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+def test_xdg_variables_do_not_move_the_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "explicit-data"))
     assert paths.sessions_root() == tmp_path / ".js" / "sessions"
-    assert paths.legacy_homes()["data"] == data / "js"

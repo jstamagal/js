@@ -66,7 +66,7 @@ def _agent_flag(argv: list[str]) -> str | None:
 
 
 def _sessions(tmp_path: Path) -> list[Path]:
-    return sorted((tmp_path / "home" / ".js" / "sessions").rglob("*.jsonl"))
+    return sorted((tmp_path / "home" / ".js" / "sessions").rglob("session.jsonl"))
 
 
 def _fake_stream_result(text: str) -> ModelStreamResult:
@@ -140,7 +140,7 @@ def test_session_key_derives_from_the_resolved_agent(monkeypatch, tmp_path, js_a
     [session] = _sessions(tmp_path)
     expected_file = (
         tmp_path / "home" / ".js" / "sessions" / session_store.slug(project) / "derived"
-        / f"{derive_session_name(expected, project, 'job-7').removeprefix('derived/')}.jsonl"
+        / derive_session_name(expected, project, 'job-7').removeprefix('derived/') / "session.jsonl"
     )
     assert session == expected_file
     assert [m["content"] for m in load_messages(session)] == ["hello", "OK"]

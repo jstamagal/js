@@ -49,7 +49,7 @@ def project(monkeypatch, tmp_path):
 
 
 def _session(project: Path, name: str, words: str, *, mtime: float | None = OLD) -> Path:
-    path = session_store.project_folder(project) / f"{name}{session_store.SUFFIX}"
+    path = session_store.project_folder(project) / name / session_store.SESSION_FILE
     memory.append_message(path, {"role": "user", "content": words})
     memory.append_message(path, {"role": "assistant", "content": "noted"})
     session_text.refresh(path)
@@ -60,8 +60,8 @@ def _session(project: Path, name: str, words: str, *, mtime: float | None = OLD)
     return path
 
 
-def _log(relative: str, *, mtime: float = OLD, size: int = 20000) -> Path:
-    path = paths.logs_root() / relative
+def _log(relative: str, *, mtime: float = OLD, size: int = 20000, root: Path | None = None) -> Path:
+    path = (paths.logs_root() if root is None else root) / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"".join(b"line %d\n" % n for n in range(size)))
     os.utime(path, (mtime, mtime))
@@ -141,7 +141,8 @@ def test_a_rotated_session_is_listed_searched_and_read(project):
     assert str(session.resolve(strict=False)) in {entry["path"] for entry in session_index.catalog()}
     assert str(session.resolve(strict=False)) in session_index.search("zebra")
     assert [row.lines for row in session_text.rows(session)] == rows_before
-    assert session_store.find(session.stem, Path(session.name), session.parent) == session
+    name = session.parent.name
+    assert session_store.find(name, Path(name), session.parent.parent) == session
     assert not session.exists()
 
 
@@ -174,7 +175,7 @@ def test_last_resumes_a_rotated_session_with_its_history(project, monkeypatch):
         lambda cfg, system, messages, *a, **k: messages.append({"role": "assistant", "content": "ok"})))
     stub_screen(monkeypatch, ["first run"], wait=True)
     assert cli.main([]) == 0
-    [session] = archive.files_under(paths.sessions_root(), "*.jsonl")
+    [session] = archive.files_under(paths.sessions_root(), session_store.SESSION_FILE)
     for each in (session, session_store.text_path(session)):
         os.utime(each, (OLD, OLD))
     _rotate()
@@ -188,7 +189,7 @@ def test_last_resumes_a_rotated_session_with_its_history(project, monkeypatch):
 
     assert seen == [["first run", "ok", "second run"]]
     assert session.is_file()
-    assert archive.files_under(paths.sessions_root(), "*.jsonl") == [session]
+    assert archive.files_under(paths.sessions_root(), session_store.SESSION_FILE) == [session]
 
 
 # --- what is left alone -------------------------------------------------------
@@ -248,12 +249,12 @@ def test_a_session_whose_write_lock_is_held_is_not_rotated(project, monkeypatch)
     assert [path for path, _ in tally.skipped] == [session]
 
 
-def test_a_young_session_and_its_logs_stay_and_old_logs_go(project):
+def test_a_young_chat_and_its_logs_stay_and_an_old_chat_goes_whole(project):
     young = _session(project, "2026-11-27T1200-cd34", "fresh", mtime=None)
     old = _session(project, "2026-09-01T1200-ab12", "stale")
-    young_log = _log(f"defaultagent/{young.stem}.log")
-    old_log = _log(f"defaultagent/{old.stem}.log")
-    screen_log = _log(f"transcript/defaultagent/{old.stem}.log")
+    young_log = _log(paths.DEBUG_LOG, root=young.parent)
+    old_log = _log(paths.DEBUG_LOG, root=old.parent)
+    screen_log = _log(paths.SCREEN_LOG, root=old.parent)
     orphan = _log("troop/run-1.log")
     recent_orphan = _log("troop/run-2.log", mtime=time.time())
     packed = _log("archive/earlier.tar.zst")
@@ -264,11 +265,13 @@ def test_a_young_session_and_its_logs_stay_and_old_logs_go(project):
     for gone in (old, old_log, screen_log, orphan):
         assert not gone.exists()
         assert archive.is_archived(gone)
+    archived = paths.archive_root() / old.parent.relative_to(paths.home())
+    assert (archived / (paths.SCREEN_LOG + ".xz")).is_file()
 
 
 def test_a_dry_run_changes_nothing(project, capsys):
-    _session(project, "2026-09-01T1200-ab12", "stale")
-    _log("defaultagent/2026-09-01T1200-ab12.log")
+    session = _session(project, "2026-09-01T1200-ab12", "stale")
+    _log(paths.DEBUG_LOG, root=session.parent)
     before = _tree(paths.home())
 
     assert entry.main(["rotate", "--dry-run"]) == 0
@@ -280,26 +283,26 @@ def test_a_dry_run_changes_nothing(project, capsys):
 
 def test_a_dry_run_restore_changes_nothing(project, capsys):
     session = _session(project, "2026-09-01T1200-ab12", "stale")
-    _log(f"defaultagent/{session.stem}.log")
+    _log(paths.DEBUG_LOG, root=session.parent)
     _rotate()
     before = _tree(paths.home())
 
     assert entry.main(["rotate", "--restore", "--dry-run"]) == 0
-    assert entry.main(["rotate", "--restore", session.stem, "--dry-run"]) == 0
+    assert entry.main(["rotate", "--restore", session.parent.name, "--dry-run"]) == 0
 
     assert _tree(paths.home()) == before
     assert not session.exists()
-    assert session.stem in capsys.readouterr().out
+    assert session.parent.name in capsys.readouterr().out
 
 
-def test_restore_puts_one_session_back_with_its_logs(project):
+def test_restore_puts_one_chat_back_with_its_logs(project):
     session = _session(project, "2026-09-01T1200-ab12", "stale")
     other = _session(project, "2026-09-02T1200-ef56", "also stale")
-    log = _log(f"defaultagent/{session.stem}.log")
+    log = _log(paths.DEBUG_LOG, root=session.parent)
     digest = _digest(log)
     _rotate()
 
-    assert entry.main(["rotate", "--restore", session.stem]) == 0
+    assert entry.main(["rotate", "--restore", session.parent.name]) == 0
 
     assert session.is_file() and session_store.text_path(session).is_file()
     assert _digest(log) == digest
@@ -307,8 +310,8 @@ def test_restore_puts_one_session_back_with_its_logs(project):
 
 
 def test_restore_puts_everything_back_and_the_tree_matches(project):
-    _session(project, "2026-09-01T1200-ab12", "stale")
-    _log("defaultagent/2026-09-01T1200-ab12.log")
+    session = _session(project, "2026-09-01T1200-ab12", "stale")
+    _log(paths.DEBUG_LOG, root=session.parent)
     _log("troop/run-1.log")
 
     def kept(tree):
@@ -458,3 +461,22 @@ def test_a_log_sink_opened_on_a_rotated_log_continues_it(project):
         after = path.read_bytes()
         assert after.startswith(before) and len(after) > len(before)
         assert not archive.archives_of(path)
+
+
+def test_a_chat_rotates_with_its_subagent_runs_and_keeps_its_images(project):
+    session = _session(project, "2026-09-01T1200-ab12", "stale")
+    child = session.parent / paths.AGENTS_DIR / "explore-01" / session_store.SESSION_FILE
+    memory.append_message(child, {"role": "user", "content": "look"})
+    os.utime(child, (OLD, OLD))
+    image = session.parent / paths.IMAGES_DIR / ("0" * 64)
+    image.parent.mkdir()
+    image.write_bytes(b"\x89PNG")
+
+    _rotate()
+
+    mirror = paths.archive_root() / session.parent.relative_to(paths.home())
+    assert (mirror / paths.AGENTS_DIR / "explore-01" / (session_store.SESSION_FILE + ".xz")).is_file()
+    assert not child.exists()
+    assert image.read_bytes() == b"\x89PNG"
+    assert session_store.restore_rotated(session)
+    assert child.is_file()

@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ])
 def test_actual_cli_session_list_json_is_valid_utf8(tmp_path, monkeypatch, field, value):
     monkeypatch.chdir(tmp_path)
-    path = session_store.reserve(session_store.folder_for(tmp_path))
+    path = session_store.claim(session_store.folder_for(tmp_path), "repl")
     cwd = str(tmp_path / value) if field == "cwd" else str(tmp_path)
     agent = value if field == "agent" else "worker"
     title = value if field == "title" else "ordinary café 文 🚲"

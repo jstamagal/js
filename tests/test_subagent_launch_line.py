@@ -47,7 +47,7 @@ def parent_cfg(monkeypatch, tmp_path):
     def build(worker_yaml: str):
         root = _agents(tmp_path, worker_yaml)
         return replace(from_env(cwd=tmp_path, save_session=False), prompts_dir=root / "parent",
-                       prompt_roots=(root,), session_file=tmp_path / "parent.jsonl", reasoning_effort="low")
+                       prompt_roots=(root,), session_file=tmp_path / "parent" / "session.jsonl", reasoning_effort="low")
     return build
 
 
@@ -104,7 +104,8 @@ def test_the_start_event_carries_the_childs_own_model_effort_and_tools(parent_cf
     assert start["effort"] == "high"
     assert start["tools"] == 2
     assert start["session_file"] == str(child_cfg.session_file)
-    assert start["session"] == child_cfg.session_file.stem
+    assert start["session"] == child_cfg.session_file.parent.name
+    assert child_cfg.session_file.parent.parent == tmp_path / "parent" / "agents"
 
 
 def test_a_child_without_its_own_model_shows_the_parents(parent_cfg, child_turn, tmp_path):

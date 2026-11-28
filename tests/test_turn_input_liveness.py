@@ -46,7 +46,7 @@ def _cfg(tmp_path):
         trace=False,
         history_file=base / ".history",
         sessions_dir=base,
-        session_file=base / "auto.jsonl",
+        session_file=base / "auto" / "session.jsonl",
         prompts_dir=tmp_path / "p" / "a",
     )
 
