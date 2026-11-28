@@ -88,7 +88,8 @@ append-only `session.jsonl`, `session.txt`, `screen.log`, `debug.log`, `undo/`,
 inside it as `agents/<name>-NN/`. A generated chat name is
 `<kind>-YYYY-MM-DD-HH-MM[-N]`, claimed by mkdir; a caller-given name is used as
 given. A swarm run has its own `swarm-…` directory holding one per member.
-Lock files live under `cache/locks`, never beside a chat. Compaction leaves
+There are no lock files: a lock is `flock` on the chat directory, `session.jsonl`
+or `undo.jsonl` it guards (`js/oslock.py`). Compaction leaves
 history intact. Inline-directive expansion
 (`js/promptexpand.py`) is single-pass on purpose — that is the injection
 guard; preserve it. Instructions: `JS.md`/`JS.local.md` from the home and

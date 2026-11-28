@@ -386,10 +386,9 @@ project.
     models-cache.json    # the model lists the logins' servers reported
     sessions.sqlite      # the picker's catalog and search index
     images/<sha256>      # one copy of each image a chat sent
-    locks/               # every lock file, and each chat's liveness state
     tmp/                 # js scratch; entries a day old are removed at start
   work/
-    <agent>/<chat>/      # the workspace a chat's agent is given ($JS_WORK)
+    <agent>/<chat>/      # the workspace a chat's agent is given ($JS_WORK); -2 when taken
     notes/               # :n and :w
   worktrees/
   plans/                 # the plan tool
@@ -409,8 +408,22 @@ gets one line on stderr at each start saying so; js does not read them.
 
 A chat's whole footprint is its directory. The exceptions are the files
 that belong to no single chat: the agent's `latest.json`, the shared image
-copies, lock files and the search index under `cache/`, the prompt history,
-and the chat's workspace under `work/`.
+copies and the search index under `cache/`, the prompt history, and the
+chat's workspace under `work/`, which the chat records in its `workspace`
+file (the path under the home) so a resume gets the same one.
+
+There are no lock files. A lock is the kernel's `flock` on what it guards
+(`js.oslock`): a chat's directory, held shared by each process in the chat
+and alone by a subagent or swarm worker and by `js rotate` (a chat is live
+while its directory is held); its `session.jsonl`, held alone by a writer;
+its `undo.jsonl`, held while an undo id is taken; and the home's `sessions/`,
+held shared by every process that starts a chat, for as long as it runs.
+Deleting `cache/` at any time loses only what js rebuilds.
+
+`js init -b` and `-a` hold `sessions/` alone through the check and the move,
+and refuse while any chat in the home is held, any process holds the home, or
+another process has a file in it open (a js of the layout before, which
+holds no lock).
 
 The per-agent `state/` directory is created when an agent runs. The agent id is
 validated (`^[A-Za-z0-9_-]+$`) *before* any directory is created, so a bad id
@@ -471,15 +484,18 @@ correction rounds so the model does not have to re-read all prior context.
 
 `--session NAME` resumes an existing chat or creates one in the current
 project's directory when absent; NAME is the chat directory's name exactly as
-given. An existing name is looked up in the current project's directory first,
-then in every project's, so a named chat resumes from any directory. A name
-that more than one other place holds is refused with the paths. A generated
-name that names nothing is a lookup that missed, not a new name. Names may use
-`/` to group work, and a subagent run is named by its path in its parent:
+given, or refused with the reason: a name that is empty, `.` or `..`, holds
+`/`, a control character or bytes that are not UTF-8, starts or ends with
+white space, is longer than 255 bytes, or is `session.jsonl`. An existing
+name is looked up in the current project's directory first, then in every
+project's, so a named chat resumes from any directory. A name that more than
+one other place holds is refused with the paths. A generated name that names
+nothing is a lookup that missed, not a new name. An existing chat is also
+reached by its path under its project's directory, as a subagent run is:
 
 ```bash
-js --session reviews/parser-fix -p "implement the first pass"
-js --session reviews/parser-fix -p "apply the review corrections"
+js --session parser-fix -p "implement the first pass"
+js --session parser-fix -p "apply the review corrections"
 js --session repl-2026-11-28-15-35/agents/explore-01 -p "go on"
 ```
 
@@ -518,7 +534,7 @@ Generated session ids can be resumed from the `*** Continue:` hint, which a
 one-shot run prints on stderr. Driver
 integrations that have a stable caller key can instead derive an opaque name
 from agent + resolved working directory + caller key; repeated runs get the same
-`derived/<sha256>` session while different agents, directories, or keys remain
+`derived-<sha256>` session while different agents, directories, or keys remain
 isolated.
 
 `--no-save` uses `os.devnull`. In headless prompt and pipe mode it prints
@@ -671,9 +687,11 @@ records up to the message it split at, ids kept, except the `usage`
 records, so its usage totals start at zero; its start record's
 `branched_from` names the parent session file and the `id` of that message,
 and the `.txt` shows the message's number. The start record is not
-conversation context and the message loader ignores it. Adjacent hidden
-liveness sidecars track open processes without rewriting the append-only
-conversation file.
+conversation context and the message loader ignores it. A record names a
+path inside its own chat (a spilled tool result) as `$JS_CHAT/...`, read back
+as the chat's directory, so a moved or branched chat still names its own
+copy; a branch links the images and spilled results its copied records name
+into its own directory before it writes them.
 
 Every assistant message record carries a `stamp`: the model, provider and
 reasoning level it was written under. `/model` appends a `model_switch` record
@@ -765,12 +783,9 @@ object; `--json-stream` includes them in `end` ([Headless JSON](headless-json.md
 
 ## Wipe
 
-`/wipe` moves the active chat's conversation (its `session.jsonl`,
-`session.txt`, `images/` and `agents/`) to a new chat of the same kind in
-the same project directory (`repl` for a named chat). The moved conversation
-is a chat of its own and can be resumed. The chat keeps its name, logs, undo
-copies and spilled results, and starts its conversation again. The
-in-process REPL message list is cleared. No backup file is made.
+`/wipe` leaves the chat exactly where it is, whole, and the REPL continues
+in a new chat of the same kind in the same project directory (`repl` for a
+named chat). Nothing is moved; the line it prints names both chats.
 
 ## Rotation
 
@@ -800,14 +815,16 @@ A rotation takes each chat in the project directories of `sessions/` (the
 ones named `-...`, a swarm run's members each as a chat) whose newest session
 file, its subagent runs' included, was last modified in AGE: every file of
 the chat's directory but its `images/` (hard links of the shared copies,
-compressed already) and files already compressed. The chat's lock files
-under `cache/locks/` go when nothing holds them. Then it takes every file
-under `logs/` whose own modification time falls in AGE, except a file
-already compressed and anything under `logs/archive/`. It leaves alone a
-chat any of whose sessions has a liveness record naming a running process or
-one that cannot be read, a chat whose record's write lock is held, and any
-file another process has open, asked again just before the original is
-removed.
+compressed already) and files already compressed, holding the chat's
+directory and its subagent runs' alone, and each of their records, from the
+first file to the last: a chat any process is in is skipped, and one opened
+while it rotates waits for it. Then it takes every file under `logs/` whose
+own modification time falls in AGE, except a file already compressed and
+anything under `logs/archive/`, each only while it can hold it alone: every
+log writer holds its log shared, so a log is never unlinked under a writer.
+In a home that holds sessions of the layout before one directory per chat,
+`js rotate` and `js cleanup` of the home's workspaces do nothing and say why
+in one line.
 
 Each file is compressed beside its archive name, checked to decompress to
 exactly the original bytes, given the original's mode and times, fsynced and

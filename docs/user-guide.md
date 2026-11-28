@@ -306,8 +306,8 @@ working directory back, and under the same `-C` it puts the `/add` paths back.
 `/reset` clears the in-process conversation and writes a `session_reset` mark to
 the JSONL so future loads ignore older messages in that file.
 
-`/wipe` moves the conversation to a new session file in the same directory,
-which can be resumed like any session, then clears the in-process messages.
+`/wipe` leaves the chat as it is, whole, and continues in a new chat in the
+same project; the old one resumes like any chat.
 
 Reasoning streams in and folds to one line, `N tok reasoning`, when the answer
 starts: `REASONING_DISPLAY` 1, the default. `0` hides it, `2` leaves it visible,
@@ -547,8 +547,8 @@ context on every invocation.
 Useful flags:
 
 ```bash
-js -p "prompt" --session reviews/parser-fix
-js -p "apply the review corrections" --session reviews/parser-fix
+js -p "prompt" --session parser-fix
+js -p "apply the review corrections" --session parser-fix
 js -p "throwaway question" --no-save
 js -p "prompt" --debug
 js -p "prompt" --debug-file /tmp/js-debug.log
@@ -976,14 +976,14 @@ no model; the stock `cleanup` agent runs afterwards only when something needs
 reading. It is meant for a daily cron line:
 
 ```bash
-js cleanup                     # every workspace in CLEANUP_DIRS, else ~/.js/work
+js cleanup                     # every workspace in CLEANUP_DIRS, else each ~/.js/work/<agent>
 js cleanup ~/inbox/agents/claude
 js cleanup --dry-run           # say what would happen, change nothing, no model
 js cleanup --no-model          # the rules only
 0 4 * * *  js cleanup          # crontab
 ```
 
-`set CLEANUP_DIRS ["~/.js/work", "~/inbox/agents/*"]` names the workspaces; `DIR/*`
+`set CLEANUP_DIRS ["~/.js/work/*", "~/inbox/agents/*"]` names the workspaces; `DIR/*`
 is each directory in DIR, so each harness directory of `~/inbox/agents` is a
 workspace of its own. Each directory at the top of a workspace is one piece of
 work, and its age is the time since its newest file was modified (or, while it
@@ -991,13 +991,13 @@ is live, arrived: a tree copied in with old times counts from the copy):
 
 | age | stage | example |
 |-----|-------|---------|
-| under `CLEANUP_ARCHIVE_AGE_MAX` (30 days) | live, untouched | `~/.js/work/fable-opt/` |
-| 30 days | archived: moved out of the workspace, junk removed | `~/.js/archive/work/fable-opt/` |
-| `CLEANUP_GZIP_AGE_MAX` (60 days) | each file gzipped in place | `~/.js/archive/work/fable-opt/fa_v2.hip.gz` |
-| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/archive/work/fable-opt.tar` |
+| under `CLEANUP_ARCHIVE_AGE_MAX` (30 days) | live, untouched | `~/.js/work/ape/repl-2026-11-01-09-30/` |
+| 30 days | archived: moved out of the workspace, junk removed | `~/.js/archive/work/ape/repl-2026-11-01-09-30/` |
+| `CLEANUP_GZIP_AGE_MAX` (60 days) | each file gzipped in place, every name gaining `.gz` (`x.gz` becomes `x.gz.gz`) | `…/repl-2026-11-01-09-30/fa_v2.hip.gz` |
+| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/archive/work/ape/repl-2026-11-01-09-30.tar` |
 
 The archive area is outside the workspace, so old work stays out of agents'
-context: `~/.js/archive/work/` for the home's work directory, beside the session
+context: `~/.js/archive/work/<agent>/` for an agent's work directory, beside the session
 archive, and `~/.js/archive/<path with dashes>/` for any other workspace.
 
 What archiving removes and keeps:
@@ -1038,7 +1038,9 @@ went, the rule.
 
 A run with nothing due changes nothing and calls no model; a dry run over 8 GB in
 four workspaces takes about a second. An interrupted run leaves each piece whole
-in one stage or the other, and the next run finishes or undoes the change.
+in one stage or the other, and the next run finishes or undoes the change. One
+run at a time works on an archive area: a second one, while the first holds
+it, says so and leaves it alone.
 
 The agent runs when an archived piece has no description yet, or a checkout was
 left. It runs as `js -C WORKSPACE -a cleanup`, kept in the workspace, with the
@@ -1155,7 +1157,7 @@ The memory layer is append-only JSONL plus control marks:
 - `rollback_to:N`: future loads truncate the loaded message list to `N`.
 - `compaction:{...}`: future loads rebuild context as the unchanged system
   prompt, one `<compaction-summary>` user message, and a safe recent tail.
-- `/wipe`: moves the whole file to a new session in the same directory.
+- `/wipe`: leaves the chat whole and continues in a new one.
 
 Use `/compact [focus]` in the REPL or `js --compact <session>` offline to append
 a compaction mark without rewriting the JSONL file. `/compact -m <model>` makes
