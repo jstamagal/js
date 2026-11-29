@@ -17,7 +17,7 @@ from ..mcp_config import MCPConfiguration, MCPServer
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
 from ..toolkit.descriptions import load_description
 from ..toolkit.discovery import ranked_entries, schema_search_text, search_tokens
-from .client import MCPClient
+from .client import MCPClient, MCPClientError
 from .redaction import redact_value
 from .transports import StdioTransport, StreamableHTTPTransport
 
@@ -367,6 +367,8 @@ class MCPHost:
 
     def initial_catalog(self) -> tuple[CatalogEntry, ...]:
         """Only generic controls are visible before an MCP-scoped discovery."""
+        if self._closed:
+            return ()
         return tuple(
             CatalogEntry(f"mcp:{name}", name, description, "mcp", "mcp")
             for name, description in self.control_tools()
@@ -382,6 +384,7 @@ class MCPHost:
         )
 
     async def discover(self, query: str = "", source: str = "", *, rank: bool = True) -> tuple[CatalogEntry, ...]:
+        self._require_open()
         terms = search_tokens(query) - {"mcp"}
         servers = [
             server for server in self.config.servers
@@ -466,6 +469,8 @@ class MCPHost:
         return tuple(ranked_entries(result, " ".join(sorted(terms))) if rank else result)
 
     def _record_server_error(self, server: MCPServer, exc: Exception) -> None:
+        if self._closed:
+            return
         raw = str(exc).strip() or type(exc).__name__
         message = _redact_text(raw, self._secrets(server))
         self._server_errors[server.name] = message
@@ -474,17 +479,25 @@ class MCPHost:
     def _forget_server_error(self, name: str) -> None:
         self._server_errors.pop(name, None)
 
+    def _require_open(self) -> None:
+        """A closed host stays closed: nothing connects, refreshes or calls again."""
+        if self._closed:
+            raise MCPClientError("MCP host is closed")
+
     async def _ensure_server(self, server: MCPServer) -> MCPClient:
+        self._require_open()
         client = self.clients.get(server.name)
         if client is not None:
             if not client.initialized:
                 await client.initialize(timeout=self.request_timeout)
+                await self._close_if_closed(client)
                 self._forget_server_error(server.name)
                 self._mark_metadata_dirty(server, client)
             return client
 
         def changed(feature: str, name: str = server.name) -> None:
-            self._dirty.setdefault(name, set()).add(feature)
+            if not self._closed:
+                self._dirty.setdefault(name, set()).add(feature)
 
         def secrets() -> tuple[str, ...]:
             return self._secrets(server)
@@ -520,9 +533,16 @@ class MCPHost:
         )
         self.clients[server.name] = client
         await client.initialize(timeout=self.request_timeout)
+        await self._close_if_closed(client)
         self._forget_server_error(server.name)
         self._mark_metadata_dirty(server, client)
         return client
+
+    async def _close_if_closed(self, client: MCPClient) -> None:
+        """Close ``client`` and raise when the host closed while it connected."""
+        if self._closed:
+            await client.close()
+            self._require_open()
 
     def _mark_metadata_dirty(self, server: MCPServer, client: MCPClient) -> None:
         capabilities = getattr(client, "server_capabilities", None)
@@ -548,6 +568,7 @@ class MCPHost:
                 asyncio.create_task(result)
 
     async def refresh(self) -> None:
+        self._require_open()
         dirty, self._dirty = self._dirty, {}
         pending = sorted(dirty)
         for index, server_name in enumerate(pending):
@@ -565,9 +586,11 @@ class MCPHost:
                     self._dirty.setdefault(name, set()).update(dirty[name])
                 raise
             except Exception as exc:
+                self._require_open()
                 self._record_server_error(server, exc)
                 self._dirty.setdefault(server_name, set()).add("tools")
                 continue
+            self._require_open()
             self._index_server_tools(server, tools)
             self._forget_server_error(server_name)
         self._regroup_tools()
@@ -718,6 +741,7 @@ class MCPHost:
                 ))
         self._cross_server_collisions = tuple(cross_server_collisions)
     async def before_model_call(self) -> None:
+        self._require_open()
         if self._dirty:
             await self.refresh()
 
@@ -736,6 +760,8 @@ class MCPHost:
 
     def load(self, item_id: str) -> list[str] | None:
         """Validate one catalog id; the caller owns the turn-scoped loaded set."""
+        if self._closed:
+            return None
         name = item_id.removeprefix("mcp:")
         if not self.config.allows_tool(name) or self._public_name_reserved(name):
             return None
@@ -744,6 +770,8 @@ class MCPHost:
         return None
 
     def tools(self, loaded: set[str] | tuple[str, ...] = ()) -> tuple[Tool, ...]:
+        if self._closed:
+            return ()
         available = {
             name for name in set(dict(self.control_tools())) | set(self.remote_tools)
             if self.config.allows_tool(name) and not self._public_name_reserved(name)
@@ -760,7 +788,7 @@ class MCPHost:
 
             async def call(**kwargs: Any) -> ToolResult:
                 current = self.remote_tools.get(name)
-                if current is None or not self.config.allows_tool(name):
+                if self._closed or current is None or not self.config.allows_tool(name):
                     return ToolResult.text(f'ERROR: MCP tool {name!r} is no longer available', is_error=True)
                 client = self.clients[current[0]]
                 server_config = next(item for item in self.config.servers if item.name == current[0])
@@ -787,6 +815,7 @@ class MCPHost:
         return self._control_tool(name)
 
     def _server(self, server: str) -> MCPClient:
+        self._require_open()
         if server not in self.clients:
             raise ValueError(f'MCP server {server!r} is not initialized')
         return self.clients[server]
@@ -858,5 +887,11 @@ class MCPHost:
             return
         self._closed = True
         clients, self.clients = list(self.clients.values()), {}
+        self.remote_tools.clear()
+        self._server_tools.clear()
+        self._server_errors.clear()
+        self._server_collisions.clear()
+        self._cross_server_collisions = ()
+        self._dirty.clear()
         if clients:
             await asyncio.gather(*(client.close() for client in clients), return_exceptions=True)

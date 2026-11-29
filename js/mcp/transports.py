@@ -79,6 +79,13 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         new_origin = (target.scheme, target.hostname, target.port or defaults.get(target.scheme))
         if new_origin != old_origin:
             raise urllib.error.HTTPError(req.full_url, code, "MCP redirect changes origin", headers, fp)
+        # urllib refuses a 307 or 308 for a POST; those codes say to repeat
+        # the same request, body and headers included, at the new URL.
+        if code in {307, 308} and req.get_method() == "POST":
+            return urllib.request.Request(
+                newurl, data=req.data, headers=dict(req.header_items()),
+                origin_req_host=req.origin_req_host, unverifiable=True, method="POST",
+            )
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
