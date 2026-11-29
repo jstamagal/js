@@ -50,7 +50,8 @@ the rest is left for the turn's tool calls.
    `Conversation`), gated by `COMPACTION_AUTO`. `fullness = prompt / effective`:
    - ≥ `COMPACTION_WARN_AT` (0.5): one "Context N% full. Auto-compaction armed."
      notice when history has a prefix eligible for summary and the check leaves
-     history in place. With no eligible prefix, the check returns silently;
+     history in place. The check stays silent when there is no eligible prefix
+     or when a pause skips the compaction attempt.
    - ≥ `COMPACTION_START_AT` (0.8): compact;
    - ≥ `COMPACTION_FORCE_AT` (0.9): forced (skips the minimum-savings check).
    Paused after `COMPACTION_CONSECUTIVE_MAX` (2) in a row until fullness drops below
