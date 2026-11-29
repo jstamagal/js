@@ -10,6 +10,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -331,6 +332,50 @@ def test_a_rewritten_file_keeps_its_hard_links(layer, tmp_path):
     assert home_migrate.run(layer) == 0
     assert os.path.samefile(outside, paths.global_agents_dir() / "mine" / "01-prompt.md")
     assert "~/.js/home/mine" in outside.read_text()
+
+
+@pytest.mark.parametrize(("relative", "inside"), [(".", True), ("work", True), ("../.js-other", False)])
+def test_working_directory_guard_checks_the_layer_root_and_descendants(layer, relative, inside):
+    directory = (layer.root / relative).resolve()
+    directory.mkdir(exist_ok=True)
+    before = manifest(layer.root)
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                          cwd=directory, stdin=subprocess.PIPE) as process:
+        assert (process.pid in home_migrate.working_in(layer.root)) == inside
+        if inside:
+            assert home_migrate.run(layer) == 1
+            assert manifest(layer.root) == before
+
+
+def test_dot_components_select_the_notes_rule(layer, tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "nested").mkdir(parents=True)
+    external_note = _write(outside / "notes/n.md", "outside")
+    (layer.root / "work/link").symlink_to(outside / "nested")
+    prompt = _write(layer.root / "agents/mine/paths.md",
+                    '"$JS_HOME/work/./notes/n.md"\n$JS_HOME/work/link/../notes/n.md\n')
+    link = prompt.with_name("dots")
+    link.symlink_to(f"{layer.root}/work/./notes/n.md")
+
+    assert home_migrate.run(layer) == 0
+
+    moved = paths.global_agents_dir() / "mine"
+    assert (moved / prompt.name).read_text() == (
+        '"$JS_HOME/var/lib/notes/n.md"\n$JS_HOME/home/link/../notes/n.md\n')
+    assert (moved / link.name).resolve() == layer.root / "var/lib/notes/n.md"
+    assert (layer.root / "home/link/../notes/n.md").read_bytes() == external_note.read_bytes()
+
+
+def test_dot_components_do_not_select_a_rule_inside_a_moved_symlink(tmp_path):
+    root = paths.configure_home(tmp_path / "profile")
+    prompt = _write(root / "JS.md", '$JS_HOME/work/./notes/n.md\n')
+    external_note = _write(tmp_path / "external/notes/n.md")
+    (root / "work").symlink_to(external_note.parent.parent)
+
+    assert home_migrate.run(Layer(root, True)) == 0
+
+    assert prompt.read_text() == "$JS_HOME/home/notes/n.md\n"
+    assert (root / "home/notes/n.md").resolve() == external_note
 
 
 def test_a_home_of_the_layout_before_stops_js_and_gets_no_skeleton(layer, capsys, monkeypatch):
@@ -664,33 +709,62 @@ def test_revert_stops_when_an_unmarked_move_has_a_recreated_source(layer, monkey
     assert (source / "go.md").read_text() == "Go.\n"
 
 
-def test_partial_hard_link_rewrite_cannot_be_silently_reverted(layer, tmp_path, monkeypatch):
+@pytest.mark.parametrize("action", ["resume", "revert", "edited", "unrecorded", "bad-backup",
+                                    "revert-after-complete", "snapshot", "direct"])
+def test_recovering_a_recorded_partial_hard_link_rewrite(layer, tmp_path, monkeypatch, action):
     prompt = layer.root / "agents/mine/01-prompt.md"
+    if action in ("snapshot", "direct"):
+        root = paths.configure_home(tmp_path / "profile")
+        layer = Layer(root, True)
+        if action == "direct":
+            _write(root / "bin/existing")
+            prompt = root / "toolbox/prompt.py"
+        else:
+            prompt = root / "agents/mine/01-prompt.md"
+        _write(prompt, "Work in $JS_HOME/work/mine; logs: $JS_HOME/logs/\n")
+        monkeypatch.setattr(home_migrate, "_name_to_handle_at", None)
     alias = tmp_path / "alias.md"
     os.link(prompt, alias)
     before = alias.read_bytes()
-    replace = home_migrate._replace_file
+    info = alias.stat()
+    write = os.write
+    def short_write(fd, data):
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino) == (info.st_dev, info.st_ino):
+            data = data[:20]
+            if action == "unrecorded":
+                write(fd, data)
+                raise OSError("write interrupted without a reported byte count")
+        return write(fd, data)
 
-    def stop_during_write(path, data):
-        if path.name == prompt.name:
-            with path.open("r+b") as stream:
-                stream.write(data[:20])
-            raise OSError("interrupted in-place rewrite")
-        return replace(path, data)
-
+    if action == "revert-after-complete":
+        assert home_migrate.run(layer) == 0
     with monkeypatch.context() as patch:
-        patch.setattr(home_migrate, "_replace_file", stop_during_write)
-        assert home_migrate.run(layer) == 1
+        patch.setattr(os, "write", short_write)
+        migrate = home_migrate.revert if action == "revert-after-complete" else home_migrate.run
+        assert migrate(layer) == 1
     assert alias.read_bytes() != before
-    assert home_migrate.revert(layer) == 1
-    journal = home_migrate.journals(layer)[0]
-    assert not journal.reverted
-    (saved,) = (journal.directory / "before").glob("*-01-prompt.md")
-    assert saved.read_bytes() == before
-    alias.write_bytes(saved.read_bytes())
+    if action in ("edited", "unrecorded", "bad-backup"):
+        if action == "edited":
+            alias.write_bytes(alias.read_bytes() + b"\nnew owner edits\n")
+        elif action == "bad-backup":
+            journal, = home_migrate.journals(layer)
+            saved, = (journal.directory / "before").glob(f"*-{prompt.name}")
+            saved.write_bytes(b"wrong backup")
+        edited = alias.read_bytes()
+        assert home_migrate.run(layer) == 1
+        assert home_migrate.revert(layer) == 1
+        assert alias.read_bytes() == edited
+        return
+    if action in ("resume", "direct"):
+        assert home_migrate.run(layer) == 0
+        assert b"/home/mine" in alias.read_bytes()
+        moved = layer.root / "bin/prompt.py" if action == "direct" else prompt
+        assert os.path.samefile(moved, alias)
     assert home_migrate.revert(layer) == 0
     assert os.path.samefile(prompt, alias)
     assert alias.read_bytes() == before
+    assert alias.stat().st_mtime_ns == info.st_mtime_ns
 
 
 @pytest.mark.parametrize("resume_first", [False, True])

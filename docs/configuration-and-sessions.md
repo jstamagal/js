@@ -563,6 +563,13 @@ while a home migration or revert is unfinished. Run `js migrate` to resume
 an interrupted apply, or `js migrate --revert` to resume an interrupted
 revert. A revert stops at the first conflict and resumes there on retry.
 
+Hard-linked files keep their shared inode during rewrites. If a short
+write is recorded and the inode and bytes still match that record, a
+retry can finish the rewrite or restore the verified original from the
+journal. An edit through any alias, or an interruption before the short
+write is recorded, can leave bytes whose origin the journal cannot
+verify. Migration stops and keeps the saved original for inspection.
+
 Journals from older release builds can lack evidence of which file or
 directory was moved. A dry run and startup report when an interrupted
 apply needs recovery. When the migration cannot verify a move, identify

@@ -252,18 +252,23 @@ def map_rel(layer: Layer, rel: tuple[str, ...], *, named: bool) -> tuple[str, ..
     current layout, by the longest leading part of it a rule names; None when
     no rule names it. With ``named``, a path the layout's links still reach
     maps to itself."""
-    for length in range(len(rel), 0, -1):
-        head = rel[:length]
-        if length < len(rel):
+    parts = tuple(part for part in rel[:-1] if part != ".") + rel[-1:]
+    for length in range(len(parts), 0, -1):
+        head = parts[:length]
+        if length < len(parts):
             is_dir: bool | None = True
         else:
             here = layer.root.joinpath(*head)
             is_dir = here.is_dir() if os.path.lexists(here) else None
         rule = rule_for(layer.rules, head, is_dir)
         if rule is not None:
+            # Deeper rules only apply inside directories the planner can walk.
+            parents = (layer.root.joinpath(*head[:i]) for i in range(1, length))
+            if any(os.path.lexists(parent) and not _real_dir(parent) for parent in parents):
+                continue
             if named and not rule.named:
                 return rel
-            return _new_rel(rule, head) + rel[length:]
+            return _new_rel(rule, head) + parts[length:]
     return None
 
 
@@ -1108,21 +1113,6 @@ def _apply_edits(data: bytes, edits: list[list]) -> bytes:
     return bytes(out + data[cursor:])
 
 
-def _replace_file(path: Path, data: bytes, record: Callable[[Path], None] | None = None) -> None:
-    """Write ``data`` over ``path``, keeping its mode and times: by a rename,
-    or in place when the file has other hard links, which keep it."""
-    info = os.stat(path)
-    if info.st_nlink > 1:
-        with open(path, "r+b") as stream:
-            stream.write(data)
-            stream.truncate()
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
-        return
-    _stage_bytes(path, data, info.st_mode & 0o7777, (info.st_atime_ns, info.st_mtime_ns), record)
-
-
 def _stage_bytes(path: Path, data: bytes, mode: int, times: tuple[int, int] | None = None,
                  record: Callable[[Path], None] | None = None) -> None:
     staged = path.with_name(f".{path.name}.migrate-{secrets.token_hex(4)}")
@@ -1154,6 +1144,8 @@ def _keep(journal: Path, index: int, path: Path, data: bytes) -> None:
     kept.parent.mkdir(parents=True, exist_ok=True)
     if not kept.exists() or kept.read_bytes() != data:
         _stage_bytes(kept, data, 0o600)
+    archive._fsync_dir(kept.parent)
+    archive._fsync_dir(journal)
 
 
 def _relink(path: Path, target: str, record: Callable[[Path], None] | None = None) -> None:
@@ -1557,16 +1549,87 @@ def _record_replacement(step: Step, path: Path, journal: Path) -> Callable[[Path
     return save
 
 
-def _rewrite_tracked(step: Step, path: Path, journal: Path, data: bytes) -> None:
-    if step.source_handle and step.source_handle.startswith("data:") and path.stat().st_nlink > 1:
-        before = _durable_identity(path)
-        after = [*before[:2], _content_identity(data)]
-        record = _replacement_record(step, journal, path)
-        _stage_bytes(record, json.dumps([before, after]).encode("ascii"), 0o600)
-        archive._fsync_dir(record.parent)
-        _replace_file(path, data)
+def _partial_rewrite(journal: Path, index: int) -> Path:
+    return journal / f"partial-rewrite-{index:05d}.json"
+
+
+def _rewrite_stamp(info: os.stat_result) -> list[int]:
+    return [info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def _partial_times(info: os.stat_result, index: int, journal: Path, current: bytes) -> tuple[int, int] | None:
+    checkpoint = _partial_rewrite(journal, index)
+    try:
+        stamp, digest, times = json.loads(checkpoint.read_bytes())
+    except (FileNotFoundError, ValueError, TypeError):
+        return None
+    if (stat.S_ISREG(info.st_mode) and stamp == _rewrite_stamp(info) and digest == _sha(current)
+            and isinstance(times, list) and len(times) == 2 and all(isinstance(time, int) for time in times)):
+        return times[0], times[1]
+    return None
+
+
+def _rewrite_linked(step: Step, path: Path, index: int, journal: Path, info: os.stat_result,
+                    current: bytes, data: bytes, times: tuple[int, int]) -> None:
+    """Rewrite an inode shared by hard links and record an observed short write."""
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_NOFOLLOW), "r+b", buffering=0) as stream:
+        fd = stream.fileno()
+        if stream.read() != current or _rewrite_stamp(os.fstat(fd)) != _rewrite_stamp(info):
+            raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+        if step.source_handle and step.source_handle.startswith("data:"):
+            identities = [[info.st_dev, info.st_ino, "data:" + digest] for digest in (step.before, step.after)]
+            _stage_bytes(_replacement_record(step, journal, path), json.dumps(identities).encode("ascii"), 0o600)
+            archive._fsync_dir(journal)
+        stream.seek(0)
+        written = 0
+        try:
+            written = os.write(fd, data)
+            if written != len(data):
+                raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+            stream.truncate()
+            os.utime(fd, ns=times)
+            os.fsync(fd)
+        except OSError:
+            if written:
+                observed = _rewrite_stamp(os.fstat(fd))
+                stream.seek(0)
+                partial = stream.read()
+                if partial == data[:written] + current[written:] and observed == _rewrite_stamp(path.lstat()):
+                    os.fsync(fd)
+                    receipt = json.dumps([observed, _sha(partial), times]).encode("ascii")
+                    _stage_bytes(_partial_rewrite(journal, index), receipt, 0o600)
+                    archive._fsync_dir(journal)
+            raise
+
+
+def _rewrite_bytes(step: Step, path: Path, index: int, journal: Path, info: os.stat_result,
+                   current: bytes, data: bytes, times: tuple[int, int] | None) -> None:
+    times = times or (info.st_atime_ns, info.st_mtime_ns)
+    if info.st_nlink > 1:
+        _rewrite_linked(step, path, index, journal, info, current, data, times)
     else:
-        _replace_file(path, data, _record_replacement(step, path, journal))
+        record = _record_replacement(step, path, journal) if step.source_inode is not None else None
+        _stage_bytes(path, data, info.st_mode & 0o7777, times, record)
+
+
+def _rewrite_original(step: Step, kept: Path) -> bytes:
+    original = kept.read_bytes()
+    if _sha(original) != step.before:
+        raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+    return original
+
+
+def _rewrite_state(step: Step, path: Path, index: int, journal: Path
+                   ) -> tuple[os.stat_result, bytes, str, tuple[int, int] | None]:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+    data = path.read_bytes()
+    digest = _sha(data)
+    times = _partial_times(info, index, journal, data) if digest not in (step.before, step.after) else None
+    if times is None:
+        _check_move_source(step, path, journal, path)
+    return info, data, digest, times
 
 
 def apply(step: Step, index: int, journal: Path) -> None:
@@ -1613,21 +1676,23 @@ def apply(step: Step, index: int, journal: Path) -> None:
         elif current != step.target:
             raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
     elif kind == "rewrite":
-        _check_move_source(step, path, journal, path)
-        data = path.read_bytes()
-        if _sha(data) == step.after:
+        info, data, digest, times = _rewrite_state(step, path, index, journal)
+        if digest == step.after:
             return
-        if _sha(data) != step.before:
-            kept = _kept(journal, index, path)
+        kept = _kept(journal, index, path)
+        if times is not None:
+            original = _rewrite_original(step, kept)
+        elif digest == step.before:
+            _keep(journal, index, path, data)
+            original = data
+        else:
             if kept.exists():
                 raise Changed(msgs.MIGRATE_REWRITE_UNRESOLVED.text(backup=kept))
             raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
-        _keep(journal, index, path, data)
-        replacement = _apply_edits(data, step.edits)
-        if step.source_inode is None:
-            _replace_file(path, replacement)
-        else:
-            _rewrite_tracked(step, path, journal, replacement)
+        replacement = _apply_edits(original, step.edits)
+        if _sha(replacement) != step.after:
+            raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+        _rewrite_bytes(step, path, index, journal, info, data, replacement, times)
     elif kind == "index":
         _apply_index(path, step, index, journal)
     else:
@@ -1682,22 +1747,16 @@ def undo(step: Step, index: int, journal: Path, *, applied: bool) -> str | None:
         elif applied and not (path.is_symlink() and os.readlink(path) == step.before):
             return msgs.MIGRATE_FAIL_CHANGED.text()
     elif kind == "rewrite":
-        _check_move_source(step, path, journal, path)
-        data = path.read_bytes()
-        if _sha(data) == step.before:
+        info, data, digest, times = _rewrite_state(step, path, index, journal)
+        if digest == step.before:
             return None
         kept = _kept(journal, index, path)
-        if _sha(data) != step.after:
+        if digest != step.after and times is None:
             if kept.exists():
                 return msgs.MIGRATE_REWRITE_UNRESOLVED.text(backup=kept)
             return msgs.MIGRATE_FAIL_CHANGED.text() if applied else None
-        original = kept.read_bytes()
-        if _sha(original) != step.before:
-            return msgs.MIGRATE_FAIL_CHANGED.text()
-        if step.source_inode is None:
-            _replace_file(path, original)
-        else:
-            _rewrite_tracked(step, path, journal, original)
+        original = _rewrite_original(step, kept)
+        _rewrite_bytes(step, path, index, journal, info, data, original, times)
     elif kind == "index":
         _undo_index(path, step, index, journal, applied=applied)
     return None
@@ -1722,8 +1781,9 @@ def _ancestors() -> set[int]:
 
 def working_in(directory: Path) -> list[int]:
     """The other processes, this one's ancestors aside, whose working directory
-    is below ``directory``."""
-    root = os.path.realpath(directory).rstrip("/") + "/"
+    is at or below ``directory``."""
+    root = os.path.realpath(directory)
+    prefix = root.rstrip("/") + "/"
     mine = _ancestors()
     found = []
     with contextlib.suppress(OSError):
@@ -1731,7 +1791,8 @@ def working_in(directory: Path) -> list[int]:
             if not name.isdigit() or int(name) in mine:
                 continue
             with contextlib.suppress(OSError):
-                if os.readlink(f"/proc/{name}/cwd").removesuffix(" (deleted)").startswith(root):
+                cwd = os.readlink(f"/proc/{name}/cwd").removesuffix(" (deleted)")
+                if cwd == root or cwd.startswith(prefix):
                     found.append(int(name))
     return sorted(found)
 
@@ -1867,6 +1928,7 @@ def _resume_placements(steps: list[Step], journal: Path, done: set[int]) -> dict
 
 def _verify_resume(steps: list[Step], journal: Path, done: set[int]) -> None:
     sidecars = _recorded_index_sidecars(steps, journal)
+    next_index = max(done, default=-1) + 1
     for index, placed in _resume_placements(steps, journal, done).items():
         move = steps[index]
         if not os.path.lexists(placed):
@@ -1874,6 +1936,12 @@ def _verify_resume(steps: list[Step], journal: Path, done: set[int]) -> None:
                 continue
             raise StepFailed(msgs.MIGRATE_FAIL_GONE.text(path=placed))
         if move.source_handle is not None:
+            if (move.source_handle.startswith("data:") and next_index < len(steps)
+                    and steps[next_index].kind == "rewrite" and steps[next_index].path == str(placed)):
+                info = placed.lstat()
+                if ((info.st_dev, info.st_ino) == (move.source_device, move.source_inode)
+                        and stat.S_ISREG(info.st_mode) and _partial_times(info, next_index, journal, placed.read_bytes())):
+                    continue
             _check_move_source(move, placed, journal, Path(move.target))
         elif move.kind == "aside":
             raise StepFailed(msgs.MIGRATE_ASIDE_UNTRACKED.text(path=placed))
