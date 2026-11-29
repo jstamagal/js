@@ -14,11 +14,39 @@ and the reply is one JSON document. js runs the tool and answers.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import linecache
 import socket
+import symtable
 import sys
 import weakref
+
+
+def external_names(source):
+    """Collect reads that resolve outside the file using Python's scope rules."""
+    try:
+        module = symtable.symtable(source, "<toolbox>", "exec")
+    except SyntaxError:
+        return []
+    bound = {symbol.get_name() for symbol in module.get_symbols()
+             if symbol.is_assigned() or symbol.is_imported()}
+    names = {}
+
+    def collect(scope):
+        for symbol in scope.get_symbols():
+            name = symbol.get_name()
+            if symbol.is_referenced() and symbol.is_global() and name not in bound:
+                names[name] = None
+        for child in scope.get_children():
+            collect(child)
+
+    collect(module)
+    return list(names)
+
+
+# Python source cannot bind this AST-only identifier.
+CLASS_RECORDER = "<js class recorder>"
 
 
 class ClassSources(ast.NodeTransformer):
@@ -33,10 +61,25 @@ class ClassSources(ast.NodeTransformer):
             statements.append(statement)
             if isinstance(statement, ast.ClassDef):
                 start = min([statement.lineno, *(d.lineno for d in statement.decorator_list)])
-                call = f"__import__('js_tools').class_sources.record({statement.name}, {start}, {statement.end_lineno})"
-                statements.append(ast.increment_lineno(ast.parse(call).body[0], statement.end_lineno - 1))
+                call = ast.Call(
+                    func=ast.Name(id=CLASS_RECORDER, ctx=ast.Load()),
+                    args=[ast.Name(id=statement.name, ctx=ast.Load()),
+                          ast.Constant(start), ast.Constant(statement.end_lineno)],
+                    keywords=[],
+                )
+                statements.append(ast.fix_missing_locations(
+                    ast.copy_location(ast.Expr(value=call), statement)))
         node.body = statements
         return node
+
+    def compile(self, source, path):
+        # Keep each version's source available even after the shelf file changes.
+        digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        filename = f"{path} [{digest}]"
+        tree = self.visit_Module(ast.parse(source, filename))
+        code = compile(tree, filename, "exec", dont_inherit=True)
+        linecache.cache[filename] = (len(source), None, source.splitlines(keepends=True), filename)
+        return code
 
     def record(self, cls, start, end):
         if isinstance(cls, type):

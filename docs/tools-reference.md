@@ -743,7 +743,7 @@ A new name is local unless the save says `global`, like `git config` against
 ```text
 save (new name)   -> the project the session is in:
                        its own .js/bin, when that directory exists
-                       otherwise <home>/bin/<project slug>/   (its shelf)
+                       otherwise <home>/bin/.shelves/<project path hash>/   (its shelf)
 save (known name) -> the tool of that name this session loads, where it lives
 save scope=local  -> the project, as for a new name; over a global name it
                      starts a local copy that shadows it here
@@ -752,9 +752,11 @@ save scope=global -> <home>/bin/
 
 The directory is the switch: making `<project>/.js/bin` moves that
 project's later saves into it; without one they go to the project's shelf in
-the home toolbox. The slug is the directory name the project's sessions are
-filed under (`paths.project_namespace`, `/` and `_` as `-`, e.g.
-`-home-me-js`), so two checkouts with the same basename get different shelves.
+the home toolbox. The shelf key is the SHA-256 of the canonical project
+path. Old slug-named shelves and their revision history remain on disk.
+Because several paths could produce the same old slug, confirm which
+project owns the files before moving them and their `.history/` into its
+new shelf. A successful local save reports the destination path.
 A linked git worktree uses its repository's shelf, not its own
 (`paths.worktree_repository` reads the worktree's `.git` file and the
 `commondir` it leads to), so a tool saved there is seen from the main checkout
@@ -771,9 +773,9 @@ the root down, nearer winning on a name; another project's shelf is never
 read. `list` labels each tool `[global]`, `[shelf]` or `[project]`. A
 `scope=local` save under a global tool's name starts a local copy that
 shadows it in this project, with its own revisions and `.history/`; the global
-file is untouched. Whatever is saved global, by `scope=global` or as the next
-revision of a global tool, may call only other global tools, since it loads
-where a local helper does not.
+file is untouched. A saved tool may depend on tools visible at its
+destination layer. A global tool can call global tools, and a shelf tool can
+call shelf and global tools.
 
 Under isolation (`.isolate`, `--isolate`) nothing in the home is read or
 written: the global tools and shelves are not listed, the shipped example is

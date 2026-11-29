@@ -27,7 +27,7 @@ Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `pyt
   …partial output…
   HANDLE 4 RUNNING
   ```
-- `poll` returns the new output plus `cell N finished (3.0s).` or `still running`.
+- `poll` returns unread output, including output from a completed handle, plus `cell N finished (3.0s).` or `still running`.
 - `wait` blocks up to `timeout`. **If that runs out it interrupts the cell**, and the result says `INTERRUPTED after Ns … the namespace and everything defined in it are intact.`
 - `interrupt` sends SIGINT, re-sends it every second for up to 10 s, and keeps the namespace.
 - `restart=true` destroys the namespace. Use it only for a dead kernel, or a cell blocked in a syscall that ignores SIGINT.
@@ -100,11 +100,12 @@ print("\n".join(big))
 | Layer | Path | Label |
 |---|---|---|
 | global | `<home>/bin/<name>.py` | `[global]` |
-| shelf (the default for a project) | `<home>/bin/<project-slug>/<name>.py` | `[shelf]` |
+| shelf (the default for a project) | `<home>/bin/.shelves/<project-path-hash>/<name>.py` | `[shelf]` |
 | project | `<dir>/.js/bin/<name>.py`, **only if that `.js/bin/` already exists** | `[project]` |
 
-**The project slug**
-- The slug is the project's absolute path with `/` and `_` turned into `-`. For example, `/home/u/bitchtea` → `<home>/bin/-home-u-bitchtea/`.
+**The project shelf**
+- The shelf directory is keyed by the SHA-256 of the canonical project path.
+- Legacy slug directories remain on disk. Move a legacy shelf, including its `.history/`, only after confirming which project owns it.
 - The project is the nearest `.git` root, or the start directory outside a repository.
 - A linked git worktree uses its main repository's shelf.
 - When the project is `$HOME`, the shelf is `<home>/bin/` itself.
@@ -133,7 +134,7 @@ print("\n".join(big))
 - Any name that is still free and is not a builtin, `tools` or another saved tool. Nothing is written (`TOOLBOX_REQUIRE_BOUND_NAMES` on):
   `ERROR: 'top_words' uses LIMIT, which the file would not carry: a later session that loads it would NameError. Save them as their own tools, inline them into this definition, or pass the whole definition in \`source\`.`
   Fix it by taking the value as a parameter, building it inside the function, or saving the helper first.
-- A name that is not an identifier, a body that does not parse, a body with no top-level `def` or `class` of that name, and definitions made through `exec()` or wrapped by `functools.wraps`. These all give a "no source" or "must define" error.
+- A name that is not an identifier, a body that does not parse, a body with no top-level `def` or `class` of that name, or a live object whose source could not be recovered. Pass explicit `source` for a replacement defined under a different name.
 
 **Secrets.** Read them at call time, `os.environ["X"]`, so the file carries only the variable's name.
 
@@ -142,7 +143,7 @@ print("\n".join(big))
 - `load`:
   - Execs every file, one try/except each, and re-runs `NameError` failures after the rest, so sibling tools resolve.
   - Reports `TOOLBOX loaded <name> rN [label] <authors>, …`, then `TOOLBOX BROKEN <name>: <reason>` for each failure, then `NAMESPACE …`.
-  - `load` and `save` both need the kernel idle.
+  - `load` and `save` without explicit `source` need an idle kernel.
 - `list` prints `name rN [label] model -> model`. A broken file is marked `BROKEN: …`.
 - `history name=X` prints each revision's date, model and note, plus `restorable: r1, r2`.
 - `restore name=X revision=N` writes revision N back as a new revision.

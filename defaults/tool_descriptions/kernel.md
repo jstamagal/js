@@ -7,7 +7,7 @@ thing once and use its name from then on.
 Parameters:
 - `code`: the Python to run. Empty `code` just reports the namespace.
 - `action`: `run` (default) submits `code`; `poll`, `wait` and `interrupt` act
-  on a cell that is still running.
+  on a submitted cell.
 - `handle`: the cell a `poll`, `wait` or `interrupt` acts on. Defaults to the
   running cell, or the last one submitted.
 - `timeout` (default `120` seconds): the longest one call blocks.
@@ -22,7 +22,8 @@ A cell still running after a few seconds comes back as `HANDLE <id> RUNNING`.
 `wait` that runs out its `timeout` interrupts the cell too. An interrupt is
 Ctrl-C in a notebook: the cell gets a `KeyboardInterrupt` and the namespace
 survives. New `code` submitted while a cell runs is refused, so poll, wait or
-interrupt first.
+interrupt first. Keep the handle until you have read the result. `poll` or
+`wait` can still fetch unread output after the cell has finished.
 
 If the kernel process dies (a segfault, `os._exit`, the OOM killer), the result
 says so and names the cell; everything defined is gone. A kernel that died

@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import sys
 import threading
 import time
 from pathlib import Path
@@ -17,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from js import config as jsconfig, messages as msgs, paths, settings as jssettings
-from js.toolkit import ToolContext, python_kernel, toolbox as tbmod
+from js.toolkit import ToolContext, python_kernel, python_kernel_client, toolbox as tbmod
 from js.toolkit.descriptions import render_tool_name_sections
 from js.toolkit.registry import build_default_registry
 
@@ -102,7 +103,8 @@ def archived_revisions(record) -> list[int]:
     "async def sample():\n    return 1\n",
     "class sample:\n    value = 1\n",
 ])
-def test_history_source_fallback_keeps_decorators(definition, capsys):
+def test_history_source_fallback_keeps_decorators(definition, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "js_tools", python_kernel_client)
     source = "@decorate\n" + definition
     namespace = {"In": [source]}
     exec(tbmod._SOURCE_PROBE % {"name": "sample"}, namespace)
@@ -1315,3 +1317,68 @@ def test_prune_keeps_a_finished_handle_whose_output_was_never_read():
     session.prune()
 
     assert "0" in session.handles
+
+
+@needs_kernel
+def test_wrapped_replacement_never_revises_a_tool_with_its_old_body(ctx):
+    python_kernel.kernel(code="def current(): return 1", context=ctx)
+    assert not tbmod.toolbox(action="save", name="current", context=ctx).startswith("ERROR")
+    python_kernel.kernel(code=(
+        "from functools import wraps\n"
+        "@wraps(current)\n"
+        "def replacement(): return 2\n"
+        "current = replacement"
+    ), context=ctx)
+    assert "live 2" in python_kernel.kernel(code="print('live', current())", context=ctx)
+
+    report = tbmod.toolbox(action="save", name="current", context=ctx)
+
+    assert report.startswith("ERROR") and "source" in report
+    record = tbmod.discover(Path(ctx.cwd))["current"]
+    assert record.revision == 1 and archived_revisions(record) == []
+
+
+@needs_kernel
+def test_default_reads_import_even_when_the_parameter_has_the_same_name(ctx):
+    python_kernel.kernel(code="from math import sqrt\ndef calc(sqrt=sqrt): return sqrt(81)", context=ctx)
+    assert not tbmod.toolbox(action="save", name="calc", context=ctx).startswith("ERROR")
+    python_kernel.kernel(restart=True, context=ctx)
+
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert "result 9.0" in python_kernel.kernel(code="print('result', calc())", context=ctx)
+
+
+@needs_kernel
+def test_class_recording_survives_shadowed_import_and_toolbox_reload(ctx):
+    result = python_kernel.kernel(code=(
+        "__import__ = None\n"
+        "class Thing: v = 42\n"
+        "print('result', Thing.v)"
+    ), context=ctx)
+    assert "result 42" in result
+    assert not tbmod.toolbox(action="save", name="Thing", context=ctx).startswith("ERROR")
+    python_kernel.kernel(restart=True, context=ctx)
+
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert not tbmod.toolbox(action="save", name="Thing", context=ctx).startswith("ERROR")
+    assert tbmod.discover(Path(ctx.cwd))["Thing"].revision == 2
+    python_kernel.kernel(restart=True, context=ctx)
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert "result 42" in python_kernel.kernel(code="print('result', Thing.v)", context=ctx)
+
+
+def test_nested_match_capture_does_not_satisfy_outer_reference(ctx):
+    assert not tbmod.toolbox(action="save", name="entry", source="def entry(): return 1",
+                             context=ctx).startswith("ERROR")
+    source = """def entry():
+    def nested(value):
+        match value:
+            case {"key": detail}:
+                return detail
+    return detail
+"""
+    refused = tbmod.toolbox(action="save", name="entry", source=source, context=ctx)
+
+    assert refused.startswith("ERROR") and "detail" in refused
+    record = tbmod.discover(Path(ctx.cwd))["entry"]
+    assert record.revision == 1 and archived_revisions(record) == []
