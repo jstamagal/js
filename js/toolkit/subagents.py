@@ -377,7 +377,7 @@ async def _run_one_task_async(
                 window.finished(resume)
 
     earlier = [answer for answer in answered if answer]
-    if error is not None and not earlier:
+    if error is not None and not answered:
         return error
 
     # Give each child a FAIR SHARE of the aggregate budget, not the whole thing.

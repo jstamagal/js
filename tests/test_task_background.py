@@ -731,6 +731,40 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     assert len(result.encode()) <= 30 and result.endswith("answer to and beta") and result.startswith("answer to")
 
 
+def test_failed_followup_after_empty_reply_leaves_room_for_sibling(monkeypatch, tmp_path, loop_sup):
+    loop, _sup = loop_sup
+    answering = threading.Event()
+    release = asyncio.Event()
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        prompt = messages[-1]["content"]
+        if prompt == "alpha":
+            answering.set()
+            await release.wait()
+            messages.append({"role": "assistant", "content": "", "reasoning": "thinking"})
+        elif prompt == "follow up":
+            raise RuntimeError("provider down " * 40)
+        else:
+            messages.append({"role": "assistant", "content": "sibling answer"})
+
+    main = _real_turns(monkeypatch, tmp_path, turn)
+    main.max_tool_result_bytes, main.subagent_result_share = 256, True
+
+    async def launch():
+        return await subagents.task_async(tasks=["alpha", "beta"], agent_id="worker", context=main)
+
+    handle = _handle(asyncio.run_coroutine_threadsafe(launch(), loop).result(timeout=10))
+    job = _job(handle, main)
+    assert answering.wait(10)
+    assert job.workers[0].send("follow up")
+    loop.call_soon_threadsafe(release.set)
+    assert "sibling answer" in job.future.result(timeout=10)
+    assert job.workers[0].state == "error"
+    [note] = task_jobs.completion_notes(job.owner, result_max=main.max_tool_result_bytes)
+    assert "ERROR RuntimeError" in note
+    assert "sibling answer" in note
+
+
 def test_a_job_worker_is_claimed_once_and_not_by_what_that_turn_starts():
     seen: list = []
 

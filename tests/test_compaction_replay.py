@@ -156,6 +156,21 @@ def test_a_replay_answered_as_the_agent_is_not_the_summary(monkeypatch, tmp_path
     assert any(str(m.get("content", "")).startswith("<compaction-summary>\nSUMMARY") for m in messages)
 
 
+def test_an_incomplete_replay_falls_back_even_with_checkpoint_headings(monkeypatch, tmp_path):
+    class IncompleteReplay(_Provider):
+        async def __call__(self, **kwargs):
+            result = await super().__call__(**kwargs)
+            if self.is_summary(kwargs) and len(kwargs["messages"]) > 1:
+                return replace(result, finish_reason="incomplete:max_output_tokens")
+            return result
+
+    provider = IncompleteReplay()
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    assert compaction.compacted(_compact(cfg, messages, context))
+    replay, transcript = provider.summaries
+    assert len(replay["messages"]) > 1 and len(transcript["messages"]) == 1
+
+
 def test_compaction_forgets_the_request_it_rewrote(monkeypatch, tmp_path):
     provider = _Provider()
     cfg, context, messages = _setup(monkeypatch, tmp_path, provider)

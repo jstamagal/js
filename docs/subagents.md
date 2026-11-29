@@ -253,10 +253,10 @@ Under the REPL a job is one `subagent` job on the REPL's loop
 (`js/toolkit/task_jobs.py`), so it outlives the turn that started it. Without
 a supervisor (`-p`) it runs on a private loop in a daemon thread.
 
-**Results.** When a job started by the main agent finishes and the model has
-not read its result through poll or kill, a `<js-reminder>` hands the
-model the result. Each result is capped at `TOOL_RESULT_MAX`, and the results
-in one delivery share the model's remaining attachment budget. The file
+**Results.** The REPL's main agent and a `-p` run with `SUBAGENT_WAKE` on
+receive unread job results in a `<js-reminder>`. Each result is capped at
+`TOOL_RESULT_MAX`, and the results in one delivery share the model's
+remaining attachment budget. The file
 holds the full result. Delivery happens at whichever comes first:
 
 - the main agent's next tool boundary, if a turn is running (the REPL's and
@@ -269,7 +269,8 @@ holds the full result. Delivery happens at whichever comes first:
   (`prompt_run._background_turns`), so the run's answer is the last of them.
   With it off, `-p` ends with jobs still running and they end with the process.
 
-A job a subagent started gets no reminder; that subagent polls or waits on it.
+Callers without automatic delivery, including subagents and swarm agents,
+poll or wait for jobs they start in the background.
 
 Not implemented:
 

@@ -94,11 +94,13 @@ Running, watching, stopping and talking to workers:
   worker alone; the others carry on.
 - `handle` defaults to your most recent running task. You see only the tasks
   you started; `tasks` and `agent_id` are needed only to start one.
-- When a task you have not polled finishes, its result comes to you in a
-  `<js-reminder>`: at your next tool call, with the next user message, or, if
-  you are idle, in a message of its own. It is also written to the file the
-  start line names. Do not poll in a loop to wait for it: carry on, or end
-  your turn if there is nothing else to do; the result starts a new one.
+- The start line names the result file and says how to get the result. If it
+  announces automatic delivery, carry on or end your turn. An unread result
+  arrives in a `<js-reminder>` at your next tool call or with the next user
+  message. With `SUBAGENT_WAKE` on, the main agent can also get a turn of
+  its own for the result when idle.
+- For background calls without automatic delivery, including those made
+  inside a subagent, use `poll` or `wait` to retrieve the result.
 
 Prompting guidance:
 - Include the expected output shape.
