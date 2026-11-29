@@ -122,7 +122,9 @@ async def _stop(process: asyncio.subprocess.Process, output: asyncio.Task) -> No
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
         await output
-        await process.wait()
+        if await process.wait() == -signal.SIGKILL:
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread(jail.clear_stale_private_dirs, owner_pid=process.pid)
 
 
 def _work(payload: dict) -> int:

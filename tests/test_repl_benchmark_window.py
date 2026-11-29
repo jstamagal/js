@@ -150,8 +150,18 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 release.clear()
                 repl.sendline("/agent suite")
                 assert "CASE-ONE" in prompt()
+                if jailed:
+                    stopped = next(proc for proc in psutil.Process(repl.pid).children()
+                                   if "js.repl_benchmark" in proc.cmdline())
+                    jail_root = home / "var" / "cache" / "jail"
+                    private = list(jail_root.glob(f"{stopped.pid}-*"))
+                    assert private
+                    stopped.suspend()
                 repl.sendcontrol("c")
                 repl.expect_exact("benchmark suite cancelled")
+                if jailed:
+                    assert not any(directory.exists() for directory in private)
+                    assert list(jail_root.glob(f"{repl.pid}-*"))
                 assert psutil.Process(repl.pid).cwd() == str(work)
                 repl.sendline("/window 2")
                 repl.sendline("after-cancel")

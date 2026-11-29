@@ -950,14 +950,15 @@ def private_root() -> Path:
     return paths.jail_private_root()
 
 
-def _clear_stale_private_dirs() -> None:
+def clear_stale_private_dirs(*, owner_pid: int | None = None) -> None:
     """Remove the private directories of js processes that are gone."""
     if not _settings.live_value("JAIL_CLEAN_PRIVATE_DIRS"):
         return
     root = private_root()
     if not root.is_dir():
         return
-    for entry in root.iterdir():
+    entries = root.iterdir() if owner_pid is None else root.glob(f"{owner_pid}-*")
+    for entry in entries:
         pid_text = entry.name.split("-", 1)[0]
         if not pid_text.isdigit():
             continue
@@ -985,7 +986,7 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     bwrap = shutil.which("bwrap")
     if bwrap is None:
         raise JailError(msgs.JAIL_SETTING_C_RUNS_TOOLS_UNDER_BUBBLEWRAP_AND_BWRAP.format())
-    _clear_stale_private_dirs()
+    clear_stale_private_dirs()
     private_root().mkdir(parents=True, exist_ok=True)
     private = Path(tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=private_root()))
     jail = Jail(root=root, bwrap=bwrap, private=private, added=list(added or ()))
