@@ -243,16 +243,20 @@ def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None
     if parts:
         media.link_into(branch_chat, parts, sources=[parent_chat])
     for line in lines:
-        for relative in _IN_CHAT.findall(line):
+        for name in _IN_CHAT.findall(line):
+            relative = Path(name)
+            if relative.is_absolute() or ".." in relative.parts:
+                continue
             source = parent_chat / relative
             target = branch_chat / relative
-            if ".." in Path(relative).parts or not source.is_file() or target.exists():
+            if target.exists() or not archive.exists(source):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             try:
                 os.link(source, target)
             except OSError:
-                shutil.copy2(source, target)
+                with archive.open_read(source, binary=True) as data, target.open("wb") as out:
+                    shutil.copyfileobj(data, out)
 
 
 def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: str | None = None,

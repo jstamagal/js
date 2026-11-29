@@ -27,7 +27,7 @@ from ..media import IMAGE_RESULT_PREFIX
 from . import reads as _reads
 from .presentation import Presentation
 from .reads import ReadLedger
-from .undo import UndoStore, session_directory
+from .undo import UndoEntry, UndoStore, session_directory
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -457,11 +457,11 @@ class ToolContext(_turn_settings.ContextSettings):
         `task` clears it when a subagent returns for the same reason."""
         self.search_cache.clear()
 
-    def snapshot(self, path: Path) -> None:
+    def snapshot(self, path: Path) -> UndoEntry:
         """Keep ``path``'s current state for undo, with what the model had
         seen of it; memoized searches go stale."""
         self.invalidate_search_cache()
-        self.undo.capture(path, self.reads.coverage(path))
+        return self.undo.capture(path, self.reads.coverage(path))
 
 
 def coerce_value(value: Any, schema_type: str | None) -> Any:

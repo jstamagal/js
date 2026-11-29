@@ -34,6 +34,7 @@ from .. import paths
 from .reads import Coverage
 
 Snapshot = bytes | None | dict[str, Any]
+UndoEntry = str | tuple[int, Snapshot]
 
 _NAME_TRIES = 1000
 
@@ -86,6 +87,8 @@ def _write_tree(target: Path, snapshot: dict[str, Any]) -> None:
 
 def _read_tree(copy: Path, modes: Any) -> dict[str, Any]:
     """The directory snapshot the tree at ``copy`` holds."""
+    if not copy.is_dir() or copy.is_symlink():
+        raise FileNotFoundError(str(copy))
     entries: dict[str, Any] = {}
     for child in sorted(copy.rglob("*")):
         rel = child.relative_to(copy).as_posix()
@@ -144,12 +147,8 @@ class UndoStore:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._stacks: dict[Path, list[Snapshot]] = {}
-        # The index id behind each entry of _stacks; None for an entry kept
-        # only in memory.
-        self._ids: dict[Path, list[str | None]] = {}
-        # Each persisted entry's copy, None when it has none.
-        self._copies: dict[str, Path | None] = {}
+        # Unsaved snapshots, with the last index id seen when taken.
+        self._local: dict[Path, list[tuple[int, Snapshot]]] = {}
         # The chat whose `undo/` the entries persist in; None keeps them in memory only.
         self.directory: Path | None = None
         # Notices for the call running in each thread, by thread id.
@@ -160,17 +159,13 @@ class UndoStore:
         ``directory``; later entries persist there. None keeps them in memory
         only."""
         with self._lock:
-            self._stacks.clear()
-            self._ids.clear()
-            self._copies.clear()
+            self._local.clear()
             self.directory = directory
-            if directory is not None:
-                self._load()
 
     def count(self, path: Path) -> int:
         """How many entries ``path`` has to undo."""
         with self._lock:
-            return len(self._stacks.get(path) or [])
+            return len(self._local.get(path, ())) + len(self._live(path))
 
     def _notice(self, message: str) -> None:
         ident = threading.get_ident()
@@ -201,9 +196,17 @@ class UndoStore:
 
     @staticmethod
     def _write_line(fd: int, line: dict[str, Any]) -> None:
-        os.write(fd, json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogateescape")
-                 + b"\n")
-        os.fsync(fd)
+        size = os.fstat(fd).st_size
+        data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogateescape")
+        prefix = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
+        view = memoryview(prefix + data + b"\n")
+        try:
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        except OSError:
+            os.ftruncate(fd, size)
+            raise
 
     def _lines(self) -> list[dict[str, Any]]:
         lines: list[dict[str, Any]] = []
@@ -214,9 +217,9 @@ class UndoStore:
                         line = json.loads(raw.decode("utf-8", "surrogateescape"))
                     except ValueError:
                         continue
-                    if isinstance(line, dict) and isinstance(line.get("id"), str):
+                    if isinstance(line, dict) and isinstance(line.get("id"), str) and line["id"].isdecimal():
                         lines.append(line)
-        except OSError:
+        except FileNotFoundError:
             pass
         return lines
 
@@ -249,29 +252,16 @@ class UndoStore:
             return _read_tree(copy, line.get("modes"))
         raise ValueError(f"unsupported snapshot kind {kind!r}")
 
-    def _load(self) -> None:
+    def _live(self, path: Path) -> dict[str, dict[str, Any]]:
         live: dict[str, dict[str, Any]] = {}
+        if self.directory is None:
+            return live
         for line in self._lines():
-            if line.get("op") == "copy":
+            if line.get("op") == "copy" and line.get("path") == str(path):
                 live[line["id"]] = line
             elif line.get("op") == "drop":
                 live.pop(line["id"], None)
-        assert self.directory is not None
-        for entry_id, line in live.items():
-            try:
-                target = Path(line["path"])
-                if not target.is_absolute():
-                    raise ValueError("snapshot target is not absolute")
-            except (KeyError, TypeError, ValueError):
-                continue
-            copy = self.directory / line["copy"] if isinstance(line.get("copy"), str) else None
-            try:
-                snapshot = self._decode(line)
-            except (OSError, ValueError, TypeError) as exc:
-                snapshot = {"kind": "corrupt", "reason": f"{type(exc).__name__}: {exc}"}
-            self._stacks.setdefault(target, []).append(snapshot)
-            self._ids.setdefault(target, []).append(entry_id)
-            self._copies[entry_id] = copy
+        return live
 
     def _published_copy(self, path: Path, snapshot: Snapshot, taken: datetime) -> Path:
         """The snapshot's copy, published under the first free name."""
@@ -287,14 +277,16 @@ class UndoStore:
                 return candidate
         raise FileExistsError(str(candidate))
 
-    def _persist(self, path: Path, snapshot: Snapshot) -> str | None:
+    def _persist(self, path: Path, snapshot: Snapshot) -> UndoEntry:
         if self.directory is None:
-            return None
+            return (0, snapshot)
         taken = datetime.now()
-        copy: Path | None = None
+        preceding_id = 0
         try:
             with self._indexed() as index:
-                line: dict[str, Any] = {"op": "copy", "id": self._next_id(), "path": str(path),
+                entry_id = self._next_id()
+                preceding_id = int(entry_id) - 1
+                line: dict[str, Any] = {"op": "copy", "id": entry_id, "path": str(path),
                                         "ts": taken.timestamp()}
                 if snapshot is None:
                     line["kind"] = "missing"
@@ -321,12 +313,9 @@ class UndoStore:
                     raise ValueError("unsupported snapshot kind")
                 self._write_line(index, line)
         except OSError as exc:
-            if copy is not None:
-                _remove_copy(copy)
             self._notice(f'could not persist undo snapshot for {path}: {exc}')
-            return None
-        self._copies[line["id"]] = copy
-        return line["id"]
+            return (preceding_id, snapshot)
+        return entry_id
 
     def _cleanup_dirs(self, copy: Path) -> None:
         assert self.directory is not None
@@ -339,53 +328,68 @@ class UndoStore:
                 return
             directory = directory.parent
 
-    def _drop(self, entry_id: str) -> None:
-        """Record that a persisted entry is gone, then remove its copy."""
-        copy = self._copies.pop(entry_id, None)
-        try:
-            with self._indexed() as index:
-                self._write_line(index, {"op": "drop", "id": entry_id})
-            if copy is not None:
+    def _drop(self, index: int, line: dict[str, Any]) -> None:
+        self._write_line(index, {"op": "drop", "id": line["id"]})
+        if isinstance(line.get("copy"), str):
+            assert self.directory is not None
+            copy = self.directory / line["copy"]
+            try:
                 _remove_copy(copy)
                 self._cleanup_dirs(copy)
-        except OSError:
-            pass
+            except OSError:
+                pass
 
-    def record(self, path: Path, snapshot: Snapshot) -> None:
-        """Keep ``snapshot`` as the latest entry of ``path``."""
+    def record(self, path: Path, snapshot: Snapshot) -> UndoEntry:
+        """Keep a snapshot and return the entry so its caller can discard it."""
         with self._lock:
-            self._stacks.setdefault(path, []).append(snapshot)
-            entry_id = self._persist(path, snapshot)
-            self._ids.setdefault(path, []).append(entry_id)
+            entry = self._persist(path, snapshot)
+            if not isinstance(entry, str):
+                self._local.setdefault(path, []).append(entry)
+            return entry
 
-    def _pop(self, path: Path) -> tuple[bool, Snapshot]:
+    def discard(self, path: Path, entry: UndoEntry) -> None:
+        """Drop the entry that the failed change recorded."""
         with self._lock:
-            stack = self._stacks.get(path) or []
-            if not stack:
-                return False, None
-            snapshot = stack.pop()
-            ids = self._ids.get(path) or []
-            entry_id = ids.pop() if ids else None
-            if entry_id is not None and self.directory is not None:
-                self._drop(entry_id)
-            return True, snapshot
-
-    def discard(self, path: Path) -> None:
-        """Drop the latest entry for ``path``."""
-        self._pop(path)
+            if isinstance(entry, str):
+                with self._indexed() as index:
+                    line = self._live(path).get(entry)
+                    if line is not None:
+                        self._drop(index, line)
+            else:
+                local = self._local.get(path, [])
+                local[:] = [candidate for candidate in local if candidate is not entry]
 
     @contextmanager
     def restoring(self, path: Path):
-        """Consume the latest entry only on normal exit, once the restore made
-        under it is durable; retain it on restore errors."""
+        """Hold the shared index from selection through restore and drop."""
         with self._lock:
-            stack = self._stacks.get(path) or []
-            found = bool(stack)
-            yield found, stack[-1] if found else None
-            if found:
-                self._pop(path)
+            if self.directory is None:
+                with self._restore_entry(path, None) as entry:
+                    yield entry
+            else:
+                with self._indexed() as index, self._restore_entry(path, index) as entry:
+                    yield entry
 
-    def capture(self, path: Path, coverage: Coverage) -> None:
+    @contextmanager
+    def _restore_entry(self, path: Path, index: int | None):
+        local = self._local.get(path, [])
+        live = self._live(path)
+        latest = live[next(reversed(live))] if live else None
+        if local and (latest is None or local[-1][0] >= int(latest["id"])):
+            yield True, local[-1][1]
+            local.pop()
+        elif latest is not None:
+            try:
+                snapshot = self._decode(latest)
+            except (OSError, ValueError, TypeError) as exc:
+                snapshot = {"kind": "corrupt", "reason": f"{type(exc).__name__}: {exc}"}
+            yield True, snapshot
+            assert index is not None
+            self._drop(index, latest)
+        else:
+            yield False, None
+
+    def capture(self, path: Path, coverage: Coverage) -> UndoEntry:
         """Keep ``path``'s current state as its latest entry; a file's entry
         also keeps ``coverage``, what the model had seen of it."""
         try:
@@ -420,4 +424,4 @@ class UndoStore:
             reason = f'could not capture undo snapshot for {path}: {exc}'
             content = {"kind": "unavailable", "reason": reason}
             self._notice(reason)
-        self.record(path, content)
+        return self.record(path, content)

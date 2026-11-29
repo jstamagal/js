@@ -11,7 +11,9 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -190,6 +192,101 @@ def test_undo_keeps_every_snapshot(tmp_path):
     assert again.count(target) == 150
 
 
+def test_an_append_after_a_torn_undo_index_line_survives_reopen(tmp_path):
+    chat = _chat()
+    target = tmp_path / "file"
+    store = undo.UndoStore()
+    store.attach(chat.parent)
+    store.record(target, b"original")
+    with (chat.parent / paths.UNDO_INDEX).open("ab") as index:
+        index.write(b'{"op":"copy","id":')
+    store.attach(chat.parent)
+    store.record(target, b"changed")
+    store.attach(chat.parent)
+
+    with store.restoring(target) as entry:
+        assert entry == (True, b"changed")
+    with store.restoring(target) as entry:
+        assert entry == (True, b"original")
+
+
+def test_two_open_contexts_restore_latest_shared_entry_once(tmp_path):
+    chat = _chat()
+    target = tmp_path / "file"
+    target.write_bytes(b"original")
+    first, second = ToolContext(cwd=tmp_path), ToolContext(cwd=tmp_path)
+    first.configure_snapshot_store(chat)
+    second.configure_snapshot_store(chat)
+    first.snapshot(target)
+    target.write_bytes(b"first edit")
+    second.snapshot(target)
+    target.write_bytes(b"second edit")
+
+    fs.undo(str(target), context=first)
+    assert target.read_bytes() == b"first edit"
+    fs.undo(str(target), context=second)
+    assert target.read_bytes() == b"original"
+    assert first.undo.count(target) == second.undo.count(target) == 0
+
+
+def test_restore_without_exchange_leaves_a_nonempty_current_tree_in_place(tmp_path, monkeypatch):
+    chat = _chat()
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    child = tree / "file"
+    child.write_bytes(b"original")
+    context = ToolContext(cwd=tmp_path)
+    context.configure_snapshot_store(chat)
+    context.snapshot(tree)
+    child.write_bytes(b"changed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fs, "_exchange", lambda *_: False)
+        fs.undo(str(tree), context=context)
+        assert child.read_bytes() == b"changed"
+        assert context.undo.count(tree) == 1
+    fs.undo(str(tree), context=context)
+    assert child.read_bytes() == b"original"
+
+
+def test_restore_without_exchange_can_replace_a_file(tmp_path, monkeypatch):
+    target = tmp_path / "file"
+    target.write_bytes(b"original")
+    context = ToolContext(cwd=tmp_path)
+    context.snapshot(target)
+    target.write_bytes(b"changed")
+    monkeypatch.setattr(fs, "_exchange", lambda *_: False)
+
+    fs.undo(str(target), context=context)
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob(".file.undo-*"))
+
+
+def test_a_failed_replacement_without_exchange_keeps_the_current_file(tmp_path, monkeypatch):
+    target = tmp_path / "file"
+    target.write_bytes(b"original")
+    context = ToolContext(cwd=tmp_path)
+    context.snapshot(target)
+    target.write_bytes(b"changed")
+
+    def fail_restore(rename):
+        def operation(source, destination):
+            if destination == target and source.name.startswith(".file.undo-"):
+                raise OSError("injected replacement failure")
+            return rename(source, destination)
+        return operation
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fs, "_exchange", lambda *_: False)
+        patch.setattr(os, "rename", fail_restore(os.rename))
+        patch.setattr(os, "replace", fail_restore(os.replace))
+        fs.undo(str(target), context=context)
+        assert target.read_bytes() == b"changed"
+        assert context.undo.count(target) == 1
+    fs.undo(str(target), context=context)
+    assert target.read_bytes() == b"original"
+
+
 def test_a_directory_restore_that_fails_leaves_the_current_tree_whole(tmp_path, monkeypatch):
     chat = _chat()
     tree = paths.user_home() / "tree"
@@ -236,7 +333,8 @@ def test_an_open_chat_reads_its_images_with_the_cache_gone(tmp_path):
     assert media.load(part) == data
 
 
-def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path):
+@pytest.mark.parametrize("rotated", [False, True])
+def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path, rotated):
     data = b"\x89PNG" + os.urandom(16)
     part = media.store(data, "image/png")
     parent = _chat()
@@ -252,9 +350,14 @@ def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path):
     assert str(parent.parent) not in parent.read_text()
     memory.append_message(parent, {"role": "user", "content": "go on"})
     last = [json.loads(line) for line in parent.read_text().splitlines()][-1]["id"]
+    if rotated:
+        for path in rotate.chat_files(parent):
+            archive.archive_file(path, "xz")
+        assert archive.is_archived(spilled)
 
     branch = session_catalog.branch_session(parent, last, cwd=tmp_path)
 
+    assert archive.is_archived(spilled) == rotated
     image = paths.image_path(branch.parent, part["sha256"])
     assert image.stat().st_ino == paths.image_path(parent.parent, part["sha256"]).stat().st_ino
     copied = branch.parent / paths.TOOL_RESULTS_DIR / "result-1.txt"
@@ -294,6 +397,35 @@ def test_two_chats_of_one_name_get_their_own_workspaces(tmp_path):
     assert session_store.work_dir("agent", first) == one
 
 
+def test_two_openers_share_the_workspace_even_if_the_first_pauses_after_open(tmp_path, monkeypatch):
+    chat = _chat()
+    record = chat.parent / paths.WORKSPACE_FILE
+    opened = threading.Event()
+    proceed = threading.Event()
+    real_open = os.open
+
+    def pause_first_open(path, flags, *args, **kwargs):
+        fd = real_open(path, flags, *args, **kwargs)
+        if path == record and flags & os.O_CREAT and not opened.is_set():
+            opened.set()
+            if not proceed.wait(5):
+                os.close(fd)
+                raise TimeoutError("workspace test did not release the first opener")
+        return fd
+
+    monkeypatch.setattr(os, "open", pause_first_open)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(session_store.work_dir, "agent", chat)
+        try:
+            assert opened.wait(5)
+            second = pool.submit(session_store.work_dir, "agent", chat).result(timeout=5)
+        finally:
+            proceed.set()
+        assert first.result(timeout=5) == second
+    assert session_store.work_dir("agent", chat) == second
+    assert list(second.parent.iterdir()) == [second]
+
+
 @pytest.mark.parametrize("name", ["", ".", "..", "a/b", " lead", "trail ", "nul\0", "tab\tbed",
                                   "\udcff", "session.jsonl", "x" * 256])
 def test_a_name_that_cannot_be_used_as_given_is_refused(tmp_path, name):
@@ -307,6 +439,18 @@ def test_a_name_is_used_exactly_as_given(tmp_path):
     folder = paths.sessions_root() / "-p"
     session = config.resolve_session_file(folder, "Ça va?", create=True)
     assert session == folder / "Ça va?" / "session.jsonl"
+
+
+def test_a_dot_prefixed_chat_is_discovered_live_and_rotated(tmp_path):
+    folder = paths.sessions_root() / "-p"
+    session = config.resolve_session_file(folder, ".quiet", create=True)
+    assert session in session_store.chats()
+    os.utime(session, (0, 0))
+    assert session in rotate.plan(rotate.Age(older=True, seconds=1), open_files=set()).sessions
+
+    archive.archive_file(session, "xz")
+    session.parent.rmdir()
+    assert session in session_store.chats()
 
 
 # --- ACP ----------------------------------------------------------------------------

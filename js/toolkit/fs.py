@@ -21,6 +21,7 @@ from .path_hints import no_such_file
 from .reads import require_read
 from .results import truncate
 from .sanitize import int_or_default
+from .undo import UndoEntry
 from .wiki.helpers import run
 
 _TEXT_EXTS = {
@@ -78,11 +79,10 @@ def _trash_command() -> str | None:
     return None
 
 
-def _snapshot_remove_target(context: ToolContext, target: Path) -> None:
+def _snapshot_remove_target(context: ToolContext, target: Path) -> UndoEntry:
     if target.is_symlink():
-        context.undo.record(target, {"kind": "symlink", "target": os.readlink(target)})
-        return
-    context.snapshot(target)
+        return context.undo.record(target, {"kind": "symlink", "target": os.readlink(target)})
+    return context.snapshot(target)
 
 
 def _delete_target_no_follow(target: Path) -> None:
@@ -800,14 +800,14 @@ def remove(path: str, permanent: bool | None = False, context: ToolContext | Non
         if size > maximum:
             # Past the trash limit the delete is permanent and confirmed; a
             # snapshot would hold the whole tree in memory for the session.
-            context.undo.record(target, {"kind": "unavailable",
-                                         "reason": f"{target} was over TRASH_BYTES_MAX when removed"})
+            entry = context.undo.record(target, {"kind": "unavailable",
+                                                 "reason": f"{target} was over TRASH_BYTES_MAX when removed"})
         else:
-            _snapshot_remove_target(context, target)
+            entry = _snapshot_remove_target(context, target)
         if not permanent:
             error = _trash_target(target, context)
             if error:
-                context.undo.discard(target)
+                context.undo.discard(target, entry)
                 return error
             _view(path=str(target), trashed=True)
             return f"trashed {target}"
@@ -826,11 +826,9 @@ def undo(path: str, context: ToolContext | None = None) -> str:
     # write/patch key snapshots under resolve_path (follows symlinks); remove keys
     # under the no-follow abspath. Try both so undo finds the snapshot either laid it.
     target = context.resolve_path(path, write=True)
-    if not context.undo.count(target):
-        no_follow = _resolve_path_no_follow(context, path, write=True)
-        if context.undo.count(no_follow):
-            target = no_follow
     try:
+        if not context.undo.count(target):
+            target = _resolve_path_no_follow(context, path, write=True)
         with context.undo.restoring(target) as (found, previous):
             if not found:
                 return f"ERROR: no snapshot available for {target}"
@@ -909,11 +907,7 @@ def _remove_entry(path: Path) -> None:
 
 
 def _put_in_place(target: Path, build) -> None:
-    """``target`` becomes what ``build(aside)`` makes at a name beside it
-    (nothing, with no ``build``), swapped in by a rename once it is built
-    and fsynced, so a stop at any point leaves the current entry or the
-    restored one whole. The parent's entries are fsynced before this
-    returns."""
+    """Stage a restore beside the target and publish it with one rename."""
     parent = target.parent
     parent.mkdir(parents=True, exist_ok=True)
     present = target.exists() or target.is_symlink()
@@ -927,24 +921,19 @@ def _put_in_place(target: Path, build) -> None:
         build(aside)
         if not aside.is_symlink():
             _fsync_path(aside)
-        if present and _exchange(aside, target):
-            _fsync_path(parent)
-            _remove_entry(aside)
-        elif present:
-            # No exchange here: the current entry is set aside first, so the
-            # restored one is renamed onto a free name; both stay whole.
-            old = parent / f".{target.name}.undo-old-{secrets.token_hex(4)}"
-            os.rename(target, old)
-            os.rename(aside, target)
-            _fsync_path(parent)
-            _remove_entry(old)
-        else:
-            os.rename(aside, target)
-        _fsync_path(parent)
+        exchanged = present and _exchange(aside, target)
+        if not exchanged:
+            # POSIX replacement works for files and empty directories of
+            # compatible types. A failed rename leaves the target in place.
+            os.replace(aside, target)
     except BaseException:
         with contextlib.suppress(OSError):
             _remove_entry(aside)
         raise
+    _fsync_path(parent)
+    if exchanged:
+        with contextlib.suppress(OSError):
+            _remove_entry(aside)
 
 
 def _build_file(path: Path, data: bytes, mode: int | None) -> None:

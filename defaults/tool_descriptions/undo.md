@@ -6,9 +6,11 @@ snapshots without modes restore content only.
 {{#if patch}}
 One multi-edit `patch` call is one snapshot.
 {{/if}}
-Each successful restore pops one snapshot; filesystem errors retain it for
-retry. An unusable snapshot (including failed capture) is discarded with an
-error without changing the path; call again to reach an older entry. Snapshots
+Each successful restore pops one snapshot. Filesystem errors retain it for
+retry. Replacing a nonempty directory in place requires atomic rename
+exchange support from the filesystem. An unusable snapshot (including failed
+capture) is discarded with an error without changing the path. Call again
+to reach an older entry. Snapshots
 survive a restart of a saved session. This is not git and does not touch
 repository history.
 
