@@ -175,6 +175,7 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     moved = home.with_name(f"{home.name}-{datetime.date.today().isoformat()}")
     tarball = init_home.tarball_name(moved, home.parent)
     assert not moved.exists()
+    assert list(home.parent.glob(f"{moved.name}.recovery-*.tar.gz")) == []
     held = _members(tarball)
     assert {name.removeprefix(moved.name + "/"): body for name, body in held.items()} == before
     with tarfile.open(tarball, "r:gz") as tar:
@@ -548,7 +549,8 @@ def test_startup_accepts_a_file_at_the_optional_schedule_log_path(where):
 
 
 @pytest.mark.parametrize("change", ["unlink", "overwrite", "replace"])
-def test_archive_remains_recoverable_if_public_path_changes_during_cleanup(where, monkeypatch, change):
+@pytest.mark.parametrize("when", ["during cleanup", "after final read"])
+def test_archive_remains_recoverable_if_public_path_changes(where, monkeypatch, change, when):
     _work, home = where
     assert _init(home) == 0
     (home / "jsrc").write_bytes(b"first file")
@@ -557,29 +559,53 @@ def test_archive_remains_recoverable_if_public_path_changes_during_cleanup(where
     moved = _moved(home)
     archive = init_home.tarball_name(moved, home.parent)
     unlink = Path.unlink
+    signature = init_home._archive_signature
     _answer(monkeypatch, "yes\n")
+
+    def change_archive():
+        if change == "unlink":
+            unlink(archive)
+        elif change == "overwrite":
+            info = archive.stat()
+            with archive.open("r+b") as stream:
+                stream.write(b"bad!")
+            os.utime(archive, ns=(info.st_atime_ns, info.st_mtime_ns))
+        else:
+            replacement = archive.with_suffix(".new")
+            replacement.write_bytes(b"replacement")
+            replacement.replace(archive)
 
     def change_archive_after_first_removal(path, *args, **kwargs):
         unlink(path, *args, **kwargs)
         if path == moved / "etc" / "other":
-            if change == "unlink":
-                unlink(archive)
-            elif change == "overwrite":
-                info = archive.stat()
-                with archive.open("r+b") as stream:
-                    stream.write(b"bad!")
-                os.utime(archive, ns=(info.st_atime_ns, info.st_mtime_ns))
-            else:
-                replacement = archive.with_suffix(".new")
-                replacement.write_bytes(b"replacement")
-                replacement.replace(archive)
+            change_archive()
 
-    monkeypatch.setattr(Path, "unlink", change_archive_after_first_removal)
+    def change_archive_after_final_read(path, **kwargs):
+        result = signature(path, **kwargs)
+        if path == archive and not moved.exists() and result.digest == published.digest and not changed:
+            changed.append(True)
+            change_archive()
+        return result
+
+    changed = []
+    def confirm(_moved):
+        nonlocal published
+        published = signature(archive)
+        return True
+
+    published = None
+    if when == "during cleanup":
+        monkeypatch.setattr(Path, "unlink", change_archive_after_first_removal)
+    else:
+        monkeypatch.setattr(init_home, "_delete_agreed", confirm)
+        monkeypatch.setattr(init_home, "_archive_signature", change_archive_after_final_read)
     assert _init(home, "-a") == (0 if change == "unlink" else 1)
     assert not moved.exists()
     recovery = list(home.parent.glob(f"{moved.name}.recovery-*.tar.gz"))
     if change == "unlink":
-        assert recovery == []
+        independent, = recovery
+        assert independent.stat().st_ino != archive.stat().st_ino
+        assert independent.read_bytes() == archive.read_bytes()
         verified = archive
     else:
         verified, = recovery
@@ -608,3 +634,53 @@ def test_verify_compares_tar_mtime_at_pax_precision(where, monkeypatch, change_m
     assert _init(home, "-a") == int(change_mtime)
     assert moved.exists() == change_mtime
     assert init_home.tarball_name(moved, home.parent).exists() != change_mtime
+
+
+def test_overwriting_restored_archive_cannot_change_recovery_copy(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"recover me")
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, home.parent)
+    remove = init_home.remove_archived
+    sync = init_home._sync_dir
+    _answer(monkeypatch, "yes\n")
+
+    def remove_and_unlink(*args):
+        result = remove(*args)
+        public.unlink()
+        return result
+
+    def sync_and_overwrite(directory):
+        if not moved.exists() and public.exists():
+            recovery, = directory.glob(f"{moved.name}.recovery-*.tar.gz")
+            assert public.stat().st_ino != recovery.stat().st_ino
+            public.write_bytes(b"overwritten")
+        sync(directory)
+
+    monkeypatch.setattr(init_home, "remove_archived", remove_and_unlink)
+    monkeypatch.setattr(init_home, "_sync_dir", sync_and_overwrite)
+    assert _init(home, "-a") == 1
+    assert not moved.exists()
+    assert public.read_bytes() == b"overwritten"
+    recovery, = home.parent.glob(f"{moved.name}.recovery-*.tar.gz")
+    assert _members(recovery)[f"{moved.name}/jsrc"] == b"recover me"
+
+
+def test_directory_mtime_changed_before_cleanup_is_preserved(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    directory = home / "empty"
+    directory.mkdir()
+    timestamp = 1_701_234_567_123_456_789
+    os.utime(directory, ns=(timestamp, timestamp))
+    moved = _moved(home)
+
+    def confirm(_moved):
+        os.utime(moved / directory.name, ns=(timestamp, timestamp + 1))
+        return True
+
+    monkeypatch.setattr(init_home, "_delete_agreed", confirm)
+    assert _init(home, "-a") == 1
+    assert (moved / directory.name).stat().st_mtime_ns == timestamp + 1
+    assert not (moved / "jsrc").exists()

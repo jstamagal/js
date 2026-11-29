@@ -920,9 +920,11 @@ home is left whole and `js init` exits 1. Once the tarball is good it asks
 `Delete ~/.js-YYYY-MM-DD? [y/N]`; only `y` or `yes` removes the moved home, and
 without a terminal it is kept. After confirmation, js copies the verified
 tarball to a private recovery file before removing any archived paths. If the
-public tarball disappears during cleanup, js restores it from that copy. If
-the public path contains a changed or replacement file, js keeps the verified
-copy at the reported recovery path and exits 1.
+public tarball disappears during cleanup, js restores it and keeps the
+independent recovery copy. If the public path contains a changed or replacement
+file, js reports the verified recovery path and exits 1. When the original
+public tarball passes the final check, js removes the temporary recovery copy.
+Any later deletion of the public tarball is outside the cleanup operation.
 
 `--full` is for a project and is refused in the home. `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your

@@ -360,6 +360,7 @@ def _written(staged: Path) -> None:
 class ArchiveSignature:
     stamp: tuple[int, int, int, int, int]
     digest: bytes
+    ctime_ns: int = field(compare=False)
 
 
 def _open_for_check(path: Path):
@@ -380,7 +381,7 @@ def _archive_signature(path: Path, *, copy_to=None) -> ArchiveSignature:
         after = path.lstat()
         if (_stamp(before), before.st_ctime_ns) != (_stamp(after), after.st_ctime_ns):
             raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=path))
-    return ArchiveSignature(_stamp(after), digest.digest())
+    return ArchiveSignature(_stamp(after), digest.digest(), after.st_ctime_ns)
 
 
 def write_tarball(moved: Path, directory: Path) -> tuple[Path, str, dict[str, ArchivedPath], ArchiveSignature]:
@@ -421,37 +422,53 @@ def _sync_dir(directory: Path) -> None:
         os.close(fd)
 
 
-def _keep_recovery(public: Path, signature: ArchiveSignature) -> Path:
-    """Sync a private, independent copy before any source files are removed."""
-    fd, name = tempfile.mkstemp(prefix=f"{public.name.removesuffix('.tar.gz')}.recovery-",
-                                suffix=".tar.gz", dir=public.parent)
-    recovery = Path(name)
+def _copy_verified(source: Path, signature: ArchiveSignature, prefix: str) -> tuple[Path, ArchiveSignature]:
+    """Sync an independent private copy of the verified bytes."""
+    fd, name = tempfile.mkstemp(prefix=prefix, suffix=".tar.gz", dir=source.parent)
+    copy = Path(name)
     try:
         with os.fdopen(fd, "wb") as stream:
-            if _archive_signature(public, copy_to=stream) != signature:
-                raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=public))
+            if _archive_signature(source, copy_to=stream) != signature:
+                raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=source))
             stream.flush()
             os.fsync(stream.fileno())
-        _sync_dir(recovery.parent)
+            info = os.fstat(stream.fileno())
+        _sync_dir(copy.parent)
     except BaseException:
-        recovery.unlink(missing_ok=True)
+        copy.unlink(missing_ok=True)
         raise
-    return recovery
+    return copy, ArchiveSignature(_stamp(info), signature.digest, info.st_ctime_ns)
 
 
-def _finish_recovery(public: Path, signature: ArchiveSignature, recovery: Path) -> bool:
-    """Restore a missing public archive or report where the recovery copy remains."""
+def _check_public(path: Path, expected: ArchiveSignature) -> None:
+    checked = _archive_signature(path)
+    info = path.lstat()
+    if checked != expected or (_stamp(info), info.st_ctime_ns) != (checked.stamp, checked.ctime_ns):
+        raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=path))
+
+
+def _restore_public(public: Path, recovery: Path, signature: ArchiveSignature) -> None:
+    staged, staged_signature = _copy_verified(recovery, signature, ".archive-restore-")
+    try:
+        os.link(staged, public)
+        _sync_dir(public.parent)
+        _check_public(public, staged_signature)
+    finally:
+        staged.unlink()
+
+
+def _finish_recovery(
+    public: Path, signature: ArchiveSignature, recovery: Path, recovery_signature: ArchiveSignature
+) -> bool:
+    """Retire the recovery copy after the healthy public archive passes its final check."""
     try:
         try:
-            current = _archive_signature(public)
+            _check_public(public, signature)
         except FileNotFoundError:
-            os.link(recovery, public)
-            _sync_dir(public.parent)
-            msgs.say(msgs.INIT_HOME_ARCHIVE_RESTORED, path=public)
+            _restore_public(public, recovery, recovery_signature)
+            msgs.say(msgs.INIT_HOME_ARCHIVE_RESTORED, path=public, recovery=recovery)
         else:
-            if current != signature:
-                raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=public))
-        recovery.unlink()
+            recovery.unlink()
     except OSError as exc:
         msgs.warn(msgs.INIT_HOME_RECOVERY_KEPT, path=recovery, error=exc)
         return False
@@ -485,6 +502,12 @@ def remove_archived(moved: Path, held: dict[str, ArchivedPath]) -> list[Path]:
     """Remove from ``moved`` each file and symlink a checked tarball holds,
     when its metadata and contents still match, then the archived directories
     left empty. Return the paths left behind."""
+    # Removing children changes directory mtimes. Check all the directory
+    # stamps before the first unlink, then recheck identity before rmdir.
+    removable_dirs = {name for name, path in _walk(moved).items()
+                      if (archived := held.get(name)) is not None
+                      and stat.S_ISDIR(archived.info.st_mode)
+                      and _stamp(path.lstat()) == _stamp(archived.info)}
     left: list[Path] = []
     for top, dirs, files in os.walk(moved, topdown=False):
         for name in files + [d for d in dirs if Path(top, d).is_symlink()]:
@@ -495,9 +518,13 @@ def remove_archived(moved: Path, held: dict[str, ArchivedPath]) -> list[Path]:
             else:
                 left.append(path)
         directory = Path(top)
-        archived = held.get(_member(moved, directory))
+        member = _member(moved, directory)
+        if member not in removable_dirs:
+            left.append(directory)
+            continue
+        archived = held[member]
         info = directory.lstat()
-        if archived is None or not os.path.samestat(info, archived.info) or info.st_mode != archived.info.st_mode:
+        if not os.path.samestat(info, archived.info) or info.st_mode != archived.info.st_mode:
             left.append(directory)
             continue
         try:
@@ -616,7 +643,8 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
         msgs.say(msgs.INIT_HOME_KEPT, moved=moved)
         return 0
     try:
-        recovery = _keep_recovery(made, signature)
+        recovery_prefix = f"{made.name.removesuffix('.tar.gz')}.recovery-"
+        recovery, recovery_signature = _copy_verified(made, signature, recovery_prefix)
     except OSError as exc:
         msgs.warn(msgs.INIT_HOME_REMOVE_UNVERIFIED, moved=moved, error=exc)
         return 1
@@ -626,7 +654,7 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
         msgs.warn(msgs.INIT_HOME_REMOVE_FAILED, moved=moved, error=exc)
         return 1
     finally:
-        archive_ok = _finish_recovery(made, signature, recovery)
+        archive_ok = _finish_recovery(made, signature, recovery, recovery_signature)
     if left:
         msgs.warn(msgs.INIT_HOME_LEFT, moved=moved, paths=msgs.plural(len(left), "path"))
         return 1
