@@ -17,10 +17,9 @@ Three forms:
   tarball. The tarball is written under a temporary name, fsynced, read
   back whole and compared byte for byte with the renamed home (`verify`),
   and linked into place. After confirmation, the published tarball is
-  checked again, then only what it was checked to hold, unchanged since,
-  is removed.
-  A tarball that fails any of that is removed and the renamed home is left
-  whole.
+  checked again and copied to a private recovery file. Only unchanged,
+  archived paths are removed. The recovery file protects the backup while
+  cleanup runs.
 
 Something other than a directory where the layout has one, and anything at
 `jsrc`, is left alone in every form. No form runs git.
@@ -38,6 +37,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -223,8 +223,8 @@ def _feed(stream, *hashers) -> None:
 
 
 def _read_tarball(tarball: Path, by_member: dict[str, Path], starts: dict[str, os.stat_result], hasher) -> tuple[list[str], set[str], dict[str, bytes | str]]:
-    """Read ``tarball`` from start to end: each member's kind, size and link
-    target checked against the path it was written from, and every regular
+    """Read ``tarball`` from start to end: each member checked against the
+    path it was written from, and every regular
     file's bytes, in member order, fed to ``hasher``. The regular files in
     that order, every member, and their file digests or symlink targets."""
     files: list[str] = []
@@ -263,8 +263,13 @@ def _read_tarball(tarball: Path, by_member: dict[str, Path], starts: dict[str, o
                     else:
                         raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=member.name))
                     mode = stat.S_IMODE(member.mode)
-                    if (_on_disk(path) != held or stat.S_IMODE(starts[member.name].st_mode) != mode
-                            or stat.S_IMODE(path.lstat().st_mode) != mode):
+                    original = starts[member.name]
+                    current = path.lstat()
+                    # tarfile stores PAX mtimes as floats. Match that precision,
+                    # and keep the full on-disk nanoseconds for the deletion check.
+                    if (_on_disk(path) != held or stat.S_IMODE(original.st_mode) != mode
+                            or stat.S_IMODE(current.st_mode) != mode
+                            or original.st_mtime != member.mtime or current.st_mtime != member.mtime):
                         raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=member.name))
                     seen.add(member.name)
             while stream.read(_CHUNK):
@@ -315,7 +320,7 @@ def _compare(tarball: Path, moved: Path, make_hasher) -> tuple[str, dict[str, Ar
 def verify(tarball: Path, moved: Path) -> tuple[str, dict[str, ArchivedPath]]:
     """The equivalent of `gzip -t` and `tar --compare`: read ``tarball``
     from start to end and compare every member with the path in ``moved``
-    it was written from, for kind, permissions, size, symlink target and bytes. Every
+    it was written from, for kind, permissions, mtime, size, symlink target and bytes. Every
     path in ``moved`` is in the tarball and nothing else is. Raises
     Incomplete when any of that fails; else returns the name of the hash
     the bytes were compared with, and the verified members' metadata and
@@ -361,14 +366,17 @@ def _open_for_check(path: Path):
     return open(path, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK))
 
 
-def _archive_signature(path: Path) -> ArchiveSignature:
-    """Identify the tarball inode and its compressed bytes."""
+def _archive_signature(path: Path, *, copy_to=None) -> ArchiveSignature:
+    """Identify the tarball inode and compressed bytes, optionally copying them."""
     with _open_for_check(path) as stream:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode):
             raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=path))
         digest = hashlib.sha256()
-        _feed(stream, digest)
+        while chunk := stream.read(_CHUNK):
+            digest.update(chunk)
+            if copy_to is not None:
+                copy_to.write(chunk)
         after = path.lstat()
         if (_stamp(before), before.st_ctime_ns) != (_stamp(after), after.st_ctime_ns):
             raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=path))
@@ -411,6 +419,43 @@ def _sync_dir(directory: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def _keep_recovery(public: Path, signature: ArchiveSignature) -> Path:
+    """Sync a private, independent copy before any source files are removed."""
+    fd, name = tempfile.mkstemp(prefix=f"{public.name.removesuffix('.tar.gz')}.recovery-",
+                                suffix=".tar.gz", dir=public.parent)
+    recovery = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            if _archive_signature(public, copy_to=stream) != signature:
+                raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=public))
+            stream.flush()
+            os.fsync(stream.fileno())
+        _sync_dir(recovery.parent)
+    except BaseException:
+        recovery.unlink(missing_ok=True)
+        raise
+    return recovery
+
+
+def _finish_recovery(public: Path, signature: ArchiveSignature, recovery: Path) -> bool:
+    """Restore a missing public archive or report where the recovery copy remains."""
+    try:
+        try:
+            current = _archive_signature(public)
+        except FileNotFoundError:
+            os.link(recovery, public)
+            _sync_dir(public.parent)
+            msgs.say(msgs.INIT_HOME_ARCHIVE_RESTORED, path=public)
+        else:
+            if current != signature:
+                raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=public))
+        recovery.unlink()
+    except OSError as exc:
+        msgs.warn(msgs.INIT_HOME_RECOVERY_KEPT, path=recovery, error=exc)
+        return False
+    return True
 
 
 def _still_archived(path: Path, archived: ArchivedPath) -> bool:
@@ -571,8 +616,7 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
         msgs.say(msgs.INIT_HOME_KEPT, moved=moved)
         return 0
     try:
-        if _archive_signature(made) != signature:
-            raise Incomplete(msgs.INIT_HOME_ARCHIVE_CHANGED.text(path=made))
+        recovery = _keep_recovery(made, signature)
     except OSError as exc:
         msgs.warn(msgs.INIT_HOME_REMOVE_UNVERIFIED, moved=moved, error=exc)
         return 1
@@ -581,7 +625,9 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
     except OSError as exc:
         msgs.warn(msgs.INIT_HOME_REMOVE_FAILED, moved=moved, error=exc)
         return 1
+    finally:
+        archive_ok = _finish_recovery(made, signature, recovery)
     if left:
         msgs.warn(msgs.INIT_HOME_LEFT, moved=moved, paths=msgs.plural(len(left), "path"))
         return 1
-    return 0
+    return 0 if archive_ok else 1

@@ -199,6 +199,10 @@ for a larger target, since that deletion cannot be undone. Permanent deletion
 works without a trash command or trash directory. Removal snapshots targets
 at or below the configured limit for `undo`. Symlinks are removed as symlinks.
 
+With `REMOVE_TRASH off`, every removal is direct, even with `permanent=false`.
+Targets above `TRASH_BYTES_MAX` are deleted without a restorable snapshot.
+Confirm with the operator before removing a target above that limit.
+
 ### `undo`
 
 Restores the latest snapshot for a path.

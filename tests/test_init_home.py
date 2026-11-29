@@ -545,3 +545,66 @@ def test_startup_accepts_a_file_at_the_optional_schedule_log_path(where):
 
     assert _init(home) == 0
     assert log_dir.read_text() == "operator data"
+
+
+@pytest.mark.parametrize("change", ["unlink", "overwrite", "replace"])
+def test_archive_remains_recoverable_if_public_path_changes_during_cleanup(where, monkeypatch, change):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"first file")
+    (home / "etc" / "other").write_bytes(b"other file")
+    before = _files(home)
+    moved = _moved(home)
+    archive = init_home.tarball_name(moved, home.parent)
+    unlink = Path.unlink
+    _answer(monkeypatch, "yes\n")
+
+    def change_archive_after_first_removal(path, *args, **kwargs):
+        unlink(path, *args, **kwargs)
+        if path == moved / "etc" / "other":
+            if change == "unlink":
+                unlink(archive)
+            elif change == "overwrite":
+                info = archive.stat()
+                with archive.open("r+b") as stream:
+                    stream.write(b"bad!")
+                os.utime(archive, ns=(info.st_atime_ns, info.st_mtime_ns))
+            else:
+                replacement = archive.with_suffix(".new")
+                replacement.write_bytes(b"replacement")
+                replacement.replace(archive)
+
+    monkeypatch.setattr(Path, "unlink", change_archive_after_first_removal)
+    assert _init(home, "-a") == (0 if change == "unlink" else 1)
+    assert not moved.exists()
+    recovery = list(home.parent.glob(f"{moved.name}.recovery-*.tar.gz"))
+    if change == "unlink":
+        assert recovery == []
+        verified = archive
+    else:
+        verified, = recovery
+        assert archive.read_bytes().startswith(b"bad!" if change == "overwrite" else b"replacement")
+    assert stat.S_IMODE(verified.stat().st_mode) == 0o600
+    assert {name.removeprefix(moved.name + "/"): body
+            for name, body in _members(verified).items()} == before
+
+
+@pytest.mark.parametrize("change_mtime", [False, True])
+def test_verify_compares_tar_mtime_at_pax_precision(where, monkeypatch, change_mtime):
+    _work, home = where
+    assert _init(home) == 0
+    path = home / "jsrc"
+    timestamp = 1_701_234_567_123_456_789
+    os.utime(path, ns=(timestamp, timestamp))
+    moved = _moved(home)
+    if change_mtime:
+        def change(_staged):
+            later = timestamp + 1_000_000_000
+            os.utime(moved / path.name, ns=(timestamp, later))
+
+        monkeypatch.setattr(init_home, "_written", change)
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == int(change_mtime)
+    assert moved.exists() == change_mtime
+    assert init_home.tarball_name(moved, home.parent).exists() != change_mtime
