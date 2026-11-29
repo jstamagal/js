@@ -27,8 +27,8 @@ behind an OpenAI-shaped endpoint such as CLIProxyAPI, which places the cache
 breakpoints itself. OpenAI's cache is automatic, with a retention the
 provider decides, and its Responses API takes no output cap under 16, so no
 GPT route is refreshed. A request with a fixed thinking budget
-(`THINKING_BUDGET`) is not replayed: a one-token cap changes the thinking
-the request asks for, and with it what the cache holds.
+(`THINKING_BUDGET` or raw enabled thinking) is not replayed: a one-token cap
+changes the thinking the request asks for, and with it what the cache holds.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from typing import Any
 from . import (
     messages as msgs,
     model_client,
+    request_params,
     routing,
     settings as _settings,
     stream_transport,
@@ -119,7 +120,8 @@ def not_replayable(request: CachedRequest) -> str | None:
     wire = routing.resolve_wire(request.provider_id, base_url=request.base_url, model_id=request.model)
     if wire.anthropic and not _settings.knob(request.settings, "ANTHROPIC_PROMPT_CACHE"):
         return msgs.KEEPALIVE_WHY_CACHE_OFF.words()
-    if request.thinking_budget is not None:
+    thinking = request_params.effective_extra_body(request.extra).get("thinking")
+    if request.thinking_budget is not None or (isinstance(thinking, dict) and thinking.get("type") == "enabled"):
         return msgs.KEEPALIVE_WHY_BUDGET.words()
     return None
 

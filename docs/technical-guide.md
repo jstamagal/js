@@ -777,8 +777,8 @@ cache breakpoints itself to a translated Claude request (system block and
 last message) and, on an OAuth login, gives
 them the 1h ttl, so there `COMPACTION_CACHE_TTL 3600` matches what the
 provider does and costs one refresh an hour. A request with `THINKING_BUDGET`
-set is not replayed: a one-token cap changes the budget, and a thinking change
-invalidates the cached messages. OpenAI caches automatically, keeps entries
+or raw enabled thinking is not replayed: a one-token cap changes the budget,
+and a thinking change invalidates the cached messages. OpenAI caches automatically, keeps entries
 for a retention it decides, and its Responses API takes no output cap under
 16, so no GPT route is refreshed.
 

@@ -104,6 +104,30 @@ def test_a_request_whose_thinking_a_one_token_cap_would_change_is_not_refreshed(
     assert cache_keepalive.not_replayable(_request(thinking_budget=8000)) is not None
 
 
+_ENABLED_THINKING = {"type": "enabled", "budget_tokens": 2048}
+_DISABLED_THINKING = {"type": "disabled"}
+
+
+@pytest.mark.parametrize(("extra", "effective"), [
+    ({"thinking": _ENABLED_THINKING}, _ENABLED_THINKING),
+    ({"extra_body": {"thinking": _ENABLED_THINKING}}, _ENABLED_THINKING),
+    ({"thinking": _ENABLED_THINKING, "extra_body": {"thinking": _DISABLED_THINKING}}, _ENABLED_THINKING),
+    ({"thinking": _DISABLED_THINKING, "extra_body": {"thinking": _ENABLED_THINKING}}, _DISABLED_THINKING),
+])
+def test_idle_eligibility_uses_the_effective_raw_thinking_a_regular_turn_sends(monkeypatch, extra, effective):
+    model = "claude-opus-5-5"
+    normal = _send(monkeypatch, model=model, provider="anthropic", base="http://claude.test",
+                   effort="high", max_out=4096, extra=extra)
+    assert normal["max_tokens"] == 4096
+    assert normal["thinking"] == effective
+
+    request = replace(_request(model=model, provider_id="anthropic"), extra=extra)
+    idle = _Idle(request=request)
+    idle.route = (request.model, request.provider_id, request.base_url, request.api_key, {})
+    idle.at(DELAY)
+    assert bool(idle.sent) == (effective["type"] == "disabled")
+
+
 def test_the_anthropic_wire_with_caching_off_is_not_refreshed():
     request = _request(model="claude-opus-5-5", provider_id="anthropic", settings_={"ANTHROPIC_PROMPT_CACHE": False})
     assert cache_keepalive.not_replayable(request) is not None

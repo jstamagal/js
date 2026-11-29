@@ -219,6 +219,51 @@ def test_the_worker_repairs_a_recent_catalog_without_release_dates(monkeypatch, 
     assert not model_metadata.catalog_is_stale(model_metadata.current_catalog_status())
 
 
+@pytest.mark.parametrize("lookup_kind", ["image", "price"])
+def test_an_overlapping_lookup_cant_cache_old_data_in_the_new_catalog(monkeypatch, tmp_path, lookup_kind):
+    now = datetime.now(tz=UTC)
+    _bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, now)
+    old_time = now - timedelta(days=1)
+    _write_metadata_db(custom, generated_at=old_time.isoformat())
+    model_metadata.reset_caches()
+    old_read, finish_old_read = Event(), Event()
+
+    def read_model():
+        path = Path(os.environ["MODELDOTDEV_DATABASE_PATH"])
+        new_catalog = model_metadata._status_from_db(path).generated_at == now
+        if not new_catalog:
+            old_read.set()
+            assert finish_old_read.wait(5)
+        return SimpleNamespace(
+            id="test-model", provider_id="openai",
+            modalities=SimpleNamespace(input=["text", "image"] if new_catalog else ["text"]),
+            cost=[SimpleNamespace(input=2 if new_catalog else 1, min_context=0)],
+        )
+
+    monkeypatch.setattr(model_metadata.modelsdotdev, "iter_models", lambda: iter([read_model()]))
+    monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", lambda _name: read_model())
+
+    def lookup():
+        if lookup_kind == "image":
+            return model_metadata.accepts_image_input("test-model")
+        return model_metadata.model_prices("test-model", "openai")[0].input
+
+    assert model_metadata.ensure_fresh_catalog().generated_at == old_time
+    old, new = (False, True) if lookup_kind == "image" else (1, 2)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(lookup)
+        try:
+            assert old_read.wait(5)
+            replacement = custom.with_suffix(".tmp")
+            _write_metadata_db(replacement, generated_at=now.isoformat())
+            replacement.replace(custom)
+            assert model_metadata.ensure_fresh_catalog().generated_at == now
+        finally:
+            finish_old_read.set()
+        assert pending.result() == old
+    assert lookup() == new
+
+
 def test_concurrent_launchers_share_one_refresh_claim(monkeypatch, tmp_path):
     claim = tmp_path / "refresh.claim"
     monkeypatch.setattr(model_metadata, "_refresh_claim_path", lambda: claim)

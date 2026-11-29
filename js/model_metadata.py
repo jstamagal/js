@@ -23,8 +23,9 @@ from contextlib import closing
 from contextvars import ContextVar
 from dataclasses import astuple, dataclass
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
+from functools import lru_cache, wraps
 from pathlib import Path
+from threading import RLock
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -104,15 +105,40 @@ def _takes_image(model: Any) -> bool:
     )
 
 
+_catalog_lock = RLock()
+_catalog_generation = 0
+
+
+def _catalog_cache(maxsize: int):
+    """Keep a lookup that spans a refresh in the generation it started in."""
+    def decorate(read):
+        @lru_cache(maxsize=maxsize)
+        def cached(generation, *args, **kwargs):
+            return read(*args, **kwargs)
+
+        @wraps(read)
+        def lookup(*args, **kwargs):
+            with _catalog_lock:
+                generation = _catalog_generation
+            return cached(generation, *args, **kwargs)
+
+        lookup.cache_clear = cached.cache_clear
+        return lookup
+    return decorate
+
+
 def reset_caches() -> None:
     """Drop every catalog lookup and probe answer held; the next lookup reads again."""
-    _all_models.cache_clear()
-    lookup_limits.cache_clear()
-    _model_prices.cache_clear()
-    _accepts_image_input.cache_clear()
-    _image_inputs.cache_clear()
-    _probe_answers.clear()
-    _checked.clear()
+    global _catalog_generation
+    with _catalog_lock:
+        _catalog_generation += 1
+        _all_models.cache_clear()
+        lookup_limits.cache_clear()
+        _model_prices.cache_clear()
+        _accepts_image_input.cache_clear()
+        _image_inputs.cache_clear()
+        _probe_answers.clear()
+        _checked.clear()
 
 
 _ROWS_VERSION = 1
@@ -158,7 +184,7 @@ def _save_rows(stamp: list, rows: tuple[_ModelRow, ...]) -> None:
         pass
 
 
-@lru_cache(maxsize=1)
+@_catalog_cache(maxsize=1)
 def _all_models() -> tuple[_ModelRow, ...]:
     """Every catalog model as the row js matches against. Reading the catalog
     builds an object a model, so the rows are kept in the cache directory and
@@ -263,7 +289,7 @@ def accepts_image_input(model_id: str, *, refresh=None) -> bool | None:
     return _accepts_image_input(model_id)
 
 
-@lru_cache(maxsize=256)
+@_catalog_cache(maxsize=256)
 def _accepts_image_input(model_id: str) -> bool | None:
     wanted = _bare_model_name(model_id)
     if not wanted:
@@ -274,7 +300,7 @@ def _accepts_image_input(model_id: str) -> bool | None:
     return _image_inputs().get(wanted)
 
 
-@lru_cache(maxsize=1)
+@_catalog_cache(maxsize=1)
 def _image_inputs() -> dict[str, bool]:
     """Every catalog model's bare name, and whether any model by that name
     takes image input."""
@@ -560,9 +586,10 @@ def refresh_catalog(*, force: bool = False) -> CatalogStatus:
     output = _custom_db_path()
     output.parent.mkdir(parents=True, exist_ok=True)
     _generate_database(output=output)
-    _activate_database(output)
-    status = record_refreshed(output)
-    reset_caches()
+    with _catalog_lock:
+        _activate_database(output)
+        status = record_refreshed(output)
+        reset_caches()
     return status
 
 
@@ -596,20 +623,24 @@ def ensure_fresh_catalog(*, force: bool = False) -> CatalogStatus | None:
     stale one is used as it is while a process of its own refreshes it, and
     the lookups read the new one once it lands. ``force`` refreshes here and
     raises when that fails."""
-    db = paths.file_stamp(_custom_db_path())
-    if _seen_db != [db]:
-        if _seen_db:
-            reset_caches()
-        _seen_db[:] = [db]
-    key = (str(_custom_db_path()), db, paths.file_stamp(_status_file_path()),
-           _policy("MODEL_CATALOG_AUTO_REFRESH"), _policy("MODEL_CATALOG_AGE_MAX"))
-    checked = _checked.get(key)
-    if not force and checked is not None and time.monotonic() - checked[0] < CATALOG_CHECK_S:
-        return checked[1]
-    status = _ensure_fresh_catalog(force=force)
-    _checked.clear()
-    _checked[key] = (time.monotonic(), status)
-    return status
+    if force:
+        return _ensure_fresh_catalog(force=True)
+    with _catalog_lock:
+        path = _custom_db_path()
+        db = (path, paths.file_stamp(path))
+        key = (db, paths.file_stamp(_status_file_path()),
+               _policy("MODEL_CATALOG_AUTO_REFRESH"), _policy("MODEL_CATALOG_AGE_MAX"))
+        checked = _checked.get(key)
+        if checked is not None and time.monotonic() - checked[0] < CATALOG_CHECK_S:
+            return checked[1]
+        status = _ensure_fresh_catalog(force=False)
+        if _seen_db != [db]:
+            if _seen_db:
+                reset_caches()
+            _seen_db[:] = [db]
+        _checked.clear()
+        _checked[key] = (time.monotonic(), status)
+        return status
 
 
 def _ensure_fresh_catalog(*, force: bool) -> CatalogStatus | None:
@@ -724,7 +755,7 @@ def _is_wrapper_request(catalog_id: str, request: str) -> bool:
     return not tail or not (tail[0].isalnum() or tail[0] in "-.")
 
 
-@lru_cache(maxsize=512)
+@_catalog_cache(maxsize=512)
 def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits | None:
     """Resolve exact IDs, routed names and newest dated family aliases.
 
@@ -866,7 +897,7 @@ def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ..
     return _model_prices(model_id, provider_id)
 
 
-@lru_cache(maxsize=256)
+@_catalog_cache(maxsize=256)
 def _model_prices(model_id: str, provider_id: str | None) -> tuple[Any, ...] | None:
     names = [f"{candidate}:{model_id}" for candidate in _provider_candidates(provider_id, include_sdk=False)]
     bare_model, bare_provider = _normalize_request(model_id, provider_id)
