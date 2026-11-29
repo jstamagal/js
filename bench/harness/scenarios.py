@@ -365,11 +365,11 @@ async def _redraw_case(visible: bool) -> dict:
         children.attach(app)
         scrollback.append("".join(_coloured_line(n) for n in range(3000)))
         scrollback.flush()
-        main = (lambda level: screen.ScreenReasoningDisplay(loop, scrollback, app, level),
+        main = (lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level),
                 lambda markdown: display.Display(sys.stdout.write, live=screen.ScreenLive(loop, scrollback, app),
                                                  flush=sys.stdout.flush),
-                lambda: screen.ScreenExchange(loop, scrollback, app))
-        renders: list[float] = []
+                lambda: screen.ScreenExchange(loop, scrollback))
+        renders: list[tuple[float, float]] = []  # (start, end) of each render
         render = app.renderer.render
 
         def timed_render(*args, **kwargs):
@@ -377,7 +377,7 @@ async def _redraw_case(visible: bool) -> dict:
             try:
                 return render(*args, **kwargs)
             finally:
-                renders.append(time.perf_counter() - start)
+                renders.append((start, time.perf_counter()))
 
         app.renderer.render = timed_render
         lags: list[float] = []
@@ -390,27 +390,29 @@ async def _redraw_case(visible: bool) -> dict:
                 lags.append(time.perf_counter() - start - 0.005)
 
         async def typist() -> None:
-            # A key is on screen at the first render that ends after the
-            # input buffer holds it.
+            # A key is on screen when the first render that starts after the
+            # input buffer took it ends.
             buffer = app.layout.current_buffer
+            landed: list[float] = []
+            buffer.on_text_changed += lambda _buffer: landed.append(time.perf_counter())
             while not stop.is_set():
                 await asyncio.sleep(REDRAW_KEY_S)
                 if len(buffer.text) > 60:
                     buffer.reset()
-                typed, want = time.perf_counter(), len(buffer.text) + 1
+                landed.clear()
+                typed = time.perf_counter()
                 pipe.send_text("x")
-                while len(buffer.text) < want and not stop.is_set():
+                shown = None
+                while shown is None and not stop.is_set():
                     await asyncio.sleep(0.001)
-                drawn = len(renders)
-                while len(renders) == drawn and not stop.is_set():
-                    await asyncio.sleep(0.001)
-                if not stop.is_set():
-                    keys.append(time.perf_counter() - typed)
+                    shown = next((end for start, end in renders[-10:] if start >= landed[0]), None) if landed else None
+                if shown is not None:
+                    keys.append(shown - typed)
 
         async def driven() -> dict:
             await asyncio.sleep(0.5)
             streams = []
-            with screen.capture_stdio(loop, scrollback, app):
+            with screen.capture_stdio(loop, scrollback):
                 for i in range(REDRAW_WORKERS):
                     window = children.open({"agent": f"worker-{i}", "provider": "fake", "model": "fake-model",
                                             "session_file": ""})
@@ -437,8 +439,8 @@ async def _redraw_case(visible: bool) -> dict:
                 cpu, wall = time.thread_time() - cpu, time.perf_counter() - wall
                 result = {
                     "renders_per_s": round((app.render_counter - drawn_before) / wall, 1),
-                    "render_ms_mean": statistics.mean(renders) * 1000 if renders else 0.0,
-                    "render_cpu_pct": sum(renders) / wall * 100,
+                    "render_ms_mean": statistics.mean(end - start for start, end in renders) * 1000 if renders else 0.0,
+                    "render_cpu_pct": sum(end - start for start, end in renders) / wall * 100,
                     "main_thread_cpu_pct": cpu / wall * 100,
                     "chunks_per_s": round(counts[0] / wall),
                     "loop_lag_p50_ms": statistics.median(lags) * 1000 if lags else 0.0,

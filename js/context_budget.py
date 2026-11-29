@@ -9,12 +9,12 @@ compact?".
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
 import math
 import operator
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -142,9 +142,28 @@ def estimate_text_tokens(text: Any, *, chars_per_token: float = 4.0) -> int:
     return _estimate_str(s, chars_per_token if chars_per_token > 0 else 4.0)
 
 
-# The same system prompt and tool schemas are estimated on every turn.
-@functools.lru_cache(maxsize=256)
+# Each model call estimates its whole history again, twice, and every agent
+# running does so for its own: what was counted is kept, by the text's hash
+# and length, so an entry holds no reference to the text. The oldest entry
+# goes first once `_ESTIMATED_MAX` are kept.
+_ESTIMATED: dict[tuple[int, int, float], int] = {}
+_ESTIMATED_MAX = 65536
+_ESTIMATED_LOCK = threading.Lock()
+
+
 def _estimate_str(s: str, ratio: float) -> int:
+    key = (hash(s), len(s), ratio)
+    found = _ESTIMATED.get(key)
+    if found is None:
+        found = _count_str(s, ratio)
+        with _ESTIMATED_LOCK:
+            if len(_ESTIMATED) >= _ESTIMATED_MAX:
+                del _ESTIMATED[next(iter(_ESTIMATED))]
+            _ESTIMATED[key] = found
+    return found
+
+
+def _count_str(s: str, ratio: float) -> int:
     char_floor = math.ceil(len(s) / ratio)
     lexical = 0
     for match in _TOKENISH_RE.finditer(s):

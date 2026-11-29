@@ -206,12 +206,7 @@ def test_prints_in_a_writing_context_land_in_that_window(monkeypatch):
     async def main():
         loop = asyncio.get_running_loop()
         main_sb, other = screen_scrollback.Scrollback(), screen_scrollback.Scrollback()
-
-        class App:
-            def invalidate(self):
-                pass
-
-        out = screen._ScreenStdout(loop, main_sb, App(), None)
+        out = screen._ScreenStdout(loop, main_sb, None)
         out.write("one\n")
         with screen.writing(other):
             out.write("two\n")

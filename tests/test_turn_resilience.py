@@ -346,6 +346,9 @@ class _ScrollbackLive:
     def commit(self, rendered):
         self.scrollback.answer_commit(rendered)
 
+    def shown(self):
+        return True
+
 
 def test_text_streamed_before_a_turn_fails_stays_on_the_screen(tmp_path, monkeypatch):
     from js import display

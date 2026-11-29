@@ -181,3 +181,19 @@ def test_non_ascii_word_characters_are_counted():
 def test_ascii_estimates_do_not_move():
     for text, expected in (("hello world " * 50, 150), ('{"a":1}' * 100, 700), ("x = foo(bar, baz)\n" * 30, 240)):
         assert context_budget.estimate_text_tokens(text) == expected, text
+
+
+def test_each_distinct_text_is_counted_once_however_many_histories_are_estimated(monkeypatch):
+    counted: list[str] = []
+    count = context_budget._count_str
+    monkeypatch.setattr(context_budget, "_ESTIMATED", {})
+    monkeypatch.setattr(context_budget, "_count_str", lambda s, ratio: counted.append(s) or count(s, ratio))
+    histories = [[{"role": "tool", "content": f"agent {a} result {i} " * 20} for i in range(100)] for a in range(16)]
+
+    first = [context_budget.estimate_messages_tokens(history) for history in histories]
+    contents = len(counted)
+    again = [context_budget.estimate_messages_tokens(history) for history in histories]
+
+    assert again == first
+    assert len(counted) == contents
+    assert contents >= 16 * 100

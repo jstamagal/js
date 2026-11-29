@@ -84,6 +84,81 @@ records, each synced to disk.
   JSON-encoded with no trace sink or debug log to write them to. The
   transcript log wrote and flushed a line at a time.
 
+## Redraws while subagents stream
+
+With 8 task workers and their helpers streaming, a live REPL's main thread
+was 30-50% busy (py-spy, 6 s at 50 Hz): two thirds of the busy samples were
+prompt_toolkit's renderer, almost all of the streaming went into windows
+that were not on screen, and everything shares the one event loop, so that
+time came out of typing and every agent's stream. `just harnessbench redraw`
+reproduces it: eight subagent windows on a 60x200 screen, each fed
+reasoning, a Markdown answer, tool exchanges and printed rows every 10 ms
+through the screen's own writers, a key typed at the prompt every 100 ms,
+for 6 s; window 1 idle, then streaming too. On yoda (Ryzen 9 9950X),
+2026-11-29, the mean of two runs; "before" is c66e9146.
+
+| window 1 idle | before | after |
+|---|---|---|
+| main thread, % of a core | 28.6 | 11.8 |
+| renders a second | 25.3 | 18.8 |
+| time in renders, % of a core | 18.1 | 8.3 |
+| one render | 7.1 ms | 4.4 ms |
+| loop lag, 99th percentile | 13.7 ms | 3.4 ms |
+| key to screen, median / worst | 8.1 / 45 ms | 4.4 / 34 ms |
+
+| window 1 streaming too | before | after |
+|---|---|---|
+| main thread, % of a core | 28.5 | 17.9 |
+| renders a second | 26.5 | 26.9 |
+| one render | 6.0 ms | 5.1 ms |
+| key to screen, median / worst | 6.9 / 57 ms | 4.6 / 36 ms |
+
+The main thread with window 1 idle, by the number of hidden windows
+streaming (`WINDOW_MAX` raised to 17 for 16): before 21%, 31% and 37% for
+2, 8 and 16; after 11%, 12% and 15%. The renders are the same at every
+count after (the status bar's throbber and the typed keys); what grows is
+each window keeping its own text.
+
+What it was:
+
+- **Every write asked for a redraw of the whole screen**, whichever window
+  it went to. The writers (`_ScreenStdout`, `ScreenLive`,
+  `ScreenReasoningDisplay`, `ScreenExchange`) each called
+  `app.invalidate()`, so any hidden window streaming kept the screen at
+  `SCREEN_REDRAWS_MAX` frames a second. Now the window asks
+  (`Windows._changed`): on screen it asks for a redraw, hidden it asks once,
+  to show the activity mark.
+- **Each chunk rebuilt the scrollback's prompt_toolkit Document**: the
+  whole text split into lines and joined again to trim it, then a new
+  Document, whose cache lookup hashes the whole text. The scrollback now
+  keeps its text and newline count itself and hands the text to its Buffer
+  once a frame, only for the windows on screen (`Scrollback.sync`, called
+  as `Windows.container` lays them out). Its control has no redraw events
+  of its own, so a frame's sync does not ask for another frame.
+- **Every frame re-parsed the colour escapes of every row it drew**, changed
+  or not; `AnsiLexer` keeps each row's fragments by its text. The scrollback
+  control also skips the search, selection and cursor highlighting an input
+  buffer has.
+- **A hidden window's live answer block was rendered as Markdown ten times a
+  second.** `Display` holds it back while its surface is not shown and
+  draws it at the first interval that finds it shown; finished blocks are
+  still committed as they end.
+- **The throbber's ten repaints a second ran whenever any subagent ran**,
+  though the bar draws a throbber only while the window on screen runs a
+  turn. It now ticks for that window alone.
+- **The status bar resolved its colours two or three times a frame**, each
+  time stat-ing the theme and fset files; it is once a frame now.
+- **Token estimates thrashed.** Each model call estimates its whole history
+  twice, and `_estimate_str` kept the last 256 texts, so with many agents
+  nothing hit: 16 agents of 120 messages took 155 ms for one estimate each,
+  on the event loop. Estimates are now kept for 65536 texts by hash and
+  length, holding no reference to the text: 1 ms once warm.
+
+Left alone: a render of an unchanged screen still costs about 4 ms on a
+60x200 terminal, most of it prompt_toolkit copying every cell of the
+scrollback window into its screen (`copy_line`); prompt_toolkit has no way
+to keep a window's cells between frames. Keys and the throbber pay it.
+
 ## The models.dev catalog
 
 A start that found the catalog older than `MODEL_CATALOG_AGE_MAX` downloaded

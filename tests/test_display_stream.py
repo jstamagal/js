@@ -48,6 +48,9 @@ class RecordingLive:
     def commit(self, rendered: str) -> None:
         self.events.append(("commit", rendered))
 
+    def shown(self) -> bool:
+        return True
+
 
 def _stream(text: str, sink: display.Display, size: int = 5) -> None:
     for start in range(0, len(text), size):
