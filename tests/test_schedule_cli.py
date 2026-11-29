@@ -326,12 +326,19 @@ def test_commented_cron_job_is_disabled(machine, prefix):
 
 
 @pytest.mark.parametrize("flag", ["-b", "-a"])
-def test_existing_cron_command_can_write_its_log_after_home_replacement(machine, tmp_path, monkeypatch, flag):
+@pytest.mark.parametrize("linked", [False, True])
+def test_existing_cron_command_can_write_its_log_after_home_replacement(machine, tmp_path, monkeypatch, flag, linked):
     monkeypatch.chdir(tmp_path)
     stored = _cron(machine)
     _script(machine["bin"] / "nice", 'shift 2; exec "$@"')
     _script(machine["js"], f'# {MARKER}\nprintf "%s\\n" "$*"')
     home = paths.default_home()
+    if linked:
+        target = home / "cron-logs"
+        target.mkdir(parents=True)
+        log_dir = paths.schedule_logs_dir(home)
+        log_dir.parent.mkdir(parents=True)
+        log_dir.symlink_to(target, target_is_directory=True)
     assert _js("rotate") == 0
     line = stored.read_bytes()
     job = schedule_cli.Job("rotate", home)

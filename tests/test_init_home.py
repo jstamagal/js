@@ -5,6 +5,7 @@ into one checked tarball."""
 from __future__ import annotations
 
 import datetime
+import errno
 import io
 import os
 import stat
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from js import entry, init_home, paths
+from js import entry, init_home, oslock, paths
 
 
 @pytest.fixture
@@ -176,7 +177,7 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     moved = home.with_name(f"{home.name}-{datetime.date.today().isoformat()}")
     tarball = init_home.tarball_name(moved, home.parent)
     assert not moved.exists()
-    assert list(home.parent.glob(f"{moved.name}.recovery-*.tar.gz")) == []
+    assert list(home.glob(".js-recovery-*")) == []
     held = _members(tarball)
     assert {name.removeprefix(moved.name + "/"): body for name, body in held.items()} == before
     with tarfile.open(tarball, "r:gz") as tar:
@@ -507,6 +508,7 @@ def test_confirmation_keeps_entire_home_if_published_archive_changes(where, monk
     monkeypatch.setattr(init_home, "_delete_agreed", confirm)
     assert _init(home, "-a") == 1
     assert _files(moved) == before
+    assert not list(home.glob(".js-recovery-*"))
 
 
 def test_archive_header_permissions_must_match_the_moved_file(where, monkeypatch):
@@ -602,7 +604,7 @@ def test_archive_remains_recoverable_if_public_path_changes(where, monkeypatch, 
         monkeypatch.setattr(init_home, "_archive_signature", change_archive_after_final_read)
     assert _init(home, "-a") == (0 if change == "unlink" else 1)
     assert not moved.exists()
-    recovery = list(home.parent.glob(f"{moved.name}.recovery-*.tar.gz"))
+    recovery = list(home.glob(".js-recovery-*/verified.tar.gz"))
     if change == "unlink":
         independent, = recovery
         assert independent.stat().st_ino != archive.stat().st_ino
@@ -654,7 +656,7 @@ def test_overwriting_restored_archive_cannot_change_recovery_copy(where, monkeyp
 
     def sync_and_overwrite(directory):
         if not moved.exists() and public.exists():
-            recovery, = directory.glob(f"{moved.name}.recovery-*.tar.gz")
+            recovery, = home.glob(".js-recovery-*/verified.tar.gz")
             assert public.stat().st_ino != recovery.stat().st_ino
             public.write_bytes(b"overwritten")
         sync(directory)
@@ -664,7 +666,7 @@ def test_overwriting_restored_archive_cannot_change_recovery_copy(where, monkeyp
     assert _init(home, "-a") == 1
     assert not moved.exists()
     assert public.read_bytes() == b"overwritten"
-    recovery, = home.parent.glob(f"{moved.name}.recovery-*.tar.gz")
+    recovery, = home.glob(".js-recovery-*/verified.tar.gz")
     assert _members(recovery)[f"{moved.name}/jsrc"] == b"recover me"
 
 
@@ -844,33 +846,157 @@ with open(sys.argv[1], "ab", buffering=0) as stream:
 
 
 @pytest.mark.parametrize("change", ["unlink", "replace"])
-def test_public_archive_checked_after_recovery_name_is_unlinked(where, monkeypatch, change):
+def test_public_archive_checked_after_recovery_name_is_retired(where, monkeypatch, change):
     _work, home = where
     assert _init(home) == 0
     (home / "victim").write_bytes(b"recover me")
     moved = _moved(home)
     public = init_home.tarball_name(moved, home.parent)
-    unlink = Path.unlink
+    rename = Path.rename
     _answer(monkeypatch, "yes\n")
 
-    def remove_recovery_then_change_public(path, *args, **kwargs):
-        unlink(path, *args, **kwargs)
-        if ".recovery-" in path.name:
+    def retire_recovery_then_change_public(path, destination):
+        result = rename(path, destination)
+        if destination.name == "verified.tar.gz":
             assert not moved.exists()
             if change == "unlink":
-                unlink(public)
+                public.unlink()
             else:
                 replacement = public.with_suffix(".new")
                 replacement.write_bytes(b"replacement")
                 replacement.replace(public)
+        return result
 
-    monkeypatch.setattr(Path, "unlink", remove_recovery_then_change_public)
+    monkeypatch.setattr(Path, "rename", retire_recovery_then_change_public)
     assert _init(home, "-a") == (0 if change == "unlink" else 1)
 
-    recovery, = home.parent.glob(f"{moved.name}.recovery-*.tar.gz")
+    recovery, = home.glob(".js-recovery-*/verified.tar.gz")
     assert recovery.stat().st_ino != public.stat().st_ino
     assert _members(recovery)[f"{moved.name}/victim"] == b"recover me"
     if change == "unlink":
         assert public.read_bytes() == recovery.read_bytes()
     else:
         assert public.read_bytes() == b"replacement"
+
+
+def test_archive_preserves_a_staging_file_from_an_earlier_attempt(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"home data")
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, home.parent)
+    partial = public.with_name(f".{public.name}.partial")
+    partial.write_bytes(b"earlier staging data")
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 1
+    assert partial.read_bytes() == b"earlier staging data"
+    assert (moved / "jsrc").read_bytes() == b"home data"
+
+
+def test_archive_with_a_long_multibyte_home_name(where, monkeypatch):
+    _work, base = where
+    home = base.with_name("é" * 111)
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archive data")
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 0
+    moved = _moved(home)
+    assert not moved.exists()
+    assert not list(home.glob(".js-recovery-*"))
+    assert _members(init_home.tarball_name(moved, home.parent))[f"{moved.name}/jsrc"] == b"archive data"
+
+
+def test_private_recovery_is_ready_in_the_new_home_before_cleanup(where, monkeypatch):
+    work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archive data")
+    destination = work / "archives"
+    destination.mkdir()
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, destination)
+    remove = init_home.remove_archived
+    _answer(monkeypatch, "yes\n")
+
+    def check_location(*args):
+        pending, = home.glob(".js-recovery-*/pending-*.tar.gz")
+        assert stat.S_IMODE(pending.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(pending.stat().st_mode) == 0o600
+        assert pending.stat().st_ino != public.stat().st_ino or pending.stat().st_dev != public.stat().st_dev
+        assert list(destination.iterdir()) == [public]
+        assert _members(pending)[f"{moved.name}/jsrc"] == b"archive data"
+        return remove(*args)
+
+    monkeypatch.setattr(init_home, "remove_archived", check_location)
+    assert _init(home, "-a", str(destination)) == 0
+    assert not list(home.glob(".js-recovery-*"))
+
+
+def test_failed_public_restoration_keeps_named_private_archive(where, monkeypatch, capsys):
+    work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archived")
+    public = work / "existing.tar.gz"
+    with tarfile.open(public, "w:gz") as tar:
+        tar.add(home / "jsrc", arcname="jsrc")
+    signature = init_home._archive_signature(public)
+    recovery, recovery_signature = init_home._prepare_recovery(home, public, signature)
+    public.unlink()
+    copy = init_home._copy_verified
+
+    def public_directory_is_full(source, signature, directory, prefix):
+        if directory == work:
+            raise OSError(errno.ENOSPC, "archive destination is full")
+        return copy(source, signature, directory, prefix)
+
+    monkeypatch.setattr(init_home, "_copy_verified", public_directory_is_full)
+    assert not init_home._finish_recovery(public, signature, recovery, recovery_signature)
+
+    retained, = home.glob(".js-recovery-*/verified.tar.gz")
+    assert _members(retained)["jsrc"] == b"archived"
+    assert str(retained) in capsys.readouterr().err
+    assert not public.exists()
+
+
+def test_empty_directory_is_rechecked_after_cleanup_preflight(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    empty = home / "empty"
+    empty.mkdir()
+    moved = _moved(home)
+    new_mtime = empty.stat().st_mtime_ns + 1
+    walk = os.walk
+    _answer(monkeypatch, "yes\n")
+
+    def walk_with_changed_mtime(top, *args, **kwargs):
+        if top == moved and kwargs.get("topdown") is False:
+            os.utime(moved / "empty", ns=(new_mtime, new_mtime))
+        return walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", walk_with_changed_mtime)
+    assert _init(home, "-a") == 1
+    assert (moved / "empty").stat().st_mtime_ns == new_mtime
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").is_file(), reason="requires Linux procfs")
+@pytest.mark.parametrize("readable", [True, False])
+def test_cleanup_requires_a_conclusive_descriptor_scan_without_a_lease(where, monkeypatch, readable):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archive data")
+    _answer(monkeypatch, "yes\n")
+
+    def cannot_read(_pid):
+        raise PermissionError(errno.EACCES, "cannot inspect descriptors")
+
+    monkeypatch.setattr(oslock, "try_read_lease", lambda _fd: None)
+    monkeypatch.setattr(oslock, "_process_ids", lambda: [os.getpid()])
+    if not readable:
+        monkeypatch.setattr(oslock, "_descriptors", cannot_read)
+    assert _init(home, "-a") == int(not readable)
+    moved = _moved(home)
+    if readable:
+        assert not moved.exists()
+    else:
+        assert (moved / "jsrc").read_bytes() == b"archive data"

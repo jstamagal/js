@@ -915,20 +915,21 @@ in the moved home, and a second one the same day gets `-2`, `-3`. `-a` writes
 the tarball, in DIR when one is named (it must be a writable directory outside
 the home, or nothing moves), under a temporary name, reads it back whole and
 compares every file byte for byte with the moved home, through `b3sum` when it
-is on PATH, else sha256. On failure, js removes the staging file, keeps the
-moved home whole and exits 1. A published tarball can remain if syncing its
-directory fails. Once the tarball is good it asks
-`Delete ~/.js-YYYY-MM-DD? [y/N]`; only `y` or `yes` removes the moved home, and
-without a terminal it is kept. After confirmation, js copies the verified
-tarball to a private recovery file before removing any archived paths. If the
-public tarball disappears during cleanup, js restores it and keeps the
-independent recovery copy. If restoration fails or the public path contains a
-changed or replacement file, js reports the verified recovery path and exits 1.
-For a healthy archive, js removes the recovery pathname, then checks the public
-tarball while the recovery file is still open. If that check fails, js can
-recreate the recovery copy from the open file. Later deletion of the public
-tarball is outside the cleanup operation. On systems with visible Linux procfs
-descriptors, cleanup leaves regular files open for writing in the moved home.
+is on PATH, else sha256. On failure, js removes any staging file it created
+for this attempt, keeps the moved home whole, and exits 1. A published tarball
+can remain if syncing its directory fails. Once the tarball is good it asks
+`Delete ~/.js-YYYY-MM-DD? [y/N]`. Cleanup requires a terminal and a `y` or `yes`.
+
+After confirmation, js checks the public tarball and copies it to a private
+directory in the replacement home. If the public tarball is missing or has
+changed before that copy is ready, js keeps the moved home whole and exits 1.
+During cleanup, the verified recovery archive stays named in the private
+directory. If the public tarball disappears, js restores it and reports both
+paths. If the public file changed or restoration fails, js reports the private
+recovery path and exits 1. Healthy completion removes the private copy after
+the final public check. Cleanup uses a Linux read lease where available and
+checks open descriptors through procfs otherwise. It keeps regular files when
+those checks find a writer or cannot rule one out.
 
 `--full` is for a project and is refused in the home. `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your
