@@ -1,6 +1,6 @@
 ---
 name: js-runtime-loop
-description: "How a js turn runs, from the user message to the final answer: runtime.run_turn_async, the model call and its retries (turn_call), streaming (turn_stream), tool-call normalization and parallel dispatch (tool_calls, tool_args, turn_dispatch), steering, ^C and what survives it, the events and `on` hooks, turn limits and output-cap recovery, %%PASS%%/%%LOOP%%/%%HALT%% and --loop (loop_controller), TurnSetting rows (turn_settings) and how they reach ToolContext and subagents, run_assembly and Conversation, and tracing a turn through debug.log / events.jsonl. Load it before you read, change, debug or test anything in js/runtime.py, js/turn_*.py, js/loop_controller.py, js/events.py, js/tool_calls.py, js/tool_args.py, js/conversation.py, js/run_assembly.py or js/debug_trace.py, or when someone asks why tools did or did not run in parallel, why a turn stopped, what a steer or ^C keeps, or how to drive a turn from Python."
+description: Trace or change a js turn from model streaming through tool dispatch, steering, cancellation, hooks and recovery. Includes driving a turn from Python.
 ---
 
 # js runtime loop

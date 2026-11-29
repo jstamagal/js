@@ -1,6 +1,6 @@
 ---
 name: js-sessions-and-history
-description: How js stores, finds, resumes and compacts conversations. Load it before you read or mine a js session (session.jsonl, session.txt, screen.log, debug.log), look for a past conversation or what an agent did in it, resume or name a session (--session, --last, --session-key, the Continue line), explain compaction, the context budget or cache accounting, or touch js/memory.py, session_*.py, conversation.py, compaction*.py, context_budget.py, turn_budget.py, transcript.py, attach.py, pastes.py, clipimage.py, prompt_history.py or messages.py. Also covers @path, -f, pastes and images, <js-reminder> injections, locks, logs and rotation.
+description: Find, inspect, resume and compact js chats. Covers session records, summaries, transcripts, logs, attached files, context accounting and rotation.
 paths:
   - session.jsonl
   - session.txt
@@ -137,8 +137,8 @@ lines: `reference/record-format.md`.
   pass `--agent` and `-C` yourself (the picker restores both). `/set` changes are
   not restored (`/save` writes them to jsrc), except `/set MODEL`, which records
   a `model_switch` like `/model`.
-- `-n`/`--no-save`: nothing is written; with `--session` it reads the history
-  only.
+- `-n`/`--no-save` skips saving a resumable chat. With `--session` it reads
+  existing history. Enabled logs can still record prompts and replies.
 
 There is no "diverged session" in js. A **branch** is a fork made from the
 picker (`branched_from` in its start record). `[Errno 116] session changed;

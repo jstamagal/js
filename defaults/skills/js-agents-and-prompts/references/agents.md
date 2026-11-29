@@ -20,8 +20,7 @@ without `.md`):
 | `agent.yaml` | the manifest |
 
 Every other file (`README.md`, `notes.md`, scripts, data) is ignored by the
-loader and is a fine place for helpers the prompts call
-(`!{sh "%%CURRENT_AGENT_DIR%%/helper.sh"}`). Subdirectories are ignored too,
+loader and is a fine place for helper scripts and data used by prompts. Subdirectories are ignored too,
 except as nested agents (below).
 
 The system prompt is every `*prompt.md` and `*env.md` file, sorted by

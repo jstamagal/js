@@ -1,6 +1,6 @@
 ---
 name: js-agents-and-prompts
-description: How js agents are defined, selected, prompted and run, and how to build control flow from them. Agent directories (NN-prompt.md, NN-env.md, N-user.md/N-agent.md exchanges, NN-benchmark.md, agent.yaml keys), layers (defaults/agents, ~/.js/etc/agents, project .js/etc/agents), -a foo:bar names, --list-agents, "matched no tool"; inline directives (!{sh}, ```!bash fences, !{file}, %%VARS%%, {{ENV}}, escapes, single pass, failures); %%PASS%%/%%LOOP%%/%%HALT%%, --loop; --bench; the task tool (model/reasoning choice, handles, poll/wait/send/kill, depth, worker chats), nested js runs, swarm. Load it before writing or editing a js agent or prompt file, before reading js/persona.py, js/promptexpand.py, js/agent_messages.py, js/bench.py or js/toolkit/subagents.py, when a raw %%VAR%% reaches a model or an inline expands to nothing, and whenever you orchestrate several js agents.
+description: Build or debug js agent directories, agent.yaml, prompt files, inline directives, startup exchanges, benchmark cases, loops, task workers and swarms.
 paths:
   - agent.yaml
   - "*-prompt.md"
@@ -62,7 +62,7 @@ Operator: %%PROMPT%%
 ## Facts (computed by js)
 
 ```!bash
-cd "%%CURRENT_PROJECT_ROOT%%" || { echo "FAILED: no project"; exit 0; }
+cd "$(git rev-parse --show-toplevel)" || exit 1
 echo "FILES $(git ls-files | wc -l)"
 echo "CHANGED $(git status --porcelain | wc -l)"
 ```
@@ -94,8 +94,8 @@ message with the facts already in it.
    then create a directory named `%%JS_WORK%%`. Keep variables out of
    backticks.
 6. **Only `%%VAR%%` is substituted inside code bodies**; `{{VAR}}` is not.
-   Use `$VAR` in the code. `%%VAR%%` is pasted unquoted: assign it once in
-   double quotes.
+   Read paths and arbitrary text from the environment or a file. In shell,
+   use `"$JS_HOME"` and `"$JS_WORK"` to access the home and chat workspace.
 7. **A failing block becomes nothing.** Non-zero exit with no stdout, a
    timeout (`INLINE_CODE_TIMEOUT`, 300 s) or an unknown subsystem expand to
    `""` with a stderr warning, and the run goes on. Print

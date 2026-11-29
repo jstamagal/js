@@ -29,7 +29,7 @@ set MCP_AGENT_POLICY {"reviewer": {"servers": {"deny": ["remote"]}, "tools": {"a
 
 **A bad value is silently ignored at run time.** Check it with `js --verify`, which prints the error. The field name in that message may be masked as `<set>`.
 
-**Where MCP is off:** `--no-mcp`, `--tools …`, `--no-tools`/`--chat`, `--pi-strict` and `--bare`, plus subagents with a tool ceiling and swarm members.
+**Where MCP is off:** `--no-mcp`, `--tools …`, `--no-tools`/`--chat`, `--pi-strict` and `--bare`, plus workers with a tool ceiling. A swarm member has a ceiling when its spec sets `tools`.
 
 **ACP clients** can pass `mcpServers`. They are converted and laid over `MCP_SERVERS` for that session.
 

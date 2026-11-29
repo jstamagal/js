@@ -1,6 +1,6 @@
 ---
 name: js-repl-screen
-description: How js's interactive REPL and its full-screen terminal UI work, and where each part lives in the source. Load it before you read, change, debug or test the REPL. That covers startup, the input loop, the turn queue and steering (STEER_MODE), slash commands and adding one, tab completion, key bindings and the keybindings file, the scrollback, status bar and /window subagent windows, how answers, reasoning, tool calls and usage lines are drawn, /fset formats, themes and colours, paste and clipboard images, screen.log, and driving the REPL from tests (tests/repl_driver.py). Also load it whenever someone says something "looks wrong on screen".
+description: Change or troubleshoot the js terminal REPL, slash commands, key bindings, steering, windows, scrollback, themes, rendering and terminal tests.
 ---
 
 # js REPL and screen

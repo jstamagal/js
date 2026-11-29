@@ -146,7 +146,9 @@ compaction commands.
 
 js includes eight reference skills for working with the harness. To make them
 available globally in other agents, run this from the checkout with Node.js
-and npx on PATH. Pass the agent IDs you use.
+and npx on PATH. Pass the agent IDs you use. Rerun after updating js to
+refresh the exported copies. js also discovers the copies in `~/.agents/skills`
+and gives them precedence over its stock guides.
 
 ```bash
 scripts/install-js-skills claude-code codex opencode

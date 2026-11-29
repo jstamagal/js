@@ -1,6 +1,6 @@
 ---
 name: js-tools
-description: Reference for the js tool system. Covers every tool js ships and what it is for; how an agent's tool surface is chosen (agent.yaml noun:modifier entries, tools.yaml tags and bans, eager/lazy, tool_discovery); result caps and spill files; the read-before-write and hash rules of read/write/patch; shell waits, handles and env filtering; kernel and toolbox (where saved tools live); skills discovery and loading; MCP servers; jev, lsp, fetch, browse, browser_probe; managed binaries in tools/bin; and the envctx environment reminder. Also how to add or change a tool, and how Claude Code tool names map to js. Load it before reading js/toolkit/, js/mcp/, tools/envctx.c or defaults/tool_descriptions/, and whenever a js tool refuses a call, a selector "matched no tool", or you are writing an agent's tools list.
+description: Configure and debug js tool selection, lazy discovery, file edits, shell and kernel jobs, saved tools, skills and MCP servers. Includes adding a tool.
 ---
 
 # js tools

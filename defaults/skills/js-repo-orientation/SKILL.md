@@ -1,6 +1,6 @@
 ---
 name: js-repo-orientation
-description: Map of the js repository (~/js, the owner's Python terminal LLM harness) - load FIRST when you must find where something lives in js and do not know where to look, before opening AGENTS.md, listing docs/ or tests/, or reading the justfile and pyproject to get your bearings. Covers the repo layout, a question-to-file index for every module in js/, js/toolkit/ and js/mcp/, where pre-refactor files (js/tools.py, js/toolkit/meta.py, process_net.py, kernel.py, codex_provider.py, hymem.py, tui.py, activity.py) went, which docs/ pages are stale, the justfile recipes, how to run one test and where the full suite runs, the worktree/PR/merge/`just install` workflow, and beads (`bd`) issues. Points to the sibling js-* skills for depth.
+description: Find source modules, tests, current docs and just recipes in the js repository. Covers the worktree, review and installation workflow.
 ---
 
 # js repository orientation

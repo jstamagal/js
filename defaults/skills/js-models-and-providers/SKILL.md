@@ -1,6 +1,6 @@
 ---
 name: js-models-and-providers
-description: How js picks, reaches and drives a model. Load it when you are writing or debugging a model string (`cpa/claude-opus-5-5`, `openrouter/...`, a bare id), using `-m`/`-u`/`JS_BASE_URL`, pointing js at a local llama-server/ollama/vLLM or any OpenAI- or Anthropic-compatible endpoint, adding a provider, running `js --login`/`--logout`/`--list-models`/`--list-providers --json`/`--list-logins --json`, finding which API-key env vars js reads, or working on js/providers.py, routing.py, logins.py, login_cli.py, endpoint_uri.py, model_client.py, request_params.py, reasoning.py, sampling.py, model_metadata.py, model_matching.py, retry.py, provider_errors.py, turn_call.py. Also covers reasoning effort (`-r`, per-model best fit), sampling flags and their precedence, OUTPUT_TOKENS_MAX, CONTEXT_SIZE, VISION, models.dev matching and its fallbacks, prompt caching, parallel tool calls, retries, "the model returned no answer", and `js generate` media models.
+description: Configure and debug js model routing, provider logins, endpoint URLs, reasoning, sampling, context limits, retries and media generation.
 ---
 
 # js models, providers and logins
