@@ -784,13 +784,14 @@ Refreshing stops for the rest of the idle stretch when the session has been
 idle `CACHE_KEEPALIVE_IDLE_MAX` seconds (0: no refreshes), when a refresh reads
 less than half its prompt from the cache, when a refresh fails, when the cache
 had already run out (the machine slept), and silently when the live model or
-provider changed. A history rewrite (`compaction.history_rewritten`) forgets
+provider changed. If the cache expires before the idle limit, the original
+compaction deadline still applies. A history rewrite (`compaction.history_rewritten`) forgets
 the recorded request. A turn records a new one and starts a new stretch.
 
 At the idle limit, with `CACHE_KEEPALIVE_COMPACTION` on and the last
 context at least `CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN` tokens, the keepalive
 queues `conversation.idle_compact_async` on the turn queue, where it runs as a
 turn does (^C cancels it) and summarizes the history, so the request that ends
-the idle stretch writes a small prompt. The summary request is the plain-text
-`<conversation>` shape, not the conversation's own prefix, so it does not read
-the cache; it costs the same whether the cache is warm or not.
+the idle stretch writes a small prompt. With `COMPACTION_REUSE_CACHE` enabled and matching history and route, the
+summarizer can replay the conversation prefix. It uses a plain-text transcript
+when replay is unavailable. Cache expiry can change the cost of replay.

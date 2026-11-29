@@ -472,6 +472,7 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
     except Exception as e:  # noqa: BLE001
         msgs.say(msgs.FAILED, error=network_display.error_text(e))
         if isinstance(e, OSError) and e.errno == errno.ESTALE:
+            cache_keepalive.forget(runtime.T.STOCK_CONTEXT)
             state.messages = M.load_replay_messages(turn_cfg.session_file)
             return
         if _turn_has_progress(state.messages, user_message):

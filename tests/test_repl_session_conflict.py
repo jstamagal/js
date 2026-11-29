@@ -27,7 +27,11 @@ def test_repl_reloads_stale_session_and_accepts_next_turn(tmp_path, monkeypatch)
     def turn(turn_cfg, system, messages, telemetry, **kwargs):
         requests.append([dict(message) for message in messages])
         messages.append({"role": "assistant", "content": f"reply {len(requests)}"})
+        if len(requests) == 2:
+            assert runtime.T.STOCK_CONTEXT.cached_request is None
         if len(requests) == 1:
+            from test_cache_keepalive import _request
+            runtime.T.STOCK_CONTEXT.cached_request = _request(model=turn_cfg.model)
             external = {"kind": "message", "version": 1, "ts": 1,
                         "message": {"role": "assistant", "content": "external answer"}}
             with cfg.session_file.open("a") as stream:
