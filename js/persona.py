@@ -49,6 +49,9 @@ class PromptSpec:
     # whether or not it was applied; `for_model` compares against it.
     model_profile: model_profiles.ModelProfile | None = None
     tool_aliases: dict[str, str] = field(default_factory=dict)
+    # agent.yaml `description:`: one line on what job the agent suits, shown
+    # by --list-agents and in the task tool's list of agents.
+    description: str = ""
 
     def __post_init__(self) -> None:
         if not self.source:
@@ -93,7 +96,8 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
     return tuple(AgentExchange(number, **numbered[number]) for number in sorted(numbered))
 
 
-_MANIFEST_KEYS = ("model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools", "skills", "models", "aliases")
+_MANIFEST_KEYS = ("description", "model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools",
+                  "skills", "models", "aliases")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
@@ -184,6 +188,14 @@ def _coerce_tool_aliases(path: Path, raw: Any) -> dict[str, str]:
     return raw
 
 
+def _coerce_description(path: Path, raw: Any) -> str:
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError(f"{path}: description must be a string")
+    return " ".join(raw.split())
+
+
 def _coerce_model(raw: Any) -> str:
     model = str(raw or "").strip()
     return "" if model.lower() == model_profiles.INHERIT else model
@@ -269,6 +281,7 @@ def load_agent_manifest(manifest_path: Path) -> PromptSpec:
         )
     return PromptSpec(
         system="",
+        description=_coerce_description(manifest_path, manifest.get("description")),
         tool_selectors=_coerce_tool_selectors(manifest_path, manifest.get("tools")),
         tool_aliases=_coerce_tool_aliases(manifest_path, manifest.get("aliases")),
         sampling=model_profiles.coerce_sampling(manifest_path, manifest.get("sampling")),

@@ -141,10 +141,32 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
     assert set(seen["tools"]) == {"plan", "tool_discovery"}
 
 
-def test_task_requires_named_agent_id(tmp_path):
-    actual = task(["work"], context=ToolContext(cwd=tmp_path))
+@pytest.mark.parametrize(("setting", "expected"), [(None, "worker"), ("helper", "helper")])
+def test_a_task_that_names_no_agent_runs_the_subagent_agent(monkeypatch, tmp_path, setting, expected):
+    # SUBAGENT_AGENT, stock `worker`, is the agent of a call without agent_id.
+    prompt_dir(tmp_path, "worker", body="WORKER SYSTEM\n")
+    prompts = prompt_dir(tmp_path, "helper", body="HELPER SYSTEM\n")
+    context = ToolContext(cwd=tmp_path)
+    context.config = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    if setting is not None:
+        context.subagent_agent = setting
+    seen = []
 
-    assert actual == "ERROR: task requires agent_id"
+    async def stream(**kwargs):
+        seen.append(kwargs["messages"][0].parts[0].text)
+        return _fake_stream_result("ok")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+
+    assert task(["work"], context=context) == "ok"
+    assert f"{expected.upper()} SYSTEM" in seen[0]
+
+
+def test_a_task_with_no_agent_and_no_subagent_agent_is_refused(tmp_path):
+    context = ToolContext(cwd=tmp_path)
+    context.subagent_agent = ""
+
+    assert task(["work"], context=context).startswith("ERROR: task requires agent_id")
 
 
 @pytest.mark.parametrize("outcome", ["success", "error", "cancel"])

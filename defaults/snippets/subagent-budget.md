@@ -1,0 +1,1 @@
+You may start {{LEFT}} subagents of your own ({{LIMITS}}); they run on your model and effort unless their agent.yaml names its own. Each one is a fresh context you must brief and wait for: hand one only a separable piece of work you cannot do as well yourself, and do the rest directly.

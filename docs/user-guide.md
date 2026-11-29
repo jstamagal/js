@@ -1206,7 +1206,8 @@ is asleep does not stall a start.
 
 js looks up each full agent name in stock `defaults/agents/`, home `agents/`,
 and project `.js/etc/agents/`. The nearest matching agent supplies all its files.
-`js --list-agents` lists the names available across those layers.
+`js --list-agents` lists the names available across those layers, each with
+its `agent.yaml` `description:` when it has one (`--json` gives the names).
 
 Within an agent, `*-prompt.md` and `*-env.md` files concatenate in filename
 order. `NN-user.md` and `NN-agent.md` seed exchanges; a user file whose last

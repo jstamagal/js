@@ -207,6 +207,11 @@ class Worker:
                 found.extend(worker.descendants())
         return found
 
+    def started_count(self) -> int:
+        """How many subagents its turns have started: the workers of every job
+        it opened (`subagent_budget`, SUBAGENT_CHILDREN_MAX)."""
+        return sum(len(job.workers) for job in list(self.children))
+
     def descendant_jobs(self) -> list[TaskJob]:
         found: list[TaskJob] = []
         for job in list(self.children):
@@ -330,6 +335,9 @@ class Worker:
             if len(text) > POLL_TEXT_CHARS:
                 text = "..." + text[-POLL_TEXT_CHARS:]
             lines.append("latest text: " + text.replace("\n", "\n  "))
+        below = len(self.descendants())
+        if below:
+            lines.append(f"started {below} subagent(s) of its own")
         if self.inbox:
             lines.append(f"{len(self.inbox)} message(s) waiting for its next model call")
         if self.session_file is not None:
@@ -410,6 +418,9 @@ class TaskJob:
         self.parent = parent
         # False for a call that waits for its subagents and returns their result.
         self.background = background
+        # SUBAGENT_TREE_MAX of the tree it is the root of, as the call that
+        # opened it had it; 0 is none (`subagent_budget`).
+        self.tree_max = 0
         self.started = time.monotonic()
         self.finished_at: float | None = None
         self.future: concurrent.futures.Future[str] = concurrent.futures.Future()
@@ -493,13 +504,6 @@ _SEQ = 0
 # Called with each background job once it has settled, from whichever thread
 # settled it. The REPL sets it to wake the main agent for a result nobody has read.
 listener: Callable[[TaskJob], None] | None = None
-
-
-def _next_id() -> str:
-    global _SEQ
-    with _JOBS_LOCK:
-        _SEQ += 1
-        return f"t{_SEQ}"
 
 
 def _settled_root(job: TaskJob) -> bool:
@@ -612,26 +616,44 @@ def open_job(
     background: bool = True,
     results_dir: Path | None = None,
     labels: list[str] | tuple[str, ...] = (),
+    admit: Callable[[], str | None] | None = None,
+    tree_max: int = 0,
 ) -> TaskJob:
     """A new job for ``indexed_items``, in the tree under ``parent``.
     ``labels`` say what the items are for, in order; an item without one is
-    labelled from its prompt (`task_label`). ``results_dir`` is where a background job's result is kept,
-    the chat's `tool-results/`."""
-    job_id = _next_id()
-    result_path = (paths.tool_results_dir() if results_dir is None else results_dir) / f"task-{job_id}-{secrets.token_hex(4)}.txt"
-    job = TaskJob(job_id, agent_id, len(indexed_items), depth, result_path, owner,
-                  parent=parent, background=background)
-    job.workers = [Worker(job, idx, str(item), labels[n] if n < len(labels) else "")
-                   for n, (idx, item) in enumerate(indexed_items)]
+    labelled from its prompt (`task_label`). ``results_dir`` is where a
+    background job's result is kept, the chat's `tool-results/`.
+
+    ``admit`` (`subagent_budget.admit`) runs under the jobs' lock with the
+    tree as it stands; its refusal is raised as `Refused` and opens nothing.
+    Once admitted the new workers are nodes of the tree, so a sibling's
+    check sees them. ``tree_max`` is the cap of a job that is a tree's root."""
+    global _SEQ
+    with _JOBS_LOCK:
+        refused = admit() if admit is not None else None
+        if refused is not None:
+            raise Refused(refused)
+        _SEQ += 1
+        job_id = f"t{_SEQ}"
+        result_path = (paths.tool_results_dir() if results_dir is None else results_dir) / f"task-{job_id}-{secrets.token_hex(4)}.txt"
+        job = TaskJob(job_id, agent_id, len(indexed_items), depth, result_path, owner,
+                      parent=parent, background=background)
+        job.workers = [Worker(job, idx, str(item), labels[n] if n < len(labels) else "")
+                       for n, (idx, item) in enumerate(indexed_items)]
+        if parent is None:
+            job.tree_max = tree_max
+        _JOBS[job.id] = job
+        if parent is not None:
+            parent.children.append(job)
     if not background:
         # The call that starts it returns its result.
         job.delivered = True
         job.set_cancel(lambda: [worker.stop() for worker in list(job.workers)])
-    with _JOBS_LOCK:
-        _JOBS[job.id] = job
-    if parent is not None:
-        parent.children.append(job)
     return job
+
+
+class Refused(Exception):
+    """A job the subagent budget did not admit; its text is the call's answer."""
 
 
 def finish(job: TaskJob, text: str | None) -> None:
@@ -661,6 +683,8 @@ def start(
     label: str = "",
     parent: Worker | None = None,
     labels: list[str] | tuple[str, ...] = (),
+    admit: Callable[[], str | None] | None = None,
+    tree_max: int = 0,
 ) -> TaskJob:
     """Start the fan-out in the background and return its job at once.
 
@@ -669,7 +693,7 @@ def start(
     supervisor job; "task tN (background)" by default.
     """
     job = open_job(indexed_items, agent_id=agent_id, depth=depth, owner=owner, parent=parent,
-                   results_dir=results_dir, labels=labels)
+                   results_dir=results_dir, labels=labels, admit=admit, tree_max=tree_max)
 
     async def run_all() -> str:
         results = await asyncio.gather(*(worker.run(coro_factory(idx, item))
@@ -795,11 +819,13 @@ def pause_tree(target: TaskJob | Worker, paused: bool) -> list[Worker]:
 
 # -- what the caller reads ----------------------------------------------------------
 
-def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None = None) -> str:
+def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None = None,
+                 left: int | None = None) -> str:
     """What a call that starts ``job`` returns. ``pollable`` says the caller
     has the `task` tool to watch and talk to it with. ``comes_back``, when
     the result is handed to the caller on its own so it does not wait on it,
-    says how it reaches an idle caller ("starts a new turn when you are idle")."""
+    says how it reaches an idle caller ("starts a new turn when you are idle").
+    ``left`` is how many more subagents the caller may start, when capped."""
     plural = 'subagent' if job.count == 1 else 'subagents'
     handles = ", ".join(w.handle for w in job.workers)
     lines = [f'task {job.id} started: {job.count} {plural} of agent `{job.agent_id}` ({handles}), running while you work.']
@@ -810,6 +836,8 @@ def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None 
         lines.append(f'When it finishes its result comes to you in a <js-reminder>: it reaches you at your next tool call, or {comes_back}. Do not wait for it; if you have nothing else to do, end your turn. It is also written to {job.result_path}.')
     else:
         lines.append(f'When it finishes its result is written to {job.result_path}; poll or wait on it to read it.')
+    if left is not None:
+        lines.append(f'You may start {left} more subagent(s).')
     lines.append(f'HANDLE {job.id} RUNNING')
     return "\n".join(lines)
 
@@ -833,6 +861,7 @@ def report(job: TaskJob, action: str, *, was_running: bool = False, detail: bool
         return "\n".join([
             f'task {job.id} still running after {job.elapsed():.0f}s ({job.workers_done} of {job.count} done).',
             *task_tree.tree_lines([job], expand=True, detail=detail),
+            *([held] if (held := task_tree.tree_held_line(job)) else []),
             f'HANDLE {job.id} RUNNING',
         ])
     job.delivered = True

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 
 from . import (
+    agent_files,
     logins,
     messages as msgs,
     paranoid,
@@ -46,9 +47,25 @@ def run_list_sessions(args: argparse.Namespace) -> int:
 
 
 def run_list_agents(args: argparse.Namespace) -> int:
-    """`js --list-agents`: one agent name per line, or with --json one array."""
+    """`js --list-agents`: one agent name per line, followed by its agent.yaml
+    `description:` when it has one; with --json one array of names."""
     names = _paths.agent_names()
-    return print_json(names) if args.json else (print("\n".join(names)) or 0)
+    if args.json:
+        return print_json(names)
+    described = {name: agent_description(name) for name in names}
+    width = max((len(name) for name, text in described.items() if text), default=0)
+    print("\n".join(f"{name:<{width}}  {text}" if text else name for name, text in described.items()))
+    return 0
+
+
+def agent_description(name: str) -> str:
+    """Agent ``name``'s agent.yaml `description:` in the nearest layer that
+    has it; "" when it has none."""
+    try:
+        directories = _paths.agent_dirs(name)
+    except ValueError:
+        return ""
+    return next((text for directory in directories if (text := agent_files.description(directory))), "")
 
 
 def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> int:

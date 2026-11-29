@@ -12,11 +12,11 @@ A few words per task, in task order, naming what each subagent is for. Its subag
 
 ### model
 
-Model for the subagent(s), same string as --model. Set it when the operator names one; omit otherwise.
+Model for the subagent(s) and everything they start, same string as --model. Set it only when the operator names one; omit otherwise: they run on the agent's agent.yaml model, else on yours.
 
 ### reasoning
 
-Reasoning effort for the subagent(s): minimal, low, medium, high, xhigh or max. Set it when the operator names one; omit otherwise.
+Reasoning effort for the subagent(s) and everything they start: minimal, low, medium, high, xhigh or max. Set it only when the operator names one; omit otherwise.
 
 ### background
 

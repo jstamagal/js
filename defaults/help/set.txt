@@ -217,12 +217,26 @@ PARALLEL_RESULTS_MAX
     do not count. 0 = unlimited.
 
 SUBAGENT_DEPTH_MAX
-    Maximum recursive task/subagent depth.
+    How deep subagents nest. A worker the main agent starts is depth 1;
+    an agent at depth N may start subagents while N is below this, so 2
+    lets the main agent's workers start subagents once. At the deepest
+    level a subagent has no task or agent tools. Minimum 1.
 
 SUBAGENT_WORKERS_MAX
     Most subagents running at once in the whole process, at every depth and
     from every task call; minimum 1. A subagent waiting on its own subagents
-    does not count.
+    does not count. It caps how many run at once, not how many start.
+
+SUBAGENT_TREE_MAX
+    Most subagents in one tree: one task call of the main agent, its
+    workers and every subagent below them. The main agent's own call is
+    never refused; its workers count, and what they leave is what all of
+    them may start between them. 0 = no cap.
+
+SUBAGENT_CHILDREN_MAX
+    Most subagents one subagent starts over its run, all its task calls
+    together; the main agent is held by SUBAGENT_TREE_MAX only. A call
+    asking for more than is left is refused. 0 = no cap.
 
 SUBAGENT_WAKE
     on: a background task that finishes while the REPL's main agent is idle
@@ -500,13 +514,23 @@ CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN
 COMPACTION_HINT_COMMAND
     Optional shell command whose stdout guides compaction.
 
+SUBAGENT_AGENT
+    Agent a task call runs when it names no agent_id. Stock: worker, a lean
+    agent for one delegated job.
+
 SUBAGENT_INHERIT_MODEL
-    Subagents inherit the parent's model when true; else use the agent's own
-    primary.
+    Which model a subagent runs on when the task call names none. off: its
+    agent.yaml model: when it names one, else the model of the agent that
+    started it. on: always the model of the agent that started it. That
+    model is the one the parent's turn is on, a /model switch or its own
+    task model included. Effort follows the same order: the task call's
+    reasoning, then EFFORT from env, a flag or /set, then agent.yaml
+    reasoning:, then the parent's effort.
 
 SUBAGENT_MODEL_LOCK
-    When true, the main agent cannot pick a subagent model via the task
-    tool.
+    When true, the task tool offers no model or reasoning, and a call that
+    passes one is refused. Only the main agent's task tool offers them in
+    any case: a subagent's subagents follow the rules above.
 
 TOOL_ALIASES
     Model-facing tool-name alias profiles: list of {match:string|[...],

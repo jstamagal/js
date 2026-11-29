@@ -13,7 +13,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
-from .. import messages as msgs, output, paths, snippets
+from .. import agent_files, messages as msgs, output, paths, snippets
 from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_skill
 from . import (
     browser,
@@ -616,20 +616,39 @@ def _default_prompts_root() -> Path:
     return paths.defaults_dir() / "agents"
 
 
-def _agent_tools(prompts_root: Path | Sequence[Path], reserved: set[str]) -> tuple[Tool, ...]:
-    """Build direct agent tools from roots ordered least- to most-specific.
+def _agent_directories(prompts_root: Path | Sequence[Path]) -> dict[str, Path]:
+    """Each agent id of the roots, ordered least- to most-specific, and the
+    directory that defines it: a later root shadows an earlier one.
 
     ``from_env`` passes stock ``defaults/agents/``, then ``~/.js/etc/agents/``,
-    then project ``.js/etc/agents/``. Later roots shadow earlier roots for the same
-    agent id. A nested id has a direct tool when replacing its separators
-    with double underscores gives a unique provider-safe name.
-    """
+    then project ``.js/etc/agents/``."""
     def unreadable(exc: OSError) -> None:
         output.notice(msgs.AGENT_DIR_UNREADABLE, path=exc.filename, error=exc.strerror)
 
     roots = (prompts_root,) if isinstance(prompts_root, Path) else prompts_root
-    by_id = {agent_id: directory for root in roots
-             for agent_id, directory in paths.walk_agent_dirs(root, on_error=unreadable)}
+    return {agent_id: directory for root in roots
+            for agent_id, directory in paths.walk_agent_dirs(root, on_error=unreadable)}
+
+
+def agent_catalog(by_id: dict[str, Path]) -> tuple[tuple[str, str], ...]:
+    """(agent id, description) of every agent whose agent.yaml describes it,
+    sorted by id: the agents the task tool offers for delegated work."""
+    described = ((agent_id, agent_files.description(directory)) for agent_id, directory in by_id.items())
+    return tuple(sorted((agent_id, text) for agent_id, text in described if text))
+
+
+def _agent_tools(prompts_root: Path | Sequence[Path], reserved: set[str],
+                 flags: tuple[str, ...] = ("model_override",)) -> tuple[Tool, ...]:
+    """Direct agent tools for the agents of ``prompts_root`` (`_agent_directories`)."""
+    return _agent_tools_of(_agent_directories(prompts_root), reserved, flags)
+
+
+def _agent_tools_of(by_id: dict[str, Path], reserved: set[str], flags: tuple[str, ...]) -> tuple[Tool, ...]:
+    """Build direct agent tools for ``by_id`` (`_agent_directories`). A nested
+    id has a direct tool when replacing its separators with double
+    underscores gives a unique provider-safe name. ``flags`` are the task
+    tool's: without `model_override` they offer no model or reasoning.
+    """
     names = {agent_id: agent_id.replace(":", "__") for agent_id in by_id}
     uses = Counter(name.lower() for name in names.values())
     reserved = {name.lower() for name in reserved}
@@ -646,7 +665,7 @@ def _agent_tools(prompts_root: Path | Sequence[Path], reserved: set[str]) -> tup
         elif key in reserved:
             output.notice(msgs.AGENT_NAME_IS_TOOL, agent=agent_id, root=by_id[agent_id].parent)
             continue
-        tools.append(replace(subagents.named_agent_tool(agent_id), name=name, source="agent"))
+        tools.append(replace(subagents.named_agent_tool(agent_id, flags=flags), name=name, source="agent"))
     return tuple(tools)
 
 
@@ -694,6 +713,8 @@ def build_default_registry(
     suites: Sequence[tuple[str, Sequence[Tool]]] | None = None,
 ) -> ToolRegistry:
     """Assemble the supplied suites and agent roots, using the stock surface by default."""
+    roots = _default_prompts_root() if prompts_root is None else prompts_root
+    by_id = _agent_directories(roots)
     if suites is None:
         suites = (
             *((suite.name, suite.tools()) for suite in tool_suites.COMPATIBILITY_SUITES),
@@ -703,7 +724,7 @@ def build_default_registry(
             ("jev", jev.tools()),
             ("terminal", terminal.tools()),
             ("browser", browser.tools()),
-            ("meta", plan.tools() + skill.tools() + subagents.tools(flags)),
+            ("meta", plan.tools() + skill.tools() + subagents.tools(flags, agents=agent_catalog(by_id))),
             ("wiki", wiki.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
@@ -714,8 +735,7 @@ def build_default_registry(
     base_tools = tuple(replace(tool, source=source) for source, tools in suites for tool in tools)
     reserved = {name for tool in base_tools for name in (tool.name, *tool.aliases)}
     reserved.add(discovery.DISCOVERY_TOOL_NAME)
-    roots = _default_prompts_root() if prompts_root is None else prompts_root
-    all_tools = base_tools + _agent_tools(roots, reserved)
+    all_tools = base_tools + _agent_tools_of(by_id, reserved, flags)
     return _registry_from_tools(all_tools)
 
 

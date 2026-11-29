@@ -1,3 +1,4 @@
+description: The operator's own chat agent, a large personal prompt that talks to the operator, with the full tool set. Not for delegated work.
 tools:
   - read:eager
   - write:eager

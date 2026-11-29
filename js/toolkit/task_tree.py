@@ -258,14 +258,30 @@ def _named(workers: list[Worker], *, with_state: bool = False) -> str:
     return ", ".join(shown) + more
 
 
+def tree_held_line(job: TaskJob) -> str:
+    """How full the whole tree ``job`` is in is, under its SUBAGENT_TREE_MAX
+    (`subagent_budget`); "" when nothing caps it."""
+    root = job.root()
+    if root.tree_max <= 0:
+        return ""
+    return f"the tree holds {len(root.nodes())} of {root.tree_max} subagents (SUBAGENT_TREE_MAX)"
+
+
 def summary_line(job: TaskJob) -> str:
-    """What a finished job's tree did: how many ran, how each ended, what
-    they used. Names the ones that did not end done."""
+    """What a job's tree did: how many ran, which of its workers started
+    subagents of their own and how many, how full the tree is, how each
+    ended, what they used. Names the ones that did not end done."""
     nodes = job.nodes()
     below = len(nodes) - len(job.workers)
     line = f"tree: {len(nodes)} subagent{'s' if len(nodes) != 1 else ''}"
     if below:
-        line += f" ({below} started by its own)"
+        starters = [(w, len(w.descendants())) for w in job.workers if w.children]
+        each = ", ".join(f"{w.handle} {n}" for w, n in starters[:HANDLES_NAMED])
+        more = f" and {len(starters) - HANDLES_NAMED} more" if len(starters) > HANDLES_NAMED else ""
+        line += f" ({below} started by its own: {each}{more})"
+    held = tree_held_line(job)
+    if held:
+        line += f", {held}"
     line += ": " + counts(nodes)
     off = [w for w in nodes if w.state in ("error", "stopped")]
     if off:

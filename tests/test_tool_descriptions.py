@@ -5,10 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from js import paths
-from js.toolkit import descriptions
+from js import paths, snippets
+from js.toolkit import descriptions, subagents
 from js.toolkit.core import Tool
-from js.toolkit.registry import ToolRegistry, build_default_registry
+from js.toolkit.registry import (
+    ToolRegistry,
+    _agent_directories,
+    agent_catalog,
+    build_default_registry,
+)
 
 CORE_TOOL_NAMES = {
     "read",
@@ -60,7 +65,13 @@ def test_registered_tools_and_description_files_match():
     for tool in registry.tools:
         assert tool.description.strip()
         if tool.name in files:
-            assert descriptions.load_description(tool.name) == tool.description
+            # The task tool's file holds the list of agents for delegated work
+            # as {{AGENT_LIST}}, filled from the agents' descriptions.
+            text = descriptions.load_description(tool.name)
+            if tool.name == "task":
+                text = snippets.substitute(text, {"AGENT_LIST": subagents._agent_list(
+                    agent_catalog(_agent_directories(paths.defaults_dir() / "agents")))})
+            assert text == tool.description
 
 
 def test_fetch_description_discloses_inline_ceiling_and_request_deadline():
