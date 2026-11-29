@@ -368,10 +368,12 @@ or name makes that window current. With no ops it shows the windows as the
 tree of who started whom: window 1, under it the windows of the agents the
 main conversation started, and under each of those the windows of the
 agents it started. Each row has its window number, `*` the current one and
-`+` one with unseen output, the agent's session, its state and how long it
-has run, what it does now (its tool, or the tokens it has written) and its
-task; a window drawn away from the agent that started it, because that
-agent's window has closed, names that agent. `/window keys`, `/help window`
+`+` one with unseen output, the agent by its run's path
+(`defaultagent-02/coder-01`), its state and how long it has run, what it
+does now (its tool, or the tokens it has written) and its label, the same
+path and label its launch and end lines give; a window drawn away from the
+agent that started it, because that agent's window has closed, names that
+agent. `/window keys`, `/help window`
 and Ctrl-W `?` list every window key as the keymap binds it and every op.
 
 | Op | What it does |
@@ -407,8 +409,8 @@ any window by number or name. Ctrl-W `l` shows the windows, Ctrl-W `?` the
 window keys, Ctrl-W `h` hides the current window and Ctrl-W `k` kills it.
 Ctrl-W followed by any other key still deletes the word before the cursor.
 Every window keeps running while it is hidden. On a split screen a line
-under each window names its agent, the window that started it, its state,
-what it does now and its task.
+under each window names its agent by its run's path, the window that started
+it, its state, what it does now and its label.
 
 What you type in a subagent's window goes to that subagent; commands still
 run as commands, their output in that window. While the subagent runs, the

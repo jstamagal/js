@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 from prompt_toolkit.application import create_app_session
@@ -27,6 +28,7 @@ from js import (
     repl_window_commands,
     screen,
     screen_scrollback,
+    session_store,
     status_bar,
     subagent_windows,
 )
@@ -276,17 +278,52 @@ def test_a_nested_fan_out_gets_a_window_for_every_agent_and_they_close_once_ende
         await _until(lambda: len(windows.windows.numbers()) == 1 + workers + workers * helpers, timeout=30)
         rows = windows.rows()
         by_number = {row["number"]: row for row in rows}
-        worker_rows = [row for row in rows if row["who"].startswith("worker")]
-        helper_rows = [row for row in rows if row["who"].startswith("helper")]
+        # A row names its agent by the run's path, as its subagent lines do.
+        worker_rows = [row for row in rows if row["who"].rsplit("/", 1)[-1].startswith("worker")]
+        helper_rows = [row for row in rows if row["who"].rsplit("/", 1)[-1].startswith("helper")]
         assert len(worker_rows) == workers and len(helper_rows) == workers * helpers
         assert all(row["parent"] == 1 for row in worker_rows)
-        assert all(by_number[row["parent"]]["who"].startswith("worker") for row in helper_rows)
+        assert all(row["who"].startswith(by_number[row["parent"]]["who"] + "/") for row in helper_rows)
         assert all(row["kind"] == "running" for row in rows[1:])
         lines = repl_window_commands.list_lines(windows, keys.default_keymap())
         assert len(lines) == len(rows) + 2
         release.set()
         await _until(lambda: windows.windows.numbers() == [1], timeout=30)
         assert len(windows.closed_windows) == workers + workers * helpers
+
+    _repl(monkeypatch, tmp_path, script, child)
+
+
+def test_a_window_names_its_agent_as_its_subagent_lines_do(monkeypatch, tmp_path):
+    """The overview row and the split-screen line give the run's path and the
+    task's label, the `handle` and `label` of its subagent_start."""
+    release = asyncio.Event()
+    sessions: dict[str, str] = {}
+
+    async def child(cfg, messages):
+        sessions[cfg.agent_id] = cfg.session_file
+        if cfg.agent_id == "worker":
+            context = ToolContext(cwd=tmp_path)
+            context.config = cfg
+            await subagents.task_async(tasks=["check the lexer\nin detail"], labels=["lexer audit"],
+                                       agent_id="helper", context=context)
+        else:
+            await release.wait()
+        messages.append({"role": "assistant", "content": "done"})
+
+    async def script(on_line, windows):
+        await on_line("launch worker audit the screen")
+        await _until(lambda: len(windows.windows.numbers()) == 3)
+        rows = {row["number"]: row for row in windows.rows()}
+        helper = next(row for row in rows.values() if row["parent"] not in (None, 1))
+        assert helper["who"] == session_store.run_path(Path(sessions["helper"]))
+        assert helper["who"] == rows[helper["parent"]]["who"] + "/" + Path(sessions["helper"]).parent.name
+        assert helper["task"] == "lexer audit"
+        assert rows[helper["parent"]]["task"] == subagents.task_label("audit the screen")
+        line = windows.windows.label(windows.windows.view(helper["number"]))
+        assert helper["who"] in line and helper["task"] in line
+        release.set()
+        await _until(lambda: windows.windows.numbers() == [1])
 
     _repl(monkeypatch, tmp_path, script, child)
 

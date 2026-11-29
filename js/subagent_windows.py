@@ -68,6 +68,12 @@ class _Launched:
         return self._parent() if self._parent is not None else None
 
 
+def _who(launch: dict) -> str:
+    """A launched subagent's name as its subagent lines give it: the run's
+    path, else its agent."""
+    return launch.get("handle") or launch.get("session") or launch["agent"]
+
+
 # The subagent whose run this context is: a window's, or one that ran
 # without a window. None in the main conversation.
 _running_in: ContextVar[_Launched | None] = ContextVar("js_subagent_window_running_in", default=None)
@@ -101,10 +107,16 @@ class SubagentWindow(_Launched):
         self.outcome: str | None = None
 
     def who(self) -> str:
-        """The window's agent as the overview names it: its session, else its agent."""
-        if self.launch is not None and self.launch.get("session"):
-            return self.launch["session"]
-        return self.agent
+        """The window's agent as its subagent lines name it: the run's path
+        (subagent_start's ``handle``), else its agent."""
+        return _who(self.launch) if self.launch is not None else self.agent
+
+    def label(self) -> str:
+        """What the window's agent is for, as its subagent lines say it
+        (subagent_start's ``label``), else the first line of what was typed."""
+        if self.launch is not None and self.launch.get("label"):
+            return self.launch["label"]
+        return subagents.task_label(self.task_text)
 
     @property
     def scrollback(self) -> screen_scrollback.Scrollback:
@@ -288,7 +300,7 @@ class SubagentWindows:
         parent = _running_in.get()
         view = self._view() if self.app is not None else None
         if view is None:
-            _running_in.set(_Launched(launch.get("session") or launch["agent"], parent))
+            _running_in.set(_Launched(_who(launch), parent))
             return None
         window = SubagentWindow(self, view, launch, parent=parent)
         view.owner = window
@@ -362,11 +374,12 @@ class SubagentWindows:
 
     def find_closed(self, word: str) -> SubagentWindow | None:
         """The closed window ``word`` names: its place in `/window closed`,
-        counting from 1, else the newest whose name or agent's session it is."""
+        counting from 1, else the newest whose name, run path or session it is."""
         if word.isdigit():
             index = int(word) - 1
             return self.closed_windows[index] if 0 <= index < len(self.closed_windows) else None
-        return next((owner for owner in self.closed_windows if word in (owner.view.name, owner.who())), None)
+        return next((owner for owner in self.closed_windows
+                     if word in (owner.view.name, owner.who(), (owner.launch or {}).get("session"))), None)
 
     def reopen(self, word: str) -> str | None:
         """Open the closed window ``word`` names again and make it current;
@@ -464,7 +477,7 @@ class SubagentWindows:
             who = msgs.WINDOW_MAIN.words()
         else:
             who = owner.who()
-            task = owner.task_text.strip().splitlines()[0] if owner.task_text.strip() else ""
+            task = owner.label()
             parent = owner.parent
             if parent is not None and parent is not self._shown_parent(owner):
                 started_by = parent.who()
