@@ -68,9 +68,10 @@ the owner already has.
    applying the patch to that revision reconstructs the files, including
    binary changes. Save any distinct staged version as a separate patch.
 4. Cleanup moves a linked worktree aside before retiring its Git registration
-   and leaves its original files under `.cleanup-recovery/`. When reporting
-   on a checkout that the rules leave live, give the operator the checkout
-   and patch paths. Preserve branches and recovery directories.
+   and stages its files in `.cleanup-pending/` for the next cleanup.
+   Changed originals are kept in `.cleanup-recovery/`. When reporting on
+   a checkout that the rules leave live, give the operator the checkout and
+   patch paths. Preserve branches and recovery directories.
 5. If you cannot tell what it is a copy of, or cannot reach the owner's copy to
    compare, leave it, and say so.
 

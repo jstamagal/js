@@ -27,8 +27,9 @@ did to each piece (`records/<piece>.json`) and the descriptions the cleanup
 agent writes (`descriptions/<piece>.md`). The workspace's `INDEX.md` keeps a
 section listing what is still live in it. Every deletion and move of every
 run, whatever the workspace, is one line of `log_file()`. Gzip and
-worktree retirement retain original directories in `.cleanup-recovery/`
-for the operator to recover or remove.
+worktree retirement stage original directories in `.cleanup-pending/`.
+A later run reclaims unchanged, idle originals and keeps changed originals
+in `.cleanup-recovery/` for the operator.
 
 Every path this module removes or moves is inside the workspace or its
 archive area; `_inside` refuses anything else.
@@ -39,6 +40,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -59,6 +61,7 @@ INDEX = "INDEX.md"
 RECORDS = "records"
 DESCRIPTIONS = "descriptions"
 RECOVERY = ".cleanup-recovery"
+PENDING = ".cleanup-pending"
 SECTION_START = "<!-- cleanup index -->"
 SECTION_END = "<!-- /cleanup index -->"
 # Where a build directory's kept files go inside its piece of work.
@@ -411,6 +414,7 @@ class Cleanup:
         the stage its age calls for, then write the indexes and the log.
         The caller holds `alone`."""
         if not self.dry:
+            self._reconcile_originals()
             self._recover()
         for entry in sorted(self.workspace.iterdir()):
             self._attempt(entry, self._live_entry)
@@ -682,6 +686,7 @@ class Cleanup:
                 if mode == b"160000" or stage != b"0":
                     return False
                 tracked.add(os.fsdecode(name))
+            original = self._tree_stamp(checkout) if not self.dry else {}
             junk = [entry for entry in sorted(checkout.iterdir())
                     if entry.is_dir() and not entry.is_symlink() and entry.name != ".git"
                     and (self._junk_tree(entry) or self._is_build(entry))
@@ -717,7 +722,7 @@ class Cleanup:
                         or git(checkout, "ls-files", "--others", "-z") != untracked
                         or self._worktree_stamp(checkout, paths) != stamp):
                     raise OSError(f"git worktree changed while saving its recovery patch: {checkout}")
-                self._retire_worktree(piece, checkout)
+                self._retire_worktree(piece, checkout, original)
             except OSError as exc:
                 self.report.failed.append((checkout, str(exc)))
                 return False
@@ -729,8 +734,8 @@ class Cleanup:
                   if short_branch else "") + (", patch written" if patches else ", its repository has its work"))
         return True
 
-    def _retire_worktree(self, piece: Path, checkout: Path) -> None:
-        """Remove the Git registration and retain the original checkout."""
+    def _retire_worktree(self, piece: Path, checkout: Path, original: dict[Path, tuple[int, ...]]) -> None:
+        """Remove the Git registration and stage the original checkout."""
         git = self._git_checked
         staging = checkout.with_name(f".{checkout.name}.cleanup-worktree")
         staging.mkdir(mode=0o700)
@@ -739,6 +744,7 @@ class Cleanup:
         try:
             git(checkout, "worktree", "move", str(checkout), str(registered))
             registered.rename(captured)
+            original[Path(".git")] = self._file_stamp(captured / ".git")
             # Git removes a vacant private path. The original files remain available
             # even if a process writes through its old working directory during removal.
             git(captured, "worktree", "remove", "--force", str(registered))
@@ -751,8 +757,7 @@ class Cleanup:
                 staging.rmdir()
             raise
 
-        self._retain_original(captured, f"{piece.name}-{checkout.name}-worktree-recovery",
-                              "original worktree retained on retirement")
+        self._stage_original(captured, f"{piece.name}-{checkout.name}-worktree-recovery", original)
         staging.rmdir()
 
     def _recovery_path(self, name: str, directory: Path) -> Path:
@@ -763,29 +768,130 @@ class Cleanup:
             version += 1
         return target
 
-    def _retain_original(self, source: Path, name: str, reason: str) -> None:
-        """Transfer the original directory by rename. Only the operator purges it."""
+    def _stage_original(self, source: Path, name: str, stamps: dict[Path, tuple[int, ...]]) -> None:
+        """Move the original inode tree into a private, same-filesystem slot."""
         source = self._inside(source)
         for root in (self.area, self.workspace):
-            directory = self._inside(root / RECOVERY)
+            directory = self._inside(root / PENDING)
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             if directory.is_symlink():
-                raise OSError(f"cleanup recovery directory is a symlink: {directory}")
-            destination = self._recovery_path(name, directory)
+                raise OSError(f"cleanup staging directory is a symlink: {directory}")
+            slot = Path(tempfile.mkdtemp(dir=directory))
+            state = slot / "state.json"
             try:
+                state.write_text(json.dumps({"name": name, "stamp": self._tree_digest(stamps)}), encoding="utf-8")
+                destination = slot / "original"
                 os.rename(source, destination)
             except OSError as exc:
+                state.unlink(missing_ok=True)
+                slot.rmdir()
                 if exc.errno != errno.EXDEV or root == self.workspace:
                     raise
             else:
                 self.report.moved += 1
-                self._log("retained", source, reason, destination)
+                self._log("staged", source, "original held for reconciliation on the next cleanup", destination)
                 return
+
+    @staticmethod
+    def _tree_digest(stamps: dict[Path, tuple[int, ...]]) -> str:
+        digest = hashlib.sha256()
+        for path, info in sorted(stamps.items()):
+            # The root may be renamed or have Git's pointer file rewritten.
+            # The descendant paths and stamps describe the contents.
+            digest.update(repr((os.fsencode(path), info if path.parts else info[:3])).encode("ascii"))
+        return digest.hexdigest()
+
+    def _reconcile_originals(self) -> None:
+        for directory in dict.fromkeys((self.area / PENDING, self.workspace / PENDING)):
+            if directory.is_symlink() or not directory.is_dir():
+                continue
+            for slot in sorted(directory.iterdir()):
+                if slot.is_dir() and not slot.is_symlink():
+                    self._attempt(slot, self._reconcile_original)
+
+    def _reconcile_original(self, slot: Path) -> None:
+        source, state = slot / "original", slot / "state.json"
+        if not os.path.lexists(source):
+            state.unlink(missing_ok=True)
+            slot.rmdir()
+            return
+        if not source.is_dir() or source.is_symlink() or state.is_symlink():
+            raise OSError(f"unexpected cleanup staging contents: {slot}")
+        try:
+            details = json.loads(state.read_text(encoding="utf-8"))
+            name, expected = details["name"], details["stamp"]
+            if not isinstance(name, str) or Path(name).name != name or name.startswith("."):
+                raise ValueError("invalid recovery name")
+            if not isinstance(expected, str) or len(expected) != 64:
+                raise ValueError("invalid source stamp")
+        except (ValueError, TypeError, KeyError) as exc:
+            raise OSError(f"cannot read cleanup staging record {state}: {exc}") from exc
+
+        # Check for already-open handles before scanning. Closing a handle during
+        # the scan would otherwise hide the writer that used it.
+        if self._original_in_use(source):
+            self.report.left.append((source, "original is in use or open handles cannot be checked"))
+            return
+        stamps = self._tree_stamp(source)
+        if self._tree_digest(stamps) != expected:
+            recovery = slot.parent.parent / RECOVERY
+            recovery.mkdir(mode=0o700, exist_ok=True)
+            if recovery.is_symlink():
+                raise OSError(f"cleanup recovery directory is a symlink: {recovery}")
+            destination = self._recovery_path(name, recovery)
+            os.rename(source, destination)
+            self.report.moved += 1
+            self._log("retained", source, "original changed after capture", destination)
+        else:
+            # Count file bytes once, and only when the inode has no links outside the tree.
+            inodes: dict[tuple[int, int], tuple[int, int, int]] = {}
+            for device, inode, mode, length, _, links, _ in stamps.values():
+                if stat.S_ISDIR(mode):
+                    continue
+                _, _, count = inodes.get((device, inode), (0, 0, 0))
+                inodes[device, inode] = length, links, count + 1
+            amount = sum(length for length, links, count in inodes.values() if links == count)
+            shutil.rmtree(source)
+            self.report.freed += amount
+            self.report.removed += 1
+            self._log("deleted", source, f"unchanged original reclaimed, {_human(amount)}")
+        state.unlink()
+        slot.rmdir()
+
+    @staticmethod
+    def _original_in_use(source: Path) -> bool:
+        """Look for visible open descriptors or cwd references under a private original."""
+        base = str(source)
+        prefix = base + os.sep
+        proc = Path("/proc")
+        try:
+            processes = list(proc.iterdir())
+            # A system without readable procfs cannot establish that the original is idle.
+            (proc / "self" / "fd").stat()
+        except OSError:
+            return True
+        for process in processes:
+            if not process.name.isdigit():
+                continue
+            try:
+                if process.stat().st_uid != os.geteuid():
+                    continue
+                references = [process / "cwd", *(process / "fd").iterdir()]
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                continue
+            for reference in references:
+                try:
+                    path = os.readlink(reference)
+                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                    continue
+                if path == base or path.startswith(prefix):
+                    return True
+        return False
 
     @staticmethod
     def _file_stamp(path: Path) -> tuple[int, ...]:
         info = path.lstat()
-        return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_nlink, info.st_ctime_ns
 
     def _worktree_stamp(self, checkout: Path, paths: set[str]) -> dict[str, tuple[int, ...]]:
         stamps = {}
@@ -1027,20 +1133,23 @@ class Cleanup:
                 stamps[entry.relative_to(path)] = self._file_stamp(entry)
         return stamps
 
-    def _verified_gzip(self, old: Path, packed: Path) -> bool:
-        # A write to a file already compared can invalidate an otherwise matching mirror.
+    def _verified_gzip(self, old: Path, packed: Path) -> dict[Path, tuple[int, ...]] | None:
+        # The initial stamp follows the original into staging for reconciliation.
         try:
             original, mirror = self._tree_stamp(old), self._tree_stamp(packed)
-            return (self._gzip_matches(old, packed) and self._tree_stamp(packed) == mirror
-                    and self._tree_stamp(old) == original)
+            if (self._gzip_matches(old, packed) and self._tree_stamp(packed) == mirror
+                    and self._tree_stamp(old) == original):
+                return original
         except OSError:
-            return False
+            pass
+        return None
 
     def _finish_gzip(self, piece: Path, old: Path) -> None:
         record = self._record(piece.name)
         record.setdefault("gzipped", _date(self.now))
         self._save_record(piece.name, record)
-        if not self._verified_gzip(old, piece):
+        original = self._verified_gzip(old, piece)
+        if original is None:
             recovery = self._recovery_path(f"{piece.name}-gzip-recovery", self.area)
             self._save_record(recovery.name, {"from": str(piece), "gzipped": _date(self.now)})
             self._move(piece, recovery, "gzip copy differs from the original")
@@ -1048,7 +1157,7 @@ class Cleanup:
             self._save_record(piece.name, record)
             os.rename(old, piece)
             raise OSError(f"gzip copy differs from {piece}; restored the original and kept the copy at {recovery}")
-        self._retain_original(old, f"{piece.name}-gzip-original", "original directory retained after gzip")
+        self._stage_original(old, f"{piece.name}-gzip-original", original)
 
     def _tar(self, piece: Path) -> None:
         """``piece`` as one `.tar` beside it, written aside and renamed into
@@ -1202,8 +1311,10 @@ class Cleanup:
             f"identification and finished binaries are under `{BUILD_KEPT}/`.",
             "",
         ]
-        for directory in (self.area / RECOVERY, self.workspace / RECOVERY):
-            if directory.is_dir():
+        for root in (self.area, self.workspace):
+            if (directory := root / PENDING).is_dir() and any(directory.iterdir()):
+                lines += [f"Original files awaiting reconciliation: `{directory}`.", ""]
+            if (directory := root / RECOVERY).is_dir():
                 lines += [f"Original files retained for manual recovery: `{directory}`.", ""]
         for path in sorted(self.area.iterdir()):
             if path.name.startswith(".") or path.name in _OWN_FILES or path.name in (RECORDS, DESCRIPTIONS):

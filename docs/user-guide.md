@@ -1012,15 +1012,21 @@ Cleanup verifies gzip copies against the source. If it detects a difference
 after publication, it restores the original directory and keeps the published
 copy in a separate `*-gzip-recovery` archive.
 
-Completed gzip conversions and worktree retirements move the original
-directories into `.cleanup-recovery/` inside the archive area. A worktree on
-another filesystem keeps its original under the workspace's
-`.cleanup-recovery/`. The cleanup log records where each original went.
-Gzip files, tarballs, patches, and retained build outputs reflect snapshots.
-Processes with open files can still save to the moved originals. Cleanup
-leaves these directories for manual recovery, including any build files or
-other data the snapshots omit. Originals continue to use disk space. Remove
-them only after writers have stopped and you have checked what you need.
+Gzip conversion and worktree retirement move the original directory by
+rename into a private `.cleanup-pending/` directory in the archive area, or
+in the workspace when the archive is on another filesystem. On the next
+cleanup, unchanged originals with no visible open handles are removed
+automatically. Changed originals go to `.cleanup-recovery/` for manual
+recovery. Originals stay pending while a visible handle remains open or
+when cleanup cannot check for open handles. The log records each move.
+Freed bytes count file data unlinked on that run, once per inode whose last
+link was removed.
+
+Keep editors and build jobs stopped during cleanup. Published gzip files,
+tarballs, patches, and retained build outputs reflect snapshots. Cleanup
+can detect changes across runs and open handles it can see on Linux.
+Filesystem writers outside that visibility or writers that deliberately
+access private staging can race reclamation.
 
 What archiving removes and keeps:
 
@@ -1050,8 +1056,8 @@ What archiving removes and keeps:
   changes before retry, cleanup saves the newer snapshot with a numbered
   suffix and keeps the earlier patch.
   Cleanup verifies the recovered file bytes before retiring the worktree.
-  It moves the worktree aside before removing its Git registration and
-  retains the original under `.cleanup-recovery/`. Branches are kept.
+  It moves the worktree aside before removing its Git registration and stages
+  the original for reconciliation on the next run. Branches are kept.
   Clones, worktrees with submodules or sparse exclusions,
   detached worktrees with unique commits, and checkouts that cleanup cannot
   compare or patch stay live for review.

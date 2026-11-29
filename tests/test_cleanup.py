@@ -214,8 +214,8 @@ def test_gzip_at_sixty_days_then_tar_at_ninety(spaces):
         assert "sdcpp-bench/NOTES.md.gz" in archive.getnames()
     index = (area / cleanup.INDEX).read_text()
     assert "tarred" in index and "sdcpp-bench/NOTES.md.gz" in index
-    preserved = area / cleanup.RECOVERY / "sdcpp-bench-gzip-original" / "NOTES.md"
-    assert preserved.read_bytes() == original
+    assert not list((area / cleanup.PENDING).iterdir())
+    assert not (area / cleanup.RECOVERY).exists()
 
 
 def test_a_piece_past_ninety_days_reaches_the_last_stage_in_one_run(spaces):
@@ -245,7 +245,10 @@ def test_an_interrupted_gzip_swap_is_finished(spaces, already_swapped):
         assert gzip.decompress(member.read()) == b"a\n"
         assert "piece/a.txt.gz.gz" not in packed.getnames()
     assert not old.exists() and not new.exists()
-    assert (area / cleanup.RECOVERY / "piece-gzip-original" / "a.txt").read_text() == "a\n"
+    [pending] = (area / cleanup.PENDING).iterdir()
+    assert (pending / "original" / "a.txt").read_text() == "a\n"
+    assert run(workspace, area, days=21).freed == 2
+    assert not pending.exists()
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -368,11 +371,33 @@ def test_gzip_keeps_a_late_save_during_the_final_stamp_scan(spaces, monkeypatch)
     report = run(workspace, area)
 
     assert len(scanned) == 2 and not report.failed and not old.exists()
-    original = area / cleanup.RECOVERY / "piece-gzip-original"
-    assert (original / scanned[0].name).read_bytes() == b"saved during the final scan"
+    [pending] = (area / cleanup.PENDING).iterdir()
+    assert (pending / "original" / scanned[0].name).read_bytes() == b"saved during the final scan"
     assert gzip.decompress((packed / f"{scanned[0].name}.gz").read_bytes()) == b"original"
     run(workspace, area, days=120)
+    original = area / cleanup.RECOVERY / "piece-gzip-original"
     assert (original / scanned[0].name).read_bytes() == b"saved during the final scan"
+
+
+def test_unchanged_gzip_reclaims_the_original_after_open_handles_close(spaces):
+    workspace, area = spaces
+    piece = area / "piece"
+    piece.mkdir(parents=True)
+    payload = b"ordinary gzip input" * 100
+    notes = piece / "notes"
+    notes.write_bytes(payload)
+    age(piece, 70)
+    with notes.open("r+b"):
+        staged = run(workspace, area)
+        [pending] = (area / cleanup.PENDING).iterdir()
+        assert staged.gzipped == ["piece"] and staged.freed == 0
+        assert run(workspace, area).freed == 0 and pending.exists()
+
+    report = run(workspace, area)
+
+    assert report.freed == len(payload) and not pending.exists()
+    assert gzip.decompress((piece / "notes.gz").read_bytes()) == payload
+    assert not (area / cleanup.RECOVERY).exists()
 
 
 def test_an_interrupted_gzip_build_is_undone(spaces):
@@ -768,6 +793,7 @@ def test_a_save_at_git_retirement_preserves_the_original_worktree(spaces, tmp_pa
 
     assert not report.failed
     assert not checkout.exists() and str(checkout) not in _git("-C", str(owner), "worktree", "list")
+    assert run(workspace, area, days=41).freed == 0
     saved = area / cleanup.RECOVERY / "sd-bench-sd-worktree-recovery"
     assert (saved / "main.c").read_text() == "late edit\n"
     assert (saved / "added-at-retirement").read_bytes() == b"\0binary"
@@ -802,6 +828,7 @@ def test_a_kept_build_save_at_git_retirement_is_recoverable(spaces, tmp_path, mo
     assert not report.failed and report.retired == [str(checkout)]
     piece = area / "sd-bench"
     assert (piece / "build-kept" / "sd" / "build" / "notes.txt").read_text() == "old note\n"
+    assert run(workspace, area, days=41).freed == 0
     recovery = area / cleanup.RECOVERY / "sd-bench-sd-worktree-recovery"
     assert (recovery / "build" / "notes.txt").read_text() == "late build note\n"
     assert (recovery / "build" / "new.txt").read_text() == "new build note\n"
@@ -827,7 +854,7 @@ def test_worktree_recovery_keeps_a_build_save_after_the_handoff(spaces, tmp_path
     held_files = []
 
     def rename_with_save(source, destination, *args, **kwargs):
-        if source == captured and destination.parent.name == cleanup.RECOVERY:
+        if source == captured and destination.parent.parent.name == cleanup.PENDING:
             if destination.is_relative_to(area) and across_devices:
                 raise OSError(errno.EXDEV, "archive is on another device")
             with (source / "build" / "notes.txt").open("r+b") as notes:
@@ -842,13 +869,41 @@ def test_worktree_recovery_keeps_a_build_save_after_the_handoff(spaces, tmp_path
 
     assert not report.failed and report.retired == [str(checkout)]
     assert str(checkout) not in _git("-C", str(owner), "worktree", "list")
-    original = (workspace if across_devices else area) / cleanup.RECOVERY / "sd-bench-sd-worktree-recovery"
-    assert held_files == [original]
-    assert (original / "build" / "notes.txt").read_bytes() == b"saved after the original directory moved"
+    [staged] = held_files
+    root = workspace if across_devices else area
+    assert staged.is_relative_to(root / cleanup.PENDING)
+    assert (staged / "build" / "notes.txt").read_bytes() == b"saved after the original directory moved"
     assert (area / "sd-bench" / "build-kept" / "sd" / "build" / "notes.txt").read_bytes() == b"old note"
-    assert str(original.parent) in (area / cleanup.INDEX).read_text()
+    assert str(root / cleanup.PENDING) in (area / cleanup.INDEX).read_text()
     run(workspace, area, days=120)
+    original = root / cleanup.RECOVERY / "sd-bench-sd-worktree-recovery"
+    assert not staged.exists()
     assert (original / "build" / "notes.txt").read_bytes() == b"saved after the original directory moved"
+
+
+def test_unchanged_worktree_reclaims_the_original_and_build_data(spaces, tmp_path):
+    workspace, area = spaces
+    _, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    generated = checkout / "build" / "generated.bin"
+    generated.write_bytes(b"\0" * 1024)
+    os.link(generated, generated.with_name("duplicate.bin"))
+    external = tmp_path / "external.bin"
+    external.write_bytes(b"\0" * 256)
+    os.link(external, generated.with_name("shared.bin"))
+    amount = cleanup.size(checkout) - generated.stat().st_size - external.stat().st_size
+
+    staged = run(workspace, area, days=40)
+
+    assert staged.retired == [str(checkout)] and staged.freed == 0
+    [pending] = (area / cleanup.PENDING).iterdir()
+    assert (pending / "original" / "build" / "generated.bin").is_file()
+
+    assert run(workspace, area, days=41).freed == amount
+    assert not pending.exists()
+    assert not (area / cleanup.RECOVERY).exists()
+    assert external.read_bytes() == b"\0" * 256
+    assert (area / "sd-bench" / "sd-worktree.patch").is_file()
+    assert (area / "sd-bench" / "build-kept" / "sd" / "build" / "CMakeCache.txt").is_file()
 
 
 def test_retry_after_partial_patch_publication_keeps_the_earlier_patch(spaces, tmp_path, monkeypatch):
