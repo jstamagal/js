@@ -770,10 +770,11 @@ request was charged to, and prints `NET_CACHE_KEEPALIVE` at `NET_DISPLAY` 2.
 A refresh sets `last_request_at`, so compaction ordering sees a warm cache.
 The status bar shows the next refresh as `STATUS_KEEPALIVE`.
 
-Only Claude routes are refreshed: the Anthropic wire with
-`ANTHROPIC_PROMPT_CACHE` on, and a model whose id says claude behind any
-other wire. CLIProxyAPI adds the cache breakpoints itself to a translated
-Claude request (system block and last message) and, on an OAuth login, gives
+Only models whose ID contains `claude` are refreshed. On the Anthropic wire
+they also need `ANTHROPIC_PROMPT_CACHE` on. The replay drops raw output-cap
+overrides so the one-token cap reaches the endpoint. CLIProxyAPI adds the
+cache breakpoints itself to a translated Claude request (system block and
+last message) and, on an OAuth login, gives
 them the 1h ttl, so there `COMPACTION_CACHE_TTL 3600` matches what the
 provider does and costs one refresh an hour. A request with `THINKING_BUDGET`
 set is not replayed: a one-token cap changes the budget, and a thinking change
@@ -783,8 +784,9 @@ for a retention it decides, and its Responses API takes no output cap under
 
 Refreshing stops for the rest of the idle stretch when the session has been
 idle `CACHE_KEEPALIVE_IDLE_MAX` seconds (0: no refreshes), when a refresh reads
-less than half its prompt from the cache, when a refresh fails, when the cache
-had already run out (the machine slept), and silently when the live model or
+less than half its prompt from the cache (including cache writes in the total
+prompt size), when a refresh fails, when the cache had already run out (the
+machine slept), and silently when the live model or
 provider changed. If the cache expires before the idle limit, the original
 compaction deadline still applies. A history rewrite (`compaction.history_rewritten`) forgets
 the recorded request. A turn records a new one and starts a new stretch.

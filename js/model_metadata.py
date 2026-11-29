@@ -35,6 +35,7 @@ from modelsdotdev._internal import data as modelsdotdev_data, sync as modelsdotd
 from . import (
     messages as msgs,
     model_matching,
+    oslock,
     paths,
     providers,
     served_limits,
@@ -107,8 +108,8 @@ def reset_caches() -> None:
     """Drop every catalog lookup and probe answer held; the next lookup reads again."""
     _all_models.cache_clear()
     lookup_limits.cache_clear()
-    model_prices.cache_clear()
-    accepts_image_input.cache_clear()
+    _model_prices.cache_clear()
+    _accepts_image_input.cache_clear()
     _image_inputs.cache_clear()
     _probe_answers.clear()
     _checked.clear()
@@ -248,7 +249,6 @@ def _normalize_request(model_id: str, provider_id: str | None) -> tuple[str, str
     return model_id, provider_id
 
 
-@lru_cache(maxsize=256)
 def accepts_image_input(model_id: str, *, refresh=None) -> bool | None:
     """Whether models.dev records image as an input modality for ``model_id``.
 
@@ -260,6 +260,11 @@ def accepts_image_input(model_id: str, *, refresh=None) -> bool | None:
     of the model, so the caller can fall back.
     """
     (ensure_fresh_catalog if refresh is None else refresh)()
+    return _accepts_image_input(model_id)
+
+
+@lru_cache(maxsize=256)
+def _accepts_image_input(model_id: str) -> bool | None:
     wanted = _bare_model_name(model_id)
     if not wanted:
         return None
@@ -523,14 +528,18 @@ def current_catalog_status() -> CatalogStatus | None:
     return _status_from_db(bundled_db_path())
 
 
-def catalog_is_stale(status: CatalogStatus | None, *, now: datetime | None = None) -> bool:
+def catalog_is_stale(
+    status: CatalogStatus | None, *, now: datetime | None = None, age_max: float | None = None,
+) -> bool:
     if status is None:
         return True
     checked_at = status.checked_at
     if checked_at is None:
         return True
     current = datetime.now(tz=UTC) if now is None else now.astimezone(UTC)
-    if current - checked_at >= timedelta(seconds=float(_policy("MODEL_CATALOG_AGE_MAX"))):
+    if age_max is None:
+        age_max = float(_policy("MODEL_CATALOG_AGE_MAX"))
+    if current - checked_at >= timedelta(seconds=age_max):
         return True
     try:
         with closing(sqlite3.connect(status.db_path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
@@ -625,15 +634,16 @@ def refresh_in_background() -> bool:
     claim = _refresh_claim_path()
     try:
         claim.parent.mkdir(parents=True, exist_ok=True)
-        if time.time() - claim.stat().st_mtime < REFRESH_CLAIM_S:
-            return False
-    except FileNotFoundError:
-        pass
-    except OSError:
-        return False
-    try:
-        claim.touch()
-        _start_refresher(float(_policy("MODEL_CATALOG_AGE_MAX")))
+        # Launchers arbitrate on the directory. The worker can acquire its
+        # download lock on the claim file as soon as it starts.
+        with oslock.held(claim.parent, oslock.EXCLUSIVE, wait=False):
+            try:
+                if time.time() - claim.stat().st_mtime < REFRESH_CLAIM_S:
+                    return False
+            except FileNotFoundError:
+                pass
+            claim.touch()
+            _start_refresher(float(_policy("MODEL_CATALOG_AGE_MAX")))
     except OSError:
         return False
     return True
@@ -658,8 +668,9 @@ def refresh_if_older(age_max: float) -> bool:
         except OSError:
             return False
         current = current_catalog_status()
-        checked_at = None if current is None or current.db_path != _custom_db_path() else current.checked_at
-        if checked_at is not None and (datetime.now(tz=UTC) - checked_at).total_seconds() < age_max:
+        if current is not None and current.db_path == _custom_db_path() and not catalog_is_stale(
+            current, age_max=age_max,
+        ):
             return False
         refresh_catalog(force=True)
         return True
@@ -840,7 +851,6 @@ def resolve_max_output(model_id: str, provider_id: str | None = None) -> int | N
     return max_output_tokens(model_id, provider_id)
 
 
-@lru_cache(maxsize=256)
 def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ...] | None:
     """The models.dev price tiers of the model a call ran on, in dollars per
     million tokens, lowest ``min_context`` first; None when the catalog has no
@@ -849,13 +859,15 @@ def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ..
     A call with a provider is priced only by that provider's own catalog row,
     so a local server running a model that some
     API sells is not charged that API's price. A call with no
-    provider goes through the gateway and is priced by the routed row. Looking
-    up a provider that is not built in refreshes a stale catalog, as every
-    provider lookup does; results are cached per model and provider.
+    provider goes through the gateway and is priced by the routed row. A stale
+    catalog is refreshed in the background when auto-refresh is enabled.
     """
-    current = current_catalog_status()
-    if current is not None:
-        _activate_database(current.db_path)
+    ensure_fresh_catalog()
+    return _model_prices(model_id, provider_id)
+
+
+@lru_cache(maxsize=256)
+def _model_prices(model_id: str, provider_id: str | None) -> tuple[Any, ...] | None:
     names = [f"{candidate}:{model_id}" for candidate in _provider_candidates(provider_id, include_sdk=False)]
     bare_model, bare_provider = _normalize_request(model_id, provider_id)
     if bare_provider:

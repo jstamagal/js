@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import ai
 import ai.types.usage
 import pytest
+from test_thinking_wire import _send, _Wire
 from test_turn_call import _done, _Turn
 
 from js import cache_keepalive, compaction, messages as msgs, model_client, settings, status_bar
@@ -96,6 +97,7 @@ def test_claude_routes_are_refreshed_and_others_are_not():
     assert cache_keepalive.not_replayable(_request(model="claude-sonnet-5-5", provider_id="anthropic")) is None
     assert cache_keepalive.not_replayable(_request(model="gpt-5.5", provider_id="cliproxyapi")) is not None
     assert cache_keepalive.not_replayable(_request(model="gpt-5.5", provider_id="openai")) is not None
+    assert cache_keepalive.not_replayable(_request(model="MiniMax-M2.7", provider_id="minimax")) is not None
 
 
 def test_a_request_whose_thinking_a_one_token_cap_would_change_is_not_refreshed():
@@ -191,6 +193,20 @@ def test_a_refresh_that_misses_the_cache_stops_the_refreshing():
     assert len(idle.sent) == 1
 
 
+def test_cache_writes_count_toward_the_full_prompt_when_deciding_if_it_is_warm():
+    reply = _reply(prompt=2100, read=2000)
+    reply = replace(reply, usage=ai.types.usage.Usage(
+        input_tokens=2100, output_tokens=1, cache_read_tokens=2000, cache_write_tokens=12900,
+        raw={"cache_creation_input_tokens": 12900},
+    ))
+    idle = _Idle([reply])
+    idle.at(DELAY)
+    assert idle.keepalive.refreshes == 0
+    assert idle.context.last_request_at is None
+    idle.at(2 * DELAY)
+    assert len(idle.sent) == 1
+
+
 def test_a_failed_refresh_stops_the_refreshing():
     idle = _Idle([RuntimeError("502 bad gateway")])
     idle.at(DELAY)
@@ -279,6 +295,26 @@ def test_a_turn_records_what_it_sent_and_the_refresh_resends_it_with_a_one_token
     for key in ("model_id", "provider_id", "reasoning_effort", "tools", "cache_key", "sampling",
                 "provider_extra", "provider_headers"):
         assert sent[0][key] == first[key], key
+
+
+@pytest.mark.parametrize("extra", [
+    {"max_tokens": 4096, "extra_body": {"metadata": {"user_id": "fixture"}}},
+    {"extra_body": {"max_tokens": 4096, "metadata": {"user_id": "fixture"}}},
+])
+def test_the_sdk_serializes_the_idle_cap_even_with_raw_output_overrides(monkeypatch, extra):
+    model = "claude-opus-5-5"
+    normal = _send(monkeypatch, model=model, provider="anthropic", base="http://claude.test",
+                   effort="high", max_out=32, extra=extra)
+    assert normal["max_tokens"] == 4096
+
+    wire = _Wire(model)
+    wire.install(monkeypatch)
+    request = replace(_request(model=model, provider_id="anthropic"), base_url="http://claude.test",
+                      api_key="fixture", extra=extra)
+    asyncio.run(cache_keepalive.replay(request))
+    assert wire.bodies[0]["max_tokens"] == 1
+    assert wire.bodies[0]["metadata"] == normal["metadata"]
+    assert extra.get("max_tokens", extra["extra_body"].get("max_tokens")) == 4096
 
 
 def test_the_status_bar_shows_the_next_refresh():

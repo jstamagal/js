@@ -57,6 +57,8 @@ REFRESH_FRACTION = 0.9
 REFRESH_MARGIN_S = 10
 # A refresh that reads less than this share of its prompt from the cache missed.
 HIT_SHARE = 0.5
+# Raw output caps take precedence over the SDK's structured output parameter.
+_OUTPUT_CAPS = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
 
 
 @dataclass(frozen=True)
@@ -112,12 +114,11 @@ def forget(context: Any) -> None:
 
 def not_replayable(request: CachedRequest) -> str | None:
     """Why ``request`` is not refreshed, or None when it is."""
-    wire = routing.resolve_wire(request.provider_id, base_url=request.base_url, model_id=request.model)
-    if wire.anthropic:
-        if not _settings.knob(request.settings, "ANTHROPIC_PROMPT_CACHE"):
-            return msgs.KEEPALIVE_WHY_CACHE_OFF.words()
-    elif "claude" not in request.model.lower():
+    if "claude" not in request.model.lower():
         return msgs.KEEPALIVE_WHY_NOT_CLAUDE.words(model=request.model)
+    wire = routing.resolve_wire(request.provider_id, base_url=request.base_url, model_id=request.model)
+    if wire.anthropic and not _settings.knob(request.settings, "ANTHROPIC_PROMPT_CACHE"):
+        return msgs.KEEPALIVE_WHY_CACHE_OFF.words()
     if request.thinking_budget is not None:
         return msgs.KEEPALIVE_WHY_BUDGET.words()
     return None
@@ -133,22 +134,21 @@ def refresh_delay(ttl: int) -> float | None:
 
 async def replay(request: CachedRequest) -> model_client.ModelStreamResult:
     """Send ``request`` again with a one-token output cap."""
+    extra = request.extra
+    if extra is not None:
+        extra = {key: value for key, value in extra.items() if key not in _OUTPUT_CAPS}
+        nested = extra.get("extra_body")
+        if isinstance(nested, dict):
+            extra["extra_body"] = {key: value for key, value in nested.items() if key not in _OUTPUT_CAPS}
     pending = model_client.stream_model_async(
         model_id=request.model, provider_id=request.provider_id, provider_base_url=request.base_url,
         provider_api_key=request.api_key, messages=list(request.messages),
         tools=list(request.tools) if request.tools else None, max_output_tokens=1,
         reasoning_effort=request.effort, on_text=lambda _chunk: None, thinking_budget=request.thinking_budget,
-        provider_headers=request.headers, provider_extra=request.extra, sampling=request.sampling,
+        provider_headers=request.headers, provider_extra=extra, sampling=request.sampling,
         cache_key=request.cache_key, settings=request.settings, stream_limits=request.stream_limits,
     )
     return await pending if inspect.isawaitable(pending) else pending
-
-
-def hit(usage: Any) -> bool:
-    """Whether a refresh read most of its prompt from the cache."""
-    prompt = int(getattr(usage, "input_tokens", 0) or 0)
-    read = int(getattr(usage, "cache_read_tokens", 0) or 0)
-    return prompt > 0 and read >= prompt * HIT_SHARE
 
 
 class CacheKeepalive:
@@ -277,14 +277,14 @@ class CacheKeepalive:
         finally:
             if meter_token is not None:
                 usage_mod.stop(meter_token)
-        prompt = int(getattr(usage, "input_tokens", 0) or 0)
-        read = int(getattr(usage, "cache_read_tokens", 0) or 0)
+        prompt = call.input_tokens
+        read = call.cache_read_tokens
         self._event("cache_keepalive", model=request.model, prompt_tokens=prompt, cached_tokens=read,
                     output_tokens=call.output_tokens, cost=call.cost)
         if getattr(self._context, "cached_request", None) is not request:
             # A turn started while the refresh was out; it owns the cache now.
             return
-        if not hit(usage):
+        if prompt <= 0 or read < prompt * HIT_SHARE:
             self._stop(msgs.KEEPALIVE_WHY_MISSED.words(read=read, prompt=prompt))
             return
         self.refreshes += 1
