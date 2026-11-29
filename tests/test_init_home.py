@@ -852,12 +852,12 @@ def test_public_archive_checked_after_recovery_name_is_retired(where, monkeypatc
     (home / "victim").write_bytes(b"recover me")
     moved = _moved(home)
     public = init_home.tarball_name(moved, home.parent)
-    rename = Path.rename
+    rename = os.rename
     _answer(monkeypatch, "yes\n")
 
-    def retire_recovery_then_change_public(path, destination):
-        result = rename(path, destination)
-        if destination.name == "verified.tar.gz":
+    def retire_recovery_then_change_public(path, destination, **kwargs):
+        result = rename(path, destination, **kwargs)
+        if destination == Path("verified.tar.gz"):
             assert not moved.exists()
             if change == "unlink":
                 public.unlink()
@@ -867,7 +867,7 @@ def test_public_archive_checked_after_recovery_name_is_retired(where, monkeypatc
                 replacement.replace(public)
         return result
 
-    monkeypatch.setattr(Path, "rename", retire_recovery_then_change_public)
+    monkeypatch.setattr(os, "rename", retire_recovery_then_change_public)
     assert _init(home, "-a") == (0 if change == "unlink" else 1)
 
     recovery, = home.glob(".js-recovery-*/verified.tar.gz")
@@ -920,7 +920,7 @@ def test_private_recovery_is_ready_in_the_new_home_before_cleanup(where, monkeyp
     _answer(monkeypatch, "yes\n")
 
     def check_location(*args):
-        pending, = home.glob(".js-recovery-*/pending-*.tar.gz")
+        pending, = home.glob(".js-recovery-*/pending.tar.gz")
         assert stat.S_IMODE(pending.parent.stat().st_mode) == 0o700
         assert stat.S_IMODE(pending.stat().st_mode) == 0o600
         assert pending.stat().st_ino != public.stat().st_ino or pending.stat().st_dev != public.stat().st_dev
@@ -941,17 +941,20 @@ def test_failed_public_restoration_keeps_named_private_archive(where, monkeypatc
     with tarfile.open(public, "w:gz") as tar:
         tar.add(home / "jsrc", arcname="jsrc")
     signature = init_home._archive_signature(public)
-    recovery, recovery_signature = init_home._prepare_recovery(home, public, signature)
+    recovery = init_home._prepare_recovery(home, public, signature)
     public.unlink()
     copy = init_home._copy_verified
 
-    def public_directory_is_full(source, signature, directory, prefix):
+    def public_directory_is_full(source, signature, directory, prefix, **kwargs):
         if directory == work:
             raise OSError(errno.ENOSPC, "archive destination is full")
-        return copy(source, signature, directory, prefix)
+        return copy(source, signature, directory, prefix, **kwargs)
 
     monkeypatch.setattr(init_home, "_copy_verified", public_directory_is_full)
-    assert not init_home._finish_recovery(public, signature, recovery, recovery_signature)
+    try:
+        assert not init_home._finish_recovery(public, signature, recovery)
+    finally:
+        recovery.close()
 
     retained, = home.glob(".js-recovery-*/verified.tar.gz")
     assert _members(retained)["jsrc"] == b"archived"
@@ -1000,3 +1003,49 @@ def test_cleanup_requires_a_conclusive_descriptor_scan_without_a_lease(where, mo
         assert not moved.exists()
     else:
         assert (moved / "jsrc").read_bytes() == b"archive data"
+
+
+@pytest.mark.parametrize("restore_public", [False, True])
+def test_archive_recovery_follows_renamed_replacement_home(where, monkeypatch, capsys, restore_public):
+    work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archived profile")
+    renamed_home = home.with_name("renamed-new-home")
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, home.parent)
+    relocated_public = work / "relocated.tar.gz"
+    remove = init_home.remove_archived
+    readlink = os.readlink
+    _answer(monkeypatch, "yes\n")
+
+    def without_procfs(path, *args, **kwargs):
+        if os.fspath(path).startswith("/proc/self/fd/"):
+            raise FileNotFoundError(path)
+        return readlink(path, *args, **kwargs)
+
+    def move_new_home(*args):
+        pending, = home.glob(".js-recovery-*/pending.tar.gz")
+        home.rename(renamed_home)
+        substitute = home / pending.parent.name
+        substitute.mkdir(parents=True)
+        (substitute / pending.name).write_bytes(b"substitute pending")
+        (substitute / "verified.tar.gz").write_bytes(b"substitute verified")
+        if restore_public:
+            public.rename(relocated_public)
+        return remove(*args)
+
+    monkeypatch.setattr(init_home, "remove_archived", move_new_home)
+    monkeypatch.setattr(os, "readlink", without_procfs)
+
+    assert _init(home, "-a") == 0
+    assert not moved.exists()
+    assert _members(public)[f"{moved.name}/jsrc"] == b"archived profile"
+    substitute, = home.glob(".js-recovery-*")
+    assert (substitute / "pending.tar.gz").read_bytes() == b"substitute pending"
+    assert (substitute / "verified.tar.gz").read_bytes() == b"substitute verified"
+    if restore_public:
+        saved, = renamed_home.glob(".js-recovery-*/verified.tar.gz")
+        assert saved.read_bytes() == public.read_bytes() == relocated_public.read_bytes()
+        assert str(saved) in capsys.readouterr().out
+    else:
+        assert not list(renamed_home.glob(".js-recovery-*"))
