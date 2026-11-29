@@ -229,6 +229,74 @@ def test_two_open_contexts_restore_latest_shared_entry_once(tmp_path):
     assert first.undo.count(target) == second.undo.count(target) == 0
 
 
+def test_undo_waits_for_another_context_to_finish_its_edit(tmp_path, monkeypatch):
+    chat = _chat()
+    target = tmp_path / "file"
+    writer, undoer = ToolContext(cwd=tmp_path), ToolContext(cwd=tmp_path)
+    writer.configure_snapshot_store(chat)
+    undoer.configure_snapshot_store(chat)
+    captured, proceed, undo_started = threading.Event(), threading.Event(), threading.Event()
+    snapshot = writer.snapshot
+
+    def pause_after_capture(path):
+        entry = snapshot(path)
+        captured.set()
+        assert proceed.wait(5)
+        return entry
+
+    def restore():
+        undo_started.set()
+        return fs.undo(str(target), context=undoer)
+
+    monkeypatch.setattr(writer, "snapshot", pause_after_capture)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writing = pool.submit(fs.write, str(target), "created", context=writer)
+        try:
+            assert captured.wait(5)
+            undoing = pool.submit(restore)
+            assert undo_started.wait(5)
+            with pytest.raises(TimeoutError):
+                undoing.result(timeout=0.1)
+        finally:
+            proceed.set()
+        writing.result(timeout=5)
+        undoing.result(timeout=5)
+    assert not target.exists()
+    assert writer.undo.count(target) == 0
+
+
+def test_undo_restores_a_local_snapshot_while_the_index_is_unwritable(tmp_path, monkeypatch):
+    chat = _chat()
+    index = chat.parent / paths.UNDO_INDEX
+    target = tmp_path / "file"
+    context = ToolContext(cwd=tmp_path)
+    context.configure_snapshot_store(chat)
+    target.write_text("original")
+    context.snapshot(target)
+    target.write_text("first edit")
+    real_open = os.open
+
+    def read_only(path, flags, *args, **kwargs):
+        if path == index and flags & os.O_RDWR:
+            raise PermissionError("undo index is read-only")
+        return real_open(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", read_only)
+        context.snapshot(target)
+        target.write_text("second edit")
+
+        assert context.undo.consume_notices()
+        fs.undo(str(target), context=context)
+        assert target.read_text() == "first edit"
+        assert context.undo.count(target) == 1
+        fs.undo(str(target), context=context)
+        assert target.read_text() == "first edit"
+
+    fs.undo(str(target), context=context)
+    assert target.read_text() == "original"
+
+
 def test_restore_without_exchange_leaves_a_nonempty_current_tree_in_place(tmp_path, monkeypatch):
     chat = _chat()
     tree = tmp_path / "tree"
@@ -338,6 +406,8 @@ def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path, rotate
     data = b"\x89PNG" + os.urandom(16)
     part = media.store(data, "image/png")
     parent = _chat()
+    workspace = session_store.work_dir("agent", parent)
+    workspace_record = parent.parent / paths.WORKSPACE_FILE
     spilled = parent.parent / paths.TOOL_RESULTS_DIR / "result-1.txt"
     spilled.parent.mkdir()
     spilled.write_text("the whole result")
@@ -346,9 +416,10 @@ def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path, rotate
                                    "tool_calls": [{"id": "c1", "type": "function",
                                                    "function": {"name": "shell", "arguments": "{}"}}]})
     memory.append_message(parent, {"role": "tool", "tool_call_id": "c1", "name": "shell",
-                                   "content": f"spilled to {spilled}"})
+                                   "content": f"spilled to {spilled}\nworkspace record: {workspace_record}"})
     assert str(parent.parent) not in parent.read_text()
     memory.append_message(parent, {"role": "user", "content": "go on"})
+    assert f"{paths.CHAT_TOKEN}/{paths.WORKSPACE_FILE}" in parent.read_text()
     last = [json.loads(line) for line in parent.read_text().splitlines()][-1]["id"]
     if rotated:
         for path in rotate.chat_files(parent):
@@ -358,13 +429,15 @@ def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path, rotate
     branch = session_catalog.branch_session(parent, last, cwd=tmp_path)
 
     assert archive.is_archived(spilled) == rotated
+    assert not (branch.parent / paths.WORKSPACE_FILE).exists()
+    assert session_store.work_dir("agent", branch) != workspace
     image = paths.image_path(branch.parent, part["sha256"])
     assert image.stat().st_ino == paths.image_path(parent.parent, part["sha256"]).stat().st_ino
     copied = branch.parent / paths.TOOL_RESULTS_DIR / "result-1.txt"
     assert copied.read_text() == "the whole result"
     replayed = memory.load_replay_messages(branch)
     tool = next(message for message in replayed if message["role"] == "tool")
-    assert tool["content"] == f"spilled to {copied}"
+    assert tool["content"].splitlines()[0] == f"spilled to {copied}"
 
 
 # --- /wipe, workspaces, names --------------------------------------------------------

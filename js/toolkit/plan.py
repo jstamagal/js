@@ -43,9 +43,9 @@ def plan(
     existed = target.exists()
     if existed and not overwrite:
         return f"ERROR: plan already exists at {target}; pass overwrite=true to replace it"
-    context.snapshot(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content)
+    with context.snapshotting(target):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
     action = "overwritten" if existed else "written"
     return f"plan {action} at {target}" if existed else f"plan written to {target}"
 

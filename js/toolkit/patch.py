@@ -454,8 +454,8 @@ def patch(
         data = updated.encode("utf-8")
     except UnicodeEncodeError as exc:
         return f"ERROR: {exc}"
-    context.snapshot(target)
-    target.write_bytes(data)
+    with context.snapshotting(target):
+        target.write_bytes(data)
     content_hash = hash_bytes(data)
     context.reads.replace(
         target,

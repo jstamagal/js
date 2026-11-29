@@ -310,15 +310,15 @@ def notebook_edit(
     payload = normalize_line_endings(text, detect_line_ending(original)).encode("utf-8")
     temporary = None
     try:
-        context.snapshot(target)
-        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".notebook-",
-                                         suffix=".tmp", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(payload)
-            stream.flush()
-            os.fchmod(stream.fileno(), target.stat().st_mode)
-            os.fsync(stream.fileno())
-        temporary.replace(target)
+        with context.snapshotting(target):
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".notebook-",
+                                             suffix=".tmp", delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(payload)
+                stream.flush()
+                os.fchmod(stream.fileno(), target.stat().st_mode)
+                os.fsync(stream.fileno())
+            temporary.replace(target)
     except OSError as exc:
         return f"ERROR: {exc}"
     finally:

@@ -224,13 +224,13 @@ def _metadata_stamp(record: dict[str, Any]) -> dict[str, Any]:
     return stamp
 
 
-# A path inside a chat as a record names it (`paths.CHAT_TOKEN`).
-_IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\]+)")
+# A spilled result as a record names it (`paths.CHAT_TOKEN`).
+_SPILL = re.compile(re.escape(f"{paths.CHAT_TOKEN}/{paths.TOOL_RESULTS_DIR}/") + r"([^\s\"'\\]+)")
 
 
 def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None:
-    """Give a branch its own link of every image and every file inside the
-    parent chat (a spilled tool result) that the copied ``lines`` name,
+    """Give a branch its own copy of every image and spilled tool result
+    that the copied ``lines`` name,
     before the lines are written: the branch holds what its records name."""
     parts: list[dict] = []
     for line in lines:
@@ -243,10 +243,11 @@ def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None
     if parts:
         media.link_into(branch_chat, parts, sources=[parent_chat])
     for line in lines:
-        for name in _IN_CHAT.findall(line):
+        for name in _SPILL.findall(line):
             relative = Path(name)
             if relative.is_absolute() or ".." in relative.parts:
                 continue
+            relative = paths.TOOL_RESULTS_DIR / relative
             source = parent_chat / relative
             target = branch_chat / relative
             if target.exists() or not archive.exists(source):

@@ -444,8 +444,8 @@ There are no lock files. A lock is the kernel's `flock` on what it guards
 (`js.oslock`): a chat's directory, held shared by each process in the chat
 and alone by a subagent or swarm worker and by `js rotate` (a chat is live
 while its directory is held); its `session.jsonl`, held alone by a writer;
-its `undo.jsonl`, held through snapshot publication or selection, restore and
-consumption; its `workspace` record, held while an opener claims and publishes
+its `undo.jsonl`, held through snapshot and edit or through selection, restore
+and consumption; its `workspace` record, held while an opener claims and publishes
 a workspace; and the home's `var/sessions/`, held shared by every process
 that starts a chat, for as long as it runs.
 Deleting `var/cache/` at any time loses only what js rebuilds.

@@ -137,17 +137,17 @@ def wiki_write(
                             f"source_count, merge body) with overwrite=true.\n"
                             f"Only pass override_dedup=true if you are CERTAIN this is a genuinely "
                             f"distinct {k} that just shares vocabulary.")
-            context.snapshot(page)
-            data = content.encode("utf-8")
-            staged = page.with_name(f".{page.name}.{secrets.token_hex(8)}.tmp")
-            try:
-                with staged.open("xb") as stream:
-                    stream.write(data)
-                if existed:
-                    shutil.copymode(page, staged)
-                staged.replace(page)
-            finally:
-                staged.unlink(missing_ok=True)
+            with context.snapshotting(page):
+                data = content.encode("utf-8")
+                staged = page.with_name(f".{page.name}.{secrets.token_hex(8)}.tmp")
+                try:
+                    with staged.open("xb") as stream:
+                        stream.write(data)
+                    if existed:
+                        shutil.copymode(page, staged)
+                    staged.replace(page)
+                finally:
+                    staged.unlink(missing_ok=True)
             # This context wrote every byte, so its next UPSERT needs no read.
             written_hash = hashlib.sha256(data).hexdigest()[:16]
             context.reads.replace(page, written_hash, [], len(content.splitlines()), whole_file=True)

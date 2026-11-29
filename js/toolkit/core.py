@@ -463,6 +463,13 @@ class ToolContext(_turn_settings.ContextSettings):
         self.invalidate_search_cache()
         return self.undo.capture(path, self.reads.coverage(path))
 
+    @contextmanager
+    def snapshotting(self, path: Path):
+        """Capture the path and hold the undo transaction through its edit."""
+        with self.undo.editing():
+            self.snapshot(path)
+            yield
+
 
 def coerce_value(value: Any, schema_type: str | None) -> Any:
     if schema_type is None or value is None:
