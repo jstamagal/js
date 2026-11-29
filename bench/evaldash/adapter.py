@@ -172,6 +172,7 @@ class TimelineNormalizer:
         self.pending: list[dict[str, Any]] = []
         self.latencies: list[float] = []
         self.no_frame = 0
+        self.final_no_frame: int | None = None
         self.frames: list[float] = []
         self.reads: list[tuple[float, int]] = []
         self.next_tick: float | None = None
@@ -227,10 +228,11 @@ class TimelineNormalizer:
         return out
 
     def _expire(self, t: float) -> list[dict[str, Any]]:
-        stale = [k for k in self.pending if t - k["t"] > KEY_EXPIRY_S]
+        cutoff = round(t - KEY_EXPIRY_S, 6)
+        stale = [k for k in self.pending if k["t"] < cutoff]
         if not stale:
             return []
-        self.pending = [k for k in self.pending if t - k["t"] <= KEY_EXPIRY_S]
+        self.pending = [k for k in self.pending if k["t"] >= cutoff]
         self.no_frame += len(stale)
         return [{"t": t, "cell": self.cell, "type": "no_frame", "count": self.no_frame}]
 
@@ -280,12 +282,21 @@ class TimelineNormalizer:
             return {"url": f"{self.url_prefix}/{quote(path.relative_to(self.base.resolve()).as_posix())}"}
         return {"url": f"/files/{quote(path.relative_to(self.run_dir).as_posix())}"}
 
-    def finish(self) -> list[dict[str, Any]]:
-        """The rate after the last record, so a finished cell's gauges settle at zero."""
+    def finish(self, end_t: float) -> list[dict[str, Any]]:
+        """Settle the gauges and count keys past expiry at run end."""
         if self.next_tick is None:
             return []
-        return [{"t": round(self.last_t + RATE_WINDOW_S + RATE_TICK_S, 6),
-                 "cell": self.cell, "type": "rate", "fps": 0, "bps": 0}]
+        events = [{"t": round(self.last_t + RATE_WINDOW_S + RATE_TICK_S, 6),
+                   "cell": self.cell, "type": "rate", "fps": 0, "bps": 0}]
+        cutoff = round(end_t - KEY_EXPIRY_S, 6)
+        count = self.no_frame + sum(k["t"] < cutoff for k in self.pending)
+        # A later poll can still deliver a terminal record from before run end.
+        previous = self.final_no_frame if self.final_no_frame is not None else self.no_frame
+        if count != previous:
+            events.append({"t": max(end_t, self.last_t), "cell": self.cell,
+                           "type": "no_frame", "count": count})
+            self.final_no_frame = count
+        return events
 
 
 def _chord_label(parsed: dict[str, Any]) -> str:

@@ -33,7 +33,7 @@ function freshState() {
     cellSpans: [],          // {cell, t0, t1}
     lat: [], lastLat: new Map(), latByKey: new Map(),
     rates: new Map(), sample: null, lagSeen: false, screen: {},
-    keys: [], keyCount: 0, noFrame: new Map(),
+    keys: [], lastKey: new Map(), keyCount: 0, noFrame: new Map(),
     results: {}, resultCount: 0, score: null, ended: false, endT: null,
   };
 }
@@ -79,6 +79,7 @@ function apply(e) {
     }
     case "key":
       s.keys.push(e);
+      s.lastKey.set(e.cell, e);
       if (s.keys.length > 64) s.keys.splice(0, s.keys.length - 64);
       s.keyCount++;
       break;
@@ -434,6 +435,7 @@ function renderKeys(now) {
 
 // ── terminal screen ────────────────────────────────────────────────────────
 let screenShown = null, screenFit = null, charRatio = 0.6;
+let shotReady = null;
 function measureChar() {
   const probe = document.createElement("span");
   probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font-size:100px";
@@ -449,9 +451,22 @@ function renderScreen() {
   $("term-meta").textContent = S.cell ? `${term.cols || "?"}×${term.rows || "?"} · ${S.cell}` : "";
   if (scr === screenShown) return;
   screenShown = scr;
+  shotReady = null;
   const pre = $("screen"), img = $("shot");
   if (!scr) { pre.textContent = ""; pre.hidden = false; img.hidden = true; return; }
-  if (scr.url) { img.src = scr.url; img.hidden = false; pre.hidden = true; return; }
+  if (scr.url) {
+    img.src = scr.url;
+    img.hidden = false;
+    pre.hidden = true;
+    const ready = img.decode().catch(() => {
+      if (shotReady !== ready) return;
+      img.hidden = true;
+      pre.hidden = false;
+      pre.textContent = "Screenshot unavailable";
+    });
+    shotReady = ready;
+    return;
+  }
   img.hidden = true; pre.hidden = false;
   const lines = scr.text.split("\n");
   const cols = term.cols || Math.max(...lines.map((l) => l.length)), rows = term.rows || lines.length;
@@ -706,18 +721,20 @@ function render(now) {
       const lat = S.latByKey.get(keyIdentity(e));
       return `<span class="${lat && lat.slow ? "slow" : ""}">${esc(capsOf(e).map((c) => c.t).join("+"))}</span>`;
     }).join("");
+    const lastKey = S.lastKey.get(S.cell);
+    const stats = S.lastLat.get(S.cell);
+    const latency = lastKey && S.latByKey.get(keyIdentity(lastKey));
+    G.latency.set(latency?.ms, stats ? { p50: stats.p50, p95: stats.p95 } : {});
+    latSide.innerHTML = lastKey
+      ? `<div><span>key</span><b>${esc([...lastKey.mods, lastKey.key].join("+"))}</b></div>`
+      : `<div><span>waiting for a key</span><b>—</b></div>`;
+    if (stats) {
+      latSide.insertAdjacentHTML("beforeend",
+        `<div class="p50"><span>median</span><b>${fmtMs(stats.p50)}<i>ms</i></b></div>
+         <div class="p95"><span>95th</span><b>${fmtMs(stats.p95)}<i>ms</i></b></div><div><span>keys this cell</span><b>${stats.n}</b></div>`);
+    }
   }
   renderScreen();
-  const cellLat = S.lastLat.get(S.cell);
-  G.latency.set(cellLat ? cellLat.ms : null, cellLat ? { p50: cellLat.p50, p95: cellLat.p95 } : {});
-  const sideKey = cellLat ? keyIdentity(cellLat) : "none";
-  if (latSide.dataset.k !== sideKey) {
-    latSide.dataset.k = sideKey;
-    latSide.innerHTML = cellLat
-      ? `<div><span>key</span><b>${esc(cellLat.key)}</b></div><div class="p50"><span>median</span><b>${fmtMs(cellLat.p50)}<i>ms</i></b></div>
-         <div class="p95"><span>95th</span><b>${fmtMs(cellLat.p95)}<i>ms</i></b></div><div><span>keys this cell</span><b>${cellLat.n}</b></div>`
-      : `<div><span>waiting for a key</span><b>—</b></div>`;
-  }
   const rate = S.rates.get(S.cell);
   G.fps.set(rate ? rate.fps : null);
   const [bv, bu] = fmtBytes(rate ? rate.bps : null);
@@ -794,7 +811,9 @@ function connect() {
   es.onerror = () => { live.connected = false; };
   es.onmessage = (msg) => {
     const batch = JSON.parse(msg.data);
-    const late = ALL.length && batch.length && eventOrder(batch[0], ALL.at(-1)) < 0;
+    if (!batch.length) return;
+    const late = (ALL.length && eventOrder(batch[0], ALL.at(-1)) < 0)
+      || batch.some((event, i) => i > 0 && eventOrder(event, batch[i - 1]) < 0);
     const seekTime = S.t;
     for (const e of batch) ALL.push(e);
     if (late) {
@@ -806,7 +825,6 @@ function connect() {
     else if (late) seek(seekTime);
     live.lastT = Math.max(live.lastT, duration());
     live.lastWall = performance.now();
-
   };
 }
 async function refreshInfo() {
@@ -846,8 +864,7 @@ async function main() {
       async renderAt(t) {
         seek(t);
         render(t);
-        const shot = $("shot");
-        if (!shot.hidden) await shot.decode();
+        await shotReady;
         await document.fonts.ready;
       },
     };

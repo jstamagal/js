@@ -280,7 +280,10 @@ def test_export_frame_waits_for_screenshot_decode(served):
     )
     timeline = run / "cells" / "c01" / "timeline.jsonl"
     timeline.parent.mkdir(parents=True)
-    timeline.write_text(_rig_line(10_000_000, ev="screenshot", path="screen shot.png"))
+    timeline.write_text(
+        _rig_line(10_000_000, ev="screenshot", path="screen shot.png")
+        + _rig_line(2_000_000_000, ev="screenshot", path="missing.png")
+    )
     png = b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII="
     )
@@ -307,3 +310,70 @@ def test_export_frame_waits_for_screenshot_decode(served):
             held[0].continue_()
             page.wait_for_function("window.rendered")
             assert page.locator("#shot").evaluate("(img) => img.naturalWidth") == 1
+            page.evaluate("window.evaldash.renderAt(2)")
+            assert page.locator("#shot").is_hidden()
+            assert page.locator("#screen").is_visible()
+            page.evaluate("window.evaldash.renderAt(1)")
+            assert page.locator("#shot").is_visible()
+
+
+def test_run_end_expires_keys_and_accepts_late_terminal_records(tmp_path):
+    (tmp_path / "rig.jsonl").write_text(
+        _rig_line(0, ev="run") + _rig_line(3_000_000_000, ev="run_end")
+    )
+    timeline = tmp_path / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    timeline.write_text(_rig_line(10_000_000, ev="key", key="a"))
+    follower = serve.Follower(adapter.Run(tmp_path))
+    assert [e["count"] for e in follower.poll() if e["type"] == "no_frame"] == [1]
+
+    with timeline.open("a") as fh:
+        fh.write(_rig_line(50_000_000, ev="pty_read", bytes=1))
+        fh.write(_rig_line(70_000_000, ev="commit"))
+    events = follower.poll()
+    assert [e["ms"] for e in events if e["type"] == "latency"] == [60]
+    assert [(e["t"], e["count"]) for e in events if e["type"] == "no_frame"] == [(3, 0)]
+    assert follower.poll() == []
+
+
+@pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")
+def test_coalesced_polls_retain_run_end_and_latest_key(served):
+    from playwright.sync_api import sync_playwright
+
+    _, base = served
+    with sync_playwright() as pw:
+        with pw.chromium.launch() as browser:
+            page = browser.new_page()
+            # A reconnect can receive several poll batches as a single SSE message.
+            page.add_init_script("""
+                window.EventSource = class {
+                    constructor() {
+                        window.sendEvents = (events) => this.onmessage({ data: JSON.stringify(events) });
+                    }
+                };
+            """)
+            page.goto(base)
+            page.wait_for_function("typeof window.sendEvents === 'function'")
+            page.evaluate("""sendEvents([
+                { type: "run", t: 0, run: "fixture", cells: [], actions: [], axes: {} },
+                { type: "cell", t: 0, cell: "c01" },
+                { type: "key", t: 0.1, cell: "c01", key: "a", mods: [], key_id: 1 },
+                { type: "latency", t: 0.16, cell: "c01", key: "a", key_id: 1, key_t: 0.1,
+                  ms: 60, p50: 60, p95: 60, n: 1, slow: true }
+            ])""")
+            page.wait_for_function("document.querySelector('.lat-side b')?.textContent === 'a'")
+            page.evaluate("""sendEvents([
+                { type: "result", t: 3, cell: "c01", action: "a" },
+                { type: "end", t: 4.5 },
+                { type: "no_frame", t: 4.5, cell: "c01", count: 1 },
+                { type: "key", t: 2, cell: "c01", key: "b", mods: [], key_id: 2 }
+            ])""")
+            page.wait_for_selector("#badge.ended")
+            assert page.locator(".lat-side b").first.text_content() == "b"
+            assert page.locator("#g-latency .value").text_content() == "—"
+            page.locator("#closing").click()
+            page.locator("#btn-replay").click()
+            page.locator("#scrub").evaluate("(el) => { el.value = 1000; el.dispatchEvent(new Event('input')); }")
+            page.wait_for_selector("#closing")
+            assert page.locator(".lat-side b").first.text_content() == "b"
+            assert page.locator("#g-latency .value").text_content() == "—"

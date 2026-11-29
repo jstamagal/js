@@ -52,7 +52,7 @@ class Follower:
         self.run = run
         self.offsets: dict[Path, int] = {}
         self.partial: dict[Path, bytes] = {}
-        self.ended = False
+        self.end_t: float | None = None
 
     def poll(self) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
@@ -83,12 +83,13 @@ class Follower:
                 events.extend(self.run.feed_line(cell, line.decode("utf-8", errors="replace")))
                 if cell is not None and cell in self.run.timelines:
                     updated_cells.add(cell)
-        if any(e["type"] == "end" for e in events):
-            self.ended = True
-            updated_cells.update(self.run.timelines)
-        if self.ended:
+        for event in events:
+            if event["type"] == "end":
+                self.end_t = event["t"]
+                updated_cells.update(self.run.timelines)
+        if self.end_t is not None:
             for cell in sorted(updated_cells):
-                events.extend(self.run.timelines[cell].finish())
+                events.extend(self.run.timelines[cell].finish(self.end_t))
         return sorted(events, key=lambda event: event["t"])
 
 
