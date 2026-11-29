@@ -21,7 +21,7 @@ model tool for file edits). There are no model-written titles.
 -s, --session [NAME]   NAME: resume it (this directory's sessions first, then all). Not found: start it.
                        Bare: open the session picker.
 --session-key KEY      stable name derived from agent, cwd and KEY (exclusive with --session)
--n, --no-save          write nothing; resume impossible
+-n, --no-save          skip saving a resumable chat; enabled logging can still write under var/log/
 --list-sessions        list saved sessions; requires --json
 --last                 resume the most recently used session of this agent
 -lp [PROMPT]           --last -p PROMPT

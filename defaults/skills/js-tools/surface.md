@@ -139,7 +139,7 @@ skills: []                                       # validated, currently has no e
 
 **Persistence.** The loaded set is written to `session.jsonl` as a `tool_surface:` mark (`js/turn_surface.py` `SurfaceJournal`) and restored at each turn start and on resume. Only ids that current policy still allows are re-added, MCP servers are reconnected, and skill text is not replayed. A new session or `/reset` starts unloaded.
 
-**Subagents and swarm members** get a tool ceiling: they cannot exceed the parent's policy, and they get no MCP host.
+**Workers** resolve their agent's own tool chain and MCP policy. An explicit tool ceiling restricts the chain and disables MCP. A task worker inherits a ceiling only when its parent has one. Swarm members run with a ceiling.
 
 ## Inspecting a surface
 

@@ -159,7 +159,7 @@ nested ones list when they hold agent files.
 | `--chat` | plain chat; optional persona; tools only if asked |
 | `--no-env` | leave out `*env.md` |
 | `--no-agents-md` | leave out JS.md/AGENTS.md |
-| `--tools LIST`, `--no-tools` | an explicit tool chain (comma-separated names or globs, optional `:eager`/`:lazy`, tags; it beats `--no-tools`), or none |
+| `--tools LIST`, `--no-tools` | choose one: an explicit tool chain (comma-separated names or globs, optional `:eager`/`:lazy`, tags), or no tools |
 | `--bare` | the `slim` agent without env context, skills or MCP |
 | `--im-a-pussy` | inline code off (`INLINE_CODE off`) |
 | `-C DIR` | run in DIR (inline code too) and jail tools to it |

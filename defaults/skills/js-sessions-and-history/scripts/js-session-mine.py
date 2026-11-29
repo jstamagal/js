@@ -20,7 +20,7 @@ restart_thinking_turn's flush-context message).  Steered user messages
 (typed mid-turn, or background-task / swarm notes) are shown as `you*`.
 
 Not reproduced: js's undo of runs the pre-2026-08-14 writer appended twice
-(js.memory._Reappends); the script warns when a file repeats a tool-call id.
+(js.memory._Reappends); the retained view warns, and --live stops when a file repeats a tool-call id.
 Stdlib only.
 """
 
@@ -262,6 +262,8 @@ def clock(ts) -> str:
 
 def render(path: Path, *, live: bool, width: int, marks: bool, indent: str = "") -> None:
     retained, history, events, metadata, warnings = replay(path)
+    if live and warnings:
+        sys.exit(f"{path}: repeated tool-call IDs require js.memory.load_replay_messages on the uncompressed record")
     entries = history if live else retained
     if metadata:
         first = metadata[0]

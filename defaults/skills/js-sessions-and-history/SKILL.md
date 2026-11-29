@@ -82,6 +82,7 @@ var/sessions/<project-slug>/<chat>/
    python3 scripts/js-session-mine.py CHAT --agents        # also each subagent run, indented
    python3 scripts/js-session-mine.py CHAT --live          # what a resume sends the model (after compaction)
    ```
+   For an old record with repeated tool-call IDs, use js’s replay reader for the live history: `js.memory.load_replay_messages(path)` on the uncompressed session file.
    Output: `you` (user text, reminders stripped; `you*` = steered in mid-turn),
    `ape` (assistant text), `->  tool(args)` per call, `<-  tool: exit N, SIZE |
    ERROR … | ok, SIZE`, `--` lines for model changes, compactions, `/reset`,
