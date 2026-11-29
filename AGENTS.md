@@ -110,7 +110,10 @@ the map): `jsrc` at the top, `bin/` (saved tools), `etc/` (`agents/`,
 same names for what it has (`jsrc`, `jsrc.local`, `JS.md`, `tools.yaml`,
 `etc/agents/`, `etc/commands/`, `lib/skills/`, `bin/`, the two links). Only the
 skeleton is made at start (`paths.layout_dirs`); anything else is made by the
-code that first writes into it.
+code that first writes into it. A home of the layout before (`sessions/`,
+`state/`, `work/`, ... at the top) stops js at start; `js migrate`
+(`js/home_migrate.py`, one table of old path to new) moves it, or a project
+`.js/` of that shape, by renames, with a dry run, a journal and `--revert`.
 
 Stock setup lives in `defaults/`: jsrc, fset, agents, `themes`, tool descriptions,
 skills, help, snippets, secret-patterns and the `js init` templates in `scaffold/`. A file in

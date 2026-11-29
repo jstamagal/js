@@ -1223,10 +1223,82 @@ URLLIB_FALLBACK = Message(
 # --- The home ------------------------------------------------------------------
 
 HOME_OLD_LAYOUT = Message("{home} has sessions in the old layout, which js no longer reads.")
-HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}.")
-HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js no longer reads: {dirs}.")
+HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}. "
+                              "js migrate moves the link there.")
+HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js no longer reads: {dirs}. "
+                               "js migrate --dry-run lists what moving it does, js migrate moves it, "
+                               "and js init -b starts a new home instead.")
+HOME_PREVIOUS_LAYOUT_STOP = Message("Not starting: js reads {home} once it is migrated.")
 PROJECT_OLD_SHAPE = Message("{layer} is in the shape before etc/ and lib/; js does not read its agents, skills, "
-                            "commands or toolbox there.")
+                            "commands or toolbox there. js migrate {project} moves them.")
+INIT_HOME_PREVIOUS_LAYOUT = Message("Not laying out {home}: it is in the layout before etc/ and var/. js migrate "
+                                    "moves it into this one, and js init -b starts a new home instead.")
+
+# --- js migrate ------------------------------------------------------------------
+
+COMMAND_MIGRATE = Message("Move a home or project .js/ of the layout before etc/, lib/ and var/ into this one; "
+                          "--revert puts it back.", banner=False)
+MIGRATE_DESCRIPTION = Message(
+    "Move the js home, or the project .js/ in DIR, from the layout before etc/, lib/ and var/ into the current "
+    "one: every directory by one rename, never a copy, symlinks and hard links as they are; the paths jsrc, "
+    "agent, skill and tool files, chats' workspace records, git worktree pointers and the session index name, "
+    "rewritten to match. Nothing is deleted: what stands in the way is set aside, and the journal in "
+    "var/lib/migrate keeps the plan and each rewritten file as it was. Refused while the home is in use. "
+    "Run it again to finish one that stopped.")
+MIGRATE_OPT_LAYER = Message("A project directory, or its .js/, to migrate instead of the home.")
+MIGRATE_OPT_DRY_RUN = Message("Print every move and rewrite, and what is left as it is, and change nothing.")
+MIGRATE_OPT_REVERT = Message("Undo the last migration of the home or of DIR, last step first.")
+MIGRATE_NOT_A_LAYER = Message("{directory} holds no .js/ to migrate.")
+MIGRATE_CURRENT = Message("{layer} is in the current layout; nothing to move.")
+MIGRATE_DRY_HEAD = Message("Dry run of migrating {layer}; nothing is changed.")
+MIGRATE_HEAD = Message("Migrating {layer}; journal {journal}")
+MIGRATE_WOULD_RESUME = Message("A migration stopped with {count} steps to go; a run finishes it first, from {journal}:")
+MIGRATE_RESUMING = Message("Finishing the migration that stopped, from {journal}")
+MIGRATE_STEP_MOVE = Message("move     {path}  ->  {target}", banner=False)
+MIGRATE_STEP_MOVE_EMPTY = Message("move     {path}  ->  {target}  in place of the empty one", banner=False)
+MIGRATE_STEP_ASIDE = Message("aside    {path}  ->  {target}", banner=False)
+MIGRATE_STEP_MKDIR = Message("mkdir    {path}", banner=False)
+MIGRATE_STEP_RMDIR = Message("rmdir    {path}", banner=False)
+MIGRATE_STEP_LINK = Message("link     {path} -> {target}", banner=False)
+MIGRATE_STEP_RELINK = Message("relink   {path}: {before}  ->  {target}", banner=False)
+MIGRATE_STEP_REWRITE = Message("rewrite  {path}", banner=False)
+MIGRATE_STEP_EDIT = Message("           {line}: {old}  ->  {new}", banner=False)
+MIGRATE_STEP_INDEX = Message("index    {path}: session paths {before}  ->  {target}", banner=False)
+MIGRATE_STEP_UNKNOWN = Message("{kind}  {path}", banner=False)
+MIGRATE_UNDO = Message("undo     {line}", banner=False)
+MIGRATE_LEFT = Message("left     {path}: {why}", banner=False)
+MIGRATE_BLOCKED = Message("blocked  {path}: {why}", banner=False)
+MIGRATE_WHY_UNKNOWN = Message("not part of either layout; left where it is")
+MIGRATE_WHY_PROJECT_UNKNOWN = Message("js reads nothing of this from a project .js/; left where it is")
+MIGRATE_WHY_MOUNT = Message("a mount point, which a rename cannot move")
+MIGRATE_WHY_DEVICE = Message("on another filesystem than {target}, so a rename cannot move it")
+MIGRATE_WHY_LARGE = Message("larger than {size} bytes, so not searched for old paths")
+MIGRATE_WHY_REFERENCE = Message("line {line} names {reference}, which has no one place now; left as written")
+MIGRATE_WHY_VENV = Message("a Python virtual environment, moved; its scripts name the old path, so build it again")
+MIGRATE_WHY_THEME = Message("fset THEME {name} names a theme in neither etc/themes nor the stock themes")
+MIGRATE_WORKING_IN = Message("processes {pids} are working in it")
+MIGRATE_FAIL_CHANGED = Message("it changed since the plan was made")
+MIGRATE_FAIL_TAKEN = Message("{path} is taken")
+MIGRATE_FAIL_GONE = Message("{path} is gone")
+MIGRATE_FAIL_NOT_EMPTY = Message("{path} is not empty")
+MIGRATE_FAIL_KIND = Message("no such step: {kind}")
+MIGRATE_STEP_PASSED = Message("Left {path} as it is: {why}.")
+MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}; js migrate finishes, "
+                              "js migrate --revert puts back.")
+MIGRATE_IN_USE = Message("Not migrating {layer}: {reason}.")
+MIGRATE_REFUSED_BLOCKED = Message("Not migrating {layer}: {count} paths above cannot be moved by a rename")
+MIGRATE_WOULD_REFUSE = Message("A run now would refuse: {reason}.")
+MIGRATE_DRY_SUMMARY = Message("Would make {moves} moves and set {asides} aside, {rewrites} rewrites, {relinks} "
+                              "relinks and {others} other steps; {left} left as they are, {blocked} blocked.")
+MIGRATE_DONE = Message("Migrated {layer}: {moves} moves, {asides} set aside, {rewrites} rewrites, {relinks} "
+                       "relinks, {others} other steps. The journal, with what was set aside and each rewritten "
+                       "file as it was, is {journal}; js migrate --revert puts it back.")
+MIGRATE_AGAIN = Message("{layer} still has something of the layout before, which came while it moved; "
+                        "js migrate again places it.")
+MIGRATE_NOTHING_TO_REVERT = Message("No migration of {layer} to revert.")
+MIGRATE_REVERT_DRY_HEAD = Message("Dry run of reverting the migration of {layer} in {journal}; nothing is changed.")
+MIGRATE_UNDO_LEFT = Message("Left {path}: {why}.")
+MIGRATE_REVERTED = Message("Reverted the migration of {layer} in {journal}; {left} steps left as they are.")
 ROTATE_OLD_LAYOUT = Message("Not rotating: {home} is in a layout js no longer reads, which js leaves as it is.")
 CLEANUP_RUNNING = Message("Another js cleanup is still running on {area}")
 CLEANUP_OLD_LAYOUT = Message("Not cleaning {directory}: {home} is in a layout js no longer reads, which js leaves as it is.")

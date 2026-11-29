@@ -1,0 +1,1317 @@
+"""`js migrate`: a home, or a project `.js/`, in the layout js used before
+`etc/`, `lib/` and `var/` (`paths.PREVIOUS_LAYOUT_DIRS`, `paths.OLD_LAYER_DIRS`)
+moved into the current one (the `js.paths` docstring is the map).
+
+Where each old path goes is one table, `HOME_RULES` (`PROJECT_RULES` for a
+project `.js/`): the old path, the new one, and how many levels of a
+directory already there the old one is merged into. The same table says what
+an old path written in a file or held by a symlink names now, except that
+`agents` and `skills` keep naming theirs through the layout's links.
+
+A migration is a plan made from the layer as it is, then the plan carried out
+step by step:
+
+  mkdir    a directory a move needs, or one of the skeleton's
+  move     one rename; a directory goes whole, in place of an empty one there
+  aside    what stands where a move goes, renamed into the journal's
+           `displaced/`
+  rmdir    a directory: an old one its moves emptied, or an empty one that a
+           file or symlink takes the place of
+  link     the `agents` and `skills` links
+  relink   a symlink whose target names an old path
+  rewrite  a text file naming old paths (jsrc, agent and skill files, saved
+           tools, a chat's workspace record, git's worktree pointers), its
+           bytes as they were kept in the journal's `before/`
+  index    the session index's paths, from `sessions/` to `var/sessions/`
+
+Nothing is copied and nothing is deleted. The journal, a directory of
+`var/lib/migrate/` in the home, holds the whole plan before the first step
+and one line per step done, so a migration that stopped is finished by
+running it again, and `revert` undoes the steps, last first. Each step looks
+at the layer before it acts and does nothing when its work is done already.
+
+A layer is not migrated while it is in use: a chat in it held, another
+process with a file under it open, or another process working in it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import init_home, messages as msgs, oslock, paths
+
+DIR, FILE, ANY = "dir", "file", "any"
+
+
+@dataclass(frozen=True)
+class Rule:
+    """Old path ``old`` goes to ``new``, both relative to the layer, by
+    component; a `*` in ``old`` matches one name and the `*` in ``new`` takes
+    it. ``kind`` is what the old path must be. ``merge`` is how many levels of
+    a directory already at ``new`` the old directory is merged into before a
+    name taken there is set aside. ``named`` is false where a path written
+    with the old name still reaches the thing, through the layout's links."""
+
+    old: tuple[str, ...]
+    new: tuple[str, ...]
+    kind: str = ANY
+    merge: int = 1
+    named: bool = True
+
+
+def _rule(old: str, new: str, kind: str = ANY, merge: int = 1, named: bool = True) -> Rule:
+    return Rule(tuple(old.split("/")), tuple(new.split("/")), kind, merge, named)
+
+
+# The stock files a home replaced by a file of the same relative path beside
+# `jsrc`; `paths.find` reads them from `etc/` now.
+_STOCK = ("fset", "secret-patterns", "help", "snippets", "tool_descriptions", "scaffold", "schedule")
+
+HOME_RULES: tuple[Rule, ...] = (
+    _rule("agents", "etc/agents", named=False),
+    _rule("skills", "lib/skills", named=False),
+    _rule("commands", "etc/commands"),
+    _rule("toolbox", "bin"),
+    _rule("auth", "etc/auth"),
+    _rule("custom", "etc/custom"),
+    _rule("config/themes", "etc/themes"),
+    _rule("config/keybindings", "etc/keybindings"),
+    _rule("config/*", "etc/*"),
+    _rule("sessions", "var/sessions", merge=2),
+    _rule("logs", "var/log", merge=2),
+    _rule("state/commit-backups", "var/lib/commit-backups"),
+    _rule("state/kernel", "var/lib/kernel"),
+    _rule("state/tool-results", "var/lib/tool-results"),
+    _rule("state/jail", "var/cache/jail"),
+    _rule("state/kill.log", "var/log/kill.log"),
+    # DEBUG_LOG's record of an agent's events, for a run that saves no chat.
+    _rule("state/*/debug.log", "var/log/*/events.jsonl", FILE),
+    # An agent's latest.json and run.lock (`paths.agent_cache_dir`).
+    _rule("state/*", "var/cache/agents/*", DIR),
+    _rule("state/*", "var/lib/*", FILE),
+    _rule("cache/tmp", "tmp"),
+    _rule("cache", "var/cache"),
+    _rule("work/notes", "var/lib/notes"),
+    _rule("work", "home", merge=2),
+    _rule("worktrees", "home/worktrees"),
+    _rule("plans", "var/lib/plans"),
+    _rule("probes", "var/lib/probes", merge=2),
+    _rule("archive/logs", "var/archive/log", merge=2),
+    _rule("archive/work", "var/archive/home", merge=2),
+    _rule("archive", "var/archive", merge=2),
+    *(_rule(name, f"etc/{name}") for name in _STOCK),
+)
+
+PROJECT_RULES: tuple[Rule, ...] = (
+    _rule("agents", "etc/agents", named=False),
+    _rule("skills", "lib/skills", named=False),
+    _rule("commands", "etc/commands"),
+    _rule("toolbox", "bin"),
+)
+
+# What may stand at the top of a layer and stays where it is.
+HOME_KEEP = frozenset({"jsrc", "JS.md", "JS.local.md", "tools.yaml", "config.toml", "bin", "etc", "lib", "var",
+                       "tmp", "home", ".agents"})
+PROJECT_KEEP = frozenset({"jsrc", "jsrc.local", "JS.md", "JS.local.md", "tools.yaml", paths.ISOLATE_MARKER,
+                          "etc", "lib", "bin", ".gitignore", ".gitkeep"})
+# The text files at the top of a layer that may name old paths.
+_TOP_TEXT = ("jsrc", "jsrc.local", "JS.md", "JS.local.md", "tools.yaml")
+# A layer's trees whose text files may name old paths: its configuration.
+_CONFIG_TREES = ("etc", "lib", "bin")
+# The skeleton a migrated home gets, as `paths.layout_dirs` names it.
+_HOME_SKELETON = ("bin", "etc", "etc/agents", "lib", "lib/skills", "var", "var/sessions", "var/log", "var/cache",
+                  "var/lib", "tmp", "home")
+# A text file larger than this is not searched for old paths.
+TEXT_MAX = 8 << 20
+_SQLITE_SIDES = ("-wal", "-shm", "-journal")
+JOURNAL_ROOT = Path("var", "lib", "migrate")
+PLAN_FILE = "plan.jsonl"
+DONE_FILE = "done"
+_GITDIR = re.compile(r"^gitdir: *(.+?) *$", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class Layer:
+    """What is migrated: the home, or one project's `.js/`."""
+
+    root: Path
+    is_home: bool
+
+    @property
+    def rules(self) -> tuple[Rule, ...]:
+        return HOME_RULES if self.is_home else PROJECT_RULES
+
+    @property
+    def keep(self) -> frozenset[str]:
+        return HOME_KEEP if self.is_home else PROJECT_KEEP
+
+
+@dataclass
+class Step:
+    """One step of a plan; ``path`` and ``target`` are absolute. For a rewrite,
+    ``before`` and ``after`` are the file's sha256 before and after, and
+    ``edits`` each [start, end, old, new] of it, the bytes as surrogate-escaped
+    text, with ``lines`` the line of each. For a move, ``before`` is `empty`
+    when it takes the place of an empty directory. For a relink, ``before`` is
+    the link's target before and ``target`` after. For the index, ``before``
+    and ``target`` are the path prefixes."""
+
+    kind: str
+    path: str
+    target: str = ""
+    before: str = ""
+    after: str = ""
+    edits: list = field(default_factory=list)
+    lines: list = field(default_factory=list)
+
+
+@dataclass
+class Plan:
+    layer: Layer
+    journal: Path
+    steps: list[Step] = field(default_factory=list)
+    # (path, why): what the plan leaves as it is, and says so.
+    left: list[tuple[Path, str]] = field(default_factory=list)
+    # (path, why): what keeps the plan from being carried out.
+    blocked: list[tuple[Path, str]] = field(default_factory=list)
+
+
+# --- the table ---------------------------------------------------------------------------
+
+
+def _matches(pattern: tuple[str, ...], rel: tuple[str, ...]) -> bool:
+    return len(pattern) == len(rel) and all(p in ("*", r) for p, r in zip(pattern, rel))
+
+
+def rule_for(rules: tuple[Rule, ...], rel: tuple[str, ...], is_dir: bool | None) -> Rule | None:
+    """The rule for the old path ``rel``: of those matching it, the one with
+    the most leading components named rather than `*`, the earlier of two
+    alike. ``is_dir`` is None when the kind is not known, and a rule of either
+    kind matches then."""
+    found = [rule for rule in rules if _matches(rule.old, rel)
+             and (rule.kind == ANY or is_dir is None or (rule.kind == DIR) == is_dir)]
+    return max(found, key=lambda rule: tuple(part != "*" for part in rule.old), default=None)
+
+
+def _deeper(rules: tuple[Rule, ...], rel: tuple[str, ...]) -> bool:
+    """Whether some rule names a path below ``rel``."""
+    return any(len(rule.old) > len(rel) and _matches(rule.old[:len(rel)], rel) for rule in rules)
+
+
+def _new_rel(rule: Rule, rel: tuple[str, ...]) -> tuple[str, ...]:
+    taken = iter(part for part, pattern in zip(rel, rule.old) if pattern == "*")
+    return tuple(next(taken) if part == "*" else part for part in rule.new)
+
+
+def map_rel(layer: Layer, rel: tuple[str, ...], *, named: bool) -> tuple[str, ...] | None:
+    """Where the old path ``rel`` (components under the layer) is in the
+    current layout, by the longest leading part of it a rule names; None when
+    no rule names it. With ``named``, a path the layout's links still reach
+    maps to itself."""
+    for length in range(len(rel), 0, -1):
+        head = rel[:length]
+        if length < len(rel):
+            is_dir: bool | None = True
+        else:
+            here = layer.root.joinpath(*head)
+            is_dir = here.is_dir() if os.path.lexists(here) else None
+        rule = rule_for(layer.rules, head, is_dir)
+        if rule is not None:
+            if named and not rule.named:
+                return rel
+            return _new_rel(rule, head) + rel[length:]
+    return None
+
+
+def _old_tops(layer: Layer) -> frozenset[str]:
+    return frozenset(rule.old[0] for rule in layer.rules)
+
+
+# --- planning ----------------------------------------------------------------------------
+
+
+def _real_dir(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink()
+
+
+def _is_empty(path: Path) -> bool:
+    with os.scandir(path) as entries:
+        return next(entries, None) is None
+
+
+def _device(path: Path) -> int | None:
+    """The filesystem of ``path``, or of its nearest ancestor that exists."""
+    for candidate in (path, *path.parents):
+        with contextlib.suppress(OSError):
+            return os.lstat(candidate).st_dev
+    return None
+
+
+def _shown(layer: Layer, path: Path | str) -> str:
+    """``path`` as the report shows it: relative to the layer when inside it."""
+    path = Path(path)
+    try:
+        return path.relative_to(layer.root).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sorted_entries(directory: Path) -> list[os.DirEntry]:
+    with os.scandir(directory) as entries:
+        return sorted(entries, key=lambda entry: entry.name)
+
+
+class _Planner:
+    """Builds a `Plan` against a picture of the layer as the steps so far leave
+    it: what they made, what they took away, and what the moves carried
+    where."""
+
+    def __init__(self, layer: Layer, journal: Path) -> None:
+        self.layer = layer
+        self.plan = Plan(layer, journal)
+        self.moves: list[tuple[Path, Path]] = []
+        self._made: set[Path] = set()     # made by a mkdir or a link, or the journal's
+        self._links: set[Path] = set()    # made by a link
+        self._gone: set[Path] = set()     # moved away, set aside or removed
+        self._asides: list[Path] = []
+        for directory in (journal, *journal.parents):
+            if directory == layer.root or not directory.is_relative_to(layer.root):
+                break
+            self._made.add(directory)
+        self._patterns = self._reference_patterns()
+
+    # The picture.
+
+    def _carried(self, path: Path) -> tuple[Path, Path] | None:
+        """The move whose target ``path`` is at or under, the nearest: (its
+        source, its target)."""
+        best: tuple[Path, Path] | None = None
+        for source, target in self.moves:
+            if (path == target or path.is_relative_to(target)) and (best is None or len(target.parts) > len(best[1].parts)):
+                best = (source, target)
+        return best
+
+    def _gone_at(self, path: Path, stop: Path, *, stop_too: bool = True) -> bool:
+        """Whether ``path`` or an ancestor of it down to ``stop`` (with
+        ``stop_too``, ``stop`` included) is gone."""
+        for ancestor in (path, *path.parents):
+            if ancestor == stop and not stop_too:
+                return False
+            if ancestor in self._gone:
+                return True
+            if ancestor == stop:
+                return False
+        return False
+
+    def _on_disk(self, path: Path) -> Path | None:
+        """The path on disk that holds now what the plan leaves at ``path``;
+        None when nothing on disk will be there."""
+        carried = self._carried(path)
+        if carried is not None:
+            source, target = carried
+            inner = source / path.relative_to(target)
+            if self._gone_at(path, target) or self._gone_at(inner, source, stop_too=False):
+                return None
+            return inner
+        if self._gone_at(path, self.layer.root):
+            return None
+        return path
+
+    def exists(self, path: Path) -> bool:
+        if path in self._made:
+            return True
+        disk = self._on_disk(path)
+        return disk is not None and os.path.lexists(disk)
+
+    def is_dir(self, path: Path) -> bool:
+        if path in self._made:
+            return path not in self._links
+        disk = self._on_disk(path)
+        return disk is not None and _real_dir(disk)
+
+    def children(self, path: Path) -> set[str]:
+        names = {made.name for made in self._made if made.parent == path}
+        disk = self._on_disk(path) if path not in self._made else None
+        if disk is not None and _real_dir(disk):
+            names |= {entry.name for entry in _sorted_entries(disk) if self.exists(path / entry.name)}
+        return names
+
+    def _empty_dir(self, path: Path) -> bool:
+        return self.is_dir(path) and not self.children(path)
+
+    def _add(self, step: Step) -> None:
+        self.plan.steps.append(step)
+
+    def _dir(self, path: Path) -> None:
+        if self.exists(path):
+            return
+        self._dir(path.parent)
+        self._add(Step("mkdir", str(path)))
+        self._made.add(path)
+
+    def _move(self, source: Path, target: Path, *, empty: bool = False) -> None:
+        self._add(Step("move", str(source), str(target), before="empty" if empty else ""))
+        self.moves.append((source, target))
+        self._gone.add(source)
+        self._gone.discard(target)
+
+    def _aside(self, path: Path) -> None:
+        """Set ``path`` aside into the journal, and beside an SQLite database
+        its write-ahead log, shared memory and rollback journal with it."""
+        sides = [path.with_name(path.name + side) for side in _SQLITE_SIDES] if path.suffix in (".sqlite", ".db") else []
+        for each in (path, *sides):
+            if not self.exists(each):
+                continue
+            displaced = self.plan.journal / "displaced" / each.relative_to(self.layer.root)
+            self._add(Step("aside", str(each), str(displaced)))
+            self._asides.append(each)
+            self._gone.add(each)
+            self._made.discard(each)
+
+    def _rmdir(self, path: Path) -> None:
+        self._add(Step("rmdir", str(path)))
+        self._gone.add(path)
+        self._made.discard(path)
+
+    def _blocked(self, source: Path, target: Path) -> bool:
+        try:
+            info = os.lstat(source)
+        except OSError as exc:
+            self.plan.blocked.append((source, str(exc)))
+            return True
+        if _real_dir(source) and info.st_dev != _device(source.parent):
+            self.plan.blocked.append((source, msgs.MIGRATE_WHY_MOUNT.text()))
+            return True
+        if info.st_dev != _device(target.parent):
+            self.plan.blocked.append((source, msgs.MIGRATE_WHY_DEVICE.text(target=_shown(self.layer, target))))
+            return True
+        return False
+
+    def move_tree(self, source: Path, target: Path, merge: int) -> None:
+        """``source`` to ``target``: renamed whole when ``target`` is free or
+        an empty directory, merged ``merge`` levels into a directory there,
+        else with what is there set aside first."""
+        if self._blocked(source, target):
+            return
+        if not self.exists(target):
+            self._dir(target.parent)
+            self._move(source, target)
+        elif self._empty_dir(target):
+            if _real_dir(source):
+                self._move(source, target, empty=True)
+            else:
+                self._rmdir(target)
+                self._move(source, target)
+        elif merge > 0 and _real_dir(source) and self.is_dir(target):
+            for child in _sorted_entries(source):
+                if not self._gone_at(Path(child.path), source):
+                    self.move_tree(Path(child.path), target / child.name, merge - 1)
+            self._rmdir(source)
+        else:
+            self._aside(target)
+            self._dir(target.parent)
+            self._move(source, target)
+
+    def place(self, path: Path, rel: tuple[str, ...]) -> None:
+        """Plan the old path ``path`` (``rel`` under the layer) by the table."""
+        rules = self.layer.rules
+        own = rule_for(rules, rel, path.is_dir())
+        if _real_dir(path) and _deeper(rules, rel):
+            unplaced = False
+            for child in _sorted_entries(path):
+                child_rel, child_path = rel + (child.name,), Path(child.path)
+                if rule_for(rules, child_rel, child_path.is_dir()) is not None or _deeper(rules, child_rel):
+                    self.place(child_path, child_rel)
+                elif own is None:
+                    self.plan.left.append((child_path, msgs.MIGRATE_WHY_UNKNOWN.text()))
+                    unplaced = True
+            if own is not None:
+                self.move_tree(path, self.layer.root.joinpath(*_new_rel(own, rel)), own.merge)
+            elif not unplaced:
+                self._rmdir(path)
+            return
+        if own is None:
+            self.plan.left.append((path, msgs.MIGRATE_WHY_UNKNOWN.text()))
+            return
+        self.move_tree(path, self.layer.root.joinpath(*_new_rel(own, rel)), own.merge)
+
+    def _layout_link(self, name: str) -> bool:
+        """Whether the top-level ``name`` is the layout's link of that name, or
+        a link leading where it leads."""
+        link = self.layer.root / name
+        target = dict(paths.LAYER_LINKS).get(name)
+        return (target is not None and link.is_symlink()
+                and os.path.realpath(link) == os.path.realpath(self.layer.root / target))
+
+    def lay_out(self) -> None:
+        """The moves: each top-level entry by the table."""
+        tops = _old_tops(self.layer)
+        for entry in _sorted_entries(self.layer.root):
+            if entry.name in self.layer.keep or self._layout_link(entry.name):
+                continue
+            path = Path(entry.path)
+            if entry.name in tops:
+                self.place(path, (entry.name,))
+            else:
+                why = msgs.MIGRATE_WHY_UNKNOWN if self.layer.is_home else msgs.MIGRATE_WHY_PROJECT_UNKNOWN
+                self.plan.left.append((path, why.text()))
+
+    def finish_layout(self) -> None:
+        """The home's skeleton, and the two links where their names are free."""
+        if self.layer.is_home:
+            for rel in _HOME_SKELETON:
+                self._dir(self.layer.root / rel)
+        for name, target in paths.LAYER_LINKS:
+            link = self.layer.root / name
+            if self.exists(link) or not self.exists(self.layer.root / target):
+                continue
+            self._add(Step("link", str(link), str(target)))
+            self._made.add(link)
+            self._links.add(link)
+
+    # Where things are after the moves.
+
+    def after(self, path: Path) -> Path | None:
+        """Where ``path`` is once the moves are done; None when it is set aside."""
+        best: tuple[Path, Path] | None = None
+        for source, target in self.moves:
+            if (path == source or path.is_relative_to(source)) and (best is None or len(source.parts) > len(best[0].parts)):
+                best = (source, target)
+        if best is not None:
+            return best[1] / path.relative_to(best[0])
+        if any(path == aside or path.is_relative_to(aside) for aside in self._asides):
+            return None
+        return path
+
+    # The fixes.
+
+    def _named_layers(self) -> list[Layer]:
+        """The layers whose old paths a file here may name: this one, and for a
+        project `.js/` the home too."""
+        home = Layer(paths.home(), True)
+        return [self.layer] if self.layer.is_home or home.root == self.layer.root else [self.layer, home]
+
+    @staticmethod
+    def _prefixes(layer: Layer) -> list[bytes]:
+        """How a file may spell ``layer``'s directory: its path (resolved too),
+        and for the home `$JS_HOME` in each spelling js expands, and `~/.js`,
+        `$HOME/.js` and `${HOME}/.js` when it is the operator's own."""
+        spelled = {str(layer.root), os.path.realpath(layer.root)}
+        if layer.is_home:
+            spelled |= {"$JS_HOME", "${JS_HOME}", "{{JS_HOME}}", "%%JS_HOME%%"}
+            if layer.root == paths.default_home().resolve(strict=False):
+                spelled |= {"~/.js", "$HOME/.js", "${HOME}/.js"}
+        return sorted((os.fsencode(text) for text in spelled), key=len, reverse=True)
+
+    def _reference_patterns(self) -> list[tuple[Layer, re.Pattern[bytes]]]:
+        found = []
+        for layer in self._named_layers():
+            alternatives = b"|".join(re.escape(prefix) for prefix in self._prefixes(layer))
+            found.append((layer, re.compile(rb"(?<![\w./~$%{-])(" + alternatives + rb")/([\w.@%+=:~/-]*)")))
+        return found
+
+    def references(self, data: bytes) -> tuple[list[list], list[int], list[tuple[int, str]]]:
+        """The edits that make ``data`` name the current layout where it names
+        an old path, the line of each, and each (line, path) written that has
+        no one place now. A path under this layer is read before one under the
+        home that spells it too."""
+        edits: list[list] = []
+        lines: list[int] = []
+        unplaced: list[tuple[int, str]] = []
+        taken: list[tuple[int, int]] = []
+        for layer, pattern in self._patterns:
+            tops = _old_tops(layer)
+            for found in pattern.finditer(data):
+                if any(start < found.end() and found.start() < end for start, end in taken):
+                    continue
+                trimmed = found.group(2).rstrip(b".,:;")
+                parts = tuple(part for part in os.fsdecode(trimmed).split("/") if part)
+                if not parts or parts[0] not in tops:
+                    continue
+                taken.append((found.start(), found.end()))
+                line = data.count(b"\n", 0, found.start()) + 1
+                mapped = map_rel(layer, parts, named=True)
+                if mapped is None:
+                    unplaced.append((line, os.fsdecode(found.group(1) + b"/" + trimmed)))
+                    continue
+                if mapped == parts:
+                    continue
+                new = "/".join(mapped) + ("/" if trimmed.endswith(b"/") else "")
+                start, end = found.start(2), found.start(2) + len(trimmed)
+                edits.append([start, end, os.fsdecode(data[start:end]), new])
+                lines.append(line)
+        order = sorted(range(len(edits)), key=lambda index: edits[index][0])
+        return [edits[index] for index in order], [lines[index] for index in order], unplaced
+
+    def _rewrite(self, later: Path, edits: list[list], lines: list[int], data: bytes) -> None:
+        if edits:
+            self._add(Step("rewrite", str(later), before=_sha(data), after=_sha(_apply_edits(data, edits)),
+                           edits=edits, lines=lines))
+
+    def text_file(self, now: Path, later: Path) -> None:
+        """Plan the rewrite of the text file now at ``now``, at ``later`` after the moves."""
+        try:
+            if now.is_symlink() or not now.is_file():
+                return
+            if now.stat().st_size > TEXT_MAX:
+                self.plan.left.append((later, msgs.MIGRATE_WHY_LARGE.text(size=TEXT_MAX)))
+                return
+            data = now.read_bytes()
+        except OSError as exc:
+            self.plan.left.append((later, str(exc)))
+            return
+        if b"\0" in data[:8192]:
+            return
+        edits, lines, unplaced = self.references(data)
+        for line, reference in unplaced:
+            self.plan.left.append((later, msgs.MIGRATE_WHY_REFERENCE.text(line=line, reference=reference)))
+        self._rewrite(later, edits, lines, data)
+
+    def link(self, now: Path, later: Path) -> None:
+        """Plan the relink of the symlink now at ``now``, at ``later`` after the
+        moves: an absolute target by the table, a relative one to where its
+        target is after the moves, from where the link is then."""
+        try:
+            target = os.readlink(now)
+        except OSError:
+            return
+        if os.path.isabs(target):
+            new = self._map_reference(target) or target
+        else:
+            old_target = Path(os.path.normpath(now.parent / target))
+            moved = self.after(old_target) or old_target
+            still = Path(os.path.normpath(later.parent / target)) == moved
+            new = target if still else os.path.relpath(moved, later.parent)
+        if new != target:
+            self._add(Step("relink", str(later), new, before=target))
+
+    def _map_reference(self, text: str) -> str | None:
+        """The absolute path ``text``, under this layer or the home, as the
+        table maps it; None when it names no old path."""
+        for layer in self._named_layers():
+            for root in (str(layer.root), os.path.realpath(layer.root)):
+                prefix = root.rstrip("/") + "/"
+                if text.startswith(prefix):
+                    parts = tuple(part for part in text[len(prefix):].split("/") if part)
+                    if parts and parts[0] in _old_tops(layer):
+                        mapped = map_rel(layer, parts, named=True)
+                        if mapped is not None and mapped != parts:
+                            return prefix + "/".join(mapped)
+                        return None
+        return None
+
+    def _git_line(self, record: Path, later: Path, new_for) -> None:
+        """Rewrite the `gitdir:` line of the `.git` file ``record`` (at ``later``
+        after the moves) to ``new_for(written)``."""
+        try:
+            data = record.read_bytes()
+        except OSError:
+            return
+        text = os.fsdecode(data)
+        match = _GITDIR.search(text)
+        if match is None:
+            return
+        written = match.group(1)
+        new = new_for(written)
+        if new != written:
+            start, end = len(os.fsencode(text[:match.start(1)])), len(os.fsencode(text[:match.end(1)]))
+            self._rewrite(later, [[start, end, written, new]], [text.count("\n", 0, match.start()) + 1], data)
+
+    def git_file(self, now: Path, later: Path) -> None:
+        """A linked worktree's or submodule's `.git` file: its `gitdir:` line
+        to where that directory is after the moves, and the worktree's entry
+        in its repository (`gitdir` there) to where this file is then."""
+        try:
+            match = _GITDIR.search(os.fsdecode(now.read_bytes()))
+        except OSError:
+            return
+        if match is None:
+            return
+        admin = Path(os.path.normpath(now.parent / match.group(1)))
+        admin_later = self.after(admin) or admin
+
+        def new_for(written: str) -> str:
+            return str(admin_later) if os.path.isabs(written) else os.path.relpath(admin_later, later.parent)
+
+        self._git_line(now, later, new_for)
+        record = admin / "gitdir"
+        try:
+            data = record.read_bytes()
+        except OSError:
+            return
+        written = os.fsdecode(data).strip()
+        if now == later or not written or os.path.realpath(written) != os.path.realpath(now):
+            return
+        start = data.index(os.fsencode(written))
+        self._rewrite(self.after(record) or record, [[start, start + len(os.fsencode(written)), written, str(later)]],
+                      [1], data)
+
+    def git_dir(self, now: Path) -> None:
+        """A repository's `.git` directory in a moved tree: each linked worktree
+        it has outside the moves keeps its `.git` file pointing at its entry."""
+        try:
+            entries = _sorted_entries(now / "worktrees")
+        except OSError:
+            return
+        for entry in entries:
+            try:
+                worktree_git = Path(os.fsdecode((Path(entry.path) / "gitdir").read_bytes()).strip())
+            except OSError:
+                continue
+            if self.after(worktree_git) != worktree_git or not worktree_git.is_file():
+                continue  # a worktree inside the moves is fixed from its own `.git` file
+            self._git_line(worktree_git, worktree_git,
+                           lambda written: str(self.after(Path(written)) or written) if os.path.isabs(written) else written)
+
+    def workspace(self, now: Path, later: Path) -> None:
+        """A chat's `workspace` record: the workspace's path under the home, by
+        the table."""
+        try:
+            data = now.read_bytes()
+        except OSError:
+            return
+        written = os.fsdecode(data).strip()
+        parts = tuple(written.split("/"))
+        if not written or os.path.isabs(written) or ".." in parts or parts[0] not in _old_tops(self.layer):
+            return
+        mapped = map_rel(self.layer, parts, named=True)
+        if mapped is None or mapped == parts:
+            return
+        start = data.index(os.fsencode(written))
+        self._rewrite(later, [[start, start + len(os.fsencode(written)), written, "/".join(mapped)]], [1], data)
+
+    def fix(self) -> None:
+        """The relinks and rewrites the moves need, the session index, and a
+        theme the jsrc picks."""
+        sessions = self.layer.root / "sessions"
+        sources = {source for source, _target in self.moves}
+        # Each moved tree once: a move inside another's source is walked on its own.
+        for source, target in self.moves:
+            text = target.relative_to(self.layer.root).parts[0] in _CONFIG_TREES
+            workspace = source == sessions or source.is_relative_to(sessions)
+            for now in _walk(source, sources - {source}):
+                self._fix_entry(now, target / now.relative_to(source), text=text, workspace=workspace)
+        # What stays where it is: the top of the layer and its configuration trees.
+        for entry in _sorted_entries(self.layer.root):
+            now = Path(entry.path)
+            if now in sources or self.after(now) != now:
+                continue
+            if entry.name in _CONFIG_TREES and _real_dir(now):
+                for inner in _walk(now, set(self._asides) | {self.plan.journal}):
+                    if self.after(inner) == inner:
+                        self._fix_entry(inner, inner, text=True, workspace=False)
+            elif entry.is_symlink():
+                self.link(now, now)
+            elif entry.name in _TOP_TEXT:
+                self.text_file(now, now)
+        self._index()
+        self._theme()
+
+    def _fix_entry(self, now: Path, later: Path, *, text: bool, workspace: bool) -> None:
+        """Plan what ``now`` needs at ``later``. Under the chats (``workspace``)
+        that is a symlink or a chat's workspace record: a `.git` or a virtual
+        environment there is an undo copy, which nothing runs."""
+        if now.is_symlink():
+            self.link(now, later)
+        elif workspace:
+            if now.name == paths.WORKSPACE_FILE and now.is_file():
+                self.workspace(now, later)
+        elif now.name == ".git" and now.is_file():
+            self.git_file(now, later)
+        elif now.name == ".git" and now.is_dir():
+            self.git_dir(now)
+        elif now.name == "pyvenv.cfg" and now != later:
+            self.plan.left.append((later.parent, msgs.MIGRATE_WHY_VENV.text()))
+        elif text and now.is_file():
+            self.text_file(now, later)
+
+    def _index(self) -> None:
+        """The session index's paths, when the chats and the index both move."""
+        if not self.layer.is_home:
+            return
+        old = self.layer.root / "cache" / "sessions.sqlite"
+        later = self.after(old)
+        if not old.is_file() or later is None or later == old or not _real_dir(self.layer.root / "sessions"):
+            return
+        root = os.path.realpath(self.layer.root)
+        before, after = os.path.join(root, "sessions") + "/", os.path.join(root, "var", "sessions") + "/"
+        self._add(Step("index", str(later), after, before=before))
+
+    def _theme(self) -> None:
+        """Say so when the home's jsrc picks a theme the migrated home will not have."""
+        if not self.layer.is_home:
+            return
+        try:
+            text = (self.layer.root / "jsrc").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        for found in re.finditer(r"^\s*fset\s+THEME\s+(\S+)", text, re.MULTILINE):
+            name = found.group(1)
+            places = (self.layer.root / "config" / "themes" / name, self.layer.root / "etc" / "themes" / name,
+                      paths.defaults_dir() / "themes" / name)
+            if not any(place.is_file() and self.after(place) is not None for place in places):
+                self.plan.left.append((self.layer.root / "jsrc", msgs.MIGRATE_WHY_THEME.text(name=name)))
+
+
+def _walk(top: Path, skip: set[Path]) -> Iterator[Path]:
+    """``top`` and everything under it but ``skip`` and what is under those,
+    not following symlinks and not entering a `.git` directory."""
+    yield top
+    if not _real_dir(top) or top.name == ".git":
+        return
+    for directory, dirs, files in os.walk(top, onerror=lambda _exc: None):
+        here = Path(directory)
+        dirs[:] = [name for name in dirs if here / name not in skip]
+        for name in (*dirs, *files):
+            if here / name not in skip:
+                yield here / name
+        dirs[:] = [name for name in dirs if name != ".git"]
+
+
+def plan(layer: Layer, journal: Path | None = None) -> Plan:
+    """The migration of ``layer`` as it stands; nothing is changed."""
+    planner = _Planner(layer, journal or new_journal(layer))
+    planner.lay_out()
+    planner.finish_layout()
+    planner.fix()
+    return planner.plan
+
+
+def needed(layer: Layer) -> bool:
+    """Whether anything at the top of ``layer`` is of the layout before."""
+    planner = _Planner(layer, new_journal(layer))
+    planner.lay_out()
+    return bool(planner.moves or planner.plan.blocked or any(step.kind == "rmdir" for step in planner.plan.steps))
+
+
+# --- the journal -------------------------------------------------------------------------
+
+
+def journals_dir() -> Path:
+    """Where every migration's journal is: the home's `var/lib/migrate/`."""
+    return paths.home() / JOURNAL_ROOT
+
+
+def new_journal(layer: Layer) -> Path:
+    stamp = time.strftime("%Y-%m-%dT%H-%M-%S")
+    return journals_dir() / (stamp if layer.is_home else stamp + paths.project_slug(layer.root.parent))
+
+
+@dataclass
+class Journal:
+    directory: Path
+    layer: Layer
+    steps: list[Step]
+    done: set[int]
+    complete: bool
+    reverted: bool
+
+
+def _write_plan(the_plan: Plan) -> None:
+    journal = the_plan.journal
+    journal.mkdir(parents=True, exist_ok=True)
+    staged = journal / f".{PLAN_FILE}.partial"
+    with open(staged, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps({"layer": str(the_plan.layer.root), "home": the_plan.layer.is_home}) + "\n")
+        for step in the_plan.steps:
+            stream.write(json.dumps(asdict(step)) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(staged, journal / PLAN_FILE)
+
+
+def read_journal(directory: Path) -> Journal | None:
+    try:
+        lines = (directory / PLAN_FILE).read_text(encoding="utf-8").splitlines()
+        head = json.loads(lines[0])
+        steps = [Step(**json.loads(line)) for line in lines[1:] if line.strip()]
+    except (OSError, ValueError, IndexError, TypeError):
+        return None
+    done: set[int] = set()
+    complete = reverted = False
+    with contextlib.suppress(OSError):
+        for word in (directory / DONE_FILE).read_text(encoding="utf-8").split():
+            if word == "complete":
+                complete = True
+            elif word == "reverted":
+                reverted = True
+            elif word.isdigit():
+                done.add(int(word))
+    return Journal(directory, Layer(Path(head["layer"]), bool(head["home"])), steps, done, complete, reverted)
+
+
+def journals(layer: Layer) -> list[Journal]:
+    """The journals of ``layer``'s migrations, newest first."""
+    try:
+        entries = _sorted_entries(journals_dir())
+    except OSError:
+        return []
+    found = [read_journal(Path(entry.path)) for entry in reversed(entries)]
+    return [journal for journal in found if journal is not None and journal.layer.root == layer.root]
+
+
+def _mark(journal: Path, word: str) -> None:
+    with open(journal / DONE_FILE, "a", encoding="utf-8") as stream:
+        stream.write(word + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+# --- carrying a step out, and undoing it -------------------------------------------------
+
+
+class StepFailed(OSError):
+    """The layer is not as the step expects."""
+
+
+class Changed(StepFailed):
+    """A file or link the step rewrites changed since the plan was made."""
+
+
+def _apply_edits(data: bytes, edits: list[list]) -> bytes:
+    out = bytearray()
+    cursor = 0
+    for start, end, old, new in sorted(edits, key=lambda edit: edit[0]):
+        if data[start:end] != os.fsencode(old):
+            raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+        out += data[cursor:start] + os.fsencode(new)
+        cursor = end
+    return bytes(out + data[cursor:])
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    """Write ``data`` over ``path``, keeping its mode and times: by a rename,
+    or in place when the file has other hard links, which keep it."""
+    info = os.stat(path)
+    if info.st_nlink > 1:
+        with open(path, "r+b") as stream:
+            stream.write(data)
+            stream.truncate()
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        return
+    staged = path.with_name(f".{path.name}.migrate-{secrets.token_hex(4)}")
+    try:
+        with open(staged, "xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(staged, info.st_mode & 0o7777)
+        os.utime(staged, ns=(info.st_atime_ns, info.st_mtime_ns))
+        os.replace(staged, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(staged)
+        raise
+
+
+def _kept(journal: Path, index: int, path: Path) -> Path:
+    """Where the bytes step ``index`` rewrote in ``path`` are kept."""
+    return journal / "before" / f"{index:05d}-{path.name}"
+
+
+def _keep(journal: Path, index: int, path: Path, data: bytes) -> None:
+    kept = _kept(journal, index, path)
+    if kept.exists():
+        return
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    with open(kept, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _relink(path: Path, target: str) -> None:
+    staged = path.with_name(f".{path.name}.migrate-{secrets.token_hex(4)}")
+    os.symlink(target, staged)
+    os.replace(staged, path)
+
+
+def _rename(source: Path, target: Path, *, onto_empty: bool = False) -> None:
+    """``source`` to ``target``, which is free, or with ``onto_empty`` may be an
+    empty directory."""
+    if os.path.lexists(target) and not (onto_empty and _real_dir(target) and _is_empty(target)):
+        raise StepFailed(msgs.MIGRATE_FAIL_TAKEN.text(path=target))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(source, target)
+
+
+def _reroot(database: Path, before: str, after: str) -> None:
+    with contextlib.closing(sqlite3.connect(database, timeout=30)) as connection:
+        with connection:
+            connection.execute("UPDATE OR IGNORE sessions SET path = ? || substr(path, ?) WHERE substr(path, 1, ?) = ?",
+                               (after, len(before) + 1, len(before), before))
+
+
+def apply(step: Step, index: int, journal: Path) -> None:
+    """Carry out ``step``; nothing when what it does is done already."""
+    path = Path(step.path)
+    kind = step.kind
+    if kind in ("move", "aside"):
+        target = Path(step.target)
+        if os.path.lexists(path):
+            _rename(path, target, onto_empty=step.before == "empty")
+        elif not os.path.lexists(target):
+            raise StepFailed(msgs.MIGRATE_FAIL_GONE.text(path=path))
+    elif kind == "mkdir":
+        if not os.path.lexists(path):
+            path.mkdir()
+        elif not _real_dir(path):
+            raise StepFailed(msgs.MIGRATE_FAIL_TAKEN.text(path=path))
+    elif kind == "rmdir":
+        if os.path.lexists(path):
+            if not _real_dir(path) or not _is_empty(path):
+                # Something came into it since the plan; the next plan places that.
+                raise Changed(msgs.MIGRATE_FAIL_NOT_EMPTY.text(path=path))
+            path.rmdir()
+    elif kind == "link":
+        if not os.path.lexists(path):
+            path.symlink_to(step.target, target_is_directory=True)
+        elif not (path.is_symlink() and os.readlink(path) == step.target):
+            raise StepFailed(msgs.MIGRATE_FAIL_TAKEN.text(path=path))
+    elif kind == "relink":
+        current = os.readlink(path)
+        if current == step.before:
+            _relink(path, step.target)
+        elif current != step.target:
+            raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+    elif kind == "rewrite":
+        data = path.read_bytes()
+        if _sha(data) == step.after:
+            return
+        if _sha(data) != step.before:
+            raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+        _keep(journal, index, path, data)
+        _replace_file(path, _apply_edits(data, step.edits))
+    elif kind == "index":
+        _reroot(path, step.before, step.target)
+    else:
+        raise StepFailed(msgs.MIGRATE_FAIL_KIND.text(kind=kind))
+
+
+def undo(step: Step, index: int, journal: Path) -> str | None:
+    """Undo ``step`` where the layer shows it done; why it is left, when it is."""
+    path = Path(step.path)
+    kind = step.kind
+    if kind in ("move", "aside"):
+        target = Path(step.target)
+        if os.path.lexists(target) and not os.path.lexists(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(target, path)
+            if step.before == "empty":
+                target.mkdir()
+        elif os.path.lexists(target):
+            return msgs.MIGRATE_FAIL_TAKEN.text(path=path)
+    elif kind == "mkdir":
+        if _real_dir(path) and _is_empty(path):
+            path.rmdir()
+    elif kind == "rmdir":
+        if not os.path.lexists(path):
+            path.mkdir(parents=True)
+    elif kind == "link":
+        if path.is_symlink() and os.readlink(path) == step.target:
+            path.unlink()
+    elif kind == "relink":
+        if path.is_symlink() and os.readlink(path) == step.target:
+            _relink(path, step.before)
+    elif kind == "rewrite":
+        data = path.read_bytes()
+        if _sha(data) == step.before:
+            return None
+        if _sha(data) != step.after:
+            return msgs.MIGRATE_FAIL_CHANGED.text()
+        _replace_file(path, _kept(journal, index, path).read_bytes())
+    elif kind == "index":
+        if path.is_file():
+            _reroot(path, step.target, step.before)
+    return None
+
+
+# --- in use ------------------------------------------------------------------------------
+
+
+def _ancestors() -> set[int]:
+    """This process and every process above it."""
+    found = {os.getpid()}
+    pid = os.getppid()
+    while pid > 1 and pid not in found:
+        found.add(pid)
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as stream:
+                pid = int(stream.read().rpartition(")")[2].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return found
+
+
+def working_in(directory: Path) -> list[int]:
+    """The other processes, this one's ancestors aside, whose working directory
+    is below ``directory``."""
+    root = os.path.realpath(directory).rstrip("/") + "/"
+    mine = _ancestors()
+    found = []
+    with contextlib.suppress(OSError):
+        for name in os.listdir("/proc"):
+            if not name.isdigit() or int(name) in mine:
+                continue
+            with contextlib.suppress(OSError):
+                if os.readlink(f"/proc/{name}/cwd").removesuffix(" (deleted)").startswith(root):
+                    found.append(int(name))
+    return sorted(found)
+
+
+def in_use(layer: Layer) -> str | None:
+    """What keeps ``layer`` from being migrated now, or None."""
+    if layer.is_home:
+        reason = init_home.in_use(layer.root)
+        if reason is not None:
+            return reason
+    else:
+        others = oslock.processes_in(layer.root)
+        if others:
+            return msgs.INIT_HOME_OPEN_BY.text(pids=", ".join(str(pid) for pid in others))
+    working = working_in(layer.root)
+    return msgs.MIGRATE_WORKING_IN.text(pids=", ".join(str(pid) for pid in working)) if working else None
+
+
+@contextlib.contextmanager
+def held(layer: Layer) -> Iterator[None]:
+    """The home's `sessions/` and `var/sessions/` held alone, so no js of
+    either layout starts a chat while the home moves; `oslock.Busy` when
+    another process holds either."""
+    fds = []
+    try:
+        if layer.is_home:
+            oslock.release_home(layer.root)
+            for target in (layer.root / "sessions", oslock.home_lock_target(layer.root)):
+                if _real_dir(target):
+                    fds.append(oslock.take(target, oslock.EXCLUSIVE, wait=False))
+        yield
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+# --- the report --------------------------------------------------------------------------
+
+
+def describe(layer: Layer, step: Step) -> list[tuple[msgs.Message, dict[str, Any]]]:
+    """The lines a step is shown as: each an entry and its fields."""
+    path = _shown(layer, step.path)
+    kind = step.kind
+    if kind == "move":
+        entry = msgs.MIGRATE_STEP_MOVE_EMPTY if step.before == "empty" else msgs.MIGRATE_STEP_MOVE
+        return [(entry, {"path": path, "target": _shown(layer, step.target)})]
+    if kind == "aside":
+        return [(msgs.MIGRATE_STEP_ASIDE, {"path": path, "target": _shown(layer, step.target)})]
+    if kind == "mkdir":
+        return [(msgs.MIGRATE_STEP_MKDIR, {"path": path})]
+    if kind == "rmdir":
+        return [(msgs.MIGRATE_STEP_RMDIR, {"path": path})]
+    if kind == "link":
+        return [(msgs.MIGRATE_STEP_LINK, {"path": path, "target": step.target})]
+    if kind == "relink":
+        return [(msgs.MIGRATE_STEP_RELINK, {"path": path, "before": step.before, "target": step.target})]
+    if kind == "rewrite":
+        return [(msgs.MIGRATE_STEP_REWRITE, {"path": path}),
+                *((msgs.MIGRATE_STEP_EDIT, {"line": line, "old": old, "new": new})
+                  for line, (_start, _end, old, new) in zip(step.lines, step.edits))]
+    if kind == "index":
+        return [(msgs.MIGRATE_STEP_INDEX, {"path": path, "before": step.before, "target": step.target})]
+    return [(msgs.MIGRATE_STEP_UNKNOWN, {"kind": kind, "path": path})]
+
+
+def _show(layer: Layer, step: Step, *, undoing: bool = False) -> None:
+    for entry, fields in describe(layer, step):
+        if undoing:
+            msgs.say(msgs.MIGRATE_UNDO, line=entry.words(**fields))
+        else:
+            msgs.say(entry, **fields)
+
+
+@dataclass
+class Tally:
+    moves: int = 0
+    asides: int = 0
+    rewrites: int = 0
+    relinks: int = 0
+    others: int = 0
+
+    def add(self, step: Step) -> None:
+        if step.kind == "move":
+            self.moves += 1
+        elif step.kind == "aside":
+            self.asides += 1
+        elif step.kind in ("rewrite", "index"):
+            self.rewrites += 1
+        elif step.kind == "relink":
+            self.relinks += 1
+        else:
+            self.others += 1
+
+    def fields(self) -> dict[str, int]:
+        return asdict(self)
+
+
+def _say_left(layer: Layer, the_plan: Plan) -> None:
+    for path, why in the_plan.left:
+        msgs.say(msgs.MIGRATE_LEFT, path=_shown(layer, path), why=why)
+    for path, why in the_plan.blocked:
+        msgs.say(msgs.MIGRATE_BLOCKED, path=_shown(layer, path), why=why)
+
+
+def _carry_out(layer: Layer, steps: list[Step], journal: Path, done: set[int]) -> bool:
+    """Each of ``steps`` not in ``done``, shown as it is done, and the journal
+    marked complete at the end. A step whose file changed since the plan is
+    said and passed by; any other failure stops. False when a step failed."""
+    for index, step in enumerate(steps):
+        if index in done:
+            continue
+        _show(layer, step)
+        try:
+            apply(step, index, journal)
+        except Changed as exc:
+            msgs.warn(msgs.MIGRATE_STEP_PASSED, path=_shown(layer, step.path), why=exc)
+        except OSError as exc:
+            msgs.warn(msgs.MIGRATE_STEP_FAILED, error=exc, journal=journal)
+            return False
+        _mark(journal, str(index))
+    _mark(journal, "complete")
+    return True
+
+
+def run(layer: Layer, *, dry_run: bool = False) -> int:
+    """`js migrate [--dry-run]` of ``layer``."""
+    unfinished = next((journal for journal in journals(layer)[:1] if not journal.complete and not journal.reverted),
+                      None)
+    if unfinished is None and not needed(layer):
+        msgs.say(msgs.MIGRATE_CURRENT, layer=layer.root)
+        return 0
+    if dry_run:
+        return _dry_run(layer, unfinished)
+    tally = Tally()
+    try:
+        with held(layer):
+            reason = in_use(layer)
+            if reason is not None:
+                msgs.warn(msgs.MIGRATE_IN_USE, layer=layer.root, reason=reason)
+                return 1
+            journal = None
+            if unfinished is not None:
+                msgs.say(msgs.MIGRATE_RESUMING, journal=unfinished.directory)
+                if not _carry_out(layer, unfinished.steps, unfinished.directory, unfinished.done):
+                    return 1
+                journal = unfinished.directory
+                for index, step in enumerate(unfinished.steps):
+                    if index not in unfinished.done:
+                        tally.add(step)
+            if journal is None or needed(layer):
+                the_plan = plan(layer)
+                if the_plan.blocked:
+                    _say_left(layer, the_plan)
+                    msgs.warn(msgs.MIGRATE_REFUSED_BLOCKED, layer=layer.root, count=len(the_plan.blocked))
+                    return 1
+                _write_plan(the_plan)
+                msgs.say(msgs.MIGRATE_HEAD, layer=layer.root, journal=the_plan.journal)
+                done = _carry_out(layer, the_plan.steps, the_plan.journal, set())
+                _say_left(layer, the_plan)
+                if not done:
+                    return 1
+                journal = the_plan.journal
+                for step in the_plan.steps:
+                    tally.add(step)
+    except oslock.Busy:
+        msgs.warn(msgs.MIGRATE_IN_USE, layer=layer.root, reason=msgs.INIT_HOME_HELD.text())
+        return 1
+    except OSError as exc:
+        msgs.warn(msgs.FAILED, error=exc)
+        return 1
+    msgs.say(msgs.MIGRATE_DONE, layer=layer.root, journal=journal, **tally.fields())
+    if needed(layer):
+        msgs.warn(msgs.MIGRATE_AGAIN, layer=layer.root)
+        return 1
+    return 0
+
+
+def _dry_run(layer: Layer, unfinished: Journal | None) -> int:
+    msgs.say(msgs.MIGRATE_DRY_HEAD, layer=layer.root)
+    tally = Tally()
+    if unfinished is not None:
+        msgs.say(msgs.MIGRATE_WOULD_RESUME, journal=unfinished.directory,
+                 count=len(unfinished.steps) - len(unfinished.done))
+        for index, step in enumerate(unfinished.steps):
+            if index not in unfinished.done:
+                tally.add(step)
+                _show(layer, step)
+    the_plan = plan(layer)
+    for step in the_plan.steps:
+        tally.add(step)
+        _show(layer, step)
+    _say_left(layer, the_plan)
+    msgs.say(msgs.MIGRATE_DRY_SUMMARY, left=len(the_plan.left), blocked=len(the_plan.blocked), **tally.fields())
+    try:
+        with held(layer):
+            reason = in_use(layer)
+    except oslock.Busy:
+        reason = msgs.INIT_HOME_HELD.text()
+    if the_plan.blocked:
+        reason = msgs.MIGRATE_REFUSED_BLOCKED.text(layer=layer.root, count=len(the_plan.blocked))
+    if reason is not None:
+        msgs.say(msgs.MIGRATE_WOULD_REFUSE, reason=reason)
+    return 0
+
+
+def revert(layer: Layer, *, dry_run: bool = False) -> int:
+    """`js migrate --revert`: undo the steps of ``layer``'s newest migration not
+    reverted yet, last first."""
+    journal = next((journal for journal in journals(layer) if not journal.reverted), None)
+    if journal is None:
+        msgs.say(msgs.MIGRATE_NOTHING_TO_REVERT, layer=layer.root)
+        return 0
+    # The step after the last one done may have been under way.
+    reached = min(max(journal.done, default=-1) + 1, len(journal.steps) - 1)
+    indices = range(reached, -1, -1)
+    if dry_run:
+        msgs.say(msgs.MIGRATE_REVERT_DRY_HEAD, layer=layer.root, journal=journal.directory)
+        for index in indices:
+            _show(layer, journal.steps[index], undoing=True)
+        return 0
+    left = 0
+    try:
+        with held(layer):
+            reason = in_use(layer)
+            if reason is not None:
+                msgs.warn(msgs.MIGRATE_IN_USE, layer=layer.root, reason=reason)
+                return 1
+            for index in indices:
+                step = journal.steps[index]
+                _show(layer, step, undoing=True)
+                try:
+                    why = undo(step, index, journal.directory)
+                except OSError as exc:
+                    why = str(exc)
+                if why is not None:
+                    left += 1
+                    msgs.warn(msgs.MIGRATE_UNDO_LEFT, path=_shown(layer, step.path), why=why)
+            _mark(journal.directory, "reverted")
+    except oslock.Busy:
+        msgs.warn(msgs.MIGRATE_IN_USE, layer=layer.root, reason=msgs.INIT_HOME_HELD.text())
+        return 1
+    msgs.say(msgs.MIGRATE_REVERTED, layer=layer.root, journal=journal.directory, left=left)
+    return 1 if left else 0

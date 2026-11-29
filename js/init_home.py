@@ -42,7 +42,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import messages as msgs, oslock, paths, session_store
+from . import home as home_mod, messages as msgs, oslock, paths, session_store
 
 
 @dataclass
@@ -453,6 +453,10 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
         msgs.warn(msgs.FAILED, error=problem)
         return 2
     backup = backup or archive is not None
+    if not backup and home_mod.previous_layout(home):
+        # Laying the skeleton into it would leave it half in each layout.
+        msgs.warn(msgs.INIT_HOME_PREVIOUS_LAYOUT, home=home)
+        return 1
     moved = None
     try:
         if backup:

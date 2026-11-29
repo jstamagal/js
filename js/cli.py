@@ -300,10 +300,17 @@ def _main(argv: list[str] | None = None) -> int:
     options_end = dispatch_argv.index("--") if "--" in dispatch_argv else len(dispatch_argv)
     if command is None and "--acp" in dispatch_argv[:options_end]:
         return _run_acp(dispatch_argv)
-    if (error := _startup()) is not None:
+    if command == "migrate":
+        # It lays the home out itself, and a dry run changes nothing in it.
+        display_mod.blocking_stdio()
+        return commands.entry(command)(dispatch_argv[1:])
+    if (error := _startup(command)) is not None:
         return error
     if command is not None:
-        dotenv.load()
+        # In a home of the layout before etc/ and var/ (only `js init` runs
+        # there) the jsrc and the .env are not read.
+        if not _home.previous_layout():
+            dotenv.load()
         return commands.entry(command)(dispatch_argv[1:])
     # Handle login/logout before argparse so they don't require a valid agent/config.
     # None of them take -C, so the cwd is already final and .env can load here;
@@ -379,8 +386,18 @@ def _main(argv: list[str] | None = None) -> int:
         return 2
 
 
-def _startup() -> int | None:
+def _startup(command: str | None = None) -> int | None:
+    """Lay out the home and sweep its scratch before a run. A home in the
+    layout before etc/ and var/ is neither laid out nor swept, and only
+    `js init` runs in it: js migrate moves it."""
     display_mod.blocking_stdio()
+    previous = _home.previous_layout()
+    if previous:
+        _home.note_old_layout()
+        if command == "init":
+            return None
+        msgs.warn(msgs.HOME_PREVIOUS_LAYOUT_STOP, home=_paths.home())
+        return 2
     # Before anything reads or writes ~/.js: the skeleton of the layout is there.
     with contextlib.suppress(OSError):
         _paths.ensure_home()

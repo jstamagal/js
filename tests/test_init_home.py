@@ -103,16 +103,17 @@ def test_a_missing_home_gets_the_layout_and_an_empty_jsrc_and_no_stock_files(whe
 
 def test_an_existing_home_is_left_as_it_is(where):
     _work, home = where
-    (home / "agents" / "slim").mkdir(parents=True)
+    (home / "etc" / "agents" / "slim").mkdir(parents=True)
     (home / "jsrc").write_text("set BANNER mine\n")
-    (home / "agents" / "slim" / "01-prompt.md").write_text("my slim\n")
-    (home / "sessions").write_text("not a directory\n")
+    (home / "etc" / "agents" / "slim" / "01-prompt.md").write_text("my slim\n")
+    (home / "var").mkdir()
+    (home / "var" / "sessions").write_text("not a directory\n")
     before = _files(home)
 
     assert _init(home) == 0
 
     assert _files(home) == before
-    assert (home / "sessions").is_file()
+    assert (home / "var" / "sessions").is_file()
 
 
 def test_force_is_gone(where):

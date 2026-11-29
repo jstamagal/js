@@ -3,7 +3,9 @@ or a project `.js/` around the run, is in a layout js no longer reads: the
 one before `etc/` and `var/`, and, for sessions, the one before one directory
 per chat.
 
-Nothing here moves, renames or rewrites anything else in the home.
+Nothing here moves, renames or rewrites anything else in the home;
+`js migrate` (`js.home_migrate`) moves a home or project `.js/` of the layout
+before `etc/` and `var/` into the current one.
 """
 
 from __future__ import annotations
@@ -61,11 +63,12 @@ def has_old_layout() -> bool:
     return False
 
 
-def previous_layout() -> list[str]:
-    """The home's top-level directories of the layout before `etc/` and
-    `var/` (`paths.PREVIOUS_LAYOUT_DIRS`) that are there; `agents` and
-    `skills` only when they are real directories, not the layout's links."""
-    home = paths.home()
+def previous_layout(home: Path | None = None) -> list[str]:
+    """The top-level directories of the layout before `etc/` and `var/`
+    (`paths.PREVIOUS_LAYOUT_DIRS`) in ``home`` (default: the home) that are
+    there; `agents` and `skills` only when they are real directories, not the
+    layout's links."""
+    home = paths.home() if home is None else home
     return [name for name in paths.PREVIOUS_LAYOUT_DIRS
             if (home / name).is_dir() and not (home / name).is_symlink()]
 
@@ -94,4 +97,4 @@ def note_old_layout() -> None:
     for link, target in elsewhere_links():
         msgs.warn(msgs.HOME_LINK_ELSEWHERE, link=link, target=target, layout=paths.home() / dict(paths.LAYER_LINKS)[link.name])
     for layer in paths.old_shape_layers():
-        msgs.warn(msgs.PROJECT_OLD_SHAPE, layer=layer)
+        msgs.warn(msgs.PROJECT_OLD_SHAPE, layer=layer, project=layer.parent)
