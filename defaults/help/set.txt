@@ -464,6 +464,11 @@ ATTACHMENT_CONTEXT_MAX
     attached to one message may fill together; the rest is left for the
     turn's tool calls. A file past it is cut and named on stderr.
 
+ATTACHMENT_INLINE_MAX
+    Bytes. An attached text file larger than this is named in the message
+    with its size and its text is left out, so `@big.log` points at the file
+    and the model reads the parts it needs. 0 names every text file.
+
 COMPACTION_EXTERNAL_MODEL
     Model used to write the compaction summary; 'same' = active model.
 

@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import clipimage, context_window, imagefit, media, messages as msgs
+from . import clipimage, compaction_settings, context_window, imagefit, media, messages as msgs
 from .config import Config
 from .toolkit.fs import detect_visual_mime
 
@@ -17,6 +17,8 @@ STDIN_ATTACHMENT_NAME = "<stdin>"
 # A name without a suffix, so image detection goes by the magic bytes alone and
 # a text file named `fake.png` is not sent as `image/png`.
 _DETECT_NAME = Path("attachment")
+# Bytes of a file's head read to tell text from binary.
+_SNIFF_BYTES = 4096
 
 
 def _image_mime(header: bytes) -> str | None:
@@ -265,8 +267,15 @@ def _prepare_attachment(
             raise AttachmentError(msgs.ATTACHMENT_UNREADABLE.said(path=path, error=exc)) from exc
         return _prepare_image(str(path), mime, len(data), data, cfg)
 
+    inline_max = compaction_settings.get_nonnegative_int(cfg, "ATTACHMENT_INLINE_MAX")
     try:
         with path.open("rb") as fh:
+            if stat.st_size > inline_max and _looks_text(fh.read(_SNIFF_BYTES)):
+                # A big text file is a place the user points at, like a directory.
+                return _PreparedAttachment(
+                    f'[User referred to file {path} ({stat.st_size} bytes): larger than '
+                    f'ATTACHMENT_INLINE_MAX, so its text is not included. Read the parts you need.]')
+            fh.seek(0)
             # Past the cap, enough of the head to tell text from binary.
             data = fh.read(max(cap, 16) + 1)
     except OSError as exc:

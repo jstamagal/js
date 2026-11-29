@@ -435,7 +435,8 @@ def test_oversized_image_is_sent_fitted_and_says_so(tmp_path):
 def test_truncated_text_attachment_does_not_end_in_a_replacement_char(tmp_path):
     note = tmp_path / "long.txt"
     note.write_bytes(b"x" + ("é" * 50000).encode("utf-8"))  # odd offset: the cap lands mid-character
-    text = attach.build_user_message("read", [str(note)], _cfg(tmp_path), room_bytes=65536)["content"]
+    cfg = replace(_cfg(tmp_path), settings={"ATTACHMENT_INLINE_MAX": 1_000_000})
+    text = attach.build_user_message("read", [str(note)], cfg, room_bytes=65536)["content"]
     assert "[truncated to" in text
     assert "\ufffd" not in text
 
@@ -503,3 +504,22 @@ def test_a_cut_attachment_is_named_to_the_operator(tmp_path, monkeypatch):
     monkeypatch.setattr(attach.msgs, "warn", lambda message, **fields: warned.append((message, fields)))
     _inlined(tmp_path, b"a" * 50, 10, "a")
     assert warned == [(attach.msgs.ATTACHMENT_TRUNCATED, {"path": str(tmp_path / "sample.dat"), "size": 50, "cap": 10})]
+
+
+def test_a_text_file_past_the_inline_size_is_named_and_its_text_left_out(tmp_path):
+    cfg = replace(_cfg(tmp_path), settings={"ATTACHMENT_INLINE_MAX": 1000})
+    (tmp_path / "big.log").write_text("LINE OF LOG\n" * 500, encoding="utf-8")
+    (tmp_path / "small.txt").write_text("SMALL BODY", encoding="utf-8")
+    content = attach.build_user_message(
+        "look", ["big.log", "small.txt"], cfg, cwd=tmp_path, room_bytes=1_000_000)["content"]
+    assert "LINE OF LOG" not in content
+    assert str(tmp_path / "big.log") in content
+    assert "6000" in content
+    assert "SMALL BODY" in content
+
+
+def test_a_big_binary_file_is_still_a_descriptor(tmp_path):
+    cfg = replace(_cfg(tmp_path), settings={"ATTACHMENT_INLINE_MAX": 1000})
+    (tmp_path / "blob.bin").write_bytes(b"\x00\x01" * 4000)
+    content = attach.build_user_message("look", ["blob.bin"], cfg, cwd=tmp_path, room_bytes=1_000_000)["content"]
+    assert "ATTACHED_BINARY_FILE" in content

@@ -878,6 +878,9 @@ still carries its image.
 - Text files inline into the prompt, delimited. The files of one message share
   `ATTACHMENT_CONTEXT_MAX` (half by default) of the context left before
   compaction starts; the rest is the turn's. A file cut there is named on stderr.
+  A text file larger than `ATTACHMENT_INLINE_MAX` bytes (65536 by default) is
+  not inlined: the message names it with its size and the model reads the
+  parts it needs.
 - Images attach as vision input when the active model supports vision; otherwise
   you get a note that vision is off and the bytes are not sent.
 - Other binaries attach as a short descriptor (path, type, size).
