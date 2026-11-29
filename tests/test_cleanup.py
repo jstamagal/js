@@ -5,6 +5,7 @@ workspace and its archive area is touched."""
 
 from __future__ import annotations
 
+import errno
 import gzip
 import os
 import shutil
@@ -213,6 +214,8 @@ def test_gzip_at_sixty_days_then_tar_at_ninety(spaces):
         assert "sdcpp-bench/NOTES.md.gz" in archive.getnames()
     index = (area / cleanup.INDEX).read_text()
     assert "tarred" in index and "sdcpp-bench/NOTES.md.gz" in index
+    preserved = area / cleanup.RECOVERY / "sdcpp-bench-gzip-original" / "NOTES.md"
+    assert preserved.read_bytes() == original
 
 
 def test_a_piece_past_ninety_days_reaches_the_last_stage_in_one_run(spaces):
@@ -242,6 +245,7 @@ def test_an_interrupted_gzip_swap_is_finished(spaces, already_swapped):
         assert gzip.decompress(member.read()) == b"a\n"
         assert "piece/a.txt.gz.gz" not in packed.getnames()
     assert not old.exists() and not new.exists()
+    assert (area / cleanup.RECOVERY / "piece-gzip-original" / "a.txt").read_text() == "a\n"
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -331,6 +335,44 @@ def test_gzip_restart_preserves_an_edit_to_a_file_already_compared(spaces, monke
             assert gzip.decompress((recovery / f"{name}.gz").read_bytes()) == b"original"
     else:
         assert not packed.exists()
+
+
+def test_gzip_keeps_a_late_save_during_the_final_stamp_scan(spaces, monkeypatch):
+    workspace, area = spaces
+    old, packed = area / ".piece.cleanup-old", area / "piece"
+    old.mkdir(parents=True)
+    packed.mkdir()
+    for name in ("first", "second"):
+        (old / name).write_bytes(b"original")
+        (packed / f"{name}.gz").write_bytes(gzip.compress(b"original"))
+    stamp = cleanup.Cleanup._file_stamp
+    matches = cleanup.Cleanup._gzip_matches
+    compared = []
+    scanned = []
+
+    def remember_match(run_, source, destination):
+        result = matches(run_, source, destination)
+        assert result
+        compared.append(True)
+        return result
+
+    def stamp_with_save(path):
+        if compared and path.parent == old:
+            if scanned:
+                scanned[0].write_bytes(b"saved during the final scan")
+            scanned.append(path)
+        return stamp(path)
+
+    monkeypatch.setattr(cleanup.Cleanup, "_gzip_matches", remember_match)
+    monkeypatch.setattr(cleanup.Cleanup, "_file_stamp", staticmethod(stamp_with_save))
+    report = run(workspace, area)
+
+    assert len(scanned) == 2 and not report.failed and not old.exists()
+    original = area / cleanup.RECOVERY / "piece-gzip-original"
+    assert (original / scanned[0].name).read_bytes() == b"saved during the final scan"
+    assert gzip.decompress((packed / f"{scanned[0].name}.gz").read_bytes()) == b"original"
+    run(workspace, area, days=120)
+    assert (original / scanned[0].name).read_bytes() == b"saved during the final scan"
 
 
 def test_an_interrupted_gzip_build_is_undone(spaces):
@@ -726,7 +768,7 @@ def test_a_save_at_git_retirement_preserves_the_original_worktree(spaces, tmp_pa
 
     assert not report.failed
     assert not checkout.exists() and str(checkout) not in _git("-C", str(owner), "worktree", "list")
-    saved = area / "sd-bench-sd-worktree-recovery"
+    saved = area / cleanup.RECOVERY / "sd-bench-sd-worktree-recovery"
     assert (saved / "main.c").read_text() == "late edit\n"
     assert (saved / "added-at-retirement").read_bytes() == b"\0binary"
     assert claims == [True]
@@ -760,7 +802,7 @@ def test_a_kept_build_save_at_git_retirement_is_recoverable(spaces, tmp_path, mo
     assert not report.failed and report.retired == [str(checkout)]
     piece = area / "sd-bench"
     assert (piece / "build-kept" / "sd" / "build" / "notes.txt").read_text() == "old note\n"
-    recovery = area / "sd-bench-sd-worktree-recovery"
+    recovery = area / cleanup.RECOVERY / "sd-bench-sd-worktree-recovery"
     assert (recovery / "build" / "notes.txt").read_text() == "late build note\n"
     assert (recovery / "build" / "new.txt").read_text() == "new build note\n"
     for patch_name, cached, expected in (("sd-worktree.patch", False, "working version\n"),
@@ -773,6 +815,40 @@ def test_a_kept_build_save_at_git_retirement_is_recoverable(spaces, tmp_path, mo
         _git("-C", str(restored), "apply", "--whitespace=nowarn", "--cached" if cached else "--allow-empty", str(patch))
         contents = _git("-C", str(restored), "show", ":main.c") if cached else (restored / "main.c").read_text()
         assert contents == expected
+
+
+@pytest.mark.parametrize("across_devices", [False, True])
+def test_worktree_recovery_keeps_a_build_save_after_the_handoff(spaces, tmp_path, monkeypatch, across_devices):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=False)
+    (checkout / "build" / "notes.txt").write_bytes(b"old note")
+    rename = os.rename
+    captured = checkout.parent / f".{checkout.name}.cleanup-worktree" / "contents"
+    held_files = []
+
+    def rename_with_save(source, destination, *args, **kwargs):
+        if source == captured and destination.parent.name == cleanup.RECOVERY:
+            if destination.is_relative_to(area) and across_devices:
+                raise OSError(errno.EXDEV, "archive is on another device")
+            with (source / "build" / "notes.txt").open("r+b") as notes:
+                moved = rename(source, destination, *args, **kwargs)
+                notes.write(b"saved after the original directory moved")
+                held_files.append(destination)
+                return moved
+        return rename(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", rename_with_save)
+    report = run(workspace, area, days=40)
+
+    assert not report.failed and report.retired == [str(checkout)]
+    assert str(checkout) not in _git("-C", str(owner), "worktree", "list")
+    original = (workspace if across_devices else area) / cleanup.RECOVERY / "sd-bench-sd-worktree-recovery"
+    assert held_files == [original]
+    assert (original / "build" / "notes.txt").read_bytes() == b"saved after the original directory moved"
+    assert (area / "sd-bench" / "build-kept" / "sd" / "build" / "notes.txt").read_bytes() == b"old note"
+    assert str(original.parent) in (area / cleanup.INDEX).read_text()
+    run(workspace, area, days=120)
+    assert (original / "build" / "notes.txt").read_bytes() == b"saved after the original directory moved"
 
 
 def test_retry_after_partial_patch_publication_keeps_the_earlier_patch(spaces, tmp_path, monkeypatch):

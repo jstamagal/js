@@ -67,10 +67,10 @@ the owner already has.
    checkout (`sd-worktree.patch`). Record the base revision and verify that
    applying the patch to that revision reconstructs the files, including
    binary changes. Save any distinct staged version as a separate patch.
-4. Retire a linked worktree with `git -C PATH worktree remove --force PATH`,
-   never by deleting the directory. Delete a full clone only once its patch is
-   written. Never delete a branch. Append to the log
-   `YYYY-MM-DD  retired worktree  <path>  patch <patch or none>`.
+4. Cleanup moves a linked worktree aside before retiring its Git registration
+   and leaves its original files under `.cleanup-recovery/`. When reporting
+   on a checkout that the rules leave live, give the operator the checkout
+   and patch paths. Preserve branches and recovery directories.
 5. If you cannot tell what it is a copy of, or cannot reach the owner's copy to
    compare, leave it, and say so.
 
