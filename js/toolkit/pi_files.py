@@ -424,7 +424,13 @@ def _match_edits(content: str, edits: list[dict[str, str]], path: str) -> list[_
             raise ValueError(f"Could not find {label} in {path}. The {old_label} must match exactly including all whitespace and newlines.")
         candidates = set(matches)
         if exact_start >= 0:
-            candidates.add((exact_start, exact_start + len(old)))
+            exact_end = exact_start + len(old)
+            # A fuzzy match can trim the exact match's trailing whitespace.
+            # Use the exact span when both describe that occurrence.
+            for start, end in matches:
+                if start == exact_start and end <= exact_end and not _fuzzy(content[end:exact_end]):
+                    candidates.discard((start, end))
+            candidates.add((exact_start, exact_end))
         if len(candidates) > 1 or (exact_start >= 0 and content.find(old, exact_start + 1) >= 0):
             label = "The text" if single else f"edits[{index}].oldText"
             raise ValueError(f"{label} has multiple matches in {path}. Please provide more context to make it unique.")

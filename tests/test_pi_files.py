@@ -141,6 +141,30 @@ def test_pi_edit_counts_only_fuzzy_matches_with_complete_source_spans(tmp_path, 
     assert target.read_bytes() == "changedﬁ".encode()
 
 
+@pytest.mark.parametrize("ending", [b"", b"\n", b"\r\n"])
+def test_pi_edit_uses_the_exact_range_when_fuzzy_matching_trims_it(tmp_path, ending):
+    target = tmp_path / "sample"
+    target.write_bytes("left ‘untouched’ target  ".encode() + ending)
+
+    result = pi_edit("sample", [{"oldText": "target  ", "newText": "changed "}],
+                     context=ToolContext(cwd=tmp_path))
+
+    assert not result.startswith("ERROR"), result
+    assert target.read_bytes() == "left ‘untouched’ changed ".encode() + ending
+
+
+def test_pi_edit_rejects_a_trimmed_match_at_another_occurrence(tmp_path):
+    target = tmp_path / "sample"
+    original = b"first target  \r\nsecond target\n"
+    target.write_bytes(original)
+
+    result = pi_edit("sample", [{"oldText": "target  ", "newText": "changed"}],
+                     context=ToolContext(cwd=tmp_path))
+
+    assert result.startswith("ERROR")
+    assert target.read_bytes() == original
+
+
 def test_pi_edit_rejects_distinct_exact_and_fuzzy_source_ranges(tmp_path):
     target = tmp_path / "sample"
     original = "f\u0307 ｆ ﬁ".encode()

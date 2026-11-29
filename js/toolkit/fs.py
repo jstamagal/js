@@ -770,10 +770,14 @@ def _write_target(context: ToolContext, raw_path: str, target: Path, content: st
     except UnicodeEncodeError as exc:
         return f"ERROR: {exc}"
     try:
-        context.snapshot(target)
+        snapshot = context.snapshot(target)
         if guarded_stream is not None:
-            if not os.path.samestat(os.fstat(guarded_stream.fileno()), target.stat()):
-                return f"ERROR: {target} was replaced before append. Nothing was written. Read it, then retry."
+            try:
+                if not os.path.samestat(os.fstat(guarded_stream.fileno()), target.stat()):
+                    raise OSError(f"{target} was replaced before append. Nothing was written. Read it, then retry.")
+            except OSError:
+                context.undo.discard(target, snapshot)
+                raise
             guarded_stream.write(data)
             guarded_stream.flush()
         elif append:

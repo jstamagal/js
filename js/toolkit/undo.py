@@ -35,6 +35,13 @@ from .reads import Coverage
 
 Snapshot = bytes | None | dict[str, Any]
 
+
+class _LocalEntry:
+    """Identity of a snapshot held only in memory."""
+
+
+UndoEntry = str | _LocalEntry
+
 _NAME_TRIES = 1000
 
 
@@ -145,9 +152,8 @@ class UndoStore:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._stacks: dict[Path, list[Snapshot]] = {}
-        # The index id behind each entry of _stacks; None for an entry kept
-        # only in memory.
-        self._ids: dict[Path, list[str | None]] = {}
+        # The persisted id or in-memory identity of each entry in _stacks.
+        self._ids: dict[Path, list[UndoEntry]] = {}
         # Each persisted entry's copy, None when it has none.
         self._copies: dict[str, Path | None] = {}
         # The chat whose `undo/` the entries persist in; None keeps them in memory only.
@@ -339,24 +345,31 @@ class UndoStore:
                 return
             directory = directory.parent
 
-    def _drop(self, entry_id: str) -> None:
+    def _drop(self, entry_id: str, *, require_record: bool = False) -> None:
         """Record that a persisted entry is gone, then remove its copy."""
-        copy = self._copies.pop(entry_id, None)
         try:
             with self._indexed() as index:
                 self._write_line(index, {"op": "drop", "id": entry_id})
-            if copy is not None:
+        except OSError:
+            if require_record:
+                raise
+            return
+        copy = self._copies.pop(entry_id, None)
+        if copy is not None:
+            try:
                 _remove_copy(copy)
                 self._cleanup_dirs(copy)
-        except OSError:
-            pass
+            except OSError:
+                pass
 
-    def record(self, path: Path, snapshot: Snapshot) -> None:
-        """Keep ``snapshot`` as the latest entry of ``path``."""
+    def record(self, path: Path, snapshot: Snapshot) -> UndoEntry:
+        """Keep a snapshot and return the entry so its caller can discard it."""
         with self._lock:
-            self._stacks.setdefault(path, []).append(snapshot)
             entry_id = self._persist(path, snapshot)
-            self._ids.setdefault(path, []).append(entry_id)
+            entry = _LocalEntry() if entry_id is None else entry_id
+            self._stacks.setdefault(path, []).append(snapshot)
+            self._ids.setdefault(path, []).append(entry)
+            return entry
 
     def _pop(self, path: Path) -> tuple[bool, Snapshot]:
         with self._lock:
@@ -366,13 +379,24 @@ class UndoStore:
             snapshot = stack.pop()
             ids = self._ids.get(path) or []
             entry_id = ids.pop() if ids else None
-            if entry_id is not None and self.directory is not None:
+            if isinstance(entry_id, str) and self.directory is not None:
                 self._drop(entry_id)
             return True, snapshot
 
-    def discard(self, path: Path) -> None:
-        """Drop the latest entry for ``path``."""
-        self._pop(path)
+    def discard(self, path: Path, entry: UndoEntry | None = None) -> None:
+        """Drop a specific entry, or the latest entry when no entry is given."""
+        if entry is None:
+            self._pop(path)
+            return
+        with self._lock:
+            ids = self._ids.get(path)
+            if ids is None or entry not in ids:
+                return
+            if isinstance(entry, str):
+                self._drop(entry, require_record=True)
+            index = ids.index(entry)
+            ids.pop(index)
+            self._stacks[path].pop(index)
 
     @contextmanager
     def restoring(self, path: Path):
@@ -385,7 +409,7 @@ class UndoStore:
             if found:
                 self._pop(path)
 
-    def capture(self, path: Path, coverage: Coverage) -> None:
+    def capture(self, path: Path, coverage: Coverage) -> UndoEntry:
         """Keep ``path``'s current state as its latest entry; a file's entry
         also keeps ``coverage``, what the model had seen of it."""
         try:
@@ -420,4 +444,4 @@ class UndoStore:
             reason = f'could not capture undo snapshot for {path}: {exc}'
             content = {"kind": "unavailable", "reason": reason}
             self._notice(reason)
-        self.record(path, content)
+        return self.record(path, content)
