@@ -51,6 +51,25 @@ def test_parse_handles_comments_quotes_and_export() -> None:
     }
 
 
+@pytest.mark.parametrize("raw, expected", [
+    ("KEY= # fill me", ""),
+    ("KEY=\t# fill me", ""),
+    ("KEY=value\t# comment", "value"),
+    ("KEY=#literal", "#literal"),
+    ("KEY=value#fragment", "value#fragment"),
+    ('KEY= "#quoted" # comment', "#quoted"),
+    ("KEY= '#quoted' # comment", "#quoted"),
+])
+def test_empty_and_whitespace_separated_comments(raw, expected):
+    assert dotenv.parse(raw) == {"KEY": expected}
+
+
+@pytest.mark.parametrize("prefix", ["export ", "export\t", "export \t "])
+def test_export_keyword_accepts_horizontal_whitespace(prefix):
+    assert dotenv.parse(f"{prefix}KEY=value # comment") == {"KEY": "value"}
+    assert dotenv.parse("exporter=value\nexport=value") == {"exporter": "value", "export": "value"}
+
+
 def test_load_fills_unset_names_and_never_overrides_real_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

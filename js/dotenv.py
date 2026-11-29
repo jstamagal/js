@@ -13,23 +13,73 @@ names that are unset, so `TAVILY_API_KEY=x js ...` still beats the file.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from . import config, paths as _paths, settings as _settings
 
 FILENAME = ".env"
 
+_ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+
+
+def _closes(tail: str) -> bool:
+    """Whether a quote with ``tail`` after it ends the value: nothing or a comment follows."""
+    tail = tail.lstrip()
+    return not tail or tail.startswith("#")
+
+
+def _double_quoted(quoted: str) -> str | None:
+    """The value of ``quoted``, which starts with a double quote, up to the
+    first unescaped quote with nothing but a comment after it; None when
+    there is none. JSON's escapes are decoded (`\\uXXXX` with four hex digits,
+    a surrogate pair as one character); any other backslash, and any other
+    character, is kept as it is. Raises ValueError when the value holds NUL
+    or a lone surrogate, which no environment variable can."""
+    out: list[str] = []
+    index = 1
+    while index < len(quoted):
+        char = quoted[index]
+        if char == '"' and _closes(quoted[index + 1:]):
+            break
+        if char == "\\" and index + 1 < len(quoted):
+            follower = quoted[index + 1]
+            if follower in _ESCAPES:
+                out.append(_ESCAPES[follower])
+                index += 2
+                continue
+            digits = quoted[index + 2:index + 6]
+            if follower == "u" and re.fullmatch(r"[0-9A-Fa-f]{4}", digits):
+                out.append(chr(int(digits, 16)))
+                index += 6
+                continue
+        out.append(char)
+        index += 1
+    else:
+        return None
+    # A \uD83D\uDE00 pair becomes one character; a lone surrogate raises.
+    decoded = "".join(out).encode("utf-16", "surrogatepass").decode("utf-16")
+    if "\0" in decoded:
+        raise ValueError("NUL in a .env value")
+    return decoded
+
 
 def _unquote(value: str) -> str:
-    if value[:1] in ("'", '"'):
-        for index in range(1, len(value)):
-            if value[index] == value[0]:
-                tail = value[index + 1:].lstrip()
-                if not tail or tail.startswith("#"):
-                    return value[1:index]
-    # Unquoted values stop at an inline comment, matching common .env readers.
-    head, sep, _ = value.partition(" #")
-    return (head if sep else value).strip()
+    """The value of one assignment. A quoted value runs to the first closing
+    quote with nothing but a comment after it; without one it reads as
+    unquoted text. Raises ValueError for a double-quoted value no
+    environment variable can hold."""
+    quoted = value.lstrip()
+    if quoted.startswith('"'):
+        decoded = _double_quoted(quoted)
+        if decoded is not None:
+            return decoded
+    elif quoted.startswith("'"):
+        for index in range(1, len(quoted)):
+            if quoted[index] == "'" and _closes(quoted[index + 1:]):
+                return quoted[1:index]
+    # Unquoted values stop at a whitespace-separated comment.
+    return re.split(r"\s+#", value, maxsplit=1)[0].strip()
 
 
 def parse(text: str) -> dict[str, str]:
@@ -39,13 +89,15 @@ def parse(text: str) -> dict[str, str]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith("export "):
-            line = line[len("export "):].strip()
+        line = re.sub(r"^export[ \t]+", "", line, count=1)
         name, sep, value = line.partition("=")
         name = name.strip()
         if not sep or not name:
             continue
-        out[name] = _unquote(value.strip())
+        try:
+            out[name] = _unquote(value)
+        except ValueError:
+            continue
     return out
 
 
@@ -73,7 +125,7 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
             # A bad setting is reported where startup loads settings; the
             # .env files load with the shipped DOTENV_WALK_UP.
             settings = None
-    env =os.environ if environ is None else environ
+    env = os.environ if environ is None else environ
     applied: list[Path] = []
     for path in candidate_files(cwd, settings=settings):
         try:

@@ -237,9 +237,15 @@ farther one: `TAVILY_API_KEY=x js ...` beats every file, and a project `.env`
 beats `~/.js/.env`. Nothing is ever overwritten — only unset names are
 filled. `-C DIR` is applied first, so the walk starts at `DIR`.
 
-Format is the usual one: `KEY=value` per line, `#` comments, optional
-`export ` prefix, optional single or double quotes around the value. Malformed
-lines are skipped rather than raising.
+Format: `KEY=value` per line, optionally after `export` and spaces or
+tabs. A line starting with `#` is a comment, and an unquoted value
+ends at a `#` that follows whitespace. A value in single quotes is taken as
+written. A value in double quotes uses JSON escapes: `\"`, `\\`, `\/`, `\b`,
+`\f`, `\n`, `\r`, `\t` and `\u` with four hex digits (a surrogate pair is one
+character); any other backslash is kept as written. A quoted value ends at the
+first closing quote followed by nothing or a comment; without one, the value
+is read as unquoted text. A line whose double-quoted value would hold NUL
+or a lone surrogate, which no environment variable can, is skipped.
 
 Provider credentials are a separate matter: a model with no saved login, no
 `PROVIDER` and no `BASE_URL` is refused, whatever SDK keys the environment holds

@@ -13,6 +13,7 @@ asked: the missing keys and an unrouted model are named instead.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from collections.abc import Callable, Mapping, MutableMapping
@@ -59,7 +60,7 @@ def _env_value(value: str) -> str:
     lose a space, an inline comment or its quotes."""
     if value and not any(ch.isspace() or ch in "#'\"" for ch in value):
         return value
-    return f'"{value}"' if '"' not in value else f"'{value}'"
+    return json.dumps(value, ensure_ascii=True)
 
 
 def save_key(env_file: Path, name: str, value: str) -> None:
