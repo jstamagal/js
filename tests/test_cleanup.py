@@ -635,6 +635,44 @@ def test_gzip_resolves_directory_symlink_before_dot_dot(spaces, restart):
     assert gzip.decompress((piece / "link.gz").read_bytes()) == b"actual target"
 
 
+@pytest.mark.parametrize("position", ["external_bridge", "internal_bridge", "internal_alias"])
+def test_gzip_links_still_reach_their_targets_after_the_swap(spaces, position):
+    workspace, area = spaces
+    piece = area / "piece"
+    piece.mkdir(parents=True)
+    outside = area.parent / "outside"
+    (outside / "deep").mkdir(parents=True)
+    outside_notes = outside / "notes"
+    outside_notes.write_bytes(b"external target")
+    if position == "external_bridge":
+        (area / "bridge").symlink_to(outside / "deep", target_is_directory=True)
+        raw_link = "../bridge/../notes"
+    elif position == "internal_bridge":
+        (piece / "sub" / "deep").mkdir(parents=True)
+        (piece / "sub" / "notes").write_bytes(b"internal target")
+        (piece / "bridge").symlink_to("sub/deep", target_is_directory=True)
+        raw_link = "bridge/../notes"
+    else:
+        (piece / "alias").symlink_to("../../outside/notes")
+        raw_link = "alias"
+    link = piece / "link"
+    link.symlink_to(raw_link)
+    original = link.read_bytes()
+    age(piece, 70)
+
+    report = run(workspace, area)
+
+    assert not report.failed
+    compressed = piece / "link.gz"
+    assert compressed.is_symlink()
+    if position == "internal_bridge":
+        assert gzip.decompress(compressed.read_bytes()) == original
+    else:
+        assert os.readlink(compressed) == ("alias.gz" if position == "internal_alias" else raw_link)
+        assert compressed.read_bytes() == outside_notes.read_bytes() == original
+        assert not outside_notes.with_suffix(".gz").exists()
+
+
 @pytest.mark.parametrize("restart", [False, True])
 def test_tar_coverage_late_save_survives_reconciliation(spaces, monkeypatch, restart):
     workspace, area = spaces

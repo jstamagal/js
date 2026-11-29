@@ -1247,12 +1247,15 @@ class Cleanup:
             return link
         # Resolve each link before processing the next "..", as the filesystem
         # does. The public piece path refers to the original during verification.
-        target = visible / source.relative_to(tree).parent
-        parts = deque(link.split("/"))
+        base = visible / source.relative_to(tree).parent
+        target = base
+        parts = deque((part, True) for part in link.split("/"))
         followed = 0
+        moved_link = False
+        linked_leaf = None
         mode = stat.S_IFDIR
         while parts:
-            part = parts.popleft()
+            part, authored = parts.popleft()
             if part in ("", ".", ".."):
                 if not stat.S_ISDIR(mode):
                     return link
@@ -1269,16 +1272,28 @@ class Cleanup:
                 followed += 1
                 if followed > 40:
                     return link
+                inside = candidate.is_relative_to(visible)
+                moved_link |= inside
+                if authored and not parts:
+                    linked_leaf = inside
                 redirected = os.readlink(original)
                 if os.path.isabs(redirected):
                     target = Path("/")
-                parts.extendleft(reversed(redirected.split("/")))
+                parts.extendleft((part, False) for part in reversed(redirected.split("/")))
                 mode = stat.S_IFDIR
             elif parts and not stat.S_ISDIR(mode):
                 return link
             else:
                 target = candidate
-        return link + ".gz" if stat.S_ISREG(mode) else link
+        compressed_file = stat.S_ISREG(mode) and target.is_relative_to(visible)
+        if linked_leaf is True:
+            return link + ".gz"
+        # A renamed intermediate link can invalidate the original spelling.
+        if moved_link or (linked_leaf is False and compressed_file):
+            if compressed_file:
+                target = target.with_name(target.name + ".gz")
+            return os.path.relpath(target, base)
+        return link + ".gz" if compressed_file else link
 
     def _gzip_matches(self, old: Path, packed: Path) -> bool:
         """Verify a complete gzip mirror against the original tree."""
