@@ -50,7 +50,7 @@ import tarfile
 import tempfile
 import time
 import zlib
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -298,7 +298,8 @@ def _human(count: float) -> str:
 
 
 _GIT_LOCATIONS = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
-                  "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"}
+                  "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX",
+                  "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"}
 
 
 def _git_environment() -> dict[str, str]:
@@ -319,7 +320,12 @@ class Cleanup:
         self.now = _now() if now is None else now
         self.report = Report(self.workspace, self.area)
         self._preview_unlinks: Counter[tuple[int, int]] = Counter()
-        self.tracked = self._tracked(self.workspace)
+        self._tracking_error = None
+        try:
+            self.tracked = self._tracked(self.workspace)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.tracked = set()
+            self._tracking_error = str(exc)
 
     # --- guards and bookkeeping ---------------------------------------
 
@@ -340,14 +346,18 @@ class Cleanup:
 
     def _remove(self, path: Path, reason: str) -> None:
         path = self._inside(path)
-        info = path.lstat()
-        directory = stat.S_ISDIR(info.st_mode)
-        links = info.st_nlink
-        if self.dry and not directory:
-            inode = (info.st_dev, info.st_ino)
-            links -= self._preview_unlinks[inode]
-            self._preview_unlinks[inode] += 1
-        amount = size(path) if directory else info.st_size if links == 1 else 0
+        stamp = self._file_stamp(path)
+        directory = stat.S_ISDIR(stamp[2])
+        entries = self._tree_stamp(path).values() if directory else (stamp,)
+        counts = self._preview_unlinks if self.dry else Counter()
+        amount = 0
+        for device, inode, mode, length, _, links, _ in entries:
+            if stat.S_ISDIR(mode):
+                continue
+            key = device, inode
+            counts[key] += 1
+            if counts[key] == links:
+                amount += length
         if not self.dry:
             if directory:
                 shutil.rmtree(path)
@@ -393,19 +403,28 @@ class Cleanup:
 
     @staticmethod
     def _tracked(directory: Path) -> set[Path]:
-        """The files a git repository holding ``directory`` tracks under it."""
-        try:
-            out = subprocess.run(["git", "--no-optional-locks", "-C", str(directory), "ls-files", "-z", "--full-name"],
-                                 capture_output=True, timeout=60, check=False, env=_git_environment())
-            top = subprocess.run(["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
-                                 capture_output=True, text=True, timeout=60, check=False, env=_git_environment())
-        except (OSError, subprocess.SubprocessError):
-            return set()
-        if out.returncode or top.returncode:
-            return set()
-        root = Path(top.stdout.strip())
-        return {(root / name.decode("utf-8", "surrogateescape")).resolve(strict=False)
-                for name in out.stdout.split(b"\0") if name}
+        """The files a Git repository holding ``directory`` tracks under it."""
+        env = {**_git_environment(), "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1", "LC_ALL": "C"}
+        command = ["git", "--no-optional-locks", "-C", str(directory)]
+        top = subprocess.run([*command, "rev-parse", "--show-toplevel"], capture_output=True, timeout=60, env=env)
+        if top.returncode:
+            if top.stderr.startswith(b"fatal: not a git repository"):
+                # A broken or inaccessible .git marker can look like normal
+                # failed discovery to Git. Treat that as an unknown index.
+                for ancestor in (directory, *directory.parents):
+                    try:
+                        (ancestor / ".git").lstat()
+                    except FileNotFoundError:
+                        continue
+                    break
+                else:
+                    return set()
+            raise OSError(f"cannot discover the workspace Git repository: {os.fsdecode(top.stderr).strip()}")
+        root = Path(os.fsdecode(top.stdout).removesuffix("\n"))
+        out = subprocess.run([*command, "ls-files", "-z", "--full-name"], capture_output=True, timeout=60, env=env)
+        if out.returncode:
+            raise OSError(f"cannot read the workspace Git index: {os.fsdecode(out.stderr).strip()}")
+        return {(root / os.fsdecode(name)).resolve(strict=False) for name in out.stdout.split(b"\0") if name}
 
     # --- the run ----------------------------------------------------------
 
@@ -433,8 +452,11 @@ class Cleanup:
         if not self.dry:
             self._reconcile_originals()
             self._recover()
-        for entry in sorted(self.workspace.iterdir()):
-            self._attempt(entry, self._live_entry)
+        if self._tracking_error is None:
+            for entry in sorted(self.workspace.iterdir()):
+                self._attempt(entry, self._live_entry)
+        else:
+            self.report.failed.append((self.workspace, self._tracking_error))
         if self.area.is_dir():
             for entry in sorted(self.area.iterdir()):
                 self._attempt(entry, self._archived_entry)
@@ -1223,17 +1245,40 @@ class Cleanup:
         link = os.readlink(source)
         if os.path.isabs(link):
             return link
-        target = Path(os.path.abspath(visible / source.relative_to(tree).parent / link))
-        seen = set()
-        while target.is_relative_to(visible):
-            original = tree / target.relative_to(visible)
-            if not original.is_symlink():
-                return link + ".gz" if original.is_file() else link
-            if target in seen:
+        # Resolve each link before processing the next "..", as the filesystem
+        # does. The public piece path refers to the original during verification.
+        target = visible / source.relative_to(tree).parent
+        parts = deque(link.split("/"))
+        followed = 0
+        mode = stat.S_IFDIR
+        while parts:
+            part = parts.popleft()
+            if part in ("", ".", ".."):
+                if not stat.S_ISDIR(mode):
+                    return link
+                if part == "..":
+                    target = target.parent
+                continue
+            candidate = target / part
+            original = tree / candidate.relative_to(visible) if candidate.is_relative_to(visible) else candidate
+            try:
+                mode = original.lstat().st_mode
+            except (FileNotFoundError, NotADirectoryError):
                 return link
-            seen.add(target)
-            target = Path(os.path.abspath(target.parent / os.readlink(original)))
-        return link + ".gz" if target.is_file() else link
+            if stat.S_ISLNK(mode):
+                followed += 1
+                if followed > 40:
+                    return link
+                redirected = os.readlink(original)
+                if os.path.isabs(redirected):
+                    target = Path("/")
+                parts.extendleft(reversed(redirected.split("/")))
+                mode = stat.S_IFDIR
+            elif parts and not stat.S_ISDIR(mode):
+                return link
+            else:
+                target = candidate
+        return link + ".gz" if stat.S_ISREG(mode) else link
 
     def _gzip_matches(self, old: Path, packed: Path) -> bool:
         """Verify a complete gzip mirror against the original tree."""

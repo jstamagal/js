@@ -1020,8 +1020,8 @@ automatically. Changed originals go to `.cleanup-recovery/` for manual
 recovery. Originals stay pending while a visible handle remains open or
 when cleanup cannot check for open handles. A failed reclaim resumes on a
 later run if the remaining files still match. The log records each move.
-For reconciled originals and loose files, freed bytes count file data
-unlinked on that run, once per inode whose last link was removed.
+Freed bytes count file data unlinked on that run, once per inode whose
+last link was removed. The estimate uses the same last-link accounting.
 
 Keep editors and build jobs stopped during cleanup. Published gzip files,
 tarballs, patches, and retained build outputs reflect snapshots. Cleanup
@@ -1068,7 +1068,9 @@ What archiving removes and keeps:
   Clones, worktrees with submodules or sparse exclusions,
   detached worktrees with unique commits, and checkouts that cleanup cannot
   compare or patch stay live for review.
-- Files the workspace's own git repository tracks never move or go.
+- Files tracked by the workspace's Git repository stay live. If cleanup
+  cannot discover the repository or read its index, it reports the error
+  and leaves live files in place.
 - Loose files at the top of a workspace go to `loose-<date>/` pieces by the day
   they were last modified, binaries removed.
 

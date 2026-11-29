@@ -192,6 +192,40 @@ def test_files_the_workspace_repository_tracks_stay(spaces):
     assert (workspace / "run.sh").is_file()
 
 
+def test_nested_workspace_discovers_enclosing_git_despite_inherited_ceiling(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    _git("init", "-q", str(tmp_path))
+    (workspace / "tracked.bin").write_bytes(b"\0tracked")
+    (workspace / "untracked.bin").write_bytes(b"\0untracked")
+    _git("-C", str(tmp_path), "add", str(workspace / "tracked.bin"))
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    monkeypatch.setenv("GIT_DISCOVERY_ACROSS_FILESYSTEM", "0")
+
+    report = run(workspace, area, days=40)
+
+    assert not report.failed
+    assert (workspace / "tracked.bin").read_bytes() == b"\0tracked"
+    assert not (workspace / "untracked.bin").exists()
+
+
+@pytest.mark.parametrize("broken", ["gitdir", "index"])
+def test_a_git_discovery_or_index_error_leaves_live_files_in_place(spaces, broken):
+    workspace, area = spaces
+    binary = workspace / "data.bin"
+    binary.write_bytes(b"\0keep")
+    if broken == "gitdir":
+        (workspace / ".git").write_text("gitdir: missing-worktree-metadata\n")
+    else:
+        _git("init", "-q", str(workspace))
+        _git("-C", str(workspace), "add", "data.bin")
+        (workspace / ".git" / "index").write_bytes(b"invalid index")
+
+    report = run(workspace, area, days=40)
+
+    assert [path for path, _ in report.failed] == [workspace]
+    assert report.freed == 0 and binary.read_bytes() == b"\0keep"
+
+
 def test_gzip_at_sixty_days_then_tar_at_ninety(spaces):
     workspace, area = spaces
     build_piece(workspace)
@@ -549,6 +583,56 @@ def test_gzip_symlinks_to_the_public_piece_keep_their_targets(spaces, restart):
         link = piece / f"{name}.gz"
         assert link.is_symlink()
         assert gzip.decompress(link.read_bytes()) == b"original"
+
+
+@pytest.mark.parametrize("external_link", [False, True])
+@pytest.mark.parametrize("directory_first", [False, True])
+def test_preview_and_actual_account_for_hardlinks_across_junk_and_loose_files(
+    spaces, tmp_path, external_link, directory_first,
+):
+    workspace, area = spaces
+    piece_name, loose_name = ("a-piece", "z-loose.bin") if directory_first else ("z-piece", "a-loose.bin")
+    junk = workspace / piece_name / "cache"
+    junk.mkdir(parents=True)
+    data = b"\0" * 128
+    (junk / "generated.bin").write_bytes(data)
+    loose = workspace / loose_name
+    os.link(junk / "generated.bin", loose)
+    if external_link:
+        os.link(loose, tmp_path / "outside.bin")
+
+    preview = run(workspace, area, days=40, dry=True)
+    result = run(workspace, area, days=40)
+
+    assert preview.freed == result.freed == (0 if external_link else len(data))
+    assert not loose.exists() and not junk.exists()
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_gzip_resolves_directory_symlink_before_dot_dot(spaces, restart):
+    workspace, area = spaces
+    piece = area / "piece"
+    nested = piece / "sub" / "piece"
+    nested.mkdir(parents=True)
+    (piece / "sub" / "deep").mkdir()
+    (nested / "notes").write_bytes(b"actual target")
+    (area / "bridge").symlink_to("piece/sub/deep", target_is_directory=True)
+    target = "../bridge/../piece/notes"
+    (piece / "link").symlink_to(target)
+    assert (piece / "link").read_bytes() == b"actual target"
+    age(piece, 70)
+    if restart:
+        piece.rename(area / ".piece.cleanup-old")
+        nested.mkdir(parents=True)
+        (piece / "sub" / "deep").mkdir()
+        (nested / "notes.gz").write_bytes(gzip.compress(b"actual target"))
+        (piece / "link.gz").symlink_to(target + ".gz")
+
+    report = run(workspace, area)
+
+    assert not report.failed
+    assert os.readlink(piece / "link.gz") == target + ".gz"
+    assert gzip.decompress((piece / "link.gz").read_bytes()) == b"actual target"
 
 
 @pytest.mark.parametrize("restart", [False, True])
