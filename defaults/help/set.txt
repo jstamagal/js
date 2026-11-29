@@ -900,7 +900,8 @@ SPINNER_FRAMES
     Frames of the busy spinner, one character each.
 
 SCROLLBACK_LINES_MAX
-    Lines the full-screen view keeps in scrollback.
+    Lines the full-screen view keeps in scrollback. 0 or less keeps every
+    line. The /demo window keeps every line whatever this says.
 
 SCREEN_REDRAWS_MAX
     Times a second the full-screen view redraws at most, however fast text

@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -169,6 +170,31 @@ class Message:
         """`text()` that keeps its entry, so a printer shows it with this
         entry's format."""
         return Said(self, fields)
+
+    def sample_fields(self, text: Callable[[int, str], str]) -> dict[str, Any]:
+        """A value for every field of the entry that its spec takes:
+        ``text(index, name)`` where the spec takes text, else a number (a
+        fraction under a `%` spec). A name a spec nests, as in `{tool:<{width}}`,
+        is 6."""
+        values: dict[str, Any] = {}
+        fields = self.fields()
+        for _name, spec, _conversion in fields:
+            for _literal, nested, _spec, _conv in _FORMATTER.parse(spec):
+                if nested is not None:
+                    values[nested] = 6
+        for index, (name, spec, conversion) in enumerate(fields):
+            if name in values:
+                continue
+            shaped = _FORMATTER.vformat(spec, (), values)
+            numbers = (0.42, 3) if shaped.endswith("%") else (1234, 3)
+            for candidate in (text(index, name), *numbers):
+                try:
+                    format(_FORMATTER.convert_field(candidate, conversion), shaped)
+                except (ValueError, TypeError):
+                    continue
+                values[name] = candidate
+                break
+        return values
 
 
 class Said(str):
@@ -353,8 +379,11 @@ def duration(seconds: float) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The entries. Grouped by where the operator meets them.
+# The entries. Grouped by where the operator meets them, each group under a
+# `# --- Name ---` line, which the demo's headings read (`js.demo`).
 # ---------------------------------------------------------------------------
+
+# --- Failures ----------------------------------------------------------------
 
 # Any failure whose text is already a whole sentence (an exception, a returned error).
 FAILED = Message("{error}")
@@ -626,6 +655,8 @@ AGENT_UNSAVED = Message("This chat is not saved, so window 1 has no new chat to 
 WINDOW_AGENT_BUSY = Message("Window {number} still runs {agent}; kill it or wait.")
 NO_JOB_TO_CANCEL = Message("No job {id}. /jobs lists the running ones.")
 NO_TURN_TO_CANCEL = Message("No turn is running.")
+WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, so it has none to set. "
+                               "/window new opens a window for an agent.")
 CANCELLING = Message("Cancelling {jobs}")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
 SKILL_IS_A_TURN = Message("skill {name}: a skill goes to the model as a turn, so only the input line runs it; type /skill {name} there.")
@@ -693,6 +724,7 @@ _HINT_ACTIONS = {
     "SESSIONS_QUERY_KEYS": {"enter": ("choose",), "esc": ("back",)},
     "SESSIONS_MESSAGES_KEYS": {"enter": ("choose",), "r": ("resume",), "esc": ("back",)},
     "SESSIONS_INFO_KEYS": {"enter": ("choose",), "esc": ("back",)},
+    "DEMO_HINT": {"PgUp/PgDn": ("scroll_up", "scroll_down"), "^O": ("reasoning_toggle",)},
 }
 
 TURN_RUNNING = Message("Turn running. {command} would clobber its context. ^C to cancel, or wait.")
@@ -736,6 +768,7 @@ CMD_AGENT = Message("Bare, the agent of the window you are in; with NAME, the wi
                     "conversation with NAME (window 1: a new chat).")
 CMD_WINDOW = Message("ircII's /window: bare, the windows and who started each. /window help lists every op, "
                      "/window keys every key.")
+CMD_DEMO = Message("Open a window drawing one of everything js shows, in the theme in force; a group name shows one group.")
 CMD_FLUSH = Message("Drop all prompts queued behind the active turn.")
 CMD_COMPACT = Message("Summarize older messages now to free context; -m picks the summary model, words after it give the summary a focus. The session log keeps every message.")
 CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
@@ -821,6 +854,7 @@ COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --res
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
 COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day on this machine.", banner=False)
 COMMAND_EXPAND = Message("Print a prompt file, or an agent's whole prompt, expanded as a run sends it.", banner=False)
+COMMAND_DEMO = Message("Print one of everything js draws, in the theme and settings in force.", banner=False)
 
 SHORT_HELP = Message(
     'js — one agent, one terminal.\n'
@@ -1902,6 +1936,98 @@ SESSIONS_ALREADY_HERE = Message("Already in that session.")
 SESSIONS_SWITCHING = Message("Switching to session {name} in {dir}")
 SESSIONS_DIR_GONE = Message("The session's directory {dir} is gone. Resuming in {cwd}.")
 SESSIONS_BRANCHED = Message("Branched {parent} at {point} into {name}")
+
+# --- The demo (/demo, js demo) --------------------------------------
+
+# A group's heading, a section's under it, and the label over one sample.
+DEMO_GROUP = Message("━━ {group} ━━ {about}", banner=False)
+DEMO_SECTION = Message("── {title}", banner=False)
+DEMO_ITEM = Message("{label}", banner=False)
+DEMO_HINT = Message("PgUp/PgDn page, ^O unfolds, a group name shows one group, all shows every group, "
+                    "q closes. /fset and /set redraw it.")
+DEMO_UNKNOWN_GROUP = Message("No demo group {group}. Groups: {groups}")
+DEMO_OPT_GROUPS = Message("The groups to draw, in the demo's order; all of them by default: {groups}.")
+DEMO_OPT_OUTPUT = Message("Write it to FILE with its colours kept, whatever FILE is; - is stdout.")
+DEMO_OPT_WIDTH = Message("Draw it N columns wide; the terminal's width by default.")
+DEMO_OPT_THEME = Message("Draw it in theme NAME, as fset THEME NAME would.")
+DEMO_WROTE = Message("Demo written to {path}: {lines} lines. less -R shows its colours.")
+DEMO_WINDOW = Message("the demo", banner=False)
+DEMO_WINDOW_SHOWS = Message("showing {groups}", banner=False)
+DEMO_ABOUT_CONVERSATION = Message("a user line, an answer in every Markdown element, reasoning, steering",
+                                  banner=False)
+DEMO_ABOUT_TOOLS = Message("every tool at each TOOLS_DISPLAY level, each state, folds, diffs, the kernel",
+                           banner=False)
+DEMO_ABOUT_NOTICES = Message("every *** line: subagents, compaction, retries, usage, then every message",
+                             banner=False)
+DEMO_ABOUT_CHROME = Message("the status bar, a split screen, the window list, keys and help, the agents pane, "
+                            "the spinner, the pickers",
+                            banner=False)
+DEMO_ABOUT_COLORS = Message("each COLOR_* entry and palette slot drawn in itself, the display settings",
+                            banner=False)
+DEMO_USER = Message("user lines", banner=False)
+DEMO_ANSWER = Message("an answer, MARKDOWN on", banner=False)
+DEMO_ANSWER_PLAIN = Message("an answer, MARKDOWN off", banner=False)
+DEMO_REASONING = Message("reasoning at REASONING_DISPLAY {level}", banner=False)
+DEMO_STEERED = Message("a line typed during a turn, steering it", banner=False)
+DEMO_TOOLS_EVERY = Message("every tool at TOOLS_DISPLAY {level}", banner=False)
+DEMO_TOOLS_STATES = Message("each state at TOOLS_DISPLAY {level}", banner=False)
+DEMO_TOOLS_QUIET = Message("quiet calls folded to one row a tool, at TOOLS_DISPLAY 1", banner=False)
+DEMO_TOOLS_LONG = Message("a long result folded, at TOOLS_DISPLAY {level}", banner=False)
+DEMO_TOOLS_NONE = Message("TOOLS_DISPLAY 0 draws no exchange at all.", banner=False)
+DEMO_KERNEL = Message("the kernel at KERNEL_VERBOSITY {verbosity}", banner=False)
+DEMO_STATE_LIVE = Message("running, its output live", banner=False)
+DEMO_STATE_OK = Message("ok", banner=False)
+DEMO_STATE_NO = Message("an answer of no: the command worked and its exit says no", banner=False)
+DEMO_STATE_FAILED = Message("failed", banner=False)
+DEMO_STATE_TRIES = Message("failed, with tries left", banner=False)
+DEMO_STATE_CANCELLED = Message("cancelled: the turn interrupted, its command killed", banner=False)
+DEMO_STATE_REFUSED = Message("refused before running", banner=False)
+DEMO_STATE_TIMED_OUT = Message("timed out", banner=False)
+DEMO_STATE_HANDLE = Message("still running: a handle back", banner=False)
+DEMO_STATE_MALFORMED = Message("arguments that are not JSON", banner=False)
+DEMO_STATE_IMAGE = Message("an image result", banner=False)
+DEMO_STATE_AGENT = Message("a subagent call still running", banner=False)
+DEMO_KINDS = Message("*** lines: info, warning, error", banner=False)
+DEMO_RUN_LINE = Message("the run line", banner=False)
+DEMO_SUBAGENTS = Message("subagents starting and ending", banner=False)
+DEMO_SUBAGENT_ONE = Message("one subagent, in a window", banner=False)
+DEMO_SUBAGENT_FAN_OUT = Message("a fan-out of three: only the first to find no window free says so", banner=False)
+DEMO_SUBAGENT_NESTED = Message("a subagent a subagent started, named by its run's path", banner=False)
+DEMO_SUBAGENT_ENDS = Message("their ends: ok, error, cancelled, one that made no model call", banner=False)
+DEMO_COMPACTION = Message("compaction", banner=False)
+DEMO_NETWORK = Message("retries and the network", banner=False)
+DEMO_NET_LEVEL = Message("lines NET_DISPLAY {level} and up shows", banner=False)
+DEMO_RETRIES = Message("retries, a repeated outage folded into one line, a recovery", banner=False)
+DEMO_USAGE = Message("usage", banner=False)
+DEMO_CONTINUE = Message("the Continue and Resume lines", banner=False)
+DEMO_BACKGROUND = Message("a background task's result arriving", banner=False)
+DEMO_ENTRIES = Message("every message: {section}", banner=False)
+DEMO_STATUS = Message("the status bar and the input line", banner=False)
+DEMO_BAR_IDLE = Message("idle", banner=False)
+DEMO_BAR_TURN = Message("a turn streaming", banner=False)
+DEMO_BAR_TOOL = Message("tools running", banner=False)
+DEMO_BAR_COMPACTING = Message("compacting", banner=False)
+DEMO_BAR_FIRST_BYTE = Message("waiting for the first byte", banner=False)
+DEMO_BAR_RETRY = Message("waiting to retry", banner=False)
+DEMO_BAR_WINDOWS = Message("in window 2, window 3 with output not seen", banner=False)
+DEMO_BAR_WARM = Message("idle, the cache kept warm, a session spend", banner=False)
+DEMO_BAR_NARROW = Message("too narrow for every field", banner=False)
+DEMO_SPINNER = Message("the spinner, SPINNER_FRAMES", banner=False)
+DEMO_SPLIT = Message("a split screen: five windows, two on screen", banner=False)
+DEMO_WINDOW_LIST = Message("/window list: the tree of who started whom", banner=False)
+DEMO_WINDOW_CLOSED = Message("/window closed", banner=False)
+DEMO_WINDOW_KEYS = Message("/window keys", banner=False)
+DEMO_WINDOW_HELP = Message("/window help, and /window help OP", banner=False)
+DEMO_AGENTS = Message("the agents pane, /agents: the subagent tree", banner=False)
+DEMO_AGENTS_HELP = Message("the agents pane with its keys, ?", banner=False)
+DEMO_PICKER_SKILLS = Message("the skill picker, /skills", banner=False)
+DEMO_PICKER_MODELS = Message("the model picker, /pick-model", banner=False)
+DEMO_PICKER_SESSIONS = Message("the session picker, /session", banner=False)
+DEMO_THEME = Message("THEME {theme}  CODE_STYLE {style}  HOST_COLOR {host}", banner=False)
+DEMO_ROLES = Message("COLOR_* entries", banner=False)
+DEMO_PALETTE = Message("palette slots", banner=False)
+DEMO_UNSET = Message("the terminal's own", banner=False)
+DEMO_SETTINGS = Message("the display settings this is drawn under", banner=False)
 
 # --- The commit helper ---------------------------------------------------------
 

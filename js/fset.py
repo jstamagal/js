@@ -67,7 +67,6 @@ PACKAGE_FSET = paths.defaults_dir() / "fset"
 
 
 RESET = "\x1b[0m"
-FG_DEFAULT = "\x1b[39m"  # the foreground back to the default, the background kept
 BOLD = "\x1b[1m"
 
 # Every colour role; `defaults/help/fset.txt` says what each paints.

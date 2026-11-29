@@ -1,5 +1,7 @@
 """The REPL's /window: ircII's window ops over the screen's windows
-(`screen.Windows`) and the subagents in them (`subagent_windows`).
+(`screen.Windows`) and the subagents in them (`subagent_windows`); and
+/demo, which opens the window that draws one of everything js shows
+(`js.demo`).
 
 `/window` takes a chain of ops, run in order on the current window, as ircII
 does: `/window new hide`, `/window 3 kill`. An op may be shortened to any
@@ -19,6 +21,7 @@ one with that agent; window 1's is a new chat, js starting again in it."""
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -620,7 +623,24 @@ def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     return refused
 
 
+def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+    """`/demo [group]...`: the demo in its window, made current; with
+    no screen, printed."""
+    from . import demo
+
+    groups, refused = demo.parse_groups(arg.split())
+    if refused is not None:
+        return refused
+    if state.windows is None or state.windows.app is None:
+        text, _stage = demo.render(groups, state.settings, keymap=state.keymap)
+        sys.stdout.write(msgs.for_stream(text))
+        sys.stdout.flush()
+        return None
+    return demo.open_window(state, groups, _on_loop)
+
+
 COMMANDS: dict[str, Command] = {
     "agent": Command(_cmd_agent, "agent [NAME]", msgs.CMD_AGENT),
     "window": Command(_cmd_window, "window [op [arg]]...", msgs.CMD_WINDOW),
+    "demo": Command(_cmd_demo, "demo [group]...", msgs.CMD_DEMO, complete="demo"),
 }

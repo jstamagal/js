@@ -146,6 +146,7 @@ REPL commands:
 /models [max]                  list available models from the active provider
 /set [key [val]]              list settings, show one, or change one
 /fset [NAME [value]]          list how js looks: formats, palette, colours, theme
+/demo [group]...              a window drawing one of everything js shows, in the theme in force
 /show [key]                   list all current config values or one key
 /save                         write your changed settings into the global jsrc
 /load <file>                  run each line of a file as a command (also /source)
@@ -520,7 +521,24 @@ first line of a command, a URL). Exchanges stack with no blank row between.
 On the REPL screen an exchange is redrawn in place as it changes, and Ctrl-O
 unfolds a folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
 a row, so every call is printed whole when it finishes, at every level but 0.
-A saved transcript keeps every call whole too. The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default. In
+A saved transcript keeps every call whole too. The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default.
+
+`/demo` opens a window that draws one of everything js shows through the
+code a chat draws it with: the conversation, every tool at each
+`TOOLS_DISPLAY` level and in each state (ok, an answer of no, an error),
+every `***` line and every message, the status bar, the split screen, the
+window list, keys and help, the agents pane and the pickers, and every
+`COLOR_*` entry and palette slot in its own colour. `/demo tools` shows one
+group (`conversation`, `tools`, `notices`, `chrome`, `colors`; `colours`
+finds `colors`). A `/set` or `/fset`
+while it is open draws it again where it stands; PgUp/PgDn page it, Ctrl-O
+unfolds its folded rows, a group name typed in it shows that group and `q`
+closes it. `js demo [group]...` prints the same thing; `--output FILE`
+keeps its colours in FILE (`less -R FILE`), `--theme NAME` and `--width N`
+draw it in another theme or width, and `--extra KEY=VALUE` under another
+setting. It calls no model.
+
+In
 a saved transcript every call is recorded on its own and its header starts
 with `>`, so `grep '] > shell'` finds every shell call made at `TOOLS_DISPLAY` 1 or
 higher (the `]` keeps `<USER>` lines out). Tool output, tool arguments and

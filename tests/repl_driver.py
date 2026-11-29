@@ -16,6 +16,8 @@ import sys
 import threading
 from dataclasses import dataclass
 
+from prompt_toolkit.output import DummyOutput
+
 from js import (
     cli,
     owning_loop,
@@ -77,6 +79,8 @@ def _screen(lines, wait, screen_parts, idle):
         def __init__(self, on_line, on_eof, on_ex):
             self._on_line, self._on_eof, self._on_ex = on_line, on_eof, on_ex
             self._exited = False
+            # What the real app draws on: its size is all the REPL reads of it.
+            self.output = DummyOutput()
 
         async def run_async(self):
             # The real app draws its first frame before it reads a key, by

@@ -203,6 +203,8 @@ class Scrollback:
         # The replies streaming here, and the notices waiting for them to end.
         self._replies = 0
         self._held: list[str] = []
+        # The lines it keeps; None is SCROLLBACK_LINES_MAX, 0 or less keeps every line.
+        self.lines_max: int | None = None
 
     # --- reading -------------------------------------------------------
 
@@ -348,12 +350,12 @@ class Scrollback:
             self.changed()
 
     def _trim(self) -> None:
-        """Cut the text to its last `SCROLLBACK_LINES_MAX` lines, plus the
+        """Cut the text to its last `lines_max` (else `SCROLLBACK_LINES_MAX`) lines, plus the
         rows unfolded blocks add (none when the cap is 0): an unfolded block
         never pushes earlier text, or its own top, out of the scrollback, and
         folding it back gives the rows back. A span still replaceable is
         dropped whole or kept whole; other blocks are cut at a line."""
-        cap = int(fset.setting_value("SCROLLBACK_LINES_MAX"))
+        cap = int(fset.setting_value("SCROLLBACK_LINES_MAX")) if self.lines_max is None else self.lines_max
         if cap <= 0:
             return
         excess = self._newlines + 1 - cap - self._extra
@@ -390,6 +392,24 @@ class Scrollback:
 
     def flush(self) -> None:
         self._commit()
+
+    def clear(self) -> None:
+        """Drop every line and every block it holds; it follows its tail again."""
+        for block in self._blocks:
+            block.seq = -1
+        self._first += len(self._blocks)
+        self._blocks.clear()
+        self._ends.clear()
+        self._ends_from = 0
+        self._newlines = 0
+        self._extra = 0
+        self._pending = ""
+        self._run = None
+        self._spans.clear()
+        self._answer = None
+        self._anchor = None
+        self._held.clear()
+        self._done()
 
     def reasoning(self, level: int) -> ReasoningBlock:
         self.flush()
