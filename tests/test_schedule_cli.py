@@ -119,6 +119,40 @@ def test_systemd_listing_and_remove(machine, capsys):
     assert "rotate" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("timer_missing", [False, True])
+def test_systemd_removal_clears_enablement_even_without_the_timer_file(machine, monkeypatch, timer_missing):
+    _systemd(machine)
+    timer = _units() / "js-rotate.timer"
+    enabled = _units() / "timers.target.wants" / timer.name
+    original = schedule_cli._run
+
+    def manage_enablement(argv, **kwargs):
+        result = original(argv, **kwargs)
+        if argv == ["systemctl", "--user", "enable", timer.name]:
+            enabled.parent.mkdir()
+            enabled.symlink_to(timer)
+        if argv == ["systemctl", "--user", "disable", "--now", timer.name]:
+            enabled.unlink()
+        return result
+
+    monkeypatch.setattr(schedule_cli, "_run", manage_enablement)
+    assert _js("rotate") == 0
+    assert enabled.is_symlink()
+    if timer_missing:
+        timer.unlink()
+        assert not enabled.exists()
+
+    calls = len(_calls(machine))
+    assert _js("--remove", "rotate") == 0
+    assert not enabled.is_symlink()
+    assert not timer.exists()
+    assert not timer.with_suffix(".service").exists()
+    assert _calls(machine)[calls:] == [
+        "--user disable --now js-rotate.timer",
+        "--user daemon-reload",
+    ]
+
+
 @pytest.mark.parametrize("command", ["disable", "daemon-reload"])
 def test_systemd_remove_reports_manager_failure(machine, monkeypatch, capsys, command):
     _systemd(machine)

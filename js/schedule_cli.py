@@ -259,8 +259,7 @@ def systemd_remove(job: Job) -> bool:
     pending = timer.with_suffix(".reload-pending")
     if timer.exists() or service.exists():
         if executable("systemctl") is not None:
-            if timer.exists():
-                _systemctl("disable", "--now", timer.name)
+            _systemctl("disable", "--now", timer.name)
             pending.touch()
         for each in (timer, service):
             each.unlink(missing_ok=True)
