@@ -256,7 +256,8 @@ class PtyTerminal:
             if seen.first is None and chunk[0] >= since:
                 seen.first = chunk[0]
             if predicate(self.screen):
-                seen.effect = chunk[0]
+                # output read before ``since`` that makes it hold was there before the key: no time at all
+                seen.effect = max(chunk[0], since)
                 self.timeline.dump(self.screen, self.cell_dir)
                 return seen
 

@@ -198,7 +198,10 @@ class Session:
         """``text`` typed (untimed), then Enter timed. A timed line is
         preceded by a marker line of its own (untimed), so an output that
         fills the screen the way the last sample's did still reads as new."""
-        if holds is not None and at_prompt(self.screen):
+        if holds is not None:
+            if not at_prompt(self.screen):
+                raise WrongResult("the prompt was not on screen before the line: something the last step opened "
+                                  "is still open")
             self.marker()
         self.clear()
         self.type(text)
@@ -304,10 +307,16 @@ def at_prompt(screen: Screen) -> bool:
 
 
 def input_text(screen: Screen) -> str:
-    for line in reversed(screen.lines):
-        stripped = line.lstrip()
+    """The input box's text: the prompt row and the rows a long line wraps
+    onto below it."""
+    lines = screen.lines
+    for row in range(len(lines) - 1, -1, -1):
+        stripped = lines[row].lstrip()
         if stripped.startswith(PROMPT):
-            return stripped[len(PROMPT):].strip()
+            text = stripped[len(PROMPT):].lstrip()
+            for more in lines[row + 1:]:
+                text = text.rstrip("\n") + more
+            return text.strip()
     return ""
 
 
@@ -677,7 +686,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("agent-commands", "tools", "/tools", c, covers={"command": ["tools"]}),
         L("agent-commands", "skill", "/skill", c, covers={"command": ["skill"]},
           reset=_escape),
-        L("agent-commands", "skills", "/skills", c, covers={"command": ["skills"]}),
+        L("agent-commands", "skills", "/skills", c, covers={"command": ["skills"]}, reset=_escape),
         L("job-commands", "jobs", "/jobs", c, covers={"command": ["jobs"]}),
         L("job-commands", "cancel", "/cancel", c, covers={"command": ["cancel"]}),
         L("job-commands", "flush", "/flush", c, covers={"command": ["flush"]}),
@@ -712,8 +721,10 @@ def window_cases(sf: dict) -> list[ReplCase]:
                  covers={"op": ["closed"]}),
         ReplCase("window-open-and-close", "reopen", lambda s: (reopen(s), s.line("/window reopen 1", c))[1],
                  reset=lambda s: s.line("/window kill", None), covers={"op": ["reopen"]}),
-        ReplCase("window-open-and-close", "agent", lambda s: s.line("/window agent worker", c),
-                 reset=lambda s: s.line("/window 1", None), covers={"op": ["agent"]}),
+        # /window agent sets the current window's agent: a window of its own, not the main one
+        ReplCase("window-open-and-close", "agent", lambda s: (s.line("/window new", None),
+                                                             s.line("/window agent worker", c))[1],
+                 reset=lambda s: (s.line("/window kill", None), s.line("/window 1", None)), covers={"op": ["agent"]}),
         ReplCase("window-open-and-close", "key-kill", lambda s: (s.line("/window new", None), s.key(W + "k", c))[1],
                  covers={"action": ["window_kill"]}),
     ]
@@ -749,7 +760,7 @@ def window_cases(sf: dict) -> list[ReplCase]:
                            s.line("/window swap 2", c))[3],
         "grow": lambda s: (_two_filled(s), s.line("/window grow 3", c))[1],
         "shrink": lambda s: (_two_filled(s), s.line("/window shrink 3", c))[1],
-        "size": lambda s: (_two_filled(s), s.line("/window size 8", c))[1],
+        "size": lambda s: (_two_filled(s), s.line("/window size 6", None), s.line("/window size 12", c))[2],
         "balance": lambda s: (_two_filled(s), s.line("/window grow 6", None), s.line("/window balance", c))[2],
     }
     for op, run in splits.items():
@@ -827,6 +838,7 @@ def _active_two(s: Session) -> None:
     s.term.send(f"jsmark:answer n=4 rate=2 tag={tag}\r", "start")
     s.settle(100, 1)
     s.line("/window hide", None)
+    s.line("/window 1", None)
     time.sleep(2.5)
     s.settle(60, 2)
 
@@ -972,6 +984,7 @@ def _scrollback(s: Session) -> None:
         s.scrolled = True
     s.term.send("\x1b[6~" * 40, "bottom")
     s.settle(60, 2)
+    s.clear()
 
 
 def _suspend(s: Session) -> float | None:
@@ -993,6 +1006,7 @@ def _suspend(s: Session) -> float | None:
         if state == "T":
             break
         time.sleep(0.005)
+    s.term.drain()
     before = Snapshot(s.screen)
     t = time.monotonic_ns()
     os.killpg(pid, signal.SIGCONT)
