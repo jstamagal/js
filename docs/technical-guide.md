@@ -259,6 +259,15 @@ key in `--stats-json`). Benchmark frontmatter may set `max_tokens`; `--max-out`
 overrides it. Timing and token statistics are printed, with `--stats-json` and
 `--stats-csv` available for reports.
 
+`BENCH_FRESH_DIR` picks where a bench works. `off` is the run's directory (DIR
+under `-C`). `run` makes `<time>-<agent>-<model>/` inside it and runs the setup
+and every benchmark there; `benchmark` also gives each benchmark its own
+`<NN-benchmark>/` inside that directory. js changes into each new directory,
+expands the system prompt there, and `%%CURRENT_DIR%%` names it. Under
+`-C` the jail stays DIR: browsers, package caches and tools kept in DIR are
+shared by every run, and a benchmark's files stay out of the others' way.
+Each `--stats-json` row carries its `directory`.
+
 `js --loop 10`, `--loop 45M`, and `--loop 3H` repeat fresh invocations by
 completed turns or elapsed time; bare `--loop` runs until Ctrl-C. Time limits
 are checked between invocations, so an active turn finishes. Each child receives

@@ -311,6 +311,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     # --- jail ---
     SettingSpec("JAIL_BIND", "json", group="shell"),
     SettingSpec("JAIL_HIDE", "json", group="shell"),
+    SettingSpec("JAIL_ENV", "json", group="shell"),
     SettingSpec("SILENT_OVERFLOW_RECOVERY", "bool", group="runtime"),
     SettingSpec("SIGNED_REASONING_RECOVERY", "bool", group="runtime"),
     # --- runtime ---
@@ -334,6 +335,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("TRANSCRIPT_LOG", "bool", empty=EMPTY_OFF, group="runtime"),
     SettingSpec("TRANSCRIPT_LOG_DIR", "str", empty=EMPTY_NONE, group="runtime"),
     SettingSpec("INLINE_CODE", "bool", empty=EMPTY_OFF, group="runtime"),
+    SettingSpec("BENCH_FRESH_DIR", "str", group="runtime"),
     # --- events ---
     SettingSpec("EXEC_TIMEOUT", "int", group="events"),
     SettingSpec("EXEC_OUTPUT_MAX", "int", group="events"),

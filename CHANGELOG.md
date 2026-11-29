@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The jail can be handed a weaker credential under the usual name.** `JAIL_ENV` maps a variable in the jail to another variable of js's environment: `{"HF_TOKEN": "HF_READ_ONLY_TOKEN"}` gives jailed commands a read-only Hub token as `HF_TOKEN` and keeps your own out. `JAIL_HIDE` lists `~/.cache/huggingface/token`.
+- **A bench can work in a new directory each time.** `BENCH_FRESH_DIR run` makes `<time>-<agent>-<model>/` inside the run's directory for each `js --bench`; `benchmark` also gives every benchmark its own directory inside it. Under `-C` the jail stays DIR, so browsers, caches and tools in DIR are shared while each benchmark's files stay apart.
+- **Prompts know where the run works and where the agent lives.** `%%CURRENT_DIR%%` is the run's directory (DIR under `-C`, else the start directory) and `%%CURRENT_AGENT_DIR%%` is the directory the agent's prompt files were loaded from, so a prompt can run a script kept beside it.
+- **Inline `!{...}` arguments keep balanced braces.** `!{sh echo "${HOME:-none}"}` and `!{sh awk '{print $1}' f}` run whole; they were cut at the first `}`, the shell got half a command, and the rest of the script reached the model as text.
 - **`js cleanup` keeps agent workspaces on a clock, by plain rules, for a daily cron line.** Workspaces come from `CLEANUP_DIRS` (default `~/.js/work`; `DIR/*` is each directory in DIR).
   - A piece of work unmodified for `CLEANUP_ARCHIVE_AGE_MAX` (30 days) moves to `~/.js/archive/<area>/` with its junk removed: text is kept, binaries go, regenerable trees go, and a build directory first gives up its `CMakeCache.txt`, compiler identification, build info, compile commands, test log, agent text and finished binaries. At `CLEANUP_GZIP_AGE_MAX` (60 days) each file is gzipped; at `CLEANUP_TAR_AGE_MAX` (90 days) the piece is one tar.
   - A linked worktree is retired with `git worktree remove` once its repository has its work, after a patch of what it lacks is written. Branches stay.

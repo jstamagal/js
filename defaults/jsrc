@@ -100,7 +100,8 @@ set SHELL_WAIT 30
 
 # --- jail ---
 set JAIL_BIND ["~/.gitconfig", "~/.config/git", "~/.local/share/uv", "~/.cache/uv:rw"]
-set JAIL_HIDE ["~/.js", "~/.ssh", "~/.gnupg", "~/.netrc", "~/.aws", "~/.config/gh"]
+set JAIL_HIDE ["~/.js", "~/.ssh", "~/.gnupg", "~/.netrc", "~/.aws", "~/.config/gh", "~/.cache/huggingface/token"]
+set JAIL_ENV {}
 
 # --- runtime ---
 set DEBUG_LOG off
@@ -124,6 +125,7 @@ set TRANSCRIPT_DISABLE_ALL_ON_ERROR on
 set TRANSCRIPT_LOG on
 set -TRANSCRIPT_LOG_DIR
 set INLINE_CODE on
+set BENCH_FRESH_DIR off
 
 # --- events ---
 set EXEC_TIMEOUT 30

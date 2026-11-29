@@ -18,6 +18,7 @@ by a subagent from its parent's context.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, make_dataclass
 from typing import Any
@@ -67,6 +68,9 @@ def optional_text(raw: Any) -> Any:
     return raw if raw is None or isinstance(raw, str) else INVALID
 
 
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def choice(*allowed: str) -> Callable[[Any], Any]:
     def read(raw: Any) -> Any:
         value = str(raw or "").strip().lower()
@@ -89,6 +93,20 @@ def paths(raw: Any) -> Any:
         return ()
     if isinstance(raw, (list, tuple)) and all(isinstance(item, str) and item.strip() for item in raw):
         return tuple(raw)
+    return INVALID
+
+
+def variable_map(raw: Any) -> Any:
+    """A JSON object of environment-variable names to environment-variable
+    names, as a sorted tuple of pairs; null is none."""
+    if raw is None:
+        return ()
+    if isinstance(raw, dict) and all(
+        isinstance(name, str) and isinstance(source, str)
+        and _ENV_NAME.fullmatch(name) and _ENV_NAME.fullmatch(source)
+        for name, source in raw.items()
+    ):
+        return tuple(sorted(raw.items()))
     return INVALID
 
 
@@ -212,6 +230,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("max_parallel_tools", "PARALLEL_TOOLS_MAX", at_least_one, on_context=True),
     TurnSetting("jail_bind", "JAIL_BIND", paths, on_context=True),
     TurnSetting("jail_hide", "JAIL_HIDE", paths, on_context=True),
+    TurnSetting("jail_env", "JAIL_ENV", variable_map, on_context=True),
     TurnSetting("lsp_servers", "LSP_SERVERS", entries, on_context=True),
     TurnSetting("lsp_timeout_s", "LSP_TIMEOUT", integer, on_context=True),
     TurnSetting("notebook_output_lines", "NOTEBOOK_OUTPUT_LINES_MAX", integer, on_context=True),

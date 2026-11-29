@@ -29,6 +29,8 @@ variables and of any filename convention:
 | `CURRENT_SESSION_MODEL` | Effective model id, after agent and command-line model selection. |
 | `JS_HOME` | Absolute home selected by `--home`, `JS_HOME` or `~/.js`; always set. |
 | `JS_WORK` | The workspace js gives the agent in this chat, `<home>/work/<agent>/<chat>`, made when it is named; `<home>/work/<agent>` for a run that saves no chat. |
+| `CURRENT_DIR` | Absolute directory the run works in: DIR under `-C`, else the directory js started in; under `--bench` with `BENCH_FRESH_DIR`, the new directory. Code directives run there. |
+| `CURRENT_AGENT_DIR` | Absolute directory the active agent's prompt files were loaded from, so a prompt reaches a file kept beside it: `!{sh sh '%%CURRENT_AGENT_DIR%%/setup.sh'}`. |
 | `CURRENT_PROJECT` | The project's name: the last component of `CURRENT_PROJECT_ROOT`, e.g. `monorepo`. |
 | `CURRENT_PROJECT_ROOT` | Absolute project root: the project chain's root, else the directory js started in. Sessions are filed under it. |
 | `PROMPT` | In user message files only: the run's `-p` text (`-p -` reads it from stdin). Empty with no `-p`. A user file that names it takes the prompt, which is then not sent again after the exchanges. See [message files](technical-guide.md#message-files). |
@@ -80,7 +82,10 @@ Project rules: !{file .js/rules.md}
 
 The token immediately after `!` names the **subsystem**; the rest, up to the
 closing `}`, is the body/arguments. The whole `!{...}` is replaced by the
-subsystem's output. Arguments cannot contain a `}`.
+subsystem's output. Braces that balance inside the arguments belong to them,
+nested up to two deep, so `!{sh echo "${HOME:-none}"}` and
+`!{sh awk '{print $1}' file}` work. Arguments with an unbalanced brace end at
+the first `}`; use a fenced block for those.
 
 ### ` ```!subsystem ` — fenced block
 

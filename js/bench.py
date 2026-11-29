@@ -8,6 +8,7 @@ import copy
 import io
 import json
 import os
+import re
 import sys
 import time
 from dataclasses import replace
@@ -24,6 +25,7 @@ from . import (
     run_assembly,
     runtime,
     setting_values,
+    settings,
     snippets,
     stats,
 )
@@ -87,6 +89,41 @@ def run_agent_bench(agent: str, args: argparse.Namespace, sources: InvocationSou
                      debug=args.debug)
 
 
+FRESH_DIR_MODES = ("off", "run", "benchmark")
+
+
+class _Place:
+    """The directory the run's tools and prompt directives work in. `enter`
+    makes a new directory and moves the process and the stock tool context
+    into it; `restore` puts both back where the run started."""
+
+    def __init__(self) -> None:
+        self.start = Path.cwd()
+        self.context_start = runtime.T.STOCK_CONTEXT.cwd
+
+    def enter(self, directory: Path) -> Path:
+        candidate, n = directory, 1
+        while True:
+            try:
+                candidate.mkdir(parents=True)
+                break
+            except FileExistsError:
+                n += 1
+                candidate = directory.with_name(f"{directory.name}-{n}")
+        os.chdir(candidate)
+        runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
+        return Path.cwd()
+
+    def restore(self) -> None:
+        os.chdir(self.start)
+        runtime.T.STOCK_CONTEXT.cwd = self.context_start
+
+
+def _run_dir_name(agent_id: str, model: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{agent_id}-{model}").strip("-")
+    return f"{time.strftime('%Y-%m-%dT%H%M%S')}-{slug}"
+
+
 def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                maxout: int | None, quiet: bool, sources: InvocationSources,
                stats_json: str | None, stats_csv: str | None,
@@ -94,7 +131,25 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     """Run an agent's NN-benchmark.md turns, each on a clean slate (fresh
     context, no session), measuring TTFT / tok-s / turn time. The persona
     (NN-prompt.md + agent.yaml) is rebuilt into each benchmark's head;
-    benchmarks never see each other."""
+    benchmarks never see each other.
+
+    `BENCH_FRESH_DIR run` works in a new directory under the run's directory,
+    `benchmark` gives every benchmark a new directory of its own inside that
+    one; the system prompt is expanded in each new directory. The run's directory
+    stays the jail under `-C`, so what it holds is shared by all of them."""
+    place = _Place()
+    try:
+        return _run_bench(bench_agent, model=model, reasoning=reasoning, maxout=maxout, quiet=quiet,
+                          sources=sources, stats_json=stats_json, stats_csv=stats_csv, debug=debug,
+                          place=place)
+    finally:
+        place.restore()
+
+
+def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
+               maxout: int | None, quiet: bool, sources: InvocationSources,
+               stats_json: str | None, stats_csv: str | None,
+               debug: bool, place: _Place) -> int:
     try:
         agent_id = validate_agent_id(bench_agent)
     except (ValueError, OSError) as e:
@@ -112,8 +167,13 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     except ValueError as e:
         msgs.warn(msgs.FAILED, error=e)
         return 2
+    fresh = str(settings.knob(getattr(cfg, "settings", None), "BENCH_FRESH_DIR") or "off").strip().lower()
+    if fresh not in FRESH_DIR_MODES:
+        msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(FRESH_DIR_MODES)))
+        return 2
     try:
-        settled = run_assembly.settle(cfg, model=model, reasoning=reasoning_override, config_pins=True)
+        settled = run_assembly.settle(cfg, model=model, reasoning=reasoning_override, config_pins=True,
+                                      expand_prompt=fresh == "off")
     except run_assembly.RunNotSettled as e:
         msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(cfg, e.cause) if e.loading else e.cause)
         return 2
@@ -141,6 +201,19 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     # The resolved OUTPUT_TOKENS_MAX: agent.yaml's max_tokens is one of its layers.
     agent_default_max = cfg.max_output_tokens
     system = settled.system
+    raw_spec = run_dir = None
+    if fresh != "off":
+        try:
+            raw_spec = settled.prompt_spec
+            run_dir = place.enter(place.start / _run_dir_name(agent_id, cfg.model))
+            cfg = replace(cfg, project_dir=run_dir)
+            prompt_spec = run_assembly.expand(raw_spec, cfg)
+        except (run_assembly.RunNotSettled, OSError, ValueError) as e:
+            msgs.warn(msgs.FAILED, error=getattr(e, "cause", e))
+            return 2
+        system = prompt_spec.system
+        if not quiet:
+            msgs.warn(msgs.BENCH_DIRECTORY, name="run", directory=run_dir)
 
     # The request trace (system prompt, tools, messages, FLIGHT lines) goes to
     # logs/<agent>/<agent>-<pid>.log like every other run. A bench keeps no session,
@@ -207,6 +280,7 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
         else:
             eff_max = agent_default_max
         prompt_text = bench.prompt
+        bench_cfg, bench_system, directory = cfg, system, run_dir
         messages = copy.deepcopy(setup_messages)
         call_stats: list[dict] = []
         tool_names = _BenchTools()
@@ -215,16 +289,21 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
         t_wall = time.time()
         try:
             with redirect():
+                if fresh == "benchmark":
+                    directory = place.enter(run_dir / bench.name)
+                    bench_cfg = replace(cfg, project_dir=directory)
+                    bench_system = run_assembly.expand(raw_spec, bench_cfg).system
+
                 async def run_benchmark():
                     nonlocal prompt_text
                     telemetry = telemetry_for(tool_names)
-                    prompt_text = P.expand_agent_text(bench.prompt, cfg)
+                    prompt_text = P.expand_agent_text(bench.prompt, bench_cfg)
                     if not quiet:
                         first = (prompt_text.splitlines() or [""])[0][:80]
                         msgs.warn(msgs.BENCH_START, name=bench.name, prompt=first)
                     messages.append({"role": "user", "content": prompt_text})
                     await runtime.run_turn_async(
-                        cfg, system, messages, telemetry, trace_override=True, **turn_kwargs,
+                        bench_cfg, bench_system, messages, telemetry, trace_override=True, **turn_kwargs,
                     )
 
                 owning_loop.run_owning_loop(run_benchmark())
@@ -239,6 +318,8 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             "ok": ok, "error": err, "tools": tool_names.names,
             **stats.summarize_calls(call_stats, wall_s=time.time() - t_wall),
         }
+        if directory is not None:
+            row["directory"] = str(directory)
         rows.append(row)
         msgs.say_said(_bench_row_line(row), file=sys.stderr)
         if interrupted:

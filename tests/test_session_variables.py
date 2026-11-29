@@ -92,3 +92,19 @@ def test_system_variable_uses_the_model_selected_for_the_run(tmp_path, monkeypat
     model = "agent-model" if cli_model is None else "cli-model"
     assert seen == [(model, f"model={model}\n")]
 
+
+
+def test_system_files_have_the_run_directory_and_the_agent_directory(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    agent = tmp_path / ".js" / "agents" / "scout"
+    agent.mkdir(parents=True)
+    (agent / "note.txt").write_text("beside the prompt", encoding="utf-8")
+    (agent / "01-prompt.md").write_text(
+        "%%CURRENT_DIR%%\n%%CURRENT_AGENT_DIR%%\n!{sh cat '%%CURRENT_AGENT_DIR%%/note.txt'}\n", encoding="utf-8",
+    )
+    cfg = replace(from_env(save_session=False, agent_id="scout"), model="m", allow_inline_code=True)
+    assert persona.load_configured_prompt_spec(cfg).system == (
+        f"{work.resolve()}\n{agent.resolve()}\nbeside the prompt\n"
+    )

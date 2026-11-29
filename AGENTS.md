@@ -36,11 +36,10 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
 The owner works at yoda's screen, so the full suite does not run there:
 `just test-on vader` copies the checkout to vader and runs it on vader's
 cores (about two minutes). Focused runs (`just test-file`, one test) stay
-local. `just test` locally takes a quarter of the cores; `JS_TEST_WORKERS`
-names another count.
+local.
 
 ## Privacy 
-- Keep our chat out of the files unless its relavent.
+- Keep our chat out of the files unless its relavent. NEVER commit or push personal chat or scratch notes.
 Commentary about having a hard drive go bad - No.
 Commentary about technical discussions in which we arrived at a genuine shared conclusion and information is not a temporary state - Yes.
 
@@ -105,7 +104,8 @@ toolbox, tools.yaml and jsrc use the project chain. Missing named setup is a har
 all configuration, sessions, logs, state, cache and tmp. Prompts and shell commands
 receive `JS_HOME` and `JS_WORK` (the chat's workspace, `work/<agent>/<chat>/`, made
 when named); inline prompts also support `{{JS_HOME}}`, `%%JS_HOME%%`, `%%JS_WORK%%`, and
-`%%CURRENT_PROJECT%%`/`%%CURRENT_PROJECT_ROOT%%` for the project.
+`%%CURRENT_PROJECT%%`/`%%CURRENT_PROJECT_ROOT%%` for the project,
+`%%CURRENT_DIR%%` for the run's directory (DIR under `-C`) and `%%CURRENT_AGENT_DIR%%` for the agent's prompt directory.
 
 `--json` prints one final object; `--json-stream` streams typed JSON Lines.
 Use `--list-models` or `--list-agents` for text or JSON; `--list-sessions`,

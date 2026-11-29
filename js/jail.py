@@ -846,10 +846,18 @@ def active() -> Jail | None:
     return ACTIVE if state is None else state.jail
 
 
+def mapped_environment(setting: object) -> dict[str, str]:
+    """`JAIL_ENV` as the variables a jailed command is given: each name in the
+    jail with the value of the host variable it is mapped from. A host
+    variable that is unset or empty gives nothing."""
+    pairs = setting.items() if isinstance(setting, dict) else (setting or ())
+    return {name: os.environ[source] for name, source in pairs if os.environ.get(source)}
+
+
 def shape(source: object) -> tuple:
     """The settings a long-running jailed process (a kernel, a terminal
     session) is built from, as its record or a tool context holds them:
-    JAIL_BIND, JAIL_HIDE and the kept environment. A process started under
+    JAIL_BIND, JAIL_HIDE, the kept environment and JAIL_ENV. A process started under
     another shape than the context's now must not run anything more. Without
     a jail there is nothing they shape."""
     if active() is None:
@@ -857,7 +865,8 @@ def shape(source: object) -> tuple:
     hide = getattr(source, "jail_hide", None)
     return (tuple(getattr(source, "jail_bind", ()) or ()),
             tuple(hide) if hide is not None else None,
-            tuple(getattr(source, "shell_env_allow", None) or getattr(source, "env_allow", ()) or ()))
+            tuple(getattr(source, "shell_env_allow", None) or getattr(source, "env_allow", ()) or ()),
+            tuple(getattr(source, "jail_env", ()) or ()))
 
 
 def shown(text: str) -> str:
@@ -922,11 +931,14 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
          extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False) -> list[str]:
     """``argv`` to run in the jail when there is one, else ``argv`` itself.
     ``env`` is the environment the command gets; its PATH decides which PATH
-    directories are bound back. ``context`` is the ToolContext whose
-    `JAIL_BIND` and `JAIL_HIDE` apply."""
+    directories are bound back, and under a jail it is given the context's
+    `JAIL_ENV` variables. ``context`` is the ToolContext whose `JAIL_BIND`,
+    `JAIL_HIDE` and `JAIL_ENV` apply."""
     jail = active()
     if jail is None:
         return list(argv)
+    if env is not None:
+        env.update(mapped_environment(getattr(context, "jail_env", ())))
     path_value = (env if env is not None else os.environ).get("PATH", "")
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),

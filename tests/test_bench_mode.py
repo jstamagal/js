@@ -274,3 +274,76 @@ def test_bench_parallel_calls_keep_model_order_and_full_output(tmp_path, monkeyp
     assert "full bench reasoning" in captured.err
     payload = json.loads(captured.out[captured.out.rindex('\n{') + 1:])
     assert payload["benchmarks"][0]["tools"] == ["slow_alias", "fast"]
+
+
+def _fresh_dir_bench(tmp_path, monkeypatch, mode: str):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    d = tmp_path / ".js" / "agents" / "placed"
+    d.mkdir(parents=True)
+    (d / "01-prompt.md").write_text(
+        f"system in %%CURRENT_DIR%%!{{sh echo x >> '{tmp_path}/expansions'}}", encoding="utf-8")
+    (d / "01-benchmark.md").write_text("one in %%CURRENT_DIR%% !{sh pwd -P}", encoding="utf-8")
+    (d / "02-benchmark.md").write_text("two in %%CURRENT_DIR%% !{sh pwd -P}", encoding="utf-8")
+    (tmp_path / ".js" / "jsrc").write_text(
+        f"set MODEL deepseek/deepseek-v4-flash\nset BENCH_FRESH_DIR {mode}\n", encoding="utf-8")
+    systems: list[str] = []
+
+    def stub(**kwargs):
+        systems.append(kwargs["messages"][0].parts[0].text.strip())
+        return ModelStreamResult(
+            text="ok", tool_calls=[], reasoning="",
+            usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1),
+            finish_reason="stop", assistant_message=ai.assistant_message("ok"),
+        )
+
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", stub)
+    out = tmp_path / "stats.json"
+    rc = _bench("placed", stats_json=str(out))
+    rows = json.loads(out.read_text(encoding="utf-8"))["benchmarks"] if out.exists() else []
+    counter = tmp_path / "expansions"
+    expansions = len(counter.read_text(encoding="utf-8").split()) if counter.exists() else 0
+    return rc, work, rows, systems, expansions
+
+
+def test_bench_works_in_the_run_directory_by_default(tmp_path, monkeypatch):
+    rc, work, rows, systems, expansions = _fresh_dir_bench(tmp_path, monkeypatch, "off")
+    assert rc == 0
+    assert list(work.iterdir()) == []
+    assert rows[0]["prompt"] == f"one in {work.resolve()} {work.resolve()}"
+    assert expansions == 1
+    assert "directory" not in rows[0]
+
+
+def test_bench_fresh_dir_run_shares_one_new_directory(tmp_path, monkeypatch):
+    rc, work, rows, systems, expansions = _fresh_dir_bench(tmp_path, monkeypatch, "run")
+    assert rc == 0
+    (run_dir,) = work.iterdir()
+    assert [row["directory"] for row in rows] == [str(run_dir.resolve())] * 2
+    assert rows[0]["prompt"] == f"one in {run_dir.resolve()} {run_dir.resolve()}"
+    assert systems == [f"system in {run_dir.resolve()}"] * 2
+    assert expansions == 1
+    assert Path.cwd() == work.resolve()
+
+
+def test_bench_fresh_dir_benchmark_gives_each_benchmark_its_own(tmp_path, monkeypatch):
+    rc, work, rows, systems, expansions = _fresh_dir_bench(tmp_path, monkeypatch, "benchmark")
+    assert rc == 0
+    (run_dir,) = work.iterdir()
+    one, two = run_dir.resolve() / "01-benchmark", run_dir.resolve() / "02-benchmark"
+    assert sorted(p.name for p in run_dir.iterdir()) == ["01-benchmark", "02-benchmark"]
+    assert [row["directory"] for row in rows] == [str(one), str(two)]
+    assert rows[1]["prompt"] == f"two in {two} {two}"
+    assert systems == [f"system in {one}", f"system in {two}"]
+    assert expansions == 3
+    assert Path.cwd() == work.resolve()
+
+
+def test_bench_fresh_dir_refuses_an_unknown_value(tmp_path, monkeypatch):
+    rc, work, rows, systems, expansions = _fresh_dir_bench(tmp_path, monkeypatch, "sometimes")
+    assert rc == 2
+    assert list(work.iterdir()) == [] and systems == []
