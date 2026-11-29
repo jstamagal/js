@@ -1,0 +1,298 @@
+"""`js migrate`: a home and a project `.js/` of the layout before etc/, lib/
+and var/ moved into the current one, where the current code reads each part;
+a dry run that changes nothing; refusal while in use; a run that stopped
+finished by the next; and a revert that puts the tree back."""
+from __future__ import annotations
+
+import hashlib
+import os
+import sqlite3
+import subprocess
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from js import cli, fset, home, home_migrate, oslock, paths, session_store
+from js.home_migrate import HOME_RULES, Layer, rule_for
+
+CHAT = ("-p", "repl-2026-01-01-00-00")
+DIGEST = "ab" * 32
+
+
+def _write(path: Path, text: str = "x\n") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+
+def old_home(root: Path) -> Path:
+    """A home in the layout before etc/ and var/, half made over by a run of
+    the new code: its empty skeleton and a var/cache entry of its own."""
+    h = root
+    chat = h.joinpath("sessions", *CHAT)
+    _write(h / "jsrc", 'fset THEME dark\nset CLEANUP_DIRS ["~/.js/work/*"]\n')
+    _write(h / "agents" / "mine" / "01-prompt.md", "Work in ~/.js/work/mine; logs: $HOME/.js/logs/\n")
+    (h / "agents" / "mine" / "skill").symlink_to("../../skills/s")
+    (h / "agents" / "mine" / "chat.jsonl").symlink_to(chat / "session.jsonl")
+    _write(h / "skills" / "s" / "SKILL.md", "---\nname: s\ndescription: s\n---\nbody\n")
+    _write(h / "toolbox" / "count_words.py", "def count_words(text):\n    return len(text.split())\n")
+    _write(h / "commands" / "go.md", "Go.\n")
+    _write(h / "auth" / "logins.toml", "[local]\nprovider_base_url = \"http://127.0.0.1:1\"\n")
+    _write(h / "config" / "themes" / "dark", "# dark\n")
+    _write(h / "config" / "keybindings", "bind c-t reasoning_toggle\n")
+    _write(h / "custom" / "body.md", "")
+    _write(chat / "session.jsonl", '{"id":"1","parent":null,"kind":"mark","marker":"session_start"}\n')
+    _write(chat / "workspace", "work/mine/repl-2026-01-01-00-00\n")
+    _write(h / "cache" / "images" / DIGEST, "png")
+    (chat / "images").mkdir()
+    os.link(h / "cache" / "images" / DIGEST, chat / "images" / DIGEST)
+    _write(h / "sessions" / "history.jsonl", "{}\n")
+    _write(h / "logs" / "mine" / "mine-1.log", "log\n")
+    _write(h / "state" / "mine" / "latest.json", '{"chat":"-p/repl-2026-01-01-00-00","session_name":"x"}\n')
+    _write(h / "state" / "mine" / "debug.log", "{}\n")
+    _write(h / "state" / "kill.log", "kill\n")
+    _write(h / "state" / "commit-backups" / "1" / "patch", "p\n")
+    _write(h / "cache" / "tmp" / "held" / "h1", "held\n")
+    _write(h / "cache" / "models-cache.json", "{}\n")
+    _write(h / "work" / "mine" / "repl-2026-01-01-00-00" / "notes.md", "n\n")
+    _write(h / "work" / "notes" / "n.md", "note\n")
+    _write(h / "plans" / "p-v1.md", "plan\n")
+    _write(h / "probes" / "terminal" / "main-01.png", "png\n")
+    _write(h / "stray.txt", "mine\n")
+    for rel in ("etc/agents", "lib/skills", "var/sessions", "var/log", "var/lib", "home", "bin", "tmp"):
+        (h / rel).mkdir(parents=True, exist_ok=True)
+    _write(h / "var" / "cache" / "models-cache.json", "{new}\n")
+    with closing(sqlite3.connect(h / "cache" / "sessions.sqlite")) as db:
+        db.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL)")
+        db.execute("INSERT INTO sessions (path) VALUES (?)", (str(chat / "session.jsonl"),))
+        db.commit()
+    return h
+
+
+def manifest(root: Path, *, skip: tuple[str, ...] = ()) -> dict[str, tuple]:
+    """Every path under ``root``: its kind, mode, link target or bytes, link
+    count and mtime."""
+    found = {}
+    for top, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(top, name)
+            rel = path.relative_to(root).as_posix()
+            if any(rel == s or rel.startswith(s + "/") for s in skip):
+                continue
+            info = path.lstat()
+            if path.is_symlink():
+                found[rel] = ("link", os.readlink(path))
+            elif path.is_dir():
+                found[rel] = ("dir", info.st_mode)
+            else:
+                found[rel] = ("file", info.st_mode, info.st_nlink, info.st_mtime_ns,
+                              hashlib.sha256(path.read_bytes()).hexdigest())
+    return found
+
+
+@pytest.fixture
+def layer(tmp_path):
+    paths.configure_home(None)
+    return Layer(old_home(paths.home()), True)
+
+
+def test_every_top_level_directory_of_the_layout_before_has_a_place():
+    for name in paths.PREVIOUS_LAYOUT_DIRS:
+        assert rule_for(HOME_RULES, (name,), True) is not None or home_migrate._deeper(HOME_RULES, (name,)), name
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    (("agents", "a"), lambda: paths.global_agents_dir() / "a"),
+    (("skills", "s"), lambda: paths.global_skills_dir() / "s"),
+    (("commands", "go.md"), lambda: paths.global_commands_dir() / "go.md"),
+    (("toolbox", "t.py"), lambda: paths.global_toolbox_dir() / "t.py"),
+    (("auth", "logins.toml"), lambda: paths.login_store_dir() / "logins.toml"),
+    (("auth", ".env"), paths.global_env_file),
+    (("config", "keybindings"), paths.keybindings_file),
+    (("custom", "body.md"), lambda: paths.custom_dir() / "body.md"),
+    (("sessions", "history.jsonl"), paths.prompt_history_file),
+    (("sessions",), paths.sessions_root),
+    (("logs", "transcript"), paths.transcript_root),
+    (("state", "kill.log"), paths.kill_log_file),
+    (("state", "commit-backups"), paths.commit_backups_dir),
+    (("state", "jail"), paths.jail_private_root),
+    (("state", "a", "latest.json"), lambda: paths.agent_cache_dir("a") / "latest.json"),
+    (("state", "a", "debug.log"), lambda: paths.logs_root() / "a" / paths.EVENTS_LOG),
+    (("cache", "tmp"), paths.tmp_root),
+    (("cache", "images"), paths.shared_images_dir),
+    (("cache", "models-cache.json"), paths.models_cache_file),
+    (("cache", "modelsdotdev"), paths.model_catalog_dir),
+    (("work", "notes"), paths.notes_dir),
+    (("work", "a"), lambda: paths.work_dir() / "a"),
+    (("plans",), paths.plans_dir),
+    (("probes", "browser"), paths.browser_probes_dir),
+    (("archive", "sessions"), lambda: paths.archive_root() / "sessions"),
+    (("fset",), lambda: paths.etc_dir() / "fset"),
+])
+def test_each_old_path_maps_where_the_current_code_reads_it(tmp_path, old, new):
+    layer = Layer(paths.home(), True)
+    mapped = home_migrate.map_rel(layer, old, named=False)
+    assert mapped is not None and paths.home().joinpath(*mapped) == new()
+
+
+def test_a_dry_run_changes_nothing(layer, capsys):
+    before = manifest(layer.root)
+    assert home_migrate.run(layer, dry_run=True) == 0
+    assert manifest(layer.root) == before
+    assert capsys.readouterr().out
+
+
+def test_after_the_migration_the_current_code_reads_every_part(layer, tmp_path):
+    assert home_migrate.run(layer) == 0
+    h = layer.root
+    assert home.previous_layout() == []
+    assert "mine" in paths.agent_names(paths.agent_roots(tmp_path))
+    assert (paths.global_skills_dir() / "s" / "SKILL.md").is_file()
+    assert (paths.global_toolbox_dir() / "count_words.py").is_file()
+    assert (paths.login_store_dir() / "logins.toml").is_file()
+    assert fset.theme_path("dark") == paths.etc_dir() / "themes" / "dark"
+    chat = paths.sessions_root().joinpath(*CHAT)
+    assert session_store.chats() == [chat / paths.SESSION_FILE]
+    assert session_store.read_latest(paths.agent_cache_dir("mine")) == chat / paths.SESSION_FILE
+    # A resume gets the workspace the chat had, moved with work/.
+    workspace = session_store.work_dir("mine", chat / paths.SESSION_FILE)
+    assert workspace == paths.work_dir() / "mine" / "repl-2026-01-01-00-00"
+    assert (workspace / "notes.md").read_text() == "n\n"
+    # The image's two names are still one file.
+    assert os.path.samefile(paths.shared_image_path(DIGEST), paths.image_path(chat, DIGEST))
+    # Links into the old places reach the same things in the new ones.
+    agent = paths.global_agents_dir() / "mine"
+    assert (agent / "chat.jsonl").resolve() == (chat / paths.SESSION_FILE).resolve()
+    assert (agent / "skill" / "SKILL.md").is_file()
+    # Old paths written in files name the new ones; through the links, agents/ still does.
+    assert "~/.js/home/mine" in (agent / "01-prompt.md").read_text()
+    assert "$HOME/.js/var/log/" in (agent / "01-prompt.md").read_text()
+    assert '"~/.js/home/*"' in (h / "jsrc").read_text()
+    assert (paths.notes_dir() / "n.md").is_file() and (paths.kill_log_file()).is_file()
+    assert (paths.logs_root() / "mine" / paths.EVENTS_LOG).is_file()
+    assert (paths.tmp_root() / "held" / "h1").is_file()
+    # What the half-made home had in the way is kept in the journal.
+    journal = home_migrate.journals(layer)[0].directory
+    assert (journal / "displaced" / "var" / "cache" / "models-cache.json").read_text() == "{new}\n"
+    assert (paths.models_cache_file()).read_text() == "{}\n"
+    with closing(sqlite3.connect(paths.cache_root() / "sessions.sqlite")) as db:
+        assert [row[0] for row in db.execute("SELECT path FROM sessions")] == [
+            os.path.realpath(chat / paths.SESSION_FILE)]
+    # What belongs to neither layout stays where it was.
+    assert (h / "stray.txt").read_text() == "mine\n"
+    assert home_migrate.run(layer) == 0
+    assert len(home_migrate.journals(layer)) == 1
+
+
+def test_a_revert_puts_every_path_back(layer):
+    before = manifest(layer.root)
+    assert home_migrate.run(layer) == 0
+    assert home_migrate.revert(layer) == 0
+    after = manifest(layer.root, skip=("var/lib/migrate",))
+    # A rewritten file comes back by a rename: the same bytes, mode and times.
+    assert after.keys() == before.keys()
+    assert {rel for rel in before if before[rel] != after[rel]} <= {"cache/sessions.sqlite"}
+
+
+def test_a_migration_that_stopped_is_finished_by_the_next(layer, monkeypatch):
+    real_apply = home_migrate.apply
+    calls = []
+
+    def stop_after_ten(step, index, journal):
+        calls.append(index)
+        if len(calls) > 10:
+            raise OSError("stopped")
+        real_apply(step, index, journal)
+
+    monkeypatch.setattr(home_migrate, "apply", stop_after_ten)
+    assert home_migrate.run(layer) == 1
+    assert home.previous_layout()
+    monkeypatch.setattr(home_migrate, "apply", real_apply)
+    assert home_migrate.run(layer) == 0
+    assert home.previous_layout() == []
+    assert session_store.chats() == [paths.sessions_root().joinpath(*CHAT) / paths.SESSION_FILE]
+    assert "~/.js/home/mine" in (paths.global_agents_dir() / "mine" / "01-prompt.md").read_text()
+
+
+def test_a_held_chat_refuses_the_migration_and_nothing_moves(layer):
+    before = manifest(layer.root)
+    with oslock.hold_chat(layer.root.joinpath("sessions", *CHAT)):
+        assert home_migrate.run(layer) == 1
+    assert manifest(layer.root) == before
+
+
+def test_a_linked_worktree_in_the_home_stays_attached_to_its_repository(layer, tmp_path):
+    repo = tmp_path / "repo"
+    _git("init", "-q", "-b", "main", str(repo))
+    _git("-C", str(repo), "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "i")
+    _git("-C", str(repo), "worktree", "add", "-q", str(layer.root / "worktrees" / "wt"), "-b", "wt")
+    assert home_migrate.run(layer) == 0
+    moved = paths.work_dir() / "worktrees" / "wt"
+    assert str(moved) in _git("-C", str(repo), "worktree", "list")
+    assert _git("-C", str(repo), "worktree", "prune", "-n", "-v") == ""
+    assert _git("-C", str(moved), "rev-parse", "--abbrev-ref", "HEAD").strip() == "wt"
+
+
+def test_a_chats_undo_copies_are_left_and_a_moved_virtualenv_is_named(layer):
+    chat = layer.root.joinpath("sessions", *CHAT)
+    written = f"gitdir: {layer.root}/work/repo/.git/worktrees/x\n"
+    _write(chat / "undo" / "proj" / "12.00.00" / ".git", written)
+    _write(chat / "undo" / "proj" / "12.00.00" / ".venv" / "pyvenv.cfg", "home = /usr/bin\n")
+    _write(layer.root / "work" / "mine" / ".venv" / "pyvenv.cfg", "home = /usr/bin\n")
+    the_plan = home_migrate.plan(layer)
+    assert [path for path, _why in the_plan.left if path.name == ".venv"] == [paths.work_dir() / "mine" / ".venv"]
+    assert home_migrate.run(layer) == 0
+    moved = paths.sessions_root().joinpath(*CHAT, "undo", "proj", "12.00.00", ".git")
+    assert moved.read_text() == written
+
+
+def test_a_rewritten_file_keeps_its_hard_links(layer, tmp_path):
+    prompt = layer.root / "agents" / "mine" / "01-prompt.md"
+    outside = tmp_path / "prompt-elsewhere.md"
+    os.link(prompt, outside)
+    assert home_migrate.run(layer) == 0
+    assert os.path.samefile(outside, paths.global_agents_dir() / "mine" / "01-prompt.md")
+    assert "~/.js/home/mine" in outside.read_text()
+
+
+def test_a_home_of_the_layout_before_stops_js_and_gets_no_skeleton(layer, capsys, monkeypatch):
+    monkeypatch.chdir(layer.root)
+    before = manifest(layer.root)
+    assert cli.main(["--list-agents"]) == 2
+    assert "js migrate" in capsys.readouterr().err
+    assert cli.main(["init"]) == 1
+    assert manifest(layer.root) == before
+
+
+def test_js_migrate_runs_from_the_command_line(layer, capsys):
+    assert cli.main(["migrate", "--dry-run"]) == 0
+    assert home.previous_layout()
+    assert cli.main(["migrate"]) == 0
+    assert home.previous_layout() == []
+    assert cli.main(["--list-agents"]) == 0
+    assert "mine" in capsys.readouterr().out
+
+
+def test_a_project_js_of_the_old_shape_is_migrated(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    (project / ".git").mkdir(parents=True)
+    _write(project / ".js" / "agents" / "projagent" / "01-prompt.md", "see ~/.js/work and ~/.js/agents/x\n")
+    _write(project / ".js" / "toolbox" / "pt.py", "def pt():\n    return 1\n")
+    _write(project / ".js" / "commands" / "go.md", "Go.\n")
+    _write(project / ".js" / "jsrc", "set SUBAGENT_WORKERS_MAX 2\n")
+    monkeypatch.chdir(project)
+    assert paths.old_shape_layers() == (project / ".js",)
+    assert cli.main(["migrate", str(project)]) == 0
+    assert paths.old_shape_layers() == ()
+    assert "projagent" in paths.agent_names()
+    assert (project / ".js" / "bin" / "pt.py").is_file()
+    assert (project / ".js" / "etc" / "commands" / "go.md").is_file()
+    assert (project / ".js" / "etc" / "agents" / "projagent" / "01-prompt.md").read_text() == (
+        "see ~/.js/home and ~/.js/agents/x\n")
+    assert cli.main(["migrate", str(project), "--revert"]) == 0
+    assert paths.old_shape_layers() == (project / ".js",)

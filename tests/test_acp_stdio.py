@@ -76,7 +76,7 @@ def test_acp_stdio_t3_session(tmp_path, acp_provider):
     marker = "Workspace file contents for the ACP regression."
     (workspace / "workspace-note.txt").write_text(marker)
     home = tmp_path / "profile"
-    agent = home / "agents" / "defaultagent"
+    agent = home / "etc" / "agents" / "defaultagent"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("tools:\n  - read:eager\n")
     (agent / "prompt.md").write_text("Read the requested file.")
