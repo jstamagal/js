@@ -172,14 +172,15 @@ def _queue_switch(state: ReplState) -> None:
 
 def exec_session(target: session_picker.SessionTarget) -> None:
     """Replace this process with js resuming `target` in its own directory
-    and agent. Resume puts it back on its last-stamped model."""
+    and agent, with the run options it carries. Resume with none puts it back
+    on its last-stamped model."""
     session_picker.enter_session_dir(target)
     argv = [sys.executable, "-m", "js", *command_line.argv(
         ("--session", str(target.path)),
         ("-a", target.agent or None),
         ("-C", target.cwd if target.jailed and target.cwd else None),
         *command_line.isolate_argv(),
-    )]
+    ), *target.options]
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(sys.executable, argv)

@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from . import (
+    command_line,
     compaction,
     jail,
     memory as M,
@@ -158,15 +159,16 @@ def _cmd_wipe(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 def start_new_chat(state: ReplState, cfg: Config, agent: str) -> tuple[Path, Path]:
     """Leave this saved chat as it is and end the REPL, js starting again in
-    a new chat of its kind in the same project, on ``agent``; the chat left
-    and the new one."""
+    a new chat of its kind in the same project, on ``agent``, with this run's
+    options (-m, --extra, --preset, ...: `command_line.run_option_words`);
+    the chat left and the new one."""
     left = Path(cfg.session_file)
     kind = session_store.chat_kind(session_store.chat_label(left)) if not session_store.is_subagent(left) else None
     fresh = session_store.claim(session_store.folder_for_chat(left), kind or "repl")
     active = jail.active()
     state.switch_session = session_picker.SessionTarget(
         path=fresh, cwd=str(active.root) if active is not None else os.getcwd(), agent=agent,
-        jailed=active is not None)
+        jailed=active is not None, options=tuple(command_line.run_option_words(command_line.INVOKED)))
     state.running = False
     return left, fresh
 

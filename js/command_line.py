@@ -264,6 +264,34 @@ def options_argv(options: Any) -> list[str]:
                   for field in fields(options) if field.name != "agent"))
 
 
+# This process's js command line as `cli` dispatched it, --home taken out
+# (`cli._setup`).
+INVOKED: list[str] = []
+
+# The parser destinations of a run's options: how it runs, not which chat,
+# agent, directory, prompt or mode it starts. A js started again in a new chat
+# of the same run (`/agent NAME` in window 1, `/wipe`) is given them again.
+RUN_OPTION_DESTS = frozenset({
+    "model", "url", "reasoning", "max_out", "max_turns", "template_kwargs", *sampling_mod.SAMPLING_FIELDS,
+    "system_prompt_file", "system_prompt", "you_are", "append_system_prompt", "no_env", "chat", "tools",
+    "no_tools", "pi", "pi_strict", "no_agents_md", "no_skills", "no_mcp", "debug", "debug_file", "quiet",
+    "extras", "presets", "no_local_config", "no_global_config", "im_a_pussy", "no_shell_history",
+})
+
+
+def run_option_words(argv: list[str]) -> list[str]:
+    """The words of ``argv`` that give a run's options (`RUN_OPTION_DESTS`),
+    as they were written and in their order. --bare is the slim agent and the
+    options besides the agent it stands for: those it gives as they are."""
+    out: list[str] = []
+    for arg in read(argv):
+        if arg.dest == "bare":
+            out += ["--no-env", "--no-skills", "--no-mcp"]
+        elif arg.dest in RUN_OPTION_DESTS:
+            out += arg.words
+    return out
+
+
 def isolate_argv() -> tuple[tuple[str, bool], ...]:
     """The (option, value) pairs that repeat this run's --isolate or
     --no-isolate, for `argv`."""

@@ -776,12 +776,15 @@ def pick_session(cwd: str | Path, query: str = "", *, input=None, output=None, l
 @dataclass(frozen=True)
 class SessionTarget:
     """A session the picker chose to continue in: its file, start directory and
-    agent, and whether it started under a -C jail rooted at that directory."""
+    agent, and whether it started under a -C jail rooted at that directory.
+    ``options`` are the run options (`command_line.run_option_words`) js
+    starts with there: a new chat of the same run keeps the run's."""
 
     path: Path
     cwd: str | None
     agent: str | None
     jailed: bool = False
+    options: tuple[str, ...] = ()
 
 
 def session_target(choice: Choice) -> SessionTarget:

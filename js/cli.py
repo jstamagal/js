@@ -577,6 +577,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     them, the session a bare --session picks, .env, and the -C jail. An exit
     code when one of them stops the run."""
     session_catalog.session_leases.start = {"mode": None, "command": ["js", *dispatch_argv]}
+    command_line.INVOKED[:] = dispatch_argv
     sources = invocation_sources(args)
     if args.url:
         # Desugar before anything reads the extras. Prepended, not appended, so

@@ -22,17 +22,21 @@ from js import (
     archive,
     cleanup,
     cleanup_cli,
+    cli,
+    command_line,
     config,
     init_home,
     media,
     memory,
     oslock,
     paths,
+    repl,
     repl_session_commands,
     rotate,
     rotate_cli,
     session_catalog,
     session_index,
+    session_picker,
     session_store,
 )
 from js.toolkit import ToolContext, fs, undo
@@ -281,6 +285,40 @@ def test_wipe_leaves_the_old_chat_whole_and_continues_in_a_new_one(tmp_path, mon
     fresh = Path(state.switch_session.path)
     assert fresh.parent.parent == chat.parent.parent and fresh != chat
     assert fresh.read_text() == "" and state.running is False
+
+
+def test_a_new_chat_of_the_same_run_starts_with_the_runs_options(tmp_path, monkeypatch):
+    # The command line as cli dispatched it: run options, and the chat and
+    # agent the new start names for itself. The listing refuses -a and -s
+    # once the command line is recorded.
+    cli.main(["-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high",
+              "-a", "default", "-s", "old-chat", "--list-sessions", "--json"])
+    assert command_line.run_option_words(command_line.INVOKED) == [
+        "-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high"]
+    chat = _chat()
+    state = SimpleNamespace(messages=[], switch_session=None, running=True)
+    cfg = SimpleNamespace(session_file=chat, agent_dir=paths.agent_cache_dir("agent"), agent_id="agent")
+    ran = []
+    monkeypatch.setattr(session_picker, "enter_session_dir", lambda _target: None)
+    monkeypatch.setattr(cli.os, "execv", lambda program, words: ran.append(words[3:]))
+
+    repl_session_commands._cmd_wipe("", state, cfg)
+    repl.exec_session(state.switch_session)
+    repl_session_commands.start_new_chat(state, cfg, "coder")
+    repl.exec_session(state.switch_session)
+
+    for argv, agent in zip(ran, ("agent", "coder"), strict=True):
+        assert argv[argv.index("-a") + 1] == agent and argv.count("-a") == 1
+        assert argv.count("--session") == 1 and "-s" not in argv and "old-chat" not in argv
+        assert argv[argv.index("--session") + 1] != str(chat)
+        assert argv[argv.index("-m") + 1] == "prov/model"
+        assert argv[argv.index("--extra") + 1] == "A=1" and argv[argv.index("--preset") + 1] == "fast"
+        assert argv[argv.index("-r") + 1] == "high"
+
+
+def test_bare_is_carried_as_what_it_stands_for_besides_its_agent():
+    assert command_line.run_option_words(["--bare", "-C", "x", "--no-tools", "-p", "hi"]) == [
+        "--no-env", "--no-skills", "--no-mcp", "--no-tools"]
 
 
 def test_two_chats_of_one_name_get_their_own_workspaces(tmp_path):
