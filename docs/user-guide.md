@@ -1029,11 +1029,13 @@ What archiving removes and keeps:
   repository. Cleanup writes changes to `<name>-worktree.patch` in the piece,
   including tracked and untracked binary files outside the regenerable trees.
   To recover, check out the revision on the patch's `Base-commit` line in a
-  disposable checkout and run `git apply --allow-empty <name>-worktree.patch`.
-  If there is a separate `<name>-worktree-staged.patch`, apply it with
-  `git apply --cached` to a checkout of that patch's own base revision to
-  recover the staged version. Cleanup retires the worktree after verifying and
-  saving the patches. Branches are kept. Clones, worktrees with submodules,
+  disposable checkout and run
+  `git apply --allow-empty --whitespace=nowarn <name>-worktree.patch`.
+  If there is a matching `-staged.patch`, apply it with `git apply --cached`
+  at that patch's own base revision to recover the staged version. If a
+  retirement fails and the worktree changes before retry, cleanup saves the
+  newer snapshot with a numbered suffix and keeps the earlier patch.
+  Cleanup verifies the recovered file bytes before retiring the worktree. Branches are kept. Clones, worktrees with submodules,
   detached worktrees with unique commits, and checkouts that cleanup cannot
   compare or patch stay live for review.
 - Files the workspace's own git repository tracks never move or go.

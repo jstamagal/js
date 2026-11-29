@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import gzip
 import os
+import shutil
 import subprocess
 import tarfile
 import time
@@ -400,7 +401,7 @@ def test_a_recovery_patch_reconstructs_the_worktree_and_staged_bytes(spaces, tmp
     recovery = tmp_path / "recovery"
     _git("clone", "-q", str(owner), str(recovery))
     patch = area / "sd-bench" / "sd-worktree.patch"
-    _git("-C", str(recovery), "apply", str(patch))
+    _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(patch))
     assert {name: (recovery / name).read_bytes() for name in expected} == expected
     assert os.readlink(recovery / "link") == "new binary.bin"
     assert (recovery / "script").stat().st_mode & 0o111
@@ -408,6 +409,82 @@ def test_a_recovery_patch_reconstructs_the_worktree_and_staged_bytes(spaces, tmp
     _git("-C", str(recovery), "checkout", "-q", "--force", "origin/agent")
     _git("-C", str(recovery), "apply", "--cached", str(patch.with_name("sd-worktree-staged.patch")))
     assert subprocess.check_output(["git", "-C", str(recovery), "show", ":tracked.bin"]) == b"staged\0bytes"
+
+
+def test_recovery_patch_restores_utf16_with_git_apply(spaces, tmp_path):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=False)
+    (checkout / ".gitattributes").write_text("*.utf16 working-tree-encoding=UTF-16LE\n")
+    encoded = checkout / "tracked.utf16"
+    encoded.write_bytes("old € text\n".encode("utf-16le"))
+    _git("-C", str(checkout), "add", ".gitattributes", encoded.name)
+    _git("-C", str(checkout), "commit", "-qm", "Add encoded file")
+    _git("-C", str(owner), "merge", "--ff-only", "agent")
+    expected = {
+        encoded.name: "new € text\n".encode("utf-16le"),
+        "new.utf16": "untracked Æ text\n".encode("utf-16le"),
+    }
+    for name, data in expected.items():
+        (checkout / name).write_bytes(data)
+
+    report = run(workspace, area, days=40)
+
+    assert not report.failed
+    assert not checkout.exists()
+    recovery = tmp_path / "recovery"
+    _git("clone", "-q", str(owner), str(recovery))
+    patch = area / "sd-bench" / "sd-worktree.patch"
+    _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(patch))
+    assert {name: (recovery / name).read_bytes() for name in expected} == expected
+
+
+def test_a_tracked_save_during_the_build_copy_is_recoverable(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=False)
+    edit = b"int main(void) { return 42; }\n"
+    copy = shutil.copy2
+
+    def copy_with_save(source, target, *args, **kwargs):
+        result = copy(source, target, *args, **kwargs)
+        if source == checkout / "build" / "CMakeCache.txt":
+            (checkout / "main.c").write_bytes(edit)
+        return result
+
+    monkeypatch.setattr(shutil, "copy2", copy_with_save)
+    report = run(workspace, area, days=40)
+
+    assert not report.failed and not checkout.exists()
+    recovery = tmp_path / "recovery"
+    _git("clone", "-q", str(owner), str(recovery))
+    patch = area / "sd-bench" / "sd-worktree.patch"
+    _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(patch))
+    assert (recovery / "main.c").read_bytes() == edit
+
+
+def test_retry_after_a_locked_worktree_keeps_both_recovery_versions(spaces, tmp_path):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    _git("-C", str(owner), "worktree", "lock", str(checkout))
+    report = run(workspace, area, days=40)
+    assert report.failed and checkout.is_dir()
+    assert (checkout / "build" / "CMakeCache.txt").is_file()
+    first = Path(report.patches[0])
+    original_patch = first.read_bytes()
+    (checkout / "tune.h").write_text("#define TILE 128\n")
+    _git("-C", str(owner), "worktree", "unlock", str(checkout))
+
+    retry = run(workspace, area, days=41)
+
+    assert not retry.failed and not checkout.exists()
+    archive = area / "sd-bench"
+    assert (archive / first.name).read_bytes() == original_patch
+    second = Path(retry.patches[0])
+    assert second.name != first.name
+    for name, expected in ((first.name, 64), (second.name, 128)):
+        recovery = tmp_path / name
+        _git("clone", "-q", str(owner), str(recovery))
+        _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(archive / name))
+        assert (recovery / "tune.h").read_text() == f"#define TILE {expected}\n"
 
 
 def test_failed_patch_generation_leaves_the_worktree_in_place(spaces, tmp_path, monkeypatch):

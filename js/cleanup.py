@@ -592,7 +592,7 @@ class Cleanup:
                     kept.append(path)
         return list(dict.fromkeys(kept))
 
-    def _build_directory(self, piece: Path, build: Path, record: dict) -> None:
+    def _keep_build(self, piece: Path, build: Path, record: dict) -> int:
         kept = self._build_kept(build)
         destination = piece / BUILD_KEPT / build.relative_to(piece)
         for path in kept:
@@ -607,9 +607,13 @@ class Cleanup:
                     os.utime(target, (link.st_atime, link.st_mtime), follow_symlinks=False)
                 else:
                     shutil.copy2(path, target)
-            record["kept_from_builds"].append(str(target.relative_to(piece)))
-        # What was copied out is not freed.
-        copied = sum(size(path) for path in kept if not path.is_symlink())
+            relative = str(target.relative_to(piece))
+            if relative not in record["kept_from_builds"]:
+                record["kept_from_builds"].append(relative)
+        return sum(size(path) for path in kept if not path.is_symlink())
+
+    def _build_directory(self, piece: Path, build: Path, record: dict) -> None:
+        copied = self._keep_build(piece, build, record)
         self._remove_tree(build, record, "build directory")
         self.report.freed -= copied
 
@@ -670,9 +674,21 @@ class Cleanup:
                     if entry.is_dir() and not entry.is_symlink() and entry.name != ".git"
                     and (self._junk_tree(entry) or self._is_build(entry))
                     and not any(name.startswith(entry.name + "/") for name in tracked)]
-            untracked = os.fsdecode(git(checkout, "ls-files", "--others", "-z")).split("\0")
-            paths = {name for name in tracked.union(untracked) if name
+            discarded = []
+            for entry in junk:
+                dependency = self._junk_tree(entry)
+                copied = 0 if dependency else self._keep_build(piece, entry, record)
+                reason = f"regenerable tree: {entry.name}" if dependency else "build directory"
+                discarded.append((entry, reason, max(0, size(entry) - copied)))
+            # Build copies can take time. Take the recovery snapshot after them.
+            if git(checkout, "rev-parse", "HEAD").decode().strip() != head or (
+                git(checkout, "ls-files", "--stage", "-z") != index
+            ):
+                raise OSError(f"git checkout or index changed while copying builds in {checkout}")
+            untracked = git(checkout, "ls-files", "--others", "-z")
+            paths = {name for name in tracked.union(os.fsdecode(untracked).split("\0")) if name
                      and all(name != entry.name and not name.startswith(entry.name + "/") for entry in junk)}
+            stamp = self._worktree_stamp(checkout, paths)
             patches = self._patches(piece, checkout, head, base, index, paths, bool(missing))
         except OSError as exc:
             self.report.failed.append((checkout, str(exc)))
@@ -684,17 +700,22 @@ class Cleanup:
                 record["patches"].append(relative)
             self.report.patches.append(str(patch))
         self._save_record(piece.name, record)
-        for entry in junk:
-            if self._junk_tree(entry):
-                self._remove_tree(entry, record, f"regenerable tree: {entry.name}")
-            else:
-                self._build_directory(piece, entry, record)
         if not self.dry:
             try:
+                if (git(checkout, "rev-parse", "HEAD").decode().strip() != head
+                        or git(checkout, "ls-files", "--stage", "-z") != index
+                        or git(checkout, "ls-files", "--others", "-z") != untracked
+                        or self._worktree_stamp(checkout, paths) != stamp):
+                    raise OSError(f"git worktree changed while saving its recovery patch: {checkout}")
                 git(checkout, "worktree", "remove", "--force", str(checkout))
             except OSError as exc:
                 self.report.failed.append((checkout, str(exc)))
                 return False
+        for entry, reason, amount in discarded:
+            record["removed"].append({"path": str(entry.relative_to(self.workspace)), "bytes": amount, "kind": reason})
+            self.report.freed += amount
+            self.report.removed += 1
+            self._log("deleted", entry, f"{reason}, {_human(amount)}")
         short_branch = branch.removeprefix("refs/heads/")
         record["retired"].append({"path": str(checkout.relative_to(self.workspace)), "repository": str(owner),
                                   "branch": short_branch or None})
@@ -702,6 +723,18 @@ class Cleanup:
         self._log("retired", checkout, f"linked worktree of {owner}" + (f", branch {short_branch} kept"
                   if short_branch else "") + (", patch written" if patches else ", its repository has its work"))
         return True
+
+    @staticmethod
+    def _worktree_stamp(checkout: Path, paths: set[str]) -> dict[str, tuple[int, ...]]:
+        stamps = {}
+        for name in paths:
+            path = checkout / name
+            if path.parent.resolve() != path.parent:
+                continue
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                info = path.lstat()
+                stamps[name] = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return stamps
 
     def _patches(self, piece: Path, checkout: Path, head: str, base: str, index: bytes,
                  paths: set[str], missing: bool) -> list[Path]:
@@ -723,40 +756,72 @@ class Cleanup:
             git(checkout, "update-index", "-z", "--index-info", env=env, input=index)
             staged = git(checkout, "write-tree", env=env).decode().strip()
             git(checkout, "read-tree", "--empty", env=env)
-            entries = []
-            for name_ in sorted(paths):
-                path = checkout / name_
-                if path.parent.resolve() != path.parent:
-                    continue  # a tracked parent directory was replaced by a link
-                try:
-                    info = path.lstat()
-                except (FileNotFoundError, NotADirectoryError):
-                    continue
-                if stat.S_ISLNK(info.st_mode):
-                    mode = b"120000"
-                    blob = git(checkout, "hash-object", "-w", "--stdin", env=env, input=os.fsencode(os.readlink(path)))
-                elif stat.S_ISREG(info.st_mode):
-                    mode = b"100755" if info.st_mode & stat.S_IXUSR else b"100644"
-                    with path.open("rb") as source:
-                        blob = git(checkout, "hash-object", "-w", "--stdin", env=env, stdin=source)
-                elif stat.S_ISDIR(info.st_mode) and not name_.endswith("/"):
-                    continue  # a tracked file was replaced by a directory
-                else:
-                    raise OSError(f"cannot represent {path} in a git patch")
-                entries.append(mode + b" " + blob.strip() + b"\t" + os.fsencode(name_) + b"\0")
+            original = self._worktree_entries(checkout, paths, env)
+            entries = self._worktree_entries(checkout, paths, env, filtered=True)
             git(checkout, "update-index", "-z", "--index-info", env=env, input=b"".join(entries))
             tree = git(checkout, "write-tree", env=env).decode().strip()
 
             head_tree = git(checkout, "rev-parse", f"{head}^{{tree}}").decode().strip()
-            patches = []
-            if missing or tree != head_tree or staged != head_tree:
-                summary = git(checkout, "log", "--format=%h %s", f"{base}..{head}") if missing else b""
-                patches.append((patch, self._diff(checkout, base, tree, summary, env)))
-            if staged not in (head_tree, tree):
-                staged_patch = patch.with_name(f"{patch.stem}-staged.patch")
-                patches.append((staged_patch, self._diff(checkout, head, staged, b"", env)))
+            summary = git(checkout, "log", "--format=%h %s", f"{base}..{head}") if missing else b""
+            main = self._diff(checkout, base, tree, summary, env)
+            recovery = Path(temp) / "recovery"
+            recovery.mkdir()
+            git_dir = os.fsdecode(git(checkout, "rev-parse", "--absolute-git-dir")).rstrip("\n")
+            recovery_env = {**env, "GIT_DIR": git_dir, "GIT_WORK_TREE": str(recovery)}
+            git(recovery, "read-tree", base, env=recovery_env)
+            git(recovery, "checkout-index", "--all", env=recovery_env)
+            git(recovery, "apply", "--allow-empty", "--whitespace=nowarn", env=recovery_env, input=main)
+            recovered = self._worktree_entries(recovery, paths, recovery_env)
+            if recovered != original:
+                raise OSError(f"recovery patch does not reconstruct the original files in {checkout}")
+            if not missing and tree == head_tree and staged == head_tree:
+                return []
+            staged_patch = self._diff(checkout, head, staged, b"", env) if staged not in (head_tree, tree) else None
+        return self._publish_patches(piece, patch, main, staged_patch)
+
+    def _worktree_entries(self, checkout: Path, paths: set[str], env: dict[str, str], *,
+                          filtered: bool = False) -> list[bytes]:
+        entries = []
+        git = self._git_checked
+        for name in sorted(paths):
+            path = checkout / name
+            if path.parent.resolve() != path.parent:
+                continue  # a tracked parent directory was replaced by a link
+            try:
+                info = path.lstat()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                mode = b"120000"
+                args = ("-w",) if filtered else ()
+                blob = git(checkout, "hash-object", *args, "--stdin", env=env, input=os.fsencode(os.readlink(path)))
+            elif stat.S_ISREG(info.st_mode):
+                mode = b"100755" if info.st_mode & stat.S_IXUSR else b"100644"
+                args = ("-w", f"--path={name}") if filtered else ()
+                with path.open("rb") as source:
+                    blob = git(checkout, "hash-object", *args, "--stdin", env=env, stdin=source)
+            elif stat.S_ISDIR(info.st_mode) and not name.endswith("/"):
+                continue  # a tracked file was replaced by a directory
+            else:
+                raise OSError(f"cannot represent {path} in a git patch")
+            entries.append(mode + b" " + blob.strip() + b"\t" + os.fsencode(name) + b"\0")
+        return entries
+
+    def _publish_patches(self, piece: Path, patch: Path, main: bytes, staged: bytes | None) -> list[Path]:
+        # A failed retirement may leave an earlier snapshot of this checkout.
+        version = 1
+        while True:
+            name = patch.stem if version == 1 else f"{patch.stem}-{version}"
+            paths = {patch.with_name(f"{name}.patch"): main, patch.with_name(f"{name}-staged.patch"): staged}
+            if all(not os.path.lexists(path) or (data is not None and not path.is_symlink()
+                   and path.is_file() and path.read_bytes() == data) for path, data in paths.items()):
+                break
+            version += 1
         stamp = newest(piece)
-        for path, data in patches:
+        published = []
+        for path, data in paths.items():
+            if data is None:
+                continue
             with tempfile.NamedTemporaryFile(dir=piece) as temporary:
                 temporary.write(data)
                 temporary.flush()
@@ -767,7 +832,8 @@ class Cleanup:
                 except FileExistsError:
                     if path.is_symlink() or path.read_bytes() != data:
                         raise
-        return [path for path, _data in patches]
+            published.append(path)
+        return published
 
     def _diff(self, checkout: Path, base: str, tree: str, summary: bytes, env: dict[str, str]) -> bytes:
         git = self._git_checked
