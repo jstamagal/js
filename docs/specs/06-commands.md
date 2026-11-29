@@ -21,7 +21,7 @@ If a flag replaces the chat with a different job, it is a command. If it adjusts
 | `--bench AGENT` | `js bench AGENT` |
 | `--commit` | `js commit` |
 | `--acp` | `js acp` |
-| `--migrate-config` | `js migrate` |
+| `--migrate-config` | Proposed under `js migrate`. Today the flag converts legacy TOML to jsrc. The existing `js migrate [DIR]` handles layout migration. How the command would select config conversion is open. |
 
 Stay flags: `-p`, `--agent`, `--model`, `-r`, `-C`, `--session`, `--json`, `--json-stream`, sampling. Per the repo's rule, replaced flags are removed, not kept as aliases.
 

@@ -6,7 +6,10 @@ Things agents turned up on 2026-11-29 that are not part of any spec above. None 
 
 - **One test uses every core.** `pyproject.toml` adds `-n logical` to every pytest run, so a single test starts 32 workers. Pass `-n0` for focused runs.
 - **`--list-logins --json` prints raw API keys** under the default `PARANOID_MODE off`.
-- **`send` to a finished subagent fails** with `Not a session name: 'session.jsonl'`. Works: `run` with `session_id`.
+- **`send` to a finished subagent was observed to fail** with
+  `Not a session name: 'session.jsonl'`. The current worker-handle path
+  attempts to start a new task from the saved session. The observed workaround
+  was `run` with `session_id`.
 - **`--last` can resume a subagent run**; every worker run updates its agent's latest-session record.
 - **A session file with the same assistant message saved 25 times** (`defaultagent-15` of this chat).
 - **A failed `-m anthropic/...` run prints a Continue line with the default model**, not the one asked for.
@@ -19,7 +22,12 @@ Things agents turned up on 2026-11-29 that are not part of any spec above. None 
 ## The owner's agents (from the catalog run on a copy: 157 agents, 64 unhealthy)
 
 - 7 empty directories: bitchtea, blank, dwell, launcher, rewriter, rubric, testagent.
-- 14 whose prompt is in a file js never reads (prompt files must be named `*prompt.md`): ai-ape, og, wildgorilla, load-bearinmg, apecode, brundlefly, brundlefly2, sad, warm, the five troop-*.
+- The catalog flagged prompt filenames in ai-ape, og, wildgorilla,
+  load-bearinmg, apecode, brundlefly, brundlefly2, sad, warm, and the five
+  troop-* agents. Check them against the loader's conventions. System text
+  comes from `prompt.md` and `env.md`, or Markdown files whose stems end in
+  `-prompt`, `_prompt`, `-env` or `_env`. Message and benchmark files have
+  separate roles. See [the filename rules](../../js/agent_files.py).
 - 15 pinning a model that does not resolve (`openai-codex/...`, `cpa/luna:latest`, `cpa/sol:latest`, `cpa/ag/gemini-4-neon`, providers not logged in).
 - 31 listing a tool that does not exist: `ast_search` in 23, `bowser_probe` (typo) in 2, `execute` in the meta agents.
 - `vid2txt`: its recovery steps put `%%CURRENT_SESSION%%` inside backticks, so the model sees the raw placeholder; and `-p "thanks pal"` is sent as a third turn because no user file uses `%%PROMPT%%`.
