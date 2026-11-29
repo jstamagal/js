@@ -295,6 +295,26 @@ def test_model_http_cookies_stay_on_their_login_route(monkeypatch):
     asyncio.run(drive())
 
 
+def test_client_pool_tracks_effective_login_headers_and_excludes_request_defaults():
+    def client(headers, session):
+        model = model_client.resolve_model(
+            "fixture", provider_id="opencode-go", provider_base_url="https://proxy.test/v1",
+            provider_api_key="synthetic", provider_headers=headers,
+            request_defaults={"x-opencode-session": session},
+        )
+        return model_client._http_client(model)
+
+    async def drive():
+        try:
+            first = client({"X-Account": "a", "x-account": "b"}, "one")
+            assert client({"X-Account": "b"}, "two") is first
+            assert client({"x-account": "b", "X-Account": "a"}, "three") is not first
+        finally:
+            await model_client.close_shared_http_clients()
+
+    asyncio.run(drive())
+
+
 def test_concurrent_requests_on_one_client_see_only_their_own_hooks():
     import httpx2
 
