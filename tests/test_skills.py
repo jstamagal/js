@@ -366,11 +366,18 @@ _BUILTIN_NINE = {
 }
 
 
+# The skills written in this repository about js itself; they have no upstream.
+_JS_SKILLS = {
+    "js-agents-and-prompts", "js-models-and-providers", "js-repl-screen", "js-repo-orientation",
+    "js-running-and-config", "js-runtime-loop", "js-sessions-and-history", "js-tools",
+}
+
+
 def test_fresh_install_lists_the_builtin_skills(tmp_path):
     catalog = discover_skills(tmp_path / "project")
 
     builtin = {skill.name for skill in catalog.skills if skill.source == "builtin"}
-    assert builtin == _BUILTIN_NINE
+    assert builtin == _BUILTIN_NINE | _JS_SKILLS
     assert catalog.get("grill-me").model_invocable is False
     assert catalog.get("grilling").model_invocable is True
     # grill-me is an alias that sends the model to grilling.
@@ -407,10 +414,12 @@ def test_skill_symlinked_into_both_global_roots_is_not_reported_as_a_collision(t
     assert str(shared / "copied-skill-7c1" / "SKILL.md") in err
 
 
-def test_each_builtin_skill_names_its_upstream_source():
+def test_each_vendored_skill_names_its_upstream_source():
     from js.skills import BUILTIN_SKILLS_DIR
 
     for skill_md in BUILTIN_SKILLS_DIR.glob("*/SKILL.md"):
+        if skill_md.parent.name in _JS_SKILLS:
+            continue
         sources = [
             line for line in skill_md.read_text().splitlines() if line.startswith("SOURCE: ")
         ]

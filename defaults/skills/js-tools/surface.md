@@ -1,0 +1,173 @@
+# Choosing an agent's tool surface
+
+The surface is the set of tools whose schemas go to the model. js builds it from three things:
+- the agent's `agent.yaml` `tools:` chain
+- the nearest `tools.yaml`, which supplies tags and bans
+- run flags such as `--tools`, `--pi`, `--no-skills` and `--no-mcp`
+
+Code: `js/toolkit/policy.py` (grammar, tags, bans), `js/toolkit/registry.py` (`ToolRegistry.select`, `runnable`, `TurnToolSurface`), `js/persona.py` (agent.yaml validation) and `js/run_assembly.py` (`settle`).
+
+## agent.yaml
+
+agent.yaml sits beside the agent's prompt files: `defaults/agents/<name>/`, `~/.js/etc/agents/<name>/` or `<project>/.js/etc/agents/<name>/`. The nearest layer's directory of a name replaces the lower ones **whole**. A project copy without an `agent.yaml` therefore has no tools and no model, and nothing is merged.
+
+The allowed keys are `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `skills`, `models` and `aliases`. Any other key is a hard error.
+
+```yaml
+model: cpa/claude-opus-5-5
+reasoning: medium
+tools:
+  - read:eager
+  - write:eager
+  - patch:eager
+  - shell:eager
+  - fs_search:eager
+  - skill:eager
+  - task:eager
+  - kernel:lazy
+  - toolbox:lazy
+  - "tag:read_only:lazy"   # an intrinsic tag can carry a modifier
+  - "*search:lazy"         # glob
+  - remove:ban
+aliases:                   # canonical -> name the model sees
+  shell: Bash
+  patch: Edit
+```
+
+### Entry grammar: `noun:modifier`
+
+**Modifier**
+- `eager`: the tool is in `tools=` from the first call.
+- `lazy`: the tool is only listed in `tool_discovery`'s catalog as `native:<name>` until loaded.
+- `ban`: the tool is never available, even by discovery or a skill's `tools:`.
+
+**Noun**
+- A tool name. It is matched case-insensitively against `Tool.name` and its aliases. Generated agent tools count, so `commit:eager` selects the commit agent tool, and a nested agent `meta:workflow-creator` becomes the tool `meta__workflow-creator`.
+- A glob containing `*`, `?` or `[`, matched with `fnmatchcase`. Quote it in YAML when it starts with `*`.
+- `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, pi_read, fs_search, the search tools, jev, skill, lsp, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
+- There is **no `mcp:` noun**. MCP tools are never selected from agent.yaml; they only arrive through `tool_discovery`.
+- There is **no `pi:` noun** either. Name `pi_read` and the other Pi tools directly, or use `--pi`.
+
+**Resolution**
+1. Named entries and intrinsic tags are checked in order. The first match decides.
+2. Globs apply only to tools that no named entry decided.
+3. A tool nothing matches is **absent**.
+
+One consequence: in `[tag:read_only:lazy, "*search:ban"]`, `fs_search` ends up lazy, because the intrinsic tag decides it in pass 1 before the glob is looked at.
+
+**No `tools:` key, or `tools: []`:** zero tools. `tools=` is sent as None, and there is no `skill` and no `tool_discovery`. The stock media agents work this way.
+
+### Errors and notices
+
+These are exact strings:
+- `tool entry 'read' is not noun:modifier, e.g. read:eager, shell:ban, tag:NAME.`
+- `modifier must be eager, lazy or ban.`
+- `'tag:nope' names no tag in tools.yaml. Known: read_only`
+- `tool entry 'tag:core:lazy': only an intrinsic tag takes a modifier.`
+- `tool alias 'read' for 'shell' conflicts with 'read'`
+- `*** Tool entry 'nosuch:eager' matched no tool. Ignored.`, or `… for agent 'x' matched no tool. Ignored.` This is a warning; the run continues without it.
+
+When you see "matched no tool":
+- Check the spelling against the tool table in SKILL.md.
+- An MCP tool name will never match.
+- A generated agent tool only exists when that agent directory is on the run's agent roots. Those are `defaults/agents`, `~/.js/etc/agents`, then each project `.js/etc/agents` from the repository root down to the cwd.
+- `just migrate-agents` drops entries that match nothing.
+
+### `--tools`, `--no-tools`, `--pi`, `--no-skills`, `--no-mcp`
+
+- `--tools read,shell,fetch:lazy,web*` replaces the chain for the run. A bare entry means `:eager`. `ban` is refused with `--tools: 'shell:ban' is not NAME, NAME:eager or NAME:lazy`. An unmatched entry is a hard error (`--tools: 'x' matches no tool`). `--tools` also turns MCP off.
+- `--no-tools` (also implied by `--chat` and `--you-are`) gives zero tools, with no skills and no MCP.
+- `--pi` publishes `pi_read`/`pi_write`/`pi_edit`/`pi_bash` as `read`/`write`/`edit`/`bash` and bans the native read, write, patch and shell. `--pi-strict` gives exactly those four, with no skills and no MCP.
+- `--no-skills` prepends `skill:ban` and skips skill discovery. `--no-mcp` drops MCP servers. `--bare` is the slim agent with no envctx, skills or MCP.
+
+### Per-model surfaces: `models:` and `TOOL_PROFILES`
+
+`models:` in agent.yaml and the `TOOL_PROFILES` jsrc setting (JSON) hold entries with these keys: `match` (a whole word of the model id), `mode` (`replace`|`prepend`), `tools`, `core`, `prompt`, `sampling` and `reasoning`. A `replace` profile keeps `tag:core` from tools.yaml if that tag exists, and otherwise `skill:eager`. A profile that leaves no tools is ignored with `Tool profile 'x' leaves no tools. Ignored.` Code: `js/model_profiles.py`.
+
+### Aliases
+
+- `aliases:` in agent.yaml is strict: names must match `[a-zA-Z0-9_-]{1,64}`, and a conflict is an error.
+- `TOOL_ALIASES` (jsrc JSON) is matched by substring against the model or provider id. The agent's aliases win over it.
+- The runtime rewrites names going out (including backticked references in descriptions) and records canonical names in history.
+- `tool_discovery` cannot be aliased away.
+- Names a proxy has disguised (CLIProxyAPI's `mcp__x__y_…` style) are repaired on the way in (`registry.py`).
+
+## tools.yaml
+
+**Location.** `policy.tools_config_path()` uses `paths.find("tools.yaml")`. The nearest of `~/.js/tools.yaml` and each project `.js/tools.yaml` from the root down **wins whole**, with no merge. Under `.isolate` the home copy is skipped. No `tools.yaml` ships in `defaults/`. A missing file means an empty config. js reads this file and never creates it.
+
+**Keys.** Only `tags`, `ban` and `skills` are allowed. Anything else gives `<path>: unknown keys bogus. Allowed: tags, ban, skills.`
+
+```yaml
+tags:
+  core: [skill:eager, read:eager]               # kept by `replace` model profiles
+  editor: [read:eager, write:eager, patch:eager]
+  hacker: [shell:eager, tag:editor]             # tags may nest; cycles are caught
+ban:
+  shell: ["rm -rf", "git push*"]                # per tool, lowercased key
+  fetch: ["*://internal.example.com/*"]
+skills: []                                       # validated, currently has no effect
+```
+
+**Bans** are checked before dispatch against every string value in the arguments, recursively and ignoring case.
+- A pattern containing glob characters must match a whole string, so `git push*` matches `"git push origin"` but not `"echo git push"`.
+- A plain pattern matches as a substring.
+- Pi tools inherit their native counterpart's bans: `pi_bash` is checked against `shell`'s.
+- Bans also apply to kernel `tools.*` calls and to arguments a hook rewrote.
+- Refusal: `ERROR: shell call refused before running: an argument matches ban pattern 'rm -rf' in tools.yaml.`
+
+## Lazy tools and `tool_discovery`
+
+**When it is published.** `tool_discovery` is on the surface whenever any of these exist: a lazy tool, a model-invocable skill (with `skill` selected), or a configured MCP server. It is always last in the list. Code: `js/toolkit/discovery.py`, `registry.py` `TurnToolSurface`.
+
+**Parameters**
+- `query`: intent words. An empty query returns a compact index (4 KiB cap) instead of a search.
+- `kind`: `native`, `skill` or `mcp`.
+- `source`: an exact source filter, for example an MCP server name.
+- `offset`: the paging offset (`next_offset` from a truncated result).
+- `load`: an exact id.
+
+**Search behaviour**
+- Searches are BM25 over the name (weighted ×2), the description and the parameter schema. Search results are capped at 8 KiB, descriptions are cut to 160 characters, and a page holds 40 rows.
+- Ids look like `native:fetch`, `skill:handoff`, `mcp:files__read_file` and `mcp:mcp_resource_read`.
+- Rows of the form `mcp:server:…`, `mcp:server-error:…` and `mcp:collision:…` are status messages and cannot be loaded.
+
+**Loading**
+- `{"load":"native:fetch"}` returns `{"id":"native:fetch","loaded":["fetch"]}`. The tool is in `tools=` **from the next model call**, because dispatch is frozen for the current response.
+- Calling a catalogued tool before loading it gives `ERROR: fetch is not in the published tool set for this call. Fix: tool_discovery {"load":"native:fetch"} then re-issue on the next model call. Retrying unchanged will fail again.`
+- Other refusals: `ERROR: X is not allowed by this agent's tool policy.` (excluded or banned), `ERROR: unknown tool X. Did you mean …?` and `ERROR: no allowed catalog entry with id '…'`.
+
+**Persistence.** The loaded set is written to `session.jsonl` as a `tool_surface:` mark (`js/turn_surface.py` `SurfaceJournal`) and restored at each turn start and on resume. Only ids that current policy still allows are re-added, MCP servers are reconnected, and skill text is not replayed. A new session or `/reset` starts unloaded.
+
+**Subagents and swarm members** get a tool ceiling: they cannot exceed the parent's policy, and they get no MCP host.
+
+## Inspecting a surface
+
+- In the REPL, `/tools` prints Tool / State / Decided by rows.
+- `just tool-bytes [--surface shell]` prints per-tool description and schema bytes (`js/tooldiag.py`).
+
+## Claude Code → js, with details
+
+| Claude Code | js call shape |
+|---|---|
+| `Read(file_path, offset, limit)` | `read {"file_path", "start_line", "end_line"}`. `offset`/`limit` and `range:"170-185"` are also accepted |
+| `Write(file_path, content)` | `write {"file_path", "content"}`. Needs a prior read or `expected_hash` if the file exists |
+| `Edit(file_path, old_string, new_string, replace_all)` | `patch`, same parameter names |
+| `MultiEdit(file_path, edits)` | `patch {"file_path", "edits":[{old_string,new_string,replace_all}]}`. All edits apply or none do |
+| `Bash(command, timeout, run_in_background)` | `shell {"command", "timeout", "cwd", "env"}`. Long commands return a handle on their own |
+| `BashOutput(bash_id)` | `shell {"action":"poll","handle":"N"}` |
+| `KillShell(shell_id)` | `shell {"action":"kill","handle":"N"}` |
+| `Glob(pattern, path)` | `fs_search {"pattern", "path", "output_mode":"files"}` |
+| `Grep(pattern, path, glob, output_mode, -A/-B/-C, -i, type, head_limit, multiline)` | `fs_search`: same names (`before_context`/`after_context`/`context_lines`, `case_insensitive`, `file_type`, `head_limit`, `offset`, `multiline`) |
+| `WebFetch(url, prompt)` | `fetch {"url"}` (no prompt; you read the text), or `browse {"url","dump":"markdown"}` |
+| `WebSearch(query)` | `exa_search`/`tavily_search`/`serper_search {"query"}` |
+| `Task(subagent_type, prompt)` | `task {"agent_id", "tasks":[...]}`, or the agent's own tool `{"tasks":[...]}` |
+| `NotebookEdit` | `notebook_edit {"file_path","cell_id","new_source","edit_mode"}` |
+| `Skill(name)` | `skill {"name"}`, or `tool_discovery {"load":"skill:NAME"}` |
+| ToolSearch | `tool_discovery` |
+| TodoWrite | none; `plan` writes a markdown plan in the chat's `plans/` |
+
+To make a Claude-trained model see Claude names, add to agent.yaml:
+```yaml
+aliases: {read: Read, write: Write, patch: Edit, shell: Bash, fs_search: Grep}
+```

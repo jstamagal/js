@@ -1,0 +1,111 @@
+# Errors, retries and the "no answer" paths
+
+## 1. Who retries
+
+- **The SDKs retry nothing.** `model_client._open_stream` sets `sdk_client.max_retries = 0`.
+- **A turn's model call** is retried by `turn_call.ModelCaller.call`.
+- **Other calls** (compaction summary, login test) go through `retry.call(request, budget)`.
+
+**Retried** (`provider_errors.retryable`):
+- HTTP status in `RETRY_STATUSES = {429, 502, 503, 504, 529}`.
+- In-stream error events mapped to those statuses: Anthropic `rate_limit_error` (429), `timeout_error` (504) and `overloaded_error` (529); Responses `rate_limit_exceeded` (429).
+- `ai.ProviderConnectionError`, which covers refused connections, `ProviderTimeoutError` and a stream cut mid-reply such as `httpx2.RemoteProtocolError: peer closed connection without sending complete message body (incomplete chunked read)`.
+- `StreamIdleError` (`STREAM_IDLE_TIMEOUT`) and `ConnectTimeoutError` (`CONNECT_TIMEOUT`).
+
+**Not retried:**
+- `FirstByteTimeoutError`, because a resend starts the prefill over.
+- HTTP 500 and every other 4xx.
+- In-stream `api_error`, `server_error`, `internal_error` and `model_error`.
+- Configuration errors: `ProviderNotLoggedInError`, auth failures, `ValueError`.
+
+**A retry is a full resend.** Partial text from a dropped stream is thrown
+away (`sink.clear()`); nothing resumes mid-reply. In the REPL, text already
+streamed stays on screen and the fresh reply follows it.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `RETRY_COUNT_MAX` | 3 | retries after the first request |
+| `RETRY_BACKOFF_START` / `_MULTIPLIER` / `_MAX` / `_JITTER` | 8 / 1 / 8 / 0 | `min(min(start·mult^n, max) + U(0, jitter), max)`: a flat 8 s by default |
+| `RETRY_WAIT_MAX` | 120 | give up at once if `Retry-After` / `retry-after-ms` asks for longer (0 means honour any wait) |
+| `CONNECT_TIMEOUT` | 15 | TCP + TLS handshake |
+| `FIRST_BYTE_TIMEOUT` | 0 (off) | request sent → first byte (prefill) |
+| `STREAM_IDLE_TIMEOUT` | 300 | silence between bytes after the first |
+
+What a run prints (real output, dead endpoint, `--extra RETRY_COUNT_MAX=1`):
+
+```
+*** Retry 1/1 in 8.0s: Connection failed: 127.0.0.1 All connection attempts failed
+*** Gave up after 1 retries: Connection failed: 127.0.0.1 All connection attempts failed
+*** ProviderConnectionError: Connection error.
+*** Continue: js -u openai+http://qwen@127.0.0.1:9/v1 -r medium --home ... --session prompt-...
+```
+
+Outages are worded through `network_display.outage_failure` (`... is overloaded right now.`, `... closed the connection before sending a reply.`).
+
+## 2. Rejections js works around (`turn_call.ModelCaller.call`)
+
+| Case | Detected by | What js does |
+| --- | --- | --- |
+| Context overflow | `provider_errors.is_context_overflow_error`: 413, `context_length_exceeded`, "prompt is too long", "maximum context", llama.cpp `exceed_context_size`, Gemini "exceeds the maximum number of tokens", ... (rate-limit text is excluded) | up to `COMPACTION_OVERFLOW_ROUNDS_MAX` (3) rounds: clear old tool results (microcompact), else summarize with half the tail each round, then resend |
+| Silent overflow | prompt tokens over the window, or 0 output cut by the cap with the prompt ≥ 99 % of the window | `SILENT_OVERFLOW_RECOVERY on`: shed history; resend only if nothing was shown |
+| Signed reasoning refused | "invalid `signature` in `thinking` block", "cannot be modified", `invalid_encrypted_content`, ... | `SIGNED_REASONING_RECOVERY on`: once per call, restart the thinking turn or drop signed reasoning, then resend |
+| Images refused | "does not support vision", "image_url is only supported", "accepts text only", ... | mark the model text-only for the run, drop images, resend |
+| Output cap cut the reply | finish `length` | escalate the cap once (up to `OUTPUT_TOKENS_RETRY_MAX` 64000) if nothing was shown, then up to `OUTPUT_RESUMES_MAX` (3) resume nudges |
+| Escalated cap refused | non-retryable error on the larger cap | fall back to the configured cap |
+| Auth failure | `ai.ProviderAuthenticationError` | fatal: `Provider 'x' authentication failed: ... Run `js --login x` or `set API_KEY <value>`.` |
+| Content policy / safety refusal (e.g. an upstream `cyber_policy`) | no special handling | a 400 is fatal; `finish_reason content_filter` gives `Response incomplete: content_filter`. **There is no fallback model.** |
+
+## 3. "The model returned no answer."
+
+`prompt_run._finish` prints `The model returned no answer.` and exits 1 when
+the text of the last assistant message after the last user record is empty.
+A resume nudge counts as a user record. The causes in the code:
+
+| Cause | How you can tell | Fix |
+| --- | --- | --- |
+| Reasoning used the whole output budget, every attempt | finish `incomplete:max_output_tokens`, reasoning tokens high, text empty | raise `--max-out`; lower `-r`; on Anthropic set `THINKING_BUDGET`; on DeepSeek lower `DEEPSEEK_REASONING_TOKENS_MAX`; raise `OUTPUT_RESUMES_MAX` |
+| Content filter | `Response incomplete: content_filter` | rephrase or change model; js does not retry it |
+| Model ended cleanly with empty text (finish `stop`) | no notice at all | no recovery path exists. Usually a chat-template or proxy issue (reasoning in the wrong field, `enable_thinking` template). Try `--template-kwargs enable_thinking=false`, check with `-d` |
+| `TURN_ROUNDS_MAX` (500) hit | `Tool loop hit max iterations: 500` | raise `--max-turns`, or fix the loop |
+| Retry loop ran out | `Tool-loop retry budget exhausted.` | see § 1 |
+| Tool-error limit ended the turn | a tool-error-limit notice | fix the failing tool calls |
+
+The model-output-limit nudge text is the snippet `output-limit-resume` ("Output token limit hit. Resume directly...").
+
+## 4. Full troubleshooting table
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `Provider 'x' is not logged in. Run `js --login x`.` | known prefix, no saved login, no pin (env key alone routes only `openrouter`) | `js --login x`; or `JS_PROVIDER=x` and a bare id |
+| `Model 'cpa/claude-opus-5-5' has no provider and no login.` | fresh home: stock `MODEL` assumes a `cpa` login | `js --login` → custom `cpa`, or set `MODEL` in `~/.js/jsrc` |
+| `Invalid provider name: '...'` | first slash segment has characters outside `[A-Za-z0-9_.-]` | quote or fix the model id |
+| `provider 'omp' has no base URL configured; refusing to fall back to the 'openai' SDK default endpoint and credentials.` | borrowed-SDK provider (`omp`, `cliproxyapi`, `openai-completions`, custom login) without a base URL | set its `*_BASE_URL`, `BASE_URL`, or the login URL |
+| Requests go to `/v1/messages` and 404 | `-u` URL without `/v1` → Anthropic wire | add `/v1` or the `openai+` prefix |
+| `-u http://m:x@h/v1` sends model `m:x` | `x` is not a secret, so it stays in the model | real key, or `JS_API_KEY=x` |
+| `ProviderNotFound` / "Could not list models" at `--login` | wrong shape or URL; the login is saved anyway | edit the saved login (Update URL), then Models → Re-fetch |
+| `Login failed: needs an interactive terminal` | `--login` without a TTY | run it in a terminal; or write `etc/auth/logins.toml` (keep mode 600) |
+| `--list-logins requires --json` | text mode not supported | add `--json` |
+| Key visible in `--list-logins --json` / while typing | `PARANOID_MODE off` (default) | `set PARANOID_MODE on` |
+| `LoginsCorruptError` on save | `logins.toml` is not valid TOML | fix the file by hand; js will not overwrite it |
+| `HOME_PREVIOUS_LAYOUT` warning; logins "missing" | home still in the layout before `etc/` and `var/` (`~/.js/auth/logins.toml`); the code reads only `~/.js/etc/auth/` | move `auth/logins.toml` and `auth/.env` to `etc/auth/` (keep mode 600); `js init` makes the new directories but moves nothing |
+| 400 on the effort word | endpoint does not serve it; the word went out as typed (unknown family, or no provider) | `-r` with a served level; add the family to `reasoning._FAMILY_EFFORTS` |
+| `off` on Claude 5.5+ still thinks | `disabled` is a 400 there; js sends effort `low` | expected; use `low` |
+| 400 with `THINKING_BUDGET` on Claude 4.7+ | budgets are rejected there | unset `THINKING_BUDGET`, use `-r` |
+| 400 `Unsupported parameter(s): prompt_cache_key` | should not happen (host-gated); a custom fork sending it | check `accepts_prompt_cache_key` |
+| 400 `Extra inputs are not permitted` on replayed `reasoning` | backend rejects replayed reasoning (glm) | handled for `glm`; add the family to `reasoning._REPLAY_REJECTED` |
+| 400 `MissingSessionID` from opencode-go | header missing | js adds `x-opencode-session`; check `EXTRA_HEADERS` doesn't clobber it |
+| No chain of thought from a local / proxy model | endpoint streams no `reasoning_content`, or the template puts thinking in the text | check `-d`; `REASONING_DISPLAY`; `--template-kwargs`; through CPA keep `CLAUDE_PROXY_INCLUDE_REASONING on` |
+| `Retry n/3 in 8.0s ... RemoteProtocolError: peer closed connection` | the stream was cut (proxy restart, server OOM) | retried from scratch; fix the server, or raise `RETRY_COUNT_MAX` |
+| Long silence, then `no response bytes for 300s after the first (STREAM_IDLE_TIMEOUT)` | stalled stream | raise `STREAM_IDLE_TIMEOUT` for slow local models |
+| `no response byte Ns after the request was sent (FIRST_BYTE_TIMEOUT)` | huge prefill on a slow box (only when set) | raise it or set `0` (it is not retried) |
+| `Gave up` immediately on 429 | `Retry-After` > `RETRY_WAIT_MAX` | raise `RETRY_WAIT_MAX` or set 0 |
+| `The model returned no answer.` | see § 3 | see § 3 |
+| `Reply hit its output cap of N; sending again with M.` | cap hit before anything showed | informational; set `--max-out` higher to avoid the resend |
+| Images not sent / model says it can't see | `vision=off` in the banner | `set VISION on` / `JS_VISION=1` |
+| `{model} takes no images; dropped them, sending again` | endpoint refused images | expected; text-only for the rest of the run |
+| `ctx=1000000` in the banner; late compaction; overflow errors | no context window found | `set CONTEXT_SIZE N`, or `CONTEXT_SIZE_PER_MODEL`; for llama-server log in as `llama.cpp` (uses `/props`) |
+| Wrong context window for a model | models.dev match picked another row | `lookup_limits(...)` to see the row and `match_method`; override with `CONTEXT_SIZE_PER_MODEL` |
+| Catalog seems old | refresh is background-only and throttled | `js --refresh-model-catalog` |
+| Model does fewer parallel tool calls than in another harness | js sends no `parallel_tool_calls`; the provider default applies | `EXTRA_PARAMS {"parallel_tool_calls": true}` if the endpoint honours it |
+| Upstream content-policy refusal ends the run | no special handling, no fallback model | switch model with `-m` |
+| Agent's `model:` ignored | the run pinned a model (`-m`, `JS_MODEL`, `--extra`, or jsrc `MODEL` for the main agent) | drop the pin, or pass `-a agent` without `-m` |
