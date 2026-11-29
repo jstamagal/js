@@ -28,7 +28,7 @@ import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from . import display, fset, messages as msgs, runtime, screen, screen_scrollback
+from . import fset, messages as msgs, runtime, screen, screen_scrollback
 from .toolkit import subagents
 
 
@@ -71,8 +71,8 @@ class SubagentWindow:
         out = screen._ScreenStdout(loop, scrollback, app, sys.__stdout__)
         telemetry = runtime.Telemetry(debug_log=debug_log)
         telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, app, level)
-        telemetry.display_factory = lambda markdown: display.Display(
-            out.write, live=screen.ScreenLive(loop, scrollback, app) if markdown else None, flush=out.flush)
+        telemetry.display_factory = lambda markdown: screen.reply_display(
+            loop, scrollback, app, markdown, out.write, out.flush)
         telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback, app)
         return telemetry
 

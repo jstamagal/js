@@ -276,31 +276,37 @@ class ToolTrace:
             _print_trace(self._telemetry, finished)
 
 
-_SUBAGENT_KINDS = {"task": msgs.SUBAGENT_KIND_TASK, "agent": msgs.SUBAGENT_KIND_AGENT,
-                   "background": msgs.SUBAGENT_KIND_BACKGROUND}
 _SUBAGENT_OUTCOMES = {"ok": msgs.SUBAGENT_OUTCOME_OK, "error": msgs.SUBAGENT_OUTCOME_ERROR,
                       "cancelled": msgs.SUBAGENT_OUTCOME_CANCELLED}
+
+
+def _subagent_names(event: dict) -> dict:
+    """The holes both subagent lines share: who it is and what it is for."""
+    total = event["total"]
+    return {
+        "handle": event.get("handle") or event["agent"],
+        "position": msgs.SUBAGENT_POSITION.words(index=event["index"], total=total) if total > 1 else "",
+        "label": event.get("label", ""),
+    }
 
 
 def subagent_started_fields(event: dict) -> dict:
     """SUBAGENT_STARTED's holes from a subagent_start event's fields."""
     return {
-        "index": event["index"], "total": event["total"], "agent": event["agent"],
-        "kind": _SUBAGENT_KINDS[event["kind"]].words(),
-        "route": event["route"],
-        "effort": event["effort"] or msgs.SUBAGENT_EFFORT_UNSET.words(),
-        "tools": event["tools"],
-        "session": event["session"] or msgs.SUBAGENT_SESSION_UNSAVED.words(),
-        "window": _window_words(event.get("window")),
+        **_subagent_names(event),
+        "model": event["model"],
+        "effort": msgs.SUBAGENT_EFFORT.words(effort=event["effort"]) if event["effort"] else "",
+        "window": _window_words(event.get("window"), event.get("no_window_reason", True)),
     }
 
 
-def _window_words(window: int | None) -> str:
-    """Where the subagent shows: "" with no windows, else its window or that none was free."""
+def _window_words(window: int | None, reason: bool) -> str:
+    """Where the subagent shows: "" with no windows, else its window, or,
+    when ``reason`` asks for it, that none was free."""
     if window is None:
         return ""
     if window == 0:
-        return msgs.SUBAGENT_NO_WINDOW.words(max=Windows.limit())
+        return msgs.SUBAGENT_NO_WINDOW.words(max=Windows.limit()) if reason else ""
     return msgs.SUBAGENT_WINDOW.words(number=window)
 
 
@@ -311,7 +317,7 @@ def subagent_finished_fields(event: dict) -> dict:
         tokens = msgs.SUBAGENT_TOKENS.words(prompt_tokens=event["prompt_tokens"],
                                             output_tokens=event["output_tokens"])
     return {
-        "index": event["index"], "total": event["total"], "agent": event["agent"],
+        **_subagent_names(event),
         "outcome": _SUBAGENT_OUTCOMES[event["outcome"]].words(),
         "elapsed": _elapsed_text(event["elapsed_s"]),
         "tokens": tokens,
@@ -475,12 +481,20 @@ class ConsoleSink:
             network_display.always(network_display.LabelledLine(label, line) if label else line)
 
     def _on_subagent_start(self, **fields: Any) -> None:
-        with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            msgs.say(msgs.SUBAGENT_STARTED, file=sys.stderr, flush=True, **subagent_started_fields(fields))
+        self._agent_notice(msgs.SUBAGENT_STARTED, subagent_started_fields(fields))
 
     def _on_subagent_end(self, **fields: Any) -> None:
+        self._agent_notice(msgs.SUBAGENT_FINISHED, subagent_finished_fields(fields))
+
+    def _agent_notice(self, message: msgs.Message, fields: dict) -> None:
+        """A subagent's line on stderr: on the screen a notice, which waits
+        for a reply streaming in its window to end (`Scrollback.notice`)."""
         with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            msgs.say(msgs.SUBAGENT_FINISHED, file=sys.stderr, flush=True, **subagent_finished_fields(fields))
+            notice = getattr(sys.stderr, "write_notice", None)
+            if callable(notice):
+                notice(msgs.line_for(message, file=sys.stderr, **fields) + "\n")
+            else:
+                msgs.say(message, file=sys.stderr, flush=True, **fields)
 
     def _on_kernel_execution(self, *, context: Any, **fields: Any) -> None:
         kernel_display.render_execution(context, **fields)
@@ -532,7 +546,7 @@ class ConsoleSink:
             return
         if not suppressed and shown.answer is not None:
             with _muted_tee(shown.transcript):
-                shown.answer.finish()
+                getattr(shown.answer, "end", shown.answer.finish)()
         shown.answer = None
 
     def _on_reasoning(self, *, stream: output.Key, text: str, level: int, suppressed: bool) -> None:

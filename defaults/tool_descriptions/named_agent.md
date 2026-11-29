@@ -6,6 +6,10 @@ Run the `{{AGENT_ID}}` agent as a subagent. Provide one or more task strings; th
 
 One or more clear, detailed task prompts to run in parallel.
 
+### labels
+
+A few words per task, in task order, naming what each subagent is for. Shown to the operator, not to the subagent.
+
 ### model
 
 Model for the subagent(s), same string as --model. Set it when the operator names one; omit otherwise.

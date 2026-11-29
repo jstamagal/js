@@ -1069,21 +1069,18 @@ RETRY_COUNTDOWN = Message("Retry {n}/{of} in {seconds:.0f}s")
 FIRST_BYTE_COUNTER = Message("Waiting for first byte {waited}")
 STEERED = Message("Steered.")
 
-# A subagent's run, from launch to end. `kind` is a SUBAGENT_KIND_* entry's
-# words; `route` is provider/model; `effort` the effort its requests send, or
-# SUBAGENT_EFFORT_UNSET's words; `tokens` is "" or SUBAGENT_TOKENS's line;
-# `window` is "", SUBAGENT_WINDOW's or SUBAGENT_NO_WINDOW's words.
-SUBAGENT_STARTED = Message(
-    "Subagent {index} of {total} started: {agent} ({kind})  {route}  effort {effort}  {tools} tools  "
-    "session {session}{window}")
+# A subagent's run, from launch to end. `handle` is its run's path from the
+# chat (`defaultagent-02/coder-01`: coder-01, started by defaultagent-02), or
+# its agent when it is not saved; `position` is "" or SUBAGENT_POSITION's
+# words; `label` says what it is for; `effort` is "" or SUBAGENT_EFFORT's
+# words; `tokens` is "" or SUBAGENT_TOKENS's; `window` is "",
+# SUBAGENT_WINDOW's or SUBAGENT_NO_WINDOW's words.
+SUBAGENT_STARTED = Message("Subagent {handle}{position} started: {label}  {model}{effort}{window}")
+SUBAGENT_FINISHED = Message("Subagent {handle}{position} {outcome}: {label}  {elapsed}{tokens}")
+SUBAGENT_POSITION = Message(" ({index} of {total})", banner=False)
+SUBAGENT_EFFORT = Message(" effort {effort}", banner=False)
 SUBAGENT_WINDOW = Message("  window {number}", banner=False)
 SUBAGENT_NO_WINDOW = Message("  no window: WINDOW_MAX ({max}) windows are open", banner=False)
-SUBAGENT_FINISHED = Message("Subagent {index} of {total} {outcome}: {agent}  {elapsed}{tokens}")
-SUBAGENT_KIND_TASK = Message("task", banner=False)
-SUBAGENT_KIND_AGENT = Message("named agent", banner=False)
-SUBAGENT_KIND_BACKGROUND = Message("background task", banner=False)
-SUBAGENT_EFFORT_UNSET = Message("unset", banner=False)
-SUBAGENT_SESSION_UNSAVED = Message("unsaved", banner=False)
 SUBAGENT_OUTCOME_OK = Message("ok", banner=False)
 SUBAGENT_OUTCOME_ERROR = Message("error", banner=False)
 SUBAGENT_OUTCOME_CANCELLED = Message("cancelled", banner=False)

@@ -332,13 +332,18 @@ and `[Act: 3,5]` names the windows with output you have not seen.
 ### Windows
 
 The scrollback is window 1, the main conversation. Each subagent a turn
-launches from the REPL opens the next free window, hidden; its launch line in
-window 1 says which (`window 2`), or that `WINDOW_MAX` windows (9 by default,
-window 1 included) are already open, and that subagent then runs without one,
-as under `-p`. A subagent's window shows everything it streams: its launch
-and end lines, its answer, reasoning and tool exchanges, each at the levels
-window 1 uses. Output in a hidden window marks it on the bar's `[Act: ...]`
-list until you show it. A subagent's window that was never on screen closes
+launches from the REPL opens the next free window, hidden. Its launch line
+goes to the window of the agent that started it (window 1 for the main
+conversation's subagents) and says which (`window 2`). When `WINDOW_MAX`
+windows (9 by default, window 1 included) are already open, the subagent
+runs without one, as under `-p`: only its launch and end lines show, and the
+first subagent of a task call to find no window free says so. A subagent's
+window shows everything it streams: its launch and end lines, its answer,
+reasoning, tool exchanges and kernel cells, each at the levels window 1
+uses. A launch or end line that arrives while a reply streams in its window
+waits until the reply has ended. The chat's `screen.log` records window 1.
+Output in a hidden window marks it on the bar's `[Act: ...]` list until you
+show it. A subagent's window that was never on screen closes
 when its subagent ends: the parent has the answer and the session has the
 rest. `set WINDOW_KEEP_UNSEEN on` keeps them.
 

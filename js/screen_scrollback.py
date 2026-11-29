@@ -77,6 +77,30 @@ class Scrollback:
         self.toggle_key = msgs.describe_keys(keys.ACTION_BY_NAME["reasoning_toggle"].keys[0])
         # Called after each change to the buffer's text (`Windows` marks activity with it).
         self.changed: Callable[[], None] | None = None
+        # The replies streaming here, and the notices waiting for them to end.
+        self._replies = 0
+        self._held: list[str] = []
+
+    def notice(self, text: str) -> None:
+        """A notice: appended now, or, while a reply streams here, held and
+        appended when the reply ends, so the reply stays in one piece."""
+        if self._replies:
+            self._held.append(text)
+        else:
+            self.append(text)
+
+    def reply_open(self) -> None:
+        """A reply has started streaming here."""
+        self._replies += 1
+
+    def reply_close(self) -> None:
+        """A reply that streamed here has ended; once none streams, the notices
+        held while it did follow it."""
+        self._replies = max(0, self._replies - 1)
+        if not self._replies and self._held:
+            held, self._held = "".join(self._held), []
+            self.append(held)
+            self.flush()
 
     def append(self, text: str) -> None:
         self._pending += _drawable(text)

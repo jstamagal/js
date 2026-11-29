@@ -38,6 +38,10 @@ Inputs:
 - `tasks` is required to start workers and should contain clear, detailed,
   self-contained prompts.
 - Each task is a string prompt.
+- `labels` gives each task, in the same order, a few words saying what that
+  worker is for (`audit the read tool`). The operator sees them on the lines
+  that say a worker started and finished; without one, the line shows the
+  task's first line.
 - `agent_id` is required to start workers and selects the worker persona and
   selected tools.
 - Workers inherit the parent turn's effective configuration and shared instruction
@@ -133,6 +137,10 @@ Loads that agent's persona and selected tools.
 ### background
 
 Where results come to you on their own (the main agent), ignored: calls always return the handles at once. Elsewhere (inside a subagent, or a main agent nothing hands results to): true returns the handles at once while the workers run; false (the default) waits for their result.
+
+### labels
+
+A few words per task, in task order, naming what each worker is for. Shown to the operator, not to the worker.
 
 ### handle
 

@@ -33,8 +33,13 @@ The loop's events, and their fields:
     retry_gave_up  n, error, label: retries made before the caller stopped,
                    and the failure that ended them
     user_echo      text
-    subagent_start agent, kind (task/agent/background), index, total, model,
-                   provider, route, effort, tools, session, session_file
+    subagent_start agent, kind (task/agent/background), label (what it is
+                   for), handle (its run's path from the chat, as
+                   `defaultagent-02/coder-01`), index, total, model,
+                   provider, route, effort, tools, session, session_file,
+                   window (None with no windows, 0 when none was free),
+                   no_window_reason (this line says why it has none: the
+                   first of its fan-out to find none free)
     subagent_end   the subagent_start fields, outcome (ok/error/cancelled),
                    elapsed_s, prompt_tokens, output_tokens, calls
     kernel_execution context, level, code, stdout, stderr, display, error,

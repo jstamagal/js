@@ -140,6 +140,14 @@ class TranscriptLogSink:
     def _plain_locked(self, clean: str) -> None:
         # One write for the text: a write and a flush a line cost more than the line.
         out: list[str] = []
+        open_speakers = [speaker for speaker, at_start in self._speaker_at_line_start.items() if not at_start]
+        if clean and open_speakers:
+            # Text written while a speaker's line is open starts a row of its
+            # own; the speaker's next text starts one under its prefix again.
+            out.append("\n")
+            self._plain_at_line_start = True
+            for speaker in open_speakers:
+                self._speaker_at_line_start[speaker] = True
         for part in clean.splitlines(keepends=True):
             if self._plain_at_line_start:
                 out.append(self._stamp())
@@ -253,20 +261,38 @@ READER_GONE = (BrokenPipeError, ValueError)
 
 
 class TranscriptTee:
-    """Write to a real stream and the current transcript sink."""
+    """Write to a real stream and the current transcript sink. The screen's
+    folded blocks and held notices (`write_folded`, `write_notice`) pass
+    through when the stream takes them; the log gets the whole block, and
+    the notice when it is written."""
 
     def __init__(self, primary, sink_getter: Callable[[], TranscriptLogSink | None]) -> None:
         self._primary = primary
         self._sink_getter = sink_getter
+        if callable(getattr(primary, "write_folded", None)):
+            self.write_folded = self._write_folded
+        if callable(getattr(primary, "write_notice", None)):
+            self.write_notice = self._write_notice
+
+    def _log(self, text: str) -> None:
+        sink = self._sink_getter()
+        if sink is not None:
+            sink.emit(output.event("transcript_plain", text=text, source=f"tee:{id(self)}"))
 
     def write(self, text: str) -> None:
         try:
             self._primary.write(text)
         except READER_GONE:
             pass
-        sink = self._sink_getter()
-        if sink is not None:
-            sink.emit(output.event("transcript_plain", text=text, source=f"tee:{id(self)}"))
+        self._log(text)
+
+    def _write_folded(self, folded: str, whole: str) -> None:
+        self._primary.write_folded(folded, whole)
+        self._log(whole)
+
+    def _write_notice(self, text: str) -> None:
+        self._primary.write_notice(text)
+        self._log(text)
 
     def write_unlogged(self, text: str) -> None:
         """Write display-only material without feeding any nested transcript tee."""
@@ -465,17 +491,19 @@ def transcript_sink(telemetry: runtime.Telemetry):
     return sink if isinstance(sink, TranscriptLogSink) else None
 
 
-def enter_transcript_stdio(stack: contextlib.ExitStack, telemetry: runtime.Telemetry) -> None:
-    stack.enter_context(contextlib.redirect_stdout(
-        TranscriptTee(sys.stdout, lambda: transcript_sink(telemetry))
-    ))
-    stack.enter_context(contextlib.redirect_stderr(
-        TranscriptTee(sys.stderr, lambda: transcript_sink(telemetry))
-    ))
+def enter_transcript_stdio(stack: contextlib.ExitStack, telemetry: runtime.Telemetry,
+                           logged: Callable[[], bool] = lambda: True) -> None:
+    """Tee stdout and stderr into the telemetry's transcript log; a write made
+    while ``logged()`` is false is not logged."""
+    def sink() -> TranscriptLogSink | None:
+        return transcript_sink(telemetry) if logged() else None
+
+    stack.enter_context(contextlib.redirect_stdout(TranscriptTee(sys.stdout, sink)))
+    stack.enter_context(contextlib.redirect_stderr(TranscriptTee(sys.stderr, sink)))
 
 
 @contextlib.contextmanager
-def transcript_stdio(telemetry: runtime.Telemetry):
+def transcript_stdio(telemetry: runtime.Telemetry, logged: Callable[[], bool] = lambda: True):
     with contextlib.ExitStack() as stack:
-        enter_transcript_stdio(stack, telemetry)
+        enter_transcript_stdio(stack, telemetry, logged)
         yield
