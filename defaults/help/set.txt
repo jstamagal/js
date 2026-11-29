@@ -862,13 +862,19 @@ SCREEN_REDRAWS_MAX
     arrives. 0 redraws on every change.
 
 WINDOW_MAX
-    Windows open at once on the REPL screen, window 1 included. A subagent
-    launched with this many open runs without one.
+    Windows open at once on the REPL screen, window 1 included. With this
+    many open, the window whose agent ended longest ago, off screen and not
+    named, closes for a new one; a subagent launched when none can runs
+    without one. As many closed windows are kept to reopen.
 
-WINDOW_KEEP_UNSEEN
-    on: a subagent's window that was never on screen stays open when its
-    subagent ends. off: it closes; the parent has the answer, the session
-    the rest.
+WINDOW_CLOSE
+    When a subagent's window closes by itself, once its agent has finished,
+    failed or been cancelled and the window is off screen. ended: at once,
+    or when you leave it if it is on screen. seen: once its output has also
+    been on screen. never: only with /window kill or kill_finished, or for a
+    new window. A named window stays in every mode. /window closed lists the
+    closed windows and /window reopen N brings one back, its output and its
+    conversation with it.
 
 SPELLCHECK_LANGUAGE
     hunspell dictionary for prompt spelling suggestions.

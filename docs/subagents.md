@@ -108,11 +108,15 @@ label is what the caller's `labels` gave that task, else the task's first
 line, cut to 48 columns. Model and effort are the child's own, after its
 `agent.yaml` and the tool call's `model`/`reasoning` are applied; the effort
 is what its requests send. In the async REPL the launch line also names the
-subagent's window (user guide, "Windows"); the first of a task call's
-subagents to find none free says `no window: WINDOW_MAX (N) windows are
-open`, the rest say nothing of a window. The end line says `ok`, `error` or
-`cancelled`. The lines are the output events `subagent_start` and
-`subagent_end` (`js/output.py`), formatted through the `SUBAGENT_STARTED` and
+subagent's window: each subagent, nested ones included, gets one that shows
+everything it streams, takes lines typed in it and closes by itself once the
+subagent has ended (user guide, "Windows"); the window overview and the
+split-screen window line name it by the same path and label. When every
+window holds a running agent, the first of a task call's subagents to find
+none free says `no window: WINDOW_MAX (N) windows are open`, the rest say
+nothing of a window. The end line says `ok`, `error` or `cancelled`. The
+lines are the output events `subagent_start` and `subagent_end`
+(`js/output.py`), formatted through the `SUBAGENT_STARTED` and
 `SUBAGENT_FINISHED` entries. A subagent with no window to show it draws
 nothing else, kernel cells included. Swarm agents run on
 their own path (`js/swarm_run.py`) and report through the swarm's event

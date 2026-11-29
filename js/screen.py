@@ -80,9 +80,8 @@ def writing(scrollback: screen_scrollback.Scrollback):
 class View:
     """One window: its number, its name ("" for none), its scrollback, what it
     shows (``owner``: None for window 1, else the object that opened it),
-    whether it has output not yet seen (``active``), whether it has ever been
-    on screen (``seen``), and the rows it asks for on a split screen
-    (``height``; None shares the rows left over)."""
+    whether it has output not yet seen (``active``), and the rows it asks for
+    on a split screen (``height``; None shares the rows left over)."""
 
     def __init__(self, number: int, scrollback: screen_scrollback.Scrollback, owner=None) -> None:
         self.number = number
@@ -90,7 +89,6 @@ class View:
         self.scrollback = scrollback
         self.owner = owner
         self.active = False
-        self.seen = False
         self.height: int | None = None
         self.window: Window | None = None
         self.label_window: Window | None = None
@@ -116,9 +114,13 @@ class Windows:
     lines, scroll keys and the status bar act on. Output to a window on
     screen asks for a redraw (``invalidate``); output to a hidden one marks
     it active until it is shown, and asks for one only to show the mark.
-    ``WINDOW_MAX`` caps how many windows are open at once."""
+    ``WINDOW_MAX`` caps how many windows are open at once. ``parent_of``
+    names the window of whatever started a window's owner, for `up`;
+    ``left`` hears of each window that leaves the screen and stays open,
+    ``closed`` of each window closed."""
 
-    # Ctrl-W then a digit reaches windows 1 to 9.
+    # Ctrl-W then a digit reaches windows 1 to 9; `/window N` and Ctrl-W g
+    # reach any number.
     KEYED = 9
 
     def __init__(self) -> None:
@@ -132,6 +134,11 @@ class Windows:
         self.label: Callable[[View], str] = lambda view: f"[{view.number}] {view.name}"
         # What killing a window stops besides closing it (`kill`).
         self.stop: Callable[[View], None] = lambda view: None
+        # The number of the open window whose owner started this one's; None
+        # when there is none open.
+        self.parent_of: Callable[[View], int | None] = lambda view: None
+        self.left: Callable[[View], None] = lambda view: None
+        self.closed: Callable[[View], None] = lambda view: None
 
     @staticmethod
     def limit() -> int:
@@ -141,7 +148,6 @@ class Windows:
         """Window 1 shows ``scrollback``."""
         if 1 not in self._views:
             self._views[1] = View(1, scrollback)
-            self._views[1].seen = True
             self.visible = [1]
             scrollback.changed = functools.partial(self._changed, self._views[1])
             scrollback.on_screen = functools.partial(self._on_screen, self._views[1])
@@ -167,16 +173,37 @@ class Windows:
         its output marking it active; None when `WINDOW_MAX` are open."""
         if len(self._views) >= self.limit():
             return None
-        free = next(n for n in range(2, len(self._views) + 3) if n not in self._views)
-        view = self._views[free] = View(free, screen_scrollback.Scrollback(), owner)
+        view = View(self._free(), screen_scrollback.Scrollback(), owner)
         view.scrollback.toggle_key = self._views[1].scrollback.toggle_key if 1 in self._views else ""
         view.scrollback.changed = functools.partial(self._changed, view)
         view.scrollback.on_screen = functools.partial(self._on_screen, view)
+        self._views[view.number] = view
         self.invalidate()
         return view
 
     def _on_screen(self, view: View) -> bool:
         return view.number in self.visible and self._views.get(view.number) is view
+
+    def _free(self) -> int:
+        return next(n for n in range(2, len(self._views) + 3) if n not in self._views)
+
+    def reopen(self, view: View) -> bool:
+        """Open a closed window's ``view`` again, hidden, numbered with the
+        lowest free number from 2; False when `WINDOW_MAX` are open."""
+        if len(self._views) >= self.limit():
+            return False
+        view.number, view.active = self._free(), False
+        self._views[view.number] = view
+        self.invalidate()
+        return True
+
+    def _leaving(self, before: list[int]) -> None:
+        """Tell ``left`` of each window that was on screen in ``before``
+        and is open but off screen now."""
+        for number in before:
+            view = self._views.get(number)
+            if view is not None and number not in self.visible:
+                self.left(view)
 
     def _changed(self, view: View) -> None:
         if self._views.get(view.number) is not view:
@@ -193,7 +220,6 @@ class Windows:
         self.current = number
         view = self._views[number]
         view.active = False
-        view.seen = True
         self.invalidate()
 
     def switch(self, number: int) -> bool:
@@ -201,9 +227,11 @@ class Windows:
         window's place on screen. False when there is no such window."""
         if number not in self._views:
             return False
+        before = list(self.visible)
         if number not in self.visible:
             self.visible[self.visible.index(self.current)] = number
         self._make_current(number)
+        self._leaving(before)
         return True
 
     def show(self, number: int) -> bool:
@@ -254,15 +282,18 @@ class Windows:
         number = self.current if number is None else number
         if number not in self.visible or len(self.visible) == 1:
             return False
+        before = list(self.visible)
         self._hand_over(number)
         self.visible.remove(number)
         self.invalidate()
+        self._leaving(before)
         return True
 
     def hide_others(self) -> None:
         """Leave only the current window on screen."""
-        self.visible = [self.current]
+        before, self.visible = self.visible, [self.current]
         self.invalidate()
+        self._leaving(before)
 
     def close(self, number: int) -> View | None:
         """Close window ``number``; window 1 stays. The view closed, or None
@@ -276,6 +307,7 @@ class Windows:
             self.previous = None
         view = self._views.pop(number)
         self.invalidate()
+        self.closed(view)
         return view
 
     def kill(self, number: int) -> View | None:
@@ -294,6 +326,21 @@ class Windows:
         number = numbers[(numbers.index(self.current) + step) % len(numbers)]
         self.switch(number)
         return number
+
+    def next_active(self) -> int | None:
+        """The first hidden window with output not yet seen after the
+        current one in number order, wrapping; None when there is none."""
+        active = self.activity()
+        if not active:
+            return None
+        return next((n for n in active if n > self.current), active[0])
+
+    def up(self) -> bool:
+        """Make the window whose owner started the current one's current, as
+        `switch` does. False when it has none open."""
+        view = self._views.get(self.current)
+        parent = self.parent_of(view) if view is not None and view.number != 1 else None
+        return parent is not None and self.switch(parent)
 
     def renumber(self, number: int) -> bool:
         """Give the current window ``number``, trading numbers with the
@@ -621,7 +668,11 @@ def build_app(
     scrollback echoes the line as typed when ``echo`` of the expanded line is true.
     ``windows`` holds the scrollback region's windows (`Windows`); the
     returned scrollback is window 1's. The window_N keys show window N, and
-    the scroll, reasoning_toggle and echo act on the window on screen."""
+    the scroll, reasoning_toggle and echo act on the window on screen.
+    window_list and window_keys send `/window` and `/window keys` to
+    ``on_line``, so their output lands in the window on screen; window_goto
+    starts `/window ` on the input line, a line typed there kept in the
+    history."""
     scrollback = screen_scrollback.Scrollback()
     windows = Windows() if windows is None else windows
     windows.set_main(scrollback)
@@ -743,6 +794,25 @@ def build_app(
             event.app.invalidate()
         return handler
 
+    def _window_command(line: str):
+        async def handler(event) -> None:
+            await on_line(line)
+            event.app.invalidate()
+        return handler
+
+    def _window_goto(event) -> None:
+        if input_buffer.text.strip():
+            input_buffer.append_to_history()
+        text = "/window "
+        input_buffer.set_document(Document(text, len(text)), bypass_readonly=True)
+        event.app.layout.focus(input_buffer)
+        event.app.vi_state.input_mode = InputMode.INSERT
+
+    def _window_active() -> None:
+        number = windows.next_active()
+        if number is not None:
+            windows.switch(number)
+
     def _tab(event) -> None:
         if complete_tab is not None:
             complete_tab(event)
@@ -779,6 +849,11 @@ def build_app(
         "window_next": Handler(_window(lambda: windows.cycle(1))),
         "window_previous": Handler(_window(lambda: windows.cycle(-1))),
         "window_back": Handler(_window(lambda: windows.previous is not None and windows.switch(windows.previous))),
+        "window_active": Handler(_window(_window_active)),
+        "window_up": Handler(_window(windows.up)),
+        "window_goto": Handler(_window_goto),
+        "window_list": Handler(_window_command("/window")),
+        "window_keys": Handler(_window_command("/window keys")),
         "window_hide": Handler(_window(windows.hide)),
         "window_kill": Handler(_window(lambda: windows.kill(windows.current))),
     }

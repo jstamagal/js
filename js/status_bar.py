@@ -94,6 +94,37 @@ def _width(text: str) -> int:
     return text_layout.cells(text)
 
 
+def _runs(numbers: list[int]) -> list[tuple[int, int]]:
+    """Sorted numbers as (lowest, highest) runs of consecutive ones."""
+    runs: list[list[int]] = []
+    for number in sorted(set(numbers)):
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return [(low, high) for low, high in runs]
+
+
+def number_ranges(numbers: list[int]) -> list[str]:
+    """Sorted window numbers as runs, ircII's way: `[2, 3, 4, 7]` is
+    `2-4` and `7`."""
+    return [f"{low}-{high}" if high > low else str(low) for low, high in _runs(numbers)]
+
+
+# The runs an activity list keeps once the bar runs short of room.
+ACTIVITY_RUNS_SHORT = 3
+
+
+def activity_numbers(numbers: list[int], runs: int | None = None) -> str:
+    """The `[Act: ...]` list's numbers: every run, or the first ``runs`` of
+    them and how many windows the rest holds."""
+    parts = number_ranges(numbers)
+    if runs is None or len(parts) <= runs:
+        return ",".join(parts)
+    rest = sum(high - low + 1 for low, high in _runs(numbers)[runs:])
+    return msgs.STATUS_ACTIVITY_MORE.words(numbers=",".join(parts[:runs]), more=rest)
+
+
 def status_line(
     width: int,
     *,
@@ -116,7 +147,8 @@ def status_line(
 
     ``window`` is the number of the window on screen, shown after the clock
     while more than one is open; ``activity`` the windows with output not yet
-    seen, shown ircII's way, `[Act: 3,5]`, at the head of the right group.
+    seen, shown ircII's way, `[Act: 3,5]`, at the head of the right group,
+    runs of numbers drawn as one, `[Act: 2-9,12]`.
 
     Left `[HH:MM] provider/model context`, centre `throbber phase count` (only
     while `throbber` is set, i.e. a turn runs), right `agent/session cache N%
@@ -124,24 +156,26 @@ def status_line(
     ``keepalive``, the clock time of the idle cache keepalive's next refresh,
     shows before the cache field. Each field is drawn through its /fset
     format, STATUS_CLOCK and the rest. Groups that do not fit give way in a
-    fixed order: the keepalive, then cache, then the model's
-    head, then the provider, then the centre count, then the cost, then the
-    agent id. The session name stays, elided with an ellipsis when it still
-    does not fit.
+    fixed order: the keepalive, then the activity list past its first
+    `ACTIVITY_RUNS_SHORT` runs, then cache, then the model's head, then the
+    provider, then the centre count, then the cost, then the agent id. The
+    session name stays, elided with an ellipsis when it still does not fit.
     """
     if width <= 0:
         return ""
     model_text = model or ""
     session_text = session_short or ""
     show = {"keepalive": bool(keepalive), "cache": cache_pct is not None, "provider": bool(provider),
-            "count": output_tokens is not None, "agent": bool(agent_id), "cost": bool(cost)}
+            "count": output_tokens is not None, "agent": bool(agent_id), "cost": bool(cost),
+            "activity": True}
 
     clock_text = _field(msgs.STATUS_CLOCK, clock=clock)
     if window is not None:
         clock_text += " " + _field(msgs.STATUS_WINDOW, number=window)
-    activity_text = _field(msgs.STATUS_ACTIVITY, numbers=",".join(map(str, activity))) if activity else ""
 
     def groups() -> tuple[str, str, str]:
+        runs = None if show["activity"] else ACTIVITY_RUNS_SHORT
+        activity_text = _field(msgs.STATUS_ACTIVITY, numbers=activity_numbers(activity, runs)) if activity else ""
         route = "/".join(filter(None, (provider if show["provider"] else "", model_text)))
         left = " ".join(filter(None, (
             clock_text, _field(msgs.STATUS_ROUTE, route=route) if route else "",
@@ -170,6 +204,7 @@ def status_line(
 
     steps = (
         lambda: show.update(keepalive=False),
+        lambda: show.update(activity=False),
         lambda: show.update(cache=False),
         truncate_model,
         lambda: show.update(provider=False),
