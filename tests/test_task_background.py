@@ -558,9 +558,11 @@ def test_poll_shows_each_subagent_at_work(chatty, ctx):
     job = _job(_handle(subagents.task(tasks=["alpha", "beta"], agent_id="worker", context=ctx)), ctx)
     _until(lambda: all(w.messages for w in job.workers), "workers started")
     polled = subagents.task(action="poll", handle=job.id, context=ctx)
+    assert all(worker.handle in polled for worker in job.workers)
+    detailed = subagents.task(action="poll", handle=job.id, detail=True, context=ctx)
     for worker in job.workers:
-        assert worker.handle in polled and str(worker.session_file) in polled
-    assert "working on beta" in polled and "read" in polled
+        assert worker.handle in detailed and str(worker.session_file) in detailed
+    assert "working on beta" in detailed and "read" in detailed
     one = subagents.task(action="poll", handle=f"{job.id}.2", context=ctx)
     assert "working on beta" in one and "working on alpha" not in one
     listed = subagents.task(action="list", context=ctx)
@@ -575,12 +577,17 @@ def test_send_reaches_a_running_subagent(chatty, ctx):
     assert chatty.heard == ["please finish"]
 
 
-def test_send_to_one_of_several_needs_its_handle(chatty, ctx):
+def test_send_to_one_of_several_reaches_only_it_and_to_the_task_reaches_each(chatty, ctx):
     job = _job(_handle(subagents.task(tasks=["alpha", "beta"], agent_id="worker", context=ctx)), ctx)
-    assert subagents.task(action="send", handle=job.id, message="hi", context=ctx).startswith("ERROR")
     subagents.task(action="send", handle=f"{job.id}.2", message="finish", context=ctx)
     _until(lambda: job.workers[1].state == "done", "second worker done")
     assert job.workers[0].running()
+    # The task's handle reaches each of its subagents still running.
+    assert not subagents.task(action="send", handle=job.id, message="all finish", context=ctx).startswith("ERROR")
+    assert job.future.result(timeout=5)
+    assert chatty.heard == ["finish", "all finish"]
+    # With none running, a send to the task has no one to read it.
+    assert subagents.task(action="send", handle=job.id, message="hi", context=ctx).startswith("ERROR")
 
 
 def test_send_to_a_finished_subagent_continues_its_session(chatty, ctx):

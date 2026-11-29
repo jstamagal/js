@@ -1,10 +1,14 @@
-Run the `{{AGENT_ID}}` agent as a subagent. Provide one or more task strings; the agent loads its own persona and selected tool surface. Where results come to you on their own (the main agent), the call returns the subagents' handles at once and they run while you work; their result comes to you in a `<js-reminder>` when they finish, so do not wait for it: carry on, or end your turn. Elsewhere the call waits for their result unless `background` is true. Watch, stop and talk to them with the `task` tool's list, poll, kill and send actions.
+Run the `{{AGENT_ID}}` agent as a subagent. Provide one or more task strings; the agent loads its own persona and selected tool surface. Where results come to you on their own (the main agent), the call returns the subagents' handles at once and they run while you work; their result comes to you in a `<js-reminder>` when they finish, so do not wait for it: carry on, or end your turn. Elsewhere the call waits for their result unless `background` is true. Watch, pause, stop and talk to them, and to any subagent they start, with the `task` tool's list, poll, pause, resume, kill and send actions.
 
 <!--parameters-->
 
 ### tasks
 
 One or more clear, detailed task prompts to run in parallel.
+
+### titles
+
+A few words naming what each task is for, in the order of `tasks`; shown in the task tree and the operator's agents view.
 
 ### model
 

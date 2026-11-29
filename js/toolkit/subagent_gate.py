@@ -37,6 +37,11 @@ class SubagentGate:
     def running(self) -> int:
         return self._running
 
+    @property
+    def waiting(self) -> int:
+        """Subagents waiting for a slot."""
+        return len(self._waiters)
+
     async def acquire(self, limit: int) -> None:
         loop = asyncio.get_running_loop()
         with self._lock:

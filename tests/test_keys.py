@@ -32,6 +32,7 @@ DEFAULTS = {
     "window_back": (("c-w", "b"),),
     "window_hide": (("c-w", "h"),),
     "window_kill": (("c-w", "k"),),
+    "agents": (("c-w", "a"),),
 }
 
 

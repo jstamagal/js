@@ -1,15 +1,15 @@
-"""The REPL's job commands: /jobs, /cancel and /flush, over the supervisor's
-jobs. /jobs also lists the main agent's task handles."""
+"""The REPL's job commands: /jobs, /cancel and /flush over the supervisor's
+jobs, and /agents over the main agent's subagent tree."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
 
-from . import messages as msgs, runtime, supervisor
+from . import agents_view, messages as msgs, runtime, supervisor
 from .config import Config
 from .repl_state import Command, ReplState
-from .toolkit import task_jobs
+from .toolkit import ToolContext, subagents, task_jobs, task_tree
 
 
 def _cmd_jobs(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -23,11 +23,8 @@ def _cmd_jobs(arg: str, state: ReplState, cfg: Config) -> str | None:
         msgs.say(msgs.NO_JOBS)
     for j in jobs:
         msgs.say(msgs.JOB_ROW, id=j.id, kind=j.kind, label=f"  {j.label}" if j.label else "")
-    for t in tasks:
-        state_word = ("running" if t.running() else "cancelled" if t.cancelled()
-                      else "read" if t.delivered else "finished")
-        msgs.say(msgs.TASK_ROW, handle=t.id, agent=t.agent_id, done=t.workers_done, count=t.count,
-                 seconds=f"{t.elapsed():.0f}", state=state_word)
+    if tasks:
+        msgs.say(msgs.JOBS_TASKS, summary=task_tree.header(tasks))
     return None
 
 
@@ -69,8 +66,65 @@ def _on_loop(call: Callable[[], object]) -> object:
     return asyncio.run_coroutine_threadsafe(run(), sup.loop).result()
 
 
+def _main_context(state: ReplState) -> ToolContext:
+    """The context the operator acts on the tree through: the main agent's,
+    on its live settings, so a task it starts is the main agent's too."""
+    if state.windows is not None:
+        return state.windows.parent_context()
+    return runtime.T.STOCK_CONTEXT
+
+
+# What each /agents op does through the `task` tool's own action.
+_TOOL_OPS = {"stop": "kill", "kill": "kill", "pause": "pause", "resume": "resume"}
+
+
+def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> str | None:
+    words = arg.split(maxsplit=2)
+    op = words[0].lower() if words else ""
+    view = state.agents_view
+    if not op:
+        if view is None or getattr(view, "focus_pane", None) is None:
+            op = "list"
+        else:
+            _on_loop(view.focus_pane)
+            return None
+    context = _main_context(state)
+    if op == "list":
+        jobs = task_jobs.jobs(context.task_owner)
+        msgs.say(msgs.AGENTS_TREE, tree=task_tree.listing(jobs) if jobs else msgs.AGENTS_EMPTY.words())
+        return None
+    if op == "new":
+        if len(words) < 3:
+            return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
+        said = subagents.task(tasks=[words[2]], agent_id=words[1], background=True, context=context)
+    elif op in _TOOL_OPS or op in ("send", "open"):
+        if len(words) < 2 or (op == "send" and len(words) < 3):
+            return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
+        handle = words[1]
+        target = agents_view.find(handle, task_jobs.jobs(context.task_owner))
+        if target is None:
+            msgs.say(msgs.AGENTS_NO_SUCH, handle=handle)
+            return None
+        if op == "open":
+            number = getattr(target, "window", None)
+            if not number or state.windows is None or not _on_loop(lambda: state.windows.windows.switch(number)):
+                msgs.say(msgs.AGENTS_TREE, tree=msgs.AGENTS_NO_WINDOW.words(handle=handle))
+            return None
+        if op == "send":
+            said = subagents.task(action="send", handle=handle, message=words[2], context=context)
+        else:
+            said = subagents.task(action=_TOOL_OPS[op], handle=handle, context=context)
+    else:
+        return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
+    msgs.say(msgs.AGENTS_TREE, tree=said)
+    if view is not None:
+        view.say(said.splitlines()[0] if said else "")
+    return None
+
+
 COMMANDS: dict[str, Command] = {
     "jobs": Command(_cmd_jobs, "jobs", msgs.CMD_JOBS),
+    "agents": Command(_cmd_agents, "agents [op [handle [text]]]", msgs.CMD_AGENTS),
     "cancel": Command(_cmd_cancel, "cancel [id]", msgs.CMD_CANCEL),
     # The async REPL drains its loop-owned queue before a line reaches the
     # table; this entry runs everywhere else, where nothing queues.

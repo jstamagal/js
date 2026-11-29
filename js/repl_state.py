@@ -29,6 +29,7 @@ from .toolkit import policy as tool_policy
 if TYPE_CHECKING:
     import re
 
+    from .agents_view import AgentsView
     from .keys import Keymap
     from .mcp.host import MCPHost
     from .persona import PromptSpec
@@ -80,6 +81,8 @@ class ReplState:
     keymap: Keymap | None = None
     # The subagent windows, while the screen is up.
     windows: SubagentWindows | None = None
+    # The agents view (`js.agents_view.AgentsView`), while the screen is up.
+    agents_view: AgentsView | None = None
     running: bool = True
     # The session `/session` chose to continue in.
     switch_session: SessionTarget | None = None

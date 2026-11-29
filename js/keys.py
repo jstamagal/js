@@ -66,6 +66,7 @@ ACTIONS: tuple[Action, ...] = (
     Action("window_back", SCREEN, (("c-w", "b"),), msgs.KEY_ACTION_WINDOW_BACK.words()),
     Action("window_hide", SCREEN, (("c-w", "h"),), msgs.KEY_ACTION_WINDOW_HIDE.words()),
     Action("window_kill", SCREEN, (("c-w", "k"),), msgs.KEY_ACTION_WINDOW_KILL.words()),
+    Action("agents", SCREEN, (("c-w", "a"),), msgs.KEY_ACTION_AGENTS.words()),
 )
 ACTION_BY_NAME: dict[str, Action] = {action.name: action for action in ACTIONS}
 

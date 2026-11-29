@@ -579,6 +579,7 @@ def build_app(
     complete_tab: Callable | None = None,
     handler_factory: Callable[[dict[str, Handler]], dict[str, Handler]] | None = None,
     windows: Windows | None = None,
+    agents=None,
 ) -> tuple[Application, screen_scrollback.Scrollback]:
     """`status(width)` renders the bar; `status_colours()` is its style, read on
     every repaint so a changed setting shows on the next invalidate. In vi mode
@@ -599,7 +600,10 @@ def build_app(
     scrollback echoes the line as typed when ``echo`` of the expanded line is true.
     ``windows`` holds the scrollback region's windows (`Windows`); the
     returned scrollback is window 1's. The window_N keys show window N, and
-    the scroll, reasoning_toggle and echo act on the window on screen."""
+    the scroll, reasoning_toggle and echo act on the window on screen.
+    ``agents`` (`js.agents_view.AgentsView`) is the agents pane above the
+    status bar, shown while ``agents.shown``; the agents key brings it up and
+    moves the focus between it and the input line."""
     scrollback = screen_scrollback.Scrollback()
     windows = Windows() if windows is None else windows
     windows.set_main(scrollback)
@@ -759,7 +763,10 @@ def build_app(
         "window_back": Handler(_window(lambda: windows.previous is not None and windows.switch(windows.previous))),
         "window_hide": Handler(_window(windows.hide)),
         "window_kill": Handler(_window(lambda: windows.kill(windows.current))),
+        # Without an agents pane the agents key does nothing.
+        "agents": Handler(lambda event: None),
     }
+    agents_pane = _agents_pane(agents, input_buffer, handlers) if agents is not None else None
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
     toggle = keymap.get("reasoning_toggle", ())
     scrollback.toggle_key = msgs.describe_keys(toggle[0]) if toggle else ""
@@ -792,6 +799,7 @@ def build_app(
             HSplit([
                 windows.container(lambda shown: Window(
                     BufferControl(buffer=shown.buffer, lexer=screen_scrollback.AnsiLexer(), focusable=False), wrap_lines=True)),
+                *([agents_pane] if agents_pane is not None else []),
                 Window(FormattedTextControl(_status_text), height=1, style="class:status"),
                 Window(BufferControl(buffer=input_buffer,
                                      input_processors=[HighlightIncrementalSearchProcessor()],
@@ -844,6 +852,67 @@ def build_app(
         min_redraw_interval=_redraw_interval(),
     )
     return app, scrollback
+
+
+def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler]) -> ConditionalContainer:
+    """The agents pane: ``agents`` rendered to fit, half the screen at most,
+    with the keys it takes while it has the focus. Adds the agents key's
+    handler to ``handlers``."""
+
+    def _size() -> tuple[int, int]:
+        try:
+            size = get_app().output.get_size()
+            return size.columns, size.rows
+        except Exception:  # noqa: BLE001 - output not attached yet
+            return 80, 24
+
+    def _text():
+        columns, rows = _size()
+        try:
+            return agents.fragments(columns, max(4, rows // 2))
+        except Exception:  # noqa: BLE001 - the pane must never take the screen down
+            return [("", " ")]
+
+    kb = KeyBindings()
+    control = FormattedTextControl(_text, focusable=True, key_bindings=kb, show_cursor=False)
+    pane = Window(control, height=lambda: Dimension(min=1, max=max(4, _size()[1] // 2)),
+                  dont_extend_height=True, wrap_lines=False)
+
+    def focus_pane() -> None:
+        agents.shown = True
+        get_app().layout.focus(pane)
+        get_app().invalidate()
+
+    def focus_input() -> None:
+        get_app().layout.focus(input_buffer)
+        get_app().invalidate()
+
+    def to_input(text: str) -> None:
+        input_buffer.text = text
+        input_buffer.cursor_position = len(text)
+        focus_input()
+
+    def close() -> None:
+        agents.shown = False
+        focus_input()
+
+    agents.focus_pane, agents.focus_input = focus_pane, focus_input
+    for keys_of, act in ((("up",), ("k",)), lambda: agents.move(-1)), ((("down",), ("j",)), lambda: agents.move(1)), \
+            ((("enter",),), agents.toggle), ((("o",),), agents.window), ((("p",),), agents.pause), \
+            ((("x",),), agents.stop), ((("?",),), agents.toggle_help), \
+            ((("m",),), lambda: to_input(agents.message_line())), ((("n",),), lambda: to_input("/agents new ")), \
+            ((("escape",),), focus_input), ((("q",),), close):
+        for sequence in keys_of:
+            kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: act())
+
+    def _toggle(event) -> None:
+        if not agents.shown or not get_app().layout.has_focus(pane):
+            focus_pane()
+        else:
+            focus_input()
+
+    handlers["agents"] = Handler(_toggle)
+    return ConditionalContainer(pane, filter=Condition(lambda: agents.shown))
 
 
 class capture_stdio:

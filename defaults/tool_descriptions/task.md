@@ -78,27 +78,60 @@ Running, watching, stopping and talking to workers:
   workers: keep working, or end your turn and stay free for the operator.
   Elsewhere (inside a subagent, or a main agent nothing hands results to) a call waits for its workers and
   returns their result unless you pass `background=true`.
-- `action="list"`: your tasks and each worker's state.
-- `action="poll", handle="t1"`: whether it is still running, and for each
-  worker its state, the tools it has called, the text it last wrote and its
-  session file; the result once it is done. `handle="t1.2"` shows one worker.
-- `action="send", handle="t1.2", message="..."`: talk to a worker. A running
+- `titles` names each task in a few words ("tests for the parser"); the
+  operator's agents view and your tree show it. Without one a title is cut
+  from the prompt's first line.
+- Your workers may start workers of their own, and those theirs. Every one
+  of them has a handle `tN.K` you can use: the tree under your tasks is
+  yours to watch and steer, at any depth.
+- `action="list"`: one line of counts over your whole tree, then each task
+  and every worker beneath it, nested under the worker that started it:
+
+      2 tasks, 6 subagents: 3 running (1 model, 1 tool, 1 waiting), 1 queued, 2 done · 182k in 6.1k out
+      t1 [running] 2 × coder, background, 1m04s, 1 of 2 done
+      ├─ t1.1 [waiting] parser tests · coder gpt-6.2-sol/medium · 1m04s · 20k in 1k out, with 2 below 61k in 2k out · on 2 subagents (t3.1, t3.2)
+      │  ├─ t3.1 [tool] fixture survey · explore claude-opus-5-5/low · 40s · 41k in 1k out · shell rg -n fixture tests/, 3s
+      │  └─ t3.2 [queued] edge cases · explore · waiting 12s for a slot: SUBAGENT_WORKERS_MAX, 8 running, 1 waiting
+      └─ t1.2 [done] lexer audit · coder gpt-6.2-sol/medium · 52s · 61k in 2k out
+
+  The state is live: `model` (a model call: waiting for its first byte or
+  writing), `tool` (which tool, its main argument, for how long),
+  `waiting` (on its own subagents), `queued` (for a slot under
+  SUBAGENT_WORKERS_MAX), `retrying`, `compacting`, `starting`, `pausing`,
+  `paused`, then `done`, `error` or `stopped`. Tokens are its own, then with
+  everything below it. A finished part of the tree folds to one line with
+  its counts; `detail=true` adds each worker's task, tool calls, latest text
+  and session.
+- `action="poll", handle="t1"`: that task's whole tree unfolded while it
+  runs; once it is done, a line saying what its tree did (how many, how
+  each ended, tokens) and the result. `handle="t3.1"` shows one worker in
+  detail and the tree beneath it.
+- `action="send", handle="t3.1", message="..."`: talk to a worker. A running
   one reads it at its next tool call, or answers it in a further turn before
   it finishes when it makes none. A finished one answers it in a new turn
   on its own session, with everything it did before, started as a new task
-  whose handle the call returns.
+  whose handle the call returns. `handle="t1"` sends it to every running
+  worker of that task.
+- `action="kill", handle="t1"`: stop the task and everything beneath it,
+  background tasks its workers started included. `handle="t1.2"` stops that
+  worker and everything beneath it; its siblings carry on. The reply names
+  what stopped, what had already finished and anything still ending.
+- `action="pause", handle=...`: the worker and everything beneath it hold
+  at their next tool call, giving up their slots, until `action="resume"`.
+  A message sent meanwhile is read on resume.
 - `action="wait", handle="t1", timeout=N` (only where results do not come to
   you on their own): block up to N seconds, or until it ends without
   `timeout`.
-- `action="kill", handle="t1"`: stop the task. `handle="t1.2"` stops that
-  worker alone; the others carry on.
-- `handle` defaults to your most recent running task. You see only the tasks
-  you started; `tasks` and `agent_id` are needed only to start one.
+- `handle` defaults to your most recent running task. You reach the tasks
+  you started and everything beneath them; `tasks` and `agent_id` are
+  needed only to start one.
 - When a task you have not polled finishes, its result comes to you in a
-  `<js-reminder>`: at your next tool call, with the next user message, or, if
-  you are idle, in a message of its own. It is also written to the file the
-  start line names. Do not poll in a loop to wait for it: carry on, or end
-  your turn if there is nothing else to do; the result starts a new one.
+  `<js-reminder>` with the line saying what its tree did: at your next tool
+  call, with the next user message, or, if you are idle, in a message of its
+  own. It is also written to the file the start line names. Do not poll in a
+  loop to wait for it: carry on, or end your turn if there is nothing else
+  to do; the result starts a new one. To answer "how many are running" or
+  "what is it doing", `list` is the answer: never guess from files.
 
 Prompting guidance:
 - Include the expected output shape.
@@ -115,15 +148,15 @@ Failure behavior:
 - One worker failure returns that worker's error without discarding sibling
   results.
 - A task recursion limit prevents unbounded worker spawning.
-- A call that waits for its workers is not a controllable
-  task; its progress is visible only through streamed child tool activity and
-  the final result.
+- A call that waits for its workers is a task too: it has a handle and shows
+  in the tree of whoever is above it, which can poll, pause, message or kill
+  its workers while the call waits.
 
 <!--parameters-->
 
 ### action
 
-run starts workers; list, poll, kill and send act on your tasks by handle; wait too, where results do not come to you on their own.
+run starts workers; list, poll, kill, pause, resume and send act on your tasks and every worker beneath them by handle; wait too, where results do not come to you on their own.
 
 ### agent_id
 
@@ -136,7 +169,7 @@ Where results come to you on their own (the main agent), ignored: calls always r
 
 ### handle
 
-A task (t1) or one of its workers (t1.2), for poll, wait, kill and send.
+A task (t1) or any worker in your tree (t1.2, t7.3), for poll, wait, kill, pause, resume and send.
 
 ### message
 
@@ -157,6 +190,14 @@ Optional session id for a worker context.
 ### tasks
 
 One or more clear, detailed task prompts to run in parallel.
+
+### titles
+
+A few words naming what each task is for, in the order of `tasks`; shown in the tree and the operator's agents view.
+
+### detail
+
+For list and poll: add each worker's task, tool calls, latest text and session under its line.
 
 ### timeout
 
