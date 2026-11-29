@@ -677,6 +677,27 @@ def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
     return linked
 
 
+def append_group(session_file: Path, records: Iterable[dict]) -> list[str]:
+    """Append related records under one lock and return their ids. A failed write restores the original EOF."""
+    if session_file == Path(os.devnull):
+        return []
+    session_file.parent.mkdir(parents=True, exist_ok=True)
+    if not session_file.exists():
+        restore_rotated(session_file)
+    with _open_locked(session_file, "a+b") as checkpoint, oslock.hold_journal(session_file, contextlib.nullcontext()):
+        fd = checkpoint.fileno()
+        start = os.fstat(fd).st_size
+        try:
+            return [append(session_file, record)["id"] for record in records]
+        except BaseException:
+            if os.fstat(fd).st_size != start:
+                os.ftruncate(fd, start)
+                with _chains_lock:
+                    _chains.pop(file_key(str(session_file)), None)
+                os.fsync(fd)
+            raise
+
+
 def link_lines(lines: Iterable[str]) -> tuple[list[str], int]:
     """`lines` of a session file with an id and a parent given to every record
     that has none, and how many were given one. A line that is not a JSON
