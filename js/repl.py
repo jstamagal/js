@@ -57,6 +57,7 @@ from . import (
     prompt_history,
     providers,
     repl_commands,
+    repl_session_commands,
     repl_settings_commands,
     repl_state,
     repl_workspace_commands,
@@ -964,7 +965,7 @@ class Repl:
             return dropped
 
         async def _on_line(line: str) -> None:
-            if not line:
+            if not line or not state.running:
                 return
             shown = child_windows.on_screen()
             if shown is not None:
@@ -1050,6 +1051,15 @@ class Repl:
         async def close_screen() -> None:
             on_interrupt()
             await wind_down()
+            if state.closing_note is not None:
+                reminder, state.closing_note = state.closing_note, None
+                try:
+                    await asyncio.to_thread(repl_session_commands.append_closing_note, cfg, state, reminder)
+                except OSError as exc:
+                    msgs.say(msgs.COMMAND_REFUSED, error=str(exc))
+                    state.running = True
+                    closing.clear()
+                    return
             app.exit()
 
         def close() -> asyncio.Future:

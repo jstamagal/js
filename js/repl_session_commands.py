@@ -200,42 +200,32 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _append_closing_note(cfg: Config, state: ReplState, reminder: str) -> None:
+def append_closing_note(cfg: Config, state: ReplState, reminder: str) -> None:
     """Fold a closing note into the conversation without breaking role alternation.
 
     After a completed turn the note is simply the next user message. When the last
     message is already a user turn it is rewritten to carry the note instead, since
     two user messages in a row are rejected outright by some providers and silently
     mangled by chat templates that assume alternation."""
-    messages = state.messages
-    if not messages or messages[-1].get("role") != "user":
-        message = {"role": "user", "content": reminder}
-        M.append_message(cfg.session_file, message)
-        messages.append(message)
-        return
-
-    last_user = messages[-1].copy()
-    content = last_user.get("content")
-    if isinstance(content, str):
-        last_user["content"] = f"{content}\n\n{reminder}"
-    elif isinstance(content, list):
-        last_user["content"] = [*content, {"type": "text", "text": reminder}]
+    updated = state.messages.copy()
+    if updated and updated[-1].get("role") == "user":
+        content = updated[-1].get("content")
+        if isinstance(content, str):
+            content = f"{content}\n\n{reminder}"
+        elif isinstance(content, list):
+            content = [*content, {"type": "text", "text": reminder}]
+        else:
+            content = reminder
+        updated[-1] = {**updated[-1], "content": content}
     else:
-        last_user["content"] = reminder
-    updated = messages.copy()
-    updated[-1] = last_user
+        updated.append({"role": "user", "content": reminder})
     M.persist_messages(cfg.session_file, updated)
-    messages[-1] = last_user
+    state.messages = updated
 
 
 def _cmd_quit(arg: str, state: ReplState, cfg: Config) -> str | None:
     if arg:
-        # Recorded as a user message so the next turn actually sees it. It is
-        # appended to the previous user message rather than added as a second
-        # one: providers with strict role alternation reject back-to-back user
-        # turns, and chat templates that tolerate it silently degrade.
-        reminder = f'<js-reminder>User closed the client with the message: {arg}</js-reminder>'
-        _append_closing_note(cfg, state, reminder)
+        state.closing_note = f'<js-reminder>User closed the client with the message: {arg}</js-reminder>'
     state.running = False
     return None
 

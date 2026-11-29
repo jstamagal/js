@@ -116,3 +116,53 @@ def test_bare_quit_leaves_no_note(monkeypatch, tmp_path):
 
     messages = load_messages(_only_session(tmp_path))
     assert "js-reminder" not in json.dumps(messages)
+
+
+def test_quit_note_is_saved_after_the_running_turn_settles(monkeypatch, tmp_path):
+    import asyncio
+
+    from js import memory, runtime
+
+    started = asyncio.Event()
+
+    async def finishing_turn(cfg, system, messages, *args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            messages.append({"role": "assistant", "content": "last reply"})
+
+    async def type_lines(enter):
+        await enter("question")
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await enter("/quit keep this note")
+
+    monkeypatch.chdir(tmp_path)
+    cfg = from_env()
+    monkeypatch.setattr(runtime, "run_turn_async", finishing_turn)
+    state = run_async(monkeypatch, cfg, type_lines)
+    replay = memory.load_replay_messages(cfg.session_file)
+    assert state.messages == replay
+    assert [msg["role"] for msg in replay] == ["user", "assistant", "user"]
+    assert replay[1]["content"] == "last reply"
+    assert "keep this note" in replay[2]["content"]
+
+
+def test_quit_note_reports_an_external_session_change(monkeypatch, tmp_path, capsys):
+    from js import memory, session_store
+
+    monkeypatch.chdir(tmp_path)
+    cfg = from_env()
+    original = {"role": "user", "content": "question"}
+    reply = {"role": "assistant", "content": "external reply"}
+    memory.persist_messages(cfg.session_file, [original])
+
+    async def type_lines(enter):
+        session_store.append(cfg.session_file, memory.Record(kind="message", ts=1, message=reply).as_dict())
+        await enter("/quit note")
+
+    state = run_async(monkeypatch, cfg, type_lines)
+    assert memory.load_replay_messages(cfg.session_file) == [original, reply]
+    assert state.messages == [original]
+    captured = capsys.readouterr()
+    assert "reload before saving" in captured.out + captured.err

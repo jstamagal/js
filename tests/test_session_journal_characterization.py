@@ -147,6 +147,6 @@ def test_failed_closing_note_leaves_the_original_turn_live_and_saved(tmp_path, m
     with monkeypatch.context() as faults:
         faults.setattr(session_store, "append", fail_replacement)
         with pytest.raises(OSError, match="session full"):
-            repl_session_commands._append_closing_note(SimpleNamespace(session_file=path),
+            repl_session_commands.append_closing_note(SimpleNamespace(session_file=path),
                                                        SimpleNamespace(messages=live), "bye")
     assert live == M.load_replay_messages(path) == [{"role": "user", "content": "keep this question"}]

@@ -80,6 +80,7 @@ class ReplState:
     keymap: Keymap | None = None
     # The subagent windows, while the screen is up.
     windows: SubagentWindows | None = None
+    closing_note: str | None = None
     running: bool = True
     # The session `/session` chose to continue in.
     switch_session: SessionTarget | None = None
