@@ -350,6 +350,15 @@ INLINE_CODE
     prompt files and inject their stdout. This runs arbitrary code from
     prompt files; opt out with --im-a-pussy or set this off.
 
+BENCH_FRESH_DIR
+    Where `js --bench` works. off: the run's directory, which is DIR
+    under -C.
+    run: a new directory inside it, named by time, agent and model, shared
+    by the run's benchmarks. benchmark: inside that one, a new directory
+    for each benchmark, named after its file. The system prompt is expanded
+    in each new directory. Under -C the jail stays DIR, so what DIR
+    holds is shared by every run.
+
 EXEC_TIMEOUT
     Seconds an `exec` command, typed or run by an `on` handler, may run
     before its process group is killed; 0 is no limit. A handler's command

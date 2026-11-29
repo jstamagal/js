@@ -225,7 +225,8 @@ def exact_surface(prompt_spec: P.PromptSpec, cfg: Any, tools: Any) -> tuple[P.Pr
 
 def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
            resumed: Resume | None = None, config_pins: bool = False, agent_reasoning: bool = True,
-           layered: bool = True, expand_recorded: bool = False, tools: Any = None) -> SettledRun:
+           layered: bool = True, expand_recorded: bool = False, tools: Any = None,
+           expand_prompt: bool = True) -> SettledRun:
     """The settled run of ``cfg``'s agent on the model this run names.
 
     ``model`` and ``reasoning`` are what the run names (--model, --reasoning);
@@ -242,6 +243,8 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     ``layered`` False leaves the agent and login layers unresolved, for a
     caller that resolves them every turn. ``expand_recorded``: the agent's
     prompt is expanded even when the recorded one is sent.
+    ``expand_prompt`` False leaves the agent's prompt unexpanded, for a caller
+    that expands it where the run will work.
 
     Raises `RunNotSettled`."""
     reads_session = resumed is not None
@@ -275,7 +278,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     options = current()
     recorded = M.load_system_prompt(cfg.session_file) if reads_session else None
     sends_agent_prompt = recorded is None or options.changes_prompt or options.chat
-    if sends_agent_prompt or expand_recorded:
+    if expand_prompt and (sends_agent_prompt or expand_recorded):
         prompt_spec = expand(prompt_spec, cfg)
     system = prompt_spec.system if sends_agent_prompt else recorded
     return SettledRun(config=cfg, system=system, prompt_spec=prompt_spec, registry=registry,

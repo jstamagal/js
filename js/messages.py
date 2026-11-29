@@ -966,6 +966,8 @@ CONTINUE_HINT = Message("Continue: {command}")
 
 NO_BENCHMARKS = Message("Agent {agent!r} has no NN-benchmark.md files.")
 BENCH_START = Message("bench {name}: {prompt}")
+BENCH_DIRECTORY = Message("bench {name}: working in {directory}")
+BENCH_FRESH_DIR_VALUES = Message("BENCH_FRESH_DIR is one of {values}, not {value!r}")
 BENCH_FAILED = Message("{name}: {error}")
 BENCH_ROW = Message("{name}: {tokens} tok  {tps:.1f} tok/s  ttft {ttft}  wall {wall:.2f}s")
 STATS_WRITTEN = Message("Stats: {path}")
