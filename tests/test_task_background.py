@@ -5,6 +5,7 @@ named in a js-reminder on the next user message."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import threading
@@ -14,7 +15,7 @@ import types
 import pytest
 from repl_driver import record_turns, run_async as run_repl
 from test_runtime_offline_integration import offline_config
-from turn_driver import run_async as run_turn_async
+from turn_driver import config as turn_config, run_async as run_turn_async, script as turn_script
 
 from js import (
     context_window,
@@ -383,6 +384,83 @@ def test_kill_under_the_supervisor_does_not_block_the_loop(workers, ctx, loop_su
     assert handle in killed and "RUNNING" not in killed
     assert time.monotonic() - began < task_jobs.KILL_GRACE_S
     assert workers.cancelled.wait(5)
+
+
+class SlowToStop:
+    """Child turns that run until cancelled, then take a while to wind down,
+    as a subagent closing its tools does."""
+
+    def __init__(self, wind_down: float) -> None:
+        self.wind_down = wind_down
+        self.stopping = 0
+
+    async def run(self, idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model=""):
+        try:
+            while True:
+                await asyncio.sleep(0.01)
+        except asyncio.CancelledError:
+            self.stopping += 1
+            await asyncio.shield(asyncio.sleep(self.wind_down))
+            raise
+
+
+def test_a_turn_cancelled_while_its_kills_wait_keeps_what_each_kill_did(ctx, loop_sup, monkeypatch, tmp_path):
+    # The operator cancels the turn while a batch of kills waits for the
+    # killed workers to wind down: each kill is done, and says so.
+    loop, sup = loop_sup
+    slow = SlowToStop(wind_down=0.5)
+    monkeypatch.setattr(subagents, "_run_one_task_async", slow.run)
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+
+    async def start() -> str:
+        return await subagents.task_async(tasks=["alpha"], agent_id="worker", background=True, context=ctx)
+
+    handles = [_handle(_on_loop(loop, start())) for _ in range(3)]
+    calls = [(f"kill-{handle}", "task", json.dumps({"action": "kill", "handle": handle})) for handle in handles]
+    turn = turn_script(tmp_path, monkeypatch, [calls])
+    registry = ToolRegistry(subagents.tools(), {})
+
+    async def cancelled_turn() -> asyncio.Task:
+        job = sup.spawn(runtime.run_turn_async(
+            turn_config(tmp_path), "SYS", turn.messages, runtime.Telemetry(turn.flight),
+            trace_override=False, tool_registry=registry, tool_context=ctx, suppress_output=True), kind="turn")
+        while slow.stopping < len(handles):
+            await asyncio.sleep(0.01)
+        job.task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await job.task
+        return job.task
+
+    task = _on_loop(loop, cancelled_turn())
+    assert task.cancelled()
+    results = turn.results()
+    assert sorted(results) == sorted(call_id for call_id, _name, _args in calls)
+    for handle in handles:
+        assert results[f"kill-{handle}"].startswith(f"killed task {handle}")
+        job = _job(handle, ctx)
+        task_jobs.wait(job, 5)
+        assert job.cancelled()
+    # Each result was read with the kill: no reminder repeats it.
+    assert _notes(ctx) == []
+
+
+def test_a_waiter_cancelled_as_its_job_ends_cancelled_is_cancelled(workers, ctx, loop_sup):
+    # The caller's own cancellation is not taken for the job's.
+    loop, _sup = loop_sup
+    handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
+    job = _job(handle, ctx)
+    assert workers.started.wait(5)
+
+    async def waiter_and_kill() -> bool:
+        waiter = asyncio.ensure_future(task_jobs.wait_async(job, None))
+        await asyncio.sleep(0.05)
+        job.future.add_done_callback(lambda _done: loop.call_soon_threadsafe(waiter.cancel))
+        job.kill()
+        with contextlib.suppress(asyncio.CancelledError):
+            await waiter
+        return waiter.cancelled()
+
+    assert _on_loop(loop, waiter_and_kill())
 
 
 def test_background_task_accepts_its_scheduler(monkeypatch):

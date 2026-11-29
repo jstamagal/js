@@ -129,7 +129,7 @@ def test_kernel_note_is_an_event(capsys):
     from js.toolkit import python_kernel
 
     events = []
-    context = SimpleNamespace(kernel_render_max_lines=5)
+    context = SimpleNamespace(config=SimpleNamespace(settings={"KERNEL_LINES_MAX": 5}))
     with output.using_sink(SimpleNamespace(emit=events.append)):
         python_kernel.render_event(context, "normal", "saved")
     assert [event.name for event in events] == ["kernel_note"]
@@ -291,5 +291,5 @@ def test_running_shell_follows_its_output_tail(monkeypatch):
     monkeypatch.setattr(shell, "live_tail", live_tail)
     monkeypatch.setattr(console, "_LIVE_AFTER_S", 0)
     monkeypatch.setattr(console, "_LIVE_TICK_S", 0)
-    console.ToolTrace._follow(None, opened, None, 1)
+    console.ToolTrace._follow(None, opened, None)
     assert asked and asked[0] > 0

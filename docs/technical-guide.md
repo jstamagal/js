@@ -68,7 +68,7 @@ persists each completed turn.
 | `js/repl_workspace_commands.py` | `/cd`, `/add`, `/drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, the command-table row (`Command`), and carrying live settings into the route and tool registry |
 | `js/config.py` | environment parsing, session reservation, model/provider caps, vision heuristic |
-| `js/settings.py` | the setting registry (`REGISTRY`, `SettingSpec`), the defaults/jsrc layer (`default_value`, `knob`), the live settings store (`live_value`) |
+| `js/settings.py` | the setting registry (`REGISTRY`, `SettingSpec`), the defaults/jsrc layer (`default_value`, `knob`), the live settings store (`live_value`), the operator's store display settings are drawn from (`display_value`) and how a `/set` reaches running agents (`reach`) |
 | `js/setting_values.py` | what a setting's value can be: text checked and read into a value (`coerce_value`), and a value spelled as a jsrc line holds it (`config_value_text`, `jsrc_text`) |
 | `js/jsrc_line.py` | how one jsrc line reads: its words and verb (`first_word`, `split_command`) and a string value spelled on it (`line_literal`, `from_line_literal`) |
 | `js/setting_layers.py` | the config layers over defaults/jsrc (jsrc files, env vars, `--extra`) and their collection (`collect_settings`) |
@@ -329,7 +329,17 @@ re-projected from the live settings store before each turn
 
 Child task contexts copy the parent's cwd, model and `on_context` rows
 (`turn_settings.inherit`) but start with fresh read sets, snapshots, and
-search cache.
+search cache. A subagent's Config is made from its parent's turn Config as it
+starts and kept while it runs, so a `/set` of anything a turn reads reaches
+the main agent's next turn and the agents started after it; `/set` says so
+while subagents run (`settings.reach`).
+
+The display settings (group `display`) are the operator's: every agent, at any
+depth, reads one as it draws (`settings.display_value`), from the REPL's live
+store (`repl.live_state` binds it) before its own, so a `/set` of one
+reaches what each running agent draws next. TRACE, whether a turn draws its
+exchanges at all, is read that way as each turn starts. A tool exchange drawn
+before such a `/set` is finished when its call returns.
 
 ## Runtime Loop
 

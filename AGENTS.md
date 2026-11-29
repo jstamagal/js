@@ -144,7 +144,10 @@ writes the user jsrc. A setting
 reachable only through an env var or a hardcoded default is not finished.
 A setting a turn reads is also one `TurnSetting` row in `js/turn_settings.py`;
 the row makes it a `Config` field and, with `on_context`, a `ToolContext` field
-that subagents inherit.
+that subagents inherit, and keep while they run. A display setting (group
+`display`, only what the operator's terminal shows) is no row: it is read as it
+is drawn through `settings.display_value`, so a `/set` reaches every running
+agent at once.
 
 ### Naming a setting
 

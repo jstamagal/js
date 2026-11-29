@@ -15,9 +15,12 @@ from .toolkit.sanitize import int_or_default
 
 
 def render_max_lines(context: Any) -> int:
-    value = int_or_default(getattr(context, "kernel_render_max_lines", None),
-                           _settings.default_value("KERNEL_LINES_MAX"), minimum=1)
-    return value
+    """KERNEL_LINES_MAX as it is drawn now (`settings.display_value`), for the
+    agent ``context`` runs."""
+    agent_settings = getattr(getattr(context, "config", None), "settings", None)
+    return int_or_default(_settings.display_value(agent_settings if isinstance(agent_settings, dict) else None,
+                                                  "KERNEL_LINES_MAX"),
+                          _settings.default_value("KERNEL_LINES_MAX"), minimum=1)
 
 
 def _style(role: str) -> str:

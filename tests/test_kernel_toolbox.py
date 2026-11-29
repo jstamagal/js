@@ -37,7 +37,7 @@ def ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "global_toolbox_dir", lambda: tmp_path / "config" / "toolbox")
     context = ToolContext(cwd=work)
     context.model = "test-model"
-    context.kernel_verbosity = "quiet"
+    jssettings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
     context.kernel_wait_seconds = 1
     yield context
     session = getattr(context, "kernel_session", None)
@@ -412,13 +412,17 @@ def test_model_facing_cap_of_zero_cuts_nothing(ctx):
     assert python_kernel.cap_for_model(text, ctx) == text
 
 
-def test_per_call_verbosity_beats_the_config_knob_which_beats_normal(ctx):
-    ctx.kernel_verbosity = "quiet"
+def test_per_call_verbosity_beats_the_operators_setting_which_beats_the_agents(ctx):
+    from types import SimpleNamespace
 
+    ctx.config = SimpleNamespace(settings={"KERNEL_VERBOSITY": "verbose"})
+    jssettings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
     assert python_kernel.resolve_verbosity(ctx, "verbose") == "verbose"
     assert python_kernel.resolve_verbosity(ctx, "") == "quiet"
     assert python_kernel.resolve_verbosity(ctx, "nonsense") == "quiet"
-    ctx.kernel_verbosity = "bogus"
+    jssettings.bind_screen_settings({})
+    assert python_kernel.resolve_verbosity(ctx, "") == "verbose"
+    jssettings.bind_screen_settings({"KERNEL_VERBOSITY": "bogus"})
     assert python_kernel.resolve_verbosity(ctx, "") == "normal"
 
 
@@ -452,8 +456,6 @@ def test_quiet_stays_silent_on_success_and_still_reports_an_error(ctx, monkeypat
 
 
 def test_a_multi_line_event_renders_one_line_per_line(ctx, monkeypatch):
-    ctx.kernel_verbosity = "normal"
-
     _r, screen = stderr_of(monkeypatch, lambda: python_kernel.render_event(
         ctx, "normal", "TOOLBOX\nalpha r1 [global] qwen\nbeta r2 [project] fable"))
 
@@ -504,18 +506,22 @@ def test_the_kernel_description_names_the_interpreter_cells_run_in():
     assert "uv pip install --python" in text
 
 
-def test_kernel_verbosity_is_a_real_config_knob_with_a_default(tmp_path, monkeypatch):
+def test_kernel_verbosity_is_a_real_setting_with_a_default(tmp_path, monkeypatch):
+    from js import kernel_display
+
     keys = {spec.key for spec in jssettings.REGISTRY}
     assert {"KERNEL_VERBOSITY", "KERNEL_LINES_MAX"} <= keys
 
     monkeypatch.setenv("JS_KERNEL_VERBOSITY", "verbose")
-    cfg = jsconfig.from_env(save_session=False, cwd=tmp_path)
-    assert cfg.kernel_verbosity == "verbose"
-    assert cfg.kernel_render_max_lines == jssettings.default_value("KERNEL_LINES_MAX")
+    context = ToolContext(cwd=tmp_path)
+    context.config = jsconfig.from_env(save_session=False, cwd=tmp_path)
+    assert python_kernel.resolve_verbosity(context) == "verbose"
+    assert kernel_display.render_max_lines(context) == jssettings.default_value("KERNEL_LINES_MAX")
 
     # a value outside the three levels falls back rather than reaching the render
     monkeypatch.setenv("JS_KERNEL_VERBOSITY", "shouting")
-    assert jsconfig.from_env(save_session=False, cwd=tmp_path).kernel_verbosity == "normal"
+    context.config = jsconfig.from_env(save_session=False, cwd=tmp_path)
+    assert python_kernel.resolve_verbosity(context) == "normal"
 
 
 # ---------------------------------------------------------------------------
@@ -1204,7 +1210,8 @@ def test_kernel_footer_survives_a_died_kernel(tmp_path, monkeypatch):
     session = _offline_kernel(
         monkeypatch, python_kernel.CellOutput(died=True), names=["x"], alive=False
     )
-    context = ToolContext(cwd=tmp_path, kernel_verbosity="quiet")
+    context = ToolContext(cwd=tmp_path)
+    jssettings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
 
     result = python_kernel.kernel(code="import os\nos._exit(1)", context=context)
 

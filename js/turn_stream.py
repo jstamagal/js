@@ -66,8 +66,9 @@ class TurnEvents:
 
 
 def reasoning_level(settings: dict | None) -> int:
-    """REASONING_DISPLAY, or its js/jsrc value when the store holds no level 0-3."""
-    level = _settings.knob(settings, "REASONING_DISPLAY")
+    """REASONING_DISPLAY as it is drawn now (`settings.display_value`), or its
+    js/jsrc value when that is no level 0-3."""
+    level = _settings.display_value(settings, "REASONING_DISPLAY")
     if not isinstance(level, int) or level not in range(4):
         level = _settings.default_value("REASONING_DISPLAY")
     return level
@@ -80,7 +81,8 @@ class StreamSink:
     (`output.sink_of`), which draws the answer and the reasoning; ``close``
     ends both. The events say ``suppressed`` when ``suppress_output`` is set,
     and js's console then shows nothing; it shows no reasoning at
-    REASONING_DISPLAY 0. The text also reaches the ``stream`` event."""
+    REASONING_DISPLAY 0. REASONING_DISPLAY and MARKDOWN are read for each
+    chunk, as they are drawn now. The text also reaches the ``stream`` event."""
 
     def __init__(self, telemetry: Any, turn_status: Any, events: TurnEvents, *,
                  settings: dict | None, suppress_output: bool):
@@ -88,8 +90,7 @@ class StreamSink:
         self._status = turn_status
         self._events = events
         self._suppress = suppress_output
-        self._markdown = _settings.knob(settings if isinstance(settings, dict) else None, "MARKDOWN") is not False
-        self._reasoning_level = reasoning_level(settings)
+        self._settings = settings if isinstance(settings, dict) else None
         self._key = output.Key()
         # Streamed and not yet recorded.
         self._text = ""
@@ -118,7 +119,7 @@ class StreamSink:
         self._reasoning.append(chunk)
         self._reasoning_open = True
         self._status.stream(chunk)
-        self._output("reasoning", text=chunk, level=self._reasoning_level, suppressed=self._suppress)
+        self._output("reasoning", text=chunk, level=reasoning_level(self._settings), suppressed=self._suppress)
 
     def text(self, chunk: str) -> None:
         if not chunk:
@@ -128,7 +129,8 @@ class StreamSink:
         self._text += chunk
         self._status.stream(chunk)
         self._events.emit("stream", text=chunk)
-        self._output("answer", text=chunk, markdown=self._markdown, suppressed=self._suppress)
+        self._output("answer", text=chunk, markdown=_settings.display_value(self._settings, "MARKDOWN") is not False,
+                     suppressed=self._suppress)
 
     def close(self, reasoning_tokens: int | None = None) -> None:
         """Finish the answer and reasoning of this call."""

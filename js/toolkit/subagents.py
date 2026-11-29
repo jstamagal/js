@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import threading
 import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
@@ -32,7 +33,7 @@ from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
 from . import subagent_budget, task_jobs, task_tree
-from .core import Tool, ToolContext
+from .core import CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 from .sanitize import int_or_default, text_or_default
@@ -78,6 +79,30 @@ _LAUNCH: ContextVar[_Launch] = ContextVar("js_subagent_launch", default=_Launch(
 # subagent_start fields, it returns the window (`subagent_windows.SubagentWindow`)
 # or None when none is free. The REPL screen sets it; None means no windows.
 window_opener: ContextVar[Any] = ContextVar("js_subagent_window_opener", default=None)
+
+
+# The subagent turns running now, on every loop and at any depth. Each runs
+# on the settings its subagent started with.
+_running = 0
+_running_lock = threading.Lock()
+
+
+@contextmanager
+def _running_turn():
+    """Count the body as a running subagent turn."""
+    global _running
+    with _running_lock:
+        _running += 1
+    try:
+        yield
+    finally:
+        with _running_lock:
+            _running -= 1
+
+
+def running_count() -> int:
+    """How many subagent turns are running now."""
+    return _running
 
 
 def _route(model: str, provider: str | None) -> str:
@@ -235,7 +260,7 @@ class _Unshown:
 
 def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContext:
     # A subagent gets its own kernel (kernel_session stays None) but the
-    # parent's per-turn settings, kernel verbosity among them.
+    # parent's per-turn settings, which it keeps while it runs.
     child = ToolContext(cwd=parent.cwd, model=parent.model, **_turn_settings.inherit(parent))
     child.subagent_assembly = parent.subagent_assembly
     child.tool_registry = registry
@@ -488,7 +513,7 @@ async def _run_one_task_async(
             # tool call's reasoning is told to the turn so it is what is sent.
             turn_kwargs["reasoning_effort_override"] = reasoning
         try:
-            with window.writing() if window is not None else nullcontext():
+            with _running_turn(), window.writing() if window is not None else nullcontext():
                 if job_worker is not None:
                     await job_worker.hold()
                 await agent_messages.initialize(cfg, prompt_spec, chat.messages, telemetry, tool_registry=registry,
@@ -524,7 +549,7 @@ async def _run_one_task_async(
 
                 async def resume(text: str) -> None:
                     """One turn typed in its window, on its own session."""
-                    with worker_session(Path(cfg.session_file)), window.writing():
+                    with worker_session(Path(cfg.session_file)), window.writing(), _running_turn():
                         try:
                             await chat.turn({"role": "user", "content": text}, **turn_kwargs)
                         finally:
@@ -1153,7 +1178,12 @@ async def task_async(
         if isinstance(answer, _Resume):
             return _resumed(answer, model, reasoning, context, on_loop=True)
         if isinstance(answer, _Killing):
-            await task_jobs.wait_killed_async(answer.kill, task_jobs.KILL_GRACE_S)
+            try:
+                await task_jobs.wait_killed_async(answer.kill, task_jobs.KILL_GRACE_S)
+            except asyncio.CancelledError as cancelled:
+                # The kill is done as it is asked for: a call cancelled while
+                # what it stopped winds down still says what it did.
+                raise CancelledWithResult(_kill_reply(answer)) from cancelled
             return _kill_reply(answer)
         limit = _wait_limit(timeout)
         # A wait to the end lends this subagent's slot to the job; a timed

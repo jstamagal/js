@@ -140,16 +140,17 @@ def stop_signals_stay_as_they_were():
 
 @pytest.fixture(autouse=True)
 def fresh_fset(monkeypatch):
-    """Each test starts with no /fset entry set, no live settings bound,
-    colour on whatever NO_COLOR the invoking shell has, and the banner it
-    ends with put back."""
-    from js import fset, messages
+    """Each test starts with no /fset entry set, no live settings and no
+    operator's store bound, colour on whatever NO_COLOR the invoking shell
+    has, and the banner it ends with put back."""
+    from js import fset, messages, settings
 
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(messages, "BANNER", messages.BANNER)
     yield
     fset.reset()
     fset.bind_settings(None)
+    settings.bind_screen_settings(None)
 
 
 @pytest.fixture(autouse=True)

@@ -19,6 +19,7 @@ from js import (
     runtime,
     screen,
     screen_scrollback,
+    settings,
     tool_errors,
     transcript,
     turn_dispatch,
@@ -207,8 +208,9 @@ def test_the_tee_passes_the_screens_folds_on_so_a_kernel_cell_folds(monkeypatch)
             logged.append(dict(event.fields)["text"])
 
     monkeypatch.setattr("sys.stderr", transcript.TranscriptTee(Screen(), lambda: Log()))
+    # KERNEL_LINES_MAX is a display setting, read from the operator's store.
+    settings.bind_screen_settings({"KERNEL_LINES_MAX": 2})
     context = ToolContext()
-    context.kernel_render_max_lines = 2
     console.ConsoleSink(None).emit(output.event(
         "kernel_execution", context=context, level="normal", code="x = 1", stdout="".join(f"{n}\n" for n in range(20)),
         stderr="", display="", error="", elapsed=0.1, cell=1, added=[], removed=[], namespace=[], images=[],

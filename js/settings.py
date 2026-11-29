@@ -579,6 +579,73 @@ def knob_attr(obj: Any, attr: str, key: str) -> Any:
     return default_value(key) if value is None else value
 
 
+# The operator's store: the REPL's live settings, which `/set` changes in
+# place (`repl.live_state` binds it). None outside the REPL.
+_screen_settings: dict | None = None
+
+# The group of the settings that only change what is drawn on the operator's
+# terminal.
+DISPLAY_GROUP = "display"
+
+
+def bind_screen_settings(settings: dict | None) -> None:
+    """Bind the operator's store: what every agent draws its display settings from."""
+    global _screen_settings
+    _screen_settings = settings
+
+
+def is_display(key: str) -> bool:
+    """Whether setting ``key`` only changes what is drawn on the operator's
+    terminal: a setting of `DISPLAY_GROUP`."""
+    spec = spec_for(key)
+    return spec is not None and spec.section == DISPLAY_GROUP
+
+
+# Groups of settings the REPL alone reads: its input line and its start.
+REPL_GROUPS = frozenset({"input", "startup"})
+
+# The display settings a turn reads once, as it starts.
+TURN_DISPLAY_KEYS = frozenset({"TRACE"})
+
+# How a `/set` reaches the subagents running when it is made (`reach`).
+REACH_NOW = "now"            # the next thing each draws
+REACH_NEXT_TURN = "turn"     # each one's next turn
+REACH_LATER_AGENTS = "later"  # only agents started after it: the running ones keep theirs
+REACH_NONE = "none"          # no agent reads it
+
+
+def reach(key: str) -> str:
+    """How a `/set` of ``key`` reaches the subagents running when it is made.
+    A display setting is read as it is drawn, or as each turn starts; a
+    setting the REPL alone reads reaches none; any other setting a subagent
+    took from its parent's turn as it started, and keeps while it runs."""
+    spec = spec_for(key) or parent_spec(key)
+    if spec is None:
+        return REACH_LATER_AGENTS
+    if spec.key in TURN_DISPLAY_KEYS:
+        return REACH_NEXT_TURN
+    if is_display(spec.key):
+        return REACH_NOW
+    if spec.section in REPL_GROUPS:
+        return REACH_NONE
+    return REACH_LATER_AGENTS
+
+
+def display_value(settings: dict | None, key: str) -> Any:
+    """Setting ``key`` as js draws it now. A display setting is the
+    operator's: it is read from the operator's store when one is bound and
+    holds it, so a `/set` reaches what every running agent, at any depth,
+    draws next. Any other setting, or one that store does not hold, is read
+    from ``settings``, the store of the agent drawing; its `defaults/jsrc`
+    value when that does not hold it either."""
+    if _screen_settings is not None and is_display(key):
+        missing = object()
+        value = get_dotted(_screen_settings, spec_for(key).path, missing)
+        if value is not missing:
+            return value
+    return knob(settings, key)
+
+
 _live_settings: ContextVar[dict | None] = ContextVar("js_live_settings", default=None)
 
 

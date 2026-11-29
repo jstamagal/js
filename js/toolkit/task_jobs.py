@@ -882,13 +882,17 @@ def wait(job: TaskJob, timeout: float | None) -> None:
 
 async def wait_async(job: TaskJob, timeout: float | None) -> None:
     """Await up to ``timeout`` seconds for ``job`` to end without blocking
-    the loop. Cancelling the caller cancels the wait, not the job."""
+    the loop; a job that ends cancelled ends the wait. Cancelling the caller
+    cancels the wait, not the job, and raises in the caller."""
     try:
         await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(job.future)), timeout)
     except TimeoutError:
         pass
     except asyncio.CancelledError:
-        if not job.future.cancelled():
+        # The job's own end, unless it was not cancelled or the caller has a
+        # cancel asked of it too.
+        caller = asyncio.current_task()
+        if not job.future.cancelled() or (caller is not None and caller.cancelling()):
             raise
 
 

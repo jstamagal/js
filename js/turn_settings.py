@@ -5,7 +5,12 @@ attribute and the registered setting (`js.settings.REGISTRY`) it comes from,
 with the reader that turns a stored value into the value the turn uses.
 Every row is a field of `Config`; an `on_context` row is also a field of
 `ToolContext`, copied from the Config at the start of each turn and taken
-by a subagent from its parent's context.
+by a subagent from its parent's context. A subagent holds what it took for
+as long as it runs, so a `/set` of a row reaches only turns and agents
+started after it. A display setting (`settings.is_display`) is read as it is
+drawn (`settings.display_value`), from the operator's store, so it is no row;
+TRACE, whether a turn draws its exchanges at all, is the one display row, and
+a turn reads it from the operator's store as it starts.
 
 - `project(settings, fallback)` reads every row out of a settings store.
 - `install(context, cfg)` copies the `on_context` rows from a Config onto a
@@ -225,8 +230,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("user_agent", "HTTP_USER_AGENT", text, on_context=True),
     TurnSetting("terminal_cols", "TERMINAL_COLUMNS", integer, on_context=True),
     TurnSetting("terminal_rows", "TERMINAL_ROWS", integer, on_context=True),
-    TurnSetting("kernel_verbosity", "KERNEL_VERBOSITY", choice("quiet", "normal", "verbose"), on_context=True),
-    TurnSetting("kernel_render_max_lines", "KERNEL_LINES_MAX", integer, on_context=True),
     TurnSetting("kernel_wait_seconds", "PYTHON_KERNEL_WAIT", integer, on_context=True),
     TurnSetting("shell_wait_seconds", "SHELL_WAIT", integer, on_context=True),
     TurnSetting("shell_program", "SHELL_PROGRAM", text, on_context=True),

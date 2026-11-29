@@ -9,6 +9,7 @@ search deduplication.
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import inspect
 import json
@@ -147,6 +148,20 @@ class ToolOutput:
 def as_output(result: Any) -> ToolOutput:
     """``result`` as a `ToolOutput`."""
     return result if isinstance(result, ToolOutput) else ToolOutput(result)
+
+
+class CancelledWithResult(asyncio.CancelledError):
+    """An async tool call cancelled after it had already done what it was
+    asked, raised in place of the CancelledError that cancelled it. It is a
+    cancellation everywhere; the dispatcher also records ``result``, what the
+    call did, as the call's result, so the model reads it beside the batch's
+    other results. ``record`` is set by the dispatcher: the call's arguments
+    and the result as the model gets it."""
+
+    def __init__(self, result: Any) -> None:
+        super().__init__()
+        self.result = result
+        self.record: tuple[dict, Any] | None = None
 
 
 def each_part(result: Any, change: Callable[[Any], Any]) -> Any:
