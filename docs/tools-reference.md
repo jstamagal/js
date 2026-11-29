@@ -316,7 +316,10 @@ never reads the keystrokes meant for js's input line.
 
 `shell` runs `SHELL_PROGRAM` (default `bash`) with `-c`. bash and zsh also get
 `-o pipefail` while `SHELL_PIPEFAIL` is on (the default), so a pipeline reports
-the failure of any stage.
+the failure of any stage. An exit `SHELL_ANSWER_EXITS` lists for the command
+that set it (rg's 1 in `rg x | head`) is an answer: the result carries an
+`answer=` line saying what it means, and the call counts as an answer of no,
+not an error (`js/toolkit/outcome.py` has the rule for every tool).
 
 The command's environment always includes the resolved `JS_HOME`, plus the names in `SHELL_ENV_KEEP` and
 the `env` parameter. When the command text references (`$NAME`, `${NAME}`) a

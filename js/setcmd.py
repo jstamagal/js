@@ -11,6 +11,7 @@ its `lines`, config loading collects its `error`s as boot warnings.
 from __future__ import annotations
 
 import copy
+import json
 import re
 import shlex
 from collections.abc import Mapping
@@ -261,6 +262,15 @@ def apply_set(settings: dict, key: str, raw: str, *, banner_changed=None, column
         text = raw.strip()
         decoded = jsrc_line.from_line_literal(text)
         value = decoded if decoded != text else setting_values.coerce_extra_value(raw)
+        # The map with this entry set is checked as a whole value of it would be.
+        merged: dict = {}
+        current = _s.get_dotted(settings, prefix_spec.path, None)
+        _s.set_dotted(merged, prefix_spec.path, copy.deepcopy(current) if isinstance(current, dict) else {})
+        _s.set_dotted(merged, path, value)
+        _merged, error = setting_values.coerce_value(
+            prefix_spec, json.dumps(_s.get_dotted(merged, prefix_spec.path, None), default=str))
+        if error is not None:
+            return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=key, error=error))
         _s.set_dotted(settings, path, value)
         return CommandResult(
             handled=True,

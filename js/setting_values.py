@@ -227,6 +227,11 @@ def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
                 not isinstance(item, str) or not item.strip() for item in value
             ):
                 return None, msgs.EXPECTED_SKILL_NAMES.said()
+        if spec.key == "SHELL_ANSWER_EXITS":
+            try:
+                parse_answer_exits(value)
+            except ValueError as exc:
+                return None, str(exc)
         if spec.key in {"JAIL_BIND", "JAIL_HIDE"}:
             try:
                 (jail.parse_binds if spec.key == "JAIL_BIND" else jail.parse_hides)(value)
@@ -257,6 +262,28 @@ def parse_header_lines(text: str | None) -> dict[str, str]:
             raise ValueError(msgs.SETTING_NOT_A_HEADER_WANT_NAME_VALUE.format(entry=entry))
         headers[name] = value
     return headers
+
+
+def parse_answer_exits(value: Any) -> dict[str, dict[int, str]]:
+    """SHELL_ANSWER_EXITS: a JSON object of commands (a program, or a
+    program and its subcommand) to objects of exit statuses to what the exit
+    means, as a dict with the statuses as ints. Raises ValueError for any
+    other shape."""
+    if not isinstance(value, dict):
+        raise ValueError(msgs.EXPECTED_ANSWER_EXITS.words())
+    table: dict[str, dict[int, str]] = {}
+    for command, exits in value.items():
+        if not isinstance(command, str) or not command.strip() or not isinstance(exits, dict):
+            raise ValueError(msgs.EXPECTED_ANSWER_EXITS.words())
+        meanings: dict[int, str] = {}
+        for code, words in exits.items():
+            if isinstance(code, bool) or not re.fullmatch(r"[1-9][0-9]*", str(code).strip()):
+                raise ValueError(msgs.EXPECTED_ANSWER_EXITS.words())
+            if not isinstance(words, str) or not words.strip() or "\n" in words:
+                raise ValueError(msgs.EXPECTED_ANSWER_EXITS.words())
+            meanings[int(str(code).strip())] = words.strip()
+        table[" ".join(command.split())] = meanings
+    return table
 
 
 def _validate_alias_profiles(value: Any) -> str | None:
