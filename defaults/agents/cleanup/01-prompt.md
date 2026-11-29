@@ -6,7 +6,7 @@ did rather than repeating it.
 
 ## What the rules do
 
-An agent workspace (each agent's `~/.js/work/<agent>`, each harness directory of `~/inbox/agents`)
+An agent workspace (each agent's `~/.js/home/<agent>`, each harness directory of `~/inbox/agents`)
 holds one piece of work per directory at its top. A piece moves on a clock,
 counted from its newest file modification:
 

@@ -1,7 +1,7 @@
 """The rules of `js cleanup`, as code: no model call, the same answer every
 run.
 
-A workspace is a directory agents work in (each agent's `~/.js/work/<agent>`,
+A workspace is a directory agents work in (each agent's `~/.js/home/<agent>`,
 whose pieces are its chats' workspaces, each harness directory of
 `~/inbox/agents`). Each directory at its top is one piece of work; each loose file at its top is gathered by the day it was last modified.
 A piece of work moves through stages on a clock counted from its newest file
@@ -130,23 +130,22 @@ def log_file() -> Path:
 
 
 def archive_area(workspace: Path) -> Path:
-    """The archive area of ``workspace``: `<home>/archive/work/<agent>` for an
-    agent's work directory, `<home>/archive/<slug>` for any other."""
+    """The archive area of ``workspace``: `<home>/var/archive/home/<agent>`
+    for an agent's work directory, `<home>/var/archive/<slug>` for any other."""
     root = _paths.archive_root()
     work = _paths.work_dir().resolve(strict=False)
     if workspace.parent == work:
-        return root / "work" / workspace.name
+        return root / "home" / workspace.name
     return root / slug(workspace)
 
 
 def agent_workspaces() -> list[Path]:
-    """Each agent's work directory, `work/<agent>/`: every directory in the
-    home's work directory but the notes."""
+    """Each agent's work directory, `home/<agent>/`: every directory in the
+    home's `home/`."""
     work = _paths.work_dir().resolve(strict=False)
-    notes = _paths.notes_dir().resolve(strict=False)
     try:
         return sorted(child for child in work.iterdir()
-                      if child.is_dir() and not child.name.startswith(".") and child.resolve(strict=False) != notes)
+                      if child.is_dir() and not child.name.startswith("."))
     except OSError:
         return []
 

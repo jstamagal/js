@@ -34,7 +34,7 @@ and that read authorizes no edit; within the limit, the lines a page shows whole
 count as read for `patch`.
 
 A tool result over `TOOL_RESULT_INLINE_MAX` is spilled to the chat's
-`tool-results/` (`~/.js/cache/tmp/tool-results/` for a run that saves no
+`tool-results/` (`~/.js/tmp/tool-results/` for a run that saves no
 chat) and replaced by a preview plus a notice naming
 the file and the `range` that continues past the preview: always a byte range,
 plus a line range when the result has more than one line. A single-line
@@ -118,7 +118,7 @@ snapshotted for `undo`. With `WRITE_REQUIRE_OVERWRITE` on, the call must also
 set `overwrite=true`.
 
 A write that fails, before or after its arguments parse, keeps content of at
-least `HELD_WRITE_MIN` bytes in `~/.js/cache/tmp/held` (the jail's `~/.js/cache/tmp` under
+least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's `~/.js/tmp` under
 `-C`, mode 0600) and its ERROR names a held id, the call that finishes the
 write, and where the model is: agent, model, cwd, jail root and writable paths,
 and whether the target exists and was read. A jail refusal also names a path
@@ -480,7 +480,7 @@ Parameters:
 - `output_path`: optional `.png` destination.
 - `wait_ms`: pending-redraw collection delay, default `100`.
 
-Default output lands under `~/.js/probes/terminal/`, never in the working
+Default output lands in the chat's `probes/terminal/` (`~/.js/var/lib/probes/terminal/` for a run that saves no chat), never in the working
 directory. The result follows the standard js image contract: `IMAGE_RESULT`
 when vision is enabled, otherwise a visual-file metadata stub.
 
@@ -497,7 +497,7 @@ Parameters:
 - `target`: required URL, local HTML file, or local directory.
 - `click`: optional `>`-separated regex chain for visible buttons or links.
 - `press`: optional keyboard key to hold after clicks.
-- `output_dir`: optional parent directory for generated frames; default `~/.js/probes/browser/`.
+- `output_dir`: optional parent directory for generated frames; default the chat's `probes/browser/` (`~/.js/var/lib/probes/browser/` for a run that saves no chat).
 - `settle_ms`: wait after load and clicks, default `1200`.
 - `hold_ms`: key-hold duration, default `1600`.
 - `viewport_width`, `viewport_height`: defaults `1280` by `800`.
@@ -512,7 +512,7 @@ Use `browse` instead when rendered text or links are sufficient.
 
 ### `plan`
 
-Writes a markdown plan under `~/.js/plans/`.
+Writes a markdown plan in the chat's `plans/` (`~/.js/var/lib/plans/` for a run that saves no chat).
 
 Parameters:
 
@@ -634,7 +634,7 @@ kernel can record a SIGINT without waking a cell blocked in `time.sleep`. A cell
 that ignores SIGINT (a DNS lookup on a dead resolver is the observed case) is
 cleared only by `restart=true`. A kernel that actually dies is reported as such,
 naming the cell, instead of blocking until the deadline. Image output (matplotlib
-and friends) is written under `~/.js/state/kernel/<run>/` and reported as
+and friends) is written under the chat's `kernel/<run>/` (`~/.js/tmp/kernel/<run>/` for a run that saves no chat) and reported as
 `IMAGE <path>`; the kernel process's own stderr goes to `kernel.log` in the same
 directory, never the terminal. The kernel's sockets are unix sockets in a
 private `js-kernel-*` directory under the temp dir, removed at shutdown, so two
@@ -742,15 +742,15 @@ A new name is local unless the save says `global`, like `git config` against
 
 ```text
 save (new name)   -> the project the session is in:
-                       its own .js/toolbox, when that directory exists
-                       otherwise <home>/toolbox/<project slug>/   (its shelf)
+                       its own .js/bin, when that directory exists
+                       otherwise <home>/bin/<project slug>/   (its shelf)
 save (known name) -> the tool of that name this session loads, where it lives
 save scope=local  -> the project, as for a new name; over a global name it
                      starts a local copy that shadows it here
-save scope=global -> <home>/toolbox/
+save scope=global -> <home>/bin/
 ```
 
-The directory is the switch: making `<project>/.js/toolbox` moves that
+The directory is the switch: making `<project>/.js/bin` moves that
 project's later saves into it; without one they go to the project's shelf in
 the home toolbox. The slug is the directory name the project's sessions are
 filed under (`paths.project_namespace`, `/` and `_` as `-`, e.g.
@@ -761,12 +761,12 @@ A linked git worktree uses its repository's shelf, not its own
 and every other worktree and survives the worktree's removal; when that
 repository is no longer where those files say, the worktree has a shelf of its
 own. Sessions are still filed under the worktree itself.
-The nearest existing `.js/toolbox` in the project chain is the one written. A
-session whose project is the user's home directory has `<home>/toolbox/` as
+The nearest existing `.js/bin` in the project chain is the one written. A
+session whose project is the user's home directory has `<home>/bin/` as
 its shelf, so its local and global saves land in the same place.
 
 A session reads the global tools (the `*.py` flat at the top of
-`<home>/toolbox/`), then its own shelf, then each project `.js/toolbox` from
+`<home>/bin/`), then its own shelf, then each project `.js/bin` from
 the root down, nearer winning on a name; another project's shelf is never
 read. `list` labels each tool `[global]`, `[shelf]` or `[project]`. A
 `scope=local` save under a global tool's name starts a local copy that
@@ -777,8 +777,8 @@ where a local helper does not.
 
 Under isolation (`.isolate`, `--isolate`) nothing in the home is read or
 written: the global tools and shelves are not listed, the shipped example is
-not seeded, a local save goes to the nearest project `.js/toolbox` or else the
-border's `.js/toolbox`, and `scope=global` is refused with an `ERROR`.
+not seeded, a local save goes to the nearest project `.js/bin` or else the
+border's `.js/bin`, and `scope=global` is refused with an `ERROR`.
 
 Each tool is one file with a machine-readable provenance header:
 

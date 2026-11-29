@@ -56,7 +56,7 @@ def layers(tmp_path, monkeypatch):
         (stock / "agents" / entry.name).symlink_to(entry)
     project = tmp_path / "project"
     (project / ".git").mkdir(parents=True)
-    roots = {STOCK: stock / "agents", HOME: paths.home() / "agents", PROJECT: project / ".js" / "agents"}
+    roots = {STOCK: stock / "agents", HOME: paths.global_agents_dir(), PROJECT: project / ".js" / "etc" / "agents"}
     for agent, by_layer in AGENTS.items():
         for layer, files in by_layer.items():
             directory = roots[layer] / agent

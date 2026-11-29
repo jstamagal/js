@@ -85,7 +85,7 @@ js/toolkit/wiki/                  deterministic tools for installed wiki agents
 defaults/tool_descriptions/     model-facing tool contracts
 defaults/                         stock jsrc, fset, agents, themes, help, skills and snippets
                                   each file can be shadowed in the selected home;
-                                  agents also use project .js/agents/
+                                  agents also use project .js/etc/agents/
 tests/                            offline, harness, smoke, and live/proxy tests
 docs/                             full user and technical documentation
 ```
@@ -129,23 +129,29 @@ in place: the settings you `/set`, the model you picked, the formats you
 its line. Nothing from the environment, a login or the defaults goes in, every
 other line is left alone, and no backup copy is made.
 
-Everything js keeps outside a project lives in `~/.js/`: `jsrc`, `auth/`
-for logins, one directory per chat at `sessions/<project>/<chat>/`, filed by
-the project root (else the directory js started in), holding the record
-`session.jsonl`, its readable `session.txt`, its logs, undo copies, images
-and subagent runs; global prompt-directory agents in `agents/`, skills in
-`skills/`, and per-agent runtime state in `state/`. Session memory is
+Everything js keeps outside a project lives in `~/.js/`, laid out like a
+Unix filesystem: `jsrc`; `bin/` for the tools agents saved; `etc/` for
+configuration (`agents/`, `commands/`, `auth/` for logins, `themes/`,
+`custom/`); `lib/skills/`; `var/` for what js writes, with one directory per
+chat at `var/sessions/<project>/<chat>/`, filed by the project root (else the
+directory js started in), holding the record `session.jsonl`, its readable
+`session.txt`, its logs, undo copies, images and subagent runs, and beside it
+`var/log/`, `var/cache/`, `var/lib/` and `var/archive/`; `tmp/` for scratch;
+and `home/<agent>/<chat>/`, each chat's workspace. The links
+`agents -> etc/agents` and `skills -> lib/skills` keep the old names working. Session memory is
 append-only JSONL with control marks; see the compaction section for
 compaction commands.
 
 ## Setup Layers And Profiles
 
-Stock files live under `defaults/`. A file such as `~/.js/config/themes/paper`
-shadows the stock file at the same relative path, even when empty.
+Stock files live under `defaults/`. A file such as `~/.js/etc/themes/paper`
+shadows the stock file `defaults/themes/paper`, even when empty: a file in the
+home's `etc/` replaces the stock file of the same relative path.
 Agents and skills replace a whole directory by name. Nested agents use colons
 between directory names, so `js -a meta:workflow-creator` selects
-`agents/meta/workflow-creator/`. Names in listings are the union of the layers.
-Project `.js/` overrides agents, skills, commands, toolbox and jsrc.
+`etc/agents/meta/workflow-creator/`. Names in listings are the union of the layers.
+Project `.js/` overrides agents (`.js/etc/agents`), skills (`.js/lib/skills`),
+commands (`.js/etc/commands`), tools (`.js/bin`) and jsrc.
 Themes, tool descriptions, help, snippets and scaffold templates use stock and home.
 `jsrc` files layer settings, and `defaults/fset` loads before jsrc format entries.
 

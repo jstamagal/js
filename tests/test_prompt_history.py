@@ -194,7 +194,7 @@ def test_config_puts_the_history_in_sessions_unless_history_file_says(tmp_path, 
         if name.startswith("JS_"):
             monkeypatch.delenv(name)
 
-    assert from_env(save_session=False).history_file == tmp_path / ".js" / "sessions" / "history.jsonl"
+    assert from_env(save_session=False).history_file == tmp_path / ".js" / "var" / "sessions" / "history.jsonl"
 
     monkeypatch.setenv("JS_HISTORY_FILE", "~/hist.jsonl")
     assert from_env(save_session=False).history_file == tmp_path / "hist.jsonl"

@@ -1,6 +1,6 @@
 # js/fset: the /fset defaults. Every line here is an `fset NAME value` line,
 # the same lines a jsrc carries and /save writes. A theme (THEME, a file of
-# PALETTE_nn lines in ~/.js/config/themes or defaults/config/themes) sits over these; the
+# PALETTE_nn lines in ~/.js/etc/themes or defaults/themes) sits over these; the
 # operator's own fset lines sit over the theme. No theme is set here.
 #
 # A message's format defaults to its js/messages.py text; the ones below
@@ -178,7 +178,7 @@ fset BENCH_EXCLUSIVE %C04%G%C --bench is its own mode. Name the agent as --bench
 fset COMMIT_WITH_AGENT %C04%G%C --commit always uses the built-in commit agent. Omit --agent.
 fset STDIN_TWICE %C04%G%C stdin cannot be both the prompt and an attachment.
 fset STDIN_ATTACHMENT_NOT_PIPED %C04%G%C -f - requires piped stdin bytes.
-fset NO_SUCH_AGENT %C04%G%C No such agent: $0. Looked in project .js/agents, $1, and repo prompts. Create $2-/ with NN-*.md prompt files and an optional agent.yaml manifest.
+fset NO_SUCH_AGENT %C04%G%C No such agent: $0. Looked in project .js/etc/agents, $1, and repo prompts. Create $2-/ with NN-*.md prompt files and an optional agent.yaml manifest.
 fset RETRY_BUDGET_EXHAUSTED %C04%G%C Tool-loop retry budget exhausted.
 fset MAX_ITERATIONS %C04%G%C Tool loop hit max iterations: $0-
 fset RETRY_GAVE_UP %C04%G%C Gave up after $0 retries: $1-

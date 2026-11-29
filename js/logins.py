@@ -1,6 +1,6 @@
 """Multi-provider login state and cached model lists.
 
-Logins live in ~/.js/auth, the model lists they report in ~/.js/cache.  Provider ids
+Logins live in ~/.js/etc/auth, the model lists they report in ~/.js/var/cache.  Provider ids
 are user-facing js ids; the registry decides the SDK/API shape used at runtime.
 """
 
@@ -64,7 +64,7 @@ def _logins_path() -> Path:
 
 
 def _cache_path() -> Path:
-    """The model-list cache: `cache/models-cache.json`, or beside the
+    """The model-list cache: `var/cache/models-cache.json`, or beside the
     logins in a directory `set_config_dir` named."""
     return _CONFIG_DIR_OVERRIDE / _CACHE_FILE if _CONFIG_DIR_OVERRIDE else paths.models_cache_file()
 

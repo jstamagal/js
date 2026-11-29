@@ -25,7 +25,7 @@ def _agent_dir(tmp_path, monkeypatch, manifest: str | None = None):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("JS_DEFAULT_AGENT", "voice")
     monkeypatch.setenv("JS_MODEL", "offline-test-model")
-    directory = tmp_path / ".js" / "agents" / "voice"
+    directory = tmp_path / ".js" / "etc" / "agents" / "voice"
     directory.mkdir(parents=True)
     (directory / "00-role.md").write_text("SYSTEM", encoding="utf-8")
     if manifest is not None:

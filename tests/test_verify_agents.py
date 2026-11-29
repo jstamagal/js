@@ -28,7 +28,7 @@ def test_verify_ignores_shadowed_invalid_stock_manifest(layers, agent):
     stock, profile, _ = layers
     _write(stock / 'agents/active/agent.yaml', 'tools: invalid\n')
     _write(stock / 'agents/active/01-prompt.md', 'stock prompt')
-    _write(profile / 'agents/active/agent.yaml', 'tools: [read:eager]\n')
+    _write(profile / 'etc/agents/active/agent.yaml', 'tools: [read:eager]\n')
     assert verify(agent) == []
 
 
@@ -37,14 +37,14 @@ def test_verify_accepts_empty_higher_agent_directory(layers, agent):
     stock, profile, _ = layers
     _write(stock / 'agents/active/agent.yaml', 'tools: [read:eager]\n')
     _write(stock / 'agents/active/01-prompt.md', 'stock prompt')
-    (profile / 'agents/active').mkdir(parents=True)
+    (profile / 'etc/agents/active').mkdir(parents=True)
     assert verify(agent) == []
 
 
 @pytest.mark.parametrize('agent', [None, 'empty'])
 def test_verify_accepts_agent_existing_only_as_empty_directory(layers, agent):
     _, profile, _ = layers
-    (profile / 'agents/empty').mkdir(parents=True)
+    (profile / 'etc/agents/empty').mkdir(parents=True)
     assert verify(agent) == []
 
 
@@ -52,7 +52,7 @@ def test_verify_accepts_agent_existing_only_as_empty_directory(layers, agent):
 def test_verify_reports_invalid_effective_home_manifest(layers, agent):
     stock, profile, _ = layers
     _write(stock / 'agents/active/agent.yaml', 'tools: [read:eager]\n')
-    effective = _write(profile / 'agents/active/agent.yaml', 'tools: invalid\n')
+    effective = _write(profile / 'etc/agents/active/agent.yaml', 'tools: invalid\n')
     errors = verify(agent)
     assert len(errors) == 1
     assert str(effective) in errors[0]
@@ -64,7 +64,7 @@ def test_verify_reports_invalid_effective_home_manifest(layers, agent):
 ])
 def test_verify_validates_effective_agent_tool_policies(layers, manifest):
     _, profile, _ = layers
-    effective = _write(profile / 'agents/active/agent.yaml', manifest)
+    effective = _write(profile / 'etc/agents/active/agent.yaml', manifest)
     errors = verify()
     assert len(errors) == 1
     assert str(effective.parent) in errors[0]

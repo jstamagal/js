@@ -5,7 +5,7 @@ exists and that the lock protects. There are no lock files.
   process that must be alone in it (a subagent or swarm worker, a rotation)
   holds it exclusive. A chat is live while its directory is locked (`locked`).
 - A chat's `session.jsonl`: the journal. Writers hold it exclusive.
-- The home's `sessions/` directory (`home_lock_target`): every process that
+- The home's `var/sessions/` directory (`home_lock_target`): every process that
   starts or opens a chat holds it shared for as long as it runs
   (`hold_home`); `js init -b` takes it exclusive, so no chat starts while the
   home is moved.
@@ -136,9 +136,9 @@ _homes_guard = threading.Lock()
 
 
 def home_lock_target(home: Path) -> Path:
-    """What the home-level hold is taken on: the home's `sessions/`, which
-    moves with the home and is no other lock's."""
-    return Path(home) / "sessions"
+    """What the home-level hold is taken on: the home's `var/sessions/`,
+    which moves with the home and is no other lock's."""
+    return Path(home) / "var" / "sessions"
 
 
 def hold_home(home: Path) -> None:

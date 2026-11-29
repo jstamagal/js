@@ -1,6 +1,6 @@
 """The prompt history: every line submitted at a REPL prompt, in one file.
 
-`HISTORY_FILE` (unset = ~/.js/sessions/history.jsonl) holds one JSON object per
+`HISTORY_FILE` (unset = ~/.js/var/sessions/history.jsonl) holds one JSON object per
 line: ts (epoch seconds), cwd, session, agent and text. Every js process
 appends to the same file under an exclusive lock.
 

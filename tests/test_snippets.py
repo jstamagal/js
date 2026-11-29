@@ -134,6 +134,7 @@ def test_missing_commit_snippet_exits_two_before_model_request(monkeypatch, tmp_
         tmp_path / "missing" / relative if str(relative).startswith("snippets/") else real_find(relative)
     ))
     monkeypatch.setattr(paths, "layers", lambda: (tmp_path / "stock", tmp_path / "home"), raising=False)
+    monkeypatch.setattr(paths, "etc_dir", lambda: tmp_path / "home")
     monkeypatch.setattr(prompt_run, "run", lambda *a, **k: pytest.fail("model request started"))
     target = tmp_path / "repo"
     target.mkdir()

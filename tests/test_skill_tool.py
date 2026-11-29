@@ -27,9 +27,9 @@ def test_skill_loads_local_skill_from_agents_skills_dir(tmp_path):
 
 
 def test_skill_loads_from_native_js_skills_dir(tmp_path):
-    # ./.js/skills/<name>/SKILL.md is the client-native project location.
+    # ./.js/lib/skills/<name>/SKILL.md is the client-native project location.
     context = ToolContext(cwd=tmp_path)
-    _write_skill(tmp_path / ".js" / "skills", "lint", "lint skill")
+    _write_skill(tmp_path / ".js" / "lib" / "skills", "lint", "lint skill")
 
     result = skill.skill("lint", context=context)
     assert result.startswith('<skill_content name="lint">\n')
@@ -39,7 +39,7 @@ def test_skill_loads_from_native_js_skills_dir(tmp_path):
 def test_skill_tool_refuses_user_only_skill(tmp_path):
     context = ToolContext(cwd=tmp_path)
     _write_skill(
-        tmp_path / ".js" / "skills",
+        tmp_path / ".js" / "lib" / "skills",
         "secret",
         "---\ndisable-model-invocation: true\n---\nuser-only body\n",
     )

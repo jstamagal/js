@@ -62,7 +62,7 @@ def _latest_session_name(agent_id: str) -> str | None:
 
     A recorded session that no longer exists is treated as absent rather
     than resurrected, so --last never creates an empty session."""
-    latest = session_store.read_latest(_paths.state_root() / agent_id)
+    latest = session_store.read_latest(_paths.agent_cache_dir(agent_id))
     return str(latest) if latest is not None else None
 
 
@@ -381,7 +381,7 @@ def _main(argv: list[str] | None = None) -> int:
 
 def _startup() -> int | None:
     display_mod.blocking_stdio()
-    # Before anything reads or writes ~/.js: every directory of the layout is there.
+    # Before anything reads or writes ~/.js: the skeleton of the layout is there.
     with contextlib.suppress(OSError):
         _paths.ensure_home()
     _home.note_old_layout()
@@ -553,7 +553,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
         if target.jailed and target.cwd and not args.cd:
             args.cd = target.cwd
     # Fill unset env names from .env, the run's directory (DIR under -C)
-    # upward, then ~/.js/.env. The real environment always wins. `just run`
+    # upward, then ~/.js/etc/auth/.env. The real environment always wins. `just run`
     # already did this via the justfile's dotenv-load; this gives a bare `js`
     # on PATH the same keys. Every setting source is loaded before the jail
     # below is checked and built.

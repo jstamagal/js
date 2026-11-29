@@ -24,7 +24,7 @@ def testes_login(monkeypatch, tmp_path):
 
 
 def _agent(tmp_path, name: str, manifest: str, prompt: str = "SEAT PROMPT\n") -> None:
-    directory = tmp_path / ".js" / "agents" / name
+    directory = tmp_path / ".js" / "etc" / "agents" / name
     directory.mkdir(parents=True)
     (directory / "agent.yaml").write_text(manifest, encoding="utf-8")
     (directory / "01-prompt.md").write_text(prompt, encoding="utf-8")

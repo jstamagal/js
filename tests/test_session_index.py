@@ -1,4 +1,4 @@
-"""The session catalog and search index under ~/.js/cache: kept in step as
+"""The session catalog and search index under ~/.js/var/cache: kept in step as
 sessions are written, caught up from the files on open, rebuilt when missing,
 and ranked with BM25 over what the operator and the model wrote. Every test
 runs in the tmp HOME the conftest installs."""

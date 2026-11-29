@@ -23,8 +23,9 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
 2. **Env feels broken? → `just sync`.** It is the real fix.
 3. **Make the change in a worktree.** The `~/js` checkout stays on main: the
    `js` on PATH runs whatever it has checked out, so a branch left there
-   changes the js the owner uses. Work on a branch in its own worktree:
-   `git worktree add ~/.js/worktrees/js-<topic> -b <topic>`.
+   changes the js the owner uses. Work on a branch in its own worktree, in
+   the workspace of the agent doing the work under the js home's `home/`:
+   `git worktree add ~/.js/home/<agent>/js-<topic> -b <topic>`.
 4. **`just lint`** before calling it clean. ruff is the gate.
 5. **Work goes up as a pull request, and a second agent reviews it.** Push
    the branch and open a pull request; an agent that did not write the change
@@ -85,10 +86,10 @@ root; `--isolate`/`--no-isolate` force or
 ignore it per run. Config layers
 `defaults/jsrc` < home `jsrc` < each chain `.js/jsrc` then `.js/jsrc.local` <
 presets < env < `--extra`; `set -KEY` falls back to the layer below. A chat is one
-directory, `sessions/<project>/<chat>/` (`paths.chat_dir`; the project from
+directory, `var/sessions/<project>/<chat>/` (`paths.chat_dir`; the project from
 `paths.project_namespace`, the start directory outside a project): its
 append-only `session.jsonl`, `session.txt`, `screen.log`, `debug.log`, `undo/`,
-`images/` (hard links of `cache/images`), `tool-results/`, and each subagent run
+`images/` (hard links of `var/cache/images`), `tool-results/`, and each subagent run
 inside it as `agents/<name>-NN/`. A generated chat name is
 `<kind>-YYYY-MM-DD-HH-MM[-N]`, claimed by mkdir; a caller-given name is used as
 given. A swarm run has its own `swarm-…` directory holding one per member.
@@ -100,14 +101,26 @@ guard; preserve it. Instructions: `JS.md`/`JS.local.md` from the home and
 each chain `.js/`, and from each chain directory `JS.md` else `AGENTS.md` (and
 the `.local` pair the same way). Nothing above the root is read. Deep dives belong in `docs/technical-guide.md`.
 
-Stock setup lives in `defaults/`: jsrc, fset, agents, `config/themes`, tool descriptions,
-skills, help, snippets, secret-patterns and the `js init` templates in `scaffold/`. A home file replaces only the same
-relative stock file; an empty file shadows it too. Listings union names across
+The home is laid out like a Unix filesystem (the `js/paths.py` docstring is
+the map): `jsrc` at the top, `bin/` (saved tools), `etc/` (`agents/`,
+`commands/`, `auth/`, `themes/`, `keybindings`, `custom/`), `lib/skills/`,
+`var/` (`sessions/`, `log/` for logs that belong to no chat, `cache/`, `lib/`,
+`archive/`), `tmp/` and `home/<agent>/<chat>/`, with the links
+`agents -> etc/agents` and `skills -> lib/skills`. A project `.js/` uses the
+same names for what it has (`jsrc`, `jsrc.local`, `JS.md`, `tools.yaml`,
+`etc/agents/`, `etc/commands/`, `lib/skills/`, `bin/`, the two links). Only the
+skeleton is made at start (`paths.layout_dirs`); anything else is made by the
+code that first writes into it.
+
+Stock setup lives in `defaults/`: jsrc, fset, agents, `themes`, tool descriptions,
+skills, help, snippets, secret-patterns and the `js init` templates in `scaffold/`. A file in
+the home's `etc/` replaces only the same relative stock file (`etc/themes/paper` for
+`defaults/themes/paper`); an empty file shadows it too. Listings union names across
 layers. Skills shadow whole directories by name. Only agents, skills, commands,
-toolbox, tools.yaml and jsrc use the project chain. Missing named setup is a hard error.
+tools, tools.yaml and jsrc use the project chain. Missing named setup is a hard error.
 `--home DIR` beats `JS_HOME`, then `~/.js`; the selected absolute directory holds
 all configuration, sessions, logs, state, cache and tmp. Prompts and shell commands
-receive `JS_HOME` and `JS_WORK` (the chat's workspace, `work/<agent>/<chat>/`, made
+receive `JS_HOME` and `JS_WORK` (the chat's workspace, `home/<agent>/<chat>/`, made
 when named); inline prompts also support `{{JS_HOME}}`, `%%JS_HOME%%`, `%%JS_WORK%%`, and
 `%%CURRENT_PROJECT%%`/`%%CURRENT_PROJECT_ROOT%%` for the project,
 `%%CURRENT_DIR%%` for the run's directory (DIR under `-C`) and `%%CURRENT_AGENT_DIR%%` for the agent's prompt directory.
@@ -156,7 +169,7 @@ stale page describes, correct or delete the stale text in the same change.
 Issues are beads: `bd ready` for open work, `bd show <id>` for the spec
 pointer and acceptance, `bd create` to file, `bd close <id>` when done,
 `bd sync` after a batch. Never `bd delete` a child id (`js-x.N`) — it can
-take the parent epic with it. Design docs live in `~/.js/work/`.
+take the parent epic with it. Design docs live in `~/.js/home/`.
 `.scratch/` is for a reproduction you are still building, not a backlog.
 Leave `toolsweep-*` artifacts alone unless explicitly asked to clean them up.
 

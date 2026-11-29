@@ -12,7 +12,7 @@ from js.memory import append_message
 def make_cfg(tmp_path: Path) -> Config:
     return Config(
         agent_id="repl-agent",
-        agent_dir=tmp_path / ".js" / "sessions" / "repl-agent",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "repl-agent",
         model="offline-test-model",
         provider_id=None,
         provider_base_url=None,
@@ -25,9 +25,9 @@ def make_cfg(tmp_path: Path) -> Config:
         fetch_timeout_s=5,
         debug_log=None,
         trace=False,
-        history_file=tmp_path / ".js" / "sessions" / "repl-agent" / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "repl-agent",
-        session_file=tmp_path / ".js" / "sessions" / "repl-agent" / "repl.jsonl",
+        history_file=tmp_path / ".js" / "var" / "sessions" / "repl-agent" / ".history",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "repl-agent",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "repl-agent" / "repl.jsonl",
         prompts_dir=tmp_path / "prompts" / "repl-agent",
     )
 

@@ -32,7 +32,7 @@ def _cfg(tmp_path: Path, *, model: str = "offline-test-model", vision: bool = Fa
     prompts = tmp_path / "prompts"
     prompts.mkdir(exist_ok=True)
     (prompts / "01.md").write_text("SYSTEM\n", encoding="utf-8")
-    sessions = tmp_path / ".js" / "sessions" / "test-agent"
+    sessions = tmp_path / ".js" / "var" / "sessions" / "test-agent"
     return Config(
         agent_id="test-agent",
         agent_dir=sessions,

@@ -1,4 +1,5 @@
-"""The plan tool: writes a versioned markdown plan under the plans directory."""
+"""The plan tool: writes a versioned markdown plan into the chat's `plans/`
+(`paths.plans_dir`)."""
 
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ def plan(
     safe_name = "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in plan_name).strip("-.") or "plan"
     safe_version = "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in version).strip("-.") or "v1"
     filename = f"{safe_name}-{safe_version}.md"
-    plans = paths.plans_dir()
+    plans = paths.plans_dir(context.chat_dir)
     limit = _filename_limit(plans if plans.is_dir() else plans.parent if plans.parent.is_dir() else context.cwd)
     if len(filename.encode("utf-8")) > limit:
         return (

@@ -20,7 +20,7 @@ One normal prompt run follows this path:
 1. `js.cli.main()` parses flags and hands a `-p` run to `js.prompt_run.run()`.
 2. `js.run_assembly.from_env()` builds `Config`.
 3. `js.persona.load_prompt_spec()` loads the selected agent from repo
-   `defaults/agents/`, global `~/.js/agents/`, and project `.js/agents/`.
+   `defaults/agents/`, global `~/.js/etc/agents/`, and project `.js/etc/agents/`.
 4. `ToolRegistry.select()` filters the default registry by prompt selectors.
 5. Existing session messages are loaded through `js.memory.load_replay_messages()`,
    which keeps every assistant's reasoning for replay.
@@ -45,7 +45,7 @@ persists each completed turn.
 | `js/commit_cli.py` | `--commit`: snapshot the worktree, then run the commit agent over it |
 | `js/init_cli.py` | `js init [--full]`, `js init agent NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/scaffold/`, never overwriting; in the home, `js.init_home` |
 | `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories and an empty jsrc, no stock files; `-a`'s tarball checked byte for byte before the moved home is removed |
-| `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
+| `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/var/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
 | `js/migrate_config.py` | `--migrate-config`: a legacy `config.toml` as a jsrc set-script |
 | `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from |
@@ -112,7 +112,7 @@ persists each completed turn.
 | `js/persona.py` | prompt-directory concatenation and `agent.yaml` |
 | `js/events.py` | event names, `on` handler table, handler refusals, the approval a program passes to `run_turn_async` |
 | `js/hookexec.py` | `exec`: runs a command for the command layer; event JSON on stdin, exit 2 refuses |
-| `js/prompt_commands.py` | `~/.js/commands/NAME.md` as `/NAME`, argument placeholders |
+| `js/prompt_commands.py` | `~/.js/etc/commands/NAME.md` as `/NAME`, argument placeholders |
 | `js/pastes.py` | large bracketed pastes kept behind `[paste #N ...]` markers |
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, argument coercion, handler invocation |
 | `js/toolkit/registry.py` | default registry assembly, per-agent surfaces, lazy catalog |
@@ -529,7 +529,7 @@ See [Subagents](subagents.md).
 the model is vision-capable; other tools return image or audio blocks. The
 history record of the result (`tool_result_messages.tool_result_record`) keeps
 the text and lists the media under `media.MEDIA_KEY`; the bytes are stored once
-by content in `cache/images/<sha256>` and hard-linked into the chat's
+by content in `var/cache/images/<sha256>` and hard-linked into the chat's
 `images/` when the record is appended (`js/media.py`), so the session file
 stays small and every later request, resumed or not, sends the same bytes.
 
@@ -680,7 +680,7 @@ retain phase, context-token count, window and effective input limit.
 
 Every compaction js runs writes a unique attempt under the chat's
 `compactions/<YYYY-MM-DD-HH-MM-SS>.jsonl` (for a run that saves no chat,
-`logs/<agent>/compactions/<agent>-<pid>-<attempt>.jsonl`). `COMPACTION_LOG_DIR`
+`var/log/<agent>/compactions/<agent>-<pid>-<attempt>.jsonl`). `COMPACTION_LOG_DIR`
 changes that directory. The directory is the `log_dir` argument of
 `compact_now`, `recover_overflow` and `clear_for_budget`; js's callers pass
 `compaction.flight_log_dir(cfg)`, and None writes no record. Records contain caller stack/PIDs, active model and

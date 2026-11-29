@@ -5,7 +5,8 @@ from js.toolkit import ToolContext, fs, plan
 
 
 def test_plan_writes_markdown_under_plans_dir_and_reports_target(tmp_path):
-    # Plans go to ~/.js/plans/<name>-<version>.md, never into the working directory.
+    # A run that saves no chat writes plans to ~/.js/var/lib/plans/<name>-<version>.md,
+    # never into the working directory.
     project = tmp_path / "project"
     project.mkdir()
     context = ToolContext(cwd=project)

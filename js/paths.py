@@ -1,32 +1,52 @@
 """Every location js keeps outside a project, and nothing else.
 
 One home: `--home DIR`, else `$JS_HOME`, else `~/.js/`. Startup resolves it
-once to an absolute directory. Project `.js/` directories (jsrc, jsrc.local,
-agents, skills, commands, toolbox, JS.md) stay with their project: each one
-from the project root (`project_root`) down to the working directory is a
-layer over the home, the nearest winning. A `.isolate` marker is a border: no
+once to an absolute directory. Project `.js/` directories (laid out as below)
+stay with their project: each one from the project root (`project_root`)
+down to the working directory is a layer over the home, the nearest winning. A `.isolate` marker is a border: no
 layer above it is read, the home included (`isolation`).
 
-`ensure_home()` creates every directory of the layout on each start, so the
-whole structure is always there:
+The home is laid out like a Unix filesystem:
 
     ~/.js/
-      jsrc           operator overrides; /save writes session changes
-      JS.md  tools.yaml   files; not created, only read
-      agents/  skills/  commands/  toolbox/  custom/
-      auth/          logins.toml and .env
-      config/        themes/ and the keybindings file
-      sessions/      every chat, filed by its project (`project_namespace`),
-                     and history.jsonl, the prompt history
-      state/         commit backups, kernel output, the jail's private
-                     directories, each agent's latest.json and run.lock
-      logs/          logs that belong to no chat
-      cache/         what js can rebuild exactly; cache/tmp is scratch,
-                     entries older than TMP_AGE_MAX are cleared on start
-      work/          work/<agent>/<chat>/, the workspace a chat's agent is given
-      worktrees/  plans/  probes/
+      jsrc                 the operator's settings; /save writes session changes
+      JS.md  tools.yaml    read, never created
+      bin/                 tools agents saved (`js.toolkit.toolbox`)
+      etc/                 configuration:
+        agents/              agent definitions
+        commands/            slash commands: each NAME.md is /NAME
+        auth/                logins.toml and .env
+        themes/  keybindings
+        custom/              the stock agents' add-in files
+        ...                  a file here replaces the stock file of the same
+                             relative path under `defaults/` (help/, fset, ...)
+      lib/
+        skills/              skills
+      var/                 everything js writes:
+        sessions/            every chat, filed by its project (`project_namespace`),
+                             and history.jsonl, the prompt history
+        log/                 logs that belong to no chat
+        cache/               what js can rebuild exactly or that only matters
+                             while it runs; safe to delete at any time
+        lib/                 state js keeps that belongs to no chat
+        archive/             what `js rotate` compressed, mirroring var/
+      tmp/                 scratch; entries older than TMP_AGE_MAX are cleared on start
+      home/                one directory per agent: home/<agent>/<chat>/, the
+                           workspace a chat's agent is given
+      agents -> etc/agents   links, so ~/.js/agents/<name> and
+      skills -> lib/skills   ~/.js/skills/<name> keep naming them
 
-One chat is one directory, `sessions/<project>/<chat>/` (`chat_dir`):
+A project's `.js/` is a layer laid out the same way for the parts it has:
+`jsrc`, `jsrc.local`, `JS.md`, `tools.yaml`, `etc/agents/`, `etc/commands/`,
+`lib/skills/`, `bin/` (`AGENTS_REL`, `COMMANDS_REL`, `SKILLS_REL`, `BIN_REL`).
+It holds no `var/`, `tmp/` or `home/`: a project's chats are filed in the
+home's `var/sessions/<project>/`.
+
+`ensure_home()` makes the skeleton (`layout_dirs`) and the two links on each
+start. Every other directory is made by the code that first writes into it,
+and code that reads one takes a missing directory as empty.
+
+One chat is one directory, `var/sessions/<project>/<chat>/` (`chat_dir`):
 
     session.jsonl  session.txt  screen.log  debug.log
     undo/          copies of files as they were before an edit (`undo_copy_path`)
@@ -34,8 +54,8 @@ One chat is one directory, `sessions/<project>/<chat>/` (`chat_dir`):
     tool-results/  results too large to inline
     agents/<name>-NN/   each subagent the chat started, the same shape
 
-`archive/` is not part of it: `js rotate` makes it, a mirror of the paths
-above holding the files it compressed (`archive_root`).
+and, when the chat made them, `events.jsonl` (DEBUG_LOG), `compactions/`,
+`kernel/`, `plans/` and `probes/`.
 """
 
 from __future__ import annotations
@@ -53,7 +73,21 @@ _ROOT = Path(os.path.realpath(__file__)).parent.parent
 _HOME: Path | None = None
 # Whether the command line named the home with --home.
 _HOME_NAMED = False
-_PROJECT_SCOPES = frozenset({"agents", "skills", "commands", "toolbox", "jsrc", "jsrc.local", "tools.yaml"})
+_PROJECT_SCOPES = frozenset({"jsrc", "jsrc.local", "tools.yaml"})
+
+# Where each part of a setup layer is, relative to the layer: the home, or a
+# project's `.js/`. The stock layer keeps agents and skills at `defaults/agents`
+# and `defaults/skills`.
+AGENTS_REL = Path("etc", "agents")
+COMMANDS_REL = Path("etc", "commands")
+SKILLS_REL = Path("lib", "skills")
+BIN_REL = Path("bin")
+# The links at the top of a layer to the real directories, relative ones:
+# `agents -> etc/agents` and `skills -> lib/skills`.
+LAYER_LINKS = (("agents", AGENTS_REL), ("skills", SKILLS_REL))
+# A project `.js/` in the shape before `etc/` and `lib/`: one of these is a
+# real directory at its top (`old_shape_layers`).
+OLD_LAYER_DIRS = ("agents", "skills", "commands", "toolbox")
 
 
 def user_home() -> Path:
@@ -332,7 +366,7 @@ def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
 
 def project_skill_dirs(cwd: Path | None = None) -> tuple[tuple[Path, ...], ...]:
     """Each project directory's skill roots, root first: its cross-client
-    `.agents/skills`, then its `.js/skills`. `$HOME/.agents/skills` is the
+    `.agents/skills`, then its `.js/lib/skills`. `$HOME/.agents/skills` is the
     shared global root (`shared_skills_dir`), so a chain through `$HOME`
     leaves it out."""
     setup = {directory.parent: directory for directory in project_dirs(cwd)}
@@ -341,7 +375,7 @@ def project_skill_dirs(cwd: Path | None = None) -> tuple[tuple[Path, ...], ...]:
     for directory in project_chain(cwd):
         roots = [] if directory == user else [directory / ".agents" / "skills"]
         if directory in setup:
-            roots.append(setup[directory] / "skills")
+            roots.append(setup[directory] / SKILLS_REL)
         if roots:
             layers_found.append(tuple(roots))
     return tuple(layers_found)
@@ -361,10 +395,10 @@ def layers(cwd: Path | None = None) -> tuple[Path, ...]:
 
 def agent_roots(cwd: Path | None = None) -> tuple[Path, ...]:
     """Each layer's agents directory, lowest first: stock, home, then each
-    project `.js/agents` from the root down to ``cwd``."""
+    project `.js/etc/agents` from the root down to ``cwd``."""
     homes = (global_agents_dir(),) if uses_home(cwd) else ()
     return (defaults_dir() / "agents", *homes,
-            *(directory / "agents" for directory in project_dirs(cwd)))
+            *(directory / AGENTS_REL for directory in project_dirs(cwd)))
 
 
 _AGENT_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
@@ -481,7 +515,8 @@ def _file_layers(rel: str | Path) -> tuple[Path, ...]:
     roots = layers()
     if path.parts and path.parts[0] in _PROJECT_SCOPES:
         return roots
-    return roots[:2] if uses_home() else roots[:1]
+    # Stock setup outside the project scopes is replaced from the home's etc/.
+    return (roots[0], etc_dir()) if uses_home() else roots[:1]
 
 
 def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
@@ -493,7 +528,7 @@ def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
 
 # `find` of a path outside the project scopes, by the path, the stock and home
 # directories, the start directory, --isolate and the modification time of the
-# home directory that would hold it. The stock copy never changes under a run,
+# home's etc/ directory that would hold it. The stock copy never changes under a run,
 # so a file the home gains or loses changes the key.
 _FOUND: dict[tuple, Path | None] = {}
 
@@ -519,7 +554,7 @@ def find(rel: str | Path) -> Path | None:
     """The highest layer's file at ``rel``, including a zero-byte file."""
     text, outside_project = _rel(rel)
     if outside_project:
-        selected = str(home())
+        selected = str(etc_dir())
         try:
             changed = os.stat(os.path.dirname(os.path.join(selected, text))).st_mtime_ns
         except OSError:
@@ -562,11 +597,11 @@ def legacy_global_config_file() -> Path:
 
 
 def global_agents_dir() -> Path:
-    return home() / "agents"
+    return home() / AGENTS_REL
 
 
 def global_skills_dir() -> Path:
-    return home() / "skills"
+    return home() / SKILLS_REL
 
 
 def shared_skills_dir() -> Path:
@@ -577,21 +612,53 @@ def shared_skills_dir() -> Path:
 
 
 def global_commands_dir() -> Path:
-    """`~/.js/commands`: each NAME.md is the command /NAME."""
-    return home() / "commands"
+    """`~/.js/etc/commands`: each NAME.md is the command /NAME."""
+    return home() / COMMANDS_REL
 
 
 def global_toolbox_dir() -> Path:
-    return home() / "toolbox"
+    """`~/.js/bin`: the tools agents saved."""
+    return home() / BIN_REL
+
+
+def old_shape_layers(cwd: Path | None = None) -> tuple[Path, ...]:
+    """Each project `.js/` around ``cwd`` still in the shape before `etc/`
+    and `lib/`: a real directory `agents/`, `skills/`, `commands/` or
+    `toolbox/` at its top. js does not read those."""
+    return tuple(directory for directory in project_dirs(cwd)
+                 if any((directory / name).is_dir() and not (directory / name).is_symlink()
+                        for name in OLD_LAYER_DIRS))
+
+
+def make_layer_links(layer: Path) -> list[str]:
+    """Make each of ``layer``'s two links (`LAYER_LINKS`) whose name is free;
+    the names of those made."""
+    made = []
+    for name, target in LAYER_LINKS:
+        link = layer / name
+        if link.exists() or link.is_symlink():
+            continue
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except FileExistsError:
+            continue
+        made.append(name)
+    return made
 
 
 def tools_config_file() -> Path:
     return home() / "tools.yaml"
 
 
+def etc_dir() -> Path:
+    """Configuration: `agents/`, `commands/`, `auth/`, `themes/`, the key
+    bindings file, `custom/`, and the home's replacements of stock files (`find`)."""
+    return home() / "etc"
+
+
 def auth_dir() -> Path:
     """Credentials: `logins.toml` and `.env`."""
-    return home() / "auth"
+    return etc_dir() / "auth"
 
 
 def global_env_file() -> Path:
@@ -621,38 +688,64 @@ def models_cache_file() -> Path:
     return cache_root() / "models-cache.json"
 
 
-def config_dir() -> Path:
-    """`themes/` and the key bindings file."""
-    return home() / "config"
-
-
 def keybindings_file() -> Path:
     """The key bindings file (`js.keys`)."""
-    return config_dir() / "keybindings"
+    return etc_dir() / "keybindings"
+
+
+def custom_dir() -> Path:
+    """The stock agents' add-in files, each embedded by a `!{file ...}` line."""
+    return etc_dir() / "custom"
+
+
+def var_dir() -> Path:
+    """Everything js writes: `sessions/`, `log/`, `cache/`, `lib/`, `archive/`."""
+    return home() / "var"
 
 
 def sessions_root() -> Path:
-    return home() / "sessions"
+    return var_dir() / "sessions"
 
 
 def archive_root() -> Path:
-    """Where rotated files live (`js.archive`): the home's own layout,
-    mirrored, one compressed file per original. Made by the first rotation,
-    not by `ensure_home()`."""
-    return home() / "archive"
+    """Where rotated files live (`js.archive`): `var/` mirrored, one
+    compressed file per original. Made by the first rotation."""
+    return var_dir() / "archive"
 
 
-def state_root() -> Path:
-    return home() / "state"
-
-
-def kernel_state_root() -> Path:
-    """Per-kernel artifact directories: rich output images and kernel.log."""
-    return state_root() / "kernel"
+def var_lib_dir() -> Path:
+    """State js keeps that belongs to no chat."""
+    return var_dir() / "lib"
 
 
 def commit_backups_dir() -> Path:
-    return state_root() / "commit-backups"
+    """The uncommitted work `js --commit` copied aside, by repository."""
+    return var_lib_dir() / "commit-backups"
+
+
+def plans_dir(chat: Path | None = None) -> Path:
+    """Where the plan tool writes: chat ``chat``'s `plans/`, else, for a run
+    that saves no chat, `var/lib/plans`."""
+    return Path(chat) / PLANS_DIR if chat is not None else var_lib_dir() / PLANS_DIR
+
+
+def probes_dir(chat: Path | None = None) -> Path:
+    """Where the browser and terminal tools put what they capture: chat
+    ``chat``'s `probes/`, else, for a run that saves no chat, `var/lib/probes`."""
+    return Path(chat) / PROBES_DIR if chat is not None else var_lib_dir() / PROBES_DIR
+
+
+def browser_probes_dir(chat: Path | None = None) -> Path:
+    return probes_dir(chat) / "browser"
+
+
+def terminal_snapshots_dir(chat: Path | None = None) -> Path:
+    return probes_dir(chat) / "terminal"
+
+
+def notes_dir() -> Path:
+    """Where `:n` notes and `:w` buffer saves go."""
+    return var_lib_dir() / "notes"
 
 
 def prompt_history_file() -> Path:
@@ -662,7 +755,7 @@ def prompt_history_file() -> Path:
 
 def logs_root() -> Path:
     """Logs that belong to no chat: an unsaved run's, and js's own."""
-    return home() / "logs"
+    return var_dir() / "log"
 
 
 def transcript_root() -> Path:
@@ -670,8 +763,23 @@ def transcript_root() -> Path:
     return logs_root() / "transcript"
 
 
+def kill_log_file() -> Path:
+    """Where a killed command tree is logged when KILL_LOG_FILE is unset."""
+    return logs_root() / "kill.log"
+
+
 def cache_root() -> Path:
-    return home() / "cache"
+    return var_dir() / "cache"
+
+
+def agent_cache_dir(agent_id: str) -> Path:
+    """Agent ``agent_id``'s `latest.json` (for --last) and `run.lock`."""
+    return cache_root() / "agents" / agent_id
+
+
+def jail_private_root() -> Path:
+    """The private directories of the jails of running js processes."""
+    return cache_root() / "jail"
 
 
 def model_catalog_dir() -> Path:
@@ -687,17 +795,13 @@ def model_catalog_status_path() -> Path:
 
 
 def work_dir() -> Path:
-    return home() / "work"
-
-
-def notes_dir() -> Path:
-    """Where `:n` notes and `:w` buffer saves go."""
-    return work_dir() / "notes"
+    """The agents' workspaces: `home/<agent>/<chat>/` (`chat_work_dir`)."""
+    return home() / "home"
 
 
 def tmp_root() -> Path:
     """js's scratch directory, swept of entries a day old (`js.home.sweep_tmp`)."""
-    return cache_root() / "tmp"
+    return home() / "tmp"
 
 
 def tmp_dir() -> Path:
@@ -707,48 +811,42 @@ def tmp_dir() -> Path:
     return path
 
 
-def plans_dir() -> Path:
-    return home() / "plans"
-
-
-def probes_dir() -> Path:
-    return home() / "probes"
-
-
-def browser_probes_dir() -> Path:
-    return probes_dir() / "browser"
-
-
-def terminal_snapshots_dir() -> Path:
-    return probes_dir() / "terminal"
+def kernel_dir(chat: Path | None = None) -> Path:
+    """Where the Python kernels of chat ``chat`` keep their rich output and
+    kernel.log, one directory per kernel; for a run that saves no chat, under
+    the scratch directory."""
+    return Path(chat) / KERNEL_DIR if chat is not None else tmp_root() / KERNEL_DIR
 
 
 def layout_dirs() -> tuple[Path, ...]:
-    """The directories `ensure_home()` creates, in the order the layout lists them."""
+    """The directories `ensure_home()` creates: the skeleton of the layout."""
     return (
-        global_agents_dir(),
-        global_skills_dir(),
-        global_commands_dir(),
         global_toolbox_dir(),
-        home() / "custom",
-        auth_dir(),
-        config_dir(),
+        etc_dir(),
+        global_agents_dir(),
+        home() / "lib",
+        global_skills_dir(),
         sessions_root(),
-        state_root(),
         logs_root(),
         cache_root(),
+        var_lib_dir(),
         tmp_root(),
         work_dir(),
-        home() / "worktrees",
-        plans_dir(),
-        probes_dir(),
     )
 
 
+# The top-level directories of the layout js used before etc/ and var/
+# (`js.home`); `agents` and `skills` count only as real directories.
+PREVIOUS_LAYOUT_DIRS = ("agents", "skills", "toolbox", "commands", "auth", "config", "custom", "sessions",
+                        "logs", "state", "cache", "work", "worktrees", "plans", "probes", "archive")
+
+
 def ensure_home() -> None:
-    """Create every directory of the layout that is missing."""
+    """Create the directories of the skeleton that are missing, and the
+    `agents` and `skills` links whose names are free."""
     for directory in layout_dirs():
         directory.mkdir(parents=True, exist_ok=True)
+    make_layer_links(home())
 
 
 # --- one chat ----------------------------------------------------------------
@@ -767,6 +865,11 @@ READS_FILE = "reads.json"
 IMAGES_DIR = "images"
 TOOL_RESULTS_DIR = "tool-results"
 COMPACTIONS_DIR = "compactions"
+# The chat's DEBUG_LOG record of every internal event.
+EVENTS_LOG = "events.jsonl"
+KERNEL_DIR = "kernel"
+PLANS_DIR = "plans"
+PROBES_DIR = "probes"
 # How a session record names a path inside its own chat (a spilled tool
 # result): `$JS_CHAT/tool-results/...`, the chat's directory when it is read.
 CHAT_TOKEN = "$JS_CHAT"

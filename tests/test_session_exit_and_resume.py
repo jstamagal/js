@@ -39,7 +39,7 @@ def _session(monkeypatch, tmp_path, lines, **state_kwargs):
 
 
 def _only_session(tmp_path):
-    found = list((tmp_path / ".js" / "sessions").rglob("session.jsonl"))
+    found = list((tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl"))
     assert len(found) == 1, found
     return found[0]
 

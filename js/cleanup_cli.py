@@ -187,7 +187,7 @@ def main(argv: list[str]) -> int:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
     code = 0
-    old_home = home.has_old_layout()
+    old_home = home.has_old_layout() or bool(home.previous_layout())
     for workspace in targets:
         if old_home and workspace.is_relative_to(_paths.home()):
             msgs.warn(msgs.CLEANUP_OLD_LAYOUT, directory=workspace, home=_paths.home())

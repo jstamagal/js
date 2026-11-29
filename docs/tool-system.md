@@ -451,7 +451,7 @@ subagent use those tools, add entries to that agent's `agent.yaml`.
 ## Generated Agent Tools
 
 js generates direct tools for agents in stock `defaults/agents/`, global
-`~/.js/agents/` and project `.js/agents/`. A nested agent such as
+`~/.js/etc/agents/` and project `.js/etc/agents/`. A nested agent such as
 `meta:workflow-creator` has the tool name `meta__workflow-creator`.
 Built-in tools and top-level agents keep their names in a collision. The
 nearest layer defining the full agent ID supplies its whole directory.

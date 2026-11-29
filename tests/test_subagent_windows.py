@@ -40,7 +40,7 @@ async def _settle() -> None:
 
 
 def _worker(tmp_path) -> None:
-    agent = tmp_path / ".js" / "agents" / "worker"
+    agent = tmp_path / ".js" / "etc" / "agents" / "worker"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("WORKER\n", encoding="utf-8")

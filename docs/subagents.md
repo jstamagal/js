@@ -8,7 +8,7 @@ back to it on its own. It never waits on them, so the operator can talk to it
 while they run.
 
 Agents are created using prompt directories under `defaults/agents/` (for bundled agents)
-or `.js/agents/` (for project/global agents), with an `agent.yaml` manifest
+or `.js/etc/agents/` (for project/global agents), with an `agent.yaml` manifest
 declaring `tools:` (`noun:modifier` entries, see
 [tool-system.md](tool-system.md)) and optional `model:`, `reasoning:` and
 `max_tokens:` overrides.
@@ -168,7 +168,7 @@ What exists today:
 
 - `task`: generic subagent runner.
 - prompt-directory agents under stock `defaults/agents/`, global
-  `~/.js/agents/` and project `.js/agents/`.
+  `~/.js/etc/agents/` and project `.js/etc/agents/`.
 - generated direct tools for prompt directories.
 - bundled prompt dirs in `defaults/agents/`: `cleanup`, `commit`,
   `defaultagent`, `slim`, and the media prompt writers used by `js generate`.

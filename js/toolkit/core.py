@@ -539,7 +539,7 @@ def _with_notices(result: Any, notices: str) -> Any:
 
 
 def _as_jail_shows(result: Any) -> Any:
-    """``result`` with host paths into the jail's /tmp and ~/.js/cache/tmp named as
+    """``result`` with host paths into the jail's /tmp and ~/.js/tmp named as
     the jail shows them. The path field of an image marker stays the host
     path: the model client reads the image from it. An `Output` stays one."""
     if _jail.active() is None or not isinstance(result, str) or isinstance(result, _jail.Refusal):

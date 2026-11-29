@@ -55,7 +55,7 @@ def js(monkeypatch, *argv: str) -> int:
 
 def config(tmp_path: Path, settings: dict | None = None, **fields) -> Config:
     """A Config for an offline turn; ``fields`` replace its fields."""
-    sessions = tmp_path / ".js" / "sessions" / "turn-test"
+    sessions = tmp_path / ".js" / "var" / "sessions" / "turn-test"
     cfg = Config(
         agent_id="turn-test",
         agent_dir=sessions,

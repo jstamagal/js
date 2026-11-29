@@ -1135,7 +1135,7 @@ def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkey
 
     prompts_dir = tmp_path / "prompts"
     prompts_dir.mkdir()
-    agent_dir = tmp_path / ".js" / "sessions" / "test"
+    agent_dir = tmp_path / ".js" / "var" / "sessions" / "test"
     cfg = js_config.Config(
         agent_id="test",
         agent_dir=agent_dir,
@@ -1235,7 +1235,7 @@ def test_parallel_image_reads_keep_tool_results_contiguous(tmp_path, monkeypatch
 
     prompts_dir = tmp_path / "prompts"
     prompts_dir.mkdir()
-    agent_dir = tmp_path / ".js" / "sessions" / "test"
+    agent_dir = tmp_path / ".js" / "var" / "sessions" / "test"
     cfg = js_config.Config(
         agent_id="test",
         agent_dir=agent_dir,

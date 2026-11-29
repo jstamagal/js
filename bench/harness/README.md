@@ -7,7 +7,7 @@ JS_HOME is a directory of the run's own.
 ```
 just harnessbench                               # every scenario
 just harnessbench tools turn                    # some of them
-just harnessbench --compare ~/.js/worktrees/js-main   # that checkout's js beside this one's
+just harnessbench --compare ~/.js/home/<agent>/js-main   # that checkout's js beside this one's
 just harnessbench turn --profile turn.txt       # py-spy stacks of one in-process scenario
 just harnessbench --json
 ```

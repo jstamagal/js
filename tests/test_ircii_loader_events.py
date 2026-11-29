@@ -10,7 +10,7 @@ from js.repl_state import ReplState
 
 
 def make_cfg(tmp_path: Path) -> Config:
-    d = tmp_path / ".js" / "sessions" / "a"
+    d = tmp_path / ".js" / "var" / "sessions" / "a"
     return Config(
         agent_id="a",
         agent_dir=d,

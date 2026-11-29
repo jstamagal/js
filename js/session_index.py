@@ -1,4 +1,4 @@
-"""The session catalog and search index: one SQLite file under ~/.js/cache/.
+"""The session catalog and search index: one SQLite file under ~/.js/var/cache/.
 
 For each session file it keeps the summary the picker lists (where and how
 the session started, its turns, calls and model stamps; see

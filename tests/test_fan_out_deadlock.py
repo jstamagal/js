@@ -54,7 +54,7 @@ def _tool(name: str, args: str, call_id: str) -> ModelStreamResult:
 
 
 def _make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
-    base = tmp_path / ".js" / "sessions" / agent
+    base = tmp_path / ".js" / "var" / "sessions" / agent
     return Config(
         agent_id=agent,
         agent_dir=base,

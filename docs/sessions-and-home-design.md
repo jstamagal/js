@@ -25,9 +25,9 @@ host. On vader:
 
 | where | change |
 |---|---|
-| `defaultagent`, `js/defaultagent`, `bench69`, `toolaudit`, `testk`, `notools`: the "🦍 own mess splits two ways" line | the new stock wording: junk to `~/.js/tmp`, keepers to `~/.js/work` |
-| 3 agents naming `~/inbox/agents/js` | `~/.js/work` |
-| 1 agent naming `~/.local/share/js/sessions` | `~/.js/sessions` |
+| `defaultagent`, `js/defaultagent`, `bench69`, `toolaudit`, `testk`, `notools`: the "🦍 own mess splits two ways" line | the new stock wording: junk to `~/.js/tmp`, keepers to `~/.js/home` |
+| 3 agents naming `~/inbox/agents/js` | `~/.js/home` |
+| 1 agent naming `~/.local/share/js/sessions` | `~/.js/var/sessions` |
 | `xlate`…`xlate3` (`/tmp/prompt-XXX.md`), `spec-*` and `pre-build` (`/tmp/specpipe`), `findholes` (`/tmp/fork.html`) | `~/.js/tmp/...` |
 | `bench69/01-benchmark.md` (`/tmp/01.html`) | unchanged: it is a benchmark task |
 
@@ -43,7 +43,7 @@ is in the session header. Each chat is one directory holding everything about
 it:
 
 ```
-~/.js/sessions/
+~/.js/var/sessions/
   -home-ronald-rump-js/
     repl-2026-09-29-08-02/
       session.jsonl                the record (source of truth, append-only)
@@ -54,7 +54,7 @@ it:
     merrygoround6969420/           a named chat, its name as given
 ```
 
-- An agent greps `~/.js/sessions/-home-ronald-rump-js/*/session.txt`. A prefix
+- An agent greps `~/.js/var/sessions/-home-ronald-rump-js/*/session.txt`. A prefix
   glob (`-home-ronald-rump-js*`) covers a whole tree, like `dir:~/js/**`.
 - Generated names are `<kind>-YYYY-MM-DD-HH-MM`, `-2` for a second in that
   minute: readable, no hex, and `ls` order is time order within a kind.
@@ -196,7 +196,7 @@ searched only while `a` is on.
 | `model:*qwen*` | any message stamped with a matching model |
 
 Terms combine with AND. The index is an SQLite FTS5 table under
-`~/.js/cache/`, updated as sessions are written.
+`~/.js/var/cache/`, updated as sessions are written.
 
 ### Last lines
 
@@ -291,7 +291,7 @@ How it is built (`js/jail.py`):
   filesystem mount, and every other mount that shows one of those (a home on a
   btrfs subvolume is also under the mount of the whole filesystem). Other
   users' homes on this box alias the operator's, so all of `/home` goes.
-- `/tmp` and `~/.js/tmp` are directories under `~/.js/state/jail/<pid>-…`,
+- `/tmp` and `~/.js/tmp` are directories under `~/.js/var/cache/jail/<pid>-…`,
   bound in the jail and also at their own path. They last for the js
   process, so a file one command leaves in `/tmp` is there for the next. The
   file tools map `/tmp/…` and `~/.js/tmp/…` to them, and `call_tool` maps

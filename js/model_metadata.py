@@ -1,6 +1,6 @@
 """Dynamic model capability lookup backed by models.dev data.
 
-js keeps its own writable mirror of the models.dev catalog under ~/.js/cache.
+js keeps its own writable mirror of the models.dev catalog under ~/.js/var/cache.
 The bundled DB from the installed package is only the seed. A lookup uses the
 catalog there is. When that one is older than MODEL_CATALOG_AGE_MAX (8 hours
 by default) and MODEL_CATALOG_AUTO_REFRESH is on, a detached process

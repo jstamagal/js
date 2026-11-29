@@ -73,7 +73,7 @@ def test_the_mapping_names_paths_and_touches_nothing(tmp_path):
     home = paths.home()
     assert not home.exists()
     project = Path("/home/me/my_proj")
-    assert paths.chat_dir(project, "repl", STARTED) == home / "sessions" / "-home-me-my-proj" / "repl-2026-11-28-15-35"
+    assert paths.chat_dir(project, "repl", STARTED) == home / "var" / "sessions" / "-home-me-my-proj" / "repl-2026-11-28-15-35"
     assert paths.chat_dir(project, "prompt", STARTED, 3).name == "prompt-2026-11-28-15-35-3"
     chat = paths.chat_dir(project, "repl", STARTED)
     assert paths.subagent_dir(chat, "meta:creator", 2) == chat / "agents" / "meta-creator-02"
@@ -82,7 +82,7 @@ def test_the_mapping_names_paths_and_touches_nothing(tmp_path):
     assert paths.undo_copy_path(chat, Path("/etc/hosts"), STARTED, 2) == chat / "undo" / "@" / "etc" / "hosts" / "15.35.49-2"
     digest = "a" * 64
     assert paths.image_path(chat, digest) == chat / "images" / digest
-    assert paths.shared_image_path(digest).parent == home / "cache" / "images"
+    assert paths.shared_image_path(digest).parent == home / "var" / "cache" / "images"
     assert paths.tool_results_dir(chat) == chat / "tool-results"
     assert not home.exists()
 
@@ -90,11 +90,14 @@ def test_the_mapping_names_paths_and_touches_nothing(tmp_path):
 def test_a_fresh_home_has_the_layout_and_nothing_else(tmp_path):
     paths.ensure_home()
     home = paths.home()
-    made = sorted(str(path.relative_to(home)) for path in home.rglob("*"))
-    assert made == sorted(str(directory.relative_to(home)) for directory in paths.layout_dirs())
-    assert {"jsrc"} | {d.name for d in home.iterdir()} >= {"agents", "skills", "commands", "toolbox", "custom",
-                                                          "auth", "config", "sessions", "state", "logs", "cache",
-                                                          "work", "worktrees"}
+    made = {path.relative_to(home) for path in home.rglob("*")}
+    skeleton = {directory.relative_to(home) for directory in paths.layout_dirs()}
+    assert made == skeleton | {parent for rel in skeleton for parent in rel.parents if parent != Path(".")} | {
+        Path("agents"), Path("skills")}
+    assert sorted(entry.name for entry in home.iterdir()) == [
+        "agents", "bin", "etc", "home", "lib", "skills", "tmp", "var"]
+    assert os.readlink(home / "agents") == "etc/agents" and os.readlink(home / "skills") == "lib/skills"
+    assert sorted(entry.name for entry in (home / "var").iterdir()) == ["cache", "lib", "log", "sessions"]
 
 
 # --- names ---------------------------------------------------------------------
@@ -257,7 +260,7 @@ def test_a_chat_keeps_its_whole_footprint_in_its_directory(tmp_path, monkeypatch
     elsewhere = [path for path in set(_files(home)) - before
                  if not path.is_relative_to(chat)
                  and not path.is_relative_to(paths.cache_root())
-                 and path != paths.state_root() / agent / "latest.json"
+                 and path != paths.agent_cache_dir(agent) / "latest.json"
                  and not path.is_relative_to(work)]
     assert elsewhere == []
     assert not list(paths.logs_root().rglob("*.log"))
@@ -285,7 +288,7 @@ def _old_home() -> dict[Path, bytes]:
         "logins/models-cache.json": b"{}",
         ".env": b"KEY=1\n",
         "keys": b"bind c-x submit\n",
-        "tmp/scratch.txt": b"junk",
+        "cache/tmp/scratch.txt": b"junk",
     }
     for rel, data in old.items():
         (home / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -298,7 +301,7 @@ def test_an_old_layout_home_is_left_byte_identical(tmp_path, monkeypatch, capsys
     monkeypatch.setenv("JS_MODEL", "offline-test-model")
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=project))
     old = _old_home()
-    os.utime(paths.home() / "tmp" / "scratch.txt", (0, 0))
+    os.utime(paths.home() / "cache" / "tmp" / "scratch.txt", (0, 0))
     _scripted_model(monkeypatch, [([], "done")])
 
     assert js(monkeypatch, "--list-sessions", "--json") == 0
@@ -309,4 +312,4 @@ def test_an_old_layout_home_is_left_byte_identical(tmp_path, monkeypatch, capsys
     assert {path: path.read_bytes() for path in old} == old
     assert not [entry for entry in (listed if isinstance(listed, list) else listed.get("sessions", []))
                 if "ab12" in json.dumps(entry)]
-    assert sum(1 for line in err.splitlines() if "old layout" in line) == 1
+    assert sum(1 for line in err.splitlines() if "layout before etc/ and var/" in line) == 1

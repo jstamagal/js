@@ -290,7 +290,7 @@ def test_both_finish_failing_restores_the_existing_agent_yaml_bytes(tmp_path, mo
 def test_mcp_globs_and_project_agents_survive_a_partial_registry(tmp_path, monkeypatch):
     """Entries the registry cannot see are not proven dead."""
     project = tmp_path / "project"
-    _agent(project / ".js" / "agents", "local_helper", {"01-prompt.md": "H\n"})
+    _agent(project / ".js" / "etc" / "agents", "local_helper", {"01-prompt.md": "H\n"})
     (project / ".git").mkdir()
     monkeypatch.chdir(project)
     root = tmp_path / "agents"

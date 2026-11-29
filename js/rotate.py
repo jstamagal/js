@@ -8,7 +8,7 @@ swarm run's members included) whose newest session file, its subagent runs'
 included, was last modified in AGE: every file of the chat's directory, the
 subagent runs inside it included, except its `images/` (hard links of the
 shared store, compressed already) and files already compressed (`.xz`,
-`.zst`, ...). They land at the same paths under `archive/sessions/`. The
+`.zst`, ...). They land at the same paths under `var/archive/sessions/`. The
 chat's lock files that nothing holds are removed from the lock directory.
 Then every file under `paths.logs_root()`, the logs that belong to no chat,
 whose own modification time falls in AGE.

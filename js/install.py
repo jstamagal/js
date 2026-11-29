@@ -1,8 +1,8 @@
 """What `just install` asks the operator: the keys js uses and a provider for
 the default model.
 
-Each key in `KEYS` that is in neither the environment nor ~/.js/.env is asked
-for in the terminal; an answer is appended to ~/.js/.env, which is kept at mode
+Each key in `KEYS` that is in neither the environment nor ~/.js/etc/auth/.env is asked
+for in the terminal; an answer is appended to ~/.js/etc/auth/.env, which is kept at mode
 600, and Enter skips the key. When the `MODEL` js starts with has no
 provider to run on, the operator can add a provider through the login flow.
 A rerun asks only about what is still missing. Without a terminal nothing is

@@ -244,7 +244,7 @@ def test_removed_and_abbreviated_flags_are_unknown(flag, capsys):
 
 def test_agent_listing_has_text_and_json_forms(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    agent = tmp_path / ".js" / "agents" / "local-agent"
+    agent = tmp_path / ".js" / "etc" / "agents" / "local-agent"
     agent.mkdir(parents=True)
     assert cli.main(["--list-agents"]) == 0
     assert "local-agent" in capsys.readouterr().out.splitlines()

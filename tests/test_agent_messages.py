@@ -23,7 +23,7 @@ def _agent(tmp_path, monkeypatch, files):
     monkeypatch.setenv("JS_DEFAULT_AGENT", "voice")
     monkeypatch.setenv("JS_MODEL", "offline-test-model")
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
-    directory = tmp_path / ".js" / "agents" / "voice"
+    directory = tmp_path / ".js" / "etc" / "agents" / "voice"
     directory.mkdir(parents=True)
     (directory / "00-prompt.md").write_text("SYSTEM", encoding="utf-8")
     for name, content in files.items():
@@ -374,7 +374,7 @@ def test_malformed_benchmark_reports_a_load_error(tmp_path, monkeypatch):
 
 def test_global_benchmark_agent_is_automatically_selected(tmp_path, monkeypatch):
     directory = _agent(tmp_path, monkeypatch, {"01-benchmark.md": "global benchmark"})
-    global_directory = Path.home() / ".js" / "agents" / "voice"
+    global_directory = Path.home() / ".js" / "etc" / "agents" / "voice"
     global_directory.parent.mkdir(parents=True)
     directory.rename(global_directory)
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
@@ -385,7 +385,7 @@ def test_global_benchmark_agent_is_automatically_selected(tmp_path, monkeypatch)
 
 def test_project_agent_does_not_read_lower_benchmark_files(tmp_path, monkeypatch):
     _agent(tmp_path, monkeypatch, {"01-user.md": "project opening", "01-agent.md": "project reply"})
-    global_directory = Path.home() / ".js" / "agents" / "voice"
+    global_directory = Path.home() / ".js" / "etc" / "agents" / "voice"
     global_directory.mkdir(parents=True)
     (global_directory / "01-benchmark.md").write_text("GLOBAL BENCHMARK", encoding="utf-8")
     requests = _model(monkeypatch, ["done"])

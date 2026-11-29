@@ -14,7 +14,7 @@ def _config(tmp_path, monkeypatch):
     monkeypatch.setenv("JS_DEFAULT_AGENT", "voice")
     monkeypatch.setenv("JS_MODEL", "offline-test-model")
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
-    agent = tmp_path / ".js" / "agents" / "voice"
+    agent = tmp_path / ".js" / "etc" / "agents" / "voice"
     agent.mkdir(parents=True)
     (agent / "00-prompt.md").write_text("SYSTEM")
     return from_env(session="conflict")

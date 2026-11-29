@@ -154,7 +154,7 @@ class Job:
         return _cron_escape(f"{CRON_TAG} {self.name} {self.home}")
 
     def log(self) -> Path:
-        return self.home / "logs" / "schedule" / f"{self.name}.log"
+        return self.home / "var" / "log" / "schedule" / f"{self.name}.log"
 
 
 def parse_at(at: str) -> tuple[int, int]:

@@ -64,7 +64,7 @@ def test_printed_continue_command_reproduces_custom_endpoint_and_overrides(tmp_p
 def test_continue_qualifies_saved_login_provider_and_agent(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     requests = _requests(monkeypatch)
-    agent = tmp_path / ".js" / "agents" / "recipe"
+    agent = tmp_path / ".js" / "etc" / "agents" / "recipe"
     agent.mkdir(parents=True)
     (agent / "01-prompt.md").write_text("Answer tersely.")
     (agent / "agent.yaml").write_text("tools: []\nsampling:\n  min_p: 0.07\n")

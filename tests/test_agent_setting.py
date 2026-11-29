@@ -52,7 +52,7 @@ def _home(monkeypatch, tmp_path: Path, js_agent: str | None) -> Path:
     if js_agent is not None:
         monkeypatch.setenv("JS_DEFAULT_AGENT", js_agent)
     for agent in AGENTS:
-        agent_dir = home / ".js" / "agents" / agent
+        agent_dir = home / ".js" / "etc" / "agents" / agent
         agent_dir.mkdir(parents=True)
         (agent_dir / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
         (agent_dir / "01-prompt.md").write_text(f"{agent}\n", encoding="utf-8")
@@ -66,7 +66,7 @@ def _agent_flag(argv: list[str]) -> str | None:
 
 
 def _sessions(tmp_path: Path) -> list[Path]:
-    return sorted((tmp_path / "home" / ".js" / "sessions").rglob("session.jsonl"))
+    return sorted((tmp_path / "home" / ".js" / "var" / "sessions").rglob("session.jsonl"))
 
 
 def _fake_stream_result(text: str) -> ModelStreamResult:
@@ -87,7 +87,7 @@ def test_config_resolves_agent_by_layer(monkeypatch, tmp_path, js_agent, argv, e
     cfg = from_env(save_session=False, agent_id=_agent_flag(argv))
 
     assert cfg.agent_id == expected
-    assert tmp_path / "home" / ".js" / "agents" / expected in cfg.prompts_dir
+    assert tmp_path / "home" / ".js" / "etc" / "agents" / expected in cfg.prompts_dir
 
 
 def test_extra_agent_beats_env(monkeypatch, tmp_path):
@@ -139,7 +139,7 @@ def test_session_key_derives_from_the_resolved_agent(monkeypatch, tmp_path, js_a
 
     [session] = _sessions(tmp_path)
     expected_file = (
-        tmp_path / "home" / ".js" / "sessions" / session_store.slug(project)
+        tmp_path / "home" / ".js" / "var" / "sessions" / session_store.slug(project)
         / derive_session_name(expected, project, 'job-7') / "session.jsonl"
     )
     assert session == expected_file

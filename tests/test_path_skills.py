@@ -18,7 +18,7 @@ SELECTION = ['read:eager', 'write:eager', 'patch:eager', 'skill:lazy']
 
 
 def _skill(root: Path, name: str, frontmatter: str) -> Path:
-    path = root / '.js' / 'skills' / name / 'SKILL.md'
+    path = root / '.js' / 'lib' / 'skills' / name / 'SKILL.md'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f'---\nname: {name}\ndescription: {name} rules.\n{frontmatter}---\nBody of {name}.\n')
     return path

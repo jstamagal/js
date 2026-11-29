@@ -69,7 +69,7 @@ def test_original_turn_failure_is_not_hidden_by_requested_stats(tmp_path, monkey
 @pytest.mark.parametrize("interrupt, expected", [(False, 1), (True, 130)])
 def test_benchmark_stats_failure_preserves_interrupted_status(tmp_path, monkeypatch, capsys, interrupt, expected):
     monkeypatch.chdir(tmp_path)
-    agent = tmp_path / ".js" / "agents" / "stats-check"
+    agent = tmp_path / ".js" / "etc" / "agents" / "stats-check"
     agent.mkdir(parents=True)
     (agent / "01-prompt.md").write_text("Answer tersely.")
     (agent / "01-benchmark.md").write_text("question")

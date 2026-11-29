@@ -35,7 +35,7 @@ def replay(monkeypatch, tmp_path):
             "TRANSCRIPT_LOG=off",
         )),
     )
-    prompts = tmp_path / ".js" / "agents" / "replay"
+    prompts = tmp_path / ".js" / "etc" / "agents" / "replay"
     prompts.mkdir(parents=True)
     (prompts / "01-prompt.md").write_text("SYSTEM\n")
     cfg = replace(cfg, prompts_dir=prompts, project_dir=tmp_path)

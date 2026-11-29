@@ -22,7 +22,7 @@ def _debug_records(path: Path) -> list[dict]:
 def make_cfg(tmp_path: Path) -> Config:
     return Config(
         agent_id="repl-agent",
-        agent_dir=tmp_path / ".js" / "sessions" / "repl-agent",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "repl-agent",
         model="offline-test-model",
         provider_id=None,
         provider_base_url=None,
@@ -35,9 +35,9 @@ def make_cfg(tmp_path: Path) -> Config:
         fetch_timeout_s=5,
         debug_log=None,
         trace=False,
-        history_file=tmp_path / ".js" / "sessions" / "repl-agent" / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "repl-agent",
-        session_file=tmp_path / ".js" / "sessions" / "repl-agent" / "repl" / "session.jsonl",
+        history_file=tmp_path / ".js" / "var" / "sessions" / "repl-agent" / ".history",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "repl-agent",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "repl-agent" / "repl" / "session.jsonl",
         prompts_dir=tmp_path / "prompts" / "repl-agent",
     )
 
@@ -183,15 +183,13 @@ def test_repl_input_hook_error_records_debug_telemetry(monkeypatch, tmp_path):
 
 def test_repl_set_runtime_debug_enables_later_event_telemetry(monkeypatch, tmp_path):
     cfg = make_cfg(tmp_path)
-    state_root = tmp_path / ".js" / "state"
-    debug_log = state_root / cfg.agent_id / "debug.log"
+    debug_log = cfg.session_file.parent / paths.EVENTS_LOG
     cfg.prompts_dir.mkdir(parents=True)
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
 
     def run_turn_stub(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(paths, "state_root", lambda: state_root)
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
     run_async(monkeypatch, cfg, ["/set DEBUG_LOG on", "/on input echo nope", "hello", "exit"], wait=True)
@@ -976,7 +974,7 @@ def test_repl_skill_command_sends_user_only_skill_and_rejects_unknown(monkeypatc
     cfg.prompts_dir.mkdir(parents=True)
     (cfg.prompts_dir / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (cfg.prompts_dir / "00-system.md").write_text("SYSTEM\n", encoding="utf-8")
-    skill = tmp_path / ".js" / "skills" / "secret" / "SKILL.md"
+    skill = tmp_path / ".js" / "lib" / "skills" / "secret" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("---\ndisable-model-invocation: true\n---\nuser-only body\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)

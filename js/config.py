@@ -142,14 +142,14 @@ class Config(_turn_settings.ConfigSettings):
     A program can build one in code instead: ``model`` is the one required
     argument, and every other field has a default. Built that way, the
     session file is os.devnull, so no session is written; ``agent_dir`` is
-    the agent's state directory, not created. ``prompts_dir`` is what the
+    the agent's cache directory (`paths.agent_cache_dir`), not created. ``prompts_dir`` is what the
     agent's prompt is assembled from: the agent's directories in
     ``prompt_roots`` (`paths.agent_dirs`), or with no roots its stock agent
     directory. The per-turn settings are the `defaults/jsrc` values unless
     ``settings`` holds them."""
 
     agent_id: str = field(default_factory=lambda: _settings.default_value("DEFAULT_AGENT"))
-    agent_dir: Path = None  # type: ignore[assignment]  # None: the agent's state directory
+    agent_dir: Path = None  # type: ignore[assignment]  # None: the agent's cache directory
     model: str = field(default_factory=_require_model)
     provider_id: str | None = None       # explicit js provider id (e.g. "deepseek")
     provider_base_url: str | None = None # explicit provider base URL
@@ -185,7 +185,7 @@ class Config(_turn_settings.ConfigSettings):
 
     def __post_init__(self) -> None:
         if self.agent_dir is None:
-            object.__setattr__(self, "agent_dir", _paths.state_root() / self.agent_id)
+            object.__setattr__(self, "agent_dir", _paths.agent_cache_dir(self.agent_id))
         if self.prompts_dir is None:
             object.__setattr__(self, "prompts_dir", _paths.agent_dirs(self.agent_id, self.prompt_roots)
                                if self.prompt_roots else _paths.defaults_dir() / "agents" / _paths.agent_path(self.agent_id))
@@ -229,6 +229,15 @@ def chat_kind_for(mode: str | None) -> str:
     return _MODE_KINDS.get(mode or "", "prompt")
 
 
+def events_log(session_file: Path, agent_id: str) -> Path:
+    """Where DEBUG_LOG records every internal event: the chat's
+    `events.jsonl`, or for a run that saves no chat
+    `var/log/<agent>/events.jsonl`."""
+    if Path(session_file) == Path(os.devnull):
+        return _paths.logs_root() / agent_id / _paths.EVENTS_LOG
+    return _session_store.chat_of(Path(session_file)) / _paths.EVENTS_LOG
+
+
 def _reserve_session(agent_dir: Path, sessions_dir: Path, kind: str) -> Path:
     path = _session_store.claim(sessions_dir, kind)
     _session_store.write_latest(agent_dir, path)
@@ -263,7 +272,7 @@ def _existing_tail_match(root: Path, relative_path: Path, resolved_root: Path, f
     """Find an existing chat named by the trailing components of *relative_path*.
 
     `<chat>`, `<project>/<chat>` and a whole pasted
-    `~/.js/sessions/<project>/<chat>/session.jsonl` all name one chat, because
+    `~/.js/var/sessions/<project>/<chat>/session.jsonl` all name one chat, because
     that is how the flag reads to anyone pasting a path back out of `--list`.
     Without this, the leading components are taken literally and mkdir'd, so the
     paste silently opens an empty session instead of the one it names.
@@ -620,11 +629,11 @@ def from_env(
     mcp = None if options.skips_mcp else mcp_config.resolve(js_root_settings, agent_id)
 
     # Sessions are filed by the project js started in; what belongs to the
-    # agent across directories (its latest session) lives in its state dir.
-    # The REPL's prompt history is one file for every agent.
+    # agent across directories (its latest session) is in its cache directory,
+    # made when something is written there. The REPL's prompt history is one
+    # file for every agent.
     sessions_dir = _session_store.project_folder(project_dir) if sessions_dir is None else Path(sessions_dir)
-    state_dir = _paths.state_root() / agent_id
-    state_dir.mkdir(parents=True, exist_ok=True)
+    state_dir = _paths.agent_cache_dir(agent_id)
     history_setting = _settings.knob(js_root_settings, "HISTORY_FILE")
     history_file = Path(history_setting).expanduser() if history_setting else _paths.prompt_history_file()
 
@@ -641,7 +650,7 @@ def from_env(
         session_file = _reserve_session(state_dir, sessions_dir, chat_kind)
     else:
         session_file = Path(os.devnull)
-    debug = state_dir / "debug.log" if runtime_debug else None
+    debug = events_log(session_file, agent_id) if runtime_debug else None
 
     instruction_files = (() if options.skips_agents_md else instruction_files_for(
         project_dir,

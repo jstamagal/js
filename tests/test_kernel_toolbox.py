@@ -85,8 +85,8 @@ def save_global(cwd: Path, name: str, body: str, **options) -> str:
 
 
 def project_toolbox(cwd: Path) -> Path:
-    """The project's own `.js/toolbox`, made: local saves now go there."""
-    directory = Path(cwd) / ".js" / "toolbox"
+    """The project's own `.js/bin`, made: local saves now go there."""
+    directory = Path(cwd) / ".js" / "bin"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -854,7 +854,7 @@ def test_image_output_lands_in_an_artifact_file_named_in_the_result(ctx):
     saved = Path(line.removeprefix("IMAGE "))
     assert saved.is_file()
     assert saved.read_bytes().startswith(b"\x89PNG")
-    assert saved.parent.parent == paths.kernel_state_root()
+    assert saved.parent.parent == paths.kernel_dir(ctx.chat_dir)
     assert not (Path(ctx.cwd) / ".js").exists()
 
 
@@ -872,7 +872,7 @@ def test_the_kernels_own_stderr_goes_to_a_log_file_not_the_operators_screen(ctx,
         code="1 + 1", verbosity="verbose", context=ctx))
 
     log = ctx.kernel_session.log_path.read_text(encoding="utf-8")
-    assert ctx.kernel_session.log_path.parent.parent == paths.kernel_state_root()
+    assert ctx.kernel_session.log_path.parent.parent == paths.kernel_dir(ctx.chat_dir)
     assert "KERNEL-BOOT-MARK" in log
     assert "KERNEL-BOOT-MARK" not in screen
 

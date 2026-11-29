@@ -1,8 +1,8 @@
-"""Markdown commands: `~/.js/commands/NAME.md` is the command `/NAME`.
+"""Markdown commands: `~/.js/etc/commands/NAME.md` is the command `/NAME`.
 
 Typing `/NAME args` sends the file's body as the user message, with the
 arguments substituted in (pi's prompt templates). A project's
-`.js/commands/NAME.md` shadows the global one of the same name. Optional YAML
+`.js/etc/commands/NAME.md` shadows the global one of the same name. Optional YAML
 frontmatter may give a `description`; without one, the body's first non-blank
 line describes the command.
 
@@ -45,9 +45,9 @@ class PromptCommand:
 
 def command_dirs(project_dir: Path) -> tuple[Path, ...]:
     """Where commands live, lowest layer first: global, then each project
-    `.js/commands` from the root down to ``project_dir``."""
+    `.js/etc/commands` from the root down to ``project_dir``."""
     homes = (paths.global_commands_dir(),) if paths.uses_home(project_dir) else ()
-    return (*homes, *(directory / "commands" for directory in paths.project_dirs(project_dir)))
+    return (*homes, *(directory / paths.COMMANDS_REL for directory in paths.project_dirs(project_dir)))
 
 
 def _split_frontmatter(text: str) -> tuple[dict, str]:

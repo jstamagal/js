@@ -1,4 +1,4 @@
-"""`~/.js/commands/NAME.md` is `/NAME`: the line sends the file's text with
+"""`~/.js/etc/commands/NAME.md` is `/NAME`: the line sends the file's text with
 $1 / $@ / ${N:-default} filled from its arguments, and Tab completes the name."""
 
 from __future__ import annotations
@@ -53,11 +53,11 @@ def dirs(monkeypatch, tmp_path):
     home = tmp_path / "home"
     project = tmp_path / "project"
     monkeypatch.setenv("HOME", str(home))
-    (home / ".js" / "commands").mkdir(parents=True)
-    (project / ".js" / "commands").mkdir(parents=True)
+    (home / ".js" / "etc" / "commands").mkdir(parents=True)
+    (project / ".js" / "etc" / "commands").mkdir(parents=True)
     (project / ".git").mkdir()
     monkeypatch.chdir(project)
-    return home / ".js" / "commands", project / ".js" / "commands"
+    return home / ".js" / "etc" / "commands", project / ".js" / "etc" / "commands"
 
 
 def test_global_and_project_commands_are_found_and_project_wins(dirs, tmp_path):
@@ -167,7 +167,7 @@ def repl(monkeypatch, tmp_path):
         cli.main(["--session", SESSION])
         return sent
 
-    commands = tmp_path / ".js" / "commands"
+    commands = tmp_path / ".js" / "etc" / "commands"
     commands.mkdir(parents=True)
     return run, commands
 

@@ -46,6 +46,8 @@ def test_init_makes_a_repository_and_the_skeleton(project):
     assert (project / ".js/jsrc").read_bytes() == b""
     for name in init_cli.PROJECT_DIRS:
         assert (project / ".js" / name).is_dir()
+    for name, target in paths.LAYER_LINKS:
+        assert (project / ".js" / name).readlink() == target
 
 
 def test_init_inside_a_repository_does_not_run_git_init(project, monkeypatch):
@@ -71,13 +73,13 @@ def test_init_twice_changes_nothing(project):
 
 
 def test_init_leaves_existing_parts_alone_and_fills_the_rest(project):
-    (project / ".js/agents").mkdir(parents=True)
+    (project / ".js/etc/agents").mkdir(parents=True)
     (project / ".js/jsrc").write_text("set MODEL mine/model\n")
     assert init_cli.run_init(full=False) == 0
     assert (project / ".js/jsrc").read_text() == "set MODEL mine/model\n"
     # An existing directory gets nothing added to it.
-    assert list((project / ".js/agents").iterdir()) == []
-    for name in ("skills", "commands", "toolbox"):
+    assert list((project / ".js/etc/agents").iterdir()) == []
+    for name in ("lib/skills", "etc/commands", "bin"):
         assert (project / ".js" / name / ".gitkeep").is_file()
 
 
@@ -155,7 +157,7 @@ def test_the_gitignore_ignores_secrets_and_local_settings_only(project):
     assert init_cli.run_init(full=True) == 0
     for rel in (".env", ".env.local", ".js/jsrc.local", "node_modules/x", "__pycache__/x.pyc", ".venv/x", "a.log"):
         assert _git(project, "check-ignore", "-q", rel).returncode == 0, rel
-    for rel in (".env.example", ".js/jsrc", ".js/agents/.gitkeep", ".js/toolbox/.gitkeep", "README.md", "LICENSE"):
+    for rel in (".env.example", ".js/jsrc", ".js/etc/agents/.gitkeep", ".js/bin/.gitkeep", "README.md", "LICENSE"):
         assert _git(project, "check-ignore", "-q", rel).returncode == 1, rel
 
 
@@ -173,7 +175,7 @@ def test_init_agent_makes_the_agent_in_the_home(project):
 def test_init_agent_respects_the_home_flag(project, tmp_path):
     other = tmp_path / "other-home"
     assert entry.main(["--home", str(other), "init", "agent", "dan"]) == 0
-    assert (other / "agents/dan/agent.yaml").is_file()
+    assert (other / "etc/agents/dan/agent.yaml").is_file()
 
 
 def test_init_agent_makes_a_nested_agent(project):
@@ -206,7 +208,7 @@ def test_init_agent_proceeds_over_a_stock_name(project):
 
 
 def test_a_home_scaffold_template_replaces_the_stock_one(project):
-    own = paths.home() / "scaffold/agent.yaml"
+    own = paths.etc_dir() / "scaffold/agent.yaml"
     own.parent.mkdir(parents=True)
     text = "# $$ and ${name} stay\ntools:\n  - read:eager\n"
     own.write_text(text)

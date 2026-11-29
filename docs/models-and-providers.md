@@ -68,7 +68,7 @@ Provider env overrides (always win over `jsrc` files):
   the base URL.
 - Model and key: everything between `://` and the last `@`. The text after the
   last colon is the key when `secret-patterns` (`defaults/secret-patterns`, or
-  `~/.js/secret-patterns`) calls it a secret; otherwise it stays in the model,
+  `~/.js/etc/secret-patterns`) calls it a secret; otherwise it stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
   `JS_API_KEY`. No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY`.
 - No `@`: the model is `JS_MODEL`; with no `JS_MODEL` it is an error.
@@ -106,8 +106,8 @@ js --models-edit deepseek      # curate only DeepSeek's already-cached model lis
 js --logout deepseek           # remove saved DeepSeek login and cached models
 ```
 
-Successful logins are saved in `~/.js/auth/logins.toml`, and the fetched
-model ids are cached in `~/.js/cache/models-cache.json`. Multiple providers
+Successful logins are saved in `~/.js/etc/auth/logins.toml`, and the fetched
+model ids are cached in `~/.js/var/cache/models-cache.json`. Multiple providers
 can be logged in at the same time. `--models-edit <provider>` opens the cached
 model checklist with every current entry selected and allows adding model ids
 without logging in, fetching, or making a model call. `--logout <provider>`
@@ -408,7 +408,7 @@ the models.dev catalog so wrappers like `deepseek-v4-pro:cloud` can still pick
 up the underlying model limits.
 
 js keeps a local writable mirror of the models.dev catalog in
-`~/.js/cache/modelsdotdev/`. Lookups use the catalog that is there and never
+`~/.js/var/cache/modelsdotdev/`. Lookups use the catalog that is there and never
 wait on models.dev. When it is more than 8 hours old (`MODEL_CATALOG_AGE_MAX`)
 a detached process downloads a new one and says nothing; lookups read it once
 it is in place. To refresh it now and see the result:

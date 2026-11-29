@@ -14,7 +14,7 @@ from js.memory import append_message, load_messages
 
 
 def _session_file(tmp_path):
-    found = list((tmp_path / ".js" / "sessions").rglob("session.jsonl"))
+    found = list((tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl"))
     assert len(found) == 1, found
     return found[0]
 

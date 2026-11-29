@@ -71,7 +71,7 @@ def test_chat_resumes_without_tools_env_or_project_instructions(resume, tmp_path
 
 def test_direct_prompt_resume_restores_chat_and_named_persona(tmp_path, monkeypatch):
     requests = _capture(monkeypatch, tmp_path)
-    agent = tmp_path / ".js" / "agents" / "chat-persona"
+    agent = tmp_path / ".js" / "etc" / "agents" / "chat-persona"
     agent.mkdir(parents=True)
     (agent / "01-prompt.md").write_text("NAMED_CHAT_PERSONA")
     assert cli.main(["--chat", "--agent", "chat-persona", "--session", "named-chat", "-p", "first"]) == 0

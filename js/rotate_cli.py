@@ -24,7 +24,7 @@ def main(argv: list[str]) -> int:
     args = p.parse_args(argv)
     if args.restore is not None and args.age is not None:
         p.error(msgs.ROTATE_RESTORE_WITH_AGE.text(age=args.age))
-    if home.has_old_layout():
+    if home.has_old_layout() or home.previous_layout():
         msgs.warn(msgs.ROTATE_OLD_LAYOUT, home=paths.home())
         return 1
     # The ROTATE_* settings this run reads take its --extra values.

@@ -104,7 +104,7 @@ def test_a_session_filed_under_its_start_directory_stays_findable(monkeypatch, t
 def test_prompts_see_the_project_name_and_root(monkeypatch, mono):
     root, package = mono
     monkeypatch.chdir(package)
-    agent = root / ".js" / "agents" / "scout"
+    agent = root / ".js" / "etc" / "agents" / "scout"
     agent.mkdir(parents=True)
     (agent / "01-prompt.md").write_text("%%CURRENT_PROJECT%%\n%%CURRENT_PROJECT_ROOT%%\n", encoding="utf-8")
     cfg = replace(from_env(save_session=False, agent_id="scout"), model="m")
@@ -114,7 +114,7 @@ def test_prompts_see_the_project_name_and_root(monkeypatch, mono):
 
 def test_outside_a_project_the_prompt_project_is_the_directory(monkeypatch, tmp_path):
     work = tmp_path / "scratch"
-    agent = work / ".js" / "agents" / "scout"
+    agent = work / ".js" / "etc" / "agents" / "scout"
     agent.mkdir(parents=True)
     monkeypatch.chdir(work)
     monkeypatch.setattr(paths, "global_agents_dir", lambda: agent.parent)
@@ -146,7 +146,7 @@ def test_an_isolated_directory_outside_git_is_its_own_namespace(monkeypatch, tmp
 def test_prompts_see_an_isolated_directory_as_the_project(monkeypatch, tmp_path):
     scratch = (tmp_path / "scratch").resolve()
     sub = scratch / "sub"
-    agent = scratch / ".js" / "agents" / "scout"
+    agent = scratch / ".js" / "etc" / "agents" / "scout"
     agent.mkdir(parents=True)
     sub.mkdir()
     (scratch / ".isolate").touch()

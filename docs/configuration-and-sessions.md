@@ -230,11 +230,11 @@ Files consulted, nearest first:
 1. `./.env`
 2. each parent directory's `.env`, up to the filesystem root, while
    `DOTENV_WALK_UP` is on (the default)
-3. `~/.js/.env`
+3. `~/.js/etc/auth/.env`
 
 The real process environment always wins, and the nearest file wins over a
 farther one: `TAVILY_API_KEY=x js ...` beats every file, and a project `.env`
-beats `~/.js/.env`. Nothing is ever overwritten — only unset names are
+beats `~/.js/etc/auth/.env`. Nothing is ever overwritten — only unset names are
 filled. `-C DIR` is applied first, so the walk starts at `DIR`.
 
 Format: `KEY=value` per line, optionally after `export` and spaces or
@@ -335,7 +335,7 @@ run or session.
 output is unset, the runtime asks models.dev for the active model limit and
 otherwise leaves the provider cap alone.
 `--refresh-model-catalog` forces an immediate refresh of js's local models.dev
-mirror, writes the refreshed timestamp under `~/.js/cache/`, and exits unless you
+mirror, writes the refreshed timestamp under `~/.js/var/cache/`, and exits unless you
 also requested another action such as `--prompt`.
 
 ## Agent Directories
@@ -350,95 +350,117 @@ project.
   JS.md                  # always-on operator context, whatever dir js runs in
   JS.local.md
   tools.yaml
-  agents/<agent_id>/     # global agent prompts
-  commands/              # markdown commands, /NAME
-  skills/
-  toolbox/               # global tools flat at the top (*.py)
-    <project>/           # a project's shelf: its local saves, when it has no .js/toolbox
-  custom/                # the add-in layer the shipped agents include
-  auth/
-    logins.toml
-    .env
-  config/
+  bin/                   # global tools flat at the top (*.py)
+    <project>/           # a project's shelf: its local saves, when it has no .js/bin
+  etc/
+    agents/<agent_id>/   # global agent prompts
+    commands/            # markdown commands, /NAME
+    auth/
+      logins.toml
+      .env
     themes/
     keybindings          # key bindings (KEYBINDS_FILE), read at REPL start
-  sessions/
-    history.jsonl        # every prompt sent at a REPL prompt (HISTORY_FILE)
-    <project>/           # the project root, / and _ as - (~/js -> -home-me-js)
-      <chat>/            # one chat: repl-2026-11-28-15-35, or the name it was given
-        session.jsonl    # the record, append-only
-        session.txt      # its readable transcript
-        screen.log       # what the terminal showed (TRANSCRIPT_LOG)
-        debug.log        # requests and responses (REQUEST_LOG)
-        compactions/     # compaction flights
-        undo/            # copies of files as they were before an edit
-        undo.jsonl       # the order of those copies and what each one is
-        reads.json       # what the model has read, for read-before-write
-        images/          # images the chat sent: hard links of cache/images
-        tool-results/    # results too large to inline
-        agents/<name>-NN/   # each subagent run the chat started, the same shape
-      swarm-<time>/      # a swarm run: one chat directory per member
-        <member>/
-  state/
-    <agent_id>/debug.log
-    <agent_id>/latest.json   # the agent's latest chat, for --last
-    <agent_id>/run.lock
-    kernel/<run>/        # kernel.log and rich-output images
-    jail/                # the jail's private directories
-    commit-backups/
-  logs/                  # logs that belong to no chat (a run that saves none)
-  cache/                 # only what js can rebuild exactly
-    modelsdotdev/
-    models-cache.json    # the model lists the logins' servers reported
-    sessions.sqlite      # the picker's catalog and search index
-    images/<sha256>      # one copy of each image a chat sent
-    tmp/                 # js scratch; entries a day old are removed at start
-  work/
+    custom/              # the add-in layer the shipped agents include
+    help/ fset ...       # a file here replaces the stock one of the same relative path
+  lib/
+    skills/
+  var/
+    sessions/
+      history.jsonl      # every prompt sent at a REPL prompt (HISTORY_FILE)
+      <project>/         # the project root, / and _ as - (~/js -> -home-me-js)
+        <chat>/          # one chat: repl-2026-11-28-15-35, or the name it was given
+          session.jsonl  # the record, append-only
+          session.txt    # its readable transcript
+          screen.log     # what the terminal showed (TRANSCRIPT_LOG)
+          debug.log      # requests and responses (REQUEST_LOG)
+          events.jsonl   # every internal event (DEBUG_LOG)
+          compactions/   # compaction flights
+          undo/          # copies of files as they were before an edit
+          undo.jsonl     # the order of those copies and what each one is
+          reads.json     # what the model has read, for read-before-write
+          images/        # images the chat sent: hard links of var/cache/images
+          tool-results/  # results too large to inline
+          kernel/<run>/  # kernel.log and rich-output images
+          plans/         # the plan tool
+          probes/browser/ probes/terminal/   # browser_probe runs, terminal_snapshot images
+          agents/<name>-NN/   # each subagent run the chat started, the same shape
+        swarm-<time>/    # a swarm run: one chat directory per member
+          <member>/
+    log/                 # logs that belong to no chat
+      <agent>/           # a run that saves no chat: request trace, events, compactions
+      transcript/<agent>/  # its screen log
+      kill.log           # every process tree js killed (KILL_LOG_FILE)
+      schedule/<name>.log  # a scheduled job's output
+    cache/               # what js can rebuild exactly or needs only while it runs
+      modelsdotdev/
+      models-cache.json  # the model lists the logins' servers reported
+      sessions.sqlite    # the picker's catalog and search index
+      images/<sha256>    # one copy of each image a chat sent
+      agents/<agent>/latest.json   # the agent's latest chat, for --last
+      agents/<agent>/run.lock      # --lock
+      jail/              # the jail's private directories
+    lib/                 # state that belongs to no chat
+      commit-backups/    # uncommitted work js --commit copied aside
+      notes/             # :n and :w
+      plans/ probes/     # what the plan and probe tools wrote in a run that saves no chat
+    archive/             # what js rotate compressed, mirroring var/
+  tmp/                   # js scratch; entries a day old are removed at start
+  home/
     <agent>/<chat>/      # the workspace a chat's agent is given ($JS_WORK); -2 when taken
-    notes/               # :n and :w
-  worktrees/
-  plans/                 # the plan tool
-  probes/
-    browser/             # browser_probe runs
-    terminal/            # terminal_snapshot images
+  agents -> etc/agents   # links, so ~/.js/agents/<name> keeps working
+  skills -> lib/skills
 ```
+
+A project's `.js/` is a layer with the same names for what it has: `jsrc`,
+`jsrc.local`, `JS.md`, `tools.yaml`, `etc/agents/`, `etc/commands/`,
+`lib/skills/`, `bin/`, and the two links. It holds no `var/`, `tmp/` or
+`home/`: a project's chats are filed in the home's `var/sessions/<project>/`.
+A project `.js/` still in the shape before `etc/` and `lib/` (a real
+`agents/`, `skills/`, `commands/` or `toolbox/` directory at its top) gets one
+line on stderr at each start saying so, and js does not read those directories.
 
 Running js from the home directory makes `~/.js` the project `.js/` too; its
 `jsrc` then loads once, as the global layer.
 
-Every start creates each directory of the layout above that is missing
-(`paths.layout_dirs`, which is also what `js init` lays). js moves, renames
-and rewrites nothing else in a home. A home whose `sessions/` holds session
-files of the layout before one directory per chat (`sessions/<project>/<id>.jsonl`)
-gets one line on stderr at each start saying so; js does not read them.
+Every start makes the skeleton: `bin/`, `etc/agents/`, `lib/skills/`,
+`var/sessions/`, `var/log/`, `var/cache/`, `var/lib/`, `tmp/`, `home/` and the
+two links when their names are free (`paths.layout_dirs`, which is also what
+`js init` lays). Every other directory is made by the code that first writes
+into it; a missing one reads as empty. js moves, renames and rewrites nothing
+else in a home. A home in the layout before `etc/` and `var/` (top-level
+`sessions/`, `auth/`, `cache/`, `state/`, `work/` and the rest, or real
+`agents/` and `skills/` directories) gets one line on stderr at each start
+naming those directories; js does not read them. A home whose `var/sessions/`
+holds session files of the layout before one directory per chat
+(`<project>/<id>.jsonl`) is noted the same way.
 
 A chat's whole footprint is its directory. The exceptions are the files
 that belong to no single chat: the agent's `latest.json`, the shared image
-copies and the search index under `cache/`, the prompt history, and the
-chat's workspace under `work/`, which the chat records in its `workspace`
+copies and the search index under `var/cache/`, the prompt history, and the
+chat's workspace under `home/`, which the chat records in its `workspace`
 file (the path under the home) so a resume gets the same one.
 
 There are no lock files. A lock is the kernel's `flock` on what it guards
 (`js.oslock`): a chat's directory, held shared by each process in the chat
 and alone by a subagent or swarm worker and by `js rotate` (a chat is live
 while its directory is held); its `session.jsonl`, held alone by a writer;
-its `undo.jsonl`, held while an undo id is taken; and the home's `sessions/`,
+its `undo.jsonl`, held while an undo id is taken; and the home's `var/sessions/`,
 held shared by every process that starts a chat, for as long as it runs.
-Deleting `cache/` at any time loses only what js rebuilds.
+Deleting `var/cache/` at any time loses only what js rebuilds.
 
-`js init -b` and `-a` hold `sessions/` alone through the check and the move,
+`js init -b` and `-a` hold `var/sessions/` alone through the check and the move,
 and refuse while any chat in the home is held, any process holds the home, or
 another process has a file in it open (a js of the layout before, which
 holds no lock).
 
-The per-agent `state/` directory is created when an agent runs. The agent id is
-validated (`^[A-Za-z0-9_-]+$`) *before* any directory is created, so a bad id
-never leaves stray files.
+The per-agent `var/cache/agents/<agent>/` directory is created when something
+is written there. The agent id is validated (`^[A-Za-z0-9_-]+$`) *before* any
+directory is created, so a bad id never leaves stray files.
 
 ### Agent prompts
 
-Agent prompts are discovered from stock `defaults/agents/`, global `~/.js/agents/`,
-and each project `.js/agents/` in the chain. The nearest layer holding an agent's
+Agent prompts are discovered from stock `defaults/agents/`, global `~/.js/etc/agents/`,
+and each project `.js/etc/agents/` in the chain. The nearest layer holding an agent's
 directory supplies the whole agent; lower copies of it are not read.
 
 Two layers are prepended to every main-agent and subagent system prompt,
@@ -464,11 +486,11 @@ entries in `noun:modifier` form, and optional `model:`, `secondary_model:`,
 ## Session Resolution
 
 Chats are filed by the project js started in:
-`~/.js/sessions/<project>/<chat>/`, where `<project>` is the project root (the
+`~/.js/var/sessions/<project>/<chat>/`, where `<project>` is the project root (the
 project chain's root: the nearest `.git`, lifted out of a submodule), else the
 directory js started in, as an absolute path with `/` and `_` replaced by
 `-`. A run in `~/js/js/toolkit` files its chats in
-`~/.js/sessions/-home-me-js/`; each start record holds the directory the run
+`~/.js/var/sessions/-home-me-js/`; each start record holds the directory the run
 started in (`cwd`).
 
 When the repository root is your home directory, sessions are filed by the
@@ -551,12 +573,12 @@ expensive throwaway choice because the next run cannot resume and must re-read
 context.
 
 An absolute session path is accepted only when it names an existing chat
-under `~/.js/sessions`, its directory or its `session.jsonl`. Relative
+under `~/.js/var/sessions`, its directory or its `session.jsonl`. Relative
 traversal is rejected after resolution.
 
 A subagent run is filed inside the chat that started it, as
 `<chat>/agents/<agent>-NN/`, numbered from 01 per agent; its start record
-names its parent by the parent's path under `~/.js/sessions`
+names its parent by the parent's path under `~/.js/var/sessions`
 (`parent_session`), so the link survives the home moving. The children of an
 unsaved run are not saved either.
 
@@ -628,7 +650,7 @@ screen stays until the search's scores come, the rows appear best score first
 as they are read, and a key other than one typed into the search waits for the
 list of the search typed.
 
-The list and the search read `~/.js/cache/sessions.sqlite`: each session's
+The list and the search read `~/.js/var/cache/sessions.sqlite`: each session's
 summary and an FTS5 table of its text. Every write to a session updates its
 entry (a turn's saves between tool batches wait for the turn's end). On open, a file whose size or mtime differs from its entry is read
 again, an entry whose file is gone is dropped, and a missing or unreadable
@@ -795,20 +817,20 @@ named chat). Nothing is moved; the line it prints names both chats.
 
 ## Rotation
 
-`js rotate [AGE]` moves old chats out of `sessions/`, and old logs that
-belong to no chat out of `logs/`, into `~/.js/archive/`, compressed, one
-archive file per original. The archive mirrors the home: a file's archive
-path is its path under the home, under `archive/`, with the compression
+`js rotate [AGE]` moves old chats out of `var/sessions/`, and old logs that
+belong to no chat out of `var/log/`, into `~/.js/var/archive/`, compressed, one
+archive file per original. The archive mirrors `var/`: a file's archive
+path is its path under `var/`, under `var/archive/`, with the compression
 suffix added, so a chat's directory is archived as files under
-`archive/sessions/<project>/<chat>/`.
+`var/archive/sessions/<project>/<chat>/`.
 
 ```
-~/.js/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl
-  -> ~/.js/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl.xz
-~/.js/sessions/-home-me-proj/repl-2026-10-01-12-00/screen.log
-  -> ~/.js/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/screen.log.xz
-~/.js/sessions/-home-me-proj/repl-2026-10-01-12-00/agents/explore-01/session.jsonl
-  -> ~/.js/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/agents/explore-01/session.jsonl.xz
+~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl
+  -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl.xz
+~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/screen.log
+  -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/screen.log.xz
+~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/agents/explore-01/session.jsonl
+  -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/agents/explore-01/session.jsonl.xz
 ```
 
 AGE is `ROTATE_AGE` (default `30d`) when the command names none. `30d` and `>30d`
@@ -817,16 +839,16 @@ within the last 7 days. Units are `h`, `d` and `w`. Nothing modified within
 `ROTATE_AGE_MIN` (default `1h`) is taken, whatever AGE says.
 `ROTATE_FORMAT` is `xz` (default) or `gz`.
 
-A rotation takes each chat in the project directories of `sessions/` (the
+A rotation takes each chat in the project directories of `var/sessions/` (the
 ones named `-...`, a swarm run's members each as a chat) whose newest session
 file, its subagent runs' included, was last modified in AGE: every file of
 the chat's directory but its `images/` (hard links of the shared copies,
 compressed already) and files already compressed, holding the chat's
 directory and its subagent runs' alone, and each of their records, from the
 first file to the last: a chat any process is in is skipped, and one opened
-while it rotates waits for it. Then it takes every file under `logs/` whose
+while it rotates waits for it. Then it takes every file under `var/log/` whose
 own modification time falls in AGE, except a file already compressed and
-anything under `logs/archive/`, each only while it can hold it alone: every
+anything under `var/log/archive/`, each only while it can hold it alone: every
 log writer holds its log shared, so a log is never unlinked under a writer.
 In a home that holds sessions of the layout before one directory per chat,
 `js rotate` and `js cleanup` of the home's workspaces do nothing and say why
@@ -893,10 +915,10 @@ and has a job of its own beside the default home's.
 - cron: one line in the crontab, tagged at its end with
   `# js schedule <job> <home>`. `--remove` and the listing find only lines
   carrying that tag; every other line is kept byte for byte. A crontab that
-  cannot be read is not written. Output goes to `<home>/logs/schedule/<job>.log`.
+  cannot be read is not written. Output goes to `<home>/var/log/schedule/<job>.log`.
 
 What is installed comes from `defaults/schedule/service`, `timer` and `cron`,
-found through the setup layers, so `~/.js/schedule/service` (and `timer`,
+found through the setup layers, so `~/.js/etc/schedule/service` (and `timer`,
 `cron`) replaces the stock file. They are `${NAME}` templates with `JOB`,
 `COMMAND`, `PATH`, `AT`, `HOUR`, `MINUTE` and `LOG`. The unit names, the
 service's first line naming the home and the cron tag are added by js, so an

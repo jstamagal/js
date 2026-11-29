@@ -14,9 +14,9 @@ just install
 It puts `js` and `wiki` on PATH in `~/.local/bin`, fetches js's pinned CLI
 binaries into `tools/bin` and the Chromium build `browser_probe` drives, and
 then asks for what is missing: each key js uses that is set neither in the
-environment nor in `~/.js/.env` (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
+environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
 `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
-`~/.js/.env` at mode 600, Enter skips), and a default model when the configured
+`~/.js/etc/auth/.env` at mode 600, Enter skips), and a default model when the configured
 one has no provider to run on: pick a saved login and one of its models, or add
 a provider through the login flow, and the pick is saved as `MODEL` in
 `~/.js/jsrc`. A rerun asks only about what is still missing. Without a terminal
@@ -258,8 +258,8 @@ handlers.
 alias's arguments; a command without `$*` gets them appended. `/alias -name`
 removes one. An alias cannot take the name of a built-in command.
 
-A markdown file `~/.js/commands/NAME.md` is the command `/NAME`, and a
-project's `.js/commands/NAME.md` shadows the global one. `/NAME args` sends
+A markdown file `~/.js/etc/commands/NAME.md` is the command `/NAME`, and a
+project's `.js/etc/commands/NAME.md` shadows the global one. `/NAME args` sends
 the file's text as the user message, with its placeholders filled from the
 arguments (split like a shell line; quotes group words): `$1`, `$2` ... one
 argument, empty when missing; `$@` or `$ARGUMENTS` all of them; `${N:-text}`
@@ -270,7 +270,7 @@ brings in is not substituted again. YAML frontmatter may give a
 completes the names. A built-in command or an alias of the same name wins.
 
 ```text
-$ cat ~/.js/commands/review.md
+$ cat ~/.js/etc/commands/review.md
 Review $1. Focus on ${2:-correctness}; list findings worst first.
 > /review js/cli.py "error paths"
 ```
@@ -429,7 +429,7 @@ newline, and Esc then `:` opens the ex line at the bottom:
 :nvim          any program on PATH runs on the buffer; it comes back unsent
 ```
 
-Notes and `:w` saves live in `~/.js/work/notes/`.
+Notes and `:w` saves live in `~/.js/home/notes/`.
 
 A line typed while a turn runs is handled by `STEER_MODE`:
 
@@ -465,7 +465,7 @@ first line of a command, a URL). Exchanges stack with no blank row between.
 On the REPL screen an exchange is redrawn in place as it changes, and Ctrl-O
 unfolds a folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
 a row, so every call is printed whole when it finishes, at every level but 0.
-A saved transcript keeps every call whole too. The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/themes/` first and then the built-ins; none is set by default. In
+A saved transcript keeps every call whole too. The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default. In
 a saved transcript every call is recorded on its own and its header starts
 with `>`, so `grep '] > shell'` finds every shell call made at `TOOLS_DISPLAY` 1 or
 higher (the `]` keeps `<USER>` lines out). Tool output, tool arguments and
@@ -501,7 +501,7 @@ The terminal must send bracketed paste, which every common terminal does.
 ### Prompt history and keys
 
 Every line sent at the REPL prompt is appended to one file
-shared by every run: `~/.js/state/history.jsonl` (`HISTORY_FILE`), one JSON
+shared by every run: `~/.js/var/sessions/history.jsonl` (`HISTORY_FILE`), one JSON
 object per line with `ts`, `cwd`, `session`, `agent` and `text`. Up walks
 every prompt, newest first; `HISTORY_ORDER cwd` walks the prompts typed in the
 current directory first, newest first, then the rest. **Ctrl-R** opens an
@@ -571,7 +571,7 @@ goes to stderr. The flags are mutually exclusive. See [Headless JSON](headless-j
 requested JSON form exits 2 and names the command.
 
 `js rotate [AGE]` moves sessions and logs not modified in AGE (default
-`ROTATE_AGE`, `30d`; `<7d` for the recent ones) to `~/.js/archive/`,
+`ROTATE_AGE`, `30d`; `<7d` for the recent ones) to `~/.js/var/archive/`,
 compressed one file per original under the same relative path. Rotated
 sessions are still listed, searched and resumed. `js rotate --restore
 [SESSION]` puts files back. Both take `--dry-run`. See
@@ -617,10 +617,12 @@ re-read context.
 ## Profiles And Stock Files
 
 `defaults/` ships jsrc, fset, agents, themes, tool descriptions, skills, help,
-snippets, secret-patterns and the `scaffold/` templates `js init` writes from. The home overrides a file at the same relative
-path; files you have not copied keep coming from stock. Empty files shadow too.
+snippets, secret-patterns and the `scaffold/` templates `js init` writes from. A file in the
+home's `etc/` overrides the stock file at the same relative path (`~/.js/etc/help/set.txt` for
+`defaults/help/set.txt`); everything else keeps coming from stock. Empty files shadow too.
 Names in listings union across layers. Agents and skills replace whole directories by name.
-Only jsrc, agents, skills, commands and toolbox use a project `.js/` layer.
+Only jsrc, agents (`etc/agents`), skills (`lib/skills`), commands (`etc/commands`) and tools
+(`bin`) use a project `.js/` layer.
 `defaults/jsrc`, home `jsrc`, project `jsrc`, project `jsrc.local`, env and
 `--extra` layer settings; `defaults/fset` loads before format lines in jsrc.
 
@@ -911,14 +913,16 @@ compares every file byte for byte with the moved home, through `b3sum` when it
 is on PATH, else sha256. If any of that fails the tarball is removed, the moved
 home is left whole and `js init` exits 1. Once the tarball is good it asks
 `Delete ~/.js-YYYY-MM-DD? [y/N]`; only `y` or `yes` removes the moved home, and
-without a terminal it is kept. `--full` is for a project and is refused in the home; `-f`, `-b` and
+without a terminal it is kept. `--full` is for a project and is refused in the home; `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your
 own home directory, when its `.js` is not the js home, is refused.
 
 `js init` works like `git init`. It runs `git init` when the current directory is
-not inside a git repository, then makes `.js/` with an empty `jsrc` and the
-`agents/`, `skills/`, `commands/` and `toolbox/` directories. Each new directory
-holds an empty `.gitkeep` so a commit keeps it. Nothing js reads treats a
+not inside a git repository, then makes `.js/` laid out like the home for what
+a project has: an empty `jsrc`, the `etc/agents/`, `etc/commands/`,
+`lib/skills/` and `bin/` directories, and the links `agents -> etc/agents` and
+`skills -> lib/skills`. Each new directory holds an empty `.gitkeep` so a
+commit keeps it. Nothing js reads treats a
 `.gitkeep` as an agent, skill, command or tool. An empty `jsrc` is an empty
 layer: the home's settings still apply.
 
@@ -928,9 +932,9 @@ that is unset), and a `.gitignore` for secrets (`.env`, `.env.*` but not
 `.env.example`), `.js/jsrc.local`, editor and OS files, Python and Node caches,
 build output and logs.
 
-`js init agent NAME` makes `agents/NAME/` in the home (`--home` and `JS_HOME`
+`js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
 apply) with an `agent.yaml` and a starter `01-prompt.md`. A nested name such as
-`meta:child` makes `agents/meta/child/`. It refuses an invalid name or an agent
+`meta:child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent
 the home already has. It warns, then goes ahead, when NAME shadows a stock
 agent.
 
@@ -940,7 +944,7 @@ and what was left alone. Running one twice is harmless.
 
 The texts come from `defaults/scaffold/`: `agent.yaml`, `01-prompt.md`,
 `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
-same path in the home replaces it, so `~/.js/scaffold/agent.yaml` sets the tools
+same path in the home's `etc/` replaces it, so `~/.js/etc/scaffold/agent.yaml` sets the tools
 every new agent starts with.
 
 ## Commit Mode
@@ -976,14 +980,14 @@ no model; the stock `cleanup` agent runs afterwards only when something needs
 reading. It is meant for a daily cron line:
 
 ```bash
-js cleanup                     # every workspace in CLEANUP_DIRS, else each ~/.js/work/<agent>
+js cleanup                     # every workspace in CLEANUP_DIRS, else each ~/.js/home/<agent>
 js cleanup ~/inbox/agents/claude
 js cleanup --dry-run           # say what would happen, change nothing, no model
 js cleanup --no-model          # the rules only
 0 4 * * *  js cleanup          # crontab
 ```
 
-`set CLEANUP_DIRS ["~/.js/work/*", "~/inbox/agents/*"]` names the workspaces; `DIR/*`
+`set CLEANUP_DIRS ["~/.js/home/*", "~/inbox/agents/*"]` names the workspaces; `DIR/*`
 is each directory in DIR, so each harness directory of `~/inbox/agents` is a
 workspace of its own. Each directory at the top of a workspace is one piece of
 work, and its age is the time since its newest file was modified (or, while it
@@ -991,14 +995,14 @@ is live, arrived: a tree copied in with old times counts from the copy):
 
 | age | stage | example |
 |-----|-------|---------|
-| under `CLEANUP_ARCHIVE_AGE_MAX` (30 days) | live, untouched | `~/.js/work/ape/repl-2026-11-01-09-30/` |
-| 30 days | archived: moved out of the workspace, junk removed | `~/.js/archive/work/ape/repl-2026-11-01-09-30/` |
+| under `CLEANUP_ARCHIVE_AGE_MAX` (30 days) | live, untouched | `~/.js/home/ape/repl-2026-11-01-09-30/` |
+| 30 days | archived: moved out of the workspace, junk removed | `~/.js/var/archive/work/ape/repl-2026-11-01-09-30/` |
 | `CLEANUP_GZIP_AGE_MAX` (60 days) | each file gzipped in place, every name gaining `.gz` (`x.gz` becomes `x.gz.gz`) | `…/repl-2026-11-01-09-30/fa_v2.hip.gz` |
-| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/archive/work/ape/repl-2026-11-01-09-30.tar` |
+| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/var/archive/work/ape/repl-2026-11-01-09-30.tar` |
 
 The archive area is outside the workspace, so old work stays out of agents'
-context: `~/.js/archive/work/<agent>/` for an agent's work directory, beside the session
-archive, and `~/.js/archive/<path with dashes>/` for any other workspace.
+context: `~/.js/var/archive/work/<agent>/` for an agent's work directory, beside the session
+archive, and `~/.js/var/archive/<path with dashes>/` for any other workspace.
 
 What archiving removes and keeps:
 
@@ -1033,7 +1037,7 @@ files one by one, so that an agent finds a result inside a tar without opening
 it. The workspace's own `INDEX.md` gets a section, between `<!-- cleanup index -->`
 and `<!-- /cleanup index -->`, listing what is live and where older work went;
 the rest of that file is left as written. Every deletion and move of every run is
-one line of `~/.js/archive/cleanup.log`: date, what happened, the path, where it
+one line of `~/.js/var/archive/cleanup.log`: date, what happened, the path, where it
 went, the rule.
 
 A run with nothing due changes nothing and calls no model; a dry run over 8 GB in
@@ -1067,10 +1071,10 @@ Native tools keep conversion, page schema/dedup, and ingest close-out determinis
 ## Prompt-Directory Agents
 
 Use a colon between directory names to select a nested agent. For example,
-both of these agents can live under `~/.js/agents/meta/`.
+both of these agents can live under `~/.js/etc/agents/meta/`.
 
 ```text
-~/.js/agents/meta/
+~/.js/etc/agents/meta/
 ├── 01-prompt.md
 ├── agent.yaml
 └── workflow-creator/
@@ -1089,7 +1093,7 @@ is still an agent, but the listing does not read through it, so a host that
 is asleep does not stall a start.
 
 js looks up each full agent name in stock `defaults/agents/`, home `agents/`,
-and project `.js/agents/`. The nearest matching agent supplies all its files.
+and project `.js/etc/agents/`. The nearest matching agent supplies all its files.
 `js --list-agents` lists the names available across those layers.
 
 Within an agent, `*-prompt.md` and `*-env.md` files concatenate in filename
@@ -1140,9 +1144,9 @@ command string.
 Saved sessions are filed by the project js started in:
 
 ```text
-~/.js/sessions/<project>/<session>.jsonl   the record
-~/.js/sessions/<project>/<session>.txt     a readable transcript
-~/.js/sessions/<project>/<session>/        its subagent runs
+~/.js/var/sessions/<project>/<session>.jsonl   the record
+~/.js/var/sessions/<project>/<session>.txt     a readable transcript
+~/.js/var/sessions/<project>/<session>/        its subagent runs
 ```
 
 `<project>` is the project root (the nearest `.git`), else the start

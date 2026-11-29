@@ -453,7 +453,7 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
         # thread, socket dir and log, and start one in the current jail.
         session.shutdown()
         context.kernel_session = None
-    artifacts = paths.kernel_state_root() / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+    artifacts = paths.kernel_dir(getattr(context, "chat_dir", None)) / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
     session = KernelSession(cwd=Path(context.cwd), artifacts=artifacts,
                             jail_bind=tuple(getattr(context, "jail_bind", ()) or ()),
                             jail_hide=getattr(context, "jail_hide", None),

@@ -273,7 +273,7 @@ def test_wipe_leaves_the_old_chat_whole_and_continues_in_a_new_one(tmp_path, mon
     (chat.parent / "screen.log").write_text("shown\n")
     before = _files(chat.parent)
     state = SimpleNamespace(messages=[{"role": "user", "content": "old turn"}], switch_session=None, running=True)
-    cfg = SimpleNamespace(session_file=chat, agent_dir=paths.state_root() / "agent", agent_id="agent")
+    cfg = SimpleNamespace(session_file=chat, agent_dir=paths.agent_cache_dir("agent"), agent_id="agent")
 
     repl_session_commands._cmd_wipe("", state, cfg)
 
@@ -373,7 +373,8 @@ def test_an_old_home_is_left_byte_identical_by_listing_indexing_rotate_and_clean
     assert session_catalog.catalog_sessions(paths.sessions_root()) == []
     assert session_index.catalog() == []
     assert rotate_cli.main(["0h"]) == 1
-    assert cleanup_cli.main(["--no-model"]) == 1
-    session_store.write_latest(paths.state_root() / "agent", _chat())
+    # The old work/ is no workspace of the layout: nothing is there to clean.
+    assert cleanup_cli.main(["--no-model"]) == 0
+    session_store.write_latest(paths.agent_cache_dir("agent"), _chat())
 
     assert {home / rel: (home / rel).read_bytes() for rel in old} == {home / rel: data for rel, data in old.items()}

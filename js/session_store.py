@@ -4,9 +4,9 @@ Chats are filed by the project they were started in
 (`paths.project_namespace`: the project root, or the start directory outside
 any project), one directory each (`paths.chat_dir`):
 
-    ~/.js/sessions/<slug>/<chat>/session.jsonl   the record, append-only
-    ~/.js/sessions/<slug>/<chat>/session.txt     its readable transcript (js.session_text)
-    ~/.js/sessions/<slug>/<chat>/agents/<name>-NN/   each subagent run it started
+    ~/.js/var/sessions/<slug>/<chat>/session.jsonl   the record, append-only
+    ~/.js/var/sessions/<slug>/<chat>/session.txt     its readable transcript (js.session_text)
+    ~/.js/var/sessions/<slug>/<chat>/agents/<name>-NN/   each subagent run it started
 
 The slug is the project's absolute path with `/` and `_` replaced by `-`, so
 every project directory's name starts with `-`: a run in
@@ -736,8 +736,10 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
     """The workspace js gives agent ``agent_id`` in the chat of
     ``session_file``: the one the chat records (`paths.WORKSPACE_FILE`), else
     the first free `paths.chat_work_dir`, claimed by creating it and then
-    recorded, so no two chats share one and a resume gets the same. A run
-    that saves no chat works in the agent's own `work/<agent>/`."""
+    recorded, so no two chats share one and a resume gets the same. A record
+    naming a place outside the home's `home/` (a chat of an earlier layout)
+    is replaced by a new claim. A run that saves no chat works in the agent's
+    own `home/<agent>/`."""
     agent = agent_id or "none"
     if session_file is None or Path(session_file) == Path(os.devnull):
         directory = paths.work_dir() / agent.replace(":", "-")
@@ -759,20 +761,29 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
         if not _new_dir(directory):
             continue
         chat.mkdir(parents=True, exist_ok=True)
+        text = directory.relative_to(paths.home()).as_posix() + "\n"
         try:
             fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
-            # Another process gave this chat its workspace first.
-            directory.rmdir()
-            return _recorded_workspace(record) or directory
+            taken = _recorded_workspace(record)
+            if taken is not None:
+                # Another process gave this chat its workspace first.
+                directory.rmdir()
+                return taken
+            # The record names no workspace of the layout: this claim replaces it.
+            staged = record.with_name(f".{record.name}.{secrets.token_hex(4)}")
+            staged.write_text(text, encoding="utf-8")
+            os.replace(staged, record)
+            return directory
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(directory.relative_to(paths.home()).as_posix() + "\n")
+            stream.write(text)
         return directory
     raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=paths.chat_work_dir(agent, name).parent))
 
 
 def _recorded_workspace(record: Path) -> Path | None:
-    """The workspace a chat's `WORKSPACE_FILE` records, or None."""
+    """The workspace a chat's `WORKSPACE_FILE` records, or None when it
+    records none inside the home's `home/` (`paths.work_dir`)."""
     try:
         text = record.read_text(encoding="utf-8").strip()
     except OSError:
@@ -780,7 +791,8 @@ def _recorded_workspace(record: Path) -> Path | None:
     relative = Path(text)
     if not text or relative.is_absolute() or ".." in relative.parts:
         return None
-    return paths.home() / relative
+    path = paths.home() / relative
+    return path if path != paths.work_dir() and path.is_relative_to(paths.work_dir()) else None
 
 
 def session_hint_arg(cfg: Config) -> str:

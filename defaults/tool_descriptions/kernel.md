@@ -36,7 +36,7 @@ turns that built it are gone from your context. Name your functions: a named
 function is listed there and stays callable, a pasted block is neither.
 
 Output: stdout, stderr, the last expression's `repr` and full tracebacks come
-back. Figures are written under `~/.js/state/kernel/` and reported as
+back. Figures are written in the chat's `kernel/` directory and reported as
 `IMAGE <path>`. A large result is previewed within `TOOL_RESULT_MAX` and
 spills to a file above `TOOL_RESULT_INLINE_MAX`; the preview cuts printed
 output first, so the traceback, `IMAGE` lines and the closing `HANDLE` or

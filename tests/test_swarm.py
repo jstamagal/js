@@ -401,7 +401,7 @@ def _agent_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("JS_DEFAULT_AGENT", "voice")
     monkeypatch.setenv("JS_MODEL", "offline-test-model")
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
-    directory = tmp_path / ".js" / "agents" / "voice"
+    directory = tmp_path / ".js" / "etc" / "agents" / "voice"
     directory.mkdir(parents=True)
     (directory / "00-role.md").write_text("SYSTEM", encoding="utf-8")
 

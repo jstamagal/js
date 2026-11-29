@@ -97,6 +97,7 @@ def test_a_missing_home_gets_the_layout_and_an_empty_jsrc_and_no_stock_files(whe
     assert _files(home) == {"jsrc": b""}
     for directory in paths.layout_dirs():
         assert directory.is_dir()
+    assert os.readlink(home / "agents") == "etc/agents" and os.readlink(home / "skills") == "lib/skills"
     assert not (home / ".git").exists() and not (home.parent / ".git").exists()
 
 
@@ -126,8 +127,9 @@ def test_backup_moves_the_whole_home_aside_and_starts_over(where):
     _work, home = where
     assert _init(home) == 0
     (home / "jsrc").write_text("set BANNER mine\n")
-    (home / "sessions" / "s.jsonl").write_text("{}\n")
-    (home / "auth" / "token").write_text("secret\n")
+    (home / "var" / "sessions" / "s.jsonl").write_text("{}\n")
+    (home / "etc" / "auth").mkdir()
+    (home / "etc" / "auth" / "token").write_text("secret\n")
     before = _files(home)
 
     assert _init(home, "--backup") == 0
@@ -160,10 +162,10 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     _work, home = where
     kind, log = hasher
     assert _init(home) == 0
-    (home / "sessions" / "s.jsonl").write_text("{}\n")
-    (home / "agents" / "slim").mkdir()
-    (home / "agents" / "link").symlink_to("slim")
-    os.link(home / "jsrc", home / "work" / "jsrc-again")
+    (home / "var" / "sessions" / "s.jsonl").write_text("{}\n")
+    (home / "etc" / "agents" / "slim").mkdir()
+    (home / "etc" / "agents" / "link").symlink_to("slim")
+    os.link(home / "jsrc", home / "home" / "jsrc-again")
     before = _files(home)
     _answer(monkeypatch, "y\n")
 
@@ -175,7 +177,7 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     held = _members(tarball)
     assert {name.removeprefix(moved.name + "/"): body for name, body in held.items()} == before
     with tarfile.open(tarball, "r:gz") as tar:
-        assert tar.getmember(f"{moved.name}/agents/link").linkname == "slim"
+        assert tar.getmember(f"{moved.name}/etc/agents/link").linkname == "slim"
     assert _files(home) == {"jsrc": b""}
     assert [path.name for path in home.parent.iterdir() if path.name.startswith(".")] == []
     out = capsys.readouterr().out
@@ -333,7 +335,7 @@ def test_a_tarball_that_fails_leaves_the_moved_home_whole(where, hasher, monkeyp
     _work, home = where
     assert _init(home) == 0
     (home / "jsrc").write_text("set BANNER mine\n")
-    (home / "sessions" / "s.jsonl").write_text("{}\n")
+    (home / "var" / "sessions" / "s.jsonl").write_text("{}\n")
     before = _files(home)
     if break_it == "write":
         monkeypatch.setattr(tarfile.TarFile, "add", _fail_write)

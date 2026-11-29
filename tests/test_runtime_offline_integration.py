@@ -141,7 +141,7 @@ def model_parallel_tool_calls_result(
 def offline_config(tmp_path, model: str = "offline-test-model", settings: dict | None = None) -> Config:
     return Config(
         agent_id="test-agent",
-        agent_dir=tmp_path / ".js" / "sessions" / "test-agent",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
         model=model,
         provider_id=None,
         provider_base_url=None,
@@ -155,8 +155,8 @@ def offline_config(tmp_path, model: str = "offline-test-model", settings: dict |
         debug_log=None,
         trace=False,
         history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "test-agent",
-        session_file=tmp_path / ".js" / "sessions" / "test-agent" / "runtime.jsonl",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "test-agent" / "runtime.jsonl",
         prompts_dir=tmp_path / "prompts",
         settings=settings or {},
     )
@@ -1207,7 +1207,7 @@ def test_run_turn_streams_tool_call_dispatches_real_read_then_final_text(monkeyp
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(stream_stub, "read"))
     cfg = Config(
         agent_id="test-agent",
-        agent_dir=tmp_path / ".js" / "sessions" / "test-agent",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
         model="offline-test-model",
         provider_id=None,
         provider_base_url=None,
@@ -1221,8 +1221,8 @@ def test_run_turn_streams_tool_call_dispatches_real_read_then_final_text(monkeyp
         debug_log=None,
         trace=False,
         history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "test-agent",
-        session_file=tmp_path / ".js" / "sessions" / "test-agent" / "runtime.jsonl",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "test-agent" / "runtime.jsonl",
         prompts_dir=tmp_path / "prompts",
     )
     messages = [{"role": "user", "content": "Find task backend."}]

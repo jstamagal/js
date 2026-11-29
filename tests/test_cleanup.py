@@ -381,8 +381,8 @@ def test_workspaces_expand_a_directory_of_harnesses(tmp_path):
     assert found == [tmp_path / "agents" / "claude", tmp_path / "agents" / "codex", tmp_path / "work"]
 
 
-def test_an_agents_work_directory_archives_under_the_archives_work():
+def test_an_agents_work_directory_archives_under_the_archives_home():
     from js import paths
 
-    assert cleanup.archive_area(paths.work_dir() / "defaultagent") == paths.archive_root() / "work" / "defaultagent"
+    assert cleanup.archive_area(paths.work_dir() / "defaultagent") == paths.archive_root() / "home" / "defaultagent"
     assert cleanup.archive_area(Path("/srv/agents")).parent == paths.archive_root()

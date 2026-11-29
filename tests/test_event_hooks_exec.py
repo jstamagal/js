@@ -614,7 +614,7 @@ def _check_session_events(tmp_path, sent, log):
     reminder = "<js-reminder>you are on branch main</js-reminder>"
     assert sent[0].startswith("first") and reminder in sent[0]
     assert sent[1] == "second"
-    [session_file] = list((tmp_path / ".js" / "sessions").rglob(f"{SESSION}/session.jsonl"))
+    [session_file] = list((tmp_path / ".js" / "var" / "sessions").rglob(f"{SESSION}/session.jsonl"))
     assert sum(reminder in str(m.get("content", "")) for m in load_messages(session_file)) == 1
     ended = json.loads(log.read_text(encoding="utf-8"))
     assert ended["event"] == "session_end"

@@ -174,7 +174,7 @@ def _run(monkeypatch, tmp_path, *, point: str, failing: _Failing) -> dict:
     answered = _answer_with(monkeypatch, point=point, failing=failing)
 
     seen["state"] = run_async(monkeypatch, from_env(), script)
-    [session] = list((tmp_path / ".js" / "sessions").rglob("*.jsonl"))
+    [session] = list((tmp_path / ".js" / "var" / "sessions").rglob("*.jsonl"))
     seen["disk"] = load_replay_messages(session)
     return seen
 

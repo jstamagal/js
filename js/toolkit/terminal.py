@@ -593,7 +593,7 @@ def terminal_snapshot(
         target = context.resolve_path(raw_output_path, write=True)
     else:
         safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
-        target = paths.terminal_snapshots_dir() / f"{safe_session}-{snapshot_n:02d}.png"
+        target = paths.terminal_snapshots_dir(context.chat_dir) / f"{safe_session}-{snapshot_n:02d}.png"
     try:
         context.snapshot(target)
         target.parent.mkdir(parents=True, exist_ok=True)

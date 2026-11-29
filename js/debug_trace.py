@@ -1,7 +1,8 @@
 """Debug trace autolog. The full request trace (unclipped system prompt + full
 tool-schema JSON + the messages sent each call) is far too large for the
-terminal, so it is written ONLY to a file: always-on by default under
-logs/<agent>/<session>.log, plus any explicit --debug-file. Every IO error
+terminal, so it is written ONLY to a file: always-on by default to the chat's
+debug.log (var/log/<agent>/ for a run that saves no chat), plus any explicit
+--debug-file. Every IO error
 degrades to no logging — the log must never crash a turn."""
 
 from __future__ import annotations

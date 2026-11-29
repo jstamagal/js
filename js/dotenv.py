@@ -105,7 +105,7 @@ def candidate_files(cwd: Path | None = None, *, settings: dict | None = None) ->
     """`.env` files to consult, highest precedence first.
 
     `cwd/.env` first, then each parent up to the filesystem root, then the
-    global `~/.js/.env` last.  `load()` fills with setdefault, so the
+    global `~/.js/etc/auth/.env` last.  `load()` fills with setdefault, so the
     nearest file wins and the global one only supplies what nothing else did.
     """
     start = (cwd or Path.cwd()).resolve(strict=False)

@@ -21,7 +21,7 @@ from js.memory import load_messages
 
 
 def _session_file(tmp_path):
-    found = list((tmp_path / ".js" / "sessions").rglob("*.jsonl"))
+    found = list((tmp_path / ".js" / "var" / "sessions").rglob("*.jsonl"))
     assert len(found) == 1, found
     return found[0]
 
@@ -56,7 +56,7 @@ def test_nonblocking_repl_empty_line_then_eof_is_clean(monkeypatch, tmp_path):
 
 
 def test_nonblocking_repl_skill_line_sends_user_only_skill(monkeypatch, tmp_path):
-    skill = tmp_path / ".js" / "skills" / "secret" / "SKILL.md"
+    skill = tmp_path / ".js" / "lib" / "skills" / "secret" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("---\ndisable-model-invocation: true\n---\nuser-only body\n", encoding="utf-8")
     turns: list[str] = []

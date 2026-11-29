@@ -423,7 +423,7 @@ def open_transcript_sink(paths: list[Path]) -> TranscriptLogSink | None:
 def _transcript_log_path(cfg: Config, live_settings: dict) -> Path | None:
     """Resolve the per-session visible transcript path, or None when disabled:
     the chat's `screen.log`, `<chat>.log` in TRANSCRIPT_LOG_DIR, or for a run
-    that saves no chat `logs/transcript/<agent>/<agent>-<pid>.log`."""
+    that saves no chat `var/log/transcript/<agent>/<agent>-<pid>.log`."""
     if not _settings.live_bool_setting(
         live_settings, ("TRANSCRIPT_LOG",), getattr(cfg, "transcript_log", True)
     ):

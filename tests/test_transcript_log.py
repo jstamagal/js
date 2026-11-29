@@ -32,7 +32,7 @@ def _cfg(tmp_path: Path, log_dir: Path, *, session_name: str = "sess.jsonl") -> 
     prompts = tmp_path / "prompts"
     prompts.mkdir(exist_ok=True)
     (prompts / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
-    sessions = tmp_path / ".js" / "sessions" / "test-agent"
+    sessions = tmp_path / ".js" / "var" / "sessions" / "test-agent"
     return Config(
         agent_id="test-agent",
         agent_dir=sessions,
@@ -69,7 +69,7 @@ def test_transcript_log_knob_defaults_on(monkeypatch, tmp_path):
 
     assert js(monkeypatch, "-p", "hello") == 0
 
-    [session] = (tmp_path / ".js" / "sessions").rglob("session.jsonl")
+    [session] = (tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl")
     assert (session.parent / "screen.log").is_file()
     assert not (tmp_path / ".js" / "logs" / "transcript" / settings.default_value("DEFAULT_AGENT")).exists()
 

@@ -8,7 +8,7 @@ from js import fset, paths
 @pytest.fixture
 def themes_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "home", lambda: tmp_path)
-    themes = tmp_path / "config" / "themes"
+    themes = tmp_path / "etc" / "themes"
     themes.mkdir(parents=True)
     return themes
 

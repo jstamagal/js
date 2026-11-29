@@ -680,7 +680,7 @@ def test_after_switch_set_and_unset_the_shown_and_sent_sampling_agree(monkeypatc
 
 
 def _agent_dir(tmp_path, name: str, yaml: str):
-    d = tmp_path / ".js" / "agents" / name
+    d = tmp_path / ".js" / "etc" / "agents" / name
     d.mkdir(parents=True)
     (d / "agent.yaml").write_text(yaml, encoding="utf-8")
     (d / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")

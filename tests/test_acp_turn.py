@@ -19,7 +19,7 @@ def test_saved_literal_prompt_and_runtime_denial(tmp_path, monkeypatch, acp_prov
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     home = tmp_path / "profile"
-    agent = home / "agents" / "defaultagent"
+    agent = home / "etc" / "agents" / "defaultagent"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("tools:\n  - read:eager\n")
     (agent / "prompt.md").write_text("Read the requested file.")
@@ -76,7 +76,7 @@ def test_a_steer_joins_the_conversation_at_the_tool_boundary(tmp_path, monkeypat
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     home = tmp_path / "profile"
-    agent = home / "agents" / "defaultagent"
+    agent = home / "etc" / "agents" / "defaultagent"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("tools:\n  - read:eager\n")
     (agent / "prompt.md").write_text("Read the requested file.")
@@ -119,7 +119,7 @@ def test_a_startup_control_word_ends_the_turn_normally(tmp_path, monkeypatch, ac
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     home = tmp_path / "profile"
-    agent = home / "agents" / "defaultagent"
+    agent = home / "etc" / "agents" / "defaultagent"
     agent.mkdir(parents=True)
     (agent / "prompt.md").write_text("Answer.")
     runs = tmp_path / "runs"

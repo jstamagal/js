@@ -81,7 +81,7 @@ def _make_cfg(
     lock_subagent_model: bool = False,
     agents_files: tuple[Path, ...] = (),
 ) -> Config:
-    agent_dir = tmp_path / ".js" / "sessions" / "parent"
+    agent_dir = tmp_path / ".js" / "var" / "sessions" / "parent"
     return Config(
         agent_id="parent",
         agent_dir=agent_dir,
@@ -467,7 +467,7 @@ def _one_shot_home(monkeypatch, tmp_path, manifest: str = "model: agent-model\nr
     (tmp_path / ".js").mkdir(parents=True, exist_ok=True)
     (tmp_path / ".js" / "jsrc").write_text(
         "set MODEL jsrc-model\nset EFFORT high\n", encoding="utf-8")
-    _write_agent_dir(tmp_path / ".js" / "agents", "pinned", manifest)
+    _write_agent_dir(tmp_path / ".js" / "etc" / "agents", "pinned", manifest)
 
     seen: dict = {}
 
@@ -532,7 +532,7 @@ def test_resumed_one_shot_stays_on_its_stamp_when_manifest_changes(monkeypatch, 
     assert js(monkeypatch, "--agent", "pinned", "--session", "kept", "-p", "foo") == 0
     assert seen == {"model": "agent-model", "effort": "low"}
 
-    (tmp_path / ".js" / "agents" / "pinned" / "agent.yaml").write_text(
+    (tmp_path / ".js" / "etc" / "agents" / "pinned" / "agent.yaml").write_text(
         "model: other-model\nreasoning: xhigh\ntools: []\n", encoding="utf-8")
     assert js(monkeypatch, "--agent", "pinned", "--session", "kept", "-p", "again") == 0
 

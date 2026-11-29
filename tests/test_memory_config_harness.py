@@ -152,11 +152,11 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
 
     actual = from_env(save_session=False)
 
-    expected_state_dir = tmp_path / ".js" / "state" / "agent_one"
+    expected_state_dir = tmp_path / ".js" / "var" / "cache" / "agents" / "agent_one"
     assert actual.agent_id == "agent_one"
     assert actual.agent_dir == expected_state_dir
     assert actual.session_file == Path(os.devnull)
-    assert actual.history_file == tmp_path / ".js" / "sessions" / "history.jsonl"
+    assert actual.history_file == tmp_path / ".js" / "var" / "sessions" / "history.jsonl"
     assert all(path.name == "agent_one" for path in actual.prompts_dir)
     assert actual.model == "custom-model"
     assert actual.provider_id == "openai"
@@ -178,9 +178,9 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     assert actual.vision_enabled is False
     # save_session=False means no session file, no latest.json.
     assert not (expected_state_dir / "latest.json").exists()
-    assert not (tmp_path / ".js" / "sessions").exists()
-    # JS_DEBUG_LOG writes under state/, separate from append-only sessions.
-    assert actual.debug_log == expected_state_dir / "debug.log"
+    assert not (tmp_path / ".js" / "var" / "sessions").exists()
+    # JS_DEBUG_LOG of a run that saves no chat writes under var/log/, outside the sessions.
+    assert actual.debug_log == tmp_path / ".js" / "var" / "log" / "agent_one" / "events.jsonl"
 
 
 def test_resolve_session_file_creates_and_resumes_a_named_session(tmp_path):

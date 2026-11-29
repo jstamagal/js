@@ -20,17 +20,16 @@ def test_find_uses_files_and_preserves_empty_override(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, 'home', lambda: own)
     monkeypatch.chdir(tmp_path)
     (tmp_path / '.git').mkdir()
-    _write(stock / 'agents/a/01-prompt.md', 'stock')
-    _write(own / 'agents/a/01-prompt.md', '')
-    _write(tmp_path / '.js/agents/a/02-env.md', 'project')
-    _write(stock / 'config/themes/stock', '00 black')
-    _write(own / 'config/themes/own', '')
-    _write(tmp_path / '.js/config/themes/stock', 'project must not select themes')
-    assert paths.find('agents/a/01-prompt.md') == own / 'agents/a/01-prompt.md'
-    assert paths.find('agents/a/01-prompt.md').read_text() == ''
-    assert paths.find('agents/a/02-env.md') == tmp_path / '.js/agents/a/02-env.md'
-    assert paths.names('config/themes') == ['own', 'stock']
-    assert paths.find('config/themes/stock') == stock / 'config/themes/stock'
+    _write(stock / 'help/set.txt', 'stock')
+    _write(own / 'etc/help/set.txt', '')
+    _write(own / 'help/set.txt', 'the top of the home is not a layer for stock files')
+    _write(stock / 'themes/stock', '00 black')
+    _write(own / 'etc/themes/own', '')
+    _write(tmp_path / '.js/etc/themes/stock', 'project must not select themes')
+    assert paths.find('help/set.txt') == own / 'etc/help/set.txt'
+    assert paths.find('help/set.txt').read_text() == ''
+    assert paths.names('themes') == ['own', 'stock']
+    assert paths.find('themes/stock') == stock / 'themes/stock'
     assert paths.find('absent') is None
 
 
@@ -47,16 +46,16 @@ def test_find_answers_when_its_cache_is_cleared_under_it(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, 'home', lambda: own)
     monkeypatch.setattr(paths, '_FOUND', ClearedAfterStore())
     monkeypatch.chdir(tmp_path)
-    _write(stock / 'config/themes/stock', '00 black')
+    _write(stock / 'themes/stock', '00 black')
 
-    assert paths.find('config/themes/stock') == stock / 'config/themes/stock'
+    assert paths.find('themes/stock') == stock / 'themes/stock'
 
 
 def test_a_home_default_agent_replaces_the_stock_one_whole(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     own = paths.home()
-    override = _write(own / 'agents/defaultagent/01-prompt.md', 'replacement prompt')
-    roots = (paths.defaults_dir() / 'agents', own / 'agents', tmp_path / '.js/agents')
+    override = _write(own / 'etc/agents/defaultagent/01-prompt.md', 'replacement prompt')
+    roots = (paths.defaults_dir() / 'agents', own / 'etc/agents', tmp_path / '.js/etc/agents')
     spec = persona.load_agent_prompt_spec('defaultagent', roots)
     assert spec.system.strip() == override.read_text()
     assert spec.tool_selectors == ()
@@ -64,11 +63,11 @@ def test_a_home_default_agent_replaces_the_stock_one_whole(tmp_path, monkeypatch
 
 def test_home_and_stock_themes_list_and_empty_theme_wins(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    stock_names = {p.name for p in (paths.defaults_dir() / 'config' / 'themes').iterdir()}
-    theme = _write(paths.home() / 'config/themes/personal', '00 #123456\n')
+    stock_names = {p.name for p in (paths.defaults_dir() / 'themes').iterdir()}
+    theme = _write(paths.etc_dir() / 'themes/personal', '00 #123456\n')
     assert set(fset.themes()) == stock_names | {'personal'}
     assert fset.theme_path('personal') == theme
-    _write(paths.home() / 'config/themes/bitchx', '')
+    _write(paths.etc_dir() / 'themes/bitchx', '')
     assert fset.theme_entries('bitchx') == {}
 
 
@@ -81,7 +80,7 @@ def test_every_stock_file_uses_default_when_no_override(tmp_path, monkeypatch):
 
 def test_descriptions_and_tools_yaml_are_file_overrides(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    _write(paths.home() / 'tool_descriptions/shell.md', '')
+    _write(paths.etc_dir() / 'tool_descriptions/shell.md', '')
     descriptions.reset_cache()
     assert descriptions.load_description('shell') == ''
     stock = tmp_path / 'stock'
@@ -94,7 +93,7 @@ def test_descriptions_and_tools_yaml_are_file_overrides(tmp_path, monkeypatch):
 
 def test_real_config_reports_the_agent_directory_that_wins(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    own = paths.home() / 'agents/defaultagent'
+    own = paths.global_agents_dir() / 'defaultagent'
     _write(own / '01-prompt.md', 'custom')
     cfg = config.from_env(cwd=tmp_path, save_session=False)
     assert cfg.prompts_dir == (own,)
@@ -114,10 +113,10 @@ def test_help_descriptions_and_fset_follow_home_when_profiles_change(tmp_path, m
     for name in ('first', 'second'):
         own = tmp_path / name
         monkeypatch.setattr(paths, 'home', lambda own=own: own)
-        _write(own / 'help/set.txt', f'TEST\n  {name}\n')
-        _write(own / 'tool_descriptions/shell.md', name)
-        _write(own / 'fset', f'fset TEST {name}\n')
-        _write(own / 'config/themes/custom', f'fset 00 {name}\n')
+        _write(own / 'etc/help/set.txt', f'TEST\n  {name}\n')
+        _write(own / 'etc/tool_descriptions/shell.md', name)
+        _write(own / 'etc/fset', f'fset TEST {name}\n')
+        _write(own / 'etc/themes/custom', f'fset 00 {name}\n')
         assert settings.setting_help()['TEST'] == name
         assert descriptions.load_description('shell') == name
         assert fset.defaults()['TEST'] == name
@@ -127,7 +126,7 @@ def test_help_descriptions_and_fset_follow_home_when_profiles_change(tmp_path, m
 def test_unknown_theme_names_searched_directories():
     error = str(fset.theme_error('missing'))
     assert 'missing' in error
-    assert all(str(root / 'config' / 'themes') in error for root in paths.layers()[:2])
+    assert all(str(root / 'themes') in error for root in (paths.defaults_dir(), paths.etc_dir()))
     with pytest.raises(ValueError):
         fset.theme_entries('missing')
 
@@ -141,21 +140,21 @@ def test_unknown_theme_in_jsrc_exits_two_before_model(tmp_path, monkeypatch, cap
     assert cli.main(['-p', 'hello']) == 2
     error = capsys.readouterr().err
     assert 'missing-theme' in error
-    assert all(str(root / 'config' / 'themes') in error for root in paths.layers()[:2])
+    assert all(str(root / 'themes') in error for root in (paths.defaults_dir(), paths.etc_dir()))
 
 
 def test_parameter_prose_follows_the_selected_tool_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    _write(paths.home() / 'tool_descriptions/fixture.md',
+    _write(paths.etc_dir() / 'tool_descriptions/fixture.md',
            'Home contract.\n<!--parameters-->\n### path\nHome parameter.\n')
     assert descriptions.load_description('fixture') == 'Home contract.'
     assert descriptions.load_parameter_description('fixture', 'path') == 'Home parameter.'
-    _write(paths.home() / 'tool_descriptions/fixture.md', '')
+    _write(paths.etc_dir() / 'tool_descriptions/fixture.md', '')
     assert descriptions.load_parameter_description('fixture', 'path') == ''
 
 
 def test_parameter_missing_value_names_its_source_file(tmp_path):
-    path = _write(paths.home() / 'tool_descriptions/fixture.md',
+    path = _write(paths.etc_dir() / 'tool_descriptions/fixture.md',
                   'Contract.\n<!--parameters-->\n### path\n{{REQUIRED}}\n')
     with pytest.raises(ValueError) as error:
         descriptions.load_parameter_description('fixture', 'path')
@@ -164,7 +163,7 @@ def test_parameter_missing_value_names_its_source_file(tmp_path):
 
 
 def test_invalid_tool_description_names_its_source_file(tmp_path):
-    path = paths.home() / 'tool_descriptions/fixture.md'
+    path = paths.etc_dir() / 'tool_descriptions/fixture.md'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b'\xff')
     with pytest.raises(ValueError) as error:

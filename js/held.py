@@ -1,8 +1,8 @@
 """Held write content: the text of a failed `write` call, kept on disk so the
 model finishes the write by naming it (`from_held`) instead of sending it again.
 
-A held file lives in `held_dir()`: the jail's ~/.js/cache/tmp under `js -C` (the
-model can read it there), else ~/.js/cache/tmp. It is mode 0600 and named
+A held file lives in `held_dir()`: the jail's ~/.js/tmp under `js -C` (the
+model can read it there), else ~/.js/tmp. It is mode 0600 and named
 `<session>-<n>-<basename>`; its id is `h<n>`, never reused within the
 session: `.<session>.seq` keeps the last number handed out, so an id whose
 content was written and deleted cannot later name other content.

@@ -54,7 +54,7 @@ def test_catalog_shows_the_nearest_layers_skill(tmp_path):
     project = tmp_path / "project"
     (project / ".git").mkdir(parents=True)
     _write(tmp_path / "global", "review", "---\nname: review\ndescription: global review\n---\nbody\n")
-    _write(project / ".js" / "skills", "review", "---\nname: review\ndescription: project review\n---\nbody\n")
+    _write(project / ".js" / "lib" / "skills", "review", "---\nname: review\ndescription: project review\n---\nbody\n")
     surface = build_default_registry().select(["skill:eager"]).lazy_surface(
         project, skill_catalog=_catalog(tmp_path, project))
 

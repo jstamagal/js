@@ -1,13 +1,13 @@
-"""Rotated files: the archive tree that mirrors the home, and the one place
-that decides whether a file is read from its live path or from its archive.
+"""Rotated files: the archive tree that mirrors the home's `var/`, and the one
+place that decides whether a file is read from its live path or from its archive.
 
-A rotated file lives at `paths.archive_root()` / its path relative to the
-home, with the compression suffix added:
+A rotated file lives at `paths.archive_root()` / its path relative to
+`var/`, with the compression suffix added:
 
-    ~/.js/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl
-      -> ~/.js/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl.xz
-    ~/.js/logs/defaultagent/defaultagent-4242.log
-      -> ~/.js/archive/logs/defaultagent/defaultagent-4242.log.xz
+    ~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl
+      -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl.xz
+    ~/.js/var/log/defaultagent/defaultagent-4242.log
+      -> ~/.js/var/archive/log/defaultagent/defaultagent-4242.log.xz
 
 One archive file holds one original file, byte for byte. Everything outside
 this module names a file by its live path; `located` says where its bytes
@@ -66,9 +66,9 @@ def _compressor(fmt: str):
 
 def archive_base(live: Path) -> Path | None:
     """Where `live`'s archive goes, without the compression suffix, or None
-    when `live` is outside the home."""
+    when `live` is outside the home's `var/`."""
     try:
-        relative = Path(os.path.abspath(live)).relative_to(Path(os.path.abspath(paths.home())))
+        relative = Path(os.path.abspath(live)).relative_to(Path(os.path.abspath(paths.var_dir())))
     except ValueError:
         return None
     if relative.parts and relative.parts[0] == paths.archive_root().name:
@@ -99,7 +99,7 @@ def live_path(archived: Path) -> Path | None:
         return None
     if relative.suffix not in FORMATS.values():
         return None
-    return paths.home() / relative.with_suffix("")
+    return paths.var_dir() / relative.with_suffix("")
 
 
 def located(live: Path) -> Path | None:

@@ -37,8 +37,8 @@ def test_collect_settings_layers_global_project_and_local_with_env_cli(monkeypat
     assert cfg.fetch_timeout_s == 20
     assert cfg.max_tool_iterations == 9
     assert cfg.prompt_roots[1:] == (
-        global_js / "agents",
-        project / ".js" / "agents",
+        global_js / "etc" / "agents",
+        project / ".js" / "etc" / "agents",
     )
     assert cfg.prompt_roots[0].name == "agents"
 
@@ -48,18 +48,18 @@ def test_prompt_spec_uses_most_specific_agent_and_stacks_agents_files(tmp_path):
     home = tmp_path / "home"
     project = tmp_path / "project"
     (repo / "prompts" / "worker").mkdir(parents=True)
-    (home / ".js" / "agents" / "worker").mkdir(parents=True)
-    (project / ".js" / "agents" / "worker").mkdir(parents=True)
+    (home / ".js" / "etc" / "agents" / "worker").mkdir(parents=True)
+    (project / ".js" / "etc" / "agents" / "worker").mkdir(parents=True)
     (repo / "prompts" / "worker" / "01-prompt.md").write_text("REPO", encoding="utf-8")
-    (home / ".js" / "agents" / "worker" / "01-prompt.md").write_text("GLOBAL", encoding="utf-8")
-    (project / ".js" / "agents" / "worker" / "01-prompt.md").write_text("PROJECT", encoding="utf-8")
+    (home / ".js" / "etc" / "agents" / "worker" / "01-prompt.md").write_text("GLOBAL", encoding="utf-8")
+    (project / ".js" / "etc" / "agents" / "worker" / "01-prompt.md").write_text("PROJECT", encoding="utf-8")
     for root, name in [(home / ".js", "GLOBAL"), (project, "PROJECT")]:
         (root / "AGENTS.md").write_text(f"{name} AGENTS", encoding="utf-8")
         (root / "AGENTS.local.md").write_text(f"{name} LOCAL", encoding="utf-8")
 
     spec = persona.load_agent_prompt_spec(
         "worker",
-        (repo / "prompts", home / ".js" / "agents", project / ".js" / "agents"),
+        (repo / "prompts", home / ".js" / "etc" / "agents", project / ".js" / "etc" / "agents"),
         agents_files=[home / ".js" / "AGENTS.md", home / ".js" / "AGENTS.local.md", project / "AGENTS.md", project / "AGENTS.local.md"],
     )
 
@@ -114,7 +114,7 @@ def test_compaction_mark_rebuilds_summary_and_safe_tail_without_rewriting(tmp_pa
 def _compact_test_cfg(tmp_path, compact: dict) -> Config:
     return Config(
         agent_id="compact",
-        agent_dir=tmp_path / ".js" / "sessions" / "compact",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "compact",
         model="offline-test-model",
         provider_id=None,
         provider_base_url=None,
@@ -128,8 +128,8 @@ def _compact_test_cfg(tmp_path, compact: dict) -> Config:
         debug_log=None,
         trace=False,
         history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "compact",
-        session_file=tmp_path / ".js" / "sessions" / "compact" / "s.jsonl",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "compact",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "compact" / "s.jsonl",
         prompts_dir=tmp_path / "prompts",
         settings=dict(compact),
     )

@@ -185,7 +185,7 @@ def test_cron_schedule_is_idempotent_and_listed(machine, capsys):
     assert _js("rotate") == 0
     assert stored.read_bytes() == first
     assert (machine["state"] / "writes").read_text().count("x") == 1
-    assert (paths.default_home() / "logs" / "schedule").is_dir()
+    assert (paths.default_home() / "var" / "log" / "schedule").is_dir()
     capsys.readouterr()
     assert _js() == 0
     out = capsys.readouterr().out
@@ -249,16 +249,16 @@ def test_cleanup_with_the_acknowledgement(machine, capsys):
 
 def test_a_home_template_replaces_the_stock_one(machine):
     _systemd(machine)
-    (paths.default_home() / "schedule").mkdir(parents=True)
-    (paths.default_home() / "schedule" / "timer").write_text("[Timer]\nOnCalendar=weekly ${AT}\n")
+    (paths.default_home() / "etc" / "schedule").mkdir(parents=True)
+    (paths.default_home() / "etc" / "schedule" / "timer").write_text("[Timer]\nOnCalendar=weekly ${AT}\n")
     assert _js("rotate") == 0
     assert (_units() / "js-rotate.timer").read_text() == "[Timer]\nOnCalendar=weekly 05:00\n"
 
 
 def test_an_empty_home_template_is_refused(machine):
     _systemd(machine)
-    (paths.default_home() / "schedule").mkdir(parents=True)
-    (paths.default_home() / "schedule" / "service").write_text("")
+    (paths.default_home() / "etc" / "schedule").mkdir(parents=True)
+    (paths.default_home() / "etc" / "schedule" / "service").write_text("")
     assert _js("rotate") == 1
     assert not (_units() / "js-rotate.service").exists()
 
@@ -294,8 +294,8 @@ def test_busybox_says_no_crontab_its_own_way(machine):
 
 def test_a_cron_template_of_another_shape_is_listed_and_removed(machine, capsys):
     stored = _cron(machine)
-    (paths.default_home() / "schedule").mkdir(parents=True)
-    (paths.default_home() / "schedule" / "cron").write_text("@daily ${COMMAND}\n")
+    (paths.default_home() / "etc" / "schedule").mkdir(parents=True)
+    (paths.default_home() / "etc" / "schedule" / "cron").write_text("@daily ${COMMAND}\n")
     assert _js("rotate") == 0
     assert stored.read_bytes().startswith(b"@daily ")
     capsys.readouterr()
@@ -307,4 +307,4 @@ def test_a_cron_template_of_another_shape_is_listed_and_removed(machine, capsys)
 
 def test_the_line_to_add_by_hand_has_its_log_directory(machine):
     assert _js("rotate") == 1
-    assert (paths.default_home() / "logs" / "schedule").is_dir()
+    assert (paths.default_home() / "var" / "log" / "schedule").is_dir()

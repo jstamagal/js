@@ -52,7 +52,7 @@ def _fake_tool_result(name: str, args: str, call_id: str = "call_test"):
 def make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
     return Config(
         agent_id=agent,
-        agent_dir=tmp_path / ".js" / "sessions" / agent,
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / agent,
         model="offline-test-model",
         provider_id=None,
         provider_base_url=None,
@@ -65,9 +65,9 @@ def make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
         fetch_timeout_s=5,
         debug_log=None,
         trace=False,
-        history_file=tmp_path / ".js" / "sessions" / agent / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / agent,
-        session_file=tmp_path / ".js" / "sessions" / agent / "auto" / "session.jsonl",
+        history_file=tmp_path / ".js" / "var" / "sessions" / agent / ".history",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / agent,
+        session_file=tmp_path / ".js" / "var" / "sessions" / agent / "auto" / "session.jsonl",
         prompts_dir=prompts,
     )
 
@@ -99,8 +99,8 @@ def patch_from_env(monkeypatch, tmp_path: Path, prompt_root: Path):
 
 def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, tmp_path):
     repo = tmp_path / "repo" / "prompts"
-    glob = tmp_path / "home" / ".js" / "agents"
-    proj = tmp_path / "project" / ".js" / "agents"
+    glob = tmp_path / "home" / ".js" / "etc" / "agents"
+    proj = tmp_path / "project" / ".js" / "etc" / "agents"
     for root, body, tool in (
         (repo, "REPO SYSTEM\n", "shell"),
         (glob, "GLOBAL SYSTEM\n", "skill"),
@@ -511,7 +511,7 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
     actual = task(["hello"], agent_id="workerx", session_id="child-session", context=ToolContext(cwd=tmp_path))
 
     # A subagent run is filed in its parent chat's agents/, by the name it was given.
-    session_file = tmp_path / ".js" / "sessions" / "defaultagent" / "auto" / "agents" / "child-session" / "session.jsonl"
+    session_file = tmp_path / ".js" / "var" / "sessions" / "defaultagent" / "auto" / "agents" / "child-session" / "session.jsonl"
     assert "AGENTX_DONE" in actual
     assert set(seen["tools"]) == {"plan", "tool_discovery"}
     assert "WORKERX SYSTEM" in str(seen["system"])
@@ -563,7 +563,7 @@ def test_task_session_id_resumes_named_agent_conversation(monkeypatch, tmp_path)
     first = task(["first"], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
     second = task(["second"], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
 
-    session_file = tmp_path / ".js" / "sessions" / "defaultagent" / "auto" / "agents" / "resume-me" / "session.jsonl"
+    session_file = tmp_path / ".js" / "var" / "sessions" / "defaultagent" / "auto" / "agents" / "resume-me" / "session.jsonl"
     assert "TURN_1" in first
     assert "TURN_2" in second
     assert len(seen_tools) == 2

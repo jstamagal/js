@@ -49,7 +49,7 @@ def _repl(monkeypatch, lines):
 
 
 def _session_file(tmp_path):
-    found = list((tmp_path / ".js" / "sessions").rglob(f"{SESSION}/session.jsonl"))
+    found = list((tmp_path / ".js" / "var" / "sessions").rglob(f"{SESSION}/session.jsonl"))
     assert len(found) == 1, found
     return found[0]
 

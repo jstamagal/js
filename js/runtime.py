@@ -121,7 +121,12 @@ class Telemetry:
             if not self.debug_log:
                 return
             try:
-                with open(self.debug_log, "a") as f:
+                try:
+                    f = open(self.debug_log, "a")
+                except FileNotFoundError:
+                    Path(self.debug_log).parent.mkdir(parents=True, exist_ok=True)
+                    f = open(self.debug_log, "a")
+                with f:
                     f.write(line)
             except OSError:
                 pass  # telemetry must never break the loop

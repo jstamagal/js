@@ -667,7 +667,7 @@ COMMANDS_HELP = Message("Show the options of a command.", banner=False)
 COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or lay the stock setup into the home.", banner=False)
-COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/archive; --restore puts them back.", banner=False)
+COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
 COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day on this machine; nothing is scheduled unless asked.", banner=False)
 
@@ -748,7 +748,7 @@ OPT_PROMPT = Message("Run one prompt and print the final answer. Reads stdin whe
 OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the files are the prompt. Repeatable. '-' reads stdin bytes.")
 OPT_AGENT = Message(
     "Select an agent by name. Use ':' between nested directory names, e.g. -a meta:workflow-creator. "
-    "Chats live in ~/.js/sessions/<project>/<chat>, runtime state in ~/.js/state/<agent>.")
+    "Chats live in ~/.js/var/sessions/<project>/<chat>, definitions in ~/.js/etc/agents.")
 OPT_MODEL = Message("Override the configured or env model for this session or prompt.")
 OPT_URL = Message(
     "Reach an endpoint with no saved login in one string: [wire+]scheme://model[:key]@host/path. "
@@ -772,7 +772,7 @@ OPT_DEBUG = Message(
 OPT_DEBUG_FILE = Message(
     "Also write the full byte-honest request trace to PATH: unclipped system prompt, full tool-schema JSON "
     "with descriptions, the messages sent each call, and per-call timings. The clean final answer still "
-    "prints to stdout. REQUEST_LOG always writes the same trace under logs/<agent>/<session>.log.")
+    "prints to stdout. REQUEST_LOG always writes the same trace to the chat's debug.log.")
 OPT_SESSION = Message(
     "--session NAME: resume NAME, looking in this directory's sessions first, then in all of them."
     " Not found: start it. Bare, open the session picker.")
@@ -866,7 +866,8 @@ OPT_COMMIT = Message(
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
 # `js init` and `js init agent NAME`.
 INIT_DESCRIPTION = Message("Make the current directory a js project: git init outside a repository, and a .js/ "
-                           "with an empty jsrc and agents/, skills/, commands/ and toolbox/. Never overwrites. "
+                           "with an empty jsrc, etc/agents/, etc/commands/, lib/skills/, bin/ and the links "
+                           "agents -> etc/agents and skills -> lib/skills. Never overwrites. "
                            "js init agent NAME makes a new agent in the home instead.")
 INIT_EPILOG = Message("In the js home, in the directory holding it as .js, or with --home naming it, js init "
                       "makes the home's directories and an empty jsrc instead; it never runs git there and "
@@ -932,7 +933,7 @@ TOOLSTATS_DESCRIPTION = Message(
     "a plain Unix tool where a dedicated tool may exist.")
 OPT_TOOLSTATS_PATH = Message("Session JSONL to summarize.")
 OPT_TOOLSTATS_LATEST = Message("Summarize the newest session instead of a path.")
-OPT_TOOLSTATS_DATA_DIR = Message("Directory holding sessions/. The js home by default.")
+OPT_TOOLSTATS_DATA_DIR = Message("Directory holding var/sessions/. The js home by default.")
 OPT_TOOLSTATS_AGENT = Message("Restrict --latest to this agent's sessions.")
 OPT_TOOLSTATS_TAG = Message("Prefix the JSON line with this word, e.g. TOOLSTATS.")
 OPT_TOOLSTATS_EXTRA = Message("Extra key=value to include. Repeatable.")
@@ -1042,7 +1043,7 @@ RESUMED = Message("Resumed: {messages}.")
 EMPTY_SESSION = Message("Empty session. Nothing to resume: {path}")
 PROMPT_CHANGED = Message("Agent prompt changed on disk. Session keeps the one it started with.")
 NO_SUCH_AGENT = Message(
-    "No such agent: {agent}. Looked in project .js/agents, {agents_dir}, and repo prompts. "
+    "No such agent: {agent}. Looked in project .js/etc/agents, {agents_dir}, and repo prompts. "
     "Create {new_dir}/ with NN-*.md prompt files and an optional agent.yaml manifest.")
 
 # --- A turn ------------------------------------------------------------------
@@ -1222,9 +1223,13 @@ URLLIB_FALLBACK = Message(
 # --- The home ------------------------------------------------------------------
 
 HOME_OLD_LAYOUT = Message("{home} has sessions in the old layout, which js no longer reads.")
-ROTATE_OLD_LAYOUT = Message("Not rotating: {home} has sessions in the old layout, which js leaves as they are.")
+HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}.")
+HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js no longer reads: {dirs}.")
+PROJECT_OLD_SHAPE = Message("{layer} is in the shape before etc/ and lib/; js does not read its agents, skills, "
+                            "commands or toolbox there.")
+ROTATE_OLD_LAYOUT = Message("Not rotating: {home} is in a layout js no longer reads, which js leaves as it is.")
 CLEANUP_RUNNING = Message("Another js cleanup is still running on {area}")
-CLEANUP_OLD_LAYOUT = Message("Not cleaning {directory}: {home} has sessions in the old layout, which js leaves as they are.")
+CLEANUP_OLD_LAYOUT = Message("Not cleaning {directory}: {home} is in a layout js no longer reads, which js leaves as it is.")
 
 # --- Agent manifests to agent.yaml -------------------------------------------
 
@@ -1261,7 +1266,7 @@ RESTORE_WOULD = Message("{size:>10}  {path}", banner=False)
 RESTORE_DRY_SUMMARY = Message("Would restore {files} files, {size} archived.")
 RESTORE_SUMMARY = Message("Restored {files} files, {size} in all.")
 # `js rotate`.
-ROTATE_DESCRIPTION = Message("Move sessions and logs not modified in AGE to ~/.js/archive, compressed one file "
+ROTATE_DESCRIPTION = Message("Move sessions and logs not modified in AGE to ~/.js/var/archive, compressed one file "
                              "per original; with --restore, put archived files back. Rotated sessions are still "
                              "listed, searched and resumed.")
 ROTATE_OPT_AGE = Message("30d, >30d, <7d, 12h, 2w; the ROTATE_AGE setting by default.")

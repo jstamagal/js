@@ -1,5 +1,6 @@
 """`js init` in a js home: the directories of the layout
-(`paths.layout_dirs`) and an empty `jsrc`, each only where nothing is there.
+(`paths.layout_dirs`), the `agents` and `skills` links (`paths.LAYER_LINKS`)
+and an empty `jsrc`, each only where nothing is there.
 
 The stock setup is read from the shipped `defaults/` and is not copied into
 the home: a file the operator puts in the home replaces the shipped file of
@@ -50,12 +51,13 @@ class Laid:
 
     made_files: list[str] = field(default_factory=list)
     made_dirs: list[str] = field(default_factory=list)
+    made_links: list[str] = field(default_factory=list)
     kept: list[str] = field(default_factory=list)
 
 
 def lay(home: Path) -> Laid:
-    """Make the layout's directories and an empty `jsrc` in ``home`` where
-    nothing is there yet."""
+    """Make the layout's directories, its two links and an empty `jsrc` in
+    ``home`` where nothing is there yet."""
     laid = Laid()
     for directory in paths.layout_dirs():
         if not directory.is_relative_to(home):
@@ -67,6 +69,8 @@ def lay(home: Path) -> Laid:
             laid.kept.append(rel)
             continue
         laid.made_dirs.append(rel)
+    laid.made_links = paths.make_layer_links(home)
+    laid.kept += [name for name, _target in paths.LAYER_LINKS if name not in laid.made_links]
     try:
         with open(home / "jsrc", "x", encoding="utf-8"):
             pass
@@ -391,18 +395,20 @@ def in_use(home: Path) -> str | None:
     another process with a file under it open (a js of the layout before,
     which holds no lock). Asked under the home's exclusive hold, so no chat
     starts while it is asked and the home is moved."""
-    for session in session_store.chats(root=home / "sessions"):
-        if oslock.locked(session_store.chat_of(session)):
-            return msgs.INIT_HOME_CHAT_HELD.text(chat=session_store.chat_of(session))
+    # A home of the layout before var/ keeps its chats in sessions/.
+    for root in (home / "var" / "sessions", home / "sessions"):
+        for session in session_store.chats(root=root):
+            if oslock.locked(session_store.chat_of(session)):
+                return msgs.INIT_HOME_CHAT_HELD.text(chat=session_store.chat_of(session))
     others = oslock.processes_in(home)
     return msgs.INIT_HOME_OPEN_BY.text(pids=", ".join(str(pid) for pid in others)) if others else None
 
 
 def _made(laid: Laid) -> str:
-    """What `lay` made, by name for files and by count for directories."""
-    dirs = len(laid.made_dirs)
+    """What `lay` made, by name for files and by count for directories and links."""
+    dirs, links = len(laid.made_dirs), len(laid.made_links)
     parts = [*laid.made_files, *([(msgs.COUNT_DIRECTORY if dirs == 1 else msgs.COUNT_DIRECTORIES).words(number=dirs)]
-                                 if dirs else [])]
+                                 if dirs else []), *([msgs.plural(links, "link")] if links else [])]
     return " and ".join(parts)
 
 

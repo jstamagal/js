@@ -158,7 +158,7 @@ def test_from_env_uses_the_js_home_and_writes_no_global_jsrc(monkeypatch, tmp_pa
 
     assert cfg.provider_id == "deepseek"
     assert cfg.provider_api_key == "sk-test"
-    assert cfg.sessions_dir == data_home / "sessions" / session_store.slug(Path.cwd())
+    assert cfg.sessions_dir == data_home / "var" / "sessions" / session_store.slug(Path.cwd())
     # Reading config writes nothing; the CLI entry point writes the first jsrc.
     assert not (config_home / "jsrc").exists()
     assert not (tmp_path / "config").exists()
@@ -184,7 +184,7 @@ def test_explicit_default_model_extra_beats_the_agent_model(tmp_path):
     model_id = settings.default_value("MODEL")
     provider_id, _, _ = model_id.partition("/")
     logins.save_login(logins.Login(provider_id=provider_id, provider_api_key="fixture-key"))
-    agent = tmp_path / ".js" / "agents" / "pinned"
+    agent = tmp_path / ".js" / "etc" / "agents" / "pinned"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("model: agent-model\ntools: []\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("PINNED\n", encoding="utf-8")

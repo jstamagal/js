@@ -22,17 +22,17 @@ eventually; that must cost one tool, not the whole box.
 
 WHERE. A save of a name that exists revises the tool of that name the session
 loads, where it lives. A new name is local unless the save says `global`: it
-goes to the project the session is in, into that project's own `.js/toolbox`
-when the owner made one, otherwise onto the project's shelf in the home toolbox,
-`<home>/toolbox/<project slug>/`, the slug being the one its sessions are filed
+goes to the project the session is in, into that project's own `.js/bin`
+when the owner made one, otherwise onto the project's shelf in the home `bin/`,
+`<home>/bin/<project slug>/`, the slug being the one its sessions are filed
 under; a linked git worktree uses its repository's shelf. `scope=local` makes a
 local copy of an existing name on purpose. `global` saves go flat at the top of
-the home toolbox. A session reads
-the global tools, then its own shelf, then each project `.js/toolbox` from the
+the home `bin/`. A session reads
+the global tools, then its own shelf, then each project `.js/bin` from the
 root down, nearer winning; another project's shelf is never read. A session
-whose project is the user's home directory has the top of the home toolbox as
+whose project is the user's home directory has the top of the home `bin/` as
 its shelf. Under isolation nothing in the home is read or written: a local save
-goes to the nearest project `.js/toolbox`, else the border's, and a `global`
+goes to the nearest project `.js/bin`, else the border's, and a `global`
 save is refused.
 
 This module sits ON TOP of `python_kernel`. It imports it to reach the live
@@ -251,14 +251,14 @@ del __js_load
 """
 
 
-# Labels a listing shows: a tool flat in the home toolbox, one on this project's
-# shelf inside it, and one in a project `.js/toolbox`.
+# Labels a listing shows: a tool flat in the home `bin/`, one on this project's
+# shelf inside it, and one in a project `.js/bin`.
 GLOBAL = "global"
 SHELF = "shelf"
 PROJECT = "project"
 
 # The `scope` a save takes: `local` is the project the session is in, `global`
-# the top of the home toolbox. Without one, a save revises the tool of that name
+# the top of the home `bin/`. Without one, a save revises the tool of that name
 # this session loads, wherever it lives, and a new name is local.
 SCOPES = ("local", "global")
 
@@ -271,7 +271,7 @@ class Layer:
 
 def shelf_dir(cwd: Path) -> Path:
     """The home toolbox's directory for ``cwd``'s project: named by the slug its
-    sessions are filed under, or the home toolbox itself for the user's home.
+    sessions are filed under, or the home `bin/` itself for the user's home.
     A linked git worktree shares its repository's shelf, so its tools outlive
     the worktree."""
     namespace = _paths.project_namespace(Path(cwd))
@@ -282,8 +282,8 @@ def shelf_dir(cwd: Path) -> Path:
 
 
 def layers(cwd: Path) -> tuple[Layer, ...]:
-    """What a session in ``cwd`` reads, lowest first: the home toolbox's own
-    tools, this project's shelf in it, then each project `.js/toolbox` from the
+    """What a session in ``cwd`` reads, lowest first: the home `bin/`'s own
+    tools, this project's shelf in it, then each project `.js/bin` from the
     root down to ``cwd``. A nearer one wins on a name clash. Under isolation
     only the project ones."""
     found: list[Layer] = []
@@ -292,7 +292,7 @@ def layers(cwd: Path) -> tuple[Layer, ...]:
         shelf = shelf_dir(cwd)
         if shelf != found[0].directory:
             found.append(Layer(SHELF, shelf))
-    found.extend(Layer(PROJECT, directory / "toolbox") for directory in _paths.project_dirs(Path(cwd)))
+    found.extend(Layer(PROJECT, directory / _paths.BIN_REL) for directory in _paths.project_dirs(Path(cwd)))
     return tuple(found)
 
 
@@ -303,9 +303,9 @@ def toolbox_dirs(cwd: Path) -> tuple[Path, ...]:
 def save_layer(cwd: Path, scope: str = "", name: str = "") -> Layer | str:
     """Where a save in ``cwd`` writes, or the ERROR saying why it cannot.
 
-    `global` is the top of the home toolbox. `local` is the nearest project
-    `.js/toolbox` that exists, else this project's shelf in the home toolbox;
-    under isolation, where the home is not read, the border's `.js/toolbox`.
+    `global` is the top of the home `bin/`. `local` is the nearest project
+    `.js/bin` that exists, else this project's shelf in the home `bin/`;
+    under isolation, where the home is not read, the border's `.js/bin`.
     No scope revises the tool called ``name`` that ``cwd`` loads, in the
     layer it lives in, and is `local` for a name that does not exist yet."""
     cwd = Path(cwd)
@@ -320,15 +320,15 @@ def save_layer(cwd: Path, scope: str = "", name: str = "") -> Layer | str:
             return (f"ERROR: {cwd} is isolated from the home, so it has no global toolbox; "
                     "save without scope to keep the tool in this project")
         return Layer(GLOBAL, _paths.global_toolbox_dir())
-    owned = [directory / "toolbox" for directory in _paths.project_dirs(cwd)
-             if (directory / "toolbox").is_dir()]
+    owned = [directory / _paths.BIN_REL for directory in _paths.project_dirs(cwd)
+             if (directory / _paths.BIN_REL).is_dir()]
     if owned:
         return Layer(PROJECT, owned[-1])
     if home_read:
         shelf = shelf_dir(cwd)
         return Layer(GLOBAL if shelf == _paths.global_toolbox_dir() else SHELF, shelf)
     border = _paths.isolation(cwd)
-    return Layer(PROJECT, border.layer / "toolbox")
+    return Layer(PROJECT, border.layer / _paths.BIN_REL)
 
 
 _EXAMPLES = Path(__file__).with_name("toolbox_examples")

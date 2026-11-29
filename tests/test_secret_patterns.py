@@ -67,8 +67,9 @@ def test_longest_prefix_names_the_match():
 def test_home_file_replaces_the_stock_file(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "home", lambda: tmp_path)
     assert secret_patterns.patterns_file() == STOCK
-    (tmp_path / "secret-patterns").write_text("class key a-z\nprefix zz9- 3 10 key\n")
-    assert secret_patterns.patterns_file() == tmp_path / "secret-patterns"
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc" / "secret-patterns").write_text("class key a-z\nprefix zz9- 3 10 key\n")
+    assert secret_patterns.patterns_file() == tmp_path / "etc" / "secret-patterns"
     assert secret_patterns.is_secret("zz9-abcd")
     assert not secret_patterns.is_secret("sk-foo-bar")
 
@@ -138,8 +139,8 @@ def test_one_new_line_teaches_both_readers(tmp_path):
 
 @needs_cc
 def test_envctx_reads_the_home_file_when_present(tmp_path):
-    (tmp_path / ".js").mkdir()
-    (tmp_path / ".js" / "secret-patterns").write_text("class key a-z\nprefix zz9- 4 64 key\n")
+    (tmp_path / ".js" / "etc").mkdir(parents=True)
+    (tmp_path / ".js" / "etc" / "secret-patterns").write_text("class key a-z\nprefix zz9- 4 64 key\n")
     out = run_envctx(tmp_path, ["echo zz9-abcdefgh", "echo sk-ant-api03-abcdefgh"]).stdout
     assert "zz9-abcdefgh" not in out
     assert "sk-ant-api03-abcdefgh" in out

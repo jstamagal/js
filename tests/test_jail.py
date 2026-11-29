@@ -348,7 +348,7 @@ def test_symlinks_into_private_tmp_use_the_jail_namespace(jailed, source, suffix
     visible = {
         "root": current.root / "link",
         "tmp": Path("/tmp/link"),
-        "js_tmp": paths.user_home() / ".js" / "cache" / "tmp" / "link",
+        "js_tmp": paths.user_home() / ".js" / "tmp" / "link",
     }[source]
     assert current.confine(Path(str(visible) + suffix)).read_text() == "private value"
 
@@ -380,7 +380,7 @@ def test_file_tool_results_name_the_jail_tmp_not_the_host_dir(jailed):
     private = str(jail.active().private)
     name = f"js-jail-names-{os.getpid()}-{time.monotonic_ns()}"
     tmp_file = f"/tmp/{name}/a.txt"
-    js_tmp_file = f"~/.js/cache/tmp/{name}.txt"
+    js_tmp_file = f"~/.js/tmp/{name}.txt"
     # The second write is refused, so the results hold a write error too.
     jailed.write_require_overwrite = True
     results = [
@@ -403,7 +403,7 @@ def test_file_tool_results_name_the_jail_tmp_not_the_host_dir(jailed):
         assert private not in result
     assert f"/tmp/{name}/a.txt" in results[0]
     assert "gamma" in results[5] + results[6] and f"/tmp/{name}/a.txt" in results[6]
-    assert str(Path.home() / ".js" / "cache" / "tmp" / f"{name}.txt") in results[7]
+    assert str(Path.home() / ".js" / "tmp" / f"{name}.txt") in results[7]
     for error in (results[1], results[4], results[12]):
         assert error.startswith("ERROR")
 
@@ -464,7 +464,7 @@ def test_jail_bind_shows_paths_read_only_unless_rw(jailed, tmp_path):
 @pytest.mark.parametrize("saved", [False, True])
 def test_spilled_tool_results_stay_readable(jailed, tmp_path, saved):
     if saved:
-        jailed.configure_snapshot_store(tmp_path / ".js" / "sessions" / "-proj" / "chat" / "session.jsonl")
+        jailed.configure_snapshot_store(tmp_path / ".js" / "var" / "sessions" / "-proj" / "chat" / "session.jsonl")
     spill_dir = jailed.tool_results_dir
     spill_dir.mkdir(parents=True, exist_ok=True)
     spill = spill_dir / "result-1.txt"

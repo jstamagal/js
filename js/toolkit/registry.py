@@ -619,8 +619,8 @@ def _default_prompts_root() -> Path:
 def _agent_tools(prompts_root: Path | Sequence[Path], reserved: set[str]) -> tuple[Tool, ...]:
     """Build direct agent tools from roots ordered least- to most-specific.
 
-    ``from_env`` passes stock ``defaults/agents/``, then ``~/.js/agents/``,
-    then project ``.js/agents/``. Later roots shadow earlier roots for the same
+    ``from_env`` passes stock ``defaults/agents/``, then ``~/.js/etc/agents/``,
+    then project ``.js/etc/agents/``. Later roots shadow earlier roots for the same
     agent id. A nested id has a direct tool when replacing its separators
     with double underscores gives a unique provider-safe name.
     """
@@ -670,7 +670,7 @@ def registry_for_roots(
 
     Every caller must go through here rather than through a module-level singleton.
     A registry built with no roots falls back to the stock defaults/agents/ dir, which
-    holds two agents; the operator's agents live in ~/.js/agents and .js/agents,
+    holds two agents; the operator's agents live in ~/.js/etc/agents and .js/etc/agents,
     which only reach the registry via cfg.prompt_roots. The singleton in cli.py meant
     every one of those agents was invisible as a tool, and selecting one printed
     "tool selector 'reviewer' matched no tool; ignoring".

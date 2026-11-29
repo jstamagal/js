@@ -7,7 +7,7 @@ from pathlib import Path
 
 def test_derive_forge_uses_stock_prompt_and_selected_profile(tmp_path):
     profile = tmp_path / "profile"
-    custom = profile / "custom/voice.md"
+    custom = profile / "etc/custom/voice.md"
     custom.parent.mkdir(parents=True)
     custom.write_text("selected profile voice\n")
     ship, personal = tmp_path / "ship.md", tmp_path / "personal.md"

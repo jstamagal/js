@@ -80,8 +80,8 @@ def test_full_prompt_turn_does_not_touch_default_profile(tmp_path, monkeypatch, 
     assert _tree(legacy) == legacy_before
     assert not (tmp_path / 'losing profile').exists()
     assert 'private' not in {skill.name for skill in skills.discover_skills(project).skills}
-    assert (selected / 'sessions').is_dir()
-    sessions = list((selected / 'sessions').rglob('*.jsonl'))
+    assert (selected / 'var' / 'sessions').is_dir()
+    sessions = list((selected / 'var' / 'sessions').rglob('*.jsonl'))
     assert len(sessions) == 1
     starts = [json.loads(line) for line in sessions[0].read_text().splitlines()
               if json.loads(line).get('kind') == 'session_metadata']
@@ -97,7 +97,7 @@ def test_selected_home_replaces_profile_even_when_started_in_user_home(tmp_path,
     from js.config import from_env
     cfg = from_env(save_session=False)
     assert cfg.model != 'real-profile'
-    assert cfg.prompt_roots[1:] == (selected / 'agents',)
+    assert cfg.prompt_roots[1:] == (selected / 'etc' / 'agents',)
     assert paths.find('jsrc') == paths.defaults_dir() / 'jsrc'
 
 
@@ -145,10 +145,10 @@ def test_continue_hint_carries_the_selected_home(tmp_path, monkeypatch, capsys):
 
 def test_stock_personal_addins_follow_the_profile(tmp_path):
     selected = paths.configure_home(tmp_path / 'selected profile')
-    own = selected / 'custom/role.md'
+    own = selected / 'etc/custom/role.md'
     own.parent.mkdir(parents=True)
     own.write_text('SELECTED_PROFILE_ROLE')
-    real = paths.user_home() / '.js/custom/role.md'
+    real = paths.user_home() / '.js/etc/custom/role.md'
     real.parent.mkdir(parents=True)
     real.write_text('REAL_PROFILE_ROLE')
     cfg = SimpleNamespace(session_file=tmp_path / 's.jsonl', allow_inline_code=False)
@@ -163,5 +163,5 @@ def test_jail_host_tmp_mapping_uses_selected_profile(tmp_path):
     selected = paths.configure_home(tmp_path / 'selected')
     private = tmp_path / 'private'
     instance = jail.Jail(root=tmp_path / 'project', bwrap='bwrap', private=private)
-    assert instance.host_path(selected / 'cache/tmp/probe') == private / 'js-tmp/probe'
-    assert instance.shown(str(private / 'js-tmp/probe')) == str(selected / 'cache/tmp/probe')
+    assert instance.host_path(selected / 'tmp/probe') == private / 'js-tmp/probe'
+    assert instance.shown(str(private / 'js-tmp/probe')) == str(selected / 'tmp/probe')

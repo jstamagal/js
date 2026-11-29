@@ -28,7 +28,7 @@ variables and of any filename convention:
 | `CURRENT_SESSION_AGENT` | Active agent id. |
 | `CURRENT_SESSION_MODEL` | Effective model id, after agent and command-line model selection. |
 | `JS_HOME` | Absolute home selected by `--home`, `JS_HOME` or `~/.js`; always set. |
-| `JS_WORK` | The workspace js gives the agent in this chat, `<home>/work/<agent>/<chat>`, made when it is named; `<home>/work/<agent>` for a run that saves no chat. |
+| `JS_WORK` | The workspace js gives the agent in this chat, `<home>/home/<agent>/<chat>`, made when it is named; `<home>/home/<agent>` for a run that saves no chat. |
 | `CURRENT_DIR` | Absolute directory the run works in: DIR under `-C`, else the directory js started in; under `--bench` with `BENCH_FRESH_DIR`, the new directory. Code directives run there. |
 | `CURRENT_AGENT_DIR` | Absolute directory the active agent's prompt files were loaded from, so a prompt reaches a file kept beside it: `!{sh sh '%%CURRENT_AGENT_DIR%%/setup.sh'}`. |
 | `CURRENT_PROJECT` | The project's name: the last component of `CURRENT_PROJECT_ROOT`, e.g. `monorepo`. |

@@ -306,10 +306,10 @@ def _session_members(sid: int) -> list[int]:
 
 
 def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
-    """Append one line to KILL_LOG_FILE (unset = ~/.js/state/kill.log): when,
+    """Append one line to KILL_LOG_FILE (unset = ~/.js/var/log/kill.log): when,
     which command, the pids hit, and the js calls that led to the kill."""
 
-    path = Path(_settings.live_value("KILL_LOG_FILE") or paths.state_root() / "kill.log").expanduser()
+    path = Path(_settings.live_value("KILL_LOG_FILE") or paths.kill_log_file()).expanduser()
     args = proc.args if isinstance(proc.args, (list, tuple)) else [str(proc.args)]
     args = [str(a) for a in args]
 

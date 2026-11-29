@@ -33,7 +33,7 @@ def test_fresh_cli_selects_home_before_reading_tool_setup(tmp_path, source):
 
 def test_malformed_selected_tool_setup_exits_two(tmp_path):
     selected = tmp_path / 'selected'
-    malformed = selected / 'tool_descriptions/read.md'
+    malformed = selected / 'etc/tool_descriptions/read.md'
     malformed.parent.mkdir(parents=True)
     malformed.write_text('Contract without parameter definitions.\n')
     result = subprocess.run([sys.executable, '-m', 'js', '--home', str(selected),
@@ -60,9 +60,9 @@ def test_jail_mounts_selected_tmp_without_creating_default_home(tmp_path, monkey
     current, user, selected = _jail(tmp_path, monkeypatch)
     argv = current.argv(['true'])
     mounts = [(argv[i + 1], argv[i + 2]) for i, arg in enumerate(argv[:-2]) if arg == '--bind']
-    assert (str(current.js_tmp), str(selected / 'cache' / 'tmp')) in mounts
+    assert (str(current.js_tmp), str(selected / 'tmp')) in mounts
     assert not (user / '.js').exists()
-    target = selected / 'cache' / 'tmp' / 'roundtrip'
+    target = selected / 'tmp' / 'roundtrip'
     current.js_tmp.joinpath('roundtrip').write_text('private')
     assert current.confine(target).read_text() == 'private'
     assert current.shown(str(current.js_tmp / 'roundtrip')) == str(target)
@@ -86,16 +86,16 @@ def test_default_hide_protects_selected_profile_beneath_project(tmp_path, monkey
 def test_shell_and_file_tools_share_selected_private_tmp(tmp_path, monkeypatch, profile_in_user):
     current, user, selected = _jail(tmp_path, monkeypatch, profile_in_user=profile_in_user)
     project = current.root
-    key = selected / 'auth/sentinel'
-    key.parent.mkdir()
+    key = selected / 'etc/auth/sentinel'
+    key.parent.mkdir(parents=True)
     key.write_text('sentinel')
     monkeypatch.chdir(project)
     jail.enter(project, setting=())
     context = ToolContext(cwd=project)
     context.jail_bind = ()
-    result = shell.shell('printf roundtrip > "$JS_HOME/cache/tmp/check"; '
-                               'cat "$JS_HOME/cache/tmp/check"; test ! -e "$JS_HOME/auth/sentinel"',
+    result = shell.shell('printf roundtrip > "$JS_HOME/tmp/check"; '
+                               'cat "$JS_HOME/tmp/check"; test ! -e "$JS_HOME/etc/auth/sentinel"',
                                context=context)
     assert 'exit=0' in result, result
-    assert jail.active().confine(selected / 'cache/tmp/check').read_text() == 'roundtrip'
+    assert jail.active().confine(selected / 'tmp/check').read_text() == 'roundtrip'
     assert not (user / '.js').exists()

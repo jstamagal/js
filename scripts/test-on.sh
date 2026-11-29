@@ -3,7 +3,13 @@
 # run pytest in the copy. Usage: scripts/test-on.sh HOST [pytest args...]
 set -euo pipefail
 host=$1; shift
-copy=.js/work/js-test-$(basename "$PWD")
+# In the host's js home: under home/ when the home has the layout with var/,
+# else under work/ as a home of the layout before it keeps its workspaces.
+if ssh "$host" test -d .js/var; then
+    copy=.js/home/js-test-$(basename "$PWD")
+else
+    copy=.js/work/js-test-$(basename "$PWD")
+fi
 # Tracked files and new ones not ignored, less the project's own .js/ (its
 # local config, which can hold keys); a tracked file deleted here is skipped.
 # They go by way of a staged copy, so a file gone from the checkout is

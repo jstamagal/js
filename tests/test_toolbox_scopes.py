@@ -1,6 +1,6 @@
 """Where a toolbox save lands and which sessions see it.
 
-A save is local unless it says `global`: into the project's own `.js/toolbox`
+A save is local unless it says `global`: into the project's own `.js/bin`
 when one exists, else onto the project's shelf in the home toolbox. `global`
 goes flat at the top of the home toolbox. Under isolation the home is neither
 read nor written."""
@@ -60,7 +60,7 @@ def test_a_project_js_directory_without_a_toolbox_still_saves_to_the_shelf(proje
     _save(alpha, "shelved")
 
     assert (_shelf(alpha) / "shelved.py").is_file()
-    assert not (alpha / ".js" / "toolbox").exists()
+    assert not (alpha / ".js" / "bin").exists()
 
 
 def test_a_subdirectory_of_the_project_saves_to_the_same_shelf(projects):
@@ -74,7 +74,7 @@ def test_a_subdirectory_of_the_project_saves_to_the_same_shelf(projects):
 
 def test_a_project_with_its_own_toolbox_keeps_its_saves(projects):
     alpha, _ = projects
-    own = alpha / ".js" / "toolbox"
+    own = alpha / ".js" / "bin"
     own.mkdir(parents=True)
 
     _save(alpha, "release_steps")
@@ -193,7 +193,7 @@ def test_an_isolated_directory_does_not_touch_the_home(tmp_path):
     refused = _save(root, "everywhere", scope="global")
 
     assert "home_only" not in listing
-    assert (root / ".js" / "toolbox" / "kept_here.py").is_file()
+    assert (root / ".js" / "bin" / "kept_here.py").is_file()
     assert tbmod.discover(root)["kept_here"].scope == tbmod.PROJECT
     assert not local.startswith("ERROR")
     assert refused.startswith("ERROR")
@@ -217,7 +217,7 @@ def test_a_save_under_a_global_tools_name_revises_the_global_tool(projects):
 
 def test_a_save_under_a_shelf_tools_name_revises_it_on_the_shelf(projects):
     alpha, _ = projects
-    own = alpha / ".js" / "toolbox"
+    own = alpha / ".js" / "bin"
     _save(alpha, "shelved", "def shelved():\n    return 1\n")
     own.mkdir(parents=True)
 
@@ -293,7 +293,7 @@ def test_a_worktree_saves_to_its_repositorys_shelf_which_outlives_it(repository)
 
 def test_a_worktrees_own_toolbox_still_wins(repository):
     _, first, _ = repository
-    own = first / ".js" / "toolbox"
+    own = first / ".js" / "bin"
     own.mkdir(parents=True)
     _save(first, "kept_in_tree")
     assert (own / "kept_in_tree.py").is_file()

@@ -47,7 +47,7 @@ def _cfg(tmp_path: Path, prompts: Path, *, model: str = "qwen3-coder", profiles:
     store = {} if profiles is None else {"TOOL_PROFILES": profiles}
     return Config(
         agent_id="surface-agent",
-        agent_dir=tmp_path / ".js" / "sessions" / "surface-agent",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "surface-agent",
         model=model,
         provider_id="ollama",
         provider_base_url=None,
@@ -61,8 +61,8 @@ def _cfg(tmp_path: Path, prompts: Path, *, model: str = "qwen3-coder", profiles:
         debug_log=None,
         trace=False,
         history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "surface-agent",
-        session_file=tmp_path / ".js" / "sessions" / "surface-agent" / "surface.jsonl",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "surface-agent",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "surface-agent" / "surface.jsonl",
         prompts_dir=prompts,
         settings=store,
     )

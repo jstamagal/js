@@ -57,7 +57,7 @@ def _result(*calls: tuple[str, str, str], text: str = "") -> ModelStreamResult:
 def _cfg(tmp_path: Path, settings: dict | None = None) -> Config:
     return Config(
         agent_id="lazy-test",
-        agent_dir=tmp_path / ".js" / "sessions" / "lazy-test",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "lazy-test",
         model="offline-test",
         provider_id=None,
         provider_base_url=None,
@@ -71,8 +71,8 @@ def _cfg(tmp_path: Path, settings: dict | None = None) -> Config:
         debug_log=None,
         trace=False,
         history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "lazy-test",
-        session_file=tmp_path / ".js" / "sessions" / "lazy-test" / "session.jsonl",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "lazy-test",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "lazy-test" / "session.jsonl",
         prompts_dir=tmp_path / "prompts",
         settings=settings or {},
     )
@@ -209,7 +209,7 @@ def test_turn_and_skill_tool_use_supplied_catalog(tmp_path, monkeypatch):
 
 
 def test_user_only_skill_is_absent_from_catalog_and_not_loadable(tmp_path):
-    skills = tmp_path / ".js" / "skills"
+    skills = tmp_path / ".js" / "lib" / "skills"
     _skill_file(skills, "secret").write_text(
         "---\ndescription: private\ndisable-model-invocation: true\n---\nuser-only body\n"
     )

@@ -16,7 +16,7 @@ from js.model_client import ModelStreamResult
 def _write_agent(root: Path) -> Path:
     """A joker-shaped agent dir: persona prompts + a tools manifest with a
     max_tokens default + four benchmarks exercising every max_tokens case."""
-    d = root / ".js" / "agents" / "jokertest"
+    d = root / ".js" / "etc" / "agents" / "jokertest"
     d.mkdir(parents=True)
     (d / "agent.yaml").write_text("max_tokens: 4096\ntools:\n  - read:lazy\n", encoding="utf-8")
     (d / "01-prompt.md").write_text("# Role\nYou answer tersely.", encoding="utf-8")
@@ -125,7 +125,7 @@ def test_run_bench_writes_stats_and_resolves_max_tokens(tmp_path, monkeypatch):
     assert rows["02-benchmark"]["ttft_s"] == 0.05
     assert rows["02-benchmark"]["ok"] is True
     # Bench is throwaway — no session JSONL persisted anywhere.
-    assert list((tmp_path / ".js" / "sessions").rglob("*.jsonl")) == []
+    assert list((tmp_path / ".js" / "var" / "sessions").rglob("*.jsonl")) == []
 
 
 def test_run_bench_csv_has_one_row_per_benchmark(tmp_path, monkeypatch):
@@ -149,7 +149,7 @@ def test_bench_requires_benchmark_files(tmp_path, monkeypatch):
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
-    d = tmp_path / ".js" / "agents" / "noBench"
+    d = tmp_path / ".js" / "etc" / "agents" / "noBench"
     d.mkdir(parents=True)
     (d / "01-prompt.md").write_text("hi", encoding="utf-8")
     assert _bench("noBench") == 2
@@ -283,7 +283,7 @@ def _fresh_dir_bench(tmp_path, monkeypatch, mode: str):
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
-    d = tmp_path / ".js" / "agents" / "placed"
+    d = tmp_path / ".js" / "etc" / "agents" / "placed"
     d.mkdir(parents=True)
     (d / "01-prompt.md").write_text(
         f"system in %%CURRENT_DIR%%!{{sh echo x >> '{tmp_path}/expansions'}}", encoding="utf-8")

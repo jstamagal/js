@@ -71,7 +71,7 @@ def test_custom_sink_receives_retry_and_network_lines_without_using_the_screen(m
 def _offline_config(tmp_path, *, trace: bool, settings: dict):
     from js.config import Config
 
-    home = tmp_path / ".js" / "sessions" / "a"
+    home = tmp_path / ".js" / "var" / "sessions" / "a"
     return Config(agent_id="a", agent_dir=home, model="offline-model", provider_id=None,
                   provider_base_url=None, provider_api_key=None, reasoning_effort=None,
                   max_output_tokens=None, max_tool_iterations=6, max_bash_output_bytes=65536,

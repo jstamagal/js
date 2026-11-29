@@ -265,7 +265,7 @@ def test_http_text_over_cap_spills_full_response_using_standard_convention(
     result = fetch.fetch("https://example.test/long", context=context)
 
     digest = hashlib.sha256(body.encode()).hexdigest()[:16]
-    expected_path = tmp_path / ".js" / "cache" / "tmp" / "tool-results" / f"result-{digest}.txt"
+    expected_path = tmp_path / ".js" / "tmp" / "tool-results" / f"result-{digest}.txt"
     pointer = re.search(r"the full text is at (.+) — read it", result)
     assert pointer is not None
     assert Path(pointer.group(1)) == expected_path

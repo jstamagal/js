@@ -117,7 +117,7 @@ def test_skill_catalog_scans_every_layer_for_skill_dirs(tmp_path):
             "project agents",
         ),
         "project-native": _write(
-            project / ".js" / "skills" / "project-native" / "SKILL.md",
+            project / ".js" / "lib" / "skills" / "project-native" / "SKILL.md",
             "project native",
         ),
     }
@@ -143,7 +143,7 @@ def test_project_beats_global_beats_package_and_native_beats_agents_with_warning
     _write(global_dir / "same" / "SKILL.md", "global")
     _write(user_dir / "same" / "SKILL.md", "user")
     shadowed = _write(project / ".agents" / "skills" / "same" / "SKILL.md", "agents project")
-    winning_path = _write(project / ".js" / "skills" / "same" / "SKILL.md", "project")
+    winning_path = _write(project / ".js" / "lib" / "skills" / "same" / "SKILL.md", "project")
 
     catalog = _catalog(project, package, global_dir)
 
@@ -340,7 +340,7 @@ def test_repl_assembly_supplies_the_skill_invocation_command(tmp_path, monkeypat
     from js.config import from_env
 
     monkeypatch.chdir(tmp_path)
-    _write(tmp_path / ".js" / "skills" / "secret" / "SKILL.md", _USER_ONLY)
+    _write(tmp_path / ".js" / "lib" / "skills" / "secret" / "SKILL.md", _USER_ONLY)
     cfg = replace(from_env(), session_file=tmp_path / "session.jsonl")
     assembly = repl_state.ReplAssembly(commands={"use": repl_commands.COMMANDS["skill"]}, skill_command="/use")
     turns = record_turns(monkeypatch)
@@ -435,14 +435,14 @@ def test_malformed_skill_warns_on_one_line_once(tmp_path, capsys):
 
 def test_project_dirs_that_are_the_global_dirs_keep_the_global_label(tmp_path):
     # Run from home: project_dir/.agents/skills is the shared global root and
-    # project_dir/.js/skills is the js global root.
+    # project_dir/.js/lib/skills is the js global root.
     home = tmp_path / "home"
     _write(home / ".agents" / "skills" / "shared" / "SKILL.md", "---\ndescription: Shared skill\n---\nBody\n")
-    _write(home / ".js" / "skills" / "native" / "SKILL.md", "---\ndescription: Native skill\n---\nBody\n")
+    _write(home / ".js" / "lib" / "skills" / "native" / "SKILL.md", "---\ndescription: Native skill\n---\nBody\n")
     catalog = discover_skills(
         home,
         builtin_dir=tmp_path / "package",
-        global_dir=home / ".js" / "skills",
+        global_dir=home / ".js" / "lib" / "skills",
         user_dir=home / ".agents" / "skills",
     )
     assert {skill.name: skill.source for skill in catalog.skills} == {"shared": "global", "native": "global"}

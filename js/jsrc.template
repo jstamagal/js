@@ -40,7 +40,7 @@
 
 # The model js talks to when you don't pass -m. Write it as
 # provider/model. The provider part is the name of a login in
-# ~/.js/auth/logins.toml or a provider js knows. A bare model name with no
+# ~/.js/etc/auth/logins.toml or a provider js knows. A bare model name with no
 # provider/ in front goes to PROVIDER, or with none set, to BASE_URL as an
 # OpenAI-compatible endpoint.
 #   example:  set MODEL cpa/claude-opus-5-5
@@ -142,7 +142,7 @@
 ################################################################################
 
 # The agent js runs when you don't pass --agent. It's a directory name under
-# ~/.js/agents/. Read when js starts, so a change applies to the next run.
+# ~/.js/etc/agents/. Read when js starts, so a change applies to the next run.
 #   example:  set DEFAULT_AGENT forge
 #set DEFAULT_AGENT defaultagent
 
@@ -238,7 +238,7 @@
 # --- colours, palette and formats ---
 
 # How everything looks is /fset: `/fset` lists it, `/fset THEME bitchx`
-# picks a palette from ~/.js/config/themes, else a built-in one (claude, crush,
+# picks a palette from ~/.js/etc/themes, else a built-in one (claude, crush,
 # bitchx, github, paper, splash3); no theme is set by default.
 # `/fset COLOR_STATUS_BACKGROUND #1e1e2e` changes one colour, and /save
 # writes your fset lines here.
@@ -279,7 +279,7 @@
 ################################################################################
 
 # Where every line you type at the prompt is saved, for all js runs.
-# Unset: ~/.js/sessions/history.jsonl
+# Unset: ~/.js/var/sessions/history.jsonl
 #set -HISTORY_FILE
 
 # Up arrow order.
@@ -302,7 +302,7 @@
 # line. Actions: submit, history_search, ex_open, ex_run, ex_cancel,
 # interrupt, eof, suspend, reasoning_toggle, redraw, scroll_up,
 # scroll_down, complete.
-# Unset: ~/.js/config/keybindings when it exists.
+# Unset: ~/.js/etc/keybindings when it exists.
 #   example line in that file:  bind c-t reasoning_toggle
 #set -KEYBINDS_FILE
 
@@ -600,7 +600,8 @@
 #   off  you only see the final answer
 #set TRACE on
 
-# Write a record of every internal event to state/<agent>/debug.log. Only
+# Write a record of every internal event to the chat's events.jsonl
+# (~/.js/var/log/<agent>/events.jsonl for a run that saves no chat). Only
 # for chasing a js bug.
 #set DEBUG_LOG off
 
@@ -972,7 +973,7 @@
 #set WRITE_REQUIRE_OVERWRITE off
 
 # A failed write whose content is at least this many bytes keeps the content
-# in ~/.js/cache/tmp/held, the jail's ~/.js/cache/tmp under -C. The ERROR names its held
+# in ~/.js/tmp/held, the jail's ~/.js/tmp under -C. The ERROR names its held
 # id, and write with from_held finishes the write without the model sending
 # it again.
 #set HELD_WRITE_MIN 512
@@ -1022,7 +1023,7 @@
 #set SHELL_KILL_UNFINISHED off
 
 # Where js logs every process tree it kills: the time, the command, the pids
-# hit and the js calls that led to it. Unset = ~/.js/state/kill.log.
+# hit and the js calls that led to it. Unset = ~/.js/var/log/kill.log.
 #set -KILL_LOG_FILE
 
 # Shell the terminal tool starts. Empty = $SHELL, else /bin/sh.
@@ -1201,7 +1202,7 @@
 # on: a session's text file is rewritten when its journal changes.
 #set SESSION_TEXT_AUTO_REFRESH on
 
-# What a bare `js rotate` moves to ~/.js/archive: 30d or >30d is files not
+# What a bare `js rotate` moves to ~/.js/var/archive: 30d or >30d is files not
 # modified in 30 days or more, <7d files modified within the last 7 days.
 # Units: h, d, w.
 #set ROTATE_AGE 30d
@@ -1232,11 +1233,11 @@
 # start directory only.
 #set DOTENV_WALK_UP on
 
-# Seconds an entry in ~/.js/cache/tmp may go unmodified before startup removes it.
+# Seconds an entry in ~/.js/tmp may go unmodified before startup removes it.
 #set TMP_AGE_MAX 86400
 
-# Workspaces `js cleanup` cleans; "DIR/*" is each directory in DIR. Empty: each agent's ~/.js/work/<agent>.
-#set CLEANUP_DIRS ["~/.js/work/*", "~/inbox/agents/*"]
+# Workspaces `js cleanup` cleans; "DIR/*" is each directory in DIR. Empty: each agent's ~/.js/home/<agent>.
+#set CLEANUP_DIRS ["~/.js/home/*", "~/inbox/agents/*"]
 
 # Seconds unmodified before `js cleanup` archives a piece of work, gzips it, and tars it.
 #set CLEANUP_ARCHIVE_AGE_MAX 2592000

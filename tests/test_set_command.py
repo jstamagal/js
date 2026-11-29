@@ -45,7 +45,7 @@ def test_set_context_size_is_the_window_of_the_next_request(monkeypatch, tmp_pat
 
 
 def test_set_model_shows_the_model_the_agent_runs(monkeypatch, tmp_path, capsys):
-    agent = tmp_path / ".js" / "agents" / "reviewer"
+    agent = tmp_path / ".js" / "etc" / "agents" / "reviewer"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("model: deepseek/review-agent-pick\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")

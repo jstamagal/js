@@ -22,7 +22,7 @@
 
   The scrubber reads its key prefixes and entropy rules from the file named
   by JS_SECRET_PATTERNS, which js exports.  Unset, it is
-  ~/.js/secret-patterns when that exists, else defaults/secret-patterns
+  ~/.js/etc/secret-patterns when that exists, else defaults/secret-patterns
   beside tools/.
 //
 set -e
@@ -31,14 +31,14 @@ export JS_HOME
 _src=$0
 if [ -z "$JS_SECRET_PATTERNS" ]; then
   case $_src in *[/]*) _dir=${_src%[/]*} ;; *) _dir=. ;; esac
-  if [ -f "$JS_HOME/secret-patterns" ]; then
-    JS_SECRET_PATTERNS=$JS_HOME/secret-patterns
+  if [ -f "$JS_HOME/etc/secret-patterns" ]; then
+    JS_SECRET_PATTERNS=$JS_HOME/etc/secret-patterns
   else
     JS_SECRET_PATTERNS=$_dir/../defaults/secret-patterns
   fi
   export JS_SECRET_PATTERNS
 fi
-_cache=$JS_HOME/cache
+_cache=$JS_HOME/var/cache
 _bin=${ENVCTX_BIN:-$_cache/envctx.bin}
 if [ ! -x "$_bin" ] || [ "$_src" -nt "$_bin" ]; then
   mkdir -p "${_bin%/*}"
@@ -1092,9 +1092,9 @@ int main(void) {
     char cachedir[900], cachefile[1024];
     const char *js_home = getenv("JS_HOME");
     if (js_home && *js_home)
-      snprintf(cachedir, sizeof cachedir, "%s/cache", js_home);
+      snprintf(cachedir, sizeof cachedir, "%s/var/cache", js_home);
     else
-      snprintf(cachedir, sizeof cachedir, "%s/.js/cache", HOMEDIR);
+      snprintf(cachedir, sizeof cachedir, "%s/.js/var/cache", HOMEDIR);
     snprintf(cachefile, sizeof cachefile, "%s/envctx.tools.%lx", cachedir,
              hash);
 
@@ -1154,8 +1154,15 @@ int main(void) {
       snprintf(tmp, sizeof tmp, "%s.tmp%d", cachefile, (int)getpid());
       FILE *w = fopen(tmp, "w");
       if (!w) {
+        /* make var/ and var/cache/, each when missing */
         char mk[1024];
         snprintf(mk, sizeof mk, "%s", cachedir);
+        char *slash = strrchr(mk, '/');
+        if (slash) {
+          *slash = 0;
+          mkdir(mk, 0700);
+          *slash = '/';
+        }
         mkdir(mk, 0700);
         w = fopen(tmp, "w");
       }

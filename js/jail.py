@@ -8,7 +8,7 @@ hostile model. Under `-C`:
   are empty tmpfs mounts, and so is `/run/user`. A network filesystem
   mount shows as an empty directory: its parent gets the tmpfs and the
   parent's other entries are bound back, so nothing is mounted on the
-  network mount itself (a dead server would stall that). The jail's `/tmp` and `~/.js/cache/tmp` are directories private
+  network mount itself (a dead server would stall that). The jail's `/tmp` and `~/.js/tmp` are directories private
   to this js process. DIR is bound read-write at its real path. The PATH
   directories, rustup's toolchains and the kernel's interpreter under a hidden
   tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/add` binds are bound back.
@@ -16,7 +16,7 @@ hostile model. Under `-C`:
   is mounted empty, so a jail rooted at $HOME still shows no keys. The
   network is shared.
 - the file tools resolve every path and refuse one outside DIR and the bound
-  paths (`confine`). Their results name the jail's /tmp and ~/.js/cache/tmp as the
+  paths (`confine`). Their results name the jail's /tmp and ~/.js/tmp as the
   jail shows them, not the private directory behind them (`shown`).
 
 The stock jail is process-wide; assemblies can scope their own jail state.
@@ -362,7 +362,7 @@ def hidden_roots() -> list[Path]:
 class Jail:
     root: Path
     bwrap: str
-    private: Path                       # holds the jail's /tmp and ~/.js/cache/tmp
+    private: Path                       # holds the jail's /tmp and ~/.js/tmp
     added: list[Bind] = field(default_factory=list)   # /add binds
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
 
@@ -464,10 +464,10 @@ class Jail:
         return out
 
     def host_path(self, path: Path, setting: object = ()) -> Path:
-        """``path`` as the host sees it: under the jail's /tmp or ~/.js/cache/tmp it
+        """``path`` as the host sees it: under the jail's /tmp or ~/.js/tmp it
         names a file in the private directory, anywhere else itself."""
         path = Path(os.path.abspath(path))
-        # `argv` binds the private ~/.js/cache/tmp last, over DIR and every bind.
+        # `argv` binds the private ~/.js/tmp last, over DIR and every bind.
         js_tmp = paths.tmp_root()
         if _under(path, js_tmp):
             return self.js_tmp / path.relative_to(js_tmp)
@@ -485,8 +485,8 @@ class Jail:
         return path
 
     def shown(self, text: str) -> str:
-        """``text`` with every host path into the jail's /tmp or ~/.js/cache/tmp
-        written as the jail shows it: ``/tmp/…``, and ``~/.js/cache/tmp/…`` with the
+        """``text`` with every host path into the jail's /tmp or ~/.js/tmp
+        written as the jail shows it: ``/tmp/…``, and ``~/.js/tmp/…`` with the
         operator's home spelled out. The inverse of `host_path` for those two
         trees."""
         views: dict[str, str] = {}
@@ -534,7 +534,7 @@ class Jail:
         for area in areas:
             if _under(real, area.path) and (best is None or len(area.path.parts) >= len(best.path.parts)):
                 best = area
-        # The jail's /tmp and ~/.js/cache/tmp hold only what this process's tools put
+        # The jail's /tmp and ~/.js/tmp hold only what this process's tools put
         # there; a missing path in them is a host path the jail does not show.
         private_miss = (not write and _under(mapped, self.private)
                         and not _under(Path(os.path.abspath(path)), self.private)
@@ -919,7 +919,7 @@ def _results_binds() -> list[Bind]:
 
 def scratch_dir() -> Path:
     """Where js puts a scratch file a jailed command must reach: the jail's
-    ~/.js/cache/tmp (visible inside at the host path), else js's scratch directory."""
+    ~/.js/tmp (visible inside at the host path), else js's scratch directory."""
     jail = active()
     if jail is not None:
         return jail.js_tmp
@@ -947,7 +947,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
 
 
 def private_root() -> Path:
-    return paths.state_root() / "jail"
+    return paths.jail_private_root()
 
 
 def _clear_stale_private_dirs() -> None:

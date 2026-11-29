@@ -136,11 +136,11 @@ def test_presets_layer_through_the_chain(mono):
 
 def test_a_nearer_agent_replaces_the_lower_one_whole(mono):
     root, package = mono
-    _write(root / ".js" / "agents" / "x" / "01-prompt.md", "ROOT SYSTEM\n")
-    _write(root / ".js" / "agents" / "x" / "agent.yaml", "model: root-model\n")
-    _write(package / ".js" / "agents" / "x" / "01-prompt.md", "PKG SYSTEM\n")
+    _write(root / ".js" / "etc" / "agents" / "x" / "01-prompt.md", "ROOT SYSTEM\n")
+    _write(root / ".js" / "etc" / "agents" / "x" / "agent.yaml", "model: root-model\n")
+    _write(package / ".js" / "etc" / "agents" / "x" / "01-prompt.md", "PKG SYSTEM\n")
     roots = paths.agent_roots(package)
-    assert paths.agent_dirs("x", roots) == (package / ".js" / "agents" / "x",)
+    assert paths.agent_dirs("x", roots) == (package / ".js" / "etc" / "agents" / "x",)
     spec = persona.load_agent_prompt_spec("x", roots)
     assert spec.system == "PKG SYSTEM\n"
     assert spec.model == ""
@@ -148,8 +148,8 @@ def test_a_nearer_agent_replaces_the_lower_one_whole(mono):
 
 def test_agents_from_every_layer_are_listed(mono):
     root, package = mono
-    _write(root / ".js" / "agents" / "rooty" / "01-prompt.md", "R\n")
-    _write(package / ".js" / "agents" / "pkgy" / "01-prompt.md", "P\n")
+    _write(root / ".js" / "etc" / "agents" / "rooty" / "01-prompt.md", "R\n")
+    _write(package / ".js" / "etc" / "agents" / "pkgy" / "01-prompt.md", "P\n")
     names = paths.agent_names(paths.agent_roots(package))
     assert {"rooty", "pkgy", "defaultagent"} <= set(names)
 
@@ -157,11 +157,11 @@ def test_agents_from_every_layer_are_listed(mono):
 def test_default_agent_resolves_through_the_chain(mono, monkeypatch):
     root, package = mono
     _write(root / ".js" / "jsrc", "set DEFAULT_AGENT coder\n")
-    _write(package / ".js" / "agents" / "coder" / "01-prompt.md", "CODER\n")
+    _write(package / ".js" / "etc" / "agents" / "coder" / "01-prompt.md", "CODER\n")
     monkeypatch.chdir(package)
     cfg = from_env(save_session=False)
     assert cfg.agent_id == "coder"
-    assert cfg.prompts_dir == (package / ".js" / "agents" / "coder",)
+    assert cfg.prompts_dir == (package / ".js" / "etc" / "agents" / "coder",)
 
 
 # -- instructions -----------------------------------------------------------
@@ -197,10 +197,10 @@ def test_no_repository_reads_only_the_home_instructions(tmp_path):
 def test_nearer_skill_replaces_and_the_rest_are_inherited(mono, monkeypatch, tmp_path):
     root, package = mono
     monkeypatch.setattr(skills, "BUILTIN_SKILLS_DIR", tmp_path / "no-builtin")
-    _skill(root / ".js" / "skills", "style", "root style")
-    _skill(root / ".js" / "skills", "rooty", "root only")
+    _skill(root / ".js" / "lib" / "skills", "style", "root style")
+    _skill(root / ".js" / "lib" / "skills", "rooty", "root only")
     _skill(root / ".agents" / "skills", "shared", "root shared")
-    _skill(package / ".js" / "skills", "style", "pkg style")
+    _skill(package / ".js" / "lib" / "skills", "style", "pkg style")
     catalog = skills.discover_skills(package)
     assert catalog.get("style").description == "pkg style"
     assert catalog.get("rooty") is not None
@@ -209,22 +209,22 @@ def test_nearer_skill_replaces_and_the_rest_are_inherited(mono, monkeypatch, tmp
 
 def test_commands_layer_through_the_chain(mono):
     root, package = mono
-    _write(root / ".js" / "commands" / "hi.md", "root hi\n")
-    _write(root / ".js" / "commands" / "only.md", "root only\n")
-    _write(package / ".js" / "commands" / "hi.md", "pkg hi\n")
+    _write(root / ".js" / "etc" / "commands" / "hi.md", "root hi\n")
+    _write(root / ".js" / "etc" / "commands" / "only.md", "root only\n")
+    _write(package / ".js" / "etc" / "commands" / "hi.md", "pkg hi\n")
     found = prompt_commands.discover(package)
-    assert found["hi"].path == package / ".js" / "commands" / "hi.md"
+    assert found["hi"].path == package / ".js" / "etc" / "commands" / "hi.md"
     assert "only" in found
 
 
 def test_toolbox_layers_and_local_saves_go_to_the_nearest_existing_toolbox(mono):
     root, package = mono
-    _write(root / ".js" / "toolbox" / "t.py", "def t():\n    return 1\n")
+    _write(root / ".js" / "bin" / "t.py", "def t():\n    return 1\n")
     (package / ".js").mkdir()
     assert toolbox.discover(package)["t"].scope == "project"
-    assert toolbox.save_layer(package).directory == root / ".js" / "toolbox"
-    (package / ".js" / "toolbox").mkdir()
-    assert toolbox.save_layer(package).directory == package / ".js" / "toolbox"
+    assert toolbox.save_layer(package).directory == root / ".js" / "bin"
+    (package / ".js" / "bin").mkdir()
+    assert toolbox.save_layer(package).directory == package / ".js" / "bin"
 
 
 def test_nearest_tools_yaml_wins(mono, monkeypatch):
@@ -245,16 +245,16 @@ def test_a_nested_package_brings_its_own_setup(mono, monkeypatch, tmp_path):
     monkeypatch.setattr(skills, "BUILTIN_SKILLS_DIR", tmp_path / "no-builtin")
     setup = package / ".js"
     _write(setup / "JS.md", "PACKAGE RULES\n")
-    _write(setup / "agents" / "defaultagent" / "01-prompt.md", "PACKAGE DEFAULT AGENT\n")
-    _write(setup / "agents" / "coder" / "01-prompt.md", "PACKAGE CODER\n")
-    _skill(setup / "skills", "pkg-build", "package build")
-    _skill(root / ".js" / "skills", "repo-style", "repo style")
+    _write(setup / "etc" / "agents" / "defaultagent" / "01-prompt.md", "PACKAGE DEFAULT AGENT\n")
+    _write(setup / "etc" / "agents" / "coder" / "01-prompt.md", "PACKAGE CODER\n")
+    _skill(setup / "lib" / "skills", "pkg-build", "package build")
+    _skill(root / ".js" / "lib" / "skills", "repo-style", "repo style")
 
     monkeypatch.chdir(package)
     cfg = from_env(save_session=False)
 
     assert setup / "JS.md" in cfg.agents_files
-    assert cfg.prompts_dir == (setup / "agents" / "defaultagent",)
+    assert cfg.prompts_dir == (setup / "etc" / "agents" / "defaultagent",)
     spec = persona.load_agent_prompt_spec(cfg.agent_id, cfg.prompt_roots, agents_files=cfg.agents_files)
     assert "PACKAGE RULES" in spec.system and "PACKAGE DEFAULT AGENT" in spec.system
     coder = persona.load_agent_prompt_spec("coder", cfg.prompt_roots)

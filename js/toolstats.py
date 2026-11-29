@@ -156,8 +156,8 @@ def _session_agent(path: Path) -> str | None:
 
 
 def latest_session(data_dir: Path, agent: str | None) -> Path | None:
-    """The most recently written session under `data_dir/sessions`, of `agent` when given."""
-    root = data_dir / "sessions"
+    """The most recently written session under `data_dir/var/sessions`, of `agent` when given."""
+    root = data_dir / "var" / "sessions"
     candidates = []
     if root.is_dir():
         for path in session_store.chats(root):
@@ -186,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.latest:
-        path = latest_session(args.data_dir or _paths.sessions_root().parent, args.agent)
+        path = latest_session(args.data_dir or _paths.home(), args.agent)
         if path is None:
             msgs.warn(msgs.TOOLSTATS_NO_SESSION)
             return 1

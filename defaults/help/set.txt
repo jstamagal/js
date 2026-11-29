@@ -101,7 +101,7 @@ PASTE_IMAGE_COMMAND
 HISTORY_FILE
     Prompt history: every line sent at a REPL prompt, one JSON object per
     line with ts, cwd, session, agent and text, shared by every js run.
-    Unset = ~/.js/sessions/history.jsonl. Read when the REPL starts.
+    Unset = ~/.js/var/sessions/history.jsonl. Read when the REPL starts.
 
 HISTORY_ORDER
     Order Up offers prompts in. last: every prompt, newest first. cwd: the
@@ -116,7 +116,7 @@ HISTORY_SIZE
 KEYBINDS_FILE
     Key bindings file: `bind KEY... ACTION` and `unbind KEY...` lines over
     the defaults; a bad line is one error at startup and is skipped. Unset =
-    ~/.js/config/keybindings. Actions: submit, history_search, ex_open, ex_run, ex_cancel,
+    ~/.js/etc/keybindings. Actions: submit, history_search, ex_open, ex_run, ex_cancel,
     interrupt, eof, suspend, reasoning_toggle, redraw, scroll_up,
     scroll_down, complete. Read when the REPL starts.
 
@@ -278,13 +278,14 @@ JAIL_HIDE
     DIR and JAIL_BIND show: a JSON list, absolute or starting with ~. A
     directory shows empty and a file shows as an empty file; the file tools
     refuse them. js's own directories inside one, such as the jail's
-    ~/.js/cache/tmp, still show. `js -C` refuses a DIR inside a hidden path. A
+    ~/.js/tmp, still show. `js -C` refuses a DIR inside a hidden path. A
     hidden path created on the host while a long-running jailed command, a
     kernel or terminal session, is already running can be visible to that
     command until it ends; file tools refuse it by name throughout.
 
 DEBUG_LOG
-    Append per-event records to state/<agent>/debug.log.
+    Append per-event records to the chat's events.jsonl; a run that saves no
+    chat appends to ~/.js/var/log/<agent>/events.jsonl.
 
 PARALLEL_TOOLS_MAX
     Most read-only tool calls of one model response that run at once: read,
@@ -338,7 +339,7 @@ STEER_MODE
 
 REQUEST_LOG
     Append the full request trace to the chat's debug.log, or for a run that
-    saves no chat to ~/.js/logs/<agent>/<agent>-<pid>.log: the
+    saves no chat to ~/.js/var/log/<agent>/<agent>-<pid>.log: the
     unclipped system prompt, tool-schema JSON, and the messages sent each
     call. This trace never prints to the terminal, only to the file.
 
@@ -349,7 +350,7 @@ REQUEST_LOG_DIR
 TRANSCRIPT_LOG
     Append the visible terminal/TUI transcript to the chat's screen.log, or
     for a run that saves no chat to
-    ~/.js/logs/transcript/<agent>/<agent>-<pid>.log: what printed to the user,
+    ~/.js/var/log/transcript/<agent>/<agent>-<pid>.log: what printed to the user,
     with IRC-style <USER>/<APE> tags for user/assistant turns.
 
 TRANSCRIPT_LOG_DIR
@@ -694,7 +695,7 @@ WRITE_REQUIRE_OVERWRITE
 
 HELD_WRITE_MIN
     A failed write whose content is at least this many bytes keeps the
-    content in ~/.js/cache/tmp/held, the jail's ~/.js/cache/tmp under -C; write with
+    content in ~/.js/tmp/held, the jail's ~/.js/tmp under -C; write with
     from_held finishes it. Default: 512.
 
 HELD_TTL
@@ -740,7 +741,7 @@ SHELL_KILL_UNFINISHED
 
 KILL_LOG_FILE
     Where js logs every process tree it kills: the time, the command, the
-    pids hit and the js calls that led to it. Unset = ~/.js/state/kill.log.
+    pids hit and the js calls that led to it. Unset = ~/.js/var/log/kill.log.
 
 TERMINAL_SHELL_PROGRAM
     Shell the terminal tool starts. Empty = $SHELL, else /bin/sh.
@@ -909,7 +910,7 @@ SESSION_TEXT_AUTO_REFRESH
     on: a session's text file is rewritten when its journal changes.
 
 ROTATE_AGE
-    What a bare `js rotate` moves to ~/.js/archive: 30d or >30d is files
+    What a bare `js rotate` moves to ~/.js/var/archive: 30d or >30d is files
     not modified in 30 days or more, <7d files modified within the last 7
     days. Units: h, d, w.
 
@@ -935,13 +936,13 @@ DOTENV_WALK_UP
     off: the start directory only.
 
 TMP_AGE_MAX
-    Seconds an entry in ~/.js/cache/tmp may go unmodified before startup removes
+    Seconds an entry in ~/.js/tmp may go unmodified before startup removes
     it.
 
 CLEANUP_DIRS
     The workspaces `js cleanup` cleans when it names none: a JSON list,
     absolute or starting with ~. "DIR/*" names each directory in DIR. An
-    empty list is each agent's work directory, ~/.js/work/<agent>.
+    empty list is each agent's work directory, ~/.js/home/<agent>.
 
 CLEANUP_ARCHIVE_AGE_MAX
     Seconds a piece of work may go unmodified before `js cleanup` moves it

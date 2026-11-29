@@ -5,17 +5,18 @@ naming it, `js init` makes the home's directories and an empty jsrc
 (`js.init_home`), with `-b` starting over and `-a` starting over with a
 tarball of the old home. Anywhere else it makes the
 current directory a js project: a git repository when it
-is not inside one, and a `.js/` holding an empty `jsrc` and the `agents/`,
-`skills/`, `commands/` and `toolbox/` directories, each kept in git by a
-`.gitkeep`. `--full` adds a README.md, a LICENSE and a .gitignore.
-`js init agent NAME` makes `<home>/agents/NAME/` with an agent.yaml and a
+is not inside one, and a `.js/` laid out like the home for the parts a project
+has: an empty `jsrc`, the `etc/agents/`, `etc/commands/`, `lib/skills/` and
+`bin/` directories, each kept in git by a `.gitkeep`, and the links
+`agents -> etc/agents` and `skills -> lib/skills`. `--full` adds a README.md, a LICENSE and a .gitignore.
+`js init agent NAME` makes `<home>/etc/agents/NAME/` with an agent.yaml and a
 01-prompt.md.
 
 Nothing that exists is written to: a file is created with exclusive mode and
 a directory with a plain mkdir, so a path that is already there (a dangling
 symlink included) is left as it is and reported as left alone. The texts
 written come from `defaults/scaffold/`, found through the setup layers, so a
-home `scaffold/` file replaces the stock one. agent.yaml and gitignore are
+home `etc/scaffold/` file replaces the stock one. agent.yaml and gitignore are
 copied as they are; 01-prompt.md, README.md and LICENSE have `${...}` holes.
 """
 
@@ -31,7 +32,7 @@ from string import Template
 from . import init_home, messages as msgs, paths
 
 # The directories of a project `.js/`, beside its jsrc.
-PROJECT_DIRS = ("agents", "skills", "commands", "toolbox")
+PROJECT_DIRS = tuple(str(rel) for rel in (paths.AGENTS_REL, paths.COMMANDS_REL, paths.SKILLS_REL, paths.BIN_REL))
 _KEEP = ".gitkeep"
 
 
@@ -168,8 +169,10 @@ def _skeleton(report: _Report) -> None:
     inner = _Report(layer)
     inner.file("jsrc", "")
     for name in PROJECT_DIRS:
+        (layer / name).parent.mkdir(parents=True, exist_ok=True)
         if inner.dir(name):
             _make_file(layer / name / _KEEP, "")
+    inner.made += paths.make_layer_links(layer)
     if fresh:
         report.made.append(".js/")
         return

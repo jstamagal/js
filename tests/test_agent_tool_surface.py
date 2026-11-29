@@ -30,7 +30,7 @@ def _fake_stream_result(text: str = "ok") -> ModelStreamResult:
 def cfg(tmp_path: Path, prompts: Path) -> Config:
     return Config(
         agent_id="surface-agent",
-        agent_dir=tmp_path / ".js" / "sessions" / "surface-agent",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "surface-agent",
         model="offline-test-model",
         provider_id=None,
         provider_base_url=None,
@@ -44,8 +44,8 @@ def cfg(tmp_path: Path, prompts: Path) -> Config:
         debug_log=None,
         trace=False,
         history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "surface-agent",
-        session_file=tmp_path / ".js" / "sessions" / "surface-agent" / "surface.jsonl",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "surface-agent",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "surface-agent" / "surface.jsonl",
         prompts_dir=prompts,
     )
 

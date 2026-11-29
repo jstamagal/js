@@ -82,7 +82,7 @@ from . import (
     usage as usage_mod,
     usage_display,
 )
-from .config import Config, InvocationSources, jsrc_paths
+from .config import Config, InvocationSources, events_log, jsrc_paths
 from .repl_state import ReplState
 from .toolkit import subagents, task_jobs
 
@@ -112,7 +112,7 @@ def _debug_log_from_live_settings(cfg: Config, live_settings: dict) -> Path | No
     enabled = settings.live_bool_setting(live_settings, ("DEBUG_LOG",), cfg.debug_log is not None)
     if not enabled:
         return None
-    return cfg.debug_log or (_paths.state_root() / cfg.agent_id / "debug.log")
+    return cfg.debug_log or events_log(cfg.session_file, cfg.agent_id)
 
 
 def _sync_telemetry_from_live_settings(cfg: Config, state: ReplState, telemetry: runtime.Telemetry) -> None:

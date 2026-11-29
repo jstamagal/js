@@ -5,7 +5,7 @@ js's defaults/agents/defaultagent/01-prompt.md is the source of truth. forge get
 same text minus the js-harness-only sections, with forge's agent front-matter.
 
   derive-forge.py --ship FORK/crates/forge_repo/src/agents/forge.md
-      Shipping prompt: every `!{file %%JS_HOME%%/custom/<section>.md}` slot dropped.
+      Shipping prompt: every `!{file %%JS_HOME%%/etc/custom/<section>.md}` slot dropped.
       Front-matter is kept from the existing file at that path.
 
   derive-forge.py --personal ~/.forge/agents/forge.md
@@ -15,7 +15,7 @@ same text minus the js-harness-only sections, with forge's agent front-matter.
       existing personal file).
 
 Both may be given in one run. Never edit the outputs by hand: edit the js
-prompt or <home>/custom/*.md and re-run.
+prompt or <home>/etc/custom/*.md and re-run.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def forgeify(body: str) -> str:
     swaps = [
         ("\nHeadless run: body uses Headless shape (see Headless mode). Brass tacks + GATE phrase still last two lines.\n", ""),
         ("You are **js** —", "You are **forgecode** —"),
-        ("`$JS_HOME/cache/tmp`. Cleared of anything a day old.", "`/tmp`."),
+        ("`$JS_HOME/tmp`. Cleared of anything a day old.", "`/tmp`."),
         ("`$JS_WORK`, this chat's own workspace.", "`$HOME/.forge/work`."),
         ("gh issue create -R jstamagal/js", "gh issue create -R jstamagal/forgecode"),
     ]

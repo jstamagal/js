@@ -60,7 +60,7 @@ def _fake_stream_result(text: str = "ok"):
 
 def _prompt_cfg(tmp_path: Path, prompts: Path, session_stem: str) -> Config:
     """A test-agent Config whose session file is sessions/test-agent/<session_stem>/session.jsonl."""
-    agent_dir = tmp_path / ".js" / "sessions" / "test-agent"
+    agent_dir = tmp_path / ".js" / "var" / "sessions" / "test-agent"
     return Config(
         agent_id="test-agent",
         agent_dir=agent_dir,
@@ -105,7 +105,7 @@ def test_personal_defaultagent_overrides_repo_defaultagent(monkeypatch, tmp_path
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
 
-    personal_default = tmp_path / ".js" / "agents" / "defaultagent"
+    personal_default = tmp_path / ".js" / "etc" / "agents" / "defaultagent"
     personal_default.mkdir(parents=True)
     (personal_default / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (personal_default / "01-prompt.md").write_text("personal defaultagent\n", encoding="utf-8")
@@ -133,7 +133,7 @@ def test_config_default_sessions_are_unique_and_latest_is_recorded(monkeypatch, 
         assert session_file.parent.parent == session_store.folder_for(Path.cwd())
         assert session_store.is_generated(session_file.parent.name)
         assert session_file.exists()
-    assert session_store.read_latest(tmp_path / ".js" / "state" / "defaultagent") == session_files[-1]
+    assert session_store.read_latest(tmp_path / ".js" / "var" / "cache" / "agents" / "defaultagent") == session_files[-1]
 
 
 def test_config_rejects_unsafe_agent_id_from_env(monkeypatch, tmp_path):
@@ -157,7 +157,10 @@ def test_cli_rejects_unsafe_agent_id_argument(monkeypatch, tmp_path):
 
     assert actual == 2
     # Every start lays out ~/.js and writes no jsrc; a refused id adds nothing to it or beside it.
-    assert sorted(p for p in (tmp_path / ".js").rglob("*")) == sorted(_paths.layout_dirs())
+    home = tmp_path / ".js"
+    skeleton = set(_paths.layout_dirs()) | {home / name for name, _target in _paths.LAYER_LINKS}
+    assert {p for p in home.rglob("*")} == skeleton | {parent for path in skeleton for parent in path.parents
+                                                        if parent.is_relative_to(home) and parent != home}
     assert not (tmp_path / "etc").exists()
 
 
@@ -326,7 +329,7 @@ def test_unknown_single_dash_word_is_refused(monkeypatch, tmp_path, capsys, word
     refusal = capsys.readouterr().err.strip().splitlines()[-1]
     assert word in refusal
     assert "--system-prompt" not in refusal
-    sessions = tmp_path / ".js" / "sessions"
+    sessions = tmp_path / ".js" / "var" / "sessions"
     assert not any(sessions.rglob("session.jsonl"))
 
 
@@ -605,7 +608,7 @@ def test_js_prompt_mode_generated_session_prints_usable_continue_hint(monkeypatc
         {"role": "user", "content": "Reply with GENERATED_OK"},
         {"role": "assistant", "content": "GENERATED_OK"},
     ]
-    assert session_store.read_latest(tmp_path / ".js" / "state" / "defaultagent") == session_file
+    assert session_store.read_latest(tmp_path / ".js" / "var" / "cache" / "agents" / "defaultagent") == session_file
 
 
 def test_the_continue_hint_goes_to_stderr_and_stdout_keeps_only_the_answer(monkeypatch, tmp_path, capsys):
@@ -655,7 +658,7 @@ def test_js_prompt_mode_no_save_writes_no_session_or_latest(monkeypatch, tmp_pat
     assert actual == 0
     assert captured.out == "NO_SAVE_OK\n"
     assert not (tmp_path / ".js" / "state" / "defaultagent" / "latest.json").exists()
-    assert not list((tmp_path / ".js" / "sessions").rglob("session.jsonl"))
+    assert not list((tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl"))
 
 
 def test_empty_one_shot_reply_records_failed_statistics(monkeypatch, tmp_path):
@@ -844,7 +847,7 @@ def test_prompt_mode_missing_agent_fails_before_the_provider(monkeypatch, tmp_pa
 
     err = capsys.readouterr().err
     assert "ghostagent" in err
-    assert str(tmp_path / ".js" / "agents") in err
+    assert str(tmp_path / ".js" / "etc" / "agents") in err
 
 
 def test_prompt_mode_invalid_reasoning_errors_cleanly_before_provider(monkeypatch, tmp_path, capsys):
@@ -999,7 +1002,7 @@ def test_a_session_run_under_an_agent_names_it_in_the_hint(monkeypatch, tmp_path
     cli.M.append_message(scoped_session, {"role": "user", "content": "scoped old"})
     cli.M.append_message(scoped_session, {"role": "assistant", "content": "old reply"})
     loaded_prompt_dirs = []
-    agent_dir = tmp_path / ".js" / "agents" / "scoped"
+    agent_dir = tmp_path / ".js" / "etc" / "agents" / "scoped"
     agent_dir.mkdir(parents=True)
 
     def completion_stub(**kwargs):
@@ -1031,7 +1034,7 @@ def test_a_session_run_under_an_agent_names_it_in_the_hint(monkeypatch, tmp_path
 def _auto_compact_cfg(tmp_path, *, compact: dict | None = None) -> Config:
     return Config(
         agent_id="auto",
-        agent_dir=tmp_path / ".js" / "sessions" / "auto",
+        agent_dir=tmp_path / ".js" / "var" / "sessions" / "auto",
         model="offline-test-model",
         provider_id=None,
         provider_base_url=None,
@@ -1045,8 +1048,8 @@ def _auto_compact_cfg(tmp_path, *, compact: dict | None = None) -> Config:
         debug_log=None,
         trace=False,
         history_file=tmp_path / ".history",
-        sessions_dir=tmp_path / ".js" / "sessions" / "auto",
-        session_file=tmp_path / ".js" / "sessions" / "auto" / "auto.jsonl",
+        sessions_dir=tmp_path / ".js" / "var" / "sessions" / "auto",
+        session_file=tmp_path / ".js" / "var" / "sessions" / "auto" / "auto.jsonl",
         prompts_dir=tmp_path / "prompts",
         # buffer_tokens 0 keeps these threshold tests on raw-window math, so the
         # synthetic 100-token window still means "80 tokens == 80% full"; the
@@ -1475,7 +1478,7 @@ def test_list_flag_prints_the_session_list(monkeypatch):
 
 def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
-    session = tmp_path / ".js" / "sessions" / "-agent" / "open" / "session.jsonl"
+    session = tmp_path / ".js" / "var" / "sessions" / "-agent" / "open" / "session.jsonl"
     session.parent.mkdir(parents=True)
     session.touch()
     ready = tmp_path / "ready"

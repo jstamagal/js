@@ -12,7 +12,7 @@ def test_default_paths_follow_a_replaced_home(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(home))
     assert paths.home() == home / ".js"
     assert paths.global_config_file() == home / ".js" / "jsrc"
-    assert paths.sessions_root() == home / ".js" / "sessions"
+    assert paths.sessions_root() == home / ".js" / "var" / "sessions"
     assert "JS_SESSION" not in os.environ
 
 
@@ -21,9 +21,9 @@ def test_subprocess_inherits_isolated_profile(tmp_path):
         [sys.executable, "-c", "from js.paths import sessions_root; print(sessions_root())"],
         capture_output=True, text=True, check=True, timeout=10,
     )
-    assert result.stdout.strip() == str(tmp_path / ".js" / "sessions")
+    assert result.stdout.strip() == str(tmp_path / ".js" / "var" / "sessions")
 
 
 def test_xdg_variables_do_not_move_the_home(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "explicit-data"))
-    assert paths.sessions_root() == tmp_path / ".js" / "sessions"
+    assert paths.sessions_root() == tmp_path / ".js" / "var" / "sessions"

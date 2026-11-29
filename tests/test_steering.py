@@ -191,7 +191,7 @@ class _Harness:
         return found[0].read_text()
 
     def session(self) -> list[dict]:
-        found = list((self.tmp_path / ".js" / "sessions").rglob("*.jsonl"))
+        found = list((self.tmp_path / ".js" / "var" / "sessions").rglob("*.jsonl"))
         assert len(found) == 1, found
         return load_messages(found[0])
 
@@ -276,7 +276,7 @@ def test_steered_line_goes_through_the_input_event(monkeypatch, tmp_path):
 
 
 def test_steered_skill_line_carries_the_skill(monkeypatch, tmp_path):
-    skill = tmp_path / ".js" / "skills" / "secret" / "SKILL.md"
+    skill = tmp_path / ".js" / "lib" / "skills" / "secret" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("---\ndisable-model-invocation: true\n---\nuser-only body\n", encoding="utf-8")
     h = _Harness(monkeypatch, tmp_path)

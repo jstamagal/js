@@ -104,10 +104,10 @@ def test_instructions_skills_commands_and_toolbox_skip_the_home(mono, monkeypatc
     above = _write(root / "AGENTS.md", "root\n")
     own = _write(package / "AGENTS.md", "pkg\n")
     _skill(paths.global_skills_dir(), "homey")
-    _skill(root / ".js" / "skills", "rooty")
-    _skill(package / ".js" / "skills", "pkgy")
+    _skill(root / ".js" / "lib" / "skills", "rooty")
+    _skill(package / ".js" / "lib" / "skills", "pkgy")
     _write(paths.global_commands_dir() / "homecmd.md", "x\n")
-    _write(package / ".js" / "commands" / "pkgcmd.md", "x\n")
+    _write(package / ".js" / "etc" / "commands" / "pkgcmd.md", "x\n")
     _write(paths.global_toolbox_dir() / "ht.py", "def ht():\n    return 1\n")
     _write(package / ".isolate")
 

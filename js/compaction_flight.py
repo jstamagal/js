@@ -110,7 +110,7 @@ def _stem(cfg) -> str:
 def flight_log_dir(cfg) -> Path:
     """The directory js writes its flight logs to: ``COMPACTION_LOG_DIR``,
     else the chat's `compactions/`, else for a run that saves no chat
-    ``~/.js/logs/<agent>/compactions``."""
+    ``~/.js/var/log/<agent>/compactions``."""
     settings = getattr(cfg, "settings", {}) or {}
     override = settings.get("COMPACTION_LOG_DIR")
     if override:

@@ -82,7 +82,7 @@ class SecretPatterns:
 
 
 def patterns_file() -> Path:
-    """``~/.js/secret-patterns`` when it exists, else the stock defaults file."""
+    """``~/.js/etc/secret-patterns`` when it exists, else the stock defaults file."""
     return paths.find(FILE_NAME) or paths.defaults_dir() / FILE_NAME
 
 

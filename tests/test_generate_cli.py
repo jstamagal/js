@@ -86,7 +86,7 @@ def test_image_count_refs_and_conversion(monkeypatch, tmp_path):
 def test_nested_agent_precedence_and_verbatim_tts(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     from js import paths
-    directory = paths.home() / "agents" / "media" / "narrator"
+    directory = paths.global_agents_dir() / "media" / "narrator"
     directory.mkdir(parents=True)
     (directory / "agent.yaml").write_text("model: fallback-writer\n")
     (directory / "01-prompt.md").write_text("Whisper the directions.")

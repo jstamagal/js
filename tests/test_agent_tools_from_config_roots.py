@@ -320,7 +320,7 @@ def test_an_unlistable_project_agent_does_not_fall_back(tmp_path):
 
     repo_root = tmp_path / "repo" / "prompts"
     global_root = tmp_path / "global" / "agents"
-    project_root = tmp_path / "project" / ".js" / "agents"
+    project_root = tmp_path / "project" / ".js" / "etc" / "agents"
     _agent_dir(repo_root, "worker")
     _agent_dir(global_root, "worker")
     project_agent = _agent_dir(project_root, "worker")

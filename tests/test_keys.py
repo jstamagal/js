@@ -151,7 +151,7 @@ def test_an_unreadable_file_is_one_error_and_the_defaults(tmp_path):
 def test_keys_file_setting_names_the_file(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
 
-    assert keys.keys_file({}) == tmp_path / ".js" / "config" / "keybindings"
+    assert keys.keys_file({}) == tmp_path / ".js" / "etc" / "keybindings"
     assert keys.keys_file({"KEYBINDS_FILE": "~/elsewhere/keys"}) == tmp_path / "elsewhere" / "keys"
 
 

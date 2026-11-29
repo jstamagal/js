@@ -118,7 +118,7 @@ def test_missing_compact_session_does_not_create_file_or_run_work(monkeypatch, t
     captured = capsys.readouterr()
     assert "never-existed" in captured.err
     assert not list(paths.sessions_root().rglob("never-existed.jsonl"))
-    assert not list(paths.state_root().rglob("latest.json"))
+    assert not list(paths.cache_root().rglob("latest.json"))
     assert not list(paths.logs_root().rglob("compactions"))
 
 

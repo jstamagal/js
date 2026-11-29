@@ -11,7 +11,7 @@ just swarmbench swarm 100                    # 100 agents on one bus
 just swarmbench swarm 200 --processes 1      # all of them in one runner process
 just swarmbench swarm 50 --tps 0             # the model streams as fast as it can
 just swarmbench procs 50                     # 50 concurrent `js -p` processes
-just swarmbench swarm 100 --js-root ~/.js/worktrees/js-main   # another checkout's js
+just swarmbench swarm 100 --js-root ~/.js/home/<agent>/js-main   # another checkout's js
 just swarmbench swarm 50 --processes 1 --profile prof.txt      # py-spy stacks of the runner
 ```
 

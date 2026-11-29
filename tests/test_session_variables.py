@@ -50,7 +50,7 @@ def test_builtin_values_obey_prompt_escapes():
 
 def test_ordinary_system_files_have_current_session_values(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    agent = tmp_path / ".js" / "agents" / "troop-matriarch"
+    agent = tmp_path / ".js" / "etc" / "agents" / "troop-matriarch"
     agent.mkdir(parents=True)
     (agent / "01-prompt.md").write_text(
         "%%CURRENT_SESSION%%\n%%CURRENT_SESSION_FULLPATH%%\n"
@@ -70,7 +70,7 @@ def test_ordinary_system_files_have_current_session_values(tmp_path, monkeypatch
 def test_system_variable_uses_the_model_selected_for_the_run(tmp_path, monkeypatch, cli_model):
     monkeypatch.chdir(tmp_path)
     logins.save_login(logins.Login(provider_id="ollama"))
-    agent = tmp_path / ".js" / "agents" / "voice"
+    agent = tmp_path / ".js" / "etc" / "agents" / "voice"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("model: ollama/agent-model\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("model=%%CURRENT_SESSION_MODEL%%", encoding="utf-8")
@@ -98,7 +98,7 @@ def test_system_files_have_the_run_directory_and_the_agent_directory(tmp_path, m
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
-    agent = tmp_path / ".js" / "agents" / "scout"
+    agent = tmp_path / ".js" / "etc" / "agents" / "scout"
     agent.mkdir(parents=True)
     (agent / "note.txt").write_text("beside the prompt", encoding="utf-8")
     (agent / "01-prompt.md").write_text(

@@ -116,7 +116,7 @@ def test_a_rotated_session_keeps_its_bytes_and_its_place_in_the_mirror(project):
 
     tally = _rotate()
 
-    relative = session.relative_to(paths.home())
+    relative = session.relative_to(paths.var_dir())
     archived = paths.archive_root() / relative.parent / (relative.name + ".xz")
     assert not session.exists() and not text.exists()
     assert archived.is_file()
@@ -265,7 +265,7 @@ def test_a_young_chat_and_its_logs_stay_and_an_old_chat_goes_whole(project):
     for gone in (old, old_log, screen_log, orphan):
         assert not gone.exists()
         assert archive.is_archived(gone)
-    archived = paths.archive_root() / old.parent.relative_to(paths.home())
+    archived = paths.archive_root() / old.parent.relative_to(paths.var_dir())
     assert (archived / (paths.SCREEN_LOG + ".xz")).is_file()
 
 
@@ -474,7 +474,7 @@ def test_a_chat_rotates_with_its_subagent_runs_and_keeps_its_images(project):
 
     _rotate()
 
-    mirror = paths.archive_root() / session.parent.relative_to(paths.home())
+    mirror = paths.archive_root() / session.parent.relative_to(paths.var_dir())
     assert (mirror / paths.AGENTS_DIR / "explore-01" / (session_store.SESSION_FILE + ".xz")).is_file()
     assert not child.exists()
     assert image.read_bytes() == b"\x89PNG"

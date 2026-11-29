@@ -50,7 +50,7 @@ def test_each_sampling_flag_reaches_the_wire(field, tmp_path, monkeypatch):
 @pytest.mark.parametrize("source,expected", [("jsrc", 0.1), ("agent", 0.2), ("extra", 0.3), ("flag", 0.4)])
 def test_sampling_precedence_at_the_wire(source, expected, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    directory = tmp_path / ".js" / "agents" / "sampling-test"
+    directory = tmp_path / ".js" / "etc" / "agents" / "sampling-test"
     directory.mkdir(parents=True)
     (directory / "01-prompt.md").write_text("Answer briefly.")
     (tmp_path / ".js" / "jsrc").write_text("set TEMPERATURE 0.1\n")
