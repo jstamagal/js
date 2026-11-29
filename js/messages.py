@@ -1473,6 +1473,15 @@ MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}
 MIGRATE_IN_USE = Message("Not migrating {layer}: {reason}.")
 MIGRATE_REFUSED_BLOCKED = Message("Not migrating {layer}: {count} paths above cannot be moved by a rename")
 MIGRATE_WOULD_REFUSE = Message("A run now would refuse: {reason}.")
+# The end of a dry run: old-layout paths of the home named outside it.
+MIGRATE_OUTSIDE_HEAD = Message("{count} references outside {layer} name it in the layout before; js migrate changes "
+                               "nothing outside the home, so each needs an edit there (MIGRATE_SCRIPT_DIRS and "
+                               "MIGRATE_INSTRUCTION_FILES say where it looks):")
+MIGRATE_OUTSIDE_REFERENCE = Message("{path}:{line}: {old} is {new} now", banner=False)
+MIGRATE_OUTSIDE_REFERENCE_UNMAPPED = Message("{path}:{line}: {old}, which the current layout has no place for",
+                                             banner=False)
+MIGRATE_OUTSIDE_NONE = Message("No script or instruction file outside {layer} names it in the layout before "
+                               "(MIGRATE_SCRIPT_DIRS, MIGRATE_INSTRUCTION_FILES).")
 MIGRATE_DRY_SUMMARY = Message("Would make {moves} moves and set {asides} aside, {rewrites} rewrites, {relinks} "
                               "relinks and {others} other steps; {left} left as they are, {blocked} blocked.")
 MIGRATE_DONE = Message("Migrated {layer}: {moves} moves, {asides} set aside, {rewrites} rewrites, {relinks} "

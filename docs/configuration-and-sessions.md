@@ -477,7 +477,13 @@ holds no lock).
 `.js/` in DIR, from the layout before `etc/`, `lib/` and `var/` into this one.
 `-n`/`--dry-run` prints every step and what it leaves, and changes nothing;
 for a run that stopped, the steps its journal has left, then only those of a
-new plan they do not cover. `--revert` undoes the last migration of that layer, last step first. One table,
+new plan they do not cover. A dry run of the home ends with what outside it
+names its old-layout paths, which no run changes: each script in a
+`MIGRATE_SCRIPT_DIRS` directory (`~/.local/bin`) and each
+`MIGRATE_INSTRUCTION_FILES` file (`~/.forge/AGENTS.md`, `~/.claude/CLAUDE.md`,
+`~/.codex/AGENTS.md`) that writes `~/.js/work`, `$HOME/.js/logs`,
+`~/.js/sessions` and the like, with its file and line and what the path is
+now. `--revert` undoes the last migration of that layer, last step first. One table,
 `HOME_RULES` (`PROJECT_RULES`), says where each old path goes:
 
 | before | now |

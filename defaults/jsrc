@@ -385,6 +385,10 @@ set TMP_AGE_MAX 86400
 
 set CLEANUP_DIRS []
 
+set MIGRATE_SCRIPT_DIRS ["~/.local/bin"]
+
+set MIGRATE_INSTRUCTION_FILES ["~/.forge/AGENTS.md", "~/.claude/CLAUDE.md", "~/.codex/AGENTS.md"]
+
 set CLEANUP_ARCHIVE_AGE_MAX 2592000
 
 set CLEANUP_GZIP_AGE_MAX 5184000

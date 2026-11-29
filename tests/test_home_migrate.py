@@ -266,6 +266,30 @@ def test_records_in_the_configuration_trees_keep_the_paths_they_were_written_wit
     assert "~/.js/home/mine" in (agent / "01-prompt.md").read_text()
 
 
+def test_a_dry_run_ends_with_what_outside_the_home_names_the_layout_before(layer, capsys):
+    user = paths.user_home()
+    script = _write(user / ".local" / "bin" / "sync-notes",
+                    "#!/bin/sh\ncp notes ~/.js/work/notes/\ntail -f $HOME/.js/logs/run.log\nls ~/.js/workspace\n")
+    instructions = _write(user / ".claude" / "CLAUDE.md", "Scratch goes in ~/.js/work.\nAgents: ~/.js/agents/x\n")
+    binary = user / ".local" / "bin" / "tool"
+    binary.write_bytes(b"\x7fELF\0\0~/.js/work/x\n")
+    outside = {path: path.read_bytes() for path in (script, instructions, binary)}
+
+    found = home_migrate.outside_references(layer)
+    assert [(ref.path, ref.line) for ref in found] == [(script, 2), (script, 3), (instructions, 1)]
+    assert [ref.new for ref in found] == ["~/.js/var/lib/notes", "$HOME/.js/var/log/run.log", "~/.js/home"]
+
+    assert home_migrate.run(layer, dry_run=True) == 0
+    out = capsys.readouterr().out
+    tail = out[out.index(str(script)):]
+    assert f"{script}:2" in tail and f"{script}:3" in tail and f"{instructions}:1" in tail
+    # After the migration it still says so, and it changed nothing outside the home.
+    assert home_migrate.run(layer) == 0
+    assert home_migrate.run(layer, dry_run=True) == 0
+    assert f"{instructions}:1" in capsys.readouterr().out
+    assert {path: path.read_bytes() for path in outside} == outside
+
+
 def test_a_held_chat_refuses_the_migration_and_nothing_moves(layer):
     before = manifest(layer.root)
     with oslock.hold_chat(layer.root.joinpath("sessions", *CHAT)):

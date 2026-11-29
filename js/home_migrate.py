@@ -1213,12 +1213,120 @@ def _carry_out(layer: Layer, steps: list[Step], journal: Path, done: set[int]) -
     return True
 
 
+# --- what names the layout before outside the home ------------------------------
+
+
+@dataclass(frozen=True)
+class Reference:
+    """An old-layout path of the home written in a file outside it: where, the
+    path as written, and what it names now ("" when the table names none)."""
+
+    path: Path
+    line: int
+    old: str
+    new: str
+
+
+# How a path under the home is written in a script or an instruction file,
+# besides its absolute path, when the home is ~/.js.
+_HOME_FORMS = (r"~/\.js", r"\$HOME/\.js", r"\$\{HOME\}/\.js")
+
+
+def _reference_pattern(layer: Layer) -> re.Pattern[str]:
+    """An old-layout path under ``layer`` as a file outside it writes it: the
+    home as written, then a top-level name of the layout before that no link
+    reaches now (`Rule.named`), then the rest of the path."""
+    root = layer.root
+    forms = {re.escape(str(root)), re.escape(os.path.realpath(root))}
+    if os.path.realpath(root) == os.path.realpath(paths.user_home() / ".js"):
+        forms.update(_HOME_FORMS)
+    tops = sorted({rule.old[0] for rule in layer.rules if rule.named}, key=len, reverse=True)
+    return re.compile(rf"(?P<base>{'|'.join(sorted(forms, key=len, reverse=True))})/"
+                      rf"(?P<rel>(?:{'|'.join(map(re.escape, tops))})(?:/[\w.@%+-]+)*)(?![\w-]|\.\w)")
+
+
+def _outside_files(layer: Layer, settings: dict | None) -> list[Path]:
+    """The files outside ``layer`` that name its paths as others use them:
+    each file in a MIGRATE_SCRIPT_DIRS directory and each MIGRATE_INSTRUCTION_FILES
+    file there is, the ones that resolve into the layer left out."""
+    from . import settings as _settings
+
+    found: list[Path] = []
+    for directory in _settings.knob(settings, "MIGRATE_SCRIPT_DIRS") or []:
+        try:
+            entries = _sorted_entries(Path(directory).expanduser())
+        except OSError:
+            continue
+        found += [Path(entry.path) for entry in entries if entry.is_file()]
+    found += [path for path in (Path(name).expanduser() for name in _settings.knob(
+        settings, "MIGRATE_INSTRUCTION_FILES") or []) if path.is_file()]
+    root = os.path.realpath(layer.root)
+    return [path for path in dict.fromkeys(found) if not Path(os.path.realpath(path)).is_relative_to(root)]
+
+
+def outside_references(layer: Layer, settings: dict | None = None) -> list[Reference]:
+    """The old-layout paths of the home ``layer`` that scripts and instruction
+    files outside it name (`_outside_files`), each with its file and line.
+    `js migrate` changes none of them. Binary files are passed over."""
+    if not layer.is_home:
+        return []
+    pattern = _reference_pattern(layer)
+    found: list[Reference] = []
+    for path in _outside_files(layer, settings):
+        try:
+            if path.stat().st_size > TEXT_MAX:
+                continue
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            continue
+        for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+            for match in pattern.finditer(line):
+                rel = match.group("rel").rstrip(".")
+                mapped = map_rel(layer, tuple(rel.split("/")), named=True)
+                new = f"{match.group('base')}/{'/'.join(mapped)}" if mapped is not None else ""
+                found.append(Reference(path, number, f"{match.group('base')}/{rel}", new))
+    return found
+
+
+def _run_settings() -> dict | None:
+    """The settings a run here loads; None, for the stock values, when they
+    cannot be read."""
+    from . import config
+
+    try:
+        return config.run_settings()
+    except (ValueError, OSError):
+        return None
+
+
+def say_outside(layer: Layer) -> None:
+    """The references `outside_references` finds, for the end of a dry run."""
+    if not layer.is_home:
+        return
+    references = outside_references(layer, _run_settings())
+    if not references:
+        msgs.say(msgs.MIGRATE_OUTSIDE_NONE, layer=layer.root)
+        return
+    msgs.say(msgs.MIGRATE_OUTSIDE_HEAD, layer=layer.root, count=len(references))
+    for reference in references:
+        if reference.new:
+            msgs.say(msgs.MIGRATE_OUTSIDE_REFERENCE, path=reference.path, line=reference.line, old=reference.old,
+                     new=reference.new)
+        else:
+            msgs.say(msgs.MIGRATE_OUTSIDE_REFERENCE_UNMAPPED, path=reference.path, line=reference.line,
+                     old=reference.old)
+
+
 def run(layer: Layer, *, dry_run: bool = False) -> int:
     """`js migrate [--dry-run]` of ``layer``."""
     unfinished = next((journal for journal in journals(layer)[:1] if not journal.complete and not journal.reverted),
                       None)
     if unfinished is None and not needed(layer):
         msgs.say(msgs.MIGRATE_CURRENT, layer=layer.root)
+        if dry_run:
+            say_outside(layer)
         return 0
     if dry_run:
         return _dry_run(layer, unfinished)
@@ -1310,6 +1418,7 @@ def _dry_run(layer: Layer, unfinished: Journal | None) -> int:
         reason = msgs.MIGRATE_REFUSED_BLOCKED.text(layer=layer.root, count=len(the_plan.blocked))
     if reason is not None:
         msgs.say(msgs.MIGRATE_WOULD_REFUSE, reason=reason)
+    say_outside(layer)
     return 0
 
 
