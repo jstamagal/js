@@ -162,6 +162,7 @@ OUTLINE = "\n".join(f"## {heading}" for heading in compaction_summary._COMPACTIO
 @pytest.mark.parametrize("reply", [
     OUTLINE, f"Here is the template:\n```markdown\n{OUTLINE}\n```",
     OUTLINE + "\n<!-- Leave blank until filled in -->",
+    OUTLINE + "\n1. <!-- placeholder -->",
     OUTLINE + "\n<!--\nLeave blank until filled in\n-->",
 ])
 def test_empty_checkpoint_outline_falls_back_to_transcript(monkeypatch, tmp_path, reply):
@@ -171,6 +172,16 @@ def test_empty_checkpoint_outline_falls_back_to_transcript(monkeypatch, tmp_path
     replay, transcript = provider.summaries
     assert len(replay["messages"]) > 1 and len(transcript["messages"]) == 1
     assert any(CHECKPOINT in str(m.get("content", "")) for m in messages)
+
+
+def test_replay_keeps_visible_inline_code(monkeypatch, tmp_path):
+    reply = OUTLINE + "\n`<!-- marker -->`"
+    provider = _Provider(replay_reply=reply)
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    assert compaction.compacted(_compact(cfg, messages, context))
+    (replay,) = provider.summaries
+    assert len(replay["messages"]) > 1
+    assert any(reply in str(m.get("content", "")) for m in messages)
 
 
 def test_an_incomplete_replay_falls_back_even_with_checkpoint_headings(monkeypatch, tmp_path):

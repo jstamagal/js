@@ -13,9 +13,11 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any
 
 import ai
+from markdown_it import MarkdownIt
 
 from . import (
     compaction_flight,
@@ -43,6 +45,7 @@ def _pre_hook_command(cfg: Config) -> str:
     return raw.strip()
 
 
+_CHECKPOINT_MARKDOWN = MarkdownIt("commonmark")
 _COMPACTION_HEADINGS = (
     'Goal',
     'Decisions and rationale',
@@ -268,31 +271,18 @@ def _is_checkpoint(text: str) -> bool:
     """Find the checkpoint headings in Markdown and require a section body."""
     headings = []
     has_body = False
-    fence = ""
-    in_comment = False
-    for line in text.splitlines():
-        line = line.strip()
-        if fence:
-            if line.startswith(fence) and not line.strip(fence[0]):
-                fence = ""
+    tokens = _CHECKPOINT_MARKDOWN.parse(text)
+    for opener, inline in pairwise(tokens):
+        if inline.type != "inline":
             continue
-        if in_comment:
-            _, end, line = line.partition("-->")
-            if not end:
-                continue
-            in_comment = False
-        if "<!--" in line and not line.lstrip().startswith(("```", "~~~")):
-            line = re.sub(r"<!--.*?-->", "", line)
-            line, start, _ = line.partition("<!--")
-            in_comment = bool(start)
-        line = line.strip()
-        marker = re.match(r"`{3,}|~{3,}", line)
-        if marker:
-            fence = marker[0]
-        elif line.startswith("## ") and line[3:] in _COMPACTION_HEADINGS:
-            headings.append(line[3:])
-        elif headings and not line.startswith("#") and any(char.isalnum() for char in line):
-            has_body = True
+        if opener.type == "heading_open" and opener.tag == "h2" and opener.level == 0:
+            if inline.content in _COMPACTION_HEADINGS:
+                headings.append(inline.content)
+        elif opener.type == "paragraph_open" and headings:
+            has_body |= any(
+                part.type in {"text", "code_inline"} and any(char.isalnum() for char in part.content)
+                for part in inline.children or ()
+            )
     return tuple(headings) == _COMPACTION_HEADINGS and has_body
 
 
