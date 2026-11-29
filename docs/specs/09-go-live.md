@@ -33,7 +33,7 @@ The `release` branch is to make js tolerate that; the scripts and the forge file
    and any remaining processes using `~/.js`, and leave shells outside it.
    Only then update the live checkout with
    `cd ~/js && git checkout main && git pull && just install`.
-3. `js migrate --dry-run | less`. The last line must not say a run would refuse. The dry run of the real home on 2026-11-29: 333 moves, 172 rewrites, 58 relinks, 0 blocked; full text in `~/Projects/js-home-migration/`.
+3. `js migrate --dry-run | less`. Read the full output for refusals and active js processes before applying. The external-path report can follow a refusal even when the dry run exits successfully. The archived November 29 run reported zero blocked moves and an active js process. Run a fresh check after stopping the chats.
 4. `js migrate` moves the selected home to the new layout. `js migrate DIR`
    targets the project's `.js/` when DIR names a project or its layer.
    Along with moves, migration creates directories and links, sets conflicting

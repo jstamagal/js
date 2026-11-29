@@ -49,7 +49,10 @@ with them.
 
 ## What exists to build on (verify each in the code before relying on it)
 
-- Every subagent already has its own saved session and result file.
+- A saved worker session contains its original replies. A background job
+  can write one result file for the entire fan-out after applying
+  `SUBAGENT_RESULT_SHARE` to individual replies. Foreground jobs return
+  the result directly.
 - `task` with `session_id` already continues a finished worker's session.
 - Swarm members share a bus and run as async tasks on one loop per runner.
   `processes` or `SWARM_PROCESSES` can shard the members across runner

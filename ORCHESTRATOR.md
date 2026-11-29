@@ -68,8 +68,10 @@ not disturb it. Sending it a message does.
    is listed to the main agent until it is.
 
 9. **A finished result can use a large part of the main agent's context.**
-   Automatic delivery can cap the injected text and keeps the full result
-   in a file when it can save it. Proposed: put the evidence from item 2 and the first lines of
+   A background job can save one result file for its entire fan-out.
+   `SUBAGENT_RESULT_SHARE` can clip individual replies before that file is
+   written, and automatic delivery can shorten the result again. Read the
+   worker’s own saved session for its original reply when available. Proposed: put the evidence from item 2 and the first lines of
    the report in the delivered result so the main agent can follow up.
 
 10. **Ending the chat kills every subagent** (they live in the REPL process),
