@@ -27,6 +27,7 @@ from . import (
     repl_window_commands,
     repl_workspace_commands,
     setcmd,
+    setting_choices,
     setting_layers,
     settings,
     skills,
@@ -103,16 +104,33 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
+def _say_help(key: str, doc: str, choices: setting_choices.Choices | None, listing: list[str]) -> None:
+    """A /help entry: its name, its help text, then what it takes, read
+    from where the choices are defined (`js.setting_choices`)."""
+    msgs.say(msgs.HELP_SETTING, key=key)
+    for line in textwrap.wrap(doc, 72):
+        msgs.say(msgs.HELP_SETTING_LINE, text=line)
+    if not listing:
+        return
+    if choices is not None:
+        heading = (msgs.HELP_CHOICES_FROM.said(source=choices.source) if choices.source
+                   else msgs.HELP_CHOICES.said())
+        for line in textwrap.wrap(heading.words(), 72, break_on_hyphens=False, break_long_words=False):
+            msgs.say(msgs.HELP_SETTING_LINE, text=line)
+    for line in listing:
+        msgs.say(msgs.HELP_SETTING_LINE, text=line)
+
+
 def _help_set(name: str) -> str | None:
-    """`/help set NAME`: the setting's help text, from `js/help/set.txt`."""
+    """`/help set NAME`: the setting's help text, from `js/help/set.txt`,
+    and what it takes."""
     if not name:
         return msgs.USAGE.said(usage="/help set NAME")
     spec = settings.spec_for(name)
     if spec is None:
         return msgs.UNKNOWN_SETTING.said(key=name)
-    msgs.say(msgs.HELP_SETTING, key=spec.key.upper())
-    for line in textwrap.wrap(spec.doc, 72):
-        msgs.say(msgs.HELP_SETTING_LINE, text=line)
+    _say_help(spec.key.upper(), spec.doc, setting_choices.for_setting(spec.key),
+              setting_choices.setting_listing(spec.key, width=72))
     return None
 
 
@@ -124,9 +142,7 @@ def _help_fset(name: str) -> str | None:
     doc = settings.read_help(settings.FSET_HELP_FILE).get(key)
     if doc is None:
         return msgs.FSET_UNKNOWN.said(name=name)
-    msgs.say(msgs.HELP_SETTING, key=key)
-    for line in textwrap.wrap(doc, 72):
-        msgs.say(msgs.HELP_SETTING_LINE, text=line)
+    _say_help(key, doc, setting_choices.for_fset(key), setting_choices.fset_listing(key, width=72))
     return None
 
 

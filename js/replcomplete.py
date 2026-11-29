@@ -7,8 +7,10 @@ every other word, path detection runs FIRST — a token that looks like a path
 (``/a/b`` or ``@/a/b``) always wins filesystem completion regardless of which
 command it's an argument to — then the command's ``complete`` source decides:
 
-- ``set``    -> setting keys; the word after the key completes known enum
-  values instead, e.g. ``EFFORT``.
+- ``set``    -> setting keys; the word after the key completes the setting's
+  choices (`js.setting_choices`), e.g. ``EFFORT``.
+- ``fset``   -> /fset entries; the word after the name completes the
+  entry's choices, e.g. ``CODE_STYLE`` and ``THEME``.
 - ``keys``   -> setting keys.
 - ``names``  -> provider ids + saved login names.
 - ``events`` -> event names.
@@ -33,15 +35,9 @@ from collections.abc import Callable, Iterable, Mapping
 
 from prompt_toolkit.completion import Completer, Completion
 
-from . import events, fset, setting_values, spelling
+from . import events, fset, setting_choices, spelling
 
 _TRAILING_TOKEN = re.compile(r"\S*$")  # run of non-space chars before the cursor
-
-# `/set <key> <value>` — keys whose value is a known small enum get their
-# legal values completed instead of falling through to no candidates.
-_VALUE_ENUM_KNOBS: dict[str, tuple[str, ...]] = {
-    "EFFORT": setting_values.REASONING_EFFORT_VALUES,
-}
 
 
 def _prefix(pool: Iterable[str], token: str) -> list[str]:
@@ -49,12 +45,19 @@ def _prefix(pool: Iterable[str], token: str) -> list[str]:
 
 
 def value_candidates(key: str, token: str, enums: Mapping | None = None) -> list[str]:
-    """Known-good values for `key` (e.g. reasoning-effort stops), prefix-matched."""
-    table = _VALUE_ENUM_KNOBS if enums is None else enums
-    values = next((found for name, found in table.items() if spelling.fold(name) == spelling.fold(key)), None)
-    if values is None:
-        return []
-    return _prefix(values, token.lower())
+    """The choices of setting `key` (`js.setting_choices`, any case and
+    spelling) that `token` starts; from ``enums`` instead when it is given."""
+    if enums is not None:
+        values = next((found for name, found in enums.items() if spelling.fold(name) == spelling.fold(key)), None)
+        return [] if values is None else _prefix(values, token.lower())
+    choices = setting_choices.for_setting(key)
+    return [] if choices is None else choices.completions(token)
+
+
+def fset_value_candidates(name: str, token: str) -> list[str]:
+    """The choices of /fset entry `name` that `token` starts."""
+    choices = setting_choices.for_fset(name)
+    return [] if choices is None else choices.completions(token)
 
 
 def command_candidates(token: str, verbs: Iterable[str], bare_words: Iterable[str] = (), *,
@@ -177,6 +180,10 @@ class JsCompleter(Completer):
         unset = source in ("set", "fset") and token.startswith("-")
         key_token = token[1:] if unset else token
         prefix = "-" if unset else ""
+        if source == "fset" and len(words) >= 2:
+            if words[1].startswith("-") or len(words) > 2:
+                return [], len(token)
+            return fset_value_candidates(words[1], token), len(token)
         if source in ("set", "keys") or source == "fset" and len(words) == 1:
             # `set` and `fset` take a name in any case and spelling. Each match
             # comes in the spelling that continues the prefix (`COLOU` gives

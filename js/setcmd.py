@@ -23,6 +23,7 @@ from . import (
     jsrc_line,
     messages as msgs,
     paranoid,
+    setting_choices,
     setting_values,
     settings as _s,
     spelling,
@@ -199,7 +200,19 @@ def show_lines_effective(
         message = msgs.SETTING_IS if one else msgs.SETTING_ROW
         label = name if one else name.ljust(width)
         lines.extend(_setting_lines(message, label, display, live=live, columns=columns))
+        if one:
+            lines.extend(_choice_lines(setting_choices.setting_listing(
+                spec.key, current=display, width=_listing_width(columns))))
     return CommandResult(handled=True, lines=lines)
+
+
+def _listing_width(columns: int | None) -> int | None:
+    """The width a choice listing wraps to under `CHOICES_LINE`'s indent."""
+    return None if columns is None else max(20, columns - 2)
+
+
+def _choice_lines(texts: list[str]) -> list[str]:
+    return [msgs.line_for(msgs.CHOICES_LINE, text=text) for text in texts]
 
 
 _UNSET = object()
@@ -364,7 +377,8 @@ def fset_rows(settings: dict, pattern: str | None = None) -> list[str]:
     return rows
 
 
-def fset_command(settings: dict, arg: str, baseline: dict | None = None, *, said: bool = True) -> CommandResult:
+def fset_command(settings: dict, arg: str, baseline: dict | None = None, *, said: bool = True,
+                 columns: int | None = None) -> CommandResult:
     """`fset` lists every entry, `fset NAME` (or a `*` pattern) shows them,
     `fset -NAME` clears one, `fset NAME value` sets one. NAME is in any
     case and spelling (`js.spelling`); the entry it names is the one set."""
@@ -382,6 +396,9 @@ def fset_command(settings: dict, arg: str, baseline: dict | None = None, *, said
         rows = fset_rows(settings, name)
         if not rows:
             return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name))
+        if (entry := _fset.name_for(name)) is not None:
+            rows += _choice_lines(setting_choices.fset_listing(
+                entry, current=_fset.lookup(entry) or "", width=_listing_width(columns)))
         return CommandResult(handled=True, lines=rows)
     entry = _fset.name_for(name)
     if entry is None:

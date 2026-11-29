@@ -28,7 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, make_dataclass
 from typing import Any
 
-from . import setting_values, settings as _settings
+from . import setting_choices, setting_values, settings as _settings
 
 # What a reader returns for a stored value it cannot use.
 INVALID: Any = object()
@@ -76,10 +76,12 @@ def optional_text(raw: Any) -> Any:
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def choice(*allowed: str) -> Callable[[Any], Any]:
+def choice(key: str) -> Callable[[Any], Any]:
+    """A reader for setting ``key``: the choice a stored value names
+    (`js.setting_choices.for_setting`)."""
     def read(raw: Any) -> Any:
-        value = str(raw or "").strip().lower()
-        return value if value in allowed else INVALID
+        found = setting_choices.for_setting(key).match(str(raw or ""))
+        return found if found else INVALID
 
     return read
 
@@ -192,8 +194,8 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("held_ttl", "HELD_TTL", integer, on_context=True),
     TurnSetting("file_require_read", "FILE_REQUIRE_READ", flag, on_context=True),
     TurnSetting("tool_errors_max", "TOOL_ERRORS_MAX", integer),
-    TurnSetting("anthropic_required_effort", "ANTHROPIC_REQUIRED_EFFORT", text),
-    TurnSetting("anthropic_thinking_display", "ANTHROPIC_THINKING_DISPLAY", text),
+    TurnSetting("anthropic_required_effort", "ANTHROPIC_REQUIRED_EFFORT", choice("ANTHROPIC_REQUIRED_EFFORT")),
+    TurnSetting("anthropic_thinking_display", "ANTHROPIC_THINKING_DISPLAY", choice("ANTHROPIC_THINKING_DISPLAY")),
     TurnSetting("anthropic_prompt_cache", "ANTHROPIC_PROMPT_CACHE", flag),
     TurnSetting("claude_proxy_include_reasoning", "CLAUDE_PROXY_INCLUDE_REASONING", flag),
     TurnSetting("deepseek_reasoning_tokens_max", "DEEPSEEK_REASONING_TOKENS_MAX", integer),
@@ -241,7 +243,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("lsp_timeout_s", "LSP_TIMEOUT", integer, on_context=True),
     TurnSetting("notebook_output_lines", "NOTEBOOK_OUTPUT_LINES_MAX", integer, on_context=True),
     TurnSetting("jev_model", "JEV_MODEL", text, on_context=True),
-    TurnSetting("paranoid_mode", "PARANOID_MODE", choice("off", "on"), on_context=True),
+    TurnSetting("paranoid_mode", "PARANOID_MODE", choice("PARANOID_MODE"), on_context=True),
     TurnSetting("skills_disabled", "SKILLS_DISABLED", names, on_context=True),
     # --- on the Config only ---
     TurnSetting("silent_overflow_recovery", "SILENT_OVERFLOW_RECOVERY", flag),

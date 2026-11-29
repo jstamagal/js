@@ -120,6 +120,8 @@ def translate_effort(effort: str, allowed: frozenset[str] | None) -> str:
 _CLAUDE_VERSION = re.compile(r"claude-(?:[a-z]+-)?(\d+)(?:[-.](\d{1,2}))?(?!\d)")
 _ADAPTIVE_4_6_EFFORTS = frozenset({"low", "medium", "high", "max"})
 _ADAPTIVE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+# The efforts an Anthropic adaptive-thinking model takes, lowest first.
+ANTHROPIC_EFFORTS: tuple[str, ...] = tuple(stop for stop in EFFORT_LADDER if stop in _ADAPTIVE_EFFORTS)
 
 
 @dataclass(frozen=True)
