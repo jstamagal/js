@@ -532,7 +532,8 @@ class InputEditor:
     def insert(self, text: str) -> None:
         self._buffer.insert_text(text)
 
-    async def run(self, argv: list[str]) -> int:
+    @staticmethod
+    async def run(argv: list[str]) -> int:
         """Run a program on the real terminal, the screen suspended until it
         exits; its exit status."""
         return await run_in_terminal(lambda: subprocess.call(argv), in_executor=True)

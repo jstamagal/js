@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -7,7 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import ai
-from repl_driver import run_async, turn_stub
+from prompt_toolkit.application import get_app
+from repl_driver import record_turns, run_async, turn_stub
 from turn_driver import js
 
 from js import (
@@ -15,13 +17,18 @@ from js import (
     cli,
     history_record,
     media,
+    messages as msgs,
+    paths,
     prompt_run,
+    repl_commands,
     run_assembly,
     runtime,
+    screen,
 )
 from js.config import Config
 from js.memory import append_message, load_messages
 from js.model_client import ModelStreamResult
+from js.repl_state import ReplState
 
 _TINY_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
@@ -472,6 +479,46 @@ def test_copy_puts_the_answer_n_back_on_the_clipboard(monkeypatch, tmp_path):
     run_async(monkeypatch, cfg, [f"/set COPY_COMMAND sh {copy}", "/copy", "/copy 2"])
 
     assert clipboard.read_bytes() == b"a long line\nsecond\n<end>first answer\n<end>"
+
+def test_view_opens_the_answer_n_back_on_the_screen_without_sending(monkeypatch, tmp_path):
+    cfg = _cfg(tmp_path)
+    for role, content in (("assistant", "first answer"), ("user", "not an answer"),
+                          ("assistant", [{"type": "text", "text": "\n# Last\nanswer\n\n"}]),
+                          ("assistant", "  ")):
+        append_message(cfg.session_file, {"role": role, "content": content})
+    turns = record_turns(monkeypatch)
+    calls = asyncio.Queue()
+
+    async def run_editor(argv):
+        file = Path(argv[-1])
+        calls.put_nowait((argv[:-1], file, file.read_text(encoding="utf-8"), get_app()))
+        file.write_text("not sent", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(screen.InputEditor, "run", run_editor)
+
+    async def typing(enter):
+        await enter('/set EDITOR_PROGRAM sh "two words"')
+        for line, expected in (("/view", "# Last\nanswer\n"), ("/view 2", "first answer\n")):
+            await enter(line)
+            argv, file, text, app = await asyncio.wait_for(calls.get(), timeout=2)
+            assert app._on_line is enter
+            assert argv == ["sh", "two words"]
+            assert file.parent == paths.tmp_dir() and file.suffix == ".md"
+            assert text == expected
+            assert not file.exists()
+
+    run_async(monkeypatch, cfg, typing)
+
+    assert turns == []
+
+
+def test_view_requires_a_screen(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(msgs, "say", lambda message, **fields: seen.append(message))
+    assert repl_commands.handle_command("/view", ReplState(), _cfg(tmp_path))
+    assert seen == [msgs.VIEW_NEEDS_SCREEN]
+
 
 def test_the_files_of_one_message_share_its_room(tmp_path):
     (tmp_path / "a.txt").write_text("A" * 60)

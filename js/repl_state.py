@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -80,6 +80,7 @@ class ReplState:
     keymap: Keymap | None = None
     # The subagent windows, while the screen is up.
     windows: SubagentWindows | None = None
+    schedule_on_screen: Callable[[Coroutine], None] | None = None
     running: bool = True
     # The session `/session` chose to continue in.
     switch_session: SessionTarget | None = None

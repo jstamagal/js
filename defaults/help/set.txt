@@ -78,6 +78,11 @@ EDITING_MODE
     Input line key bindings in the async screen. emacs: Enter sends. vi: a
     multi-line buffer, where Esc then `:` opens the ex line and `:x` sends.
 
+EDITOR_PROGRAM
+    Editor command and arguments for `:e`, `:n`, and `/view`. Unset: use
+    $VISUAL, then $EDITOR, then the first of nvim, vim, vi, nano on PATH.
+    Example: `/set EDITOR_PROGRAM nvim -f`. Env: JS_EDITOR_PROGRAM.
+
 PASTE_IMAGE_KEY
     Key that pastes the clipboard image into the input line as [image #N];
     the image is sent with the line like an @path image. prompt_toolkit key

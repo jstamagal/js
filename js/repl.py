@@ -994,7 +994,9 @@ class Repl:
             if _is_turn_state_command(line, state) and sup.turn_active():
                 msgs.say(repl_state.repl_hint(msgs.TURN_RUNNING, state), command=line.split()[0])
                 return
-            handled = await loop.run_in_executor(None, repl_commands.handle_command, line, state, cfg)
+            # Preserve the prompt_toolkit app context for commands that hand work back to the screen.
+            command = contextvars.copy_context()
+            handled = await loop.run_in_executor(None, command.run, repl_commands.handle_command, line, state, cfg)
             if handled:
                 _sync_telemetry_from_live_settings(cfg, state, telemetry)
                 if not state.running:
@@ -1090,6 +1092,10 @@ class Repl:
             keymap=state.keymap,
             windows=windows,
         )
+
+        def schedule_on_screen(action) -> None:
+            asyncio.run_coroutine_threadsafe(action, loop)
+
         windows.set_main(scrollback)
         child_windows.attach(app)
         previous_reasoning_factory = telemetry.reasoning_factory
@@ -1117,8 +1123,10 @@ class Repl:
                     _show_resume(state, telemetry, screen.ScreenLive(loop, scrollback, app).width())
                     keepalive_task = loop.create_task(keepalive.run())
                     try:
+                        state.schedule_on_screen = schedule_on_screen
                         await app.run_async()
                     finally:
+                        state.schedule_on_screen = None
                         keepalive_task.cancel()
                         with contextlib.suppress(asyncio.CancelledError):
                             await keepalive_task

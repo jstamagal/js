@@ -1,21 +1,25 @@
 """The REPL's session and conversation commands: /reset, /wipe, /turns,
-/cost, /copy, /session, /name, /compact and /quit."""
+/cost, /copy, /view, /session, /name, /compact and /quit."""
 
 from __future__ import annotations
 
 import os
 import shlex
 import subprocess
+import tempfile
 from pathlib import Path
 
 from . import (
     compaction,
+    exline,
     jail,
     memory as M,
     messages as msgs,
+    paths,
     repl_state,
     resume_view,
     runtime,
+    screen,
     session_picker,
     session_store,
     settings,
@@ -112,24 +116,33 @@ def _copy_command() -> list[str] | None:
     return None
 
 
-def _cmd_copy(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """The answer ``arg`` back (1, the last, by default) onto the clipboard,
-    as the model wrote it: no wrapping, no marks, no padding."""
+def _answer(arg: str, state: ReplState, usage: msgs.Message, missing: msgs.Message) -> tuple[int, str] | None:
     arg = arg.strip() or "1"
-    if not arg.isdigit() or int(arg) < 1:
-        msgs.say(msgs.COPY_USAGE)
+    try:
+        n = int(arg) if arg.isdecimal() else 0
+    except ValueError:
+        n = 0
+    if n < 1:
+        msgs.say(usage)
         return None
-    n = int(arg)
     answers = [text for m in state.messages if m.get("role") == "assistant"
                if (text := resume_view.content_text(m.get("content"))).strip()]
     if len(answers) < n:
-        msgs.say(msgs.COPY_NOTHING, n=n)
+        msgs.say(missing, n=n)
         return None
+    return n, answers[-n].strip("\n") + "\n"
+
+
+def _cmd_copy(arg: str, state: ReplState, cfg: Config) -> str | None:
+    """Copy the answer as the model wrote it: no wrapping, marks or padding."""
+    answer = _answer(arg, state, msgs.COPY_USAGE, msgs.COPY_NOTHING)
+    if answer is None:
+        return None
+    n, text = answer
     command = _copy_command()
     if command is None:
         msgs.say(msgs.COPY_NO_CLIPBOARD)
         return None
-    text = answers[-n].strip("\n") + "\n"
     try:
         # wl-copy stays behind to serve the clipboard: no pipes it could hold open.
         subprocess.run(command, input=text.encode(), stdout=subprocess.DEVNULL,
@@ -138,6 +151,33 @@ def _cmd_copy(arg: str, state: ReplState, cfg: Config) -> str | None:
         msgs.say(msgs.FAILED, error=e)
         return None
     msgs.say(msgs.COPY_DONE, n=n, chars=f"{len(text):,}")
+    return None
+
+
+async def _view_answer(argv: list[str], text: str) -> None:
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".md", delete_on_close=False, encoding="utf-8", dir=paths.tmp_dir(),
+        ) as fh:
+            fh.write(text)
+            fh.close()
+            await screen.InputEditor.run([*argv, fh.name])
+    except (OSError, ValueError) as e:
+        msgs.say(msgs.FAILED, error=e)
+
+
+def _cmd_view(arg: str, state: ReplState | None, cfg: Config) -> str | None:
+    if state is None or (schedule := state.schedule_on_screen) is None:
+        msgs.say(msgs.VIEW_NEEDS_SCREEN)
+        return None
+    answer = _answer(arg, state, msgs.VIEW_USAGE, msgs.VIEW_NOTHING)
+    if answer is not None:
+        try:
+            argv = exline.editor_argv()
+        except (OSError, ValueError) as e:
+            msgs.say(msgs.FAILED, error=e)
+        else:
+            schedule(_view_answer(argv, answer[1]))
     return None
 
 
@@ -244,6 +284,7 @@ COMMANDS: dict[str, Command] = {
                      "turns", msgs.CMD_TURNS),
     "cost": Command(_cmd_cost, "cost", msgs.CMD_COST, stands_alone=True),
     "copy": Command(_cmd_copy, "copy [N]", msgs.CMD_COPY),
+    "view": Command(_cmd_view, "view [N]", msgs.CMD_VIEW),
     "session": Command(_cmd_session, "session [query]", msgs.CMD_SESSION, turn_state=True),
     "name": Command(_cmd_name, "name [title]", msgs.CMD_NAME, stands_alone=True),
     "compact": Command(_cmd_compact, "compact [-m model] [focus]", msgs.CMD_COMPACT,

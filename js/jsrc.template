@@ -234,6 +234,11 @@
 #   example:  set EDITING_MODE vi
 #set EDITING_MODE emacs
 
+# Editor command and arguments for :e, :n, and /view (env: JS_EDITOR_PROGRAM).
+# Unset: $VISUAL, then $EDITOR, then the first of nvim, vim, vi, nano on PATH.
+#   example:  set EDITOR_PROGRAM nvim -f
+#set -EDITOR_PROGRAM
+
 
 # --- colours, palette and formats ---
 
