@@ -82,6 +82,27 @@ def _rotate(age: str = "30d") -> rotate.Tally:
     return rotate.rotate(rotate.parse_age(age), "xz")
 
 
+@pytest.mark.parametrize("restore", [False, True])
+def test_journal_rotation_during_lock_wait(project, monkeypatch, restore):
+    session = _session(project, "lock-retry", "archived during open")
+    original = session.read_bytes()
+    flock = fcntl.flock
+
+    def rotate_before_lock(fd, operation):
+        monkeypatch.setattr(fcntl, "flock", flock)
+        archive.archive_file(session, "xz")
+        return flock(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", rotate_before_lock)
+    with session_store.journal(session, restore=restore):
+        assert session.exists() == restore
+        with archive.open_read(session, binary=True) as stream:
+            assert stream.read() == original
+    assert archive.is_archived(session) != restore
+    if restore:
+        assert session.read_bytes() == original
+
+
 # --- ages ---------------------------------------------------------------------
 
 

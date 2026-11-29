@@ -575,7 +575,7 @@ def _linked(record: dict, record_id: str, parent: str | None) -> dict:
     return {"id": record_id, "parent": parent, **{k: v for k, v in record.items() if k not in ("id", "parent")}}
 
 
-def _open_locked(session_file: Path, mode: str, **open_kw):
+def _open_locked(session_file: Path, mode: str, *, restore: bool = True, **open_kw):
     """Open `session_file`, take the exclusive lock, and make sure the
     descriptor still names the file the path names. A rotation that moved it
     to the archive while we waited leaves us locked on the unlinked old inode;
@@ -588,7 +588,7 @@ def _open_locked(session_file: Path, mode: str, **open_kw):
         return stream
     attempt_mode = mode
     for attempt in range(3):
-        if attempt:
+        if attempt and restore:
             # `js rotate` may have moved it to the archive under our lock wait.
             restore_rotated(session_file)
         stream = open(session_file, attempt_mode, **open_kw)
@@ -628,7 +628,15 @@ def journal(session_file: Path, *, restore: bool = True):
     if not session_file.exists():
         yield
         return
-    opened = contextlib.nullcontext() if oslock.holds_journal(session_file) else _open_locked(session_file, "rb")
+    opened = contextlib.nullcontext()
+    if not oslock.holds_journal(session_file):
+        try:
+            opened = _open_locked(session_file, "rb", restore=restore)
+        except FileNotFoundError:
+            if restore:
+                raise
+            yield
+            return
     with oslock.hold_journal(session_file, opened):
         yield
 
