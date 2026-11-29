@@ -1435,6 +1435,7 @@ MIGRATE_FAIL_KIND = Message("no such step: {kind}")
 MIGRATE_REWRITE_UNRESOLVED = Message(
     "The file matches neither version in the plan. Compare it with {backup} before retrying.")
 MIGRATE_INDEX_PATH = Message("The session index path crosses a symlink or leaves the home: {path}.")
+MIGRATE_INDEX_UNTRACKED = Message("Left session index {path} as it is because its journal has no record of its changes.")
 MIGRATE_INDEX_ASIDE = Message("Set aside the unreadable session index {path} in {backup}: {why}.")
 MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}; js migrate finishes, "
                               "js migrate --revert puts back.")

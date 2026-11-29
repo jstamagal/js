@@ -611,3 +611,120 @@ def test_resumed_quarantine_checks_the_moved_cache_parent(layer, tmp_path, monke
     cache.unlink()
     saved.rename(cache)
     assert home_migrate.run(layer) == 0
+
+
+def test_unmarked_move_revert_preserves_a_replacement_destination(layer, monkeypatch):
+    source = layer.root / "commands"
+    target = layer.root / "etc/commands"
+    saved = layer.root / "saved-commands"
+    apply = home_migrate.apply
+
+    def stop_after_move(step, index, journal):
+        apply(step, index, journal)
+        if step.kind == "move" and step.path == str(source):
+            target.rename(saved)
+            _write(target / "unrelated", "replacement")
+            raise OSError("stopped before marking the move")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_after_move)
+        assert home_migrate.run(layer) == 1
+    assert home_migrate.revert(layer) == 1
+    assert (target / "unrelated").read_text() == "replacement"
+    assert not source.exists()
+    target.rename(layer.root / "replacement-commands")
+    saved.rename(target)
+    assert home_migrate.revert(layer) == 0
+    assert (source / "go.md").read_text() == "Go.\n"
+
+
+def test_symlinked_index_sidecar_is_refused_before_moving_data(layer, tmp_path):
+    outside = _write(tmp_path / "outside-wal", "unrelated")
+    (layer.root / "cache/sessions.sqlite-wal").symlink_to(outside)
+    before = manifest(layer.root)
+    assert home_migrate.run(layer) == 1
+    assert manifest(layer.root) == before
+    assert outside.read_text() == "unrelated"
+
+
+@pytest.mark.parametrize("interrupt", ["before-index", "before-commit", "before-mark", "after-mark"])
+def test_index_revert_changes_only_rows_this_migration_updated(layer, monkeypatch, interrupt):
+    old_index = layer.root / "cache/sessions.sqlite"
+    old = str(layer.root / "sessions")
+    new = str(layer.root / "var/sessions")
+    original = [
+        (1, f"{old}/{'/'.join(CHAT)}/session.jsonl"),
+        (2, f"{old}/collision"),
+        (3, f"{new}/collision"),
+        (4, f"{new}/preexisting"),
+    ]
+    with closing(sqlite3.connect(old_index)) as db, db:
+        db.execute("DELETE FROM sessions")
+        db.executemany("INSERT INTO sessions VALUES (?, ?)", original)
+
+    apply = home_migrate.apply
+
+    def stop_at_index(step, index, journal):
+        if step.kind != "index":
+            return apply(step, index, journal)
+        if interrupt == "before-mark":
+            apply(step, index, journal)
+        raise OSError("interrupted index")
+
+    stage = home_migrate._stage_bytes
+
+    def stop_after_record(path, *args):
+        stage(path, *args)
+        if path.name.startswith("index-") and path.suffix == ".json":
+            raise OSError("interrupted before SQLite committed")
+
+    with monkeypatch.context() as patch:
+        if interrupt == "after-mark":
+            assert home_migrate.run(layer) == 0
+        else:
+            if interrupt == "before-commit":
+                patch.setattr(home_migrate, "_stage_bytes", stop_after_record)
+            else:
+                patch.setattr(home_migrate, "apply", stop_at_index)
+            assert home_migrate.run(layer) == 1
+
+    if interrupt == "before-commit":
+        with closing(sqlite3.connect(paths.cache_root() / old_index.name)) as db:
+            assert db.execute("SELECT id, path FROM sessions ORDER BY id").fetchall() == original
+        assert home_migrate.run(layer) == 0
+
+    if interrupt != "before-index":
+        with closing(sqlite3.connect(paths.cache_root() / old_index.name)) as db, db:
+            original.append((5, f"{new}/created-later"))
+            db.execute("INSERT INTO sessions VALUES (?, ?)", original[-1])
+    assert home_migrate.revert(layer) == 0
+    with closing(sqlite3.connect(old_index)) as db:
+        assert db.execute("SELECT id, path FROM sessions ORDER BY id").fetchall() == original
+
+
+def test_quoted_path_with_literal_colon_and_path_list_both_migrate(layer):
+    _write(layer.root / "state/agent:/debug.log", "log")
+    config = _write(layer.root / "JS.md", 'FILE="$JS_HOME/state/agent:/debug.log"\n'
+                    'PATH="$JS_HOME/commands:$JS_HOME/toolbox"\n')
+    assert home_migrate.run(layer) == 0
+    assert config.read_text() == ('FILE="$JS_HOME/var/log/agent:/events.jsonl"\n'
+                                  'PATH="$JS_HOME/etc/commands:$JS_HOME/bin"\n')
+
+
+
+def test_sidecar_added_after_plan_can_be_reverted_without_opening_the_index(layer, tmp_path, monkeypatch):
+    apply = home_migrate.apply
+    outside = _write(tmp_path / "late-outside-wal", "unrelated")
+    sidecar = paths.cache_root() / "sessions.sqlite-wal"
+
+    def add_sidecar(step, index, journal):
+        if step.kind == "index":
+            sidecar.symlink_to(outside)
+        return apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", add_sidecar)
+        assert home_migrate.run(layer) == 1
+    assert home_migrate.revert(layer) == 0
+    assert (layer.root / "cache/sessions.sqlite").is_file()
+    assert outside.read_text() == "unrelated"
