@@ -93,12 +93,13 @@ _BLOCKING: dict[int, list[tuple[str, CappedProcess]]] = {}
 
 class _ShellJob:
     def __init__(self, job_id: str, command: str, process: CappedProcess,
-                 shell_path: str, keep_ansi: bool, cap: int, owner: str) -> None:
+                 shell_path: str, keep_ansi: bool, cap: int, owner: str, *, pipefail: bool) -> None:
         self.id = job_id
         self.owner = owner
         self.command = command
         self.process = process
         self.shell_path = shell_path
+        self.pipefail = pipefail
         self.keep_ansi = keep_ansi
         self.cap = cap
         self.delivered = (0, 0)     # bytes of (stdout, stderr) already handed to the model
@@ -434,16 +435,60 @@ def _meaning(words: list[str], returncode: int, answers: dict) -> tuple[str, str
     return None
 
 
-def answer(command: str, returncode: int, stderr_bytes: int, answers: Any) -> tuple[str, str] | None:
+def _quiet_pipeline_stage(words: list[str]) -> bool:
+    """Forms whose ordinary failures write a diagnostic."""
+    program, *args = words
+    if program in {"true", ":", "echo"}:
+        return True
+    if program == "printf":
+        return bool(args and re.fullmatch(r"(?:[^%*?\[\]{}~]|%[s%])+", args[0])
+                    and not args[0].startswith("-"))
+    if program == "cat":
+        return all(arg == "-" or not arg.startswith("-") for arg in args)
+    if program == "head":
+        return (not args
+                or (len(args) == 1 and re.fullmatch(r"-[0-9]+", args[0]) is not None)
+                or (len(args) == 2 and args[0] in {"-n", "-c"} and args[1].isascii()
+                    and args[1].isdecimal()))
+    return False
+
+
+def _pipeline_answer(commands: list[tuple[list[str], bool, str]], returncode: int,
+                     answers: dict, pipefail: bool) -> tuple[str, str] | None:
+    """A plain pipeline with one candidate and otherwise diagnostic stages."""
+    if not 0 < returncode < 126:
+        return None
+    candidate = None
+    last = len(commands) - 1
+    for index, (raw, redirected, join) in enumerate(commands):
+        if redirected or (index < last and join != "|"):
+            return None
+        words = _unwrapped(raw)
+        if not words:
+            return None
+        meaning = _meaning(words, returncode, answers)
+        if meaning is not None:
+            if candidate is not None or (index < last and not pipefail):
+                return None
+            candidate = meaning
+        elif not _quiet_pipeline_stage(raw):
+            return None
+    return candidate
+
+
+def answer(command: str, returncode: int, stderr_bytes: int, answers: Any, *,
+           pipefail: bool = True) -> tuple[str, str] | None:
     """The table entry when a simple command list explains the exit."""
     if not returncode or not isinstance(answers, dict):
         return None
     commands = _simple_commands(command)
-    if not commands or any(join in (_PIPE_JOINS | {"||"}) for _, _, join in commands):
+    if not commands or any(join in {"|&", "||"} for _, _, join in commands):
         return None
     # A glob can fail in the shell before the named command starts.
     if stderr_bytes and (len(commands) > 1 or any(char in command for char in "*?[]{}~")):
         return None
+    if any(join == "|" for _, _, join in commands):
+        return _pipeline_answer(commands, returncode, answers, pipefail)
     candidates: list[tuple[str, str]] = []
     for index, (raw, redirected, join) in enumerate(commands):
         words = _unwrapped(raw)
@@ -468,11 +513,12 @@ def answer(command: str, returncode: int, stderr_bytes: int, answers: Any) -> tu
     return None
 
 
-def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any) -> str:
+def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any, *,
+               pipefail: bool = True) -> str:
     """The lines a result carries for an exit that is not a failure: an
     answer from SHELL_ANSWER_EXITS, or 141 (SIGPIPE) when the last stage is a
     reader that stops early. "" for any other exit."""
-    answered = answer(command, returncode, stderr_bytes, answers)
+    answered = answer(command, returncode, stderr_bytes, answers, pipefail=pipefail)
     if answered is not None:
         program, words = answered
         return ANSWER_LINES.format(words=words, program=program, code=returncode)
@@ -485,7 +531,7 @@ def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any) -
             return ""
         commands = commands[1:]
     if (stderr_bytes or len(commands) < 2
-            or any(join not in _PIPE_JOINS for _, _, join in commands[:-1])):
+            or any(join != "|" for _, _, join in commands[:-1])):
         return ""
     words = _unwrapped(commands[-1][0])
     if not words:
@@ -504,7 +550,7 @@ def _render_finished(job: _ShellJob, result: CappedProcessResult, description: s
     parts = [preface] if preface else []
     parts += [f'shell={job.shell_path}', f'exit={result.returncode}']
     note = _exit_line(job.command, result.returncode, job.process.stream("stderr").total,
-                      getattr(context, "shell_answer_exits", None))
+                      getattr(context, "shell_answer_exits", None), pipefail=job.pipefail)
     if note:
         parts.append(note)
     if description:
@@ -620,7 +666,8 @@ def shell(
         )
     except OSError as exc:
         return f"ERROR: {exc}"
-    job = _ShellJob(job_id, command, process, shell_path, keep_ansi, cap, context.task_owner)
+    job = _ShellJob(job_id, command, process, shell_path, keep_ansi, cap, context.task_owner,
+                    pipefail=bool(context.shell_pipefail and Path(shell_path).name in _PIPEFAIL_SHELLS))
     job.allowed, job.safe_env = allowed, safe_env
     _register_job(job)
     with blocking_command(context, job.command, job.process):

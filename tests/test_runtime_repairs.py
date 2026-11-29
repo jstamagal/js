@@ -269,7 +269,8 @@ def test_shell_result_notes_sigpipe_and_keeps_the_exit(tmp_path):
 
 
 def test_grep_with_no_match_is_noted():
-    assert _exit_line("cat f | grep zzz", 1) == ""
+    assert _exit_line("cat f | grep zzz", 1)
+    assert _exit_line("cat f | grep zzz", 1, stderr_bytes=10) == ""
     assert _exit_line("rg zzz src", 1)
     assert _exit_line("grep zzz f", 2) == ""
     assert _exit_line("false", 1) == ""

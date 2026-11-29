@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 from types import SimpleNamespace
 
@@ -85,7 +86,7 @@ def test_an_exit_the_table_lists_is_an_answer_of_the_command_that_set_it(command
     ("python check.py &&\n  rg zzz f", 1, 0),     # one && chain over two lines
     ("sudo -u nobody rg zzz f", 1, 0),           # sudo exits 1 when it fails itself
     ("for f in *; do rg x $f; done", 1, 0),
-    ("rg zzz | head", 1, 0),                     # no stage statuses
+    ("rg zzz | head input.txt", 1, 0),           # the reader also opens a file
     ("rg 'unclosed", 1, 0),
 ])
 def test_an_exit_that_is_not_an_answer_is_none(command, code, stderr_bytes):
@@ -127,7 +128,15 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
 
 
 @pytest.mark.parametrize("command, state", [
-    ("printf 'a\\n' | rg zzz | head -3", outcome.ERROR),
+    ("printf 'a\\n' | rg zzz | head -3", outcome.NO),
+    ("printf '%s\\n' a | # a continued pipe\n grep zzz", outcome.NO),
+    ("printf 'a\\n' | grep -c zzz | cat", outcome.NO),
+    ("cat /dev/null | grep zzz", outcome.NO),
+    ("printf 'a\\n' |& grep zzz", outcome.ERROR),
+    ("yes |& head -n 1", outcome.ERROR),
+    ("printf 'a\\n' | grep a | grep zzz", outcome.ERROR),
+    ("printf 'a\\n' | grep zzz |", outcome.ERROR),
+    ("cat missing.txt | grep needle", outcome.ERROR),
     ("grep absent /dev/null # nothing to find", outcome.NO),
     ("grep absent /dev/null\n# trailing comment", outcome.NO),
     ("printf 'a\\n' | grep a | awk 'BEGIN { exit 1 }'", outcome.ERROR),
@@ -168,18 +177,26 @@ def test_a_shell_result_carries_its_outcome_for_the_model(tmp_path, command, sta
     assert ("\nanswer=" in str(result)) == (state == outcome.NO)
 
 
-@pytest.mark.parametrize("program", ["bash", "/bin/sh"])
-def test_pipeline_answer_with_pipefail_disabled(tmp_path, program):
+@pytest.mark.parametrize("program", ["bash", "zsh", "/bin/sh"])
+@pytest.mark.parametrize("command, state, code", [
+    ("printf x | grep absent", outcome.NO, 1),
+    ("false | grep absent", outcome.ERROR, 1),
+    ("cat missing.txt | grep absent", outcome.ERROR, 1),
+    ("printf x | grep absent | head", outcome.OK, 0),
+])
+def test_pipeline_answer_with_pipefail_disabled(tmp_path, program, command, state, code):
+    if shell._resolve_shell(program) is None:
+        pytest.skip(f"{program} is unavailable")
     context = ToolContext(cwd=tmp_path, shell_program=program, shell_pipefail=False)
-    result = shell.shell("printf 'x' | grep absent", context=context)
-    assert outcome_of("shell", result).state == outcome.ERROR
+    result = shell.shell(command, context=context)
+    assert f"\nexit={code}\n" in str(result)
+    assert outcome_of("shell", result).state == state
 
 
 @pytest.mark.parametrize("command", [
     "set -C; printf x | grep absent",
     """trap 'printf "ERR:%s\\n" "$BASH_COMMAND" >&2' ERR; printf x | grep absent""",
     """trap 'printf "EXIT:%s\\n" "$BASH_COMMAND" >&2' EXIT; printf x | grep absent""",
-    "printf x | grep absent # trailing comment ending in \\",
 ])
 def test_shell_tool_preserves_pipeline_execution(tmp_path, command):
     context = ToolContext(cwd=tmp_path, shell_program="bash")
@@ -191,6 +208,29 @@ def test_shell_tool_preserves_pipeline_execution(tmp_path, command):
     expected_output = ["--- stderr ---", *expected.stderr.splitlines()] if expected.stderr else ["(no output)"]
     assert result[2:] == expected_output
     assert expected.stdout == ""
+
+
+@pytest.mark.parametrize("program", ["bash", "zsh"])
+def test_classified_pipeline_preserves_stdout_and_runs_once(tmp_path, program):
+    shell_path = shell._resolve_shell(program)
+    if shell_path is None:
+        pytest.skip(f"{program} is unavailable")
+    context = ToolContext(cwd=tmp_path, shell_program=program)
+    _, env = shell.shell_environment(context)
+    # The mapped stage checks input and records its invocations.
+    stage = "read -r input; printf '%s\\n' \"$input\" >> calls; printf 'visible\\n'; exit 1"
+    context.shell_answer_exits = {"sh": {1: "fixture answer"}}
+    command = f"printf 'input\\n' | sh -c {shlex.quote(stage)} | cat # trailing comment \\"
+    expected = subprocess.run([shell_path, "-o", "pipefail", "-c", command], stdin=subprocess.DEVNULL,
+                              capture_output=True, check=False, cwd=tmp_path, env=env, text=True)
+    assert (tmp_path / "calls").read_text() == "input\n"
+    (tmp_path / "calls").unlink()
+    result = shell.shell(command, context=context)
+    assert expected.returncode == 1 and expected.stderr == ""
+    assert f"\nexit={expected.returncode}\n" in str(result)
+    assert str(result).endswith("--- stdout ---\n" + expected.stdout)
+    assert (tmp_path / "calls").read_text() == "input\n"
+    assert outcome_of("shell", result) == outcome.Outcome(outcome.NO, "fixture answer")
 
 
 def test_a_command_named_with_its_subcommand_answers(tmp_path):
