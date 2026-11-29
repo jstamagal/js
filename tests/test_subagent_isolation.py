@@ -451,7 +451,7 @@ def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
     actual = task(["try overwrite"], agent_id="worker", context=parent)
 
     assert "WRITE_TEST_DONE" in actual
-    assert "must read the file" in tool_results[0]
+    assert "has not been read" in tool_results[0]
     assert target.read_text(encoding="utf-8") == "old\n"
 
 

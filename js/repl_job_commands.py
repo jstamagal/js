@@ -43,7 +43,10 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> str | None:
     else:
         targets = sup.jobs("turn")
     if not targets:
-        msgs.say(msgs.NO_JOB_TO_CANCEL)
+        if arg:
+            msgs.say(msgs.NO_JOB_TO_CANCEL, id=arg)
+        else:
+            msgs.say(msgs.NO_TURN_TO_CANCEL)
         return None
     # Task.cancel() is not thread-safe; hop to the loop thread to fire it.
     for j in targets:

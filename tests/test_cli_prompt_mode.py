@@ -1058,6 +1058,13 @@ def _auto_compact_cfg(tmp_path, *, compact: dict | None = None) -> Config:
     )
 
 
+def _armed(out: str, fullness: float) -> bool:
+    """Whether ``out`` holds the notice that the context reached the warning
+    threshold at ``fullness``, whatever start it names."""
+    lead = msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=fullness, start=0.0).rsplit(" ", 1)[0]
+    return lead in out
+
+
 def _auto_compact(cfg: Config, state: ReplState) -> None:
     """The check a run makes between turns: compact when the context is full enough."""
     owning_loop.run_owning_loop(conversation.maybe_auto_compact_async(cfg, state))
@@ -1115,7 +1122,7 @@ def test_auto_compact_notifies_once_at_threshold_and_resets_below(monkeypatch, t
     first = capsys.readouterr().out
     _auto_compact(cfg, state)
     second = capsys.readouterr().out
-    assert msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.50) in first
+    assert _armed(first, 0.50)
     assert second == ""
     assert calls == []
 
@@ -1124,7 +1131,7 @@ def test_auto_compact_notifies_once_at_threshold_and_resets_below(monkeypatch, t
     assert state.auto_compact.notified is False
     monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 50, raising=False)
     _auto_compact(cfg, state)
-    assert msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.50) in capsys.readouterr().out
+    assert _armed(capsys.readouterr().out, 0.50)
 
 
 def test_auto_compact_uses_active_model_for_same(monkeypatch, tmp_path):
@@ -1230,7 +1237,7 @@ def test_auto_compact_invalid_numeric_config_falls_back_to_defaults(monkeypatch,
 
     assert len(calls) == 2
     assert [call["forced"] for call in calls] == [False, False]
-    assert capsys.readouterr().out.count(msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.80)) == 2
+    assert capsys.readouterr().out.count(msgs.AUTO_COMPACT_DUE.line(colour=False, fullness=0.80)) == 2
 
 
 def test_auto_compact_string_false_values_disable_auto(monkeypatch, tmp_path, capsys):
@@ -1271,7 +1278,7 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
 
     assert len(calls) == 1
     assert calls[0]["forced"] is False
-    assert msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.79) in capsys.readouterr().out
+    assert msgs.AUTO_COMPACT_DUE.line(colour=False, fullness=0.79) in capsys.readouterr().out
 
 
 def test_reply_reserve_cap_is_configurable(monkeypatch, tmp_path, capsys):

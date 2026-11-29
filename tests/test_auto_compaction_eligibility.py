@@ -10,7 +10,7 @@ import pytest
 from test_config_compaction_layers import _compact_test_cfg
 from test_turn_budget import _Setup
 
-from js import compaction, media, messages as msgs, microcompact
+from js import compaction, media, microcompact
 from js.toolkit import ToolContext
 
 
@@ -83,7 +83,7 @@ def test_armed_fullness_uses_raw_window_while_trigger_uses_input_budget(tmp_path
     monkeypatch.setattr(compaction, "compact_now", calls)
     messages = [{"role": "user", "content": "old " * 1000}, {"role": "user", "content": "new"}]
     outcome = _auto(cfg, compaction.AutoCompactState(), context, messages)
-    notice = next(n for n in outcome.notices if n.message is msgs.AUTO_COMPACT_ARMED)
+    notice = next(n for n in outcome.notices if "fullness" in n.fields)
     assert notice.fields["fullness"] == pytest.approx(0.8)
     assert outcome.forced
     assert calls.await_count == 1

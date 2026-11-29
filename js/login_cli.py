@@ -420,7 +420,7 @@ def _run_secondary_test(login: Login, provider: providers.ProviderDef, model_id:
             settings=settings,
         )
     except Exception as exc:  # noqa: BLE001
-        msgs.say(msgs.LOGIN_TEST_FAILED, error=f"{type(exc).__name__}: {exc}")
+        msgs.say(msgs.LOGIN_TEST_FAILED, model=model_id, error=f"{type(exc).__name__}: {exc}")
         return False
 
     answer = result.text.strip() or "".join(chunks).strip()

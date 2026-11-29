@@ -340,7 +340,7 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
     concrete_path = chat / _session_store.SESSION_FILE
     resolved_path = chat.resolve(strict=False)
     if not resolved_path.is_relative_to(resolved_sessions_dir):
-        raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE_273.format(sessions_dir=sessions_dir, session=session))
+        raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE.format(root=sessions_dir, session=session))
 
     if concrete_path.exists() or _archive.exists(concrete_path):
         if not _archive.exists(concrete_path):
@@ -373,7 +373,7 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
             if not parent.is_dir():
                 raise ValueError(msgs.CONFIG_SESSION_PARENT_MUST_BE_A_DIRECTORY.format(session=session)) from None
         if not parent.resolve(strict=True).is_relative_to(resolved_sessions_dir):
-            raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE_273.format(sessions_dir=sessions_dir, session=session))
+            raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE.format(root=sessions_dir, session=session))
     try:
         with concrete_path.open("x", encoding="utf-8"):
             pass

@@ -230,10 +230,8 @@ def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule], agent_id: str |
         if rule.entry.noun == "tag" or rule.entry.is_glob:
             continue
         if not any(rule.matches(tool) for tool in tools):
-            if agent_id:
-                output.notice(msgs.TOOL_ENTRY_UNMATCHED_FOR, entry=rule.label, agent=agent_id)
-            else:
-                output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label)
+            where = rule.where or (f"agent {agent_id!r}" if agent_id else "the run's tool list")
+            output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label, where=where)
 
 
 @dataclass(frozen=True)
@@ -252,7 +250,7 @@ def select(
     where: str = "",
     warn: bool = True,
 ) -> Selection:
-    rules = expand(entries, config, where or (f"agent {agent_id!r}" if agent_id else "tools"))
+    rules = expand(entries, config, where or (f"agent {agent_id!r}" if agent_id else "the run's tool list"))
     if warn:
         warn_unmatched(tools, rules, agent_id)
     decisions = resolve(tools, rules)

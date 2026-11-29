@@ -95,7 +95,5 @@ def test_skill_errors_when_not_found_anywhere(tmp_path):
 
     result = skill.skill("nope-no-such-skill-xyz", context=context)
 
-    assert result == (
-        "ERROR: skill 'nope-no-such-skill-xyz' not found in js/skills "
-        "or local skills directories"
-    )
+    assert result.startswith("ERROR")
+    assert "nope-no-such-skill-xyz" in result

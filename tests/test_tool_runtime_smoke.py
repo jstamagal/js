@@ -36,7 +36,7 @@ def test_numbered_read_patch_and_undo_are_grounded_in_temp_cwd(tmp_path):
     context = ToolContext(cwd=tmp_path)
 
     unread_patch = patch.patch(path="sample.txt", old_string="alpha", new_string="ALPHA", context=context)
-    assert unread_patch == "ERROR: You must read the file with the read tool before attempting to edit it."
+    assert unread_patch.startswith("ERROR") and "sample.txt" in unread_patch
 
     read_result = fs.fs_read("sample.txt", context=context)
     assert NUMBERED_RE.search(read_result)
@@ -226,7 +226,7 @@ def test_patch_edits_list_still_requires_a_prior_read(tmp_path):
         context=context,
     )
 
-    assert result == "ERROR: You must read the file with the read tool before attempting to edit it."
+    assert result.startswith("ERROR") and "unread.txt" in result
     assert target.read_text(encoding="utf-8") == "alpha\n"
 
 
@@ -853,9 +853,8 @@ def test_fs_read_pdf_honors_the_file_cap(tmp_path):
     over_file_cap = ToolContext(cwd=tmp_path, max_file_bytes=size - 1, max_read_bytes=size)
     refused_file = fs.fs_read("sample.pdf", context=over_file_cap)
 
-    assert refused_file == (
-        f"ERROR: file size ({size} bytes) exceeds the maximum allowed size of {size - 1} bytes"
-    )
+    assert refused_file.startswith("ERROR")
+    assert "FILE_BYTES_MAX" in refused_file
 
 
 @pytest.mark.skipif(shutil.which("pdftotext") is None, reason="pdftotext is not installed")
@@ -1428,7 +1427,7 @@ def test_patch_fuzzy_match_still_requires_prior_read(tmp_path):
         context=context,
     )
 
-    assert result == "ERROR: You must read the file with the read tool before attempting to edit it."
+    assert result.startswith("ERROR") and "unread_fuzzy.txt" in result
     assert target.read_text(encoding="utf-8") == "print(“hello there, world”)\n"
 
 

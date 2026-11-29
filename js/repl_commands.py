@@ -82,7 +82,7 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
     if error:
         return error
     if len(stack) >= setcmd.MAX_LOAD_DEPTH:
-        return msgs.LOAD_TOO_DEEP.said()
+        return msgs.LOAD_TOO_DEEP.said(max=setcmd.MAX_LOAD_DEPTH)
     if path in stack:
         return msgs.LOAD_CYCLE.said(path=path)
     if not path.is_file():
@@ -206,7 +206,7 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0) -> tup
         if body is None:
             return False, None
         if depth >= _MAX_ALIAS_DEPTH:
-            return True, msgs.ALIAS_TOO_DEEP.said(name=verb)
+            return True, msgs.ALIAS_TOO_DEEP.said(name=verb, max=_MAX_ALIAS_DEPTH)
         # The body's $NAMEs expand once; the typed arguments never do.
         body = setcmd.expand_line(body, state.settings)
         expanded = body.replace("$*", arg) if "$*" in body else f"{body} {arg}".strip()
@@ -247,7 +247,7 @@ def handle_command(line: str, state: ReplState, cfg: Config) -> bool:
     with repl_state.LIVE_STATE_LOCK:
         handled, error = run_command(line, state, cfg)
     if not handled and repl_state.repl_assembly(state).refuse_unknown and is_unknown_command(line):
-        handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said()
+        handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said(verb=line.split(maxsplit=1)[0])
     if isinstance(error, msgs.Said):
         msgs.say_said(error)
     elif error:

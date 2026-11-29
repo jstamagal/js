@@ -190,7 +190,7 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
                 # against the containing file, at the point the load stands.
                 target, error = setcmd.load_path(parsed[1], path.parent)
                 if error is None and len(stack) >= setcmd.MAX_LOAD_DEPTH:
-                    error = msgs.LOAD_TOO_DEEP.said()
+                    error = msgs.LOAD_TOO_DEEP.said(max=setcmd.MAX_LOAD_DEPTH)
                 elif error is None and target in stack:
                     error = msgs.LOAD_CYCLE.said(path=target)
                 elif error is None and not target.is_file():

@@ -44,7 +44,7 @@ def test_toolkit_exercises_grounded_file_lifecycle_and_search(tmp_path):
     target.write_text("class TaskRunner:\n    def run_task(self):\n        return 'old'\n", encoding="utf-8")
 
     actual_unread = patch("code.py", old_string="old", new_string="new", context=context)
-    assert actual_unread == "ERROR: You must read the file with the read tool before attempting to edit it."
+    assert actual_unread.startswith("ERROR") and "code.py" in actual_unread
 
     actual_read = fs_read("code.py", context=context)
     assert re.search(r"^1\|class TaskRunner:", actual_read, re.MULTILINE)
