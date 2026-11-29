@@ -1384,7 +1384,6 @@ def test_nested_match_capture_does_not_satisfy_outer_reference(ctx):
     assert record.revision == 1 and archived_revisions(record) == []
 
 
-
 @needs_kernel
 def test_saved_tool_can_bind_a_global_before_reading_it(ctx):
     python_kernel.kernel(code=(
@@ -1432,3 +1431,60 @@ def test_conditional_global_assignment_does_not_satisfy_every_read():
     return counter
 """
     assert tbmod.unbound_names(source) == ["counter"]
+
+
+
+@needs_kernel
+@pytest.mark.parametrize("nested", [False, True])
+def test_class_body_cannot_use_the_previous_binding_of_the_tool(ctx, nested):
+    python_kernel.kernel(code="def same_name(): return 1", context=ctx)
+    assert not tbmod.toolbox(action="save", name="same_name", context=ctx).startswith("ERROR")
+    body = (
+        "    @wraps(same_name)\n"
+        "    def run(self): return 2"
+    )
+    if nested:
+        body = "    class Inner:\n" + "\n".join("    " + line for line in body.splitlines())
+    python_kernel.kernel(code="from functools import wraps\nclass same_name:\n" + body, context=ctx)
+    call = "same_name.Inner().run()" if nested else "same_name().run()"
+    assert "live 2" in python_kernel.kernel(code=f"print('live', {call})", context=ctx)
+
+    refused = tbmod.toolbox(action="save", name="same_name", context=ctx)
+
+    assert refused.startswith("ERROR") and "same_name" in refused
+    record = tbmod.discover(Path(ctx.cwd))["same_name"]
+    assert record.revision == 1 and archived_revisions(record) == []
+    python_kernel.kernel(restart=True, context=ctx)
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert "saved 1" in python_kernel.kernel(code="print('saved', same_name())", context=ctx)
+
+
+@needs_kernel
+def test_nested_class_method_can_refer_to_its_tool_after_load(ctx):
+    source = """from math import sqrt
+
+class Counter:
+    class Inner:
+        def run(self, number=sqrt(16)):
+            global counter
+            counter = number
+            if counter:
+                return 1 + Counter.Inner().run(counter - 1)
+            return 0
+"""
+    python_kernel.kernel(code=source, context=ctx)
+    assert not tbmod.toolbox(action="save", name="Counter", context=ctx).startswith("ERROR")
+    python_kernel.kernel(restart=True, context=ctx)
+
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    result = python_kernel.kernel(code="print('count', Counter.Inner().run())", context=ctx)
+    assert "count 4" in result
+
+
+def test_nested_class_body_cannot_read_the_outer_class_namespace():
+    source = """class Outer:
+    value = 1
+    class Inner:
+        attr = value
+"""
+    assert tbmod.unbound_names(source) == ["value"]

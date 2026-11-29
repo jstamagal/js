@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import dis
 import hashlib
+import inspect
 import json
 import linecache
 import socket
@@ -24,24 +25,24 @@ import types
 import weakref
 
 _NAMESPACE_LOADS = {"LOAD_NAME", "LOAD_GLOBAL", "LOAD_FROM_DICT_OR_GLOBALS"}
-_NAMESPACE_STORES = {"STORE_NAME", "STORE_GLOBAL"}
-_NAMESPACE_DELETES = {"DELETE_NAME", "DELETE_GLOBAL"}
 _JUMPS = frozenset(dis.hasjump if hasattr(dis, "hasjump") else (*dis.hasjrel, *dis.hasjabs))
 
 
-def _namespace_reads(bytecode, initial):
+def _namespace_reads(bytecode, global_names, class_names, *, module):
     """Find name reads that may execute before a binding in this code block."""
     instructions = list(bytecode)
     next_offsets = {left.offset: right.offset for left, right in zip(instructions, instructions[1:])}
     by_offset = {instruction.offset: instruction for instruction in instructions}
     entry = instructions[0].offset
-    bindings = {entry: initial}
+    bindings = {entry: (global_names, frozenset())}
     pending = [entry]
     names = {}
 
-    def visit(offset, bound):
+    def visit(offset, globals_here, locals_here):
         previous = bindings.get(offset)
-        merged = bound if previous is None else previous & bound
+        merged = (globals_here, locals_here) if previous is None else (
+            previous[0] & globals_here, previous[1] & locals_here,
+        )
         if merged != previous:
             bindings[offset] = merged
             pending.append(offset)
@@ -49,30 +50,43 @@ def _namespace_reads(bytecode, initial):
     while pending:
         offset = pending.pop()
         instruction = by_offset[offset]
-        bound = bindings[offset]
+        globals_here, locals_here = bindings[offset]
         op, name = instruction.opname, instruction.argval
 
         # A handler can run before an instruction has completed its write.
         for handler in bytecode.exception_entries:
             if handler.start <= offset < handler.end:
-                visit(handler.target, bound)
+                visit(handler.target, globals_here, locals_here)
 
-        if op in _NAMESPACE_LOADS and name not in bound:
-            names[name] = None
-        elif op in _NAMESPACE_STORES:
-            bound = bound | {name}
+        if op in _NAMESPACE_LOADS:
+            available = globals_here
+            if op == "LOAD_NAME":
+                available = available | locals_here
+            elif op == "LOAD_FROM_DICT_OR_GLOBALS":
+                available = available | class_names
+            if name not in available:
+                names[name] = None
+        elif op == "STORE_GLOBAL" or (module and op == "STORE_NAME"):
+            globals_here = globals_here | {name}
+        elif op == "STORE_NAME":
+            locals_here = locals_here | {name}
+        elif op == "DELETE_GLOBAL" or (module and op == "DELETE_NAME"):
+            globals_here = globals_here - {name}
+        elif op == "DELETE_NAME":
+            locals_here = locals_here - {name}
         elif op == "SETUP_ANNOTATIONS":
-            bound = bound | {"__annotations__"}
-        elif op in _NAMESPACE_DELETES:
-            bound = bound - {name}
+            if module:
+                globals_here = globals_here | {"__annotations__"}
+            else:
+                locals_here = locals_here | {"__annotations__"}
 
         if instruction.opcode in _JUMPS:
-            visit(name, bound)
+            visit(name, globals_here, locals_here)
         if (offset in next_offsets
                 and not op.startswith(("JUMP", "RETURN_VALUE", "RETURN_CONST"))
                 and op not in {"RAISE_VARARGS", "RERAISE"}):
-            visit(next_offsets[offset], bound)
-    return names
+            visit(next_offsets[offset], globals_here, locals_here)
+    return names, bindings
 
 
 def external_names(source):
@@ -81,17 +95,33 @@ def external_names(source):
         module = compile(source, "<toolbox>", "exec", dont_inherit=True)
     except SyntaxError:
         return []
-    bytecode = dis.Bytecode(module)
-    names = _namespace_reads(bytecode, frozenset())
-    module_bindings = frozenset(i.argval for i in bytecode if i.opname in _NAMESPACE_STORES)
+    module_code = dis.Bytecode(module)
+    module_bindings = frozenset(
+        i.argval for i in module_code if i.opname in {"STORE_NAME", "STORE_GLOBAL"}
+    )
+    names = {}
 
-    def collect_children(code):
-        for child in code.co_consts:
-            if isinstance(child, types.CodeType):
-                names.update(_namespace_reads(dis.Bytecode(child), module_bindings))
-                collect_children(child)
+    def collect(bytecode, global_names, class_names=frozenset()):
+        code = bytecode.codeobj
+        is_module = code is module
+        is_class = not is_module and not code.co_flags & inspect.CO_OPTIMIZED
+        reads, bindings = _namespace_reads(bytecode, global_names, class_names, module=is_module)
+        names.update(reads)
+        for instruction in bytecode:
+            child = instruction.argval
+            if not isinstance(child, types.CodeType) or instruction.offset not in bindings:
+                continue
+            globals_here, locals_here = bindings[instruction.offset]
+            # Class bodies and generic parameter setup execute as part of the
+            # definition. An ordinary function body runs after it has bound.
+            class_body = not child.co_flags & inspect.CO_OPTIMIZED
+            generic_setup = child.co_name.startswith("<generic parameters of ")
+            available = globals_here if class_body or generic_setup else module_bindings
+            # Annotation scopes can read the enclosing class dictionary.
+            annotation_names = locals_here if is_class else class_names
+            collect(dis.Bytecode(child), available, annotation_names)
 
-    collect_children(module)
+    collect(module_code, frozenset())
     return list(names)
 
 
