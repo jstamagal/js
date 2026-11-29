@@ -253,6 +253,7 @@ def test_skill_catalog_is_metadata_only_and_instructions_load_from_disk(tmp_path
 
 def test_explicit_skill_kind_is_not_hijacked_by_mcp_query_word(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    _without_builtin_skills(monkeypatch, tmp_path)
     skills = tmp_path / ".agents" / "skills"
     skills.mkdir(parents=True)
     _skill_file(skills, "mcp").write_text(

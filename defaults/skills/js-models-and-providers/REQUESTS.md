@@ -1,0 +1,251 @@
+# What a request carries
+
+One function builds every model call's parameters:
+`request_params.build_request_params(model_id, provider_id, provider_base_url, max_output_tokens, reasoning_effort, thinking_budget, provider_extra, sampling, cache_key, settings, wire)`.
+It returns an `ai` `InferenceRequestParams`, and the SDK translates each field
+to the wire. `request_params.wire_fields(params)` reads back `max_out`,
+`effort`, `thinking` and `DEEPSEEK_REASONING_TOKENS_MAX`, which is what the
+run banner and the debug trace show.
+
+## 1. Reasoning effort
+
+**Settings and inputs:**
+- `EFFORT` defaults to `medium` (`defaults/jsrc`).
+- `-r/--reasoning WORD`; env `JS_EFFORT`, then `JS_REASONING`; `/set EFFORT`.
+- agent.yaml `reasoning:` and `models:` profiles `reasoning:`; the login `defaults`/`model_defaults` key `EFFORT`.
+- The `task` tool's `reasoning` argument.
+- When nothing sets it: `ProviderDef.default_effort`, which is None for every builtin.
+
+**What a value may be.** Any single word is valid (`setting_values.validate_cli_reasoning`). js does not filter words, on purpose: custom chat templates define their own levels.
+
+### Non-Anthropic wires (chat completions, Responses, DeepSeek, models.dev SDKs)
+
+`ReasoningParams(effort=translate_effort(word, allowed))`. The SDK sends it as
+`reasoning_effort` on chat completions and `reasoning.effort` on Responses.
+
+- `allowed = reasoning.supported_efforts(model)` only when the route has a provider (`wire.explicit_provider`). A route with no provider sends the word as typed, even for a known family.
+- A ladder word (`none minimal low medium high xhigh max`; `off` is `none`) snaps to the nearest served stop, and a tie goes to the lower one: `max` on kimi → `high`, `minimal` on glm → `none`. Any other word goes out verbatim.
+
+| family substring | served |
+| --- | --- |
+| `mimo` | low, medium, high |
+| `kimi` | minimal, low, medium, high |
+| `glm` | none, low, medium, high, xhigh, max |
+| `deepseek` | low, medium, high, xhigh, max |
+| `minimax-m3.1-flash` | low, medium, high, xhigh, max |
+
+The DeepSeek wire also gets `max_reasoning_tokens = DEEPSEEK_REASONING_TOKENS_MAX` (32000) unless effort is `none`/`off`.
+
+### Anthropic wire (`reasoning.anthropic_thinking`, `minimax_thinking`)
+
+| Model | effort word | Sent |
+| --- | --- | --- |
+| name contains `claude`, `fable` or `mythos` | ladder word | `thinking={"type":"adaptive","display": ANTHROPIC_THINKING_DISPLAY}` (default `summarized`) + `output_config.effort` snapped to {low, medium, high, xhigh, max}; Claude 4.6: {low, medium, high, max} |
+| same | `off` / `none` on Claude ≥ 5.5, fable, mythos | no `thinking`; effort `ANTHROPIC_REQUIRED_EFFORT` (`low`), because `disabled` is a 400 there |
+| same | `off` / `none` on older Claude | `thinking={"type":"disabled"}`, no effort |
+| any other model on the wire | any | the effort word as typed; `thinking` only if `THINKING_BUDGET` is set |
+| provider `minimax` | see `minimax_thinking` | M3.1-Flash always thinks (adaptive + snapped effort); M3 thinks only with `{"type":"adaptive"}`, and `off` gives disabled |
+
+**`THINKING_BUDGET N`** makes `thinking={"type":"enabled","budget_tokens":N}`.
+- It replaces adaptive thinking, but only when an effort is set and is not `off`.
+- With a budget in force js drops `temperature` and `top_k` (Anthropic rejects them with budget thinking).
+- Claude 4.7 and later reject budgets, per `docs/models-and-providers.md`. js does not check this; the endpoint answers 400.
+
+A `thinking` key you put in `EXTRA_PARAMS` wins over the one js plans (`setdefault`).
+
+### Reasoning in history
+
+- **Signed reasoning** (Anthropic thinking signatures, Responses encrypted content) is stored with its `{provider, model}` origin, and replayed only to that same provider and model (`reasoning.replays_signed_reasoning`).
+- **Model families that reject replayed reasoning** on chat completions (`_REPLAY_REJECTED = ("glm",)`) have it stripped before send.
+- **Through CLIProxyAPI on the OpenAI wire** (transport `cliproxyapi`), Claude's thinking blocks travel as `reasoning_blocks`, and js asks for them with `include_reasoning: true` (`CLAUDE_PROXY_INCLUDE_REASONING on`).
+- **Other operator-run OpenAI endpoints** replay reasoning as `reasoning_content` (`ReasoningContentProtocol`).
+
+**Seeing reasoning.** `REASONING_DISPLAY` (default `1`) and Ctrl-O control the display.
+- No chain of thought from an OpenAI-shaped proxy usually means the endpoint does not stream `reasoning_content`/`reasoning`. Check with `-d` and the request trace.
+- Claude on the direct Anthropic wire only shows summaries (`display: summarized`).
+
+## 2. Sampling
+
+**Fields** (`sampling.SAMPLING_FIELDS`, each a flag `--<field-with-dashes>`
+and a setting `<FIELD>`): `temperature`, `top_p`, `top_k`, `min_p`,
+`top_n_sigma`, `repetition_penalty`, `presence_penalty`, `xtc_probability`,
+`xtc_threshold`, `dry_multiplier`, `dry_base`, `dry_allowed_length`,
+`dry_penalty_last_n`, `dry_sequence_breakers` (a list).
+
+**Where each goes on the wire:**
+
+| Wire | Sent as SDK params | Everything else |
+| --- | --- | --- |
+| Chat completions | temperature, top_p, presence_penalty | top-level body via `extra_body` (`top_k`, `min_p`, DRY, XTC... as llama.cpp/vLLM read them) |
+| Responses | temperature, top_p | `extra_body` |
+| Anthropic | none (the SDK's `messages.stream()` takes no sampling args) | all set fields in `extra_body` |
+
+**Precedence** (`login_defaults.LAYERS`, merged by `login_defaults.resolve` each time):
+
+```
+agent default < jsrc < server < model < agent < env < flag < resume < set
+```
+
+- **server / model:** a login's `defaults` / `model_defaults[model]`.
+- **agent:** agent.yaml `sampling:` and `reasoning:` (and a matched `models:` profile).
+- **env:** `JS_TEMPERATURE` and the other `JS_<FIELD>`.
+- **flag:** `--extra KEY=V` entries, then the sampling flags, which `cli._setting_flag_extras` appends after them. So `--temperature 0.2` beats `--extra TEMPERATURE=0.9`, and within the flag layer the later argument wins.
+- **resume:** a resumed session's stamped effort.
+- **set:** `/set` in the REPL.
+
+Other request fields:
+- `EXTRA_PARAMS {}` is raw body passthrough. A nested `extra_body` key is folded up. Its keys win over sampling fields that went to `extra_body`.
+- `TEMPLATE_KWARGS` / `--template-kwargs KEY=VALUE[,...]` becomes `chat_template_kwargs` (llama.cpp, vLLM). Example: `--template-kwargs enable_thinking=false`.
+- `EXTRA_HEADERS` is laid over the login's headers.
+
+## 3. Output cap
+
+- **The setting.** `OUTPUT_TOKENS_MAX`, unset by default. Set it with `--max-out N`, env `JS_OUTPUT_TOKENS_MAX` or `JS_MAX_OUTPUT_TOKENS`, or agent.yaml `max_tokens` (the lowest layer, used only if nothing else sets it).
+- **Unset, on a non-Anthropic wire:** no cap is sent; the server default applies. The banner shows `max_out=provider-default`.
+- **Unset, on the Anthropic wire** (`max_tokens` is required), the first of:
+  1. the login model cache's `max_output_tokens`;
+  2. the models.dev output limit, ignored when it is ≥ the context window (a placeholder; kimi-k3 lists 1048576);
+  3. `ANTHROPIC_OUTPUT_TOKENS_MAX` (64000).
+
+**When a reply hits the cap** (`finish_reason` `length`, which becomes `incomplete:max_output_tokens`):
+1. **Escalation, once per turn, if nothing has been shown yet.** The new cap is min(`OUTPUT_TOKENS_RETRY_MAX` 64000, the model's ceiling, window − prompt).
+2. **Up to `OUTPUT_RESUMES_MAX` (3) resume nudges.** A user message from the snippet `output-limit-resume`.
+3. **Then** `Response incomplete: max_output_tokens`.
+
+Truncated tool calls are dropped and replaced with a notice. See `ERRORS.md` § No answer.
+
+## 4. Context window (`context_window.resolve_context_window`)
+
+The first of these that answers:
+
+1. **`CONTEXT_SIZE`.** Env `JS_CONTEXT_SIZE`/`JS_CONTEXT_WINDOW`, or a login default.
+2. **`CONTEXT_SIZE_PER_MODEL`.** A map keyed `provider/model`, then `model`: `set CONTEXT_SIZE_PER_MODEL {"mybox/qwen3.8-27b": 131072}`.
+3. **A local probe.** For transports `ollama`, `llama.cpp`, provider `vllm`, or any custom base URL, `model_metadata.probe_local_context_window` (`MODEL_CONTEXT_PROBE on`, 3 s cap; only successful answers are cached):
+   - llama.cpp: `GET <root>/props?model=<id>`;
+   - ollama: `POST <root>/api/show`;
+   - OpenAI-ish: `GET <base>/models`, then `GET <base>/models/<id>`.
+
+   It reads any of `context_length`, `context_window`, `max_context_length`, `max_context_window`, `max_model_len`, `max_model_length`, `max_position_embeddings`, `max_seq_len`, `max_sequence_length`, `max_input_tokens`, `n_ctx`, `num_ctx`, at any depth. OpenAI's own endpoint is never probed.
+4. **The login model cache's limits.**
+5. **models.dev.** For local runtimes it is capped by the cache's `training_context_window`.
+6. **Nothing.** `CONTEXT_SIZE_UNKNOWN` (1000000), and the banner shows `ctx=1000000`.
+
+Compaction fires at fractions of the effective window: warn 0.5, start 0.8, force 0.9. The window is reduced by `min(max_out, COMPACTION_REPLY_RESERVE_TOKENS)` and `COMPACTION_HEADROOM_TOKENS`.
+
+## 5. models.dev metadata and matching
+
+**The catalog.**
+- js keeps a writable SQLite mirror under `$JS_HOME/var/cache/` (`paths.model_catalog_db_path`, plus a status file and `rows.json`). The `modelsdotdev` package's bundled DB is only the seed.
+- When the mirror is older than `MODEL_CATALOG_AGE_MAX` (28800 s = 8 h), or lacks the `model_release_dates` table, and `MODEL_CATALOG_AUTO_REFRESH on`: a detached `python -m js.catalog_refresh` refreshes it. At most one starts per 300 s (a `refresh.claim` file), and lookups use the old catalog meanwhile.
+- To force it: `js --refresh-model-catalog`, or `/refresh-model-catalog` in the REPL.
+
+**`model_metadata.lookup_limits(model_id, provider_id)`** tries in order:
+1. **Exact `<provider>:<model>` catalog ids**, for the route's SDK id, then its js id. Explicit catalog providers keep their own limits.
+2. **`model_matching.match_routed`:**
+   - The names are normalized (`name_key`: prefix dropped, lower case, `_` and `.` → `-`, `:latest` → `-latest`), then compared exactly, then again with a trailing effort suffix (`-high`, `-xhigh`...) removed.
+   - When the **maker's** row (`issuer_rank`: claude→anthropic, gpt/o3/o4→openai, qwen→alibaba, glm→zhipuai/zai, kimi→moonshotai, ...) exists with a window, it answers alone.
+   - Otherwise the rows vote on the window. The top issuer present votes alone; the most common window wins, and a tie goes to the **smaller** one.
+   - A `-latest` request also draws the newest-released row of the family, with no extra variant words (`mini`, `flash`, `coder`...).
+3. **An exact raw `model_id`** in any provider.
+4. **A wrapper suffix.** `deepseek-v4-pro:cloud` → `deepseek-v4-pro`, but `gpt-5-mini` never matches `gpt-5`.
+5. **`None`.** "No definition".
+
+Check a model yourself (verified output, fresh home):
+
+```sh
+uv run python -c "from js import model_metadata as m; print(m.lookup_limits('deepseek-v4-pro:cloud','ollama'))"
+# ModelLimits(provider_id='deepseek', model_id='deepseek-v4-pro', context_window=1000000, max_output_tokens=384000, ..., match_method='exact')
+uv run python -c "from js import model_metadata as m; print(m.lookup_limits('totally-made-up-7b'))"
+# None
+```
+
+`match_method` is `exact` (step 1), `normalized`, `effort` or `family-release`
+(step 2). There is no CLI listing that marks each `--list-models` entry as
+matched or unmatched. Loop over `js --list-models --json` with `lookup_limits`:
+
+```sh
+js --list-models --json | uv run python -c "
+import json, sys
+from js import model_metadata as m
+for q in json.load(sys.stdin)['models']:
+    lim = m.lookup_limits(q)
+    print(f\"{q:50} {'NO DEFINITION' if lim is None else f'{lim.context_window} ctx / {lim.max_output_tokens} out via {lim.provider_id}:{lim.model_id} ({lim.match_method})'}\")"
+```
+
+### No definition: what js does
+
+| Need | Fallback |
+| --- | --- |
+| Context window | local probe → login cache → `CONTEXT_SIZE_UNKNOWN` 1000000 (set `CONTEXT_SIZE`) |
+| Output cap | none sent (non-Anthropic), or `ANTHROPIC_OUTPUT_TOKENS_MAX` 64000 (Anthropic) |
+| Vision | name hints (below) |
+| Price | `model_prices` returns None: the call has no catalog price |
+| Effort | the word as typed (the family tables in `reasoning.py` match by substring, not catalog) |
+
+The model still runs. js never refuses a model for lacking a definition, and
+there is no client-side allow-list.
+
+## 6. Vision (`config.vision_enabled_for_model`)
+
+The first of these that answers:
+
+1. **`VISION`** (setting, login default, or env `JS_VISION`): on or off.
+2. **A refusal this run.** A model whose endpoint refused images (`mark_text_only`, after an image-rejection error) gets none for the rest of the run.
+3. **models.dev input modalities** for the matched row (`accepts_image_input`, keyed by model, not provider).
+4. **Name hints** (`_VISION_NAME_HINTS`):
+   - It counts as vision if the name contains `-vl`, `vision`, `llava`, `pixtral`, `internvl`, `minicpm-v`, `gemma3`/`gemma-4`, `qwen3-vl`, `glm-4.5v`, `claude`, `gemini`, `gpt-`, `grok-` or `muse-`;
+   - unless it also contains one of the anti hints: `coder`, `codex`, `-code`, `embed`, `rerank`, `guard`, `tts`, `whisper`, `-image`, `gpt-oss`, `realtime`, `transcribe`, `composer`, `imagine`.
+
+With vision off, images are not sent. The banner shows `vision=off`.
+
+## 7. Prompt caching
+
+**Anthropic wire, `ANTHROPIC_PROMPT_CACHE on`:**
+- On the direct `anthropic` provider, `cache_control: {"type":"ephemeral"}` goes at the top of the body (automatic caching).
+- On every other Anthropic-SDK route (CLIProxyAPI, compatible proxies), an explicit breakpoint goes on the last non-thinking block of the last message, covering tools, system and history.
+
+**OpenAI-shaped wires: `prompt_cache_key`.**
+- **The key:** `"js-" + sha256(agent_id + session path)`. Session-less runs send none.
+- **Sent only when** the endpoint takes it (`accepts_prompt_cache_key`): transport `cliproxyapi`; or base-URL host `api.openai.com` / `api.deepseek.com`; or, with no base URL, provider `openai`, `openai-completions`, `openai-responses` or `deepseek`.
+- **Never sent elsewhere,** because validating servers 400 on unknown keys.
+- `prompt_cache_retention` is never sent.
+- **INFERRED, not verified:** on the Anthropic wire with `ANTHROPIC_PROMPT_CACHE off` and a host that takes the key (e.g. `api.deepseek.com/anthropic`), js would hand the Anthropic SDK a cache key, which the SDK rejects.
+
+**opencode-go:** the `x-opencode-session` header carries the cache key, or a one-off id.
+
+**Cache keepalive** (`cache_keepalive.py`, REPL idle only, Claude routes only):
+- **What it does.** It replays the last request with a 1-token output cap at `min(ttl × 0.9, ttl − 10)`, which is 270 s at the defaults.
+- **Settings:** `CACHE_KEEPALIVE on`, `COMPACTION_CACHE_TTL 300`, `CACHE_KEEPALIVE_IDLE_MAX 3600`, `CACHE_KEEPALIVE_COMPACTION on`, `CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN 50000`.
+- **When it stops:** a refresh that reads less than 50 % from cache, a failure, a route change, a history rewrite, or idle past the maximum. It skips requests carrying `THINKING_BUDGET`.
+
+**Accounting** (`usage.py`):
+- `input_tokens` includes cache reads. Anthropic cache writes are added back.
+- Cost prices reads at `cache_read` and writes at `cache_write` when models.dev gives those rates.
+- A read drop over 5 % and ≥ 2000 tokens prints a cache-break line (`NET_CACHE_BREAK`).
+
+## 8. Parallel tool calls
+
+- **On the wire.** Neither js nor the `ai` SDK sends `parallel_tool_calls` or `disable_parallel_tool_use`; the provider's default applies. To force it: `set EXTRA_PARAMS {"parallel_tool_calls": false}`.
+- **What js controls** is execution:
+  - `PARALLEL_TOOLS_MAX 8`: how many calls from one reply run at once.
+  - `REPLY_TOOL_CALLS_MAX 50`: calls past this in one reply are rejected with a notice.
+  - `PARALLEL_RESULTS_MAX 200000`.
+- **Why a model makes fewer calls per reply** under js than under another harness: the difference lies in the request (prompt and tool descriptions, provider default), not in a js limit below 8.
+
+## 9. Headers
+
+`model_client.turn_headers` builds the headers in this order:
+1. the login's `provider_headers`;
+2. `EXTRA_HEADERS`;
+3. `X-JS-Scrub: on`, always.
+
+Later entries win, compared case-insensitively. `X-JS-Scrub` (`paranoid.SCRUB_HEADER`) is the "paranoid wire header": a CLIProxyAPI secret-scrub plugin reads it and swaps secrets for placeholders at the wire. It is sent whatever `PARANOID_MODE` is.
+
+`PARANOID_MODE` (`off` | `on`) controls only what the screen shows:
+- key prompts without echo;
+- `/set` shows `<set>` for secrets;
+- `--list-logins --json` nulls keys.
+
+Framing headers (`content-type`, `content-length`, `transfer-encoding`,
+`host`) in a configured set are dropped. The SDK's auth header from the
+route's key replaces any configured one.
