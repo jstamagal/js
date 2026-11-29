@@ -17,6 +17,8 @@ Scenarios (``scenarios.py`` has the in-process ones):
 - turn: a 40-round turn with a 2000-token reply against the fake model.
 - redraw: the REPL screen with eight hidden subagent windows streaming,
   window 1 idle and then streaming too: renders, CPU, loop lag, key latency.
+- longchat: each interactive action on a REPL screen holding a long chat,
+  at one chat's worth of scrollback and at ten.
 - idle: CPU a second of a REPL sitting at its prompt.
 - repl: the same 40-round turn typed into a REPL on a pty, drawn on the screen.
 
@@ -40,12 +42,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-IN_PROCESS = ("config", "tools", "session", "budget", "turn", "redraw")
+IN_PROCESS = ("config", "tools", "session", "budget", "turn", "redraw", "longchat")
 ALL = ("startup", *IN_PROCESS, "idle", "repl")
 
 
 def _env(work: Path, port: int, js_root: Path) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("JS_")}
+    # A run's own JS_ settings stay out; JS_BENCH_ ones steer the scenarios.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("JS_") or k.startswith("JS_BENCH_")}
     home = work / "home"
     home.mkdir(parents=True, exist_ok=True)
     (home / "jsrc").write_text("set MODEL_CATALOG_AUTO_REFRESH off\n", encoding="utf-8")

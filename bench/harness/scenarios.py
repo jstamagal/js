@@ -10,9 +10,12 @@ needs under the JS_HOME ``run.py`` gave it and touches nothing else.
 from __future__ import annotations
 
 import asyncio
+import functools
+import inspect
 import io
 import json
 import os
+import random
 import statistics
 import sys
 import time
@@ -465,8 +468,181 @@ async def _redraw_case(visible: bool) -> dict:
     return result
 
 
+# ------------------------------------------------------------------ longchat
+
+LONGCHAT_SCALES = (1, 10)    # chats' worth of scrollback
+LONGCHAT_SIZE = (60, 200)    # rows, columns
+
+
+def longchat() -> dict:
+    """Each interactive action on a REPL screen holding a long chat, at one
+    chat's worth of scrollback and at ten (``LONGCHAT_SCALES``). Window 1
+    and window 2 each hold the chat (`long_chat`), drawn through the events
+    a live turn emits. Each action is timed from its key (or its write) to
+    the end of the frame that shows it, the median of several; ``fill_s``
+    is how long drawing the chats took. ``JS_BENCH_LONGCHAT_LINES_MAX`` sets
+    SCROLLBACK_LINES_MAX for the run (its stock value otherwise), and
+    ``JS_BENCH_LONGCHAT_SCALES`` (``1,10``) the scales."""
+    out: dict = {}
+    scales = os.environ.get("JS_BENCH_LONGCHAT_SCALES")
+    for scale in ([int(s) for s in scales.split(",")] if scales else LONGCHAT_SCALES):
+        out.update({f"x{scale}_{k}": v for k, v in asyncio.run(_longchat_case(scale)).items()})
+    return out
+
+
+async def _longchat_case(scale: int) -> dict:
+    import long_chat
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.data_structures import Size
+    from prompt_toolkit.history import InMemoryHistory
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.key_binding.key_processor import KeyPress
+    from prompt_toolkit.keys import Keys
+    from prompt_toolkit.output.vt100 import Vt100_Output
+
+    from js import display, fset, keys as js_keys, runtime, screen
+
+    if os.environ.get("JS_BENCH_LONGCHAT_LINES_MAX"):
+        fset.bind_settings({"SCROLLBACK_LINES_MAX": int(os.environ["JS_BENCH_LONGCHAT_LINES_MAX"])})
+    loop = asyncio.get_running_loop()
+    size = list(LONGCHAT_SIZE)
+    os.environ["COLUMNS"] = str(size[1])
+    session = os.environ.get("JS_BENCH_LONGCHAT_SESSION")
+    messages = (long_chat.from_session(Path(session), scale) if session else long_chat.synthetic(scale))
+    sink = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - closed below
+    output = Vt100_Output(sink, lambda: Size(rows=size[0], columns=size[1]), term="xterm-256color")
+    windows = screen.Windows()
+    keymap = js_keys.default_keymap()
+
+    def made(cls, scrollback, app, *rest):
+        # Older checkouts hand each writer the app too (`--js-root`, `--compare`).
+        wants_app = "app" in inspect.signature(cls).parameters
+        return cls(loop, scrollback, *((app,) if wants_app else ()), *rest)
+
+    def telemetry(scrollback, app):
+        tele = runtime.Telemetry(None)
+        tele.reasoning_factory = lambda level: made(screen.ScreenReasoningDisplay, scrollback, app, level)
+        tele.display_factory = lambda markdown: display.Display(
+            sys.stdout.write, live=made(screen.ScreenLive, scrollback, app) if markdown else None,
+            flush=sys.stdout.flush)
+        tele.exchange_factory = lambda: made(screen.ScreenExchange, scrollback, app)
+        return tele
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        app, scrollback = screen.build_app(
+            prompt="> ", history=InMemoryHistory(), completer=None, on_line=lambda line: asyncio.sleep(0),
+            on_interrupt=lambda: None, on_eof=lambda: None, status=lambda width: "js  bench  long chat",
+            windows=windows)
+
+        def press(action: str) -> None:
+            for name in keymap[action][0]:
+                app.key_processor.feed(KeyPress(Keys(name) if name in Keys._value2member_map_ else name))
+            app.key_processor.process_keys()
+
+        async def timed(act, reps: int, *, settle: float = 0.02) -> float:
+            """Median ms of ``act()`` (sync, or awaited) and the frame after it."""
+            samples = []
+            for _ in range(reps):
+                await asyncio.sleep(settle)
+                start = time.perf_counter()
+                done = act()
+                if asyncio.iscoroutine(done):
+                    await done
+                app._redraw()
+                samples.append(time.perf_counter() - start)
+            return statistics.median(samples) * 1000
+
+        async def driven() -> dict:
+            await asyncio.sleep(0.3)
+            result: dict = {}
+            with made(screen.capture_stdio, scrollback, app):
+                second = windows.open()
+                start = time.perf_counter()
+                await long_chat.replay(telemetry(scrollback, app), messages)
+                with screen.writing(second.scrollback):
+                    await long_chat.replay(telemetry(second.scrollback, app), messages)
+                await asyncio.sleep(0.2)
+                result["fill_s"] = time.perf_counter() - start
+                text = scrollback.text if hasattr(scrollback, "text") else scrollback.buffer.text
+                result["scrollback_kb"] = round(len(text) / 1024)
+                result["frame_ms"] = await timed(app.invalidate, 10)
+                result["key_ms"] = await timed(lambda: app.key_processor.feed(KeyPress("x"))
+                                               or app.key_processor.process_keys(), 20)
+                # A fold can take seconds: fewer presses when it does.
+                first = await timed(lambda: press("reasoning_toggle"), 1)
+                second_press = await timed(lambda: press("reasoning_toggle"), 1)
+                reps = 1 if max(first, second_press) > 2000 else 4
+                unfolds, folds = [first], [second_press]
+                for _ in range(reps - 1):
+                    unfolds.append(await timed(lambda: press("reasoning_toggle"), 1))
+                    folds.append(await timed(lambda: press("reasoning_toggle"), 1))
+                result["unfold_ms"], result["fold_ms"] = statistics.median(unfolds), statistics.median(folds)
+                result["scroll_up_ms"] = await timed(lambda: press("scroll_up"), 10)
+                result["scroll_down_ms"] = await timed(lambda: press("scroll_down"), 10)
+                for _ in range(40):
+                    press("scroll_down")
+                result["line_ms"] = await timed(lambda: sys.stdout.write(_coloured_line(7)) or asyncio.sleep(0), 20)
+                tele = telemetry(scrollback, app)
+                stream = output_key()
+                emit = functools.partial(_emit, tele)
+                emit("stream_open", stream=stream)
+                pieces = iter(long_chat._pieces(long_chat._paragraph(random.Random(1), 60), 12))
+                result["reasoning_chunk_ms"] = await timed(lambda: emit("reasoning", stream=stream, text=next(pieces),
+                                                                        level=1, suppressed=False) or asyncio.sleep(0), 40,
+                                                           settle=0.01)
+                emit("answer_started", stream=stream, suppressed=False)
+                emit("reasoning_end", stream=stream, tokens=500)
+                answer = iter(long_chat._pieces(long_chat._answer(random.Random(2)) * 4, 12))
+                chunks = []
+                for _ in range(60):
+                    chunks.append(await timed(lambda: emit("answer", stream=stream, text=next(answer), markdown=True,
+                                                           suppressed=False) or asyncio.sleep(0), 1, settle=0.01))
+                emit("answer_end", stream=stream, suppressed=False)
+                result["answer_chunk_ms"] = statistics.mean(chunks)
+                result["answer_chunk_max_ms"] = max(chunks)
+                switches = []
+                for _ in range(4):
+                    switches.append(await timed(lambda: press("window_2"), 1))
+                    switches.append(await timed(lambda: press("window_1"), 1))
+                result["switch_ms"] = statistics.median(switches)
+
+                def resize(rows: int, cols: int) -> None:
+                    size[:] = [rows, cols]
+                    app._on_resize()
+
+                resizes = []
+                for _ in range(3):
+                    resizes.append(await timed(lambda: resize(50, 150), 1))
+                    resizes.append(await timed(lambda: resize(*LONGCHAT_SIZE), 1))
+                result["resize_ms"] = statistics.median(resizes)
+            return result
+
+        app_task = loop.create_task(app.run_async())
+        try:
+            result = await driven()
+        finally:
+            if app.future is not None and not app.future.done():
+                app.exit()
+            await asyncio.gather(app_task, return_exceptions=True)
+            sink.close()
+    return result
+
+
+def output_key():
+    from js import output
+
+    return output.Key()
+
+
+def _emit(telemetry, name: str, **fields) -> None:
+    from js import console, output
+
+    with output.LOCK:
+        console.emit_event(telemetry, name, **fields)
+
+
 SCENARIOS = {"config": config, "tools": tools, "session": session, "budget": budget, "turn": turn,
-             "redraw": redraw}
+             "redraw": redraw, "longchat": longchat}
 
 
 if __name__ == "__main__":
