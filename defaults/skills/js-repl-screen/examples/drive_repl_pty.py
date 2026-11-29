@@ -26,6 +26,7 @@ import itertools
 import json
 import os
 import pty
+import queue
 import re
 import select
 import struct
@@ -43,7 +44,7 @@ FIXTURE = REPO / "tests/fixtures/cpa_sonnet_stream.sse"
 ESCAPES = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|\x1b[=>]")
 
 
-def serve(stream: bytes) -> ThreadingHTTPServer:
+def serve(stream: bytes, markers: queue.Queue[str]) -> ThreadingHTTPServer:
     before, stop, after = stream.rpartition(b"event: content_block_stop")
     if not stop:
         raise ValueError("fixture has no final content block")
@@ -53,6 +54,7 @@ def serve(stream: bytes) -> ThreadingHTTPServer:
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
             marker = f"JSREPLAY{next(turns)}END"
+            markers.put(marker)
             event = {"type": "content_block_delta", "index": 1,
                      "delta": {"type": "text_delta", "text": "\n\n" + marker}}
             body = before + b"event: content_block_delta\ndata: " + json.dumps(event).encode() + b"\n\n" + stop + after
@@ -77,7 +79,8 @@ def main() -> int:
     parser.add_argument("--cols", type=int, default=120)
     args = parser.parse_args()
 
-    server = serve(FIXTURE.read_bytes())
+    markers = queue.Queue()
+    server = serve(FIXTURE.read_bytes(), markers)
     home = Path(tempfile.mkdtemp(prefix="js-pty-"))
     env = {k: v for k, v in os.environ.items() if not k.startswith("JS_")}
     env.update(HOME=str(home), TERM="xterm-256color", JS_PROVIDER="anthropic",
@@ -94,6 +97,8 @@ def main() -> int:
     def pump(until: str | None = None, timeout: float = 30.0) -> bool:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
+            if until and until in ESCAPES.sub(b"", drawn).decode("utf-8", "replace"):
+                return True
             ready, _, _ = select.select([master], [], [], 0.1)
             if ready:
                 try:
@@ -103,26 +108,32 @@ def main() -> int:
                 if not chunk:
                     return False
                 drawn.extend(chunk)
-                if until and until in ESCAPES.sub(b"", drawn).decode("utf-8", "replace"):
-                    return True
             elif child.poll() is not None:
                 return False
         return until is None
 
     try:
         print("prompt up:", pump(until="Model:", timeout=30))
-        turns = itertools.count(1)
         for line in args.lines:
             time.sleep(0.3)
             os.write(master, line.encode() + b"\r")
-            word = line.split(maxsplit=1)
-            local_command = word and re.fullmatch(r"/[A-Za-z][A-Za-z0-9_-]*", word[0])
-            if local_command and not (word[0] == "/skill" and len(word) > 1):
-                pump(timeout=1.0)
-            else:
-                if not pump(until=f"JSREPLAY{next(turns)}END", timeout=60):
-                    raise TimeoutError(f"No complete fixture reply for {line!r}")
-                print(f"answer to {line!r} on screen:", True)
+            # Slash input may finish locally or send a model request. Observe
+            # the fixture server while draining the terminal during submission.
+            deadline = time.monotonic() + (1 if line.startswith("/") else 60)
+            marker = None
+            while time.monotonic() < deadline:
+                pump(timeout=0.1)
+                try:
+                    marker = markers.get_nowait()
+                    break
+                except queue.Empty:
+                    if child.poll() is not None:
+                        break
+            if marker is None and line.startswith("/"):
+                continue
+            if marker is None or not pump(until=marker, timeout=60):
+                raise TimeoutError(f"No complete fixture reply for {line!r}")
+            print(f"answer to {line!r} on screen:", True)
         time.sleep(0.3)
         os.write(master, b"exit\r")
         pump(timeout=10)

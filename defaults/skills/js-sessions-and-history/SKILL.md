@@ -67,7 +67,7 @@ var/sessions/<project-slug>/<chat>/
      done
      (( ${#chats[@]} )) && ls -td -- "${chats[@]}" 2>/dev/null | head
      for chat in "${chats[@]}"; do
-       [[ -f "$chat/session.txt" ]] && head -5 "$chat/session.txt"
+       [[ -f "$chat/session.txt" ]] && head -v -n 5 "$chat/session.txt"
      done
      rg -l -i --glob session.txt 'words they used' "${roots[@]}"
    fi
