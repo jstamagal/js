@@ -252,14 +252,13 @@ def test_guarded_append_does_not_recreate_a_removed_file(tmp_path, monkeypatch, 
     _read(context, target)
     expected_hash = context.reads.coverage(target).content_hash
     if remove_during_append:
-        capture = context.snapshot
+        check_target = fs._check_append_target
 
-        def unlink_during_snapshot(path, **kwargs):
-            entry = capture(path, **kwargs)
+        def unlink_before_check(fd, path, expected):
             path.unlink()
-            return entry
+            check_target(fd, path, expected)
 
-        monkeypatch.setattr(context, "snapshot", unlink_during_snapshot)
+        monkeypatch.setattr(fs, "_check_append_target", unlink_before_check)
     else:
         target.unlink()
 
@@ -271,19 +270,18 @@ def test_guarded_append_does_not_recreate_a_removed_file(tmp_path, monkeypatch, 
     assert context.undo.count(target) == 0
 
 
-def test_guarded_append_refuses_same_inode_edit_during_snapshot(tmp_path, monkeypatch):
+def test_guarded_append_refuses_same_inode_edit_before_writing(tmp_path, monkeypatch):
     target = tmp_path / "f.txt"
     target.write_bytes(b"before\n")
     context = _session_context(tmp_path, "one")
     expected = fs.file_bytes.hash_bytes(target.read_bytes())
-    capture = context.snapshot
+    check_target = fs._check_append_target
 
-    def change_after_capture(path, **kwargs):
-        entry = capture(path, **kwargs)
+    def change_before_check(fd, path, expected):
         path.write_bytes(b"update\n")
-        return entry
+        check_target(fd, path, expected)
 
-    monkeypatch.setattr(context, "snapshot", change_after_capture)
+    monkeypatch.setattr(fs, "_check_append_target", change_before_check)
     result = fs.write(file_path=str(target), content="added\n", append=True, expected_hash=expected, context=context)
     assert result.startswith("ERROR")
     assert target.read_bytes() == b"update\n"
@@ -297,13 +295,11 @@ def test_guarded_append_undo_restores_the_validated_bytes(tmp_path, monkeypatch)
     context = _session_context(tmp_path, "one")
     capture = context.snapshot
 
-    def transient_edit(path, **kwargs):
-        path.write_bytes(b"extern\n")
-        entry = capture(path, **kwargs)
-        path.write_bytes(original)
-        return entry
+    def capture_after_append(path, **kwargs):
+        assert path.read_bytes() == original + b"added\n"
+        return capture(path, **kwargs)
 
-    monkeypatch.setattr(context, "snapshot", transient_edit)
+    monkeypatch.setattr(context, "snapshot", capture_after_append)
     result = fs.write(file_path=str(target), content="added\n", append=True,
                       expected_hash=fs.file_bytes.hash_bytes(original), context=context)
     assert not result.startswith("ERROR")
@@ -312,7 +308,7 @@ def test_guarded_append_undo_restores_the_validated_bytes(tmp_path, monkeypatch)
     assert target.read_bytes() == original
 
 
-def test_guarded_append_refuses_replacement_during_snapshot(tmp_path, monkeypatch):
+def test_guarded_append_refuses_replacement_before_writing(tmp_path, monkeypatch):
     target = tmp_path / "f.txt"
     original = b"before\n"
     target.write_bytes(original)
@@ -321,15 +317,14 @@ def test_guarded_append_refuses_replacement_during_snapshot(tmp_path, monkeypatc
     expected_hash = context.reads.coverage(target).content_hash
     moved = tmp_path / "moved.txt"
 
-    capture = context.snapshot
+    check_target = fs._check_append_target
 
-    def replace_during_snapshot(path, **kwargs):
-        entry = capture(path, **kwargs)
+    def replace_before_check(fd, path, expected):
         path.rename(moved)
         path.write_bytes(original)
-        return entry
+        check_target(fd, path, expected)
 
-    monkeypatch.setattr(context, "snapshot", replace_during_snapshot)
+    monkeypatch.setattr(fs, "_check_append_target", replace_before_check)
     result = fs.write(file_path=str(target), content="added\n", append=True,
                       expected_hash=expected_hash, context=context)
 
@@ -339,24 +334,23 @@ def test_guarded_append_refuses_replacement_during_snapshot(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("saved", [False, True])
 @pytest.mark.parametrize("other_writer", [False, True])
-def test_refused_guarded_append_cancels_its_own_snapshot(tmp_path, monkeypatch, saved, other_writer):
+def test_refused_guarded_append_preserves_other_snapshots(tmp_path, monkeypatch, saved, other_writer):
     target = tmp_path / "f.txt"
     target.write_bytes(b"before\n")
     context = _session_context(tmp_path, "one") if saved else ToolContext(cwd=tmp_path)
     _read(context, target)
     expected_hash = context.reads.coverage(target).content_hash
-    capture = context.snapshot
+    check_target = fs._check_append_target
     moved = tmp_path / "moved.txt"
 
-    def replace_during_snapshot(path, **kwargs):
-        entry = capture(path, **kwargs)
+    def replace_before_check(fd, path, expected):
         path.rename(moved)
         path.write_bytes(b"replacement\n")
         if other_writer:
-            capture(path)
-        return entry
+            context.snapshot(path)
+        check_target(fd, path, expected)
 
-    monkeypatch.setattr(context, "snapshot", replace_during_snapshot)
+    monkeypatch.setattr(fs, "_check_append_target", replace_before_check)
     result = fs.write(file_path=str(target), content="added\n", append=True,
                       expected_hash=expected_hash, context=context)
 
@@ -373,6 +367,85 @@ def test_refused_guarded_append_cancels_its_own_snapshot(tmp_path, monkeypatch, 
     target.write_bytes(later)
     assert fs.undo(str(target), context=context).startswith("ERROR")
     assert target.read_bytes() == later
+
+
+@pytest.mark.parametrize("older_entry", [False, True])
+def test_refused_append_cannot_publish_undo_even_if_drop_write_fails(
+    tmp_path, monkeypatch, older_entry,
+):
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"before\n")
+    context = _session_context(tmp_path, "one")
+    if older_entry:
+        context.snapshot(target)
+    check_target = fs._check_append_target
+    write_fd = os.write
+    drop_attempts = []
+
+    def replace_before_check(fd, path, expected):
+        path.rename(path.with_suffix(".moved"))
+        path.write_bytes(b"external\n")
+        check_target(fd, path, expected)
+
+    def refuse_drop(fd, data):
+        if bytes(data).startswith(b'{"op":"drop"'):
+            drop_attempts.append(True)
+            raise OSError("injected undo cancellation write failure")
+        return write_fd(fd, data)
+
+    monkeypatch.setattr(fs, "_check_append_target", replace_before_check)
+    with monkeypatch.context() as fault:
+        fault.setattr(os, "write", refuse_drop)
+        result = fs.write(str(target), "added\n", append=True,
+                          expected_hash=fs.file_bytes.hash_bytes(b"before\n"), context=context)
+
+    assert result.startswith("ERROR")
+    assert target.read_bytes() == b"external\n"
+    reopened = _session_context(tmp_path, "one")
+    assert reopened.undo.count(target) == int(older_entry)
+    assert not drop_attempts
+    if older_entry:
+        assert _outcome(fs.undo(str(target), context=reopened)) == "accepted"
+        assert target.read_bytes() == b"before\n"
+    else:
+        assert fs.undo(str(target), context=reopened).startswith("ERROR")
+        assert target.read_bytes() == b"external\n"
+
+
+@pytest.mark.parametrize("partial", [b"", b"ad"])
+def test_guarded_append_only_publishes_undo_if_the_write_changes_bytes(tmp_path, monkeypatch, partial):
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"older\n")
+    context = _session_context(tmp_path, "one")
+    context.snapshot(target)
+    original = b"before\n"
+    target.write_bytes(original)
+    identity = target.stat()
+    write_fd = os.write
+    remaining = partial
+
+    def fail_file_write(fd, data):
+        nonlocal remaining
+        if os.path.samestat(os.fstat(fd), identity):
+            if not remaining:
+                raise OSError("injected append write failure")
+            data, remaining = remaining, b""
+        return write_fd(fd, data)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(os, "write", fail_file_write)
+        result = fs.write(str(target), "added\n", append=True,
+                          expected_hash=fs.file_bytes.hash_bytes(original), context=context)
+
+    assert result.startswith("ERROR")
+    assert target.read_bytes() == original + partial
+    reopened = _session_context(tmp_path, "one")
+    assert reopened.undo.count(target) == 1 + bool(partial)
+    if partial:
+        assert _outcome(fs.undo(str(target), context=reopened)) == "accepted"
+        assert target.read_bytes() == original
+    assert _outcome(fs.undo(str(target), context=reopened)) == "accepted"
+    assert target.read_bytes() == b"older\n"
 
 
 def test_append_readback_stops_at_the_observed_size(tmp_path, monkeypatch):
