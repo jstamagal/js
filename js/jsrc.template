@@ -1014,6 +1014,12 @@
 # on: shell commands run with pipefail, so a failing stage fails the pipeline.
 #set SHELL_PIPEFAIL on
 
+# Exits that are a command's answer, not a failure, by command (a program, or
+# a program and its subcommand) and exit status. Drawn in COLOR_WARN with what
+# the exit means; the model is told it is an answer. A JSON object.
+#   example:  set SHELL_ANSWER_EXITS.pytest.5 "no tests"
+#set SHELL_ANSWER_EXITS {"rg": {"1": "no match"}, "grep": {"1": "no match"}, "egrep": {"1": "no match"}, "fgrep": {"1": "no match"}, "zgrep": {"1": "no match"}, "git grep": {"1": "no match"}, "diff": {"1": "files differ"}, "cmp": {"1": "files differ"}, "git diff": {"1": "files differ"}, "test": {"1": "test false"}, "[": {"1": "test false"}, "[[": {"1": "test false"}, "pgrep": {"1": "no process"}, "pidof": {"1": "no process"}, "which": {"1": "not found"}, "getent": {"2": "not found"}, "jq": {"1": "false or null"}, "git merge-base": {"1": "not an ancestor"}, "git check-ignore": {"1": "not ignored"}, "systemctl is-active": {"3": "inactive"}, "systemctl is-enabled": {"1": "not enabled"}}
+
 # on: js's managed tool directory is put at the front of PATH for shell
 # commands.
 #set SHELL_MANAGED_PATH on
@@ -1094,6 +1100,9 @@
 
 # Mark on a tool call that succeeded.
 #set EXCHANGE_MARK_OK "✓"
+
+# Mark on a tool call that worked and answered no (a SHELL_ANSWER_EXITS exit).
+#set EXCHANGE_MARK_NO "−"
 
 # Mark on a tool call that failed.
 #set EXCHANGE_MARK_FAILED "✗"

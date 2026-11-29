@@ -42,6 +42,7 @@ from typing import Any
 
 from . import archive, memory, session_index, session_store, settings
 from .text_bytes import well_formed
+from .toolkit import outcome as _outcomes
 
 USER = "you"
 ASSISTANT = "ape"
@@ -127,6 +128,9 @@ def _call_line(arguments: Any) -> str:
 def _outcome(content: Any) -> str:
     text = _content_text(content)
     size = f"{len(text.encode('utf-8', 'replace'))}B"
+    answered = _outcomes.of_text(text, False, command=True)
+    if answered.state == _outcomes.NO:
+        return f"{answered.words}, {size}"
     code = _EXIT.search("\n".join(text.split("\n", 6)[:6]))
     if code is not None:
         return f"exit {code.group(1)}, {size}"

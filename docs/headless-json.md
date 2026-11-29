@@ -34,7 +34,7 @@ other fields are the object printed by `--json`.
 | `reasoning` | Reasoning text in `delta`. |
 | `text` | Answer text in `delta`. |
 | `tool_call` | Call id, name and arguments; parsed JSON when valid. |
-| `tool_result` | Call id, name, result, success flag and summary. |
+| `tool_result` | Call id, name, result, `outcome` (`ok`, `no` for a shell exit that is an answer, `error`), `ok` (the outcome is not `error`), `answer` (what a `no` means, else null), bytes, lines and summary. |
 | `retry` | Attempt, total attempts, delay and error message. |
 | `error` | Error message and whether it is retryable. |
 | `end` | The final result object. |

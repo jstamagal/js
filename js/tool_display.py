@@ -23,6 +23,7 @@ from . import fset, messages as msgs, settings as _settings
 from .control_sequences import SGR, clean
 from .display import Theme, render_console, setting, theme
 from .text_layout import TAB, block_width, cells, cut_points
+from .toolkit import outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
 from .toolkit.tool_screen import ScreenResult, call_kind, declared, tool_output
 from .toolkit.tool_suites import display_name
@@ -44,10 +45,15 @@ def preview_lines(settings: Any) -> int:
 
 
 # Screen marks of an exchange. `MARK` opens a call that has not finished;
-# a finished one is `OK` or `FAIL`.
+# a finished one is `OK`, `NO` (it worked and answered no) or `FAIL`.
 MARK = "…"
 OK = "✓"
+NO = "−"
 FAIL = "✗"
+# The mark of each outcome (`toolkit.outcome`), and the setting that draws each mark.
+_MARK_OF = {_outcome.OK: OK, _outcome.NO: NO, _outcome.ERROR: FAIL}
+_MARK_SETTING = {MARK: "EXCHANGE_MARK_RUNNING", OK: "EXCHANGE_MARK_OK", NO: "EXCHANGE_MARK_NO",
+                 FAIL: "EXCHANGE_MARK_FAILED"}
 # The bar down the left edge of an exchange, in the colour of how it stands.
 RAIL = "▌"
 _RAIL = 2
@@ -70,7 +76,7 @@ def for_transcript(rendered: str) -> str:
     screen drew."""
     rail, header = _transcript_patterns(
         fset.setting_value("EXCHANGE_RAIL"),
-        tuple(fset.setting_value(key) for key in ("EXCHANGE_MARK_RUNNING", "EXCHANGE_MARK_OK", "EXCHANGE_MARK_FAILED")))
+        tuple(fset.setting_value(key) for key in _MARK_SETTING.values()))
     return header.sub(f"{TOOL_MARKER} ", rail.sub("", SGR.sub("", rendered)))
 
 
@@ -92,14 +98,17 @@ def _count(number: int, noun: str) -> str:
 
 def metrics(output: ScreenResult, *, shown: int | None = None, lines: int | None = None,
             of: int | None = None) -> str:
-    """`[failed · L of N tries left · ][exit N · ]{lines} lines[ of {of}] · {size}`,
-    plain text. `shown` is how many of the lines are on screen when some are
-    hidden; `lines` overrides the result's own line count and `of` is the
-    file's, for a `read` of one page."""
+    """`[failed · L of N tries left · ][exit N · |answer · ]{lines} lines[ of {of}] · {size}`,
+    plain text: an answer of no says what it means in place of its exit.
+    `shown` is how many of the lines are on screen when some are hidden;
+    `lines` overrides the result's own line count and `of` is the file's,
+    for a `read` of one page."""
     parts: list[str] = []
     if output.tries is not None:
         parts.append(msgs.TOOL_FAILURE_TRIES_LEFT.words(left=output.tries[0], allowed=output.tries[1]))
-    if output.exit_code:
+    if output.answer:
+        parts.append(output.answer)
+    elif output.exit_code:
         parts.append(msgs.TOOL_EXIT_CODE.words(exit_code=output.exit_code))
     total = len(output.lines) if lines is None else lines
     if of is not None and of > total:
@@ -300,7 +309,7 @@ def _fit(text: Text, room: int) -> list[Text]:
 
 class _Block:
     """The rows of one exchange, drawn at `width` behind a rail in the colour
-    of `state`: running, finished or failed."""
+    of `state`: running, finished, answered no or failed."""
 
     def __init__(self, width: int, colours: Theme, state: str = MARK) -> None:
         self.width = max(width, 10)
@@ -312,19 +321,19 @@ class _Block:
         self.plain = False  # for a reader that drops colour: no highlighting, rendered as text
 
     def colour(self) -> str:
-        return {MARK: self.theme.warn, OK: self.theme.ok, FAIL: self.theme.error}[self.state]
+        return {MARK: self.theme.warn, OK: self.theme.ok, NO: self.theme.warn, FAIL: self.theme.error}[self.state]
 
     def header(self, name: str, args: dict | None, *, malformed: bool = False,
-               about: str | None = None, rest: str | None = None,
+               about: str | None = None, rest: str | Text | None = None,
                tail: str | list[fset.Run] = "", tail_style: str = "") -> None:
         """`mark [name] key-argument  other-arguments`, the name in COLOR_TOOL
         on the panel gray; a row too long wraps under the name, nothing is
         cut. `tail`, the call's last word, sits on its own row below, behind
         TOOL_RESULT_LEAD. `about` and `rest` replace what the arguments would
-        give."""
+        give; a `rest` already styled keeps its own colours."""
         th = self.theme
         args = args if isinstance(args, dict) else {}
-        mark = fset.setting_value({MARK: "EXCHANGE_MARK_RUNNING", OK: "EXCHANGE_MARK_OK", FAIL: "EXCHANGE_MARK_FAILED"}[self.state])
+        mark = fset.setting_value(_MARK_SETTING[self.state])
         style = fset.setting_value("EXCHANGE_HEADER_STYLE")
         row = Text.assemble((f"{mark} ", f"{style} {self.colour()}"),
                             (f" {clean(display_name(name))} ", f"{style} {th.accent} on {th.panel}"))
@@ -338,7 +347,9 @@ class _Block:
             row.append(" " + about, fset.setting_value("EXCHANGE_ARGUMENT_STYLE"))
         if rest is None:
             rest = _other_arguments(name, args, self.whole)
-        if rest:
+        if isinstance(rest, Text):
+            row.append_text(Text("  ") + rest)
+        elif rest:
             row.append("  " + rest, th.dim)
         self._hanging(row)
         if tail:
@@ -440,23 +451,30 @@ def fold_label(name: str, args: dict | None) -> str:
 
 
 def render_fold(name: str, calls: list[dict | None], *, running: int = 0,
-                settings: Any = None) -> str:
+                settings: Any = None, answered: list[bool] | None = None) -> str:
     """Finished quiet calls of one tool as one row: `mark [name] N things
-    label · label · +K`. `running` of them have not returned."""
-    block = _Block(block_width(), theme(), MARK if running else OK)
+    label · label · +K`. `running` of them have not returned. `answered`
+    says, call by call, which answered no: their labels are drawn in
+    COLOR_WARN, and a row whose every call answered no has that mark."""
+    answered = answered if answered is not None and len(answered) == len(calls) else [False] * len(calls)
+    state = MARK if running else NO if calls and all(answered) else OK
+    block = _Block(block_width(), theme(), state)
     one, many = msgs.TOOL_FOLD_NOUNS[declared(name).fold_noun]
     about = msgs.TOOL_FOLD_COUNT.words(value=len(calls), value2=one if len(calls) == 1 else many)
-    labels = [label for label in (fold_label(name, args) for args in calls) if label]
+    labels = [(label, no) for label, no in ((fold_label(name, args), no) for args, no in zip(calls, answered, strict=True))
+              if label]
     room = block.inner - len(display_name(name)) - len(about) - 10
-    shown: list[str] = []
-    for index, label in enumerate(labels):
+    shown: list[tuple[str, bool]] = []
+    for index, (label, no) in enumerate(labels):
         more = len(labels) - index - 1
-        line = " · ".join([*shown, label]) + (f" · +{more}" if more else "")
+        line = " · ".join([*(text for text, _ in shown), label]) + (f" · +{more}" if more else "")
         if len(line) > room and shown:
-            shown.append(f"+{len(labels) - index}")
+            shown.append((f"+{len(labels) - index}", False))
             break
-        shown.append(label)
-    block.header(name, None, about=about, rest=" · ".join(shown))
+        shown.append((label, no))
+    colours = block.theme
+    rest = Text(" · ", colours.dim).join(Text(text, colours.warn if no else colours.dim) for text, no in shown)
+    block.header(name, None, about=about, rest=rest)
     return block.render()
 
 
@@ -531,6 +549,12 @@ def _finished_brief(block: _Block, name: str, args: dict, output: ScreenResult, 
     colours = block.theme
     shown = declared(name)
     command = kind == "command" or shown.result == "command"
+    if output.answer:
+        # It worked and answered no: what the answer means, and the last line it printed.
+        last = _last_line(output)
+        block.header(name, args, malformed=malformed,
+                     tail=" · ".join([output.answer, last] if last else [output.answer]), tail_style=colours.warn)
+        return
     if output.failed:
         if command:
             parts = [msgs.TOOL_EXIT_CODE.words(exit_code=output.exit_code)] if output.exit_code else []
@@ -585,9 +609,10 @@ def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, l
         lines = [Text(line, colours.panel_text) for line in clean(said).strip("\n").split("\n")]
         _capped(block, lines, preview if level == 2 else len(lines), lambda rows: block.panel(rows))
     limit = preview if level == 2 else max(len(output.lines), 1)
-    note_style = colours.error if output.failed else ""
+    note_style = colours.error if output.failed else colours.warn if output.answer else ""
     if not output.lines:
-        block.note(metrics(output) if output.failed else msgs.TOOL_NO_OUTPUT.body_runs(), note_style)
+        block.note(metrics(output) if output.failed or output.answer else msgs.TOOL_NO_OUTPUT.body_runs(),
+                   note_style)
         return
     read = _read_view(output, args, limit=limit, plain=block.plain)
     diff = _diff_view(output, colours)
@@ -636,7 +661,7 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
             block.panel([Text(line, colours.panel_text) for line in tail])
         return block.render()
     output = tool_output(name, result)
-    block = _Block(width or block_width(), colours, FAIL if output.failed else OK)
+    block = _Block(width or block_width(), colours, _MARK_OF[output.state])
     block.whole = level >= 3
     block.plain = plain
     if level == 1:

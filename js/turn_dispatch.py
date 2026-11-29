@@ -39,6 +39,7 @@ from .toolkit.core import (
     registry_scope,
 )
 from .toolkit.registry import ToolRegistry, stock_registry
+from .toolkit.tool_screen import outcome_of
 
 if TYPE_CHECKING:
     from .runtime import Telemetry
@@ -78,7 +79,8 @@ def cell_call_observer(telemetry: Telemetry, trace: bool,
         if refused:
             telemetry.event("tool_call_refused", tool=name, via="kernel", refusal=result)
         elif failure is None:
-            telemetry.event("tool_ok", tool=name, via="kernel", latency_ms=latency_ms)
+            telemetry.event("tool_ok", tool=name, via="kernel", latency_ms=latency_ms,
+                            outcome=outcome_of(name, result).state)
         else:
             telemetry.event("tool_exception", tool=name, via="kernel", error=failure,
                             latency_ms=latency_ms)
@@ -169,7 +171,7 @@ async def _run_call(way: _CallWay, name: str, raw_args: str, *, call_id: str, ca
             if way.scoped:
                 view = call_view()
         telemetry.event("tool_ok", tool=logged_name, call_id=call_id,
-                        latency_ms=int((time.time() - started) * 1000))
+                        latency_ms=int((time.time() - started) * 1000), outcome=outcome_of(tool.name, result).state)
     except snippets.SnippetError:
         raise
     except Exception as exc:  # noqa: BLE001

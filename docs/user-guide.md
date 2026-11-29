@@ -442,8 +442,11 @@ A line typed while a turn runs is handled by `STEER_MODE`:
 - `one`: each line is its own turn, in order.
 
 Tool exchanges follow `TOOLS_DISPLAY`. Each one sits behind a bar down its left
-edge, amber while the call runs, green when it finished, red when it failed,
-with a mark (`…`, `✓`, `✗`), the tool name in `COLOR_TOOL` on the gray of
+edge, amber while the call runs, green when it finished, amber when it worked
+and answered no, red when it failed, with a mark (`…`, `✓`, `−`, `✗`). An
+answer of no is a shell exit `SHELL_ANSWER_EXITS` lists, as rg's 1 when
+nothing matched; its row says what it means (`no match`, `files differ`,
+`test false`) where a failure shows its exit. The tool name in `COLOR_TOOL` on the gray of
 `COLOR_PANEL`, and the call's key argument (a path, a search pattern, the
 first line of a command, a URL). Exchanges stack with no blank row between.
 
@@ -457,7 +460,8 @@ first line of a command, a URL). Exchanges stack with no blank row between.
   its last line when it ends. A `patch` shows its diff, a `send` the message
   sent, any other tool its result, each cut at `TOOLS_PREVIEW_LINES` lines on
   the screen, where Ctrl-O shows the rest.
-  A failed call shows its error.
+  A failed call shows its error, on its own row out of its fold; a quiet call
+  that answered no stays in its fold, its name there in amber.
 - `2` shows every call on its own with its program and the first
   `TOOLS_PREVIEW_LINES` lines of the result.
 - `3` shows every call with its whole result.

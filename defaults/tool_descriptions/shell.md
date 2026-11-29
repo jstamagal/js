@@ -1,6 +1,9 @@
 Run one command with bash (or the shell set in `SHELL_PROGRAM`) and return
 exit code, stdout, and stderr. Under bash and zsh a pipeline fails when any
-stage fails (`pipefail`), so `false | cat` reports exit 1.
+stage fails (`pipefail`), so `false | cat` reports exit 1. A non-zero exit
+that is the command's answer, not a failure (rg or grep matching nothing,
+diff finding a difference, test false), comes with an `answer=` line saying
+what it means; any other non-zero exit is a failure.
 Long output comes back as its head and its tail, with a marker between them
 naming the bytes left out and the file that holds the whole stream, raw:
 

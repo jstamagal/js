@@ -731,6 +731,16 @@ SHELL_PIPEFAIL
     on: shell commands run with pipefail, so a failing stage fails the
     pipeline.
 
+SHELL_ANSWER_EXITS
+    Exits that are a command's answer, not a failure: a JSON object of
+    commands, each a program or a program and its subcommand as "git diff",
+    to exit statuses and what each means. rg's 1 is "no match". The exit is
+    read from the last command it can come from that does not only pass its
+    input on: rg in `rg x | head` under pipefail. When that command is in a
+    pipeline or after `&&`, nothing may be on stderr. Such a call is drawn
+    in COLOR_WARN, its row says what the exit means, and the model is told
+    it is an answer. One more: set SHELL_ANSWER_EXITS.pytest.5 "no tests".
+
 SHELL_MANAGED_PATH
     on: js's managed tool directory is put at the front of PATH for shell
     commands.
@@ -805,6 +815,10 @@ EXCHANGE_MARK_RUNNING
 
 EXCHANGE_MARK_OK
     Mark on a tool call that succeeded.
+
+EXCHANGE_MARK_NO
+    Mark on a tool call that worked and answered no: a shell exit
+    SHELL_ANSWER_EXITS lists, as rg finding nothing.
 
 EXCHANGE_MARK_FAILED
     Mark on a tool call that failed.

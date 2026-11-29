@@ -128,6 +128,7 @@ persists each completed turn.
 | `js/toolkit/skill.py` | skill tool |
 | `js/toolkit/subagents.py` | task and generated agent tools |
 | `js/toolkit/results.py` | tool results: the adapters output sinks share, and the spill and cut that bound what a model gets |
+| `js/toolkit/outcome.py` | how a call came out (ok, an answer of no, an error), the rule for every tool, read by the row, the fold, `--json-stream` and toolstats |
 | `js/toolkit/presentation.py` | how the screen shows a tool (`Presentation`), and its result parsed for drawing |
 | `js/toolkit/reads.py` | the read ledger: what of each file the model has seen, so an edit of unread or changed lines is refused |
 | `js/toolkit/undo.py` | undo snapshots, in memory and, for a saved chat, as plain copies under the chat's `undo/` with their order in `undo.jsonl` |

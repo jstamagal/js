@@ -1,0 +1,309 @@
+"""A tool call comes out ok, as an answer of no, or as an error (`js.toolkit.outcome`),
+and every place that shows or counts it reads the same three states."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from js import (
+    console,
+    runtime,
+    screen_scrollback,
+    session_text,
+    setcmd,
+    setting_values,
+    settings,
+    tool_display,
+    toolstats,
+)
+from js.headless import tool_result_summary
+from js.toolkit import outcome, shell
+from js.toolkit.core import Output, ToolContext, ToolOutput, ToolResult
+from js.toolkit.tool_screen import ScreenResult, outcome_of, tool_output
+
+SGR = re.compile(r"\x1b\[[0-9;]*m")
+TABLE = ToolContext().shell_answer_exits
+
+
+def _shell_result(code: int, *lines: str, stderr: str = "") -> str:
+    head = ["shell=/usr/bin/bash", f"exit={code}", *lines]
+    return "\n".join([*head, "--- stderr ---\n" + stderr if stderr else "(no output)"])
+
+
+def _no(words: str = "no match", program: str = "rg", code: int = 1) -> str:
+    """A shell result whose exit is an answer, as the shell tool writes it."""
+    return _shell_result(code, outcome.ANSWER_LINES.format(words=words, program=program, code=code))
+
+
+def _answer(command: str, code: int = 1, stderr_bytes: int = 0, *, pipefail: bool = True,
+            table=TABLE) -> str | None:
+    found = shell.answer(command, code, stderr_bytes, table, pipefail)
+    return None if found is None else found[0]
+
+
+# --- which exits are answers --------------------------------------------------
+
+
+@pytest.mark.parametrize("command, program", [
+    ("rg -n zzz src", "rg"),
+    ("rg -n zzz src | head -30", "rg"),               # pipefail: the exit is rg's, head passes it on
+    ("cat f | grep -c zzz | sort | uniq", "grep"),
+    ("cd ~/js && rg zzz js | wc -l", "rg"),
+    ("echo ---; diff a b", "diff"),                    # only the last list's exit is the command's
+    ("[ -f x ] && echo yes", "["),
+    ("test -f a && test -f b", "test"),
+    ("test -d build", "test"),
+    ("timeout 30 rg zzz", "rg"),
+    ("LC_ALL=C env -u FOO grep zzz f", "grep"),
+    ("git -C ../repo grep zzz", "git grep"),
+    ("git --git-dir .git diff --quiet", "git diff"),
+    ("git diff --quiet HEAD", "git diff"),
+    ("/usr/bin/grep zzz f", "grep"),
+    ("printf 'a\\n' > f\nrg zzz f", "rg"),             # an earlier line ran and stderr is empty
+])
+def test_an_exit_the_table_lists_is_an_answer_of_the_command_that_set_it(command, program):
+    assert _answer(command) == program
+
+
+@pytest.mark.parametrize("command, code, stderr_bytes, pipefail", [
+    ("rg zzz src", 2, 0, True),                        # rg's 2 is an error
+    ("python t.py | tail -5", 1, 0, True),             # python is not in the table
+    ("curl -fsSL URL | rg zzz", 1, 40, True),          # curl failed, rg searched nothing
+    ("gen 2>/dev/null | rg zzz", 1, 0, True),          # gen's failure would not reach stderr
+    ("cd /nowhere && rg zzz", 1, 30, True),
+    ("python check.py && rg zzz", 1, 0, True),         # the 1 can be python's: rg never ran
+    ("set -e\nfalse\nrg zzz f", 1, 0, True),
+    ("set -euo pipefail; make; rg zzz log", 1, 0, True),
+    ("cd /nowhere || exit 1\nrg zzz f", 1, 0, True),
+    ("if [ ! -d x ]; then exit 1; fi\nrg zzz f", 1, 0, True),
+    ("[ -d x ] || { exit 1; }\nrg zzz f", 1, 0, True),
+    ("python check.py &&\n  rg zzz f", 1, 0, True),     # one && chain over two lines
+    ("sudo -u nobody rg zzz f", 1, 0, True),           # sudo exits 1 when it fails itself
+    ("for f in *; do rg x $f; done", 1, 0, True),
+    ("rg zzz | head", 1, 0, False),                    # without pipefail the exit is head's
+    ("rg 'unclosed", 1, 0, True),
+])
+def test_an_exit_that_is_not_an_answer_is_none(command, code, stderr_bytes, pipefail):
+    assert _answer(command, code, stderr_bytes, pipefail=pipefail) is None
+
+
+def test_only_a_command_that_is_the_whole_script_answers_with_stderr():
+    assert _answer("which nosuchprogram", 1, 40) == "which"
+    assert _answer("echo hi\nwhich nosuchprogram", 1, 40) is None
+
+
+def test_the_table_is_the_setting():
+    assert _answer("pytest -q tests", 5, table={**TABLE, "pytest": {5: "no tests"}}) == "pytest"
+    assert _answer("rg zzz", 1, table={key: value for key, value in TABLE.items() if key != "rg"}) is None
+    for broken in ({"rg": 1}, {"rg": None}, {"rg": ["1"]}, None, ["rg"]):
+        assert _answer("rg zzz", 1, table=broken) is None
+
+
+def test_a_bad_table_is_refused_by_set():
+    spec = settings.SPEC_BY_KEY["SHELL_ANSWER_EXITS"]
+    for raw in ('["rg"]', '{"rg": 1}', '{"rg": {"one": "no match"}}', '{"rg": {"1": ""}}', '{"rg": {"0": "x"}}'):
+        value, error = setting_values.coerce_value(spec, raw)
+        assert error is not None, raw
+    value, error = setting_values.coerce_value(spec, '{"pytest": {"5": "no tests"}}')
+    assert error is None and setting_values.parse_answer_exits(value) == {"pytest": {5: "no tests"}}
+
+
+def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
+    store = {"SHELL_ANSWER_EXITS": json.loads(json.dumps(settings.default_value("SHELL_ANSWER_EXITS")))}
+    assert setcmd.apply_set(store, "SHELL_ANSWER_EXITS.pytest.5", '"no tests"').error is None
+    for key, raw in (("SHELL_ANSWER_EXITS.rg", "1"), ("SHELL_ANSWER_EXITS.rg.1", '""'),
+                     ("SHELL_ANSWER_EXITS.foo.0", "x")):
+        assert setcmd.apply_set(store, key, raw).error is not None, key
+    table = setting_values.parse_answer_exits(store["SHELL_ANSWER_EXITS"])
+    assert table["pytest"] == {5: "no tests"} and table["rg"] == {1: "no match"}
+
+
+# --- what the shell tool tells the model --------------------------------------
+
+
+@pytest.mark.parametrize("command, state", [
+    ("printf 'a\\n' | rg zzz | head -3", outcome.NO),
+    ("diff <(echo a) <(echo b)", outcome.NO),
+    ("test -f /no/such/file", outcome.NO),
+    ("ls /no/such/directory", outcome.ERROR),
+    ("rg zzz /no/such/directory", outcome.ERROR),
+    ("exit 3", outcome.ERROR),
+    ("yes | head -n 1", outcome.OK),                   # SIGPIPE 141, the output is complete
+    ("true", outcome.OK),
+])
+def test_a_shell_result_carries_its_outcome_for_the_model(tmp_path, command, state):
+    result = shell.shell(command, context=ToolContext(cwd=tmp_path))
+    assert outcome_of("shell", result).state == state
+    assert ("\nanswer=" in str(result)) == (state == outcome.NO)
+
+
+def test_a_command_named_with_its_subcommand_answers(tmp_path):
+    subprocess.run("git init -q && echo a > f && git add f && echo b > f", shell=True, cwd=tmp_path, check=True)
+    result = shell.shell("git diff --quiet", context=ToolContext(cwd=tmp_path))
+    assert outcome_of("shell", result) == outcome.Outcome(outcome.NO, "files differ")
+
+
+def test_a_description_cannot_add_a_field_to_the_result(tmp_path):
+    result = shell.shell("exit 3", description="x\nanswer=fine", context=ToolContext(cwd=tmp_path))
+    assert outcome_of("shell", result).state == outcome.ERROR
+
+
+def test_the_outcome_of_a_cut_result_is_read_from_what_the_model_gets(tmp_path):
+    cut = ToolOutput(_shell_result(2, stderr="boom"), whole=_shell_result(2, stderr="boom" * 100))
+    assert outcome_of("shell", cut).state == outcome.ERROR
+
+
+def test_an_asked_for_kill_is_ok_and_a_deadline_kill_is_an_error(tmp_path):
+    context = ToolContext(cwd=tmp_path)
+    context.shell_wait_seconds = 1
+    started = shell.shell("sleep 30", context=context)
+    handle = re.search(r"handle (\d+)", started).group(1)
+    assert outcome_of("shell", shell.shell(action="kill", handle=handle, context=context)).state == outcome.OK
+
+    context.shell_kill_unfinished = True
+    assert outcome_of("shell", shell.shell("sleep 30", context=context)).state == outcome.ERROR
+
+
+@pytest.mark.parametrize("name, result", [
+    ("read", "ERROR: /no/such.txt does not exist"),                  # a read of a missing file
+    ("patch", "ERROR: old_string not found in /x.py"),               # a patch that did not apply
+    ("fetch", "ERROR: HTTPError: HTTP Error 404: Not Found"),        # a fetch that got 404
+    ("fetch", "ERROR: fetch timed out after 30 seconds"),
+    ("some_mcp_tool", ToolResult.text("refused", is_error=True)),
+])
+def test_a_failed_call_of_any_tool_is_an_error(name, result):
+    assert outcome_of(name, result).state == outcome.ERROR
+
+
+def test_a_file_that_reads_like_a_shell_result_is_only_a_file():
+    text = Output(_shell_result(2, stderr="boom"))
+    assert outcome_of("read", text).state == outcome.OK
+    assert tool_output("read", text).state == outcome.OK
+
+
+def test_an_older_result_that_noted_no_matches_is_an_answer():
+    old = _shell_result(1, "note=no matches: rg exits 1 when nothing matched")
+    assert outcome_of("shell", old) == outcome.Outcome(outcome.NO, "no match")
+
+
+def test_session_text_says_what_an_answer_means():
+    assert session_text._outcome(_no("files differ", "diff")).startswith("files differ")
+    assert session_text._outcome(_shell_result(2, stderr="boom")).startswith("exit 2")
+
+
+# --- the row -----------------------------------------------------------------
+
+
+def _header(rendered: str) -> str:
+    return SGR.sub("", rendered).splitlines()[0].removeprefix(tool_display.RAIL).strip()
+
+
+def test_each_state_has_its_own_mark_and_red_is_only_the_error():
+    rows = {
+        outcome.OK: _shell_result(0),
+        outcome.NO: _no(),
+        outcome.ERROR: _shell_result(2, stderr="rg: /x: No such file or directory"),
+    }
+    marks = {state: settings.default_value(key) for state, key in (
+        (outcome.OK, "EXCHANGE_MARK_OK"), (outcome.NO, "EXCHANGE_MARK_NO"), (outcome.ERROR, "EXCHANGE_MARK_FAILED"))}
+    assert len(set(marks.values())) == 3
+    colours = tool_display.theme()
+    for state, result in rows.items():
+        output = tool_output("shell", result)
+        assert output.state == state
+        for level in (1, 2, 3):
+            rendered = tool_display.render_exchange("shell", {"command": "rg x /x"}, result, level=level)
+            assert _header(rendered).startswith(marks[state])
+        block = tool_display._Block(80, colours, tool_display._MARK_OF[state])
+        assert (block.colour() == colours.error) == (state == outcome.ERROR)
+
+
+def test_an_answer_of_no_says_what_it_means_in_place_of_its_exit():
+    result = _no("files differ", "diff")
+    for level in (1, 2):
+        shown = SGR.sub("", tool_display.render_exchange("shell", {"command": "diff a b"}, result, level=level))
+        assert "files differ" in shown and not re.search(r"\bexit 1\b", shown)
+
+
+def test_a_screen_result_built_with_an_exit_and_no_outcome_is_an_error():
+    assert ScreenResult([], exit_code=2).failed
+    assert not ScreenResult([]).failed
+
+
+def _traced_on_screen(calls) -> str:
+    scroll = screen_scrollback.Scrollback()
+    scroll.toggle_key = ""
+
+    class Exchange:
+        def open(self, rendered):
+            self.span = scroll.exchange_open(rendered)
+
+        def update(self, rendered, expanded=None):
+            scroll.exchange_update(self.span, rendered, expanded)
+
+        def close(self, rendered, expanded=None):
+            scroll.exchange_close(self.span, rendered, expanded)
+
+    telemetry = runtime.Telemetry(None)
+    telemetry.exchange_factory = Exchange
+    context = ToolContext(cwd="/tmp")
+    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    for name, args, result in calls:
+        opened = console.trace_call(telemetry, context, name, args)
+        console.trace_result(telemetry, context, name, result, args=args, exchange=opened)
+    console.settle_tool_trace(telemetry)
+    scroll.flush()
+    return SGR.sub("", scroll.buffer.text)
+
+
+def test_an_answer_of_no_stays_in_its_fold_row_and_an_error_stands_apart():
+    no = _no()
+    error = _shell_result(2, stderr="rg: /x: No such file or directory")
+    shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("shell", {"command": "rg two"}, no)])
+    rows = [row for row in shown.splitlines() if row.strip()]
+    assert len(rows) == 1 and settings.default_value("EXCHANGE_MARK_NO") in rows[0]
+
+    shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("shell", {"command": "rg two"}, error)])
+    headers = [row for row in shown.splitlines() if "shell" in row]
+    assert len(headers) == 2
+    assert any(settings.default_value("EXCHANGE_MARK_FAILED") in row for row in headers)
+
+
+def test_a_fold_row_is_marked_no_only_when_every_call_answered_no():
+    calls = [{"command": "rg one"}, {"command": "rg two"}]
+    mark_of = {key: settings.default_value(key) for key in ("EXCHANGE_MARK_OK", "EXCHANGE_MARK_NO")}
+    assert _header(tool_display.render_fold("shell", calls, answered=[True, True])).startswith(mark_of["EXCHANGE_MARK_NO"])
+    assert _header(tool_display.render_fold("shell", calls, answered=[True, False])).startswith(mark_of["EXCHANGE_MARK_OK"])
+
+
+def test_the_transcript_marks_an_answer_like_every_other_exchange():
+    result = _no()
+    rendered = tool_display.render_exchange("shell", {"command": "rg x"}, result, level=3, plain=True)
+    assert tool_display.for_transcript(rendered).startswith(f"{tool_display.TOOL_MARKER} ")
+
+
+# --- what is counted ---------------------------------------------------------
+
+
+def test_the_json_stream_tells_an_answer_from_a_failure():
+    no = tool_result_summary(_no(), "shell")
+    error = tool_result_summary(_shell_result(2, stderr="boom"), "shell")
+    assert (no["outcome"], no["ok"], no["answer"]) == ("no", True, "no match")
+    assert (error["outcome"], error["ok"], error["answer"]) == ("error", False, None)
+    assert tool_result_summary("fine", "read")["outcome"] == "ok"
+
+
+def test_toolstats_counts_answers_apart_from_errors(tmp_path):
+    results = [_no(),
+               _shell_result(2, stderr="boom"), "ERROR: no such file", _shell_result(0)]
+    lines = [json.dumps({"kind": "message", "message": {"role": "tool", "name": "shell", "content": text}})
+             for text in results]
+    path = tmp_path / "session.jsonl"
+    path.write_text("\n".join(lines) + "\n")
+    summary = toolstats.summarize(path)
+    assert (summary["tool_errors"], summary["tool_answers_no"]) == (2, 1)

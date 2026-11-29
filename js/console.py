@@ -75,6 +75,8 @@ class _Fold:
     calls: list[tuple[object, dict | None]] = field(default_factory=list)
     # id(key) -> the whole form of a call that returned, rendered once when it returned.
     wholes: dict[int, str] = field(default_factory=dict)
+    # id(key) of each call that worked and answered no.
+    answered: set[int] = field(default_factory=set)
     running: int = 0
     exchange: Any = None
 
@@ -82,6 +84,7 @@ class _Fold:
         """Forget the call ``key``."""
         self.calls = [call for call in self.calls if call[0] is not key]
         self.wholes.pop(id(key), None)
+        self.answered.discard(id(key))
 
 
 @dataclass
@@ -117,7 +120,8 @@ class ToolTrace:
         if not fold.calls:
             return ""
         return tool_display.render_fold(fold.name, [args for _key, args in fold.calls], running=fold.running,
-                                        settings=settings)
+                                        settings=settings,
+                                        answered=[id(key) in fold.answered for key, _args in fold.calls])
 
     def _draw(self, fold: _Fold, settings: Any) -> None:
         factory = self._factory()
@@ -232,7 +236,8 @@ class ToolTrace:
             fold = opened.fold if opened is not None else None
             quiet = (level == 1 and not malformed and self._factory() is not None
                      and call_kind(name, args, settings) == "quiet")
-            failed = tool_output(name, result).failed
+            screen = tool_output(name, result)
+            failed = screen.failed
             if fold is None and quiet and not failed:
                 fold = self._folds.get(name)
                 if fold is None:
@@ -240,6 +245,8 @@ class ToolTrace:
                 key = opened if opened is not None else object()
                 fold.calls.append((key, args))
                 fold.wholes[id(key)] = whole if whole is not None else finished
+                if screen.answer:
+                    fold.answered.add(id(key))
                 self._draw(fold, settings)
                 return
             if fold is not None:
@@ -248,6 +255,8 @@ class ToolTrace:
                     fold.drop(opened)
                 else:
                     fold.wholes[id(opened)] = whole if whole is not None else finished
+                    if screen.answer:
+                        fold.answered.add(id(opened))
                 self._draw(fold, settings)
                 if self._folds.get(fold.name) is not fold and not fold.running and fold.exchange is not None:
                     # Its run ended while this call ran: the row closes now.

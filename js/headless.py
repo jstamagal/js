@@ -21,7 +21,9 @@ from . import (
     snippets,
     usage as usage_mod,
 )
+from .toolkit import outcome as _outcome
 from .toolkit.results import result_text
+from .toolkit.tool_screen import outcome_of
 
 SCHEMA_VERSION = 2
 # The streamed-delta events, and how long one may wait unflushed when a
@@ -31,15 +33,20 @@ DELTA_FLUSH_S = 0.05
 SUMMARY_CHARS = 200
 
 
-def tool_result_summary(result: Any) -> dict[str, Any]:
-    """`ok`, `bytes`, `lines` and `summary` (the first non-blank line, cut to
-    SUMMARY_CHARS characters) of a tool result."""
-    text, failed = result_text(result)
+def tool_result_summary(result: Any, name: str) -> dict[str, Any]:
+    """`outcome` (`ok`, `no` or `error`, as `toolkit.outcome` reads it),
+    `ok` (not an error), `answer` (what an answer of no means, or null),
+    `bytes`, `lines` and `summary` (the first non-blank line, cut to
+    SUMMARY_CHARS characters) of a result of the tool ``name``."""
+    text, _failed = result_text(result)
+    came_out = outcome_of(name, result)
     first = next((line.strip() for line in text.splitlines() if line.strip()), "")
     if len(first) > SUMMARY_CHARS:
         first = first[:SUMMARY_CHARS - 1] + "…"
     return {
-        "ok": not failed,
+        "outcome": came_out.state,
+        "ok": came_out.state != _outcome.ERROR,
+        "answer": came_out.words or None,
         "bytes": len(text.encode("utf-8", errors="replace")),
         "lines": len(text.splitlines()),
         "summary": first,
@@ -128,7 +135,8 @@ class JsonEvents:
                       arguments=_arguments(payload.get("arguments")))
         elif event == "tool_result":
             self.emit("tool_result", id=payload.get("id"), name=payload.get("name"),
-                      result=payload.get("result"), **tool_result_summary(payload.get("result")))
+                      result=payload.get("result"),
+                      **tool_result_summary(payload.get("result"), str(payload.get("name") or "")))
         elif event == "usage":
             self.usage.add(usage_mod.CallUsage(**{**{"model": "", "provider": None}, **{key: payload[key] for key in usage_mod.CallUsage.__dataclass_fields__ if key in payload}}))
         elif event == "error":
