@@ -320,8 +320,9 @@ the failure of any stage. When a simple command returns an exit listed in
 `SHELL_ANSWER_EXITS` (for example, grep exits 1 when nothing matches), the
 result carries an `answer=` line and the call counts as an answer of no.
 This also covers an unconditional guard such as `true && grep pattern file`.
-A pipeline exit by itself cannot identify the stage that set it, so
-`SHELL_ANSWER_EXITS` does not classify pipelines. Shell commands run as
+For a plain `|` pipeline with empty stderr, js can report an answer when
+one stage matches the table and the other stages have recognized forms. With
+`SHELL_PIPEFAIL` off, only the final stage can supply that answer. Shell commands run as
 written, with classification applied afterward.
 
 The command's environment always includes the resolved `JS_HOME`, plus the names in `SHELL_ENV_KEEP` and

@@ -531,7 +531,7 @@ def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any, *
             return ""
         commands = commands[1:]
     if (stderr_bytes or len(commands) < 2
-            or any(join != "|" for _, _, join in commands[:-1])):
+            or any(join not in {"|", "|&"} for _, _, join in commands[:-1])):
         return ""
     words = _unwrapped(commands[-1][0])
     if not words:

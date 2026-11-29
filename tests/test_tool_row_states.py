@@ -133,7 +133,7 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
     ("printf 'a\\n' | grep -c zzz | cat", outcome.NO),
     ("cat /dev/null | grep zzz", outcome.NO),
     ("printf 'a\\n' |& grep zzz", outcome.ERROR),
-    ("yes |& head -n 1", outcome.ERROR),
+    ("yes |& head -n 1", outcome.OK),
     ("printf 'a\\n' | grep a | grep zzz", outcome.ERROR),
     ("printf 'a\\n' | grep zzz |", outcome.ERROR),
     ("cat missing.txt | grep needle", outcome.ERROR),
