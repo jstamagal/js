@@ -136,6 +136,9 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
         return _help_set(rest.strip())
     if topic.lower() == "fset":
         return _help_fset(rest.strip())
+    if topic.lower() == "window":
+        repl_window_commands.say_lines(repl_window_commands.key_lines(repl_window_commands.keymap_of(state)))
+        return None
     rows = [(f"/{c.usage}", c.doc.said()) for c in dict.fromkeys(commands(state).values())]
     rows += [(f"/{name}", msgs.HELP_ALIAS.said(body=body)) for name, body in state.aliases.items()]
     rows += [(f"/{name}", msgs.HELP_PROMPT_COMMAND.said(path=command.path, description=command.description))
@@ -159,7 +162,7 @@ _LOAD = Command(_cmd_load, "load <file>", msgs.CMD_LOAD, complete="path")
 
 
 _ROWS: dict[str, Command] = {
-    "help": Command(_cmd_help, "help [set NAME]", msgs.CMD_HELP),
+    "help": Command(_cmd_help, "help [set NAME | fset NAME | window]", msgs.CMD_HELP),
     **{verb: _LOAD for verb in setcmd.LOAD_VERBS},
     "alias": Command(_cmd_alias, "alias [name [command]]", msgs.CMD_ALIAS),
     **repl_settings_commands.COMMANDS,

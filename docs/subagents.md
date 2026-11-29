@@ -100,8 +100,9 @@ Each child says when it starts and when it ends, one line each, on stderr in
 ```
 
 In the async REPL the launch line also names the subagent's window: each
-subagent gets one (2 to 9) that shows everything it streams and takes lines
-typed in it (user guide, "Windows").
+subagent, nested ones included, gets one that shows everything it streams,
+takes lines typed in it and closes by itself once the subagent has ended
+(user guide, "Windows").
 
 The kind is `task`, `named agent` or `background task`. Model, effort, tool
 count and session are the child's own, after its `agent.yaml` and the tool

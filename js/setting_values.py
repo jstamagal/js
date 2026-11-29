@@ -28,6 +28,11 @@ STEER_MODES: tuple[str, ...] = ("now", "batch", "one")
 # The order Up offers prompts in: last = newest first, cwd = this directory's first.
 HISTORY_ORDERS: tuple[str, ...] = ("last", "cwd")
 
+# When a subagent's window closes by itself once its agent has ended and it
+# is off screen: ended = then, seen = once its output has been on screen too,
+# never = only when closed by hand or for a new window.
+WINDOW_CLOSE_MODES: tuple[str, ...] = ("ended", "seen", "never")
+
 
 # ---------------------------------------------------------------------------
 # Value coercion (shared by the env layer and the `set` command)
@@ -190,6 +195,11 @@ def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
         if _providers.get_provider(text) is None:
             return None, msgs.UNKNOWN_PROVIDER_ID.said(provider=text)
         return text, None
+    if spec.key == "WINDOW_CLOSE":
+        v = text.lower()
+        if v not in WINDOW_CLOSE_MODES:
+            return None, msgs.EXPECTED_ONE_OF.said(choices="|".join(WINDOW_CLOSE_MODES))
+        return v, None
     if spec.key == "HISTORY_ORDER":
         if text not in HISTORY_ORDERS:
             return None, msgs.EXPECTED_ONE_OF.said(choices="|".join(HISTORY_ORDERS))

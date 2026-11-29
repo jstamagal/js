@@ -309,7 +309,7 @@ async def _run_one_task_async(
         if window is not None:
             # Its window shows what it streams, as window 1 shows a REPL turn.
             telemetry = chat.telemetry = window.telemetry(cfg.debug_log)
-            window.running(child_context)
+            window.running(child_context, prompt)
             with window.writing():
                 output.sink_of(telemetry).emit(output.event("subagent_start", **launch))
         started = time.monotonic()
@@ -374,7 +374,7 @@ async def _run_one_task_async(
 
                 # Called before the session lock is let go; a turn it starts
                 # runs as its own job, after this one has returned.
-                window.finished(resume)
+                window.finished(resume, outcome)
 
     earlier = [answer for answer in answered if answer]
     if error is not None and not earlier:

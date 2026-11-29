@@ -1150,13 +1150,16 @@
 # arrives. 0: redraw on every change.
 #set SCREEN_REDRAWS_MAX 30
 
-# Windows open at once on the REPL screen, window 1 included. A subagent
-# launched with this many open runs without one.
-#set WINDOW_MAX 9
+# Windows open at once on the REPL screen, window 1 included. With this
+# many open, the window whose agent ended longest ago, off screen and not
+# named, closes for a new one; a subagent launched when none can runs without one.
+#set WINDOW_MAX 100
 
-# on: a subagent's window that was never on screen stays open when its
-# subagent ends. off: it closes; the parent has the answer, the session the rest.
-#set WINDOW_KEEP_UNSEEN off
+# When a subagent's window closes by itself, once its agent has ended and the
+# window is off screen: ended, at once; seen, once its output has also been on
+# screen; never, only by hand. A named window stays. /window closed lists the
+# closed ones and /window reopen N brings one back.
+#set WINDOW_CLOSE ended
 
 # hunspell dictionary for prompt spelling suggestions.
 #set SPELLCHECK_LANGUAGE en_US

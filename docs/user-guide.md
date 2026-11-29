@@ -332,30 +332,55 @@ and `[Act: 3,5]` names the windows with output you have not seen.
 ### Windows
 
 The scrollback is window 1, the main conversation. Each subagent a turn
-launches from the REPL opens the next free window, hidden; its launch line in
-window 1 says which (`window 2`), or that `WINDOW_MAX` windows (9 by default,
-window 1 included) are already open, and that subagent then runs without one,
-as under `-p`. A subagent's window shows everything it streams: its launch
-and end lines, its answer, reasoning and tool exchanges, each at the levels
-window 1 uses. Output in a hidden window marks it on the bar's `[Act: ...]`
-list until you show it. A subagent's window that was never on screen closes
-when its subagent ends: the parent has the answer and the session has the
-rest. `set WINDOW_KEEP_UNSEEN on` keeps them.
+launches from the REPL opens the next free window, hidden, nested subagents
+included; its launch line says which (`window 2`). `WINDOW_MAX` windows,
+100 by default and window 1 included, may be open at once. With that many
+open, the window whose agent ended longest ago gives its place to the new
+one, unless it is on screen or named; when every window holds a running
+agent, the new subagent runs without one, as under `-p`. A subagent's window
+shows everything it streams: its launch and end lines, its answer, reasoning
+and tool exchanges, each at the levels window 1 uses. Output in a hidden
+window marks it on the bar's `[Act: ...]` list until you show it; runs of
+numbers show as one, `[Act: 2-9,12]`, and a long list is cut to its first
+runs and a count on a narrow bar.
+
+A window you never have to close: once its agent has finished, failed or
+been cancelled, the window closes by itself as `WINDOW_CLOSE` says. `ended`,
+the default, closes it at once when it is off screen, and when you leave it
+if you were watching it. `seen` waits until its output has been on screen
+as well. `never` leaves it until you clear it. A named window stays in every
+mode. A closed window is still there to read: `/window closed` lists the
+closed windows, newest first, with each agent's session file, and
+`/window reopen N` opens one again with its output; a line typed there goes
+on with its agent. As many closed windows are kept as `WINDOW_MAX`.
+`/window kill_finished` clears every ended window now, on screen or not.
 
 `/window` is ircII's: a chain of ops run in order on the current window,
 `/window new agent reviewer name rv`, `/window 3 kill`. Any prefix that names
-one op works (`/window k`, `/window prev`), and where an op's name starts
-every other match, that op (`k` is kill, `h` is hide). A bare number or name
-makes that window current. With no ops it lists the windows: `*` the current
-one, `+` one with unseen output.
+one op works (`/window prev`), as does one where an op's name starts every
+other match, and `k`, `h` and `r` are kill, hide and refnum. A bare number
+or name makes that window current. With no ops it shows the windows as the
+tree of who started whom: window 1, under it the windows of the agents the
+main conversation started, and under each of those the windows of the
+agents it started. Each row has its window number, `*` the current one and
+`+` one with unseen output, the agent's session, its state and how long it
+has run, what it does now (its tool, or the tokens it has written) and its
+task; a window drawn away from the agent that started it, because that
+agent's window has closed, names that agent. `/window keys`, `/help window`
+and Ctrl-W `?` list every window key as the keymap binds it and every op.
 
 | Op | What it does |
 |---|---|
-| `list` | List the windows |
+| `list` | Show the windows as the tree of who started whom |
 | `new` | Open a window under the current one, split; the first line typed there launches the current agent in it as a subagent |
 | `agent NAME` | The next line in this window starts a new conversation with agent NAME |
 | `kill` | Stop what runs in the window and close it; window 1 stays |
 | `kill_others` | Kill every window but this one and window 1 |
+| `kill_finished` | Close every window whose agent has ended |
+| `closed` | List the closed windows kept, newest first |
+| `reopen N` | Open closed window N from `/window closed` again |
+| `up` | Make the window of the agent that started this one current |
+| `keys` | List every window key and op |
 | `hide` | Take the window off a split screen; it keeps running |
 | `hide_others` | Leave only this window on screen |
 | `show N` | Put window N on screen under this one |
@@ -370,10 +395,15 @@ one, `+` one with unseen output.
 | `balance` | Share the rows evenly again |
 
 **Ctrl-W** then a digit makes that window current, as `/window N` does;
-Ctrl-W `n`, `p` and `b` are next, previous and back, Ctrl-W `h` hides the
-current window and Ctrl-W `k` kills it. Ctrl-W followed by any other key still
-deletes the word before the cursor. Every window keeps running while it is
-hidden. On a split screen a line under each window names it.
+Ctrl-W `n`, `p` and `b` are next, previous and back, Ctrl-W `a` goes to the
+next window with unseen output, Ctrl-W `u` up to the window of the agent that
+started this one, and Ctrl-W `g` starts `/window ` on the input line to reach
+any window by number or name. Ctrl-W `l` shows the windows, Ctrl-W `?` the
+window keys, Ctrl-W `h` hides the current window and Ctrl-W `k` kills it.
+Ctrl-W followed by any other key still deletes the word before the cursor.
+Every window keeps running while it is hidden. On a split screen a line
+under each window names its agent, the window that started it, its state,
+what it does now and its task.
 
 What you type in a subagent's window goes to that subagent; commands still
 run as commands, their output in that window. While the subagent runs, the
@@ -525,9 +555,13 @@ place. Key names are prompt_toolkit's (`c-r`, `escape`, `enter`, `tab`,
 `ex_run` Enter and `ex_cancel` Esc (in the ex line), `interrupt` Ctrl-C,
 `cancel_turn` Esc (in the input line, while a turn runs), `eof`
 Ctrl-D, `suspend` Ctrl-Z, `reasoning_toggle` Ctrl-O, `redraw` Ctrl-L,
-`scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, and `window_1` to
+`scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to
 `window_9` Ctrl-W then the digit (`bind escape 2 window_2` adds ircII's
-Meta-2). A bad line is one
+Meta-2), and the other window keys, Ctrl-W then a letter: `window_next` n,
+`window_previous` p, `window_back` b, `window_active` a, `window_up` u,
+`window_goto` g, `window_list` l, `window_keys` ?, `window_hide` h and
+`window_kill` k. `/window keys` lists the window keys as they are bound now.
+A bad line is one
 `path:line: error` line in the startup banner and is skipped. Already received text
 and reasoning are retained as an interrupted assistant record. A turn with no
 recorded progress can be discarded; completed tool work is preserved.

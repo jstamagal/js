@@ -449,18 +449,97 @@ JOB_ROW = Message("[{id}] {kind}{label}", banner=False)
 TASK_ROW = Message("{handle}  agent {agent}  {done} of {count} done  {seconds}s  {state}", banner=False)
 TASK_WAKE = Message("A background task finished; handing its result to the agent.")
 
-# Windows on the REPL screen (`js.subagent_windows`, `/window`). `state` is
-# a WINDOW_STATE_* entry's words, `mark` "" or WINDOW_MARK_* words, `where`
-# WINDOW_VISIBLE's words or "".
-WINDOW_ROW = Message("{number}{mark}  {name}  {agent}  {state}{where}", banner=False)
+# Windows on the REPL screen (`js.subagent_windows`, `/window`).
+# The overview, `/window list`: a heading, one row per window drawn as the
+# tree of who started whom, then where to find the keys. A row's pieces come
+# padded to their column; `tree` is the row's branch glyphs, `state` a
+# WINDOW_STATE_* entry's words, WINDOW_VISIBLE's after it when on screen.
+WINDOW_LIST_HEADING = Message("{count} windows open of WINDOW_MAX {max}, {visible} on screen. {states}.")
+WINDOW_LIST_AGENTS = Message("Agents: {counts}", banner=False)
+WINDOW_LIST_NO_AGENTS = Message("No subagent windows", banner=False)
+WINDOW_LIST_COUNT = Message("{n} {state}", banner=False)
+WINDOW_LIST_CLOSED = Message("{windows} kept: /window closed lists them, /window reopen N opens one again.")
+WINDOW_ROW = Message("{number}{mark} {tree}{who}  {state}  {doing}{task}", banner=False)
+# The tree's glyphs; each level of the tree is three cells wide.
+WINDOW_TREE_BRANCH = Message("├─", banner=False)
+WINDOW_TREE_LAST = Message("└─", banner=False)
+WINDOW_TREE_STEM = Message("│", banner=False)
+WINDOW_NAMED = Message("{name}: {who}", banner=False)
+WINDOW_STARTED_BY = Message("{who}, started by {parent}", banner=False)
+WINDOW_DOING_TOKENS = Message("out {tokens}", banner=False)
+WINDOW_DOING_QUEUED = Message("{lines} queued", banner=False)
+WINDOW_KEYS_HINT_KEY = Message("{key} or /window keys lists every window key and /window op.")
+WINDOW_KEYS_HINT = Message("/window keys lists every window key and /window op.")
+# The line under each window of a split screen.
+WINDOW_LABEL = Message(" [{number}{mark}] {who}{parent}  {state}  {doing}{task}", banner=False)
+WINDOW_LABEL_PARENT = Message(", from {number}", banner=False)
 WINDOW_MAIN = Message("main", banner=False)
-WINDOW_STATE_RUNNING = Message("running", banner=False)
-WINDOW_STATE_FINISHED = Message("finished", banner=False)
+WINDOW_STATE_RUNNING = Message("running {elapsed}", banner=False)
+WINDOW_STATE_IDLE = Message("idle", banner=False)
+WINDOW_STATE_FINISHED = Message("finished after {elapsed}", banner=False)
+WINDOW_STATE_FAILED = Message("failed after {elapsed}", banner=False)
+WINDOW_STATE_CANCELLED = Message("cancelled after {elapsed}", banner=False)
 WINDOW_STATE_NEW = Message("new: the next line starts it", banner=False)
+# What the heading counts each state as.
+WINDOW_COUNT_RUNNING = Message("running", banner=False)
+WINDOW_COUNT_ENDED = Message("ended", banner=False)
+WINDOW_COUNT_NEW = Message("new", banner=False)
 WINDOW_MARK_CURRENT = Message("*", banner=False)
 WINDOW_MARK_ACTIVE = Message("+", banner=False)
-WINDOW_VISIBLE = Message("  (on screen)", banner=False)
+WINDOW_VISIBLE = Message(", on screen", banner=False)
+# `/window keys` and `/help window`: the window keys as the keymap binds
+# them, then every /window op.
+WINDOW_KEYS_HEADING = Message("Window keys, as the keymap binds them now:", banner=False)
+WINDOW_KEY_ROW = Message("  {keys}  {doc}", banner=False)
+WINDOW_KEY_RANGE = Message("{first} to {last}", banner=False)
+WINDOW_KEY_DIGITS = Message("Show window N; window 1 is the main conversation.", banner=False)
+WINDOW_OPS_HEADING = Message("/window ops, run in order on the current window, as in /window new agent coder name rv:",
+                             banner=False)
+WINDOW_OP_ROW = Message("  {usage}  {doc}", banner=False)
+WINDOW_OP_BARE = Message("N or NAME", banner=False)
+WINDOW_PLACEHOLDER_WINDOW = Message("N", banner=False)
+WINDOW_PLACEHOLDER_NUMBER = Message("N", banner=False)
+WINDOW_PLACEHOLDER_NAME = Message("NAME", banner=False)
+WINDOW_PLACEHOLDER_AGENT = Message("AGENT", banner=False)
+WINDOW_OP_LIST = Message("List every window: who started its agent, its state, what it does now and its task.",
+                         banner=False)
+WINDOW_OP_NEW = Message("Open a window under this one; the first line typed there launches the current agent in it.",
+                        banner=False)
+WINDOW_OP_AGENT = Message("The next line in this window starts a new conversation with AGENT.", banner=False)
+WINDOW_OP_KILL = Message("Stop what runs in this window and close it; window 1 stays.", banner=False)
+WINDOW_OP_KILL_OTHERS = Message("Kill every window but this one and window 1.", banner=False)
+WINDOW_OP_KILL_FINISHED = Message("Close every window whose agent has finished, failed or been cancelled, now.",
+                                  banner=False)
+WINDOW_OP_CLOSED = Message("List the closed windows kept, newest first, and where each agent's session is.",
+                           banner=False)
+WINDOW_OP_REOPEN = Message("Open closed window N from /window closed again, its output and conversation with it.",
+                           banner=False)
+WINDOW_OP_HIDE = Message("Take this window off a split screen; it keeps running.", banner=False)
+WINDOW_OP_HIDE_OTHERS = Message("Leave only this window on screen.", banner=False)
+WINDOW_OP_SHOW = Message("Put window N on screen under this one.", banner=False)
+WINDOW_OP_SWAP = Message("Window N takes this one's place on screen.", banner=False)
+WINDOW_OP_REFNUM = Message("Make window N current; a hidden one takes this one's place.", banner=False)
+WINDOW_OP_GOTO = Message("Make the Nth window on screen, from the top, current.", banner=False)
+WINDOW_OP_NEXT = Message("Make the next window by number current.", banner=False)
+WINDOW_OP_PREVIOUS = Message("Make the previous window by number current.", banner=False)
+WINDOW_OP_BACK = Message("Go back to the window that was current before this one.", banner=False)
+WINDOW_OP_UP = Message("Make the window of the agent that started this one current.", banner=False)
+WINDOW_OP_NAME = Message("Name this window; name - clears it. A named window never closes by itself.",
+                         banner=False)
+WINDOW_OP_NUMBER = Message("Renumber this window, trading numbers with the window that has N.", banner=False)
+WINDOW_OP_MOVE = Message("Move this window N places down the screen, up when negative.", banner=False)
+WINDOW_OP_GROW = Message("Ask for N more rows for this window.", banner=False)
+WINDOW_OP_SHRINK = Message("Ask for N fewer rows for this window.", banner=False)
+WINDOW_OP_SIZE = Message("Ask for exactly N rows for this window.", banner=False)
+WINDOW_OP_BALANCE = Message("Share the rows evenly again.", banner=False)
+WINDOW_OP_KEYS = Message("List every window key and /window op: this list.", banner=False)
 WINDOW_QUEUED = Message("Queued for {agent}'s next model call.")
+WINDOW_NO_PARENT = Message("Window 1 is the main conversation; no window started it.")
+WINDOW_CLEARED = Message("Closed {windows}; /window closed lists them.")
+WINDOW_NONE_CLOSED = Message("No closed windows are kept.")
+WINDOW_CLOSED_HEADING = Message("{windows}, newest first; /window reopen N opens one again:")
+WINDOW_CLOSED_SESSION = Message("     session {session}", banner=False)
+WINDOW_NOT_CLOSED = Message("No closed window {window}; /window closed lists them.")
 NO_SUCH_WINDOW = Message("No window {number}.")
 WINDOW_MAIN_STAYS = Message("Window 1 is the main conversation; it stays.")
 WINDOW_FULL = Message("WINDOW_MAX ({max}) windows are open; kill one first.")
@@ -477,6 +556,7 @@ WINDOW_ARG_WINDOW = Message("a window number or name", banner=False)
 WINDOW_ARG_NUMBER = Message("a number", banner=False)
 WINDOW_ARG_NAME = Message("a name, or - to clear it", banner=False)
 WINDOW_ARG_AGENT = Message("an agent name", banner=False)
+WINDOW_ARG_CLOSED = Message("a number from /window closed, or a name", banner=False)
 WINDOW_AGENT_MAIN = Message("Window 1 runs the main conversation; /agent changes its agent.")
 WINDOW_AGENT_BUSY = Message("Window {number} still runs {agent}; kill it or wait.")
 NO_JOB_TO_CANCEL = Message("No matching job to cancel.")
@@ -555,7 +635,7 @@ UNKNOWN_SLASH_COMMAND = Message("Invalid command")
 
 # --- /help: what each command does -------------------------------------------
 
-CMD_HELP = Message("Show this message. help set NAME explains a setting.")
+CMD_HELP = Message("Show this message. help set NAME explains a setting; help window lists the window keys and ops.")
 CMD_SET = Message("List settings, a group or a *_FILE wildcard, show one, or change one. set -NAME clears one.")
 CMD_FSET = Message("List what js looks like, show one entry, or change one. fset -NAME clears one.")
 CMD_SHOW = Message("List every setting and its effective value.")
@@ -585,7 +665,7 @@ CMD_SESSION = Message("Open the session picker. Words after it start a search.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has.")
 CMD_JOBS = Message("List running turns and subagents.")
 CMD_CANCEL = Message("Cancel a job by id, or the active turn.")
-CMD_WINDOW = Message("ircII's /window: new, kill, hide, show, swap, next, back, name, split sizes; ops chain.")
+CMD_WINDOW = Message("ircII's /window: bare, the windows and who started each. /window keys lists every key and op.")
 CMD_FLUSH = Message("Drop all prompts queued behind the active turn.")
 CMD_COMPACT = Message("Append a compaction summary mark.")
 CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
@@ -1473,6 +1553,8 @@ STATUS_COST = Message("{cost}", banner=False)
 STATUS_COMPACTING = Message("compacting", banner=False)
 STATUS_WINDOW = Message("[{number}]", banner=False)
 STATUS_ACTIVITY = Message("[Act: {numbers}]", banner=False)
+# The head of a long activity list and how many windows the rest names.
+STATUS_ACTIVITY_MORE = Message("{numbers} +{more}", banner=False)
 
 # --- Reasoning ---------------------------------------------------------------
 
@@ -1841,6 +1923,16 @@ KEY_ACTION_WINDOW_NEXT = Message("Show the next window.", banner=False)
 KEY_ACTION_WINDOW_PREVIOUS = Message("Show the previous window.", banner=False)
 
 KEY_ACTION_WINDOW_BACK = Message("Go back to the window that was current before this one.", banner=False)
+
+KEY_ACTION_WINDOW_ACTIVE = Message("Show the next window with output not yet seen.", banner=False)
+
+KEY_ACTION_WINDOW_UP = Message("Show the window of the agent that started this one.", banner=False)
+
+KEY_ACTION_WINDOW_GOTO = Message("Start /window on the input line, to go to a window by number or name.", banner=False)
+
+KEY_ACTION_WINDOW_LIST = Message("List every window and its state.", banner=False)
+
+KEY_ACTION_WINDOW_KEYS = Message("List every window key and /window op.", banner=False)
 
 KEY_ACTION_WINDOW_HIDE = Message("Hide the current window from a split screen.", banner=False)
 
