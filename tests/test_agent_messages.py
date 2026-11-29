@@ -206,10 +206,12 @@ def test_shell_forwarded_prompt_counts_only_if_sent(tmp_path, monkeypatch, sourc
 @pytest.mark.parametrize(("source", "prompt", "expected"), [
     ("!{sh test -n '%%PROMPT%%' && printf setup}", "set", ["setup", "set"]),
     ("!{sh printf '%s\\n%%%%PASS%%%%' '%%PROMPT%%'}", "%%PASS%%", ["%%PASS%%"]),
+    ("!{sh echo '%%PROMPT%%'}", "seed", ["seed"]),
+    ("!{sh echo '%%PROMPT%%'}", "%%HALT%%", ["%%HALT%%"]),
     ("!{sh printf 'prefix=%s' '%%PROMPT%%'}", "raw seed", ["prefix=raw seed"]),
     ("  ```!bash\n  printf '%s' '%%PROMPT%%'\n  ```", "%%HALT%%", ["  %%HALT%%"]),
 ])
-def test_shell_prompt_provenance_comes_from_the_printf_argument(tmp_path, monkeypatch, source, prompt, expected):
+def test_shell_prompt_provenance_comes_from_the_output_argument(tmp_path, monkeypatch, source, prompt, expected):
     _agent(tmp_path, monkeypatch, {"01-user.md": source})
     requests = _model(monkeypatch, ["ok"] * len(expected))
     run_capture = promptexpand.run_capture

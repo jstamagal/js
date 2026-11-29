@@ -137,6 +137,7 @@ _DIRECTIVE = re.compile(
 
 # A literal printf template identifies the exact stdout range of its argument.
 # Arbitrary shell code can read a built-in without putting it on stdout.
+_SHELL_ECHO = re.compile(r"""echo[ \t]+(?P<quote>['"])%%(?P<name>[A-Z][A-Z0-9_]*)%%(?P=quote)""")
 _SHELL_PRINTF = re.compile(
     r"""printf[ \t]+(?P<format_quote>['"])(?P<format>(?:(?!(?P=format_quote))[^\n])*)(?P=format_quote)"""
     r"""[ \t]+(?P<arg_quote>['"])%%(?P<name>[A-Z][A-Z0-9_]*)%%(?P=arg_quote)"""
@@ -148,7 +149,14 @@ _PRINTF_ESCAPE = re.compile(r"\\[nrt\\]|%%")
 
 
 def _shell_forwarded_span(body: str, stdout: str, variables: Mapping[str, str]) -> tuple[str, int, int] | None:
-    command = _SHELL_PRINTF.fullmatch(body.strip())
+    body = body.strip()
+    echo = _SHELL_ECHO.fullmatch(body)
+    if echo is not None:
+        value = variables.get(echo["name"], "")
+        if stdout and stdout == value.rstrip("\n"):
+            return echo["name"], 0, len(stdout)
+        return None
+    command = _SHELL_PRINTF.fullmatch(body)
     if command is None or command["name"] not in variables:
         return None
     if command["format_quote"] == '"' and ("$" in command["format"] or "`" in command["format"]):
@@ -202,7 +210,7 @@ def expand_prompt(
     ``variables`` supplies the independent js built-ins, including substitutions
     in subsystem bodies. Unknown built-ins stay literal.
     ``variable_spans`` collects direct built-in replacements and arguments
-    forwarded by literal shell printf templates.
+    forwarded by a literal shell echo or printf template.
 
     ``timeout_s`` and ``max_output_bytes`` left None take the js/jsrc values of
     INLINE_CODE_TIMEOUT and SHELL_OUTPUT_MAX.
