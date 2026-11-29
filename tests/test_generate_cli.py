@@ -2,7 +2,6 @@ import base64
 import io
 import json
 import socket
-import struct
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,19 +12,17 @@ from PIL import Image
 from js import entry, generate_writer, logins
 
 
-def encoded(fmt="PNG"):
+def encoded(fmt="PNG", color="purple"):
     out = io.BytesIO()
-    Image.new("RGB", (2, 3), "purple").save(out, fmt)
+    Image.new("RGB", (2, 3), color).save(out, fmt)
     return out.getvalue()
 
 
-def video_bytes(handler_type=b"vide"):
-    def box(kind, payload):
-        return struct.pack(">I4s", len(payload) + 8, kind) + payload
+MEDIA_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "generate"
 
-    handler = box(b"hdlr", b"\x00" * 8 + handler_type + b"\x00" * 13)
-    return (box(b"ftyp", b"isom" + b"\x00" * 4) +
-            box(b"moov", box(b"trak", box(b"mdia", handler))) + box(b"mdat", b"sample"))
+
+def video_bytes():
+    return (MEDIA_FIXTURES / "video.mp4").read_bytes()
 
 
 def mock_http(monkeypatch, handler):
@@ -81,6 +78,33 @@ def test_image_count_refs_and_conversion(monkeypatch, tmp_path):
     assert run(*args) == 0
     with Image.open("out-001.png") as pic:
         assert pic.format == "PNG"
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "GIF", "WEBP"])
+@pytest.mark.parametrize("malformed", [False, True])
+def test_native_image_download_validated_before_replacing_output(monkeypatch, tmp_path, capsys, fmt, malformed):
+    monkeypatch.chdir(tmp_path)
+    mock_dns(monkeypatch, {"paint.test": "192.0.0.9"})
+    output = Path("out." + fmt.lower())
+    original = encoded(fmt)
+    output.write_bytes(original)
+    generated = encoded(fmt, "orange")
+    payload = generated[: len(generated) // 2] if malformed else generated
+    if malformed:
+        with pytest.raises(OSError), Image.open(io.BytesIO(payload)) as image:
+            image.load()
+
+    def handler(req):
+        if req.method == "POST":
+            return httpx.Response(200, json={"data": [{"url": "/artifact"}]})
+        assert req.url.path == "/artifact"
+        return httpx.Response(200, content=payload)
+
+    mock_http(monkeypatch, handler)
+    status = run("--t2i", "-u", "https://m@paint.test/v1", "-p", "go", "-o", str(output))
+    out = capsys.readouterr()
+    assert (status, output.read_bytes(), out.out.strip()) == (
+        (1, original, "") if malformed else (0, generated, str(output)))
 
 
 def test_nested_agent_precedence_and_verbatim_tts(monkeypatch, tmp_path):
@@ -310,13 +334,13 @@ def test_artifact_download_blocks_nonpublic_address(monkeypatch, tmp_path, capsy
     assert not Path("out.mp4").exists()
 
 
-@pytest.mark.parametrize("payload", [b"<html>Log in</html>", video_bytes(b"soun")],
+@pytest.mark.parametrize("payload", [b"<html>Log in</html>", (MEDIA_FIXTURES / "audio-only.mp4").read_bytes()],
                          ids=["html", "audio-only"])
 def test_video_download_rejects_nonvideo_and_preserves_output(monkeypatch, tmp_path, payload):
     monkeypatch.chdir(tmp_path)
     mock_dns(monkeypatch, {"render.test": "192.0.0.9"})
     original = Path("out.mp4")
-    original.write_bytes(b"original")
+    original.write_bytes(video_bytes())
 
     def handler(req):
         if req.url.path.endswith("/job"):
@@ -325,7 +349,7 @@ def test_video_download_rejects_nonvideo_and_preserves_output(monkeypatch, tmp_p
 
     mock_http(monkeypatch, handler)
     assert run("--resume", "job", "-u", "https://m@render.test/v1") == 1
-    assert original.read_bytes() == b"original"
+    assert original.read_bytes() == video_bytes()
 
 
 def test_space_resume_saves_explicit_image_count(monkeypatch, tmp_path):
@@ -378,21 +402,61 @@ def test_writer_is_sent_the_input_pictures_when_its_model_takes_images(monkeypat
     monkeypatch.setenv("JS_VISION", vision)
     Path("a.png").write_bytes(encoded())
     Path("b.png").write_bytes(encoded())
+    remote = "https://references.test/c.png"
 
     def writer(**kw):
         user = kw["messages"][1]
         brief = json.loads(user.parts[0].text)
         assert [(p["picture"], p["file"], p["attached"]) for p in brief["pictures"]] == [
-            (1, "a.png", vision == "on"), (2, "b.png", vision == "on")]
+            (1, "a.png", vision == "on"), (2, "b.png", vision == "on"), (3, remote, False)]
         files = [part for part in user.parts if getattr(part, "kind", "") == "file"]
         assert len(files) == (2 if vision == "on" else 0)
         return SimpleNamespace(text="A finished prompt.", finish_reason="stop")
 
     monkeypatch.setattr(generate_writer.model_client, "stream_model", writer)
     image = base64.b64encode(encoded()).decode()
-    mock_http(monkeypatch, lambda req: httpx.Response(200, json={"data": [{"b64_json": image}]}))
-    assert run("--i2i", "-u", "http://m@paint.test/v1", "--image", "a.png", "--ref", "b.png", "-p", "go",
+    def handler(req):
+        assert req.method == "POST"
+        assert json.loads(req.content)["images"][2]["url"] == remote
+        return httpx.Response(200, json={"data": [{"b64_json": image}]})
+
+    mock_http(monkeypatch, handler)
+    assert run("--i2i", "-u", "http://grok-image@paint.test/v1", "--image", "a.png", "--ref", "b.png",
+               "--ref", remote, "-p", "go",
                "--enhance-url", "http://per-run@writer.test/v1") == 0
+
+
+def test_writer_picture_numbers_match_submitted_keyframes(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JS_VISION", "on")
+    frames = {name: encoded(color=color) for name, color in [
+        ("start.png", "black"), ("z.png", "red"), ("a.png", "green"), ("late.png", "blue"),
+    ]}
+    for source, blob in frames.items():
+        Path(source).write_bytes(blob)
+    numbered = []
+
+    def writer(**kw):
+        brief = json.loads(kw["messages"][1].parts[0].text)
+        assert [spec.split("=", 1)[1] for spec in brief["keyframe"]] == ["z.png", "a.png", "late.png"]
+        numbered.extend((p["picture"], frames[p["file"]]) for p in brief["pictures"])
+        return SimpleNamespace(text="Move from Picture 2 to Picture 4.", finish_reason="stop")
+
+    def handler(req):
+        body = json.loads(req.content)
+        assert body["prompt"] == "Move from Picture 2 to Picture 4."
+        submitted = [(item["timestamp_s"], base64.b64decode(item["image"]["url"].split(",")[1]))
+                     for item in body["keyframes"]]
+        assert submitted == [(1, frames["z.png"]), (1, frames["a.png"]), (2, frames["late.png"])]
+        assert numbered == [(1, frames["start.png"])] + [
+            (n, blob) for n, (_, blob) in enumerate(submitted, 2)]
+        return httpx.Response(200, json={"request_id": "job"})
+
+    monkeypatch.setattr(generate_writer.model_client, "stream_model", writer)
+    mock_http(monkeypatch, handler)
+    assert run("--i2v", "-u", "http://m@render.test/v1", "--first-frame", "start.png",
+               "--keyframe", "2=late.png", "--keyframe", "1=z.png", "--keyframe", "1=a.png",
+               "--enhance-url", "http://m@writer.test/v1", "-p", "go", "--submit-only") == 0
 
 
 MODERATED = {"code": "imagine:content-moderated", "error": "Generated video rejected by content moderation.",
@@ -497,6 +561,22 @@ def test_done_poll_withheld_by_moderation_fails_and_reports_any_charge(monkeypat
     assert "respect_moderation" in err
     assert ("$0.64" in err) == bool(usage)
     assert err.count("$") == (1 if usage else 0)
+    assert not Path("out.mp4").exists()
+
+
+@pytest.mark.parametrize("usage", [{"cost_in_usd_ticks": 6400000000}, None])
+def test_done_poll_withheld_by_moderation_preserves_provider_error(monkeypatch, tmp_path, capsys, usage):
+    monkeypatch.chdir(tmp_path)
+    grok_video(monkeypatch, lambda: httpx.Response(200, json={
+        "status": "done", "video": {"respect_moderation": False},
+        "error": {"code": "policy_violation", "message": "The generated scene was withheld."},
+        "usage": usage,
+    }))
+    assert run("--resume", "job", "-u", "https://m@api.x.ai/v1") == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert "policy_violation" in out.err and "The generated scene was withheld." in out.err
+    assert out.err.count("$0.64") == bool(usage)
     assert not Path("out.mp4").exists()
 
 

@@ -824,9 +824,11 @@ follows the operation and the target model's family; `WRITERS` in
 
 Any other target gets the general `media-writer`. Use `-a` to pick another
 agent, including a colon-qualified name. Agent instructions can include trusted
-prompt files using normal js inline directives. The writer receives the
-input pictures themselves, in order, when its model takes images, and their
-names alone when it does not. For speech, the input script
+prompt files using normal js inline directives. The writer receives an ordered
+list of picture sources, with local image files attached when its model supports
+vision. URL references are listed by URL. Video keyframes are listed and
+submitted in timestamp order, with flag order preserved for equal timestamps.
+For speech, the input script
 stays verbatim and the writer supplies delivery instructions to endpoints that
 accept them. Native Grok and ElevenLabs speech take delivery cues in the
 script and reject `--enhance` and the writer overrides. For music with
@@ -851,7 +853,8 @@ only retrieves an existing job. Gradio can expire or consume events, so save
 the finished artifact while it is available.
 
 Downloads of image and video artifacts are checked before publication.
-A response of the wrong media kind leaves an existing output in place.
+Image validation and conversion require Pillow. An image that fails validation
+or a response of the wrong media kind leaves an existing output in place.
 Artifact downloads from public endpoints connect directly to
 checked public addresses on every hop. An endpoint reached on the local
 network can also return artifacts on the local network.

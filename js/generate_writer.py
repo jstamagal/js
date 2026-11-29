@@ -10,6 +10,7 @@ import ai
 
 from . import config, generate_route, imagefit, model_client, paths, persona, retry, turn_settings
 from .cli_options import RunOptions, invocation
+from .generate_request import keyframes
 
 # The stock writer for each media kind and model family: the first row whose
 # kind matches and whose pattern is found in the target's last path segment.
@@ -43,7 +44,7 @@ def pictures(a):
     if a.kind == "image":
         sources = ([a.image] if a.image else []) + list(a.ref or [])
     elif a.kind == "video":
-        keyed = sorted((float(spec.partition("=")[0]), spec.partition("=")[2]) for spec in a.keyframe or [])
+        keyed = keyframes(a.keyframe)
         sources = [s for s in (a.first_frame, a.last_frame) if s] + list(a.ref or []) + [path for _, path in keyed]
     return sources
 
@@ -95,10 +96,12 @@ def enhance(a, target, values):
         system = persona.expand_agent_text(spec.system, cfg)
     brief = {"operation": a.op, "target": target, "prompt": a.prompt}
     for field in ["image", "ref", "mask", "markup", "duration", "aspect_ratio", "size", "resolution",
-                  "first_frame", "last_frame", "keyframe", "video", "language", "instructions", "lyrics"]:
+                  "first_frame", "last_frame", "video", "language", "instructions", "lyrics"]:
         value = getattr(a, field)
         if value is not None:
             brief[field] = value
+    if a.keyframe:
+        brief["keyframe"] = [f"{timestamp}={path}" for timestamp, path in keyframes(a.keyframe)]
     if a.audio is not None:
         brief["audio"] = a.audio
     for field in ["instrumental", "loop"]:

@@ -91,16 +91,18 @@ def destinations(a):
 
 def image_bytes(data, fmt):
     fmt = {"jpg": "JPEG"}.get(fmt, fmt.upper())
-    # Native encodings pass through, including on installations without Pillow.
-    magic = {"PNG": b"\x89PNG\r\n\x1a\n", "JPEG": b"\xff\xd8\xff", "GIF": b"GIF8"}
-    if (fmt in magic and data.startswith(magic[fmt])) or (
-            fmt == "WEBP" and data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
-        return data
-    from PIL import Image
+    from PIL import Image, ImageSequence
+
+    # Verify the container, then decode its frames before publishing the bytes.
+    with Image.open(io.BytesIO(data)) as img:
+        img.verify()
     out = io.BytesIO()
     with Image.open(io.BytesIO(data)) as img:
+        for frame in ImageSequence.Iterator(img):
+            frame.load()
         if img.format == fmt:
             return data
+        img.seek(0)
         img = img.convert("RGB") if fmt == "JPEG" else img
         img.save(out, format=fmt)
     return out.getvalue()
@@ -206,18 +208,21 @@ class Charged(ValueError):
         super().__init__(f"{first}\nthe provider reported charging {dollars(ticks)} for it")
 
 
-def refusal(data, where):
-    """Charged for a failure body that reports a cost, else None."""
-    ticks = cost_ticks(data)
-    if ticks is None:
-        return None
+def error_detail(data, context=None):
     error = data.get("error")
     if isinstance(error, dict):
         code, message = error.get("code") or data.get("code"), error.get("message")
     else:
         code, message = data.get("code"), error or data.get("message")
     parts = [str(part) for part in (code, message) if part]
-    return Charged(ticks, where, ": ".join(parts) if parts else json.dumps(data, ensure_ascii=False)[:2000])
+    detail = ": ".join(parts) if parts else json.dumps(data, ensure_ascii=False)[:2000]
+    return f"{context}: {detail}" if context else detail
+
+
+def refusal(data, where):
+    """Charged for a failure body that reports a cost, else None."""
+    ticks = cost_ticks(data)
+    return Charged(ticks, where, error_detail(data)) if ticks is not None else None
 
 
 def checked(response):

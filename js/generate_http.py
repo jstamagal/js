@@ -7,7 +7,17 @@ import sys
 import time
 from urllib.parse import quote
 
-from .generate_files import Asset, InlineImage, checked, cost_ticks, download, pretty, refusal
+from .generate_files import (
+    Asset,
+    Charged,
+    InlineImage,
+    checked,
+    cost_ticks,
+    download,
+    error_detail,
+    pretty,
+    refusal,
+)
 
 
 def wire_value(value, client):
@@ -91,12 +101,12 @@ def wait_video(client, url, headers, a):
             video = data.get("video") if isinstance(data.get("video"), dict) else {}
             if video.get("url"):
                 return download(client, video["url"], response, headers)
-            if video.get("respect_moderation") is False:
-                data = {**data, "error": "video withheld by content moderation (respect_moderation false)"}
-            charged = refusal(data, "video job done")
-            if charged:
-                raise charged
-            raise ValueError(f"video job done without a video URL: {data.get('error') or data}")
+            moderation = ("video withheld by content moderation (respect_moderation false)"
+                          if video.get("respect_moderation") is False else None)
+            detail = error_detail(data, moderation)
+            if a.cost_ticks is not None:
+                raise Charged(a.cost_ticks, "video job done", detail)
+            raise ValueError(f"video job done without a video URL: {detail}")
         if status not in {"pending", "queued", "in_progress", "processing", "running"}:
             charged = refusal(data, f"video job {status}")
             if charged:

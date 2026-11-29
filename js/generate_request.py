@@ -73,6 +73,20 @@ def images(req, a, fmt, grok):
     return "/images/edits"
 
 
+def keyframes(specs):
+    frames = []
+    for spec in specs or []:
+        sec, sep, path = spec.partition("=")
+        try:
+            timestamp = float(sec)
+        except ValueError:
+            timestamp = math.nan
+        if not sep or not path or not math.isfinite(timestamp) or timestamp < 0:
+            raise ValueError("--keyframe expects a nonnegative SEC=FILE")
+        frames.append((timestamp, path))
+    return sorted(frames, key=lambda frame: frame[0])
+
+
 def video(req, a):
     body = req.fields
     add(body, duration=a.duration, resolution=a.resolution, aspect_ratio=a.aspect_ratio, generate_audio=a.audio)
@@ -81,11 +95,9 @@ def video(req, a):
             body[key] = {"url": Asset(source)}
     if a.ref:
         body["reference_images"] = [{"url": Asset(s)} for s in a.ref]
-    for spec in a.keyframe or []:
-        sec, sep, path = spec.partition("=")
-        if not sep or not path or not math.isfinite(float(sec)) or float(sec) < 0:
-            raise ValueError("--keyframe expects a nonnegative SEC=FILE")
-        body.setdefault("keyframes", []).append({"timestamp_s": float(sec), "image": {"url": Asset(path)}})
+    if a.keyframe:
+        body["keyframes"] = [{"timestamp_s": timestamp, "image": {"url": Asset(path)}}
+                             for timestamp, path in keyframes(a.keyframe)]
     return {"v2v": "/videos/edits", "extend-video": "/videos/extensions"}.get(a.op, "/videos/generations")
 
 
