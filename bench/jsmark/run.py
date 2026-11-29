@@ -53,6 +53,7 @@ class Bench:
     tests: list[str]
     backend: str = "pty"
     services: dict = field(default_factory=dict)
+    conditions: tuple[str, ...] = score.CONDITIONS
 
     def work(self, mark: str, run: int) -> Path:
         path = self.run_dir / "work" / mark / str(run)
@@ -199,6 +200,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--baseline", metavar="NAME|RUN", help="compare this run against a saved baseline or a run")
     ap.add_argument("--record-reference", action="store_true", help="write every case's time into reference.json")
     ap.add_argument("--backend", default="pty", choices=("pty", "evalterm"), help="REPL Mark's terminal")
+    ap.add_argument("--condition", action="append", default=[], choices=list(score.CONDITIONS),
+                    help="REPL Mark under this condition only (repeatable); a REPL test's score needs all three")
     ap.add_argument("--list", action="store_true", help="each mark's tests and how many cases each has")
     ap.add_argument("--probe", action="store_true", help="which profile dials work on this box")
     ap.add_argument("--keep-work", action="store_true", help="keep the run's work directory")
@@ -222,7 +225,8 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     run_dir = results.RESULTS / f"{stamp}-{commit['short'][:8]}-{profile.name}"
     run_dir.mkdir(parents=True, exist_ok=True)
     log = results.RunLog(run_dir)
-    bench = Bench(root, sys.executable, profile, run_dir, log, args.test, args.backend)
+    bench = Bench(root, sys.executable, profile, run_dir, log, args.test, args.backend,
+                  conditions=tuple(args.condition) or score.CONDITIONS)
     reference = results.load_reference()
     meta = {"commit": commit, "machine": results.machine(),
             "profile": {**profile.as_dict(), "description": profile.describe()},
@@ -284,6 +288,19 @@ def target_met(card: dict, args: argparse.Namespace) -> bool:
     return total is not None and total["score"] >= args.target
 
 
+def import_js_under_test(root: Path) -> None:
+    """Make ``import js`` in this process the js under test, on a home of
+    the benchmark's own: CLI and REPL Mark read what that js can do (its
+    parsers, keys, commands, settings) here."""
+    sys.path.insert(0, str(root))
+    home = results.RESULTS / "enumeration-home"
+    homes.make_home(home, sys.executable)
+    os.environ["JS_HOME"] = str(home)
+    from js import paths
+
+    paths.configure_home(home)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
     if args.probe:
@@ -291,6 +308,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{dial:<14} {state}")
         return 0
     root = resolve_root(args.commit, args.js_root)
+    import_js_under_test(root)
     if args.list:
         run_dir = results.RESULTS / "list"
         run_dir.mkdir(parents=True, exist_ok=True)

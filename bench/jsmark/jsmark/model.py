@@ -24,18 +24,22 @@ given. A conversation is scripted by a directive in its last user message
 
 Every request is one line of ``--log``: ``{"t0", "t1", "agent", "verb"}``,
 CLOCK_MONOTONIC nanoseconds from its arrival to the end of its stream, so a
-mark can take model time out of what it measures.
+mark can take model time out of what it measures. ``--events`` gets one line
+``{"tag", "t"}`` for each chunk that opens with a tag (``jsmark-0007``) as it
+is sent, so REPL Mark can time each chunk from the model to the screen.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import base64
 import json
 import sys
 import time
 
+TAG = re.compile(r"[A-Za-z][\w.]*-\d{4}")
 FILLER = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor "
 
 
@@ -98,9 +102,18 @@ def chunks(kind: str, n: int, tag: str, size: int = 48) -> list[str]:
 
 
 class Script:
-    def __init__(self, log: str) -> None:
+    def __init__(self, log: str, events: str = "") -> None:
         self.log = open(log, "a", encoding="utf-8") if log else None  # noqa: SIM115 - closed with the process
+        self.events = open(events, "a", encoding="utf-8") if events else None  # noqa: SIM115
         self.count = 0
+
+    def sent(self, text: str) -> None:
+        if self.events is None:
+            return
+        found = TAG.search(text[:60])
+        if found is not None:
+            self.events.write(json.dumps({"tag": found[0], "t": time.monotonic_ns()}) + "\n")
+            self.events.flush()
 
     def note(self, t0: int, agent: str, verb: str) -> None:
         if self.log is not None:
@@ -215,6 +228,9 @@ async def _stream(writer: asyncio.StreamWriter, script: Script, body: dict, t0: 
             continue
         kind, text = step
         writer.write(chunk({"reasoning_content": text} if kind == "reasoning" else {"content": text}))
+        if script.events is not None:
+            await writer.drain()
+            script.sent(text)
         tokens += 1
     for index, (name, arguments) in enumerate(calls):
         writer.write(chunk({"tool_calls": [{"index": index, "id": f"call_{script.count}_{index}", "type": "function",
@@ -256,8 +272,9 @@ async def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--log", default="")
+    ap.add_argument("--events", default="")
     args = ap.parse_args(argv)
-    script = Script(args.log)
+    script = Script(args.log, args.events)
     server = await asyncio.start_server(lambda r, w: _handle(r, w, script), "127.0.0.1", args.port, backlog=1024)
     print(server.sockets[0].getsockname()[1], flush=True)
     async with server:
