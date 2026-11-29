@@ -853,7 +853,8 @@ def test_atomic_replacement_of_a_moved_entry_can_resume_and_revert(layer, monkey
     assert restored == original
 
 
-def test_unmarked_legacy_index_warns_and_keeps_rows(layer, monkeypatch):
+@pytest.mark.parametrize("resume_first", [False, True])
+def test_unmarked_legacy_index_warns_and_keeps_rows(layer, monkeypatch, resume_first):
     apply = home_migrate.apply
     write_plan = home_migrate._write_plan
     warn = home_migrate.msgs.warn
@@ -866,10 +867,11 @@ def test_unmarked_legacy_index_warns_and_keeps_rows(layer, monkeypatch):
         write_plan(plan)
 
     def stop_after_untracked_index(step, index, journal):
-        apply(step, index, journal)
         if step.kind == "index":
-            home_migrate._index_changes(journal, index).unlink()
+            with home_migrate._open_index(Path(step.path)) as db:
+                home_migrate._reroot(db, step.before, step.target)
             raise OSError("stopped before marking legacy index")
+        apply(step, index, journal)
 
     def remember(message, **fields):
         warnings.append(message)
@@ -883,7 +885,109 @@ def test_unmarked_legacy_index_warns_and_keeps_rows(layer, monkeypatch):
     with closing(sqlite3.connect(paths.cache_root() / "sessions.sqlite")) as db:
         migrated_rows = db.execute("SELECT id, path FROM sessions ORDER BY id").fetchall()
     monkeypatch.setattr(home_migrate.msgs, "warn", remember)
+    if resume_first:
+        assert home_migrate.run(layer) == 0
+        warnings.clear()
     assert home_migrate.revert(layer) == 0
     assert home_migrate.msgs.MIGRATE_INDEX_UNTRACKED in warnings
     with closing(sqlite3.connect(layer.root / "cache/sessions.sqlite")) as db:
         assert db.execute("SELECT id, path FROM sessions ORDER BY id").fetchall() == migrated_rows
+
+
+@pytest.mark.parametrize("replace", ["cache-directory", "index-file", "commands"])
+def test_resume_refuses_replacement_after_a_marked_move(tmp_path, monkeypatch, replace):
+    root = paths.configure_home(tmp_path / "profile")
+    layer = Layer(root, True)
+    _write(root / "sessions/project/chat/session.jsonl")
+    _write(root / "commands/go.md")
+    old_db = root / "cache/sessions.sqlite"
+    old_db.parent.mkdir()
+    new_db = root / "var/cache/sessions.sqlite"
+    old_path = str(root / "sessions/project/chat/session.jsonl")
+
+    def make_index(path):
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL)")
+            db.execute("INSERT INTO sessions(path) VALUES (?)", (old_path,))
+
+    make_index(old_db)
+    apply = home_migrate.apply
+
+    def stop_before_index(step, index, journal):
+        if step.kind == "index":
+            raise OSError("interrupted before opening the index")
+        return apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_before_index)
+        assert home_migrate.run(layer) == 1
+    target = {"cache-directory": new_db.parent, "index-file": new_db, "commands": root / "etc/commands"}[replace]
+    saved = target.rename(root / "saved")
+    if replace == "cache-directory":
+        target.mkdir()
+    if replace == "commands":
+        _write(target / "replacement.md")
+    else:
+        make_index(new_db)
+    before = new_db.read_bytes()
+
+    assert home_migrate.run(layer) == 1
+    assert not home_migrate.journals(layer)[0].complete
+    assert new_db.read_bytes() == before
+    target.rename(root / "replacement")
+    saved.rename(target)
+    assert home_migrate.run(layer) == 0
+    assert home_migrate.revert(layer) == 0
+    with closing(sqlite3.connect(old_db)) as db:
+        assert db.execute("SELECT path FROM sessions").fetchall() == [(old_path,)]
+
+
+@pytest.mark.parametrize("interruption", ["before-aside", "unmarked-aside", "marked-aside"])
+def test_resume_follows_a_moved_entry_into_displaced(layer, monkeypatch, interruption):
+    old = _write(layer.root / "auth/shared", "first")
+    _write(layer.root / "config/auth/shared", "second")
+    apply = home_migrate.apply
+
+    def stop_at_displacement(step, index, journal):
+        if interruption != "marked-aside" and step.kind == "aside" and step.path == str(layer.root / "etc/auth/shared"):
+            if interruption == "unmarked-aside":
+                apply(step, index, journal)
+            raise OSError("interrupted while setting aside the first move")
+        if interruption == "marked-aside" and step.kind == "move" and step.path == str(layer.root / "config/auth/shared"):
+            raise OSError("interrupted after marking the aside")
+        return apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_at_displacement)
+        assert home_migrate.run(layer) == 1
+    assert home_migrate.run(layer) == 0
+    assert (layer.root / "etc/auth/shared").read_text() == "second"
+    assert home_migrate.revert(layer) == 0
+    assert old.read_text() == "first"
+
+
+
+def test_resume_refuses_a_pending_rewrite_through_an_untracked_completed_move(layer, monkeypatch):
+    prompt = layer.root / "agents/mine/01-prompt.md"
+    before = prompt.read_bytes()
+    write_plan = home_migrate._write_plan
+    apply = home_migrate.apply
+
+    def legacy_plan(plan):
+        for step in plan.steps:
+            if step.kind == "move" and step.path == str(layer.root / "agents"):
+                step.source_inode = step.source_device = None
+        write_plan(plan)
+
+    def stop_before_rewrite(step, index, journal):
+        if step.kind == "rewrite":
+            raise OSError("interrupted before rewriting the prompt")
+        return apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_write_plan", legacy_plan)
+        patch.setattr(home_migrate, "apply", stop_before_rewrite)
+        assert home_migrate.run(layer) == 1
+    assert home_migrate.run(layer) == 1
+    assert not home_migrate.journals(layer)[0].complete
+    assert prompt.read_bytes() == before

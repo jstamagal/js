@@ -1435,10 +1435,13 @@ MIGRATE_FAIL_KIND = Message("no such step: {kind}")
 MIGRATE_REWRITE_UNRESOLVED = Message(
     "The file matches neither version in the plan. Compare it with {backup} before retrying.")
 MIGRATE_INDEX_PATH = Message("The session index path crosses a symlink or leaves the home: {path}.")
-MIGRATE_MOVE_CHANGED = Message("The file identity at {path} changed. Set the replacement aside and restore the original before retrying.")
+MIGRATE_RESUME_UNTRACKED = Message(
+    "The journal cannot verify the earlier move to {path}, which an unfinished step uses. Run js migrate --revert, "
+    "restoring verified originals where requested, then run js migrate again")
+MIGRATE_MOVE_CHANGED = Message("The file identity at {path} changed. Set the replacement aside and restore the original before retrying")
 MIGRATE_MOVE_UNTRACKED = Message(
     "The journal cannot verify what moved from {source} to {target}. Set any replacement aside, restore the verified original "
-    "to {source}, and retry.")
+    "to {source}, and retry")
 MIGRATE_INDEX_UNTRACKED = Message("Left session index {path} as it is because its journal has no record of its changes.")
 MIGRATE_INDEX_ASIDE = Message("Set aside the unreadable session index {path} in {backup}: {why}.")
 MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}; js migrate finishes, "

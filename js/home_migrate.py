@@ -808,7 +808,9 @@ class _Planner:
                     return
         root = os.path.realpath(self.layer.root)
         before, after = os.path.join(root, "sessions") + "/", os.path.join(root, "var", "sessions") + "/"
-        self._add(Step("index", str(later), after, before=before, index_tracked=True))
+        info = old.lstat()
+        self._add(Step("index", str(later), after, before=before, index_tracked=True,
+                       source_inode=info.st_ino, source_device=info.st_dev))
 
     def _theme(self) -> None:
         """Say so when the home's jsrc picks a theme the migrated home will not have."""
@@ -1150,8 +1152,20 @@ def _probe_index(path: Path, before: str, after: str, journal: Path) -> None:
             _reroot(connection, before, after)
 
 
-def _apply_index(path: Path, step: Step, backup: Path, changes: Path) -> None:
+def _legacy_index_untracked(step: Step, index: int, journal: Path) -> bool:
+    return (not step.index_tracked and not _index_changes(journal, index).is_file()
+            and not _index_backup(journal, index).is_dir())
+
+
+def _apply_index(path: Path, step: Step, index: int, journal: Path) -> None:
+    if _legacy_index_untracked(step, index, journal):
+        msgs.warn(msgs.MIGRATE_INDEX_UNTRACKED, path=path)
+        return
+    backup = _index_backup(journal, index)
+    changes = _index_changes(journal, index)
     _check_index_paths(path, backup, changes)
+    database = backup / path.name
+    _check_move_source(step, database if database.is_file() else path, journal, path)
     if changes.is_file():
         archive._fsync_dir(changes.parent)
         _replay_index(path, changes, undoing=False)
@@ -1163,10 +1177,12 @@ def _apply_index(path: Path, step: Step, backup: Path, changes: Path) -> None:
             if not _malformed_index(exc):
                 raise
             _check_index_paths(path, backup, changes)
+            _check_move_source(step, path, journal, path)
             backup.mkdir(parents=True)
             msgs.warn(msgs.MIGRATE_INDEX_ASIDE, path=path, backup=backup, why=exc)
         else:
             _check_index_paths(path, backup, changes)
+            _check_move_source(step, path, journal, path)
             with _open_index(path) as connection:
                 rows = _reroot(connection, step.before, step.target)
                 record = {"database": _identity(path), "rows": rows}
@@ -1283,7 +1299,7 @@ def apply(step: Step, index: int, journal: Path) -> None:
         else:
             _replace_file(path, replacement, _record_replacement(step, path, journal))
     elif kind == "index":
-        _apply_index(path, step, _index_backup(journal, index), _index_changes(journal, index))
+        _apply_index(path, step, index, journal)
     else:
         raise StepFailed(msgs.MIGRATE_FAIL_KIND.text(kind=kind))
 
@@ -1489,9 +1505,64 @@ def _say_left(layer: Layer, the_plan: Plan) -> None:
         msgs.say(msgs.MIGRATE_BLOCKED, path=_shown(layer, path), why=why)
 
 
+def _relocate_placements(placements: dict[int, Path], source: Path, target: Path) -> None:
+    for index, path in placements.items():
+        if path.is_relative_to(source):
+            placements[index] = target / path.relative_to(source)
+
+
+def _resume_placements(steps: list[Step], journal: Path, done: set[int]) -> dict[int, Path]:
+    """Follow recorded moves through later steps and the possibly replayed next step."""
+    placements: dict[int, Path] = {}
+    for index, step in enumerate(steps):
+        marked = index in done
+        path = Path(step.path)
+        if step.kind in ("move", "aside"):
+            target = Path(step.target)
+            if marked or (not os.path.lexists(path) and os.path.lexists(target)):
+                _relocate_placements(placements, path, target)
+                if marked and step.kind == "move":
+                    placements[index] = target
+        elif step.kind == "rmdir" and (marked or not os.path.lexists(path)):
+            placements = {i: placed for i, placed in placements.items() if placed != path}
+        elif step.kind == "index":
+            for member in _index_files(path):
+                saved = _index_backup(journal, index) / member.name
+                if os.path.lexists(saved):
+                    _relocate_placements(placements, member, saved)
+        if not marked:
+            break
+    return placements
+
+
+def _verify_resume(steps: list[Step], journal: Path, done: set[int]) -> None:
+    pending_paths = []
+    for index, step in enumerate(steps):
+        if index in done or (step.kind == "index" and _legacy_index_untracked(step, index, journal)):
+            continue
+        pending_paths.append(Path(step.path))
+        if step.kind in ("move", "aside"):
+            pending_paths.append(Path(step.target))
+
+    for index, placed in _resume_placements(steps, journal, done).items():
+        move = steps[index]
+        if not os.path.lexists(placed):
+            raise StepFailed(msgs.MIGRATE_FAIL_GONE.text(path=placed))
+        if move.source_inode is not None:
+            _check_move_source(move, placed, journal, Path(move.target))
+        elif any(path.is_relative_to(placed) or placed.is_relative_to(path) for path in pending_paths):
+            raise StepFailed(msgs.MIGRATE_RESUME_UNTRACKED.text(path=placed))
+
+
 def _carry_out(layer: Layer, steps: list[Step], journal: Path, done: set[int]) -> bool:
     """Each of ``steps`` not in ``done``, shown as it is done, and the journal
     marked complete at the end. A failed step leaves the journal open for retry."""
+    if done:
+        try:
+            _verify_resume(steps, journal, done)
+        except OSError as exc:
+            msgs.warn(msgs.MIGRATE_STEP_FAILED, error=exc, journal=journal)
+            return False
     for index, step in enumerate(steps):
         if index in done:
             continue
