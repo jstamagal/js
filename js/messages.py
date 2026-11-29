@@ -818,6 +818,7 @@ COMMAND_INIT = Message("Make this directory a js project, or lay the stock setup
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
 COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day on this machine; nothing is scheduled unless asked.", banner=False)
+COMMAND_EXPAND = Message("Print a prompt file, or an agent's whole prompt, expanded as a run sends it.", banner=False)
 
 SHORT_HELP = Message(
     'js — one agent, one terminal.\n'
@@ -836,6 +837,9 @@ SHORT_HELP = Message(
     '  js --list-models                     List runnable provider/model names.\n'
     '  js --login                          Sign in to a provider.\n'
     '  js --verify                         Check agents and tool configuration.\n'
+    '  js expand --agent NAME --trace      Show the prompt a run sends, each directive\n'
+    '                                      and what it produced.\n'
+    '  js expand FILE                      Print one prompt file expanded.\n'
     '  js --bench AGENT                    Run an agent benchmark.\n'
     '  js --acp                            Serve Agent Client Protocol over stdio.\n'
     '  js --commit                         Run the commit agent.\n'
@@ -1410,6 +1414,45 @@ ROTATE_SKIP_CONFLICT = Message("its archive {archive} holds other bytes", banner
 RESTORE_WOULD = Message("{size:>10}  {path}", banner=False)
 RESTORE_DRY_SUMMARY = Message("Would restore {files} files, {size} archived.")
 RESTORE_SUMMARY = Message("Restored {files} files, {size} in all.")
+# `js expand`.
+EXPAND_DESCRIPTION = Message(
+    "Expand prompt files the way a run does and print what the model would be sent; no model is "
+    "called and nothing is saved. With FILE, each file is read as its name makes it and expanded "
+    "with the run's built-ins, environment, directory and INLINE_CODE. With no FILE and nothing "
+    "piped in, the agent's whole system prompt is assembled and expanded, in the order it is sent. "
+    "Code directives run, as they do in a run.")
+EXPAND_OPT_FILE = Message("A prompt file to expand; - reads stdin. A file in an agent's directory is "
+                          "expanded as that agent's.")
+EXPAND_OPT_SESSION = Message("Expand as a resume of saved session NAME: its built-ins, its model, and "
+                             "its recorded system prompt when it has one.")
+EXPAND_OPT_PROMPT = Message("The run's -p text: the PROMPT built-in of user files, sent as the last "
+                            "turn under --messages. Implies --mode headless.")
+EXPAND_OPT_MODE = Message("Expand as the REPL or as a -p run starts: sets JS_MODE, and whether a jsrc "
+                          "MODEL keeps agent.yaml's model out. repl by default, headless with -p.")
+EXPAND_OPT_MESSAGES = Message("After the system prompt, the agent's message files as the turns they send.")
+EXPAND_OPT_TRACE = Message("Show where each part came from and every directive: what it produced, "
+                           "why it produced nothing, its exit and stderr, and its time.")
+EXPAND_OPT_JSON = Message("Print one JSON object: the text, each part and its directives.")
+EXPAND_STDIN = Message("stdin", banner=False)
+EXPAND_PROMPT_ORIGIN = Message("-p", banner=False)
+EXPAND_RECORDED_ORIGIN = Message("recorded in session {session}", banner=False)
+EXPAND_SECTION = Message("── {role} {origin}", banner=False)
+EXPAND_DIRECTIVE = Message("  {line:>5}  {status:<7}  {seconds:>8}  {source}{detail}", banner=False)
+EXPAND_DETAIL_BYTES = Message("  {bytes} bytes", banner=False)
+EXPAND_DETAIL_EXIT = Message("  exit {code}: {stderr}", banner=False)
+EXPAND_DETAIL_EXIT_SILENT = Message("  exit {code}, no stderr", banner=False)
+EXPAND_DETAIL_REASON = Message("  {reason}", banner=False)
+EXPAND_DETAIL_UNKNOWN = Message("  stayed literal in its body: {names}", banner=False)
+EXPAND_TRACE_TOTAL = Message("Directives: {count}, {seconds} in all", banner=False)
+EXPAND_TURN_PASS = Message("Ends on %%PASS%%: nothing of this file is sent; the next exchange follows.", banner=False)
+EXPAND_TURN_ENDS = Message("Ends on %%{word}%%: nothing of this file is sent, and the exchanges end here.",
+                           banner=False)
+EXPAND_TURN_ANSWERED = Message("No agent file pairs with this one: the model answers it, so what follows "
+                               "depends on that answer.", banner=False)
+EXPAND_RECORDED_NOTE = Message("The session sends the system prompt it recorded, not the agent's files.",
+                               banner=False)
+EXPAND_HAS_MESSAGES = Message("Session {session} has messages: its agent's message files are not sent again.")
+EXPAND_NOT_A_FILE = Message("No such file: {path}")
 # `js rotate`.
 ROTATE_DESCRIPTION = Message("Move sessions and logs not modified in AGE to ~/.js/var/archive, compressed one file "
                              "per original; with --restore, put archived files back. Rotated sessions are still "

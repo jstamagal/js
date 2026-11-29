@@ -28,6 +28,11 @@ fails to resolve expands to nothing, with a one-line stderr warning, rather than
 aborting the load or reaching the model as raw text — call with
 ``on_error="raise"`` for the strict behavior.
 
+Given a ``trace`` list, `expand_prompt` appends one `Directive` per directive
+it met: where it stands, what it became, and why it became nothing (a missing
+file, a non-zero exit and its stderr, code off, an unknown built-in left
+literal), with the time it took. `js expand --trace` shows them.
+
 A prompt that documents the directive syntax to itself must be able to show a
 directive without the loader running it. Two ways:
 
@@ -48,14 +53,63 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Mapping
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import messages as msgs, paths, session_store, settings
 from .capped_process import CappedProcessResult, run_capped, truncation_marker
 
-__all__ = ["expand_prompt", "session_variables", "PromptExpansionError"]
+__all__ = ["expand_prompt", "session_variables", "PromptExpansionError", "Directive"]
+
+# What a traced directive did (`Directive.status`).
+OK = "ok"              # it produced text
+EMPTY = "empty"        # it ran and produced nothing
+EXITED = "exited"      # its command exited non-zero; its output was used
+FAILED = "failed"      # it could not be resolved and expanded to nothing (`reason`)
+OFF = "off"            # it runs code and inline code is off; it expanded to nothing
+MISSING = "missing"    # !{file} named a file that cannot be read; it expanded to nothing
+UNSET = "unset"        # {{NAME}} or !{env NAME} named an unset variable; it expanded to nothing
+UNKNOWN = "unknown"    # %%NAME%% is no built-in and stayed literal
+LITERAL = "literal"    # escaped or in a code span: kept as written
+
+# `Directive.kind`.
+FENCED, INLINE, ENV, VARIABLE, SPAN = "fenced", "inline", "env", "variable", "span"
+
+
+@dataclass
+class Directive:
+    """One directive of a traced expansion."""
+    start: int              # where it stands in the text expanded
+    end: int
+    source: str             # the directive as written
+    kind: str               # FENCED, INLINE, ENV, VARIABLE or SPAN
+    name: str               # the subsystem, variable or built-in it names
+    status: str = OK
+    output: str = ""
+    # Why it produced nothing or what went wrong: the warning a run prints,
+    # or the file and the error for MISSING.
+    reason: str = ""
+    exit_code: int | None = None
+    stderr: str = ""
+    seconds: float = 0.0
+    out_start: int = 0      # where its output stands in the expanded text
+    out_end: int = 0
+    # Built-ins in its body that are no built-in and stayed literal.
+    unknown: tuple[str, ...] = ()
+
+
+_RECORD: ContextVar[Directive | None] = ContextVar("js_expansion_record", default=None)
+
+
+def _note(**fields) -> None:
+    """Set ``fields`` on the directive being traced, when one is."""
+    record = _RECORD.get()
+    if record is not None:
+        for name, value in fields.items():
+            setattr(record, name, value)
 
 
 class PromptExpansionError(ValueError):
@@ -148,6 +202,7 @@ def expand_prompt(
     on_error: str = "drop",
     subsystems: Mapping | None = None,
     warn=None,
+    trace: list[Directive] | None = None,
 ) -> str:
     """Expand ``%%VAR%%``, ``{{VAR}}``, inline and fenced subsystem directives.
 
@@ -173,6 +228,9 @@ def expand_prompt(
 
     ``timeout_s`` and ``max_output_bytes`` left None take the js/jsrc values of
     INLINE_CODE_TIMEOUT and SHELL_OUTPUT_MAX.
+
+    ``trace`` gets a `Directive` for each directive, in text order; its
+    warnings are in the records and none is printed.
     """
     if "{{" not in text and "!{" not in text and "```!" not in text and "%%" not in text:
         return text
@@ -183,7 +241,8 @@ def expand_prompt(
 
     environ = os.environ if env is None else env
     builtins = variables or {}
-    warning = msgs.warn if warn is None else warn
+    warning = (lambda *_args, **_fields: None) if trace is not None and warn is None else (
+        msgs.warn if warn is None else warn)
     def dispatch(*args):
         if subsystems is None:
             return _run_subsystem(*args)
@@ -196,13 +255,22 @@ def expand_prompt(
             return m.group(0)
         return builtins.get(m.group("variable"), m.group(0))
 
+    def _body_variable(m: re.Match) -> str:
+        if m.group("vbs") is None and m.group("vtick") is None and m.group("variable") not in builtins:
+            record = _RECORD.get()
+            if record is not None:
+                record.unknown = (*record.unknown, m.group(0))
+        return _variable(m)
+
     def _resolve(m: re.Match) -> str:
         if m.group("literal_span") is not None:
+            _note(status=LITERAL)
             return m.group(0)
         # \-escaped directive: emit it verbatim, minus the one escape backslash.
         # Each branch carries its own escape group because the fenced branch has to
         # sit behind a line-start lookbehind that a shared leading group would break.
         if (m.group("bs") or m.group("ibs") or m.group("ebs")) is not None:
+            _note(status=LITERAL)
             # Drop the escape backslash only. A fenced match may carry up to three
             # spaces of markdown indent ahead of it, so slicing [1:] would eat a space.
             return m.group(0).replace("\\", "", 1)
@@ -232,7 +300,7 @@ def expand_prompt(
                 # of the prompt the model reads.
                 return m.group("find") + dispatch(
                     m.group("fsub"),
-                    _VARIABLE.sub(_variable, fbody),
+                    _VARIABLE.sub(_body_variable, fbody),
                     allow_code,
                     environ,
                     timeout_s,
@@ -241,36 +309,88 @@ def expand_prompt(
             # A directive wrapped in a backtick code span is documentation, not a
             # request to run -- hand it back verbatim (backticks included).
             if m.group("itick") is not None or m.group("etick") is not None:
+                _note(status=LITERAL)
                 return m.group(0)
             if m.group("isub") is not None:
                 return dispatch(
                     m.group("isub"),
-                    _VARIABLE.sub(_variable, (m.group("iargs") or "").strip()),
+                    _VARIABLE.sub(_body_variable, (m.group("iargs") or "").strip()),
                     allow_code,
                     environ,
                     timeout_s,
                     max_output_bytes,
                 )
             if m.group("variable") is not None:
+                if m.group("vbs") is None and m.group("vtick") is None and m.group("variable") not in builtins:
+                    _note(status=UNKNOWN)
                 return _variable(m)
             # {{...}} env shorthand
             name = m.group("env").strip()
             if not _NAME.fullmatch(name):
+                _note(status=LITERAL)
                 return m.group(0)  # not a real placeholder -> leave the literal alone
+            if name not in environ:
+                _note(status=UNSET)
             return environ.get(name, "")
         except PromptExpansionError as exc:
             if on_error == "raise":
                 raise
+            record = _RECORD.get()
+            if record is not None:
+                record.reason = msgs.words_of(exc.args[0]) if exc.args else str(exc)
+                if record.status == OK:
+                    record.status = FAILED
             warning(msgs.DIRECTIVE_NOT_EXPANDED, error=exc)
             return exc.remainder
+
+    shift = 0
+
+    def _traced(m: re.Match) -> str:
+        nonlocal shift
+        record = _record_of(m)
+        if record is None:
+            out = _resolve(m)
+        else:
+            record_token = _RECORD.set(record)
+            started = time.perf_counter()
+            try:
+                out = _resolve(m)
+            finally:
+                record.seconds = time.perf_counter() - started
+                _RECORD.reset(record_token)
+            record.output = out
+            record.out_start = m.start() + shift
+            record.out_end = record.out_start + len(out)
+            if record.status == OK and not out:
+                record.status = EMPTY
+            trace.append(record)
+        shift += len(out) - (m.end() - m.start())
+        return out
 
     token = _WARNING.set(warning)
     code_token = _CODE_ENV.set(code_env)
     try:
-        return _DIRECTIVE.sub(_resolve, text)
+        return _DIRECTIVE.sub(_resolve if trace is None else _traced, text)
     finally:
         _CODE_ENV.reset(code_token)
         _WARNING.reset(token)
+
+
+def _record_of(m: re.Match) -> Directive | None:
+    """The `Directive` a match of `_DIRECTIVE` is traced as; None for a code
+    span that holds no directive."""
+    source = m.group(0)
+    if m.group("literal_span") is not None:
+        if "!{" not in source and "{{" not in source and "%%" not in source:
+            return None
+        return Directive(m.start(), m.end(), source, SPAN, "")
+    if m.group("fsub") is not None:
+        return Directive(m.start(), m.end(), source, FENCED, m.group("fsub"))
+    if m.group("isub") is not None:
+        return Directive(m.start(), m.end(), source, INLINE, m.group("isub"))
+    if m.group("variable") is not None:
+        return Directive(m.start(), m.end(), source, VARIABLE, m.group("variable"))
+    return Directive(m.start(), m.end(), source, ENV, m.group("env").strip())
 
 
 # --------------------------------------------------------------------------- #
@@ -296,6 +416,7 @@ def _run_subsystem(
         )
     is_code, runner = spec
     if is_code and not allow_code:
+        _note(status=OFF)
         raise PromptExpansionError(msgs.DIRECTIVE_CODE_OFF.said(name=name))
     try:
         if is_code:
@@ -312,6 +433,8 @@ def _sub_env(body: str, *, environ: dict, timeout_s: int) -> str:
     name = body.strip()
     if not _NAME.fullmatch(name):
         raise PromptExpansionError(msgs.DIRECTIVE_ENV_NEEDS_NAME.said(body=body))
+    if name not in environ:
+        _note(status=UNSET)
     return environ.get(name, "")
 
 
@@ -320,6 +443,7 @@ def _sub_file(body: str, *, environ: dict, timeout_s: int, on_missing=None) -> s
     try:
         return path.read_text(encoding="utf-8")
     except OSError as exc:
+        _note(status=MISSING, reason=f"{path}: {exc.strerror or exc}")
         return "" if on_missing is None else on_missing(path, exc)
     except ValueError as exc:
         # A non-UTF-8 file raises UnicodeDecodeError (a ValueError), not
@@ -365,8 +489,11 @@ def run_capture(
         truncated=proc.stderr_truncated,
         max_output_bytes=max_output_bytes,
     )
+    _note(exit_code=proc.returncode, stderr=stderr.strip())
     if proc.returncode != 0:
         if not strict and stdout:
+            _note(status=EXITED,
+                  reason=msgs.DIRECTIVE_EXITED_OUTPUT_USED.words(label=label, code=proc.returncode))
             (_WARNING.get() or msgs.warn)(msgs.DIRECTIVE_EXITED_OUTPUT_USED, label=label, code=proc.returncode)
             return stdout.rstrip("\n")
         err = stderr.strip()

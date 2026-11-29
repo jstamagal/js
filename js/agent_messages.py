@@ -30,6 +30,16 @@ def control_word(text: str) -> str | None:
     return match[1] if match else None
 
 
+def expand_user(exchange, cfg, prompt: str, *, trace: list | None = None) -> str:
+    """The user file of ``exchange`` expanded, its PROMPT built-in ``prompt``."""
+    return persona.expand_agent_text(exchange.user, cfg, {"PROMPT": prompt}, trace=trace)
+
+
+def expand_agent(exchange, cfg, *, trace: list | None = None) -> str:
+    """The agent file of ``exchange`` expanded."""
+    return persona.expand_agent_text(exchange.agent, cfg, trace=trace)
+
+
 async def initialize(cfg, spec, messages: list[dict], telemetry, *,
                      system: str | None = None, save: bool = True,
                      echo_user: Callable[[str], None] | None = None, prompt: str = "",
@@ -62,7 +72,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
     for exchange in spec.exchanges:
         user_text = None
         if exchange.user is not None:
-            user_text = persona.expand_agent_text(exchange.user, cfg, {"PROMPT": prompt})
+            user_text = expand_user(exchange, cfg, prompt)
             word = control_word(user_text)
             if word is not None:
                 msgs.warn(msgs.EXCHANGE_CONTROL_WORD, number=exchange.number, word=word)
@@ -76,7 +86,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
             if sink is not None:
                 sink.write_user(user_text)
         if exchange.agent is not None:
-            text = persona.expand_agent_text(exchange.agent, cfg)
+            text = expand_agent(exchange, cfg)
             message = {"role": "assistant", "content": text}
             messages.append(message)
             if save:

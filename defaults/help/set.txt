@@ -199,7 +199,7 @@ DOWNLOAD_MAX
 
 INLINE_CODE_TIMEOUT
     Timeout in seconds for !{sh|python|c|node ...} and ```!lang prompt
-    expansions.
+    expansions. js expand --trace shows how long each one took.
 
 READ_LINES_MAX
     Maximum lines returned by read().
@@ -374,7 +374,9 @@ TRANSCRIPT_LOG_DIR
 INLINE_CODE
     Execute !{sh|python|c|node ...} inline directives / ```!lang fences in
     prompt files and inject their stdout. This runs arbitrary code from
-    prompt files; opt out with --im-a-pussy or set this off.
+    prompt files; opt out with --im-a-pussy or set this off. js expand FILE
+    prints a prompt file expanded as a run expands it, and js expand
+    --agent NAME --trace the whole system prompt with every directive.
 
 BENCH_FRESH_DIR
     Where `js --bench` works. off: the run's directory, which is DIR

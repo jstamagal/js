@@ -750,7 +750,10 @@ snippets, credentials, sessions, logs, state, cache and tmp.
 
 Prompt text can use `{{JS_HOME}}` or `%%JS_HOME%%` for the resolved home; inline
 commands, envctx and the shell tool receive `$JS_HOME`. A missing named theme or
-snippet is an error naming it and its search directories.
+snippet is an error naming it and its search directories. `js expand FILE`
+prints a prompt file with its directives expanded as a run expands them, and
+`js expand --agent NAME --trace` the whole system prompt part by part, with
+what each directive produced ([prompt expansion](inline-directives.md)).
 
 ## Working Directory And Config Scoping
 

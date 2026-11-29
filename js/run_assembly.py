@@ -203,9 +203,10 @@ def for_model(prompt_spec: P.PromptSpec, cfg: Any) -> P.PromptSpec:
         raise RunNotSettled(exc, loading=True) from exc
 
 
-def expand(prompt_spec: P.PromptSpec, cfg: Any) -> P.PromptSpec:
-    """``prompt_spec`` with its system prompt's directives expanded for ``cfg``."""
-    return P._expand_spec(prompt_spec, cfg)
+def expand(prompt_spec: P.PromptSpec, cfg: Any, *, trace: list | None = None) -> P.PromptSpec:
+    """``prompt_spec`` with its system prompt's directives expanded for ``cfg``.
+    ``trace`` gets each directive's `promptexpand.Directive`."""
+    return P._expand_spec(prompt_spec, cfg, trace=trace)
 
 
 def exact_surface(prompt_spec: P.PromptSpec, cfg: Any, tools: Any) -> tuple[P.PromptSpec, Any]:
@@ -226,7 +227,7 @@ def exact_surface(prompt_spec: P.PromptSpec, cfg: Any, tools: Any) -> tuple[P.Pr
 def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
            resumed: Resume | None = None, config_pins: bool = False, agent_reasoning: bool = True,
            layered: bool = True, expand_recorded: bool = False, tools: Any = None,
-           expand_prompt: bool = True) -> SettledRun:
+           expand_prompt: bool = True, trace: list | None = None) -> SettledRun:
     """The settled run of ``cfg``'s agent on the model this run names.
 
     ``model`` and ``reasoning`` are what the run names (--model, --reasoning);
@@ -244,7 +245,8 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     caller that resolves them every turn. ``expand_recorded``: the agent's
     prompt is expanded even when the recorded one is sent.
     ``expand_prompt`` False leaves the agent's prompt unexpanded, for a caller
-    that expands it where the run will work.
+    that expands it where the run will work. ``trace`` gets each directive of
+    the agent's prompt as it is expanded (`promptexpand.Directive`).
 
     Raises `RunNotSettled`."""
     reads_session = resumed is not None
@@ -279,10 +281,34 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     recorded = M.load_system_prompt(cfg.session_file) if reads_session else None
     sends_agent_prompt = recorded is None or options.changes_prompt or options.chat
     if expand_prompt and (sends_agent_prompt or expand_recorded):
-        prompt_spec = expand(prompt_spec, cfg)
+        prompt_spec = expand(prompt_spec, cfg, trace=trace)
     system = prompt_spec.system if sends_agent_prompt else recorded
     return SettledRun(config=cfg, system=system, prompt_spec=prompt_spec, registry=registry,
                       resume=resumed, recorded_system=recorded, effort=effort)
+
+
+# The two ways a run starts, as `settle_for` settles them.
+REPL, PROMPT = "repl", "headless"
+
+
+def settle_for(mode: str, cfg: Any, *, resumed: Resume, reasoning: str | None = None,
+               config_pins: bool = False, expand_prompt: bool = True,
+               trace: list | None = None) -> SettledRun:
+    """The settled run the REPL (``mode`` REPL) or a -p run (PROMPT) starts
+    from, for ``cfg``'s session as `resume` read it.
+
+    The REPL lets a jsrc `MODEL` keep agent.yaml's out, resolves the agent and
+    login layers every turn, and expands the agent's prompt even when the
+    session sends its recorded one. A -p run takes ``reasoning`` (its
+    --reasoning, checked) and ``config_pins``; agent.yaml's reasoning is one of
+    its layers unless one of those or the session's stamp sets the effort.
+    Raises `RunNotSettled`."""
+    if mode == REPL:
+        return settle(cfg, resumed=resumed, config_pins=True, layered=False, expand_recorded=True,
+                      expand_prompt=expand_prompt, trace=trace)
+    return settle(cfg, reasoning=reasoning, resumed=resumed, config_pins=config_pins,
+                  agent_reasoning=not config_pins and resumed.stamp is None and reasoning is None,
+                  expand_prompt=expand_prompt, trace=trace)
 
 
 def inherit_session_chat(session: str | None) -> bool:
