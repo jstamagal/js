@@ -118,17 +118,22 @@ the session counts after a restart. The previous state is snapshotted for
 `overwrite=true`. Supplying `expected_hash` requires the target to exist
 and match that hash before an overwrite or append.
 
-A write that fails, before or after its arguments parse, keeps content of at
-least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's `~/.js/tmp` under
+A failed whole-file write keeps content of at least `HELD_WRITE_MIN` bytes in
+`~/.js/tmp/held` (the jail's `~/.js/tmp` under
 `-C`, mode 0600) and its ERROR names a held id, the call that finishes the
 write, and where the model is: agent, model, cwd, jail root and writable paths,
 and whether the target exists and was read. A jail refusal also names a path
 under the cwd. For an unread existing file, the recovery hint asks for a read
 before the retry. `from_held` writes the held content, through the same checks,
-and deletes it once written. Arguments cut off inside `content` hold the part
-that arrived; `from_held` with `append=true` adds `content` after it. `append`
-alone adds `content` to the end of the file without a prior read. Held content goes when js exits
-and after `HELD_TTL` seconds.
+and deletes it once written. Whole-file write arguments cut off inside
+`content` hold the part that arrived; `from_held` with `append=true` adds `content` after it. `append`
+alone adds `content` to the end of the file without a prior read. Resend the
+content if a plain append is refused. With `expected_hash`, the append requires
+an existing file with that hash before writing. The append uses the same open
+file it checked and refuses if the path changes to a different file during
+the undo snapshot. The result hash describes the bytes read back up to the
+file size observed after the append.
+Held content goes when js exits and after `HELD_TTL` seconds.
 
 ### `patch`
 

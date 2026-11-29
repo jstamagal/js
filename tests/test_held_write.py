@@ -183,6 +183,19 @@ def test_append_adds_to_an_unread_file(tmp_path):
     assert target.read_text() == "a\nb\n"
 
 
+def test_refused_plain_append_requires_resending_content(tmp_path):
+    context = ToolContext(cwd=tmp_path, held_write_min=1)
+    target = tmp_path / "notes.txt"
+    target.write_bytes(b"existing\n")
+
+    refused = tool("write", context, file_path=str(target), content=CONTENT,
+                   append=True, expected_hash="stale")
+
+    assert refused.startswith("ERROR")
+    assert target.read_bytes() == b"existing\n"
+    assert "from_held" not in refused
+
+
 def test_completing_held_content_still_requires_a_read_to_replace_a_file(tmp_path):
     context = ToolContext(cwd=tmp_path, file_require_read=True)
     target = tmp_path / "notes.txt"

@@ -16,12 +16,14 @@ The replaced content is snapshotted, so `undo` brings it back.
 {{/if}}
 When js runs with `-C DIR`, a path outside DIR and the writable paths the
 operator bound is refused with an ERROR.
-A failed write keeps its content: the ERROR names a held id (`h3`) and the
-file holding it. Finish with `{"file_path": ..., "from_held": "h3"}` instead of
+A failed whole-file write can keep its content. When it does, the ERROR names
+a held id (`h3`) and the file holding it. Finish with `{"file_path": ..., "from_held": "h3"}` instead of
 sending the content again. For an unread existing file, read it first. The
-held content is deleted once written. A call cut off mid-content holds what
-arrived. Add the rest with `from_held`, `append: true` and `content` holding only the rest.
-`append: true` without `from_held` adds `content` to the end of the file without a prior read.
+held content is deleted once written. A whole-file call cut off mid-content
+holds what arrived. Add the rest with `from_held`, `append: true` and `content` holding only the rest.
+`append: true` without `from_held` adds `content` to the end of the file without
+a prior read. Resend the content if a plain append is refused. Its result hash
+describes the bytes read back up to the file size observed after the append.
 {{#if skill tool_discovery}}
 The first call that touches a file a skill's `paths:` names starts its result
 with a `<js-reminder>` offering that skill, once per session. The reminder is
