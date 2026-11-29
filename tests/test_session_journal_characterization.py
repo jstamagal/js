@@ -126,3 +126,27 @@ def test_compaction_writes_its_mark_and_the_live_history_replays(monkeypatch, tm
         {"role": "assistant", "content": "tail answer", "reasoning_content": "why"},
     ]
     assert list(M.load_replay_messages(cfg.session_file)) == messages
+
+
+def test_failed_closing_note_leaves_the_original_turn_live_and_saved(tmp_path, monkeypatch):
+    import errno
+    from types import SimpleNamespace
+
+    from js import repl_session_commands, session_store
+
+    path = tmp_path / "session.jsonl"
+    live = [{"role": "user", "content": "keep this question"}]
+    M.persist_messages(path, live)
+    real_append = session_store.append
+
+    def fail_replacement(path, record):
+        if record["kind"] == "message":
+            raise OSError(errno.ENOSPC, "session full")
+        return real_append(path, record)
+
+    with monkeypatch.context() as faults:
+        faults.setattr(session_store, "append", fail_replacement)
+        with pytest.raises(OSError, match="session full"):
+            repl_session_commands._append_closing_note(SimpleNamespace(session_file=path),
+                                                       SimpleNamespace(messages=live), "bye")
+    assert live == M.load_replay_messages(path) == [{"role": "user", "content": "keep this question"}]

@@ -874,14 +874,6 @@ def _rollback_marker(keep: int) -> str:
     return f"rollback_to:{keep}"
 
 
-def replace_last_message(memory_file: Path, messages: list[dict]) -> None:
-    """Record that the last message of the live history ``messages`` changed
-    in place: a rollback to the history before it, then the message as it is
-    now, so a reload sees what ``messages`` holds."""
-    _replace_suffix(memory_file, len(messages) - 1, [messages[-1]])
-    session_text.refresh(memory_file)
-
-
 _SYSTEM_MARK = "system:"
 
 

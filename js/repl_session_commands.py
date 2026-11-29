@@ -210,11 +210,11 @@ def _append_closing_note(cfg: Config, state: ReplState, reminder: str) -> None:
     messages = state.messages
     if not messages or messages[-1].get("role") != "user":
         message = {"role": "user", "content": reminder}
-        messages.append(message)
         M.append_message(cfg.session_file, message)
+        messages.append(message)
         return
 
-    last_user = messages[-1]
+    last_user = messages[-1].copy()
     content = last_user.get("content")
     if isinstance(content, str):
         last_user["content"] = f"{content}\n\n{reminder}"
@@ -222,7 +222,10 @@ def _append_closing_note(cfg: Config, state: ReplState, reminder: str) -> None:
         last_user["content"] = [*content, {"type": "text", "text": reminder}]
     else:
         last_user["content"] = reminder
-    M.replace_last_message(cfg.session_file, messages)
+    updated = messages.copy()
+    updated[-1] = last_user
+    M.persist_messages(cfg.session_file, updated)
+    messages[-1] = last_user
 
 
 def _cmd_quit(arg: str, state: ReplState, cfg: Config) -> str | None:
