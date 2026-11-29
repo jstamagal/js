@@ -265,6 +265,34 @@ def test_undo_waits_for_another_context_to_finish_its_edit(tmp_path, monkeypatch
     assert writer.undo.count(target) == 0
 
 
+def test_guarded_write_checks_hash_after_waiting_for_undo(tmp_path, monkeypatch):
+    chat = _chat()
+    target = tmp_path / "file"
+    writer, undoer = ToolContext(cwd=tmp_path), ToolContext(cwd=tmp_path)
+    for ctx in (writer, undoer):
+        ctx.configure_snapshot_store(chat)
+    target.write_text("before")
+    undoer.snapshot(target)
+    target.write_text("after")
+    expected = fs.file_bytes.hash_bytes(b"after")
+    waiting = threading.Event()
+    indexed = writer.undo._indexed
+
+    def starting_edit():
+        waiting.set()
+        return indexed()
+
+    monkeypatch.setattr(writer.undo, "_indexed", starting_edit)
+    with ThreadPoolExecutor(1) as pool:
+        with undoer.undo.editing():
+            writing = pool.submit(fs.write, str(target), "stale", overwrite=True,
+                                  expected_hash=expected, context=writer)
+            assert waiting.wait(5)
+            fs.undo(str(target), context=undoer)
+        assert writing.result(timeout=5).startswith("ERROR")
+    assert target.read_text() == "before"
+
+
 def test_undo_restores_a_local_snapshot_while_the_index_is_unwritable(tmp_path, monkeypatch):
     chat = _chat()
     index = chat.parent / paths.UNDO_INDEX

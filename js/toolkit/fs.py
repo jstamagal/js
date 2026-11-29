@@ -704,8 +704,9 @@ def write(file_path: str | None = None, content: str | None = None, overwrite: b
     else:
         text = content
     try:
-        result = _write_text(context, raw_path, text, overwrite=overwrite, expected_hash=expected_hash,
-                             append=append and source is None)
+        with context.undo.editing():
+            result = _write_text(context, raw_path, text, overwrite=overwrite, expected_hash=expected_hash,
+                                 append=append and source is None)
     except jail.JailError as exc:
         result = jail.Refusal(f"ERROR: {exc}")
     if not result.startswith("ERROR"):
