@@ -915,14 +915,15 @@ in the moved home, and a second one the same day gets `-2`, `-3`. `-a` writes
 the tarball, in DIR when one is named (it must be a writable directory outside
 the home, or nothing moves), under a temporary name, reads it back whole and
 compares every file byte for byte with the moved home, through `b3sum` when it
-is on PATH, else sha256. If any of that fails the tarball is removed, the moved
-home is left whole and `js init` exits 1. Once the tarball is good it asks
+is on PATH, else sha256. On failure, js removes the staging file, keeps the
+moved home whole and exits 1. A published tarball can remain if syncing its
+directory fails. Once the tarball is good it asks
 `Delete ~/.js-YYYY-MM-DD? [y/N]`; only `y` or `yes` removes the moved home, and
 without a terminal it is kept. After confirmation, js copies the verified
 tarball to a private recovery file before removing any archived paths. If the
 public tarball disappears during cleanup, js restores it and keeps the
-independent recovery copy. If the public path contains a changed or replacement
-file, js reports the verified recovery path and exits 1. When the original
+independent recovery copy. If restoration fails or the public path contains a
+changed or replacement file, js reports the verified recovery path and exits 1. When the original
 public tarball passes the final check, js removes the temporary recovery copy.
 Any later deletion of the public tarball is outside the cleanup operation.
 
