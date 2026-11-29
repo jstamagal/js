@@ -15,6 +15,8 @@ Scenarios (``scenarios.py`` has the in-process ones):
 - session: saving 300 tool rounds, replaying the file, listing sessions.
 - budget: what a model call computes before sending, on a 600-message history.
 - turn: a 40-round turn with a 2000-token reply against the fake model.
+- redraw: the REPL screen with eight hidden subagent windows streaming,
+  window 1 idle and then streaming too: renders, CPU, loop lag, key latency.
 - idle: CPU a second of a REPL sitting at its prompt.
 - repl: the same 40-round turn typed into a REPL on a pty, drawn on the screen.
 
@@ -38,7 +40,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-IN_PROCESS = ("config", "tools", "session", "budget", "turn")
+IN_PROCESS = ("config", "tools", "session", "budget", "turn", "redraw")
 ALL = ("startup", *IN_PROCESS, "idle", "repl")
 
 
