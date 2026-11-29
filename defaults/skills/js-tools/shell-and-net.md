@@ -41,7 +41,7 @@
 **Exit codes**
 - A command killed by a signal shows a **negative** code: `exit=-9` after `action=kill`, `-15` for SIGTERM. A signal delivered to a child inside bash still shows as 128+N.
 - rc 141 with `head`, `grep -q` or a similar early reader at the end of the pipeline gets `note=the output is complete: exit 141 is SIGPIPE, …`.
-- grep or rg exiting 1 with no output gets `note=no matches: grep exits 1 when nothing matched`.
+- An exit that `SHELL_ANSWER_EXITS` lists for the command that set it is an answer, not a failure: the result carries `answer=WORDS` and `note=PROGRAM exits N for this: an answer, not an error` (rg/grep 1 `no match`, diff/cmp/git diff 1 `files differ`, test/[/[[ 1, pgrep 1, which 1, getent 2, jq 1, git merge-base 1, systemctl is-active 3, ...; `set SHELL_ANSWER_EXITS.pytest.5 "no tests"` adds one). The command that set it is the rightmost on the last line that does not only pass its input on (`rg x | head` under pipefail is rg's exit); it counts only when nothing else could have set the exit (no `exit` or `set -e`, a command before it in an `&&` chain is `cd`, a pass-through or lists the same exit, and unless it is the whole script, stderr is empty). The row shows it in `COLOR_WARN` with `EXCHANGE_MARK_NO`; `--json-stream`'s `tool_result` has `outcome: "no"` and `answer`. Any other non-zero exit is an error, and `ok` is false for it.
 
 **Output capture**
 - Each stream is kept up to `SHELL_OUTPUT_MAX` (262144) as a head and a tail. The budget is then fitted to `TOOL_RESULT_INLINE_MAX` and split between stdout and stderr.

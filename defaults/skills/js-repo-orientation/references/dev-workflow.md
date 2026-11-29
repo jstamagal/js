@@ -25,7 +25,7 @@ checkout or box has it; `uv add` it) and never run `.venv/bin/js` directly.
 | `just tool-bytes [--surface X]` | Byte cost of each tool description and schema. |
 | `just migrate-agents [--apply] [ROOT…]` | Old agent manifests -> `agent.yaml`. |
 | `just commit` | `js --commit` from the repo root (the commit agent). |
-| `just harnessbench`, `just swarmbench`, `just toolbench*` | Benchmarks in `bench/harness`, `bench/swarm`, `bench/toolbench` (results in `bench/toolbench/results/`, gitignored). |
+| `just swarmbench`, `just toolbench*` | Benchmarks in `bench/swarm`, `bench/toolbench` (results in `bench/toolbench/results/`, gitignored). The harness benchmark is gone; what it found about js's own costs is `docs/performance.md`. |
 | `just skills-diff [UPSTREAM]` | Diff stock skills against their `SOURCE:` upstream. |
 
 ## The test suite

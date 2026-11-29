@@ -57,6 +57,9 @@
 | `/cancel` | `cancel [id]` | cancel job `id`; bare cancels the active turn's jobs | `repl_job_commands._cmd_cancel` |
 | `/flush` | `flush` | drop queued lines. The real work is in `repl._on_line`; the row only prints "No queued prompts." | `repl_job_commands` + `repl.py` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
+| `/agent` | `agent [NAME]` | bare: the agent of the window you are in; NAME: that window goes on in a new conversation with NAME (window 1: a new chat, js started again with the run's options) | `repl_window_commands._cmd_agent` |
+| `/agents` | `agents [op [handle [text]]]` | the agents pane, or an action on a subagent by handle | `repl_job_commands._cmd_agents` |
+| `/demo` | `demo [group]...` | the demo window: one of everything js draws; with no screen, printed | `repl_window_commands._cmd_demo` |
 | `/cd` | `cd [dir]` | print or change the working directory (under `-C`, only to a bound directory); records a workspace mark | `repl_workspace_commands._cmd_cd` |
 | `/add` | `add <path>[:rw]` | under `-C` only: bind a path into the jail | `repl_workspace_commands._cmd_add` |
 | `/drop` | `drop <path>` | under `-C` only: remove an `/add` bind | `repl_workspace_commands._cmd_drop` |

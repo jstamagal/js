@@ -163,7 +163,7 @@ appended after the `--extra` entries. Settings in general:
 | Setting `parallel_tool_calls` somewhere in js | js never sends it. Add `EXTRA_PARAMS {"parallel_tool_calls": false}`. `PARALLEL_TOOLS_MAX` (8) is how many js *runs* at once |
 | `MAX_OUTPUT_TOKENS` | The setting is `OUTPUT_TOKENS_MAX` (`--max-out`, env `JS_OUTPUT_TOKENS_MAX` or `JS_MAX_OUTPUT_TOKENS`) |
 | Assuming a model with no models.dev row is broken | It runs. Context falls back to the probe/cache/`CONTEXT_SIZE_UNKNOWN`, vision to name hints |
-| Editing `~/.js/auth/...` | The code reads only `~/.js/etc/auth/`. A home still in the layout before `etc/` and `var/` gets a `HOME_PREVIOUS_LAYOUT` warning, and its logins are invisible until moved |
+| Editing `~/.js/auth/...` | The code reads only `~/.js/etc/auth/`. A home still in the layout before `etc/` and `var/` gets `HOME_PREVIOUS_LAYOUT` and js does not start until `js migrate` moves it |
 
 ## Quick troubleshooting
 

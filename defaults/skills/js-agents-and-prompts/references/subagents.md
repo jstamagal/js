@@ -10,14 +10,16 @@ contract is `defaults/tool_descriptions/task.md`.
 ## The tool
 
 An agent gets it with `task:eager` (or `task:lazy`) in its `agent.yaml`
-`tools:`. Parameters (none required by the schema; `run` needs `agent_id`
-and at least one non-blank task):
+`tools:`. Parameters (none required by the schema; `run` needs at least one
+non-blank task):
 
 | Parameter | Type | Meaning |
 |---|---|---|
 | `action` | `run` (default), `list`, `poll`, `wait`, `kill`, `send` | |
-| `agent_id` | string | the worker agent, full id for nested ones (`meta:workflow-creator`) |
+| `agent_id` | string | the worker agent, full id for nested ones (`meta:workflow-creator`); unset is `SUBAGENT_AGENT` (stock `worker`, a lean agent for one delegated job with no tool to start subagents) |
 | `tasks` | array of strings | one worker per string, run in parallel |
+| `labels` | array of strings | what each task is for, shown on its subagent lines, window and tree row; unset is the task's first line cut to 48 columns |
+| `detail` | boolean | a poll that shows each worker's tool calls and last text |
 | `session_id` | string | resume a worker chat (one task only) |
 | `background` | boolean | where results are not delivered automatically: `true` returns handles at once |
 | `handle` | string | `tN` or `tN.K` for poll/wait/kill/send |
@@ -26,13 +28,16 @@ and at least one non-blank task):
 | `model` | string | the worker's model, same string as `--model` |
 | `reasoning` | string | the worker's effort (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any one word is accepted) |
 
-`model` and `reasoning` are hidden from the schema when
-`SUBAGENT_MODEL_LOCK` is on. The description tells the model to set them
-only when the operator names a model or effort, and to put routing in the
-fields, never in the prose of a task.
+Only the main agent's `task` and named-agent tools offer `model` and
+`reasoning`, and not while `SUBAGENT_MODEL_LOCK` is on; a call passing one
+anywhere else is refused (`ERROR: model and reasoning cannot be set here:
+...`). The description tells the model to set them only when the operator
+names a model or effort, and to put routing in the fields, never in the
+prose of a task.
 
-There is no catalog of agents in the tool: `agent_id` is a plain string.
-An unknown id returns
+The tool's description lists the agents whose `agent.yaml` has a
+`description:` (`js/agent_catalog.py`, which `--list-agents` and `--verify`
+read too); `agent_id` is still a plain string. An unknown id returns
 `ERROR could not load agent 'NAME': unknown agent 'NAME'; searched <paths>`
 before anything starts. Separately, every agent in the roots is also a
 direct tool named after it (`:` becomes `__`, so `relay:critic` is
@@ -69,12 +74,17 @@ A worker is a fresh conversation of agent `agent_id`:
 
 ## Model and effort
 
-Model (`subagents.py`, the precedence comment above `chosen`):
+Model (`subagents.choose_model`), the first of:
 
-1. the call's `model`, unless `SUBAGENT_MODEL_LOCK` is on;
-2. the parent's model, if `SUBAGENT_INHERIT_MODEL` is on;
-3. the worker's `agent.yaml` `model:` (`inherit` counts as unset);
-4. the parent's model.
+1. the call's `model` (only the main agent's call can name one);
+2. the worker's `agent.yaml` `model:` (`inherit` counts as unset), unless
+   `SUBAGENT_INHERIT_MODEL` is on;
+3. the model the parent's turn runs on.
+
+So a tree under one call runs on the model that call chose unless an
+`agent.yaml` names its own. Each start records where its model and effort
+came from (`model_from`, `effort_from`) on its chat's first record and its
+start event.
 
 Then the worker's `models:` profiles are matched against that model (they
 can swap its prompt, tools, sampling and effort); they do not pick the model.
@@ -87,8 +97,11 @@ operator's `-r high` beats a worker's `reasoning: low`, and a worker with no
 `reasoning:` runs at the parent's effort. Seen in a run: a `census` worker
 with no `reasoning:` called from a `reasoning: low` parent ran at low.
 
-The start line on stderr shows what was chosen:
-`*** Subagent 1 of 6 started: mr:map (task)  cpa/gpt-5.6-luna  effort low  2 tools  session mr-map-01`.
+The start line on stderr names the run by its handle and its path from the
+chat, then what it is for and what was chosen; `(i of n)` shows only for a
+fan-out, and the window only on the REPL screen:
+`*** Subagent t1.1 defaultagent-02/mr-map-01 (1 of 6) started: map the corpus  cpa/gpt-5.6-luna effort low  window 2`.
+Its end line: `*** Subagent t1.1 defaultagent-02/mr-map-01 (1 of 6) ok: map the corpus  1m 14s  18,234 tok in  2,210 tok out`.
 
 ## Parallelism and results
 
@@ -169,8 +182,14 @@ where a chat directory is expected).
 ## Recursion
 
 `SUBAGENT_DEPTH_MAX` (2): main is depth 0, each worker adds one, and a
-worker at the limit gets `ERROR: task recursion depth limit reached (2)`.
-So main → worker → worker is the deepest chain. Nested `js` processes run
+worker at the deepest level gets no tool that starts subagents (a call
+that reaches past it anyway gets `ERROR: task recursion depth limit
+reached (2)`). So main → worker → worker is the deepest chain. A tree, one
+main-agent call and everything below it, holds at most
+`SUBAGENT_TREE_MAX` (12) subagents, and each subagent starts at most
+`SUBAGENT_CHILDREN_MAX` (2) over its run; the main agent's own call is never
+refused, and a subagent's system prompt opens with its place and what it
+may still start. Nested `js` processes run
 from inline code or a shell tool are new top-level runs and start again at
 depth 0.
 
@@ -196,26 +215,37 @@ parent's `agents/`; a worker chat that is already running is refused
 ## REPL windows and jobs
 
 In the REPL's screen each worker gets a hidden window when one is free
-(`WINDOW_MAX`, 9), streaming its turns; window 1 is the main chat. `/window` lists them;
-operations include `show`, `hide`, `goto`, `next`, `previous`, `kill`,
-`name`, `new` (a window that launches the current agent) and `agent ID`.
+(`WINDOW_MAX`, 100), streaming its turns; window 1 stays the main chat. Only
+the first of a fan-out to find no window free says so. `/window` lists them
+as the tree of who started whom, with each one's state, what it is doing and
+its task; operations include `show`, `hide`, `goto`, `next`, `previous`,
+`up` (the window of the agent that started this one), `kill`,
+`kill_finished`, `closed`, `reopen N`, `name`, `new` (a window that
+launches the current agent) and `agent ID`; `/window help [OP]` lists them.
 Typing in a worker's window steers it while it runs, or starts another turn
 on its session after it ends (that turn does not change the parent's
-result). Unseen windows close when the worker ends unless
-`WINDOW_KEEP_UNSEEN` is on. `/jobs` lists running jobs and main-agent
-handles; `/cancel ID` cancels by the numeric job id `/jobs` shows.
+result). A window closes by itself once its agent has ended, as
+`WINDOW_CLOSE` says (`ended`, the default: at once off screen; `seen`: once
+its output was on screen; `never`); a named window stays. `/agents` (Ctrl-W
+a) is the agents pane: every subagent of the main agent's tasks at every
+depth, live, with keys to open, message, pause and stop one. `/jobs` lists
+running jobs and main-agent handles; `/cancel ID` cancels by the numeric
+job id `/jobs` shows.
 
 ## Settings
 
 | Setting | Default | Effect |
 |---|---|---|
+| `SUBAGENT_AGENT` | worker | the agent a call with no `agent_id` runs |
 | `SUBAGENT_DEPTH_MAX` | 2 | deepest worker level |
+| `SUBAGENT_TREE_MAX` | 12 | subagents in one tree (one main-agent call and all below it) |
+| `SUBAGENT_CHILDREN_MAX` | 2 | subagents one subagent starts over its run |
 | `SUBAGENT_WORKERS_MAX` | 8 | concurrent workers, process-wide |
 | `SUBAGENT_WAKE` | on | deliver results to the top-level agent (and make its calls background) |
 | `SUBAGENT_INHERIT_MODEL` | off | workers run on the parent's model, ignoring their `model:` |
-| `SUBAGENT_MODEL_LOCK` | off | ignore the call's `model`; hide `model`/`reasoning` from `task` |
+| `SUBAGENT_MODEL_LOCK` | off | no call sets `model` or `reasoning`, the named-agent tools included |
 | `SUBAGENT_RESULT_SHARE` | on | split the result budget among a call's workers |
-| `WINDOW_MAX`, `WINDOW_KEEP_UNSEEN` | 9, off | REPL windows |
+| `WINDOW_MAX`, `WINDOW_CLOSE` | 100, ended | REPL windows |
 
 Each is also an env var (`JS_SUBAGENT_WAKE=off`), a jsrc line
 (`set SUBAGENT_WAKE off`, in the home's or a project's `.js/jsrc`) and a

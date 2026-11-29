@@ -8,7 +8,7 @@ docstring that says what it owns; the top 20 lines of a file confirm an entry he
 Two searches find most things faster than this index:
 
 - **An error or notice text you saw on screen**: `rg -n 'the text' js/messages.py`
-  gives the constant (`TOOL_ENTRY_UNMATCHED = Message("Tool entry {entry!r} matched no tool. Ignored.")`),
+  gives the constant (`TOOL_ENTRY_UNMATCHED = Message("Tool entry {entry!r} in {where} names no tool; ignored.")`),
   then `rg -n 'TOOL_ENTRY_UNMATCHED\b' js` gives the code that says it
   (`js/toolkit/policy.py`). Nearly every operator-facing string is a named
   `Message` in `js/messages.py`; when the text is not there, `rg` it in `js/`.

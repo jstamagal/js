@@ -77,4 +77,4 @@ state; `just test --force` reruns), `test-file FILE`, `test-on HOST`,
 `test-runtime`, `test-tools`, `test-subagents`, `test-wiki`,
 `test-memory`, `test-vision`; `install`, `uninstall`, `upgrade`, `lock`,
 `deps-outdated`, `tools-outdated`, `tools-upgrade`, `install-browser`,
-`install-tool-binaries`; benches `harnessbench`, `swarmbench`, `toolbench*`.
+`install-tool-binaries`; benches `swarmbench`, `toolbench*`.

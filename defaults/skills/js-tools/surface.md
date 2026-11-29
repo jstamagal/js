@@ -65,7 +65,7 @@ These are exact strings:
 - `'tag:nope' names no tag in tools.yaml. Known: read_only`
 - `tool entry 'tag:core:lazy': only an intrinsic tag takes a modifier.`
 - `tool alias 'read' for 'shell' conflicts with 'read'`
-- `*** Tool entry 'nosuch:eager' matched no tool. Ignored.`, or `… for agent 'x' matched no tool. Ignored.` This is a warning; the run continues without it.
+- `*** Tool entry 'nosuch:eager' in <where> names no tool; ignored.`, where names the agent.yaml or the run's tool list. This is a warning; the run continues without it.
 
 When you see "matched no tool":
 - Check the spelling against the tool table in SKILL.md.

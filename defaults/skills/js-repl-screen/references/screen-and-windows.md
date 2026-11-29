@@ -17,7 +17,7 @@ Tests swap parts through the hooks `layout_factory`, `application_factory`,
 
 The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
 
-1. `windows.container(...)`: one pane per visible window. Each pane is a `BufferControl` over that window's read-only `Scrollback.buffer`, with `AnsiLexer` (which turns the ANSI escapes js prints into styles) and `wrap_lines=True`. Each view keeps its own prompt_toolkit `Window`, and so its own scroll position.
+1. `windows.container(...)`: one pane per visible window. Each pane is a `ScrollbackControl` over that window's `Scrollback`, with `wrap_lines=True`: it hands prompt_toolkit only the rows the window asks for, each row's ANSI escapes parsed once and kept by its text, and reuses the frame while the scrollback's `generation` and cursor row are unchanged. Each view keeps its own prompt_toolkit `Window`.
 2. The status bar: one row, style `class:status`.
 3. The input buffer:
    - It wraps, and grows up to half the screen (at least 10 rows) before it scrolls.
@@ -36,9 +36,9 @@ Application flags:
 
 ## Getting text onto the screen
 
-`screen.capture_stdio(loop, scrollback, app)` sets `sys.stdout = sys.stderr =
+`screen.capture_stdio(loop, scrollback)` sets `sys.stdout = sys.stderr =
 _ScreenStdout` for the life of the app:
-- `write(s)` → `loop.call_soon_threadsafe(scrollback.append, s)` → `app.invalidate()`. It is safe from any thread.
+- `write(s)` → `loop.call_soon_threadsafe(scrollback.append, s)`. It is safe from any thread, and asks for no redraw: the scrollback's window does that when it is on screen (`Scrollback.changed`, `Windows`), so output to a hidden window costs no redraw.
 - The target is `screen.writing_to.get()` (a ContextVar) or window 1. `screen.writing(scrollback)` aims one context's prints at another window. Subagent tasks run inside it.
 - `isatty()` is True, and `fileno()` is the real terminal's.
 - `write_folded(folded, whole)` makes a fold that Ctrl-O opens. The kernel panel uses it.
@@ -57,19 +57,20 @@ Three adapters queue onto the loop in the same order as plain writes:
 
 ## Scrollback (`js/screen_scrollback.py`)
 
-`Scrollback` wraps a read-only `Buffer`. Only the loop thread touches it.
+`Scrollback` is a list of blocks (`_Block`): runs of appended text (`_Run`, up to 64 rows or 16 KiB each) and the spans redrawn in place. For each block it keeps how many newlines the blocks up to it hold, so `line(n)` finds a row by bisection, and a change costs work in the size of the block that changed, however long the chat is: no whole text is joined, split or copied. `text`, `line_count`, `cursor_row()`, `scroll(rows)` and `following()` are what readers use; `clear()` drops every block. Only the loop thread touches it.
 
 - **`append(text)`** buffers text until it holds a newline or 200 characters, then commits it.
   - Variation selectors U+FE0E and U+FE0F are always dropped, and skin-tone modifiers are dropped on `TERM=linux`. prompt_toolkit and the terminal disagree on the width of these characters, which leaves ghost cells after a repaint.
-- **Spans** are regions that are re-rendered in place, with offsets kept current as text around them moves. There are two kinds:
+- **Spans** are blocks that are re-rendered in place; a redraw changes the row counts from that block on and nothing before it. There are two kinds:
   - **`AnswerSpan`**: the live answer, or one tool exchange.
     - An exchange closed with `expanded` stays a span. It shows `text` plus the `TOOL_EXPAND` hint (`{key} to expand`): on the first row when it fits, otherwise on rows of its own.
     - Ctrl-O swaps it to `expanded`.
   - **`ReasoningBlock`**: the original reasoning text, cleaned, word-wrapped to `block_width()` with a wrap cache.
     - At level 1 it collapses to its heading when the answer starts, unless it was toggled by hand (`manual`).
 - **`toggle_reasoning()`** (Ctrl-O) opens every reasoning block with text and every folded exchange, or folds them all again when none is folded. It acts on the window on screen only.
-- **Trimming.** `_set_text` keeps the last `SCROLLBACK_LINES_MAX` lines plus the extra rows of the spans that are open, so unfolding a block never pushes its own top out.
-- **Following the tail.** The buffer follows the end only while the cursor is at the end. After PageUp, new output does not yank you back down. Following resumes once PageDown brings the cursor back to the very end.
+- **Trimming.** `_trim` keeps the last `SCROLLBACK_LINES_MAX` lines (`lines_max` for one scrollback: 0 or less keeps every line, as the `/demo` window's does) plus the extra rows of the spans that are open, so unfolding a block never pushes its own top out. A span still replaceable is dropped whole or kept whole; other blocks are cut at a line.
+- **Following the tail.** The cursor is a block and a line of it (`_anchor`), or none while it follows the tail. After PageUp, new output does not yank you back down. Following resumes once PageDown brings the cursor back to the very end.
+- **Notices wait for a reply.** `notice(text)` appends at once, or, while a reply streams into this scrollback (`reply_open` / `reply_close`, from `screen.reply_display`), holds it until the reply ends, so a subagent line never splits an answer.
 
 ## Status bar (`js/status_bar.py`, data from `repl._status_bar_line`)
 
@@ -103,10 +104,11 @@ Every field is a `/fset` format (`STATUS_*` in `js/messages.py`), so its text an
 ## Windows (`screen.Windows`, ircII-style)
 
 - **Window 1** is the main conversation. It always exists and cannot be killed or renumbered.
-- **Opening.** `open()` numbers a new window with the lowest free number from 2, up to `WINDOW_MAX` (9) open at once. A new window starts hidden.
+- **Opening.** `open()` numbers a new window with the lowest free number from 2, up to `WINDOW_MAX` (100) open at once. A new window starts hidden. When every window is open, `SubagentWindows.reclaim` closes the first `closable` one (ended, off screen, not named; those with nothing unseen first).
 - **On screen and current.** `visible` lists the windows on screen, top to bottom; the others keep running. `current` is the visible window that typed lines, scroll keys, Ctrl-O and the status bar act on. `previous` is used by `back`.
 - **Activity.** Output to a hidden window marks it `active`, and it shows in `[Act: …]` until you view it.
-- **Splitting the screen.** With several windows visible, each pane gets a label row (`[N*] name agent state`) under it, if there are enough rows. With fewer than visible + 3 rows, only the current window shows.
+- **Splitting the screen.** With several windows visible, each pane gets a label row (`WINDOW_LABEL`: `[N*] who  state  doing  task`, who being the run's handle and path as its subagent lines name it, with the window of whoever started it when that is not window 1) under it, if there are enough rows. With fewer than visible + 3 rows, only the current window shows.
+- **Output to a hidden window costs no redraw**; a window on screen asks for its own (`Scrollback.changed`, `on_screen`). A subagent line written while a reply streams in its window waits for the reply to end (`Scrollback.notice`).
 
 ### `/window` ops (`js/repl_window_commands.py`)
 
@@ -117,11 +119,15 @@ window name means `refnum`.
 
 | Op | Arg | What it does |
 |---|---|---|
-| `list` | | one row per window: number, `*` current / active mark, name, agent, state (`running`/`new`/`finished`), visible |
+| `list` | | a heading with the counts, then one row per window as the tree of who started whom: number, `*` current / `+` active mark, who, state (`idle`, `running 1m14s`, `new: ...`, `finished after ...`, `failed after ...`, `cancelled after ...`), on screen, what it is doing (its tool or its wait, the lines queued for it) and its task; then how many closed windows are kept |
 | `new` | | open a window on screen under the current one; its first typed line launches the current agent as a subagent there |
-| `agent` | agent | the current window's next line starts a new conversation with that agent (not window 1, not while busy) |
+| `agent` | agent | the current window goes on in a new conversation with that agent (not while busy); in window 1 it is a new chat, as `/agent NAME` is, refused while a turn or subagent runs |
 | `kill` | | stop what runs in the current window and close it (window 1 refuses) |
 | `kill_others` | | kill every window except 1 and the current |
+| `kill_finished` | | close every window whose agent has ended, now |
+| `closed` | | the closed windows kept, newest first, and where each agent's session is |
+| `reopen` | n or name | open a closed window again, its output and conversation with it |
+| `up` | | the window of the agent that started this one |
 | `hide` / `hide_others` | | take the current window off screen / leave only it |
 | `show` | window | put it on screen under the current one and make it current |
 | `swap` | window | trade places with it |
@@ -133,9 +139,11 @@ window name means `refnum`.
 | `move` | n | move the current window n rows of windows down (up when negative) |
 | `grow` / `shrink` / `size` | n | change or set its rows |
 | `balance` | | share rows evenly |
+| `keys` | | every window key as the keymap binds it, then every op |
+| `help` | [op] | every op, one line each; with an op, its argument and an example |
 
 There is no `close` op. The op is `kill`. Window ops run on the loop through
-`repl_job_commands._on_loop`. Keys: `c-w 1`…`9`, `c-w n` `p` `b` `h` `k`.
+`repl_job_commands._on_loop`. Keys: `c-w 1`…`9`, `c-w n` `p` `b` `+` (next window with output not seen) `u` (up) `g` (`/window` on the input line) `l` (list) `?` (keys) `h` `k`, and `c-w a` for the agents pane. `/agent` bare names the agent of the window you are in; `/agent NAME` is the `agent` op on it.
 
 ### Subagent windows (`js/subagent_windows.py`)
 
@@ -145,12 +153,28 @@ There is no `close` op. The op is `kill`. Window ops run on the loop through
   - After it finishes, the line runs a new turn on the subagent's own session, with its agent, model, effort and tools. The parent is not told.
   - A table command typed there runs as anywhere, with its output in that window.
 - **Ctrl-C in a subagent's window** cancels that subagent and drops its inbox. It does not touch the main turn.
-- **Closing.** A window that was never on screen closes when its task ends, unless `WINDOW_KEEP_UNSEEN` is on.
-- **No free window.** When `WINDOW_MAX` windows are open, the subagent runs with no window.
+- **Closing.** A window closes by itself once its agent has finished, failed or been cancelled, as `WINDOW_CLOSE` says: `ended` (default) at once when off screen, or when you leave it; `seen` once its output has been on screen too; `never` only by `kill` or `kill_finished`. A named window stays. A closed window that had a conversation is kept for `/window closed` and `reopen`.
+- **No free window.** When `WINDOW_MAX` windows are open and none can be reclaimed, the subagent runs with no window; only the first of a fan-out to find none says so.
+- **A window that runs no agent.** `screen.View.owner` may be another kind of owner: the `/demo` window (`js.demo.DemoWindow`). It names itself on the list (`who`, `state`), counts as no agent, and `/window agent` refuses it.
+
+### The agents pane (`js/agents_view.py`, `/agents`, Ctrl-W a)
+
+A pane above the status bar, half the screen at most, that stays up while you
+type: every subagent the main agent's tasks started, at every depth, one row
+each, from the same tree the `task` tool reports (`task_jobs`,
+`task_tree.activity`). Rows are grouped by the state of the main agent's own
+subagents (needs you, running, finished), each one's subagents nested under
+it; a row has its state mark, label, last text, and on the right its name
+(handle and run path), model, tokens and age. While it has the focus: up/down
+or k/j move, enter opens or folds a row, o shows its window, m puts
+`/agents send HANDLE ` on the input line, p pauses or resumes it and what is
+beneath it, x twice stops them, n starts a new task, ? shows the keys, esc
+goes back to the input line and q closes it. Every action is also an
+`/agents` command, by handle.
 
 Not built: binding a window to an event source, or a window per model/provider
-(the design in `docs/nonblocking-windows.md`). Every window is either window 1
-or a subagent window.
+(the design in `docs/nonblocking-windows.md`). Every window is window 1, a
+subagent window, or the `/demo` window.
 
 ## Pickers
 

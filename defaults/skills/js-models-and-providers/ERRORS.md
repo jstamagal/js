@@ -66,8 +66,8 @@ A resume nudge counts as a user record. The causes in the code:
 | Reasoning used the whole output budget, every attempt | finish `incomplete:max_output_tokens`, reasoning tokens high, text empty | raise `--max-out`; lower `-r`; on Anthropic set `THINKING_BUDGET`; on DeepSeek lower `DEEPSEEK_REASONING_TOKENS_MAX`; raise `OUTPUT_RESUMES_MAX` |
 | Content filter | `Response incomplete: content_filter` | rephrase or change model; js does not retry it |
 | Model ended cleanly with empty text (finish `stop`) | no notice at all | no recovery path exists. Usually a chat-template or proxy issue (reasoning in the wrong field, `enable_thinking` template). Try `--template-kwargs enable_thinking=false`, check with `-d` |
-| `TURN_ROUNDS_MAX` (500) hit | `Tool loop hit max iterations: 500` | raise `--max-turns`, or fix the loop |
-| Retry loop ran out | `Tool-loop retry budget exhausted.` | see § 1 |
+| `TURN_ROUNDS_MAX` (500) hit | `Turn stopped at TURN_ROUNDS_MAX, 500 model calls; the next message picks up from there.` | raise `--max-turns`, or fix the loop |
+| Retry loop ran out | `Turn stopped: the model call failed on every retry.` | see § 1 |
 | Tool-error limit ended the turn | a tool-error-limit notice | fix the failing tool calls |
 
 The model-output-limit nudge text is the snippet `output-limit-resume` ("Output token limit hit. Resume directly...").
@@ -87,7 +87,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | `--list-logins requires --json` | text mode not supported | add `--json` |
 | Key visible in `--list-logins --json` / while typing | `PARANOID_MODE off` (default) | `set PARANOID_MODE on` |
 | `LoginsCorruptError` on save | `logins.toml` is not valid TOML | fix the file by hand; js will not overwrite it |
-| `HOME_PREVIOUS_LAYOUT` warning; logins "missing" | home still in the layout before `etc/` and `var/` (`~/.js/auth/logins.toml`); the code reads only `~/.js/etc/auth/` | move `auth/logins.toml` and `auth/.env` to `etc/auth/` (keep mode 600); `js init` makes the new directories but moves nothing |
+| `HOME_PREVIOUS_LAYOUT` and "Not starting" | home still in the layout before `etc/` and `var/` (`~/.js/auth/logins.toml`); the code reads only `~/.js/etc/auth/` | `js migrate --dry-run`, then `js migrate`: it moves `auth/` to `etc/auth/` with the rest, modes kept |
 | 400 on the effort word | endpoint does not serve it; the word went out as typed (unknown family, or no provider) | `-r` with a served level; add the family to `reasoning._FAMILY_EFFORTS` |
 | `off` on Claude 5.5+ still thinks | `disabled` is a 400 there; js sends effort `low` | expected; use `low` |
 | 400 with `THINKING_BUDGET` on Claude 4.7+ | budgets are rejected there | unset `THINKING_BUDGET`, use `-r` |
