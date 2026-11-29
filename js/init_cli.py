@@ -166,6 +166,9 @@ def _skeleton(report: _Report) -> None:
         report.made.append(".git/")
     layer = directory / ".js"
     fresh = _make_dir(layer)
+    if not fresh and layer.is_symlink():
+        report.kept.append(".js")
+        return
     inner = _Report(layer)
     inner.file("jsrc", "")
     for name in PROJECT_DIRS:

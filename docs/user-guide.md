@@ -962,7 +962,8 @@ agent.
 
 In a project, none of the three overwrites anything. A path that is already
 there, including a symlink, is left alone, and the output names what was made
-and what was left alone. Running one twice is harmless.
+and what was left alone. Project init skips the scaffold when `.js` is a
+symlink. Running one twice is harmless.
 
 The texts come from `defaults/scaffold/`: `agent.yaml`, `01-prompt.md`,
 `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the

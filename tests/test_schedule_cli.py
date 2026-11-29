@@ -119,6 +119,30 @@ def test_systemd_listing_and_remove(machine, capsys):
     assert "rotate" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("command", ["disable", "daemon-reload"])
+def test_systemd_remove_reports_manager_failure(machine, monkeypatch, capsys, command):
+    _systemd(machine)
+    assert _js("rotate") == 0
+    before = {unit.name: unit.read_bytes() for unit in _units().iterdir()}
+    original = schedule_cli._run
+
+    def fail_removal(argv, **kwargs):
+        if argv[:3] == ["systemctl", "--user", command]:
+            return subprocess.CompletedProcess(argv, 1, b"", b"manager refused the operation")
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(schedule_cli, "_run", fail_removal)
+    capsys.readouterr()
+    assert _js("--remove", "rotate") == 1
+    assert "manager refused the operation" in capsys.readouterr().err
+    remaining = {unit.name: unit.read_bytes() for unit in _units().iterdir()}
+    assert remaining == (before if command == "disable" else {})
+    if command == "disable":
+        monkeypatch.setattr(schedule_cli, "_run", original)
+        assert _js("--remove", "rotate") == 0
+        assert not list(_units().iterdir())
+
+
 def test_a_hand_made_pair_is_adopted(machine):
     _systemd(machine)
     _units().mkdir(parents=True)

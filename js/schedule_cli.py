@@ -257,12 +257,13 @@ def systemd_remove(job: Job) -> bool:
     service, timer = _units(job)
     if not timer.exists() and not service.exists():
         return False
-    if executable("systemctl") is not None:
-        _run(["systemctl", "--user", "disable", "--now", timer.name])
+    has_systemctl = executable("systemctl") is not None
+    if has_systemctl:
+        _systemctl("disable", "--now", timer.name)
     for each in (timer, service):
         each.unlink(missing_ok=True)
-    if executable("systemctl") is not None:
-        _run(["systemctl", "--user", "daemon-reload"])
+    if has_systemctl:
+        _systemctl("daemon-reload")
     return True
 
 
