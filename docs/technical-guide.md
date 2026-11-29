@@ -205,9 +205,11 @@ not recorded. The word is written in the file or printed by its inline code.
 | `%%HALT%%` | end the run, and the loop it is in |
 
 A run that ends on `%%LOOP%%` or `%%HALT%%` does not send its `-p` prompt.
-Each repeat reads what the first run read from stdin, and leaves off
-`--session`, `--session-key` and `JS_SESSION`, so it runs its exchanges again
-in a new session. A loop started by `%%LOOP%%` goes on for as long as each run ends on `%%LOOP%%`;
+Each repeat reads what the first run read from stdin and starts a new session,
+independent of `--session`, `--session-key`, `--last`, and `JS_SESSION`.
+With `-lp`, the repeat keeps the prompt and starts a new session.
+A loop started by `%%LOOP%%` keeps the originating run's `--lock` for its duration
+and goes on for as long as each run ends on `%%LOOP%%`;
 `--loop N` and `--loop NM` cap it. In the REPL, `--bench` setup and subagents,
 `%%LOOP%%` and `%%HALT%%` end the remaining exchanges and nothing else. In an
 ACP turn either word ends the turn, which succeeds; nothing repeats. A run
@@ -271,7 +273,8 @@ Each `--stats-json` row carries its `directory`.
 `js --loop 10`, `--loop 45M`, and `--loop 3H` repeat fresh invocations by
 completed turns or elapsed time; bare `--loop` runs until Ctrl-C. Time limits
 are checked between invocations, so an active turn finishes. Each child receives
-the original options and working directory, excluding `--loop`. Piped input is
+the original options and working directory, excluding `--loop`. After a child
+ends on `%%LOOP%%`, further children use fresh sessions as described above. Piped input is
 replayed for every child. Without a prompt or benchmark, the loop supplies a
 one-shot instruction to carry out the agent's assigned task, so it does not open
 an idle REPL. A child whose user files end it on `%%HALT%%` ends the loop. A

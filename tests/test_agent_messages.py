@@ -1,5 +1,8 @@
 import json
 import os
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import ai
@@ -668,6 +671,91 @@ def _one_result(records, flag):
     assert [record["type"] for record in records].count("end") == 1
     assert records[-1]["type"] == "end"
     return records[-1]
+
+
+def _repeat_cli(*args, stdin=b""):
+    env = {**os.environ, "JS_MODEL_CATALOG_AUTO_REFRESH": "0", "JS_PROVIDER": "openai",
+           "JS_BASE_URL": "http://127.0.0.1:1", "JS_API_KEY": "offline", "JS_RETRY_COUNT_MAX": "0",
+           "JS_LOOP_FAILURES_MAX": "1"}
+    result = subprocess.run(
+        [sys.executable, "-m", "js", *args], input=stdin, capture_output=True, timeout=20,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr.decode("latin-1")
+    return result.stdout
+
+
+@pytest.mark.parametrize("flag", ["--json", "--json-stream"])
+def test_counted_control_loop_repeats_saved_startup_in_a_fresh_session(tmp_path, monkeypatch, flag):
+    sessions = tmp_path / "sessions"
+    _agent(tmp_path, monkeypatch, {
+        "1-user.md": "setup %%PROMPT%%",
+        "1-agent.md": "seeded answer",
+        "2-user.md": f"!{{sh echo '%%CURRENT_SESSION_FULLPATH%%' >> '{sessions}'; echo '%%LOOP%%'}}",
+    })
+    (tmp_path / ".env").write_text("JS_SESSION=from-dotenv\n")
+    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
+    stdout = _repeat_cli("--loop", "2", "--session", "café", "-p", "-", flag, stdin=b"caf\xe9")
+    first, second = map(Path, sessions.read_text().splitlines())
+    assert first.parent.name == "café"
+    assert second.parent.name not in ("café", "from-dotenv")
+    for journal in (first, second):
+        assert [message["content"] for message in memory.load_replay_messages(journal)] == [
+            "setup café", "seeded answer",
+        ]
+    records = _json_lines(stdout.decode("latin-1"))
+    result = _one_result(records, flag)
+    assert result["ok"] is True
+    assert result["session"] == second.parent.name
+    if flag == "--json-stream":
+        assert [record["id"] for record in records if record["type"] == "start"] == [
+            first.parent.name, second.parent.name,
+        ]
+
+
+@pytest.mark.parametrize("selector", [("--last", "-p", "-"), ("-lp",), ("-lp=literal prompt",)])
+def test_control_loop_leaves_the_last_session_and_replays_the_prompt(tmp_path, monkeypatch, selector):
+    sessions = tmp_path / "sessions"
+    agent = _agent(tmp_path, monkeypatch, {"1-user.md": "%%HALT%%"})
+    _repeat_cli("--session", "previous")
+    (agent / "1-user.md").write_text("setup %%PROMPT%%")
+    (agent / "1-agent.md").write_text("seeded answer")
+    (agent / "2-user.md").write_text(
+        f"!{{sh echo '%%CURRENT_SESSION_FULLPATH%%' >> '{sessions}'; "
+        "[ '%%CURRENT_SESSION%%' = previous ] && echo '%%LOOP%%' || echo '%%HALT%%'}"
+    )
+    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
+    _repeat_cli(*selector, stdin=b"caf\xe9")
+    first, second = map(Path, sessions.read_text().splitlines())
+    assert first.parent.name == "previous"
+    assert second != first
+    prompt = "literal prompt\n\ncafé" if selector[0].startswith("-lp=") else "café"
+    for journal in (first, second):
+        assert memory.load_replay_messages(journal)[0]["content"] == f"setup {prompt}"
+
+
+def test_control_loop_keeps_the_agent_lock_through_its_repeat(tmp_path, monkeypatch):
+    probes = tmp_path / "lock-probes"
+    lock = tmp_path / "home" / ".js" / "var" / "cache" / "agents" / "voice" / "run.lock"
+    probe = tmp_path / "probe-lock.py"
+    probe.write_text(
+        "import fcntl, sys\n"
+        "with open(sys.argv[1], 'a') as lock:\n"
+        "    try:\n"
+        "        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+        "    except BlockingIOError:\n"
+        "        sys.exit(1)\n"
+    )
+    command = [sys.executable, str(probe), str(lock)]
+    _agent(tmp_path, monkeypatch, {
+        "1-user.md": (
+            f"!{{sh {shlex.join(command)}; echo $? >> '{probes}'; "
+            "[ '%%CURRENT_SESSION%%' = first ] && echo '%%LOOP%%' || echo '%%HALT%%'}"
+        ),
+    })
+    _repeat_cli("--lock", "--session", "first", "-p", "unused")
+    assert probes.read_text().splitlines() == ["1", "1"]
+    subprocess.run(command, check=True, timeout=5)
 
 
 @pytest.mark.parametrize("flag", ["--json", "--json-stream"])

@@ -23,13 +23,32 @@ CONTROL_EXITS = (LOOP_EXIT, HALT_EXIT)
 # Set in the environment of a run the controller starts. That run takes it out
 # of its environment as it starts, so the commands it runs do not inherit it.
 _CHILD_ENV = "JS_LOOP_CHILD"
-_is_child = False
+_FRESH_CHILD = "fresh"
+_child_mode: str | None = None
 
 
 def claim_child() -> None:
     """Note whether a loop controller started this process."""
-    global _is_child
-    _is_child = os.environ.pop(_CHILD_ENV, None) is not None
+    global _child_mode
+    _child_mode = os.environ.pop(_CHILD_ENV, None)
+
+
+def clear_session_env() -> None:
+    """Keep dotenv from restoring a session selector in a fresh repeat."""
+    if _child_mode == _FRESH_CHILD:
+        os.environ.pop("JS_SESSION", None)
+
+
+def _fresh_argv(argv: list[str], *, lock_held: bool = False) -> list[str]:
+    fresh = []
+    for arg in command_line.read(argv):
+        if arg.dest in ("session", "session_key", "last") or (lock_held and arg.dest == "lock"):
+            continue
+        if arg.dest == "last_prompt":
+            fresh.append("--prompt=" + (arg.value if arg.value is not None else "-"))
+        else:
+            fresh.extend(arg.words)
+    return fresh
 
 
 def after_run(code: int, argv: list[str], *, bench: str | None, prompt: str | None,
@@ -41,12 +60,12 @@ def after_run(code: int, argv: list[str], *, bench: str | None, prompt: str | No
     runs for as long as each one ends on LOOP. Each repeat opens a session of
     its own and reads ``stdin``, what the run read from its stdin. ``relay``
     takes the stdout lines of each repeat."""
-    if code not in CONTROL_EXITS or _is_child:
+    if code not in CONTROL_EXITS or _child_mode is not None:
         return code
     if code == HALT_EXIT:
         return 0
-    fresh = command_line.words([arg for arg in command_line.read(argv)
-                                if arg.dest not in ("session", "session_key")])
+    # This process keeps its agent lock while it controls the repeats.
+    fresh = _fresh_argv(argv, lock_held=True)
     return run(fresh, "", bench=bench, prompt=prompt, settings=settings(), while_looping=True,
                stdin_data=stdin, relay=relay)
 
@@ -103,12 +122,12 @@ def run(argv: list[str], limit: str, *, bench: str | None, prompt: str | None,
         while_looping: bool = False, stdin_data: bytes | None = None,
         relay: Callable[[Iterable[str]], None] | None = None) -> int:
     """Repeat ``argv`` as fresh runs up to ``limit``. A run that ends on HALT
-    ends the loop. ``while_looping`` also ends it after a run that did not end
-    on LOOP, sends each run as it was typed, with no instruction added and
-    without JS_SESSION, and
-    gives each run ``stdin_data`` as its stdin, this process's own stdin when
-    None; otherwise each run reads what is piped to this process. With ``relay``,
-    each run's stdout is piped and its lines handed to it."""
+    ends the loop. A run that ends on LOOP makes subsequent runs open a new
+    session. With ``while_looping``, the first run already follows a LOOP and
+    the loop ends once a run succeeds without asking to repeat. Each run reads
+    the same piped input, supplied in ``stdin_data`` for ``while_looping`` or
+    read from this process's stdin otherwise. With ``relay``, each run's stdout
+    is piped and its lines handed to it."""
     count, seconds = parse_limit(limit)
     command = list(child_command or [sys.executable, "-m", "js"])
     args = child_argv(argv)
@@ -119,8 +138,9 @@ def run(argv: list[str], limit: str, *, bench: str | None, prompt: str | None,
         args += ["-p", snippets.render("fresh-session")]
     env = {**os.environ, _CHILD_ENV: "1"}
     if while_looping:
-        # A session JS_SESSION names would be resumed, and its exchanges skipped.
         env.pop("JS_SESSION", None)
+        env[_CHILD_ENV] = _FRESH_CHILD
+    stdout_encoding = env.get("PYTHONIOENCODING", "").partition(":")[0] or None
     deadline = time.monotonic() + seconds if seconds is not None else None
     completed = failures = attempts = 0
     max_attempts = count * int(_settings.knob(settings, "LOOP_ATTEMPTS_MULTIPLIER")) if count is not None else None
@@ -146,8 +166,8 @@ def run(argv: list[str], limit: str, *, bench: str | None, prompt: str | None,
                         stdin_file.seek(0)
                     child = subprocess.Popen(command + args, start_new_session=True,
                                              stdin=stdin_file if stdin_data is not None else None,
-                                             stdout=subprocess.PIPE, text=True,
-                                             env=env)
+                                             stdout=subprocess.PIPE, encoding=stdout_encoding,
+                                             text=True, env=env)
             try:
                 if relay is None:
                     child.communicate(input=stdin_data)
@@ -165,6 +185,10 @@ def run(argv: list[str], limit: str, *, bench: str | None, prompt: str | None,
             if code == HALT_EXIT or (while_looping and code == 0):
                 return 0
             if code in (0, LOOP_EXIT):
+                if code == LOOP_EXIT and env[_CHILD_ENV] != _FRESH_CHILD:
+                    args = _fresh_argv(args)
+                    env.pop("JS_SESSION", None)
+                    env[_CHILD_ENV] = _FRESH_CHILD
                 completed += 1
                 failures = 0
                 continue

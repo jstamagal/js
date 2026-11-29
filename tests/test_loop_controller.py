@@ -212,7 +212,7 @@ def _children(monkeypatch, codes):
     calls = []
 
     def start(command, **kwargs):
-        calls.append((command, kwargs["env"].get("JS_LOOP_CHILD")))
+        calls.append((command, "JS_LOOP_CHILD" in kwargs["env"]))
         return SimpleNamespace(communicate=lambda **kw: None, returncode=next(codes))
 
     monkeypatch.setattr(loop_controller.subprocess, "Popen", start)
@@ -224,7 +224,7 @@ def test_halt_exit_ends_a_loop_with_success(monkeypatch):
     loop_controller, calls = _children(monkeypatch, [0, loop_controller_codes()[0], loop_controller_codes()[1], 0])
     assert loop_controller.run([], "", bench=None, prompt="work", settings={}) == 0
     assert len(calls) == 3
-    assert {marker for _command, marker in calls} == {"1"}
+    assert all(marked_as_child for _command, marked_as_child in calls)
 
 
 def test_a_loop_started_by_the_word_ends_with_the_run_that_does_not_ask_again(monkeypatch):
