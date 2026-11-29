@@ -403,12 +403,10 @@ class Windows:
         """The scrollback region: the windows on screen stacked top to bottom,
         each over a line naming it when there is more than one, each view
         keeping its own prompt_toolkit Window (and so its own scroll
-        position). A window's scrollback is synced when it is laid out, so
-        only the windows drawn hand their text to prompt_toolkit."""
+        position). Only the windows drawn read rows of their scrollback."""
         def pane(view: View, *, split: bool = True) -> Window:
             if view.window is None:
                 view.window = make(view.scrollback)
-            view.scrollback.sync()
             view.window.height = _pane_height(view.height if split else None)
             return view.window
 
@@ -845,8 +843,8 @@ def build_app(
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
         "reasoning_toggle": Handler(_toggle_reasoning),
         "redraw": Handler(lambda event: event.app.renderer.clear()),
-        "scroll_up": Handler(lambda event: windows.scrollback().buffer.cursor_up(count=windows.page())),
-        "scroll_down": Handler(lambda event: windows.scrollback().buffer.cursor_down(count=windows.page())),
+        "scroll_up": Handler(lambda event: windows.scrollback().scroll(-windows.page())),
+        "scroll_down": Handler(lambda event: windows.scrollback().scroll(windows.page())),
         "complete": Handler(_tab),
         **{f"window_{n}": Handler(_switch(n)) for n in range(1, Windows.KEYED + 1)},
         "window_next": Handler(_window(lambda: windows.cycle(1))),

@@ -35,7 +35,7 @@ CELL_CODE = "print('drawn by the child')"
 
 def _text(scrollback: screen_scrollback.Scrollback) -> str:
     scrollback.flush()
-    return SGR.sub("", scrollback.buffer.text)
+    return SGR.sub("", scrollback.text)
 
 
 async def _settle() -> None:

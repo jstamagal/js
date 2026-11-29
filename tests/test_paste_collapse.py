@@ -39,7 +39,7 @@ def _paste_then_enter(text: str, live_settings: dict | None = None) -> tuple[lis
             app.exit()
             await task
             scrollback.flush()
-            return scrollback.buffer.text
+            return scrollback.text
 
     shown = asyncio.run(main())
     return lines, shown

@@ -5,7 +5,7 @@ def test_registered_scrollback_limit_retains_only_recent_lines():
     fset.bind_settings({"SCROLLBACK_LINES_MAX": 2})
     scroll = screen_scrollback.Scrollback()
     scroll.append("one\ntwo\nthree")
-    assert scroll.buffer.text == "two\nthree"
+    assert scroll.text == "two\nthree"
 
 
 def test_exit_arm_uses_registered_timeout(monkeypatch):
