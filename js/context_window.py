@@ -177,7 +177,7 @@ def attachment_room_bytes(cfg: Config, system: str = "", messages: list[dict] | 
     _, start_at, _ = thresholds(cfg)
     used = estimated_prompt_tokens(cfg, system, messages) if system or messages else 0
     room_tokens = int(effective_context_window(cfg, window) * start_at) - used
-    share = compaction_settings.get_float(cfg, "ATTACHMENT_CONTEXT_MAX", max_value=1.0)
+    share = compaction_settings.get_float(cfg, "ATTACHMENT_CONTEXT_MAX", max_value=1.0, allow_zero=True)
     chars_per_token = compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN")
     return max(0, int(room_tokens * share * chars_per_token))
 

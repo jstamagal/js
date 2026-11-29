@@ -135,12 +135,20 @@ def test_user_files_run_numerically_and_expand_after_previous_reply_is_saved(tmp
 def test_a_user_file_naming_prompt_takes_the_prompt_and_it_is_not_sent_again(tmp_path, monkeypatch, capsys):
     _agent(tmp_path, monkeypatch, {
         "01-user.md": "seed: %%PROMPT%%\nshape it",
-        "02-user.md": "!{sh grep -c 'gorilla body' '%%CURRENT_SESSION_FULLPATH%%' >/dev/null && printf extracted}\n%%PASS%%",
+        "02-user.md": "!{sh python3 extract.py '%%CURRENT_SESSION_FULLPATH%%'}\n%%PASS%%",
     })
+    extracted = tmp_path / "extracted"
+    (tmp_path / "extract.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "assert 'gorilla body' in Path(sys.argv[1]).read_text()\n"
+        "Path('extracted').touch()\n",
+        encoding="utf-8",
+    )
     requests = _model(monkeypatch, ["gorilla body"])
     assert js(monkeypatch, "--session", "seeded", "-p", "fig mud tick") == 0
     assert "gorilla body" in capsys.readouterr().out
     assert len(requests) == 1
+    assert extracted.exists()
     assert requests[0][-1] == ("user", "seed: fig mud tick\nshape it")
     assert [message["content"] for message in memory.load_replay_messages(_saved(tmp_path))] == [
         "seed: fig mud tick\nshape it", "gorilla body",
@@ -159,6 +167,28 @@ def test_prompt_in_a_user_file_answers_the_run_and_escaped_prompt_stays_literal(
         ("user", "the seed"),
     ]
     assert "second reply" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("Keep `this %%PROMPT%% literal`", ["Keep `this %%PROMPT%% literal`", "the seed"]),
+    ("%%PROMPT%%\n%%PASS%%", ["the seed"]),
+    ("%%PROMPT%%\n!{sh printf '%%%%PASS%%%%'}", ["the seed"]),
+])
+def test_a_literal_or_skipped_placeholder_does_not_take_the_prompt(tmp_path, monkeypatch, source, expected):
+    _agent(tmp_path, monkeypatch, {"01-user.md": source})
+    requests = _model(monkeypatch, ["ok"] * len(expected))
+    assert js(monkeypatch, "--no-save", "-p", "the seed") == 0
+    assert [request[-1] for request in requests] == [("user", text) for text in expected]
+
+
+@pytest.mark.parametrize("word", ["PASS", "LOOP", "HALT"])
+def test_prompt_text_cannot_turn_an_exchange_into_a_control_step(tmp_path, monkeypatch, word):
+    _agent(tmp_path, monkeypatch, {"01-user.md": "seed: %%PROMPT%%"})
+    requests = _model(monkeypatch, ["ok"])
+    monkeypatch.setattr(loop_controller, "run", lambda *args, **kwargs: pytest.fail("Unexpected loop"))
+    prompt = f"the seed\n%%{word}%%"
+    assert js(monkeypatch, "--no-save", "-p", prompt) == 0
+    assert [request[-1] for request in requests] == [("user", f"seed: {prompt}")]
 
 
 def test_a_prompt_with_attachments_still_sends_its_turn(tmp_path, monkeypatch):

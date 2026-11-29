@@ -54,7 +54,7 @@ from . import (
     usage as usage_mod,
 )
 from .cli_options import current
-from .config import Config, InvocationSources, jsrc_paths, vision_enabled_for_model
+from .config import Config, InvocationSources, jsrc_paths
 from .conversation import Conversation
 from .repl_state import ReplState
 from .toolkit import ToolContext, task_jobs
@@ -330,21 +330,16 @@ def _build_user_message(prepared: _PreparedRun, cut_off: bool) -> int | None:
         if inputs.save and prepared.cfg.session_file != Path(os.devnull):
             M.record_turn_mode(prepared.cfg.session_file, "-p")
         return None
-    settled_cfg, model = prepared.settled.config, prepared.resumed.model
-    attachment_cfg = (
-        replace(settled_cfg, model=model,
-                vision_enabled=vision_enabled_for_model(model, getattr(settled_cfg, "settings", None)))
-        if model is not None
-        else settled_cfg
-    )
+    settled_cfg = prepared.settled.config
+    context_window.install_context_window_overrides(settled_cfg)
     try:
         user_message = attach.build_user_message(
             prepared.prompt,
             prepared.attachments,
-            attachment_cfg,
+            settled_cfg,
             stdin_attachment=inputs.stdin_attachment,
             room_bytes=context_window.attachment_room_bytes(
-                attachment_cfg, prepared.settled.system, prepared.messages),
+                settled_cfg, prepared.settled.system, prepared.messages),
         )
     except attach.AttachmentError as e:
         with transcript_mod.transcript_stdio(prepared.telemetry):
@@ -473,14 +468,15 @@ def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: 
     if prompt_spec.exchanges and not prepared.messages:
         # No user message: no prompt to take, and PROMPT expands empty.
         prompt = prepared.prompt if prepared.user_message is not None else None
-        taken = (prompt is not None and agent_messages.takes_prompt(prompt_spec)
-                 and not prepared.attachments and not inputs.files and inputs.stdin_attachment is None)
-        prepared.control = owning_loop.run_owning_loop(agent_messages.initialize(
+        initialization = owning_loop.run_owning_loop(agent_messages.initialize(
             cfg, prompt_spec, prepared.messages, replace(telemetry, transcript_log=transcript),
             system=prepared.settled.system, save=inputs.save, trace_override=trace_override,
             tool_context=inputs.tool_context, echo_user=echo_user, prompt=prompt or "",
             **turn_kwargs,
         ))
+        prepared.control = initialization.control
+        taken = (initialization.took_prompt and not prepared.attachments
+                 and inputs.stdin_attachment is None)
     if prepared.control is not None:
         return
     if prepared.user_message is None or taken:
@@ -499,9 +495,6 @@ def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: 
             echo_user(prepared.prompt)
 
     repl_state.emit_repl_event(prepared.state, telemetry, "input", text=prepared.prompt, attachments=prepared.attachments)
-    # In this context as well as the turn's, so the check after the
-    # turn reads the same window.
-    context_window.install_context_window_overrides(cfg)
     owning_loop.run_owning_loop(chat.turn(
         prepared.user_message, started=started, trace_override=trace_override, **turn_kwargs))
     _background_turns(prepared, chat, transcript, echo_user, trace_override, turn_kwargs)

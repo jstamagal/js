@@ -143,6 +143,7 @@ def expand_prompt(
     env: dict | None = None,
     code_env: dict | None = None,
     variables: Mapping[str, str] | None = None,
+    variable_spans: dict[str, list[tuple[int, int]]] | None = None,
     timeout_s: int | None = None,
     max_output_bytes: int | None = None,
     on_error: str = "drop",
@@ -170,6 +171,7 @@ def expand_prompt(
 
     ``variables`` supplies the independent js built-ins, including substitutions
     in subsystem bodies. Unknown built-ins stay literal.
+    ``variable_spans`` collects the output spans of direct built-in replacements.
 
     ``timeout_s`` and ``max_output_bytes`` left None take the js/jsrc values of
     INLINE_CODE_TIMEOUT and SHELL_OUTPUT_MAX.
@@ -264,10 +266,22 @@ def expand_prompt(
             warning(msgs.DIRECTIVE_NOT_EXPANDED, error=exc)
             return exc.remainder
 
+    offset = 0
+
+    def _resolve_with_spans(m: re.Match) -> str:
+        nonlocal offset
+        result = _resolve(m)
+        name = m.group("variable")
+        if name in builtins and m.group("vbs") is None and m.group("vtick") is None:
+            start = m.start() + offset
+            variable_spans.setdefault(name, []).append((start, start + len(result)))
+        offset += len(result) - (m.end() - m.start())
+        return result
+
     token = _WARNING.set(warning)
     code_token = _CODE_ENV.set(code_env)
     try:
-        return _DIRECTIVE.sub(_resolve, text)
+        return _DIRECTIVE.sub(_resolve if variable_spans is None else _resolve_with_spans, text)
     finally:
         _CODE_ENV.reset(code_token)
         _WARNING.reset(token)

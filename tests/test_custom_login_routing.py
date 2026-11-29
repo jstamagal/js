@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from repl_driver import record_turns, run_async, turn_stub
+from repl_driver import record_turns, run_async, stub_screen, turn_stub
 from turn_driver import js, one_turn
 
 from js import (
@@ -160,6 +160,39 @@ def test_openrouter_cli_routes_with_only_its_env_key(monkeypatch, tmp_path, mode
     assert call["model_override"] == model
     assert call["provider_base_url_override"] == "https://openrouter.ai/api/v1"
     assert call["provider_api_key_override"] == "openrouter-env-key"
+
+
+@pytest.mark.parametrize("headless", [True, False])
+def test_openrouter_env_only_session_resumes_on_its_stamped_route(monkeypatch, tmp_path, headless):
+    _isolate_config(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENROUTER_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-env-key")
+    model = "google/gemini-4-neon"
+    calls = []
+
+    def turn(cfg, system, messages, *_args, **kwargs):
+        calls.append((kwargs.get("provider_id_override", cfg.provider_id),
+                      kwargs.get("model_override", cfg.model),
+                      kwargs.get("provider_base_url_override", cfg.provider_base_url),
+                      kwargs.get("provider_api_key_override", cfg.provider_api_key)))
+        messages.append({"role": "assistant", "content": "ok"})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
+    assert js(monkeypatch, "--session", "kept", "-m", f"openrouter/{model}", "-p", "first") == 0
+
+    monkeypatch.setenv("JS_PROVIDER", "deepseek")
+    monkeypatch.setenv("JS_MODEL", "other-model")
+    monkeypatch.setenv("JS_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "other-provider-key")
+    if headless:
+        assert js(monkeypatch, "--session", "kept", "-p", "again") == 0
+    else:
+        monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+        stub_screen(monkeypatch, ["again"], wait=True)
+        assert cli.main(["--session", "kept"]) == 0
+
+    assert calls == [("openrouter", model, "https://openrouter.ai/api/v1", "openrouter-env-key")] * 2
 
 
 def test_openrouter_without_credentials_requires_login():

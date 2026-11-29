@@ -60,7 +60,7 @@ class Resume:
     stamp: dict | None = None        # the newest stamp, read before this run records its own
     model: str | None = None         # the model the run names, else the stamp's
     from_stamp: bool = False         # ``model`` is the stamp's
-    unreachable: str | None = None   # provider/model of a stamp whose provider has no login
+    unreachable: str | None = None   # provider/model of a stamp whose provider cannot route
     layer: dict = field(default_factory=dict)  # the resume layer: the stamp's effort
 
 
@@ -115,13 +115,13 @@ def stamped_effort(stamp: dict) -> str | None:
 
 
 def unreachable_stamp(stamp: dict, cfg: Any) -> str | None:
-    """``provider/model`` of a stamp whose provider is neither the configured
-    one nor logged in, else None. Such a session resumes on the configured model."""
+    """``provider/model`` of a stamp whose provider cannot route, else None."""
     model = stamp.get("model")
     provider = stamp.get("provider")
     if not isinstance(model, str) or not model or not isinstance(provider, str) or not provider:
         return None
-    if provider == cfg.provider_id or routing._saved_login(provider) is not None:
+    if (provider == cfg.provider_id or routing._saved_login(provider) is not None
+            or routing.has_prefix_env_key(providers.get_provider(provider), os.environ)):
         return None
     return f"{provider}/{model}"
 
@@ -130,11 +130,9 @@ def stamp_model(stamp: dict, cfg: Any) -> str | None:
     """The --model value that puts a resumed session back on its stamped model,
     or None when the configuration already resolves to it.
 
-    A stamp whose provider is neither the configured one nor logged in gives
-    None: the session continues on the configured model. The stamped provider
-    rides as a prefix when it parses as a known provider and is the configured
-    one or has a saved login. A stamp without a provider, or one whose prefix
-    does not parse, gives the model id alone."""
+    An unreachable stamp leaves the session on the configured model. A
+    reachable provider rides as a prefix when it parses as a known provider.
+    A stamp without a parseable prefix gives the model id alone."""
 
     model = stamp.get("model")
     if not isinstance(model, str) or not model:
@@ -145,8 +143,7 @@ def stamp_model(stamp: dict, cfg: Any) -> str | None:
     if unreachable_stamp(stamp, cfg) is not None:
         return None
     prefixed = f"{provider}/{model}"
-    if (provider and providers.parse_model_prefix(prefixed) == (provider, model)
-            and (provider == cfg.provider_id or routing._saved_login(provider) is not None)):
+    if provider and providers.parse_model_prefix(prefixed) == (provider, model):
         return prefixed
     return None if model == cfg.model else model
 
@@ -170,10 +167,12 @@ def resume(cfg: Any, model: str | None, reasoning: str | None) -> Resume:
                   layer={"EFFORT": effort} if effort else {})
 
 
-def route(cfg: Any, model: str | None) -> Any:
-    """``cfg`` routed to ``model``, a model the run names; ``cfg`` when it is None."""
+def route(cfg: Any, model: str | None, *, stamped_provider: str | None = None) -> Any:
+    """``cfg`` routed to the named or stamped model, when one exists."""
     if model is None:
         return cfg
+    prefix, _ = providers.parse_model_prefix(model) if stamped_provider else (None, model)
+    use_stamped_provider = prefix is not None and prefix == stamped_provider
     return config.apply_route(cfg, routing.resolve_model_route(
         model,
         configured_provider_id=cfg.provider_id,
@@ -182,7 +181,7 @@ def route(cfg: Any, model: str | None) -> Any:
         configured_headers=getattr(cfg, "provider_headers", {}),
         env=os.environ,
         explicit_model=True,
-        prefix_overrides_provider=not getattr(cfg, "explicit_provider", False),
+        prefix_overrides_provider=use_stamped_provider or not getattr(cfg, "explicit_provider", False),
     ))
 
 
@@ -256,7 +255,8 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     try:
         if resumed.stamp is None:
             cfg = P.apply_agent_model(cfg, prompt_spec, model, config_pins=config_pins)
-        cfg = route(cfg, model)
+        stamped_provider = (resumed.stamp or {}).get("provider") if resumed.from_stamp else None
+        cfg = route(cfg, model, stamped_provider=stamped_provider)
     except ValueError as exc:
         raise RunNotSettled(exc, loading=False) from exc
     prompt_spec = for_model(prompt_spec, cfg)

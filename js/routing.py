@@ -154,6 +154,12 @@ def provider_extra_params(cfg) -> dict | None:
     return dict(extra) if isinstance(extra, dict) else None
 
 
+def has_prefix_env_key(provider: providers.ProviderDef | None, env: Mapping[str, str]) -> bool:
+    """Whether this provider authorizes a model prefix via a dedicated env key."""
+    return (provider is not None and provider.env_key_routes_prefix
+            and providers.first_env(provider.api_key_env, env) is not None)
+
+
 def resolve_model_route(
     requested_model: str,
     *,
@@ -207,9 +213,7 @@ def resolve_model_route(
         or parsed_provider_id == configured_provider_id
         or (
             (configured_provider_id is None or prefix_overrides_provider)
-            and prefix_provider is not None
-            and prefix_provider.env_key_routes_prefix
-            and providers.first_env(prefix_provider.api_key_env, source) is not None
+            and has_prefix_env_key(prefix_provider, source)
         )
     )
     if prefix_allowed is not None:
