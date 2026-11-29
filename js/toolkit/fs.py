@@ -787,8 +787,9 @@ def _write_target(context: ToolContext, raw_path: str, target: Path, content: st
     except UnicodeEncodeError as exc:
         return f"ERROR: {exc}"
     try:
-        snapshot = context.snapshot(target)
         if guarded_stream is not None:
+            mode = stat.S_IMODE(os.fstat(guarded_stream.fileno()).st_mode)
+            snapshot = context.snapshot(target, file_state=(current, mode))
             try:
                 _check_append_target(guarded_stream.fileno(), target, current)
             except OSError:
@@ -797,6 +798,7 @@ def _write_target(context: ToolContext, raw_path: str, target: Path, content: st
             guarded_stream.write(data)
             guarded_stream.flush()
         elif append:
+            context.snapshot(target)
             target.parent.mkdir(parents=True, exist_ok=True)
             flags = os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK | os.O_CREAT
             with os.fdopen(os.open(target, flags, 0o666), "ab") as stream:
@@ -804,6 +806,7 @@ def _write_target(context: ToolContext, raw_path: str, target: Path, content: st
                     raise OSError(f"not a regular file: {target}")
                 stream.write(data)
         else:
+            context.snapshot(target)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
     except OSError as exc:

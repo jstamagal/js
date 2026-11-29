@@ -457,11 +457,15 @@ class ToolContext(_turn_settings.ContextSettings):
         `task` clears it when a subagent returns for the same reason."""
         self.search_cache.clear()
 
-    def snapshot(self, path: Path) -> UndoEntry:
+    def snapshot(self, path: Path, *, file_state: tuple[bytes, int] | None = None) -> UndoEntry:
         """Keep ``path``'s current state for undo, with what the model had
         seen of it; memoized searches go stale."""
         self.invalidate_search_cache()
-        return self.undo.capture(path, self.reads.coverage(path))
+        coverage = self.reads.coverage(path)
+        if file_state is not None:
+            data, mode = file_state
+            return self.undo.record_file(path, data, mode, coverage)
+        return self.undo.capture(path, coverage)
 
 
 def coerce_value(value: Any, schema_type: str | None) -> Any:

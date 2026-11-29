@@ -409,6 +409,13 @@ class UndoStore:
             if found:
                 self._pop(path)
 
+    def record_file(self, path: Path, data: bytes, mode: int, coverage: Coverage) -> UndoEntry:
+        """Record the bytes and permissions observed by the caller."""
+        return self.record(path, {
+            "kind": "file", "data": data, "mode": mode,
+            "read_coverage": {"hash": coverage.content_hash, "ranges": coverage.ranges, "whole": coverage.whole},
+        })
+
     def capture(self, path: Path, coverage: Coverage) -> UndoEntry:
         """Keep ``path``'s current state as its latest entry; a file's entry
         also keeps ``coverage``, what the model had seen of it."""
@@ -430,16 +437,7 @@ class UndoStore:
             else:
                 content = None
                 if path.exists():
-                    content = {
-                        "kind": "file",
-                        "data": path.read_bytes(),
-                        "mode": stat.S_IMODE(path.stat().st_mode),
-                        "read_coverage": {
-                            "hash": coverage.content_hash,
-                            "ranges": coverage.ranges,
-                            "whole": coverage.whole,
-                        },
-                    }
+                    return self.record_file(path, path.read_bytes(), stat.S_IMODE(path.stat().st_mode), coverage)
         except OSError as exc:
             reason = f'could not capture undo snapshot for {path}: {exc}'
             content = {"kind": "unavailable", "reason": reason}

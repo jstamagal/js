@@ -254,8 +254,8 @@ def test_guarded_append_does_not_recreate_a_removed_file(tmp_path, monkeypatch, 
     if remove_during_append:
         capture = context.snapshot
 
-        def unlink_during_snapshot(path):
-            entry = capture(path)
+        def unlink_during_snapshot(path, **kwargs):
+            entry = capture(path, **kwargs)
             path.unlink()
             return entry
 
@@ -278,8 +278,8 @@ def test_guarded_append_refuses_same_inode_edit_during_snapshot(tmp_path, monkey
     expected = fs.file_bytes.hash_bytes(target.read_bytes())
     capture = context.snapshot
 
-    def change_after_capture(path):
-        entry = capture(path)
+    def change_after_capture(path, **kwargs):
+        entry = capture(path, **kwargs)
         path.write_bytes(b"update\n")
         return entry
 
@@ -288,6 +288,28 @@ def test_guarded_append_refuses_same_inode_edit_during_snapshot(tmp_path, monkey
     assert result.startswith("ERROR")
     assert target.read_bytes() == b"update\n"
     assert _session_context(tmp_path, "one").undo.count(target) == 0
+
+
+def test_guarded_append_undo_restores_the_validated_bytes(tmp_path, monkeypatch):
+    target = tmp_path / "f.txt"
+    original = b"before\n"
+    target.write_bytes(original)
+    context = _session_context(tmp_path, "one")
+    capture = context.snapshot
+
+    def transient_edit(path, **kwargs):
+        path.write_bytes(b"extern\n")
+        entry = capture(path, **kwargs)
+        path.write_bytes(original)
+        return entry
+
+    monkeypatch.setattr(context, "snapshot", transient_edit)
+    result = fs.write(file_path=str(target), content="added\n", append=True,
+                      expected_hash=fs.file_bytes.hash_bytes(original), context=context)
+    assert not result.startswith("ERROR")
+    assert target.read_bytes() == original + b"added\n"
+    assert not fs.undo(str(target), context=_session_context(tmp_path, "one")).startswith("ERROR")
+    assert target.read_bytes() == original
 
 
 def test_guarded_append_refuses_replacement_during_snapshot(tmp_path, monkeypatch):
@@ -301,8 +323,8 @@ def test_guarded_append_refuses_replacement_during_snapshot(tmp_path, monkeypatc
 
     capture = context.snapshot
 
-    def replace_during_snapshot(path):
-        entry = capture(path)
+    def replace_during_snapshot(path, **kwargs):
+        entry = capture(path, **kwargs)
         path.rename(moved)
         path.write_bytes(original)
         return entry
@@ -326,8 +348,8 @@ def test_refused_guarded_append_cancels_its_own_snapshot(tmp_path, monkeypatch, 
     capture = context.snapshot
     moved = tmp_path / "moved.txt"
 
-    def replace_during_snapshot(path):
-        entry = capture(path)
+    def replace_during_snapshot(path, **kwargs):
+        entry = capture(path, **kwargs)
         path.rename(moved)
         path.write_bytes(b"replacement\n")
         if other_writer:
