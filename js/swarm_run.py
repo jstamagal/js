@@ -48,10 +48,10 @@ import contextlib
 import fcntl
 import json
 import os
+import select
 import signal
 import sys
 import threading
-import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -163,20 +163,22 @@ class AgentStderr:
         return self._real.fileno()
 
 
+DELTA_FLUSH_S = 0.05
+
+
 class AgentEvents(headless.JsonEvents):
-    """One agent's event stream, every line stamped with its name, sharing the
-    run's lock. A swarm streams many replies at once, so text and reasoning
-    deltas are flushed with the next event or within `headless.DELTA_FLUSH_S`."""
+    """One agent's events, stamped with its name and sent to the runner."""
 
-    coalesce_deltas = True
-
-    def __init__(self, out: TextIO, lock: threading.Lock, agent: str) -> None:
-        super().__init__(out)
-        self._lock = lock
+    def __init__(self, runner: Runner, agent: str) -> None:
+        super().__init__(runner.out)
+        self.runner = runner
         self.agent = agent
 
     def emit(self, kind: str, **fields: Any) -> None:
         super().emit(kind, agent=self.agent, **fields)
+
+    def _write_event(self, kind: str, line: str) -> None:
+        self.runner.write_event(kind, line)
 
 
 def _slots(cfg: Any, spec_slots: Any) -> int:
@@ -283,7 +285,7 @@ class Runner:
         self.specs = specs
         self.spec_slots = slots
         self.out = out
-        self.lock = threading.Lock()
+        self.delta_flush: asyncio.TimerHandle | None = None
         self.tasks: dict[str, asyncio.Task] = {}
         # Each agent's turn in flight, which `cancel` cancels.
         self.turns: dict[str, asyncio.Task] = {}
@@ -299,6 +301,25 @@ class Runner:
         self.gate: Any = None
         self.code = 0
 
+    def write_event(self, kind: str, line: str) -> None:
+        self.out.write(line)
+        if kind not in {"text", "reasoning"}:
+            self.flush_events()
+        elif self.delta_flush is None:
+            self.delta_flush = asyncio.get_running_loop().call_later(DELTA_FLUSH_S, self.flush_deltas)
+
+    def flush_events(self) -> None:
+        if self.delta_flush is not None:
+            self.delta_flush.cancel()
+            self.delta_flush = None
+        self.out.flush()
+
+    def flush_deltas(self) -> None:
+        try:
+            self.flush_events()
+        except (OSError, ValueError):
+            self.cancel_all()
+
     async def run(self) -> int:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -311,7 +332,7 @@ class Runner:
             self.add(spec)
         watcher = loop.create_task(self.watch(), name="swarm:runner")
         stderr, sys.stderr = sys.stderr, AgentStderr(sys.stderr, self.root)
-        runner_events = AgentEvents(self.out, self.lock, "")
+        runner_events = AgentEvents(self, "")
         try:
             while True:
                 while self.tasks:
@@ -334,8 +355,7 @@ class Runner:
                     os.close(self.control)
             sys.stderr = stderr
             await model_client.close_shared_http_clients()
-        AgentEvents(self.out, self.lock, "").emit("run_end", agents=[s.name for s in self.specs],
-                                                   exit_code=self.code)
+        runner_events.emit("run_end", agents=[s.name for s in self.specs], exit_code=self.code)
         return self.code
 
     def add(self, spec: AgentSpec) -> asyncio.Task:
@@ -360,7 +380,7 @@ class Runner:
                 try:
                     self.act(name, msg)
                 except Exception as exc:  # noqa: BLE001 - one bad message does not stop the watch
-                    AgentEvents(self.out, self.lock, name).emit(
+                    AgentEvents(self, name).emit(
                         "error", message=f"{type(exc).__name__}: {exc}", retryable=False)
 
     def heard(self) -> None:
@@ -383,12 +403,12 @@ class Runner:
             if word == "query":
                 self.sweep()
                 if not self.tasks:
-                    AgentEvents(self.out, self.lock, "").emit("runner_ready", round=arg)
+                    AgentEvents(self, "").emit("runner_ready", round=arg)
             elif word == "finish" and not self.tasks:
                 self.wake.set()
 
     def act(self, name: str, msg: swarm.Msg) -> None:
-        events = AgentEvents(self.out, self.lock, name)
+        events = AgentEvents(self, name)
         turn = self.turns.get(name)
         if msg.kind == swarm.CANCEL and turn is not None and not turn.done():
             self.cancelled.add(turn)
@@ -450,7 +470,7 @@ class Runner:
 
     async def run_agent(self, spec: AgentSpec) -> None:
         _AGENT.set(spec.name)
-        events = AgentEvents(self.out, self.lock, spec.name)
+        events = AgentEvents(self, spec.name)
         reason = "stopped"
         chat = None
         context = ToolContext(cwd=Path(spec.cwd).expanduser() if spec.cwd else Path.cwd())
@@ -499,7 +519,7 @@ class Runner:
             events.emit("agent_start", model=cfg.model, provider=cfg.provider_id, session=str(cfg.session_file),
                         cwd=str(context.cwd))
             await agent_messages.initialize(cfg, settled.prompt_spec, chat.messages, telemetry, system=system,
-                                            tool_context=context, checkpoint=chat.save, **turn_kwargs)
+                                            tool_context=context, checkpoint=chat.save, run_turn=gated, **turn_kwargs)
             await self.turn(spec.name, events, chat.turn({"role": "user", "content": spec.opener}, **turn_kwargs))
             while not agent.stop_seen:
                 with contextlib.suppress(Exception):
@@ -608,10 +628,6 @@ def _shard_specs(raw: dict, count: int) -> list[dict]:
     return specs
 
 
-def _is_delta(line: str) -> bool:
-    return line.endswith(('"type": "text"}\n', '"type": "reasoning"}\n'))
-
-
 # The events a runner started by `run_sharded` reports about itself: the
 # launcher reads them and does not pass them on.
 _RUNNER_STATES = ("runner_idle", "runner_busy", "runner_ready")
@@ -693,8 +709,7 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
             shard.unlink(missing_ok=True)
         raise
 
-    flushed = [0.0]
-    # Set once a write to ``out`` has failed: nothing more is written to it.
+    # A disconnected reader ends the run even when the agents are asleep.
     broken = threading.Event()
     # What each runner last reported, and the round of the finish under way:
     # the runners asked in it and those that answered ready.
@@ -737,6 +752,27 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
                 ready.add(i)
             settle()
 
+    def disconnect() -> None:
+        """Under the output lock, stop the runners while their pipes drain."""
+        if not broken.is_set():
+            broken.set()
+            threading.Thread(target=_end_runners, args=(children,), daemon=True).start()
+
+    def watch_output(poller: select.poll) -> None:
+        while not finished.is_set() and not broken.is_set():
+            if poller.poll(50):
+                with lock:
+                    disconnect()
+                return
+
+    finished = threading.Event()
+    output_watcher = None
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        poller = select.poll()
+        # Error and hangup are reported even with an empty event mask.
+        poller.register(out.fileno(), 0)
+        output_watcher = threading.Thread(target=watch_output, args=(poller,), daemon=True)
+
     def relay(i: int, child: subprocess.Popen) -> None:
         for line in child.stdout:
             # Only the runner's own events are read; the rest pass through.
@@ -757,15 +793,9 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
                     continue
                 try:
                     out.write(line)
-                    now = time.monotonic()
-                    if not _is_delta(line) or now - flushed[0] >= headless.DELTA_FLUSH_S:
-                        out.flush()
-                        flushed[0] = now
+                    out.flush()
                 except (OSError, ValueError):
-                    # The runners' pipes go on being read, so none stays
-                    # blocked writing to one while it ends.
-                    broken.set()
-                    threading.Thread(target=_end_runners, args=(children,), daemon=True).start()
+                    disconnect()
         with state:
             ended[i] = True
             settle()
@@ -780,11 +810,16 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
                 child.send_signal(signum)
 
     previous = {sig: signal.signal(sig, forward) for sig in (signal.SIGINT, signal.SIGTERM)}
+    if output_watcher is not None:
+        output_watcher.start()
     try:
         codes = [child.wait() for child in children]
         for reader in readers:
             reader.join()
     finally:
+        finished.set()
+        if output_watcher is not None:
+            output_watcher.join()
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         for fd in controls:
@@ -795,7 +830,8 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
                 Path(child.args[-1]).unlink()
     code = 130 if 130 in codes or any(c < 0 for c in codes) else max(codes)
     if not broken.is_set():
-        AgentEvents(out, lock, "").emit("run_end", agents=list(dict.fromkeys(names)), exit_code=code)
+        with contextlib.suppress(OSError, ValueError):
+            headless.JsonEvents(out).emit("run_end", agent="", agents=list(dict.fromkeys(names)), exit_code=code)
     return code
 
 

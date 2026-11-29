@@ -33,7 +33,7 @@ def control_word(text: str) -> str | None:
 async def initialize(cfg, spec, messages: list[dict], telemetry, *,
                      system: str | None = None, save: bool = True,
                      echo_user: Callable[[str], None] | None = None, prompt: str = "",
-                     **turn_kwargs) -> str | None:
+                     run_turn: Callable | None = None, **turn_kwargs) -> str | None:
     """Append startup exchanges to a fresh conversation, persisting each step.
 
     Paired exchanges and assistant-only entries are synthetic. An unpaired user
@@ -87,7 +87,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
             if echo_user is not None:
                 echo_user(user_text)
             try:
-                await runtime.run_turn_async(
+                await (run_turn or runtime.run_turn_async)(
                     cfg, spec.system if system is None else system, messages, telemetry, **turn_kwargs,
                 )
             finally:
