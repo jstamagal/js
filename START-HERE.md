@@ -1,6 +1,6 @@
 # START HERE: state of the js work, 2026-11-29
 
-Read this first, then `11-orchestrator-stays-on-top.md`.
+Read this first, then `ORCHESTRATOR.md` beside it.
 
 ## Do not
 
@@ -21,7 +21,7 @@ Read this first, then `11-orchestrator-stays-on-top.md`.
 | #182 | agent-skills-clean | main | eight `js-*` skills in `defaults/skills/`; only 2 of 57 files read by a reviewer |
 | #183 | render-gallery | main | `/demo` and `js demo` |
 | #184 | remove-harnessbench | integration | deletes `bench/harness` |
-| #185 | specs | integration | this directory |
+| #185 | specs | integration | `docs/specs/`, plus this file and `ORCHESTRATOR.md` |
 | #186 | fold-one | integration | Ctrl-O opens one block; edits a `bench/harness` file that #184 deletes, take the deletion |
 
 #166 to #174 and #177 to #181 were closed as duplicates of #175.
@@ -56,14 +56,16 @@ duplicates of it and get closed with a note, branches kept.
 
 ## Going live (needs the owner's go, with no agent running)
 
-Steps are in `09-go-live.md`: merge release to main, pull and `just install`
+Before the pull, remove the untracked copies of `START-HERE.md` and
+`ORCHESTRATOR.md` from `~/js` (the pull brings the tracked ones). Steps are in
+`docs/specs/09-go-live.md`: merge release to main, pull and `just install`
 in `~/js`, `js migrate --dry-run` then `js migrate`, fix the eight launchers
 and `~/.forge/AGENTS.md`, `just sync` in the worktrees.
 
-## Not built, specified here
+## Not built, specified in `docs/specs/`
 
 01 Handlebars prompt syntax · prompts per model family · short model names ·
-`subagents-outlive-the-repl.md` · 11 the orchestrator stays on top · the
+`subagents-outlive-the-repl.md` · `ORCHESTRATOR.md` · the
 every-function benchmark (220 files, 4,226 functions, one number each; write
 the case format first) · one command table · code-block width and padding ·
 scroll keys while reading back.

@@ -48,7 +48,7 @@ not disturb it. Sending it a message does.
 6. **Subagents read the main agent's instructions**, including "hand work to
    subagents", so sixteen workers became seventy-three sessions. Fix: sections
    of JS.md that are for the main agent are hidden from subagents
-   (`{{#unless subagent}}`, spec 01), and a worker's default tool surface has
+   (`{{#unless subagent}}`, `docs/specs/01-handlebars-inlining.md`), and a worker's default tool surface has
    no `task`.
 
 7. **Every lookup the orchestrator makes is printed on the owner's screen**,
@@ -69,8 +69,8 @@ not disturb it. Sending it a message does.
    report is the file it already is.
 
 10. **Ending the chat kills every subagent** (they live in the REPL process),
-    so a slow, bloated chat cannot be closed while work is running. Fix: spec
-    `subagents-outlive-the-repl.md`.
+    so a slow, bloated chat cannot be closed while work is running. Fix:
+    `docs/specs/subagents-outlive-the-repl.md`.
 
 ## Done means
 
