@@ -274,6 +274,10 @@ class PtyTerminal:
     def mark(self, label: str) -> None:
         self.timeline.record("mark", label=label)
 
+    def program_pid(self) -> int | None:
+        """The process the terminal runs (js): here, the one started on the pty."""
+        return self.proc.pid if self.proc is not None else None
+
     def key_time(self, sent: int) -> int:
         """When the key sent at ``sent`` reached js: here, when it was written."""
         return sent
@@ -464,6 +468,16 @@ class EvalTerminal(PtyTerminal):
         self.cols, self.rows = status["cols"], status["rows"]
         self.screen = Screen(self.cols, self.rows)
         return started
+
+    def program_pid(self) -> int | None:
+        """js: foot's child on its pty."""
+        if self.proc is None:
+            return None
+        try:
+            children = Path(f"/proc/{self.proc.pid}/task/{self.proc.pid}/children").read_text().split()
+        except OSError:
+            return None
+        return int(children[0]) if children else None
 
     def alive(self) -> bool:
         """js is running: foot ends when the program it runs ends."""

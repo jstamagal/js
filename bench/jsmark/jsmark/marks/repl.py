@@ -981,7 +981,9 @@ def _suspend(s: Session) -> float | None:
 
     s.clear()
     s.term.send("\x1a", "suspend")
-    pid = s.term.proc.pid
+    pid = s.term.program_pid()
+    if pid is None:
+        return None
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         try:

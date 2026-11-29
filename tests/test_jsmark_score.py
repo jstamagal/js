@@ -166,3 +166,9 @@ def test_scorecard_text_names_void_and_unscored_marks():
     text = report.scorecard(results.scorecard({"tool": void, "cli": _result("cli", 3.0)}, {}))
     assert "VOID" in text and "bad output" in text
     assert "not scored" in text
+
+
+def test_repl_reference_is_its_backends():
+    reference = {"backend": "evalterm", "cases": {"repl.t/c@idle": 3.0, "tool.read/x": 1.0}}
+    assert results.reference_cases(reference, "evalterm") == reference["cases"]
+    assert results.reference_cases(reference, "pty") == {"tool.read/x": 1.0}

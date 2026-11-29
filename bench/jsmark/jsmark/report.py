@@ -37,7 +37,8 @@ def scorecard(card: dict, *, cases: int = 3) -> str:
     out.append(f"profile    {profile.get('name', '?')}: {profile.get('description', '')}")
     if ref.get("commit"):
         out.append(f"reference  {(ref.get('commit') or {}).get('short', '?')} on {(ref.get('machine') or {}).get('host', '?')}, "
-                   f"profile {(ref.get('profile') or {}).get('name', '?')}, recorded {ref.get('recorded', '?')}")
+                   f"profile {(ref.get('profile') or {}).get('name', '?')}, backend {ref.get('backend') or '?'}, "
+                   f"recorded {ref.get('recorded', '?')}")
     else:
         out.append("reference  none recorded yet (run with --record-reference); cases are timed, not scored")
     out.append(f"runs       {card.get('runs', score.RUNS)}; REPL backend {card.get('backend', '-')}")

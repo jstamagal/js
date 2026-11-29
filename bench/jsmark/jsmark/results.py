@@ -109,6 +109,17 @@ def load_reference(path: Path = REFERENCE) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def reference_cases(reference: dict, backend: str) -> dict[str, float]:
+    """The reference times a run on ``backend`` is scored against. REPL
+    Mark's times are its backend's (the eval terminal waits for a frame, the
+    pty for bytes), so a run on another backend has no REPL reference."""
+    cases = dict(reference.get("cases") or {})
+    recorded = reference.get("backend")
+    if recorded is not None and recorded != backend:
+        cases = {k: v for k, v in cases.items() if not k.startswith("repl.")}
+    return cases
+
+
 def write_reference(results: dict[str, score.MarkResult], meta: dict, path: Path = REFERENCE,
                     whole: bool = False) -> dict:
     """Each case's reference time: the mean of its time over the runs.

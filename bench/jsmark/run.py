@@ -74,7 +74,7 @@ class Bench:
         return path
 
     def scoped(self, argv: list[str]) -> list[str]:
-        return [*profiles.scope(self.profile, self.run_dir), *argv]
+        return [*profiles.scope(self.profile, self.work_root), *argv]
 
     def env(self, home: Path, user: Path, **extra: str) -> dict[str, str]:
         env = homes.child_env(self.js_root, home, user, self.services.get("model_port", 0), extra)
@@ -245,9 +245,10 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     bench = Bench(root, sys.executable, profile, run_dir, log, args.test, args.backend,
                   conditions=tuple(args.condition) or score.CONDITIONS)
     reference = results.load_reference()
+    scored_against = results.reference_cases(reference, args.backend)
     meta = {"commit": commit, "machine": results.machine(),
             "profile": {**profile.as_dict(), "description": profile.describe()},
-            "reference": {k: reference.get(k) for k in ("commit", "machine", "profile", "recorded")},
+            "reference": {k: reference.get(k) for k in ("commit", "machine", "profile", "recorded", "backend", "bench")},
             "runs": args.runs, "backend": args.backend, "tests": args.test,
             "started": _dt.datetime.now().isoformat(timespec="seconds"), "run_id": run_dir.name}
     log.event("run", run=run_dir.name, **meta, marks=marks)
@@ -261,7 +262,7 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
             runs = []
             for run in range(args.runs):
                 cases = one_run(bench, mark, run)
-                runs.append(score.mark_run(mark, cases, reference.get("cases", {})))
+                runs.append(score.mark_run(mark, cases, scored_against))
                 print(f"  {score.MARKS[mark][0]} run {run + 1}/{args.runs}: "
                       f"{report._n(runs[-1].score) if not runs[-1].void else 'VOID'}"
                       f"  ({len(cases)} cases, {time.monotonic() - started:.0f}s)", file=sys.stderr, flush=True)
@@ -283,7 +284,8 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     log.close()
     if args.record_reference:
         results.write_reference(out, {"commit": commit, "machine": meta["machine"], "profile": meta["profile"],
-                                      "recorded": _dt.date.today().isoformat(), "runs": args.runs},
+                                      "recorded": _dt.date.today().isoformat(), "runs": args.runs,
+                                      "backend": args.backend, "bench": results.commit_of(REPO)},
                                 whole=set(marks) == set(score.MARKS) and not args.test)
         print(f"reference written: {results.REFERENCE}", file=sys.stderr)
     if args.keep_work:
@@ -407,6 +409,8 @@ def reference_refusal(args: argparse.Namespace, root: Path) -> str:
     commit = commit_info(root)
     if commit.get("dirty"):
         return f"{root} has uncommitted changes; record from a commit (--commit REV)"
+    if results.commit_of(REPO).get("dirty"):
+        return f"the bench checkout {REPO} has uncommitted changes; the reference names the bench's commit too"
     old = results.load_reference()
     old_sha = (old.get("commit") or {}).get("sha")
     whole = set(selected_marks(args)) == set(score.MARKS) and not args.test
