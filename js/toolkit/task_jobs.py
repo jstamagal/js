@@ -503,6 +503,10 @@ class TaskJob:
         """Whether anything in its tree still runs."""
         return any(job.running() for job in self.subtree_jobs())
 
+    def stop_unstarted_workers(self) -> None:
+        for worker in self.workers:
+            worker.stop_unstarted()
+
     def set_cancel(self, cancel: Callable[[], None]) -> None:
         with self._lock:
             self._cancel = cancel
@@ -516,6 +520,7 @@ class TaskJob:
                 return
             self._kill_requested = True
             cancel = self._cancel
+        self.stop_unstarted_workers()
         if cancel is not None:
             cancel()
 
@@ -611,8 +616,7 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
         return
     job.finished_at = time.monotonic()
     if outcome.cancelled():
-        for worker in job.workers:
-            worker.stop_unstarted()
+        job.stop_unstarted_workers()
         job.future.cancel()
     else:
         error = outcome.exception()
@@ -685,6 +689,7 @@ def finish(job: TaskJob, text: str | None) -> None:
     """A foreground job's call has its result, or None when the call ended
     without one."""
     if not job.future.done():
+        job.stop_unstarted_workers()
         job.finished_at = time.monotonic()
         if text is None:
             job.future.cancel()

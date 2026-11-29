@@ -335,9 +335,9 @@ go on; what was sent meanwhile is read then.
   child turn's `steer`). What arrives after its last tool call it answers in
   a further turn before the job has its result, and its result is the
   answer it had given followed by that turn's;
-- a finished worker answers it in a new turn on its own session file, with
-  everything it did before: the call starts a new job with `session_id` set to
-  that file and returns its handle. A worker whose parent session is not saved
+- a finished worker answers it in a new turn in its own session, with
+  everything it did before. The call starts a new job with `session_id` set to
+  the session directory and returns its handle. A worker whose parent session is not saved
   has no session to continue.
 
 A job's handle reaches each of its running workers; a job of one takes `t1`

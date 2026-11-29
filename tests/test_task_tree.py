@@ -291,8 +291,8 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("via_supervisor", [False, True])
-def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monkeypatch, via_supervisor):
+@pytest.mark.parametrize("cancel_at", ["before_fanout", "before_workers", "supervisor"])
+def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monkeypatch, cancel_at):
     async def scenario():
         sup = supervisor.Supervisor(asyncio.get_running_loop())
         monkeypatch.setattr(supervisor, "get_current", lambda: sup)
@@ -304,8 +304,10 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
 
         job = task_jobs.start([(1, "one"), (2, "two")], run, str, agent_id="worker",
                               depth=0, owner="early-job-kill", results_dir=tmp_path, on_loop=True)
-        if via_supervisor:
+        if cancel_at == "supervisor":
             assert sup.cancel_kind("subagent") == 1
+        elif cancel_at == "before_workers":
+            asyncio.get_running_loop().call_soon(task_jobs.kill_tree, job)
         else:
             task_jobs.kill_tree(job)
         await task_jobs.wait_async(job, 2)
@@ -336,3 +338,41 @@ def test_send_to_finished_worker_continues_its_session(main, loop_sup):
     _call(loop_sup, main, action="send", handle=continued.handle, message="finish")
     assert "followup done" in resumed.future.result(timeout=10)
     assert continued.session_file == worker.session_file
+
+
+@pytest.mark.parametrize("cancel_parent", [False, True])
+def test_cancel_waited_job_before_workers_bind(main, monkeypatch, cancel_parent):
+    main.delivers_task_results = False
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        sup = supervisor.Supervisor(loop)
+        monkeypatch.setattr(supervisor, "get_current", lambda: sup)
+        spawn = sup.spawn
+
+        def spawn_cancelled(*args, **kwargs):
+            tracked = spawn(*args, **kwargs)
+            tracked.task.cancel()
+            return tracked
+
+        if cancel_parent:
+            loop.call_soon(asyncio.current_task().cancel)
+        else:
+            monkeypatch.setattr(sup, "spawn", spawn_cancelled)
+
+        run = subagents.task_async(tasks=["one", "two"], agent_id="worker", background=False, context=main)
+        if cancel_parent:
+            with pytest.raises(asyncio.CancelledError):
+                await run
+        else:
+            await run
+
+        [job] = task_jobs.jobs(main.task_owner)
+        assert not job.running()
+        assert job.workers_done == 2
+        for worker in job.workers:
+            assert worker.state == "stopped"
+            assert worker.ended_event.is_set()
+            assert worker.started is None
+
+    asyncio.run(scenario())
