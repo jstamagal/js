@@ -482,8 +482,10 @@ async def wait_async(job: TaskJob, timeout: float | None) -> None:
     except TimeoutError:
         pass
     except asyncio.CancelledError:
+        # The job's own end, unless it was not cancelled or the caller has a
+        # cancel asked of it too.
         caller = asyncio.current_task()
-        if caller is not None and caller.cancelling():
+        if not job.future.cancelled() or (caller is not None and caller.cancelling()):
             raise
 
 
