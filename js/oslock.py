@@ -221,6 +221,37 @@ def hold_journal(session_file: Path, opened: Iterator | None = None) -> Iterator
 # --- who has a path open ---------------------------------------------------------
 
 
+def _process_ids() -> list[int]:
+    with contextlib.suppress(OSError):
+        return [int(name) for name in os.listdir("/proc") if name.isdigit()]
+    return []
+
+
+def _descriptors(pid: int) -> list[Path]:
+    directory = Path("/proc") / str(pid) / "fd"
+    with contextlib.suppress(OSError):
+        return list(directory.iterdir())
+    return []
+
+
+def has_open_writer(info: os.stat_result) -> bool:
+    """Find writable descriptions of this inode among visible procfs processes."""
+    for pid in _process_ids():
+        for fd in _descriptors(pid):
+            try:
+                if not os.path.samestat(info, fd.stat()):
+                    continue
+                for line in (fd.parent.with_name("fdinfo") / fd.name).read_text().splitlines():
+                    if line.startswith("flags:"):
+                        flags = int(line.split()[1], 8)
+                        if flags & os.O_ACCMODE in (os.O_WRONLY, os.O_RDWR):
+                            return True
+                        break
+            except OSError:
+                continue
+    return False
+
+
 def processes_in(directory: Path) -> list[int]:
     """The other processes this user can see that have a file or directory
     under ``directory`` open."""
@@ -228,17 +259,10 @@ def processes_in(directory: Path) -> list[int]:
     prefix = root.rstrip("/") + "/"
     found: list[int] = []
     own = os.getpid()
-    try:
-        pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
-    except OSError:
-        return found
-    for pid in pids:
+    for pid in _process_ids():
         if pid == own:
             continue
-        links: list[str] = []
-        with contextlib.suppress(OSError):
-            links = [f"/proc/{pid}/fd/{fd}" for fd in os.listdir(f"/proc/{pid}/fd")]
-        for link in links:
+        for link in _descriptors(pid):
             try:
                 target = os.readlink(link)
             except OSError:

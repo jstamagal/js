@@ -923,9 +923,12 @@ without a terminal it is kept. After confirmation, js copies the verified
 tarball to a private recovery file before removing any archived paths. If the
 public tarball disappears during cleanup, js restores it and keeps the
 independent recovery copy. If restoration fails or the public path contains a
-changed or replacement file, js reports the verified recovery path and exits 1. When the original
-public tarball passes the final check, js removes the temporary recovery copy.
-Any later deletion of the public tarball is outside the cleanup operation.
+changed or replacement file, js reports the verified recovery path and exits 1.
+For a healthy archive, js removes the recovery pathname, then checks the public
+tarball while the recovery file is still open. If that check fails, js can
+recreate the recovery copy from the open file. Later deletion of the public
+tarball is outside the cleanup operation. On systems with visible Linux procfs
+descriptors, cleanup leaves regular files open for writing in the moved home.
 
 `--full` is for a project and is refused in the home. `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your

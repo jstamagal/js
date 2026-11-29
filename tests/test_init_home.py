@@ -8,6 +8,7 @@ import datetime
 import io
 import os
 import stat
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -780,3 +781,96 @@ def test_archive_removes_unchanged_fifo_after_claim(where, monkeypatch):
     assert not moved.exists()
     with tarfile.open(init_home.tarball_name(moved, home.parent), "r:gz") as tar:
         assert tar.getmember(f"{moved.name}/pipe").isfifo()
+
+
+@pytest.mark.skipif(not Path("/proc/self/fdinfo").is_dir(), reason="requires Linux procfs descriptors")
+@pytest.mark.parametrize("owner", ["same process", "child"])
+@pytest.mark.parametrize("append", [False, True])
+def test_cleanup_preserves_file_with_open_writer(where, monkeypatch, owner, append):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "victim").write_bytes(b"old")
+    moved = _moved(home)
+    victim = moved / "victim"
+    check = init_home._still_archived
+    child = None
+    fd = None
+
+    def confirm(_moved):
+        nonlocal child, fd
+        if owner == "same process":
+            fd = os.open(victim, os.O_WRONLY | os.O_APPEND)
+        else:
+            child = subprocess.Popen(
+                [sys.executable, "-c", """
+import sys
+with open(sys.argv[1], "ab", buffering=0) as stream:
+    print("ready", flush=True)
+    if sys.stdin.buffer.read(1):
+        stream.write(b" new")
+        print("appended", flush=True)
+        sys.stdin.buffer.read(1)
+""", str(victim)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            )
+            assert child.stdout.readline() == b"ready\n"
+        return True
+
+    def append_after_check(path, archived):
+        matches = check(path, archived)
+        if path.name == victim.name:
+            assert matches
+            if append and child is not None:
+                child.stdin.write(b"w")
+                child.stdin.flush()
+                assert child.stdout.readline() == b"appended\n"
+            elif append:
+                os.write(fd, b" new")
+        return matches
+
+    monkeypatch.setattr(init_home, "_delete_agreed", confirm)
+    monkeypatch.setattr(init_home, "_still_archived", append_after_check)
+    try:
+        assert _init(home, "-a") == 1
+    finally:
+        if child is not None:
+            child.communicate(timeout=5)
+        if fd is not None:
+            os.close(fd)
+
+    assert victim.read_bytes() == (b"old new" if append else b"old")
+    archive = init_home.tarball_name(moved, home.parent)
+    assert _members(archive)[f"{moved.name}/victim"] == b"old"
+
+
+@pytest.mark.parametrize("change", ["unlink", "replace"])
+def test_public_archive_checked_after_recovery_name_is_unlinked(where, monkeypatch, change):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "victim").write_bytes(b"recover me")
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, home.parent)
+    unlink = Path.unlink
+    _answer(monkeypatch, "yes\n")
+
+    def remove_recovery_then_change_public(path, *args, **kwargs):
+        unlink(path, *args, **kwargs)
+        if ".recovery-" in path.name:
+            assert not moved.exists()
+            if change == "unlink":
+                unlink(public)
+            else:
+                replacement = public.with_suffix(".new")
+                replacement.write_bytes(b"replacement")
+                replacement.replace(public)
+
+    monkeypatch.setattr(Path, "unlink", remove_recovery_then_change_public)
+    assert _init(home, "-a") == (0 if change == "unlink" else 1)
+
+    recovery, = home.parent.glob(f"{moved.name}.recovery-*.tar.gz")
+    assert recovery.stat().st_ino != public.stat().st_ino
+    assert _members(recovery)[f"{moved.name}/victim"] == b"recover me"
+    if change == "unlink":
+        assert public.read_bytes() == recovery.read_bytes()
+    else:
+        assert public.read_bytes() == b"replacement"
