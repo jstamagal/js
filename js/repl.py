@@ -965,7 +965,19 @@ class Repl:
             steer_inbox.clear()
             return dropped
 
+        dispatches: set[asyncio.Future] = set()
+        close_generation = 0
+
+        async def dispatch_line(line: str, context: contextvars.Context) -> bool:
+            pending = loop.run_in_executor(None, context.run, repl_commands.handle_command, line, state, cfg)
+            dispatches.add(pending)
+            try:
+                return await pending
+            finally:
+                dispatches.discard(pending)
+
         async def _on_line(line: str) -> None:
+            submitted = close_generation
             if not line or not state.running:
                 return
             shown = child_windows.on_screen()
@@ -978,13 +990,13 @@ class Repl:
                     return
                 command = contextvars.copy_context()
                 command.run(screen.writing_to.set, shown.scrollback)
-                handled = await loop.run_in_executor(None, command.run, repl_commands.handle_command, line, state, cfg)
+                handled = await dispatch_line(line, command)
                 if handled:
                     _sync_telemetry_from_live_settings(cfg, state, telemetry)
                     if not state.running:
                         await close()
                     return
-                if state.running:
+                if state.running and submitted == close_generation:
                     shown.send(line)
                 return
             if line in repl_state.repl_assembly(state).flush_lines:
@@ -997,13 +1009,13 @@ class Repl:
             if _is_turn_state_command(line, state) and sup.turn_active():
                 msgs.say(repl_state.repl_hint(msgs.TURN_RUNNING, state), command=line.split()[0])
                 return
-            handled = await loop.run_in_executor(None, repl_commands.handle_command, line, state, cfg)
+            handled = await dispatch_line(line, contextvars.copy_context())
             if handled:
                 _sync_telemetry_from_live_settings(cfg, state, telemetry)
                 if not state.running:
                     await close()
                 return
-            if not state.running:
+            if not state.running or submitted != close_generation:
                 return
             if sup.turn_active() and _steer_mode(state) == "now":
                 # The turn writes it to the transcript where the model receives it.
@@ -1055,6 +1067,9 @@ class Repl:
         async def close_screen() -> None:
             on_interrupt()
             await wind_down()
+            # Submitted commands may still be updating the history in the executor.
+            if dispatches:
+                await asyncio.wait(tuple(dispatches))
             if state.closing_note is not None:
                 reminder, state.closing_note = state.closing_note, None
                 try:
@@ -1070,7 +1085,9 @@ class Repl:
             # exit and EOF cancel a running turn as ^C does. The screen closes
             # once it has ended, so everything the turn prints lands in the
             # scrollback.
+            nonlocal close_generation
             if not closing:
+                close_generation += 1
                 closing.append(asyncio.ensure_future(close_screen()))
             return closing[0]
 

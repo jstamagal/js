@@ -177,22 +177,27 @@ def test_prompt_in_flight_at_quit_cannot_start_a_turn(monkeypatch, tmp_path):
     pending = threading.Event()
     release = threading.Event()
     dispatch = repl_commands.handle_command
+    quitting = threading.Event()
     turns = []
 
     def gated(line, state, cfg):
         if line == "late prompt":
             pending.set()
             assert release.wait(5)
-        return dispatch(line, state, cfg)
+        handled = dispatch(line, state, cfg)
+        if line == "/quit bye":
+            quitting.set()
+        return handled
 
     async def type_lines(enter):
         prompt = asyncio.create_task(enter("late prompt"))
         try:
             assert await asyncio.to_thread(pending.wait, 5)
-            await enter("/quit bye")
+            quit_task = asyncio.create_task(enter("/quit bye"))
+            assert await asyncio.to_thread(quitting.wait, 5)
         finally:
             release.set()
-        await prompt
+        await asyncio.gather(prompt, quit_task)
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(repl_commands, "handle_command", gated)
