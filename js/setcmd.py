@@ -11,7 +11,6 @@ its `lines`, config loading collects its `error`s as boot warnings.
 from __future__ import annotations
 
 import copy
-import fnmatch
 import re
 import shlex
 from collections.abc import Mapping
@@ -26,6 +25,7 @@ from . import (
     paranoid,
     setting_values,
     settings as _s,
+    spelling,
 )
 
 
@@ -101,8 +101,9 @@ def _set_specs() -> list[_s.SettingSpec]:
 
 def select(name: str | None) -> tuple[list[_s.SettingSpec], bool] | None:
     """The settings `set NAME` shows, and whether NAME named one setting.
-    NAME is a setting (any case), a group (`/set compaction`), or a
-    wildcard over the names (`/set *_FILE`). No NAME is every setting.
+    NAME is a setting (any case and spelling, `js.spelling`), a group
+    (`/set compaction`), or a wildcard over the names (`/set *_FILE`). No
+    NAME is every setting.
     None when NAME matches nothing. A group or a wildcard lists only the
     settings `set` owns."""
     if name is None:
@@ -111,8 +112,7 @@ def select(name: str | None) -> tuple[list[_s.SettingSpec], bool] | None:
     if spec is not None:
         return [spec], True
     if any(char in name for char in "*?["):
-        pattern = name.upper()
-        found = [spec for spec in _set_specs() if fnmatch.fnmatchcase(spec.key.upper(), pattern)]
+        found = [spec for spec in _set_specs() if spelling.matches(name, spec.key)]
     else:
         found = [spec for spec in _set_specs() if spec.section.lower() == name.lower()]
     return (found, False) if found else None
@@ -351,10 +351,11 @@ def set_command(settings: dict, arg: str, baseline: dict | None = None, *, banne
 
 def fset_rows(settings: dict, pattern: str | None = None) -> list[str]:
     """`NAME value` for every /fset entry, or those ``pattern`` matches
-    (`*` and `?` wildcards; a bare name matches itself)."""
+    (`*` and `?` wildcards; a bare name matches itself), in any case and
+    spelling (`js.spelling`)."""
     rows: list[str] = []
     for name in _fset.names():
-        if pattern is None or fnmatch.fnmatchcase(name, pattern):
+        if pattern is None or spelling.matches(pattern, name):
             value = _fset.lookup(name)
             if value is None and name in msgs.ENTRIES:
                 value = msgs.ENTRIES[name].format()
@@ -365,23 +366,27 @@ def fset_rows(settings: dict, pattern: str | None = None) -> list[str]:
 
 def fset_command(settings: dict, arg: str, baseline: dict | None = None, *, said: bool = True) -> CommandResult:
     """`fset` lists every entry, `fset NAME` (or a `*` pattern) shows them,
-    `fset -NAME` clears one, `fset NAME value` sets one."""
+    `fset -NAME` clears one, `fset NAME value` sets one. NAME is in any
+    case and spelling (`js.spelling`); the entry it names is the one set."""
     name, value = jsrc_line.first_word(arg)
     name = name.upper()
     if not name:
         return CommandResult(handled=True, lines=fset_rows(settings))
     if name.startswith("-") and len(name) > 1:
-        if not _fset.is_name(name[1:]):
+        entry = _fset.name_for(name[1:])
+        if entry is None:
             return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name[1:]))
-        changed = _fset.unset_entry(name[1:])
-        return CommandResult(handled=True, changed=changed, lines=fset_rows(settings, name[1:]) if said else [])
+        changed = _fset.unset_entry(entry)
+        return CommandResult(handled=True, changed=changed, lines=fset_rows(settings, entry) if said else [])
     if not value:
         rows = fset_rows(settings, name)
         if not rows:
             return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name))
         return CommandResult(handled=True, lines=rows)
-    if not _fset.is_name(name):
+    entry = _fset.name_for(name)
+    if entry is None:
         return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name))
+    name = entry
     error = _fset.set_entry(name, jsrc_line.from_line_literal(value))
     if error is not None:
         return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=name, error=error))
@@ -508,8 +513,9 @@ def expand_names(text: str, settings: dict | None = None) -> str:
         if spec is not None:
             found = _s.knob(settings, spec.key) if settings is not None else _fset.setting_value(spec.key)
             return match.group(0) if found is None else setting_values.config_value_text(found)
-        if _fset.is_name(name):
-            found = _fset.entry_value(name)
+        entry = _fset.name_for(name)
+        if entry is not None:
+            found = _fset.entry_value(entry)
             return match.group(0) if found is None else found
         return match.group(0)
 
@@ -535,7 +541,7 @@ def config_owns(verb: str) -> bool:
     """Verbs the settings layer applies while config loads: `set`, `fset`,
     and a setting's short name (`model X` is `set model X`). Every other verb
     in a jsrc runs through the command table when the REPL starts."""
-    return verb in ("set", "fset") or verb in _s.SPEC_BY_ALIAS
+    return verb in ("set", "fset") or _s.alias_spec(verb) is not None
 
 
 def apply_config_line(settings: dict, line: str, baseline: dict | None = None) -> CommandResult:

@@ -120,7 +120,7 @@ def _help_fset(name: str) -> str | None:
     """`/help fset NAME`: the /fset entry's help text, from `js/help/fset.txt`."""
     if not name:
         return msgs.USAGE.said(usage="/help fset NAME")
-    key = name.upper()
+    key = _fset.name_for(name) or name.upper()
     doc = settings.read_help(settings.FSET_HELP_FILE).get(key)
     if doc is None:
         return msgs.FSET_UNKNOWN.said(name=name)
@@ -227,7 +227,7 @@ def _run_script_line(line: str, state: ReplState, cfg: Config) -> str | None:
     is `set MODEL X`, not the /model command."""
     line = setcmd.expand_line(line, state.settings)
     parsed = jsrc_line.split_command(line)
-    if state.rc_replay and parsed is not None and parsed[0] in settings.SPEC_BY_ALIAS:
+    if state.rc_replay and parsed is not None and settings.alias_spec(parsed[0]) is not None:
         line = f"set {parsed[0]} {parsed[1]}"
     handled, error = run_command(line, state, cfg)
     if not handled:
