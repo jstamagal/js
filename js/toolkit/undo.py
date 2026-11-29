@@ -26,7 +26,7 @@ import shutil
 import stat
 import threading
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -238,7 +238,7 @@ class UndoStore:
                 self._index_state = None
 
     @staticmethod
-    def _write_line(fd: int, line: dict[str, Any]) -> None:
+    def _write_line(fd: int, line: dict[str, Any], *, new_copy: Path | None = None) -> None:
         size = os.fstat(fd).st_size
         data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogateescape")
         prefix = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
@@ -249,6 +249,9 @@ class UndoStore:
             os.fsync(fd)
         except OSError:
             os.ftruncate(fd, size)
+            if new_copy is not None:
+                with suppress(OSError):
+                    _remove_copy(new_copy)
             raise
 
     def _lines(self) -> list[dict[str, Any]]:
@@ -338,6 +341,7 @@ class UndoStore:
                 preceding_id = int(entry_id) - 1
                 line: dict[str, Any] = {"op": "copy", "id": entry_id, "path": str(path),
                                         "ts": taken.timestamp()}
+                copy = None
                 if snapshot is None:
                     line["kind"] = "missing"
                 elif isinstance(snapshot, bytes) or snapshot.get("kind") == "file":
@@ -361,7 +365,7 @@ class UndoStore:
                     line.update(kind="unavailable", reason=str(snapshot["reason"]))
                 else:
                     raise ValueError("unsupported snapshot kind")
-                self._write_line(index, line)
+                self._write_line(index, line, new_copy=copy)
         except OSError as exc:
             self._notice(f'could not persist undo snapshot for {path}: {exc}')
             return _LocalEntry(snapshot, taken.timestamp(), preceding_id)

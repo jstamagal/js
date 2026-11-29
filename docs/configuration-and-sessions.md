@@ -451,6 +451,9 @@ that starts a chat, for as long as it runs.
 File edits and undo also lock their paths through validation and mutation.
 Those locks use directories in the user's runtime area, shared across chats
 and independent of the undo index.
+If js cannot open or lock `undo.jsonl`, it can record and restore a snapshot
+in memory. Only the process holding that snapshot can use it, and the index
+does not serialize those operations across processes.
 Deleting `var/cache/` at any time loses only what js rebuilds.
 
 `js init -b` and `-a` hold `var/sessions/` alone through the check and the move,

@@ -193,6 +193,27 @@ def test_undo_keeps_every_snapshot(tmp_path):
     assert again.count(target) == 150
 
 
+def test_failed_undo_index_sync_removes_its_copy_and_keeps_local_snapshot(tmp_path, monkeypatch):
+    chat = _chat()
+    target = tmp_path / "file"
+    store = undo.UndoStore()
+    store.attach(chat.parent)
+    index = chat.parent / paths.UNDO_INDEX
+    real_sync = os.fsync
+
+    def fail_index_sync(fd):
+        if index.exists() and os.path.samestat(os.fstat(fd), index.stat()):
+            raise OSError("injected index sync failure")
+        real_sync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_index_sync)
+    store.record(target, b"original")
+    assert index.read_bytes() == b""
+    assert not any(p.is_file() for p in (chat.parent / paths.UNDO_DIR).rglob("*"))
+    with store.restoring(target) as entry:
+        assert entry == (True, b"original")
+
+
 def test_an_append_after_a_torn_undo_index_line_survives_reopen(tmp_path):
     chat = _chat()
     target = tmp_path / "file"
@@ -421,6 +442,7 @@ def test_restore_without_exchange_leaves_a_nonempty_current_tree_in_place(tmp_pa
         fs.undo(str(tree), context=context)
         assert child.read_bytes() == b"changed"
         assert context.undo.count(tree) == 1
+    tree.rename(tmp_path / "preserved-tree")
     fs.undo(str(tree), context=context)
     assert child.read_bytes() == b"original"
 

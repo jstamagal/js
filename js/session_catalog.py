@@ -225,7 +225,7 @@ def _metadata_stamp(record: dict[str, Any]) -> dict[str, Any]:
 
 
 # A spilled result as a record names it (`paths.CHAT_TOKEN`).
-_SPILL = re.compile(re.escape(f"{paths.CHAT_TOKEN}/{paths.TOOL_RESULTS_DIR}/") + r"([^\s\"'\\]+)")
+_SPILL = re.compile(r"(?<!`)(`*)" + re.escape(f"{paths.CHAT_TOKEN}/{paths.TOOL_RESULTS_DIR}/") + r"([^\s\"'\\]+)")
 
 
 def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None:
@@ -243,7 +243,9 @@ def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None
     if parts:
         media.link_into(branch_chat, parts, sources=[parent_chat])
     for line in lines:
-        for name in _SPILL.findall(line):
+        for ticks, name in _SPILL.findall(line):
+            if ticks:
+                name = name.partition(ticks)[0]
             relative = Path(name)
             if relative.is_absolute() or ".." in relative.parts:
                 continue
