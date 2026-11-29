@@ -876,9 +876,9 @@ def _active_two(s: Session) -> None:
     tag = s.token()
     s.active_worker = f"act{tag}"
     s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {
-        "tasks": [f"jsmark:worker id={s.active_worker} rounds=8 chunks=5 rate=10"]}}) + f" tag={tag}",
+        "tasks": [f"jsmark:worker id={s.active_worker} rounds=20 chunks=5 rate=10"]}}) + f" tag={tag}",
         shows(f"{tag}-done"))
-    s.idle_prompt(10)
+    # not idle_prompt: the running worker keeps the spinner going, and it has to be running
     time.sleep(1.0)
     s.term.drain()
 
