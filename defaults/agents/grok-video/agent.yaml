@@ -1,0 +1,2 @@
+description: Writes the prompt for an xAI Grok Imagine video model from a `js generate` video brief.
+kind: stage

@@ -1,4 +1,5 @@
 description: The default for delegated work. A lean agent that does one job (research, a change, a check) with files and the shell, and reports back to you. It starts no subagents.
+kind: subagent
 tools:
   - read:eager
   - fs_search:eager

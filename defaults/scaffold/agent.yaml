@@ -1,3 +1,10 @@
+# What this agent is for, in one line. `js --list-agents` shows it, and a
+# model choosing an agent to delegate to reads it.
+description: ${description}
+# What it is written for: subagent (another agent delegates to it and reads
+# its reply), chat (it talks with you), benchmark (its *benchmark.md turns run
+# with --bench) or stage (one step of a pipeline js or a script runs).
+kind: ${kind}
 tools:
   - shell:eager
   - jev:eager

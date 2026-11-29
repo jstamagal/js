@@ -1049,7 +1049,9 @@ build output and logs.
 
 `js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
 apply) with an `agent.yaml` and a starter `01-prompt.md`. A nested name such as
-`meta:child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent
+`meta:child` makes `etc/agents/meta/child/`. `--kind KIND` and `--description
+TEXT` fill the new agent.yaml's `kind:` and `description:`; without them both
+are left blank. It refuses an invalid name, an unknown kind or an agent
 the home already has. It warns, then goes ahead, when NAME shadows a stock
 agent.
 
@@ -1060,7 +1062,8 @@ and what was left alone. Running one twice is harmless.
 The texts come from `defaults/scaffold/`: `agent.yaml`, `01-prompt.md`,
 `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
 same path in the home's `etc/` replaces it, so `~/.js/etc/scaffold/agent.yaml` sets the tools
-every new agent starts with.
+every new agent starts with. In agent.yaml `${kind}` and `${description}` are
+filled in, and `$$` is a `$`.
 
 ## Commit Mode
 
@@ -1201,24 +1204,52 @@ both of these agents can live under `~/.js/etc/agents/meta/`.
 child. Each uses the prompt files and `agent.yaml` directly in its own
 directory. js recognizes a nested agent by its `agent.yaml` or an agent
 file such as `01-prompt.md`. Intermediate directories can group children
-at any depth. A symlinked directory is read like a real one: a symlinked
+at any depth. A top-level directory with no agent file of its own that only
+groups agents, such as `benchmarks/` holding `benchmarks:web-art`, is a
+namespace and not an agent itself. A symlinked directory is read like a real one: a symlinked
 group lists the agents beneath it, and a nested symlink is an agent only
 when its target holds agent files. A top-level symlink into a network mount
 is still an agent, but the listing does not read through it, so a host that
 is asleep does not stall a start.
 
-js looks up each full agent name in stock `defaults/agents/`, home `agents/`,
+js looks up each full agent name in stock `defaults/agents/`, home `etc/agents/`,
 and project `.js/etc/agents/`. The nearest matching agent supplies all its files.
-`js --list-agents` lists the names available across those layers, each with
-its `agent.yaml` `description:` when it has one (`--json` gives the names).
+
+`js --list-agents` is the agent catalog: every agent across those layers, grouped
+by namespace, with its kind, its layer, what it is for and whether it works.
+Under an agent that does not work, each `!` line is a reason: an empty
+directory, no prompt (naming the `.md` files js does not read), a symlink to
+nothing, files that do not load, a pinned model that is not logged in or that
+its provider does not list (from the cached lists `js --list-models` shows), a
+`tools:` entry that selects nothing, or one that runs an agent written for
+another kind than `subagent`. A `?` line is what could not be checked. A kind
+in parentheses comes from the agent's benchmark files, not its agent.yaml.
+`--json` gives the same as `{"agents": [...]}`, each with `name`, `namespace`,
+`layer`, `path`, `description`, `kind`, `kind_declared`, `model`, `tools`,
+`healthy`, `problems` (`code` and `detail`) and `notes`. `js --verify` reports
+the same problems as errors.
+
+```bash
+js --list-agents subagent,healthy   # what to delegate to
+js --list-agents unhealthy          # what is broken, and why
+js --list-agents benchmarks:        # one namespace and those below it
+js --list-agents 'troop-*' --json
+```
+
+The filter is comma-separated terms: a kind (`subagent`, `chat`, `benchmark`,
+`stage`, or `none` for an agent with no kind), `healthy` or `unhealthy`, `NS:`
+for a namespace, or a glob over names. Terms of one sort are alternatives; an
+agent must pass every sort named. A filter nothing matches exits 1.
 
 Within an agent, `*-prompt.md` and `*-env.md` files concatenate in filename
 order. `NN-user.md` and `NN-agent.md` seed exchanges; a user file whose last
 line is `%%PASS%%`, `%%LOOP%%` or `%%HALT%%` is a control step
-(technical-guide, "Control words"). `agent.yaml` selects
-tools, model, effort and sampling.
+(technical-guide, "Control words"). `agent.yaml` says what the agent is
+for and selects tools, model, effort and sampling.
 
 ```yaml
+description: Reviews a diff for bugs and returns findings with file and line.
+kind: subagent   # subagent, chat, benchmark or stage
 tools:
   - read:eager
   - write:eager

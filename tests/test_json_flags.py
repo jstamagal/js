@@ -247,9 +247,9 @@ def test_agent_listing_has_text_and_json_forms(tmp_path, monkeypatch, capsys):
     agent = tmp_path / ".js" / "etc" / "agents" / "local-agent"
     agent.mkdir(parents=True)
     assert cli.main(["--list-agents"]) == 0
-    assert "local-agent" in capsys.readouterr().out.splitlines()
+    assert "local-agent" in [line.split()[0] for line in capsys.readouterr().out.splitlines() if line.strip()]
     assert cli.main(["--list-agents", "--json"]) == 0
-    assert "local-agent" in _stdout_json(capsys)
+    assert "local-agent" in [agent["name"] for agent in _stdout_json(capsys)["agents"]]
 
 
 def test_verify_json(monkeypatch, capsys):

@@ -138,7 +138,7 @@ def test_an_agent_description_that_is_not_text_fails_its_load(tmp_path):
         persona.load_prompt_spec(tmp_path)
 
 
-def test_list_agents_text_shows_a_description_and_json_stays_names(tmp_path, monkeypatch, capsys):
+def test_list_agents_shows_a_description_in_text_and_json(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     agent = tmp_path / ".js" / "etc" / "agents" / "reviewer"
     agent.mkdir(parents=True)
@@ -147,9 +147,23 @@ def test_list_agents_text_shows_a_description_and_json_stays_names(tmp_path, mon
 
     assert cli.main(["--list-agents"]) == 0
     line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("reviewer"))
-    assert line.split(None, 1) == ["reviewer", "Reviews a diff."]
+    assert line.endswith("Reviews a diff.")
     assert cli.main(["--list-agents", "--json"]) == 0
-    assert "reviewer" in json.loads(capsys.readouterr().out)
+    entry = next(e for e in json.loads(capsys.readouterr().out)["agents"] if e["name"] == "reviewer")
+    assert entry["description"] == "Reviews a diff."
+
+
+def test_the_task_tool_leaves_out_agents_whose_kind_is_not_for_delegation(tmp_path):
+    for name, kind in (("helper", "subagent"), ("persona", "chat"), ("bench", "benchmark"), ("plain", "")):
+        (tmp_path / name).mkdir()
+        yaml = f"description: The {name} agent.\n" + (f"kind: {kind}\n" if kind else "") + "tools: []\n"
+        (tmp_path / name / "agent.yaml").write_text(yaml, encoding="utf-8")
+        (tmp_path / name / "01-prompt.md").write_text("PROMPT\n", encoding="utf-8")
+
+    description = build_default_registry(tmp_path).resolve("task").description
+
+    assert "`helper`" in description and "`plain`" in description
+    assert "`persona`" not in description and "`bench`" not in description
 
 
 # --------------------------------------------------------------------------

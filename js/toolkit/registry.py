@@ -13,7 +13,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
-from .. import agent_files, messages as msgs, output, paths, snippets
+from .. import messages as msgs, output, paths, snippets
 from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_skill
 from . import (
     browser,
@@ -630,11 +630,19 @@ def _agent_directories(prompts_root: Path | Sequence[Path]) -> dict[str, Path]:
             for agent_id, directory in paths.walk_agent_dirs(root, on_error=unreadable)}
 
 
-def agent_catalog(by_id: dict[str, Path]) -> tuple[tuple[str, str], ...]:
-    """(agent id, description) of every agent whose agent.yaml describes it,
-    sorted by id: the agents the task tool offers for delegated work."""
-    described = ((agent_id, agent_files.description(directory)) for agent_id, directory in by_id.items())
-    return tuple(sorted((agent_id, text) for agent_id, text in described if text))
+# The kinds of agent the task tool does not offer for delegated work: their
+# prompts are written for the operator, for --bench or for a pipeline.
+NOT_DELEGATED = frozenset({"chat", "benchmark", "stage"})
+
+
+def described_agents(by_id: dict[str, Path]) -> tuple[tuple[str, str], ...]:
+    """(agent id, description) of every agent whose agent.yaml describes it
+    and whose kind is not one of `NOT_DELEGATED`, sorted by id: the agents
+    the task tool offers for delegated work (`agent_catalog.about`)."""
+    from .. import agent_catalog  # agent_catalog reads this registry
+
+    about = ((agent_id, *agent_catalog.about(directory)) for agent_id, directory in by_id.items())
+    return tuple(sorted((agent_id, text) for agent_id, text, kind in about if text and kind not in NOT_DELEGATED))
 
 
 def _agent_tools(prompts_root: Path | Sequence[Path], reserved: set[str],
@@ -649,6 +657,8 @@ def _agent_tools_of(by_id: dict[str, Path], reserved: set[str], flags: tuple[str
     underscores gives a unique provider-safe name. ``flags`` are the task
     tool's: without `model_override` they offer no model or reasoning.
     """
+    from .. import agent_catalog  # agent_catalog reads this registry
+
     names = {agent_id: agent_id.replace(":", "__") for agent_id in by_id}
     uses = Counter(name.lower() for name in names.values())
     reserved = {name.lower() for name in reserved}
@@ -665,7 +675,9 @@ def _agent_tools_of(by_id: dict[str, Path], reserved: set[str], flags: tuple[str
         elif key in reserved:
             output.notice(msgs.AGENT_NAME_IS_TOOL, agent=agent_id, root=by_id[agent_id].parent)
             continue
-        tools.append(replace(subagents.named_agent_tool(agent_id, flags=flags), name=name, source="agent"))
+        about, kind = agent_catalog.about(by_id[agent_id])
+        tools.append(replace(subagents.named_agent_tool(agent_id, flags=flags, about=about, kind=kind),
+                             name=name, source="agent"))
     return tuple(tools)
 
 
@@ -724,7 +736,7 @@ def build_default_registry(
             ("jev", jev.tools()),
             ("terminal", terminal.tools()),
             ("browser", browser.tools()),
-            ("meta", plan.tools() + skill.tools() + subagents.tools(flags, agents=agent_catalog(by_id))),
+            ("meta", plan.tools() + skill.tools() + subagents.tools(flags, agents=described_agents(by_id))),
             ("wiki", wiki.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),

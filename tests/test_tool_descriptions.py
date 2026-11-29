@@ -11,8 +11,8 @@ from js.toolkit.core import Tool
 from js.toolkit.registry import (
     ToolRegistry,
     _agent_directories,
-    agent_catalog,
     build_default_registry,
+    described_agents,
 )
 
 CORE_TOOL_NAMES = {
@@ -70,7 +70,7 @@ def test_registered_tools_and_description_files_match():
             text = descriptions.load_description(tool.name)
             if tool.name == "task":
                 text = snippets.substitute(text, {"AGENT_LIST": subagents._agent_list(
-                    agent_catalog(_agent_directories(paths.defaults_dir() / "agents")))})
+                    described_agents(_agent_directories(paths.defaults_dir() / "agents")))})
             assert text == tool.description
 
 

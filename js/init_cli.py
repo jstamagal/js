@@ -9,15 +9,16 @@ is not inside one, and a `.js/` laid out like the home for the parts a project
 has: an empty `jsrc`, the `etc/agents/`, `etc/commands/`, `lib/skills/` and
 `bin/` directories, each kept in git by a `.gitkeep`, and the links
 `agents -> etc/agents` and `skills -> lib/skills`. `--full` adds a README.md, a LICENSE and a .gitignore.
-`js init agent NAME` makes `<home>/etc/agents/NAME/` with an agent.yaml and a
-01-prompt.md.
+`js init agent NAME [--kind KIND] [--description TEXT]` makes
+`<home>/etc/agents/NAME/` with an agent.yaml declaring that kind and
+description (left blank when not given) and a 01-prompt.md.
 
 Nothing that exists is written to: a file is created with exclusive mode and
 a directory with a plain mkdir, so a path that is already there (a dangling
 symlink included) is left as it is and reported as left alone. The texts
 written come from `defaults/scaffold/`, found through the setup layers, so a
-home `etc/scaffold/` file replaces the stock one. agent.yaml and gitignore are
-copied as they are; 01-prompt.md, README.md and LICENSE have `${...}` holes.
+home `etc/scaffold/` file replaces the stock one. gitignore is copied as it
+is; agent.yaml, 01-prompt.md, README.md and LICENSE have `${...}` holes.
 """
 
 from __future__ import annotations
@@ -25,11 +26,12 @@ from __future__ import annotations
 import argparse
 import datetime
 import getpass
+import json
 import subprocess
 from pathlib import Path
 from string import Template
 
-from . import init_home, messages as msgs, paths
+from . import agent_files, init_home, messages as msgs, paths
 
 # The directories of a project `.js/`, beside its jsrc.
 PROJECT_DIRS = tuple(str(rel) for rel in (paths.AGENTS_REL, paths.COMMANDS_REL, paths.SKILLS_REL, paths.BIN_REL))
@@ -52,13 +54,16 @@ def agent_parser() -> argparse.ArgumentParser:
     p = msgs.ArgumentParser(prog="js init agent", allow_abbrev=False,
                             description=msgs.INIT_AGENT_DESCRIPTION.words())
     p.add_argument("name", metavar="NAME", help=msgs.INIT_OPT_AGENT_NAME.words())
+    p.add_argument("--kind", choices=agent_files.AGENT_KINDS, help=msgs.INIT_OPT_AGENT_KIND.words())
+    p.add_argument("--description", metavar="TEXT", help=msgs.INIT_OPT_AGENT_DESCRIPTION.words())
     return p
 
 
 def main(argv: list[str]) -> int:
     """`js init [--full]`, or `js init agent NAME` when the first word is `agent`."""
     if argv[:1] == ["agent"]:
-        return run_init_agent(agent_parser().parse_args(argv[1:]).name)
+        args = agent_parser().parse_args(argv[1:])
+        return run_init_agent(args.name, kind=args.kind, description=args.description)
     p = parser()
     args = p.parse_args(argv)
     if in_home(Path.cwd()):
@@ -209,8 +214,9 @@ def run_init(*, full: bool) -> int:
     return 0
 
 
-def run_init_agent(name: str) -> int:
-    """`js init agent NAME`: a new agent in the home's agents directory."""
+def run_init_agent(name: str, *, kind: str | None = None, description: str | None = None) -> int:
+    """`js init agent NAME`: a new agent in the home's agents directory,
+    its agent.yaml declaring ``kind`` and ``description``."""
     try:
         rel = paths.agent_path(name)
     except ValueError as exc:
@@ -221,7 +227,9 @@ def run_init_agent(name: str) -> int:
         msgs.warn(msgs.INIT_AGENT_EXISTS, agent=name, path=target)
         return 1
     try:
-        yaml_text = _text("agent.yaml")
+        # A JSON string is a YAML double-quoted scalar: any text stays one value.
+        yaml_text = _template("agent.yaml").safe_substitute(
+            kind=kind or "", description=json.dumps(" ".join(description.split())) if description else "")
         prompt_text = _template("01-prompt.md").safe_substitute(name=name)
         if (paths.defaults_dir() / "agents" / rel).is_dir():
             msgs.warn(msgs.INIT_AGENT_SHADOWS_STOCK, agent=name)

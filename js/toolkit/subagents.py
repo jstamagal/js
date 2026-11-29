@@ -1252,7 +1252,12 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
 
 
 def named_agent_tool(agent_id: str, description: str | None = None,
-                     flags: tuple[str, ...] = ("model_override",)) -> Tool:
+                     flags: tuple[str, ...] = ("model_override",), *, about: str = "", kind: str = "") -> Tool:
+    """The tool that runs agent ``agent_id``. Its description is
+    ``description`` when given, else named_agent.md led by what the agent's
+    agent.yaml says it is for (``about``) and what its ``kind`` means.
+    ``flags`` are the task tool's: without `model_override` it offers no
+    model or reasoning."""
     def run_named_agent(tasks: list[Any], model: str = "", reasoning: str = "",
                         background: bool | None = None, labels: list[Any] | None = None,
                         context: ToolContext | None = None) -> str:
@@ -1264,8 +1269,10 @@ def named_agent_tool(agent_id: str, description: str | None = None,
     run_named_agent._js_fan_out = True  # type: ignore[attr-defined]
     run_named_agent._js_agent_id = agent_id  # type: ignore[attr-defined]
 
+    text_flags = (*flags, *(("described",) if about else ()), *((f"kind_{kind}",) if kind else ()))
     text = description or (
-        snippets.substitute(load_description("named_agent", flags=flags), {"AGENT_ID": agent_id})
+        snippets.substitute(load_description("named_agent", flags=text_flags),
+                            {"AGENT_ID": agent_id, "AGENT_DESCRIPTION": about})
     )
     params: dict[str, Any] = {
         "tasks": {"type": "array", "items": {"type": "string"}, "description": load_parameter_description('named_agent', 'tasks')}}
@@ -1307,7 +1314,7 @@ def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
 def tools(flags: tuple[str, ...] = ("model_override",),
           agents: tuple[tuple[str, str], ...] = ()) -> tuple[Tool, ...]:
     """The task tool. ``agents`` is (agent id, description) of each agent
-    whose agent.yaml describes it (`registry.agent_catalog`), listed in its
+    whose agent.yaml describes it (`registry.described_agents`), listed in its
     description as the agents for delegated work."""
     text = snippets.substitute(load_description("task", flags=flags), {"AGENT_LIST": _agent_list(agents)})
     return (

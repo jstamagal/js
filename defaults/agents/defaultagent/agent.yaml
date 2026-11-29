@@ -1,4 +1,5 @@
-description: The operator's own chat agent, a large personal prompt that talks to the operator, with the full tool set. Not for delegated work.
+description: The stock main agent for the operator's own chat; general coding and operations work with the full tool surface, in the ape voice. Not for delegated work.
+kind: chat
 tools:
   - read:eager
   - write:eager

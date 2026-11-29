@@ -1,3 +1,19 @@
+<!--if:described-->
+{{AGENT_DESCRIPTION}}
+
+<!--endif-->
+<!--if:kind_chat-->
+`{{AGENT_ID}}` is a chat agent: its prompt talks with the operator, not with an agent that delegates to it.
+
+<!--endif-->
+<!--if:kind_benchmark-->
+`{{AGENT_ID}}` is a benchmark agent: its prompt is written for `--bench` runs, not for delegated work.
+
+<!--endif-->
+<!--if:kind_stage-->
+`{{AGENT_ID}}` is a pipeline stage: it turns one brief into one output for the program that runs it.
+
+<!--endif-->
 Run the `{{AGENT_ID}}` agent as a subagent. Provide one or more task strings; the agent loads its own persona and selected tool surface. Where results come to you on their own (the main agent), the call returns the subagents' handles at once and they run while you work; their result comes to you in a `<js-reminder>` when they finish, so do not wait for it: carry on, or end your turn. Elsewhere the call waits for their result unless `background` is true. Watch, pause, stop and talk to them, and to any subagent they start, with the `task` tool's list, poll, pause, resume, kill and send actions.
 
 <!--parameters-->

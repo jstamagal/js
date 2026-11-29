@@ -68,6 +68,10 @@ def layers(tmp_path, monkeypatch):
     return roots
 
 
+def _listed(capsys) -> list[str]:
+    return [agent["name"] for agent in json.loads(capsys.readouterr().out)["agents"]]
+
+
 def _layer(roots, directory):
     return next(layer for layer, root in roots.items() if directory.parent == root)
 
@@ -103,7 +107,7 @@ def test_missing_agent_names_every_directory_searched(layers):
 def test_list_agents_is_every_agent_directory_of_every_layer(layers, capsys):
     assert cli.main(["--list-agents", "--json"]) == 0
     stock = {entry.name for entry in layers[STOCK].iterdir()}
-    assert json.loads(capsys.readouterr().out) == sorted(stock | set(AGENTS))
+    assert _listed(capsys) == sorted(stock | set(AGENTS))
 
 
 def test_nested_agents_resolve_by_full_name_across_layers(layers, capsys):
@@ -118,9 +122,7 @@ def test_nested_agents_resolve_by_full_name_across_layers(layers, capsys):
     (project_child / "notes.txt").write_text("resource")
 
     assert cli.main(["--list-agents", "--json"]) == 0
-    assert [name for name in json.loads(capsys.readouterr().out) if name.startswith("meta")] == [
-        "meta", "meta:worker", "meta:worker:group:leaf",
-    ]
+    assert [name for name in _listed(capsys) if name.startswith("meta")] == ["meta:worker", "meta:worker:group:leaf"]
     roots = tuple(layers.values())
     assert paths.agent_dirs("meta:worker", roots) == (child,)
     assert paths.agent_dirs("meta:worker:group:leaf", roots) == (leaf,)
@@ -151,8 +153,10 @@ def test_verify_reads_every_layer_of_every_agent(layers, capsys):
     (layers[PROJECT] / "broken" / "agent.yaml").write_text("model: [\n", encoding="utf-8")
     cli.main(["--verify", "--json"])
     errors = json.loads(capsys.readouterr().out)["errors"]
-    assert not [error for error in errors if any(f"/{agent}" in error for agent in AGENTS)]
-    assert [error for error in errors if str(layers[PROJECT] / "broken") in error]
+    effective = {agent: layers[ASSEMBLED[agent][0][0]] / agent for agent in AGENTS}
+    shadowed = [roots / agent for agent in AGENTS for roots in layers.values() if roots / agent != effective[agent]]
+    assert not [error for error in errors if any(error.startswith(f"{path}:") for path in shadowed)]
+    assert [error for error in errors if error.startswith(f"{layers[PROJECT] / 'broken'}:")]
 
 
 def test_verify_of_a_missing_agent_names_every_directory_searched(layers, capsys):
