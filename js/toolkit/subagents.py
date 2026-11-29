@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
@@ -638,11 +639,7 @@ def _job_action(action: Any) -> str:
 ACTIONS = ("run", "list", "poll", "wait", "kill", "send")
 
 
-def _find_job(action: str, handle: Any, context: ToolContext) -> tuple[str | None, task_jobs.TaskJob | None]:
-    job = task_jobs.find(str(text_or_default(handle) or "").partition(".")[0] or None, context.task_owner)
-    if job is None:
-        return f"ERROR: no task{' ' + str(handle) if handle else ''} to {action}", None
-    return None, job
+_TASK_HANDLE = re.compile(r"t[1-9][0-9]*(?:\.0*[1-9][0-9]*)?")
 
 
 def _wait_limit(timeout: Any) -> float | None:
@@ -723,11 +720,18 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext)
         return ("ERROR: wait is for subagents. Your tasks' results come to you on their own: "
                 f"a finished task's result reaches you at your next tool call, or {_when_idle(context)}. "
                 "If you have nothing else to do, end your turn; the operator can talk to you meanwhile.")
-    error, job = _find_job(action, handle, context)
-    if job is None:
-        return error
     wanted = str(text_or_default(handle) or "").strip()
-    _job, worker = task_jobs.find_worker(wanted or job.id, context.task_owner)
+    if (handle is not None and not isinstance(handle, str)) or (wanted and not _TASK_HANDLE.fullmatch(wanted)):
+        return "ERROR: expected a task handle (t1) or worker handle (t1.2)"
+    job, worker = task_jobs.find_worker(wanted or None, context.task_owner)
+    if job is None:
+        if action == "poll" and wanted:
+            return f"no task status available for {wanted}"
+        return f"ERROR: no task{' ' + wanted if wanted else ''} to {action}"
+    if "." in wanted and worker is None:
+        if action == "poll":
+            return f"no task status available for {wanted}"
+        return f"ERROR: task {job.id} has no subagent {wanted}"
     if action == "send":
         text = str(text_or_default(message) or "").strip()
         if not text:
@@ -744,8 +748,6 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext)
             return f"ERROR: {worker.handle} has no saved session to continue"
         return _Resume(worker.agent, str(worker.session_file), text)
     if "." in wanted:
-        if worker is None:
-            return f"ERROR: task {job.id} has no subagent {wanted}"
         if action == "poll":
             return worker.report()
         if action == "kill":

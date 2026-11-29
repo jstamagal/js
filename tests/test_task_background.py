@@ -18,6 +18,7 @@ from turn_driver import run_async as run_turn_async
 
 from js import (
     context_window,
+    repl_session_commands,
     runtime,
     supervisor,
 )
@@ -168,7 +169,7 @@ def test_kill_cancels_the_workers(workers, ctx):
     assert _notes(ctx) == []
 
 
-def test_handle_defaults_to_the_newest_running_task_and_unknown_is_an_error(workers, ctx):
+def test_poll_defaults_to_the_newest_running_task_and_rejects_malformed_handles(workers, ctx):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
     assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", context=ctx)
     assert subagents.task(action="poll", handle="nope", context=ctx).startswith("ERROR")
@@ -228,7 +229,9 @@ def test_each_context_sees_only_its_own_tasks(workers, ctx):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
     child = _subagent_ctx()
     # The subagent cannot reach the main agent's task, by handle or by default.
-    assert subagents.task(action="poll", handle=handle, context=child).startswith("ERROR")
+    unavailable = subagents.task(action="poll", handle="t999999999", context=child)
+    assert not unavailable.startswith("ERROR")
+    assert subagents.task(action="poll", handle=handle, context=child) == unavailable.replace("t999999999", handle)
     assert subagents.task(action="poll", context=child).startswith("ERROR")
     assert subagents.task(action="kill", handle=handle, context=child).startswith("ERROR")
     own = _handle(subagents.task(tasks=["beta"], agent_id="worker", background=True, context=child))
@@ -259,6 +262,83 @@ def test_finished_subagent_tasks_do_not_pile_up(workers, ctx):
         _job(handle, child).future.result(timeout=5)
     time.sleep(0.05)
     assert len(task_jobs._JOBS) <= task_jobs.KEEP_FINISHED_JOBS + 1
+
+
+def test_reset_retains_the_latest_completion_per_owner(ctx, loop_sup, monkeypatch, tmp_path):
+    loop, _sup = loop_sup
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+    cfg = offline_config(tmp_path)
+    registry = ToolRegistry(subagents.tools(), {})
+    other = _subagent_ctx()
+
+    async def exercise():
+        release = asyncio.Event()
+
+        async def worker(idx, total, item, *args, **kwargs):
+            if item == "old":
+                await release.wait()
+            return f"result of {item}"
+
+        monkeypatch.setattr(subagents, "_run_one_task_async", worker)
+
+        async def start(item, owner=ctx):
+            reply = await subagents.task_async(tasks=[item], agent_id="worker", background=True, context=owner)
+            return _job(_handle(reply), owner)
+
+        old = await start("old")
+        other_job = await start("other", other)
+        await task_jobs.wait_async(other_job, 5)
+        newer = []
+        for i in range(task_jobs.KEEP_FINISHED_JOBS):
+            job = await start(f"newer {i}")
+            await task_jobs.wait_async(job, 5)
+            newer.append(job)
+
+        state = types.SimpleNamespace(messages=[{"role": "user", "content": "before reset"}])
+        repl_session_commands._cmd_reset("", state, cfg)
+        assert state.messages == []
+        assert _job(old.id, ctx).running()
+        release.set()
+        await task_jobs.wait_async(old, 5)
+        assert _notes(ctx) == []
+
+        batches = [
+            [(str(i), "task", json.dumps({"action": "poll", "handle": handle}))]
+            for i, handle in enumerate([old.id, f"{old.id}.1", newer[0].id, f"{newer[0].id}.1", f"{old.id}.2"])
+        ]
+        turn = await run_turn_async(tmp_path, monkeypatch, registry, batches, context=ctx)
+        results = turn.results()
+        assert "result of old" in results["0"]
+        assert f"{old.id}.1 [done]" in results["1"]
+        assert task_jobs.find(newer[0].id, ctx.task_owner) is None
+        assert _job(other_job.id, other) is other_job
+        assert len(results) == len(batches)
+        for key in ("2", "3", "4"):
+            assert not results[key].startswith("ERROR")
+            assert "<retry>" not in results[key]
+
+    _on_loop(loop, exercise())
+
+
+def test_poll_misses_do_not_use_the_tool_retry_budget(ctx, loop_sup, monkeypatch, tmp_path):
+    loop, _sup = loop_sup
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+    registry = ToolRegistry(subagents.tools(), {})
+    calls = [
+        (str(i), "task", json.dumps({"action": action, "handle": handle}))
+        for i, (action, handle) in enumerate(
+            [("poll", "t999.1")] * 4 + [("poll", "t999.x"), ("kill", "t999")]
+        )
+    ]
+    turn = _on_loop(loop, run_turn_async(tmp_path, monkeypatch, registry, [[call] for call in calls], context=ctx))
+    results = turn.results()
+    assert len(results) == len(calls)
+    for key in ("0", "1", "2", "3"):
+        assert "t999.1" in results[key]
+        assert "<retry>" not in results[key]
+    for key in ("4", "5"):
+        assert results[key].startswith("ERROR")
+        assert "<retry>" in results[key]
 
 
 def test_foreground_task_still_returns_the_result(workers):

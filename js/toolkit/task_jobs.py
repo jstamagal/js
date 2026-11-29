@@ -218,13 +218,15 @@ def _next_id() -> str:
         return f"t{_SEQ}"
 
 
-def _prune() -> None:
-    """Drop all but the newest KEEP_FINISHED_JOBS finished jobs that need
-    nothing more: read, noted, or started by a subagent (never noted)."""
+def _prune(owner: str) -> None:
+    """Keep an owner's most recently completed jobs among those eligible
+    for eviction: read, noted, or started by a subagent (never noted)."""
     with _JOBS_LOCK:
         settled = [job for job in _JOBS.values()
-                   if not job.running() and (job.delivered or job.noted or job.depth != 0)]
-        for stale in settled[:-KEEP_FINISHED_JOBS] if len(settled) > KEEP_FINISHED_JOBS else []:
+                   if job.owner == owner and not job.running()
+                   and (job.delivered or job.noted or job.depth != 0)]
+        settled.sort(key=lambda job: job.finished_at or 0.0)
+        for stale in settled[:-KEEP_FINISHED_JOBS]:
             _JOBS.pop(stale.id, None)
 
 
@@ -238,9 +240,8 @@ def find_worker(handle: str | None, owner: str) -> tuple[TaskJob | None, Worker 
     if job is None:
         return None, None
     if index:
-        if not index.isdigit():
-            return job, None
-        return job, next((w for w in job.workers if w.index == int(index)), None)
+        index = index.lstrip("0")
+        return job, next((w for w in job.workers if str(w.index) == index), None)
     return job, job.workers[0] if len(job.workers) == 1 else None
 
 
@@ -300,7 +301,7 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
     if listener is not None:
         with contextlib.suppress(Exception):
             listener(job)
-    _prune()
+    _prune(job.owner)
 
 
 def start(
@@ -553,5 +554,5 @@ def completion_notes(
         notes.append(
             snippets.render('background-task-finished', ID=job.id, AGENT=job.agent_id, COUNT=job.count, TASK_LABEL='task' if job.count == 1 else 'tasks', SECONDS=format(job.elapsed(), '.0f'), LOCATION=where, HANDLE=job.id, RESULT=result)
         )
-    _prune()
+    _prune(owner)
     return notes
