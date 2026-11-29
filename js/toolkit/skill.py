@@ -29,7 +29,8 @@ def skill(name: str, context: ToolContext | None = None, *, user_command: str = 
         return f"ERROR: skill {name!r} instructions could not be read"
     if loaded is not None:
         return loaded.render(getattr(context.tool_registry, "public_name", None))
-    return f"ERROR: skill {name!r} not found in js/skills or local skills directories"
+    available = ", ".join(skill.name for skill in catalog.model_skills) or "none"
+    return f"ERROR: no skill named {name!r}; the skills you can load are: {available}"
 
 
 def with_catalog(tool: Tool, skills: Sequence[SkillMetadata]) -> Tool | None:

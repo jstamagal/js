@@ -167,7 +167,7 @@ def _skeleton(report: _Report) -> None:
         init = _git(directory, "init", "-q")
         if init.returncode != 0:
             detail = (init.stderr or init.stdout).strip() or f"exit {init.returncode}"
-            raise OSError(msgs.INIT_GIT_FAILED.text(error=detail))
+            raise OSError(msgs.GIT_INIT_FAILED.text(path=directory, error=detail))
         report.made.append(".git/")
     layer = directory / ".js"
     fresh = _make_dir(layer)

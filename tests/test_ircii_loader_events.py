@@ -180,7 +180,7 @@ def test_on_rejects_unknown_event_without_registering():
     result = setcmd.on_command(hooks, "nope echo no")
 
     assert result.changed is False
-    assert result.error == "unknown event: nope"
+    assert result.error and "nope" in result.error
     assert hooks.all() == events.EventHooks().all()
 
 

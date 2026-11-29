@@ -59,7 +59,7 @@ from .sanitize import text_or_default
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 MISSING_DEPS = (
-    "ERROR: the kernel tool needs the {missing} package{plural}, which {verb} not importable in this environment. They are the `kernel` extra in pyproject.toml: `just install` and `just sync` put it in this checkout's project venv, which the `js` on PATH runs and syncs on every start; a Termux install goes without it. The kernel cannot run until they are there; every other tool is unaffected."
+    "ERROR: the kernel tool cannot run: the {missing} package{plural} {verb} not installed in js's environment; `just sync` in the js checkout installs the `kernel` extra. Every other tool works."
 )
 
 # Names IPython and js put in the user namespace themselves (`tools` is the js

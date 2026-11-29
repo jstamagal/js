@@ -175,7 +175,7 @@ def render_tool_name_sections(text: str, present: Iterable[str], *, tool: str = 
     if "{{#" not in text:
         return text
     active = set(present)
-    label = f"{tool}: " if tool else ""
+    label = f"Tool description {tool}: " if tool else "A tool description: "
 
     def _resolve(m: re.Match) -> str:
         if m.group("bs") is not None:

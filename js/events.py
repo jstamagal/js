@@ -147,7 +147,7 @@ class EventHooks:
         event, suppress = parse_event_token(event_token)
         if event is None:
             clean = event_token.strip().lstrip("^").lower().replace("-", "_")
-            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(clean=clean))
+            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=clean, known=", ".join(CANONICAL_EVENT_NAMES)))
         text = handler.strip()
         if not text:
             raise ValueError(msgs.EVENT_HOOK_ON_NEEDS_A_HANDLER.format())
@@ -167,7 +167,7 @@ class EventHooks:
     def emit(self, event: str, **payload) -> EventEmission:
         name = normalize_event_name(event)
         if name is None:
-            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT_149.format(event=event))
+            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
         hooks = self.handlers_for(name)
         emission = EventEmission(event=name, payload=dict(payload), hooks=hooks)
         if self._dispatcher is None or not hooks:
@@ -226,7 +226,7 @@ class RefusableOnly:
     def emit(self, event: str, **payload) -> EventEmission:
         name = normalize_event_name(event)
         if name is None:
-            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT_149.format(event=event))
+            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
         if name in REFUSABLE_EVENTS:
             return self._hooks.emit(name, **payload)
         return EventEmission(event=name, payload=dict(payload), hooks=[])

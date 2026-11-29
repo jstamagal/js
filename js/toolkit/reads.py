@@ -211,7 +211,7 @@ class ReadLedger:
         None when it has."""
         with self._lock:
             if path not in self._read_paths:
-                return f'ERROR: You must read the file with the read tool before attempting to {action}.'
+                return f'ERROR: {path} has not been read in this session; read it before attempting to {action}.'
             known_hash = self._file_hashes.get(path)
             if content_hash is not None and known_hash != content_hash:
                 return (

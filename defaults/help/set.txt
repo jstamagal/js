@@ -150,7 +150,8 @@ EXTRA_PARAMS
     Free-form extra params passed through to the provider SDK.
 
 TURN_ROUNDS_MAX
-    Max tool calls per turn before the loop gives up. Also --max-turns.
+    Most model calls one turn makes; at this many the turn stops, and the
+    next message picks up from there. Also --max-turns.
 
 REPLY_TOOL_CALLS_MAX
     Maximum distinct tool calls accepted from one assistant message;
@@ -358,8 +359,8 @@ REQUEST_LOG
     call. This trace never prints to the terminal, only to the file.
 
 REQUEST_LOG_DIR
-    Directory for the debug autolog, one <chat>.log per chat; unset = the
-    chat's own directory.
+    Directory for the request trace REQUEST_LOG writes, one <chat>.log per
+    chat; unset = the chat's own directory, as its debug.log.
 
 TRANSCRIPT_LOG
     Append the visible terminal/TUI transcript to the chat's screen.log, or
@@ -397,30 +398,34 @@ EXEC_OUTPUT_MAX
     the model as a js-reminder on the next message. 0 keeps all.
 
 COMPACTION_AUTO
-    Automatic cache-aware context compaction.
+    on: older messages are summarized on their own as the context fills,
+    from COMPACTION_START_AT. off: only /compact summarizes.
 
 COMPACTION_LOG_DIR
-    Full compaction flight snapshots; unset = the chat's compactions/.
+    Directory for each compaction's flight log: the history before and
+    after, and the summary request's trace. Unset = the chat's
+    compactions/.
 
 CONTEXT_SIZE_PER_MODEL
-    Per-model context windows, keyed 'provider/model' or 'model'.
-    'provider/model' is the more specific. For surfaces models.dev has no
-    row for — a subscription endpoint serving the same model id as the
-    public API with a different usable window.
+    Per-model context windows, keyed 'provider/model' or 'model';
+    'provider/model' wins. For an endpoint models.dev has no row for, such
+    as a subscription endpoint serving a public model id with a different
+    usable window.
 
 CONTEXT_SIZE_UNKNOWN
     Window to assume ONLY for models whose size cannot be resolved. Unlike
-    context_window this does not override models that are known, so covering
-    one unknown model no longer shrinks every known one.
+    CONTEXT_SIZE it leaves every model whose size is known alone.
 
 COMPACTION_WARN_AT
-    Notify once when context reaches this fraction.
+    Fraction of the context at which js says once how full it is and when
+    auto-compaction starts.
 
 COMPACTION_START_AT
-    Auto-compact at this fullness fraction.
+    Fraction of the context at which auto-compaction starts.
 
 COMPACTION_FORCE_AT
-    Force compact at this fullness fraction.
+    Fraction of the context at which compaction runs even when it saves
+    less than COMPACTION_MIN_SAVINGS_TOKENS.
 
 COMPACTION_HEADROOM_TOKENS
     Extra input-token headroom reserved by preflight/mid-turn compaction.
@@ -658,13 +663,13 @@ TOOL_ERRORS_MAX
     told to stop retrying it; one more repeat ends the turn.
 
 LOOP_ATTEMPTS_MULTIPLIER
-    /loop with a count gives up after count times this many attempts.
+    --loop with a count gives up after count times this many attempts.
 
 LOOP_FAILURES_MAX
-    Consecutive failed /loop runs before the loop stops.
+    Failed --loop runs in a row before the loop stops.
 
 LOOP_BACKOFF_MAX
-    Longest pause between failed /loop runs, in seconds.
+    Longest pause between failed --loop runs, in seconds.
 
 TOOL_ARGUMENT_STRICT
     on: malformed tool arguments are refused instead of repaired.

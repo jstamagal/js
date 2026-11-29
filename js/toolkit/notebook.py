@@ -168,8 +168,8 @@ def read_view(target: Path, context: ToolContext) -> str | None:
     try:
         size = target.stat().st_size
         if size > context.max_file_bytes:
-            return (f"ERROR: file size ({size} bytes) exceeds the maximum allowed size of "
-                    f"{context.max_file_bytes} bytes")
+            return (f"ERROR: {target} is {size} bytes, over FILE_BYTES_MAX ({context.max_file_bytes}); "
+                    f"read a line range of its raw JSON instead.")
         data = read_regular_bytes(target)
     except OSError as exc:
         return f"ERROR: {exc}"

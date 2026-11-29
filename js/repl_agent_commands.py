@@ -21,9 +21,10 @@ from .toolkit import policy as tool_policy
 
 def _cmd_persona(arg: str, state: ReplState, cfg: Config) -> str | None:
     text = state.system
-    print(text[:2048])
-    if len(text) > 2048:
-        msgs.say(msgs.PERSONA_TRUNCATED, size=len(text))
+    shown = 2048
+    print(text[:shown])
+    if len(text) > shown:
+        msgs.say(msgs.PERSONA_TRUNCATED, shown=shown, size=len(text))
     return None
 
 
@@ -62,7 +63,7 @@ def _cmd_skill(arg: str, state: ReplState, cfg: Config) -> str | None:
     input line never reaches the table: it is a turn (see
     repl_commands.handle_command)."""
     if arg:
-        return msgs.SKILL_IS_A_TURN.said()
+        return msgs.SKILL_IS_A_TURN.said(name=arg.split(maxsplit=1)[0])
     _print_skill_catalog(state)
     return None
 
