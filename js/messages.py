@@ -1432,6 +1432,9 @@ MIGRATE_FAIL_TAKEN = Message("{path} is taken")
 MIGRATE_FAIL_GONE = Message("{path} is gone")
 MIGRATE_FAIL_NOT_EMPTY = Message("{path} is not empty")
 MIGRATE_FAIL_KIND = Message("no such step: {kind}")
+MIGRATE_REWRITE_UNRESOLVED = Message(
+    "The file matches neither version in the plan. Compare it with {backup} before retrying.")
+MIGRATE_INDEX_PATH = Message("The session index path crosses a symlink or leaves the home: {path}.")
 MIGRATE_INDEX_ASIDE = Message("Set aside the unreadable session index {path} in {backup}: {why}.")
 MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}; js migrate finishes, "
                               "js migrate --revert puts back.")

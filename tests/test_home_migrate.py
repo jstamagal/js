@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -451,3 +452,162 @@ def test_cache_quarantine_resumes_after_moving_the_database_before_its_sidecar(l
     assert home_migrate.revert(layer) == 0
     assert index.read_bytes() == b"not sqlite\x00"
     assert index.with_suffix(".sqlite-wal").read_text() == "sidecar"
+
+
+def test_revert_stops_when_an_unmarked_move_has_a_recreated_source(layer, monkeypatch):
+    source = layer.root / "commands"
+    target = layer.root / "etc/commands"
+    apply = home_migrate.apply
+
+    def stop_after_move(step, index, journal):
+        apply(step, index, journal)
+        if step.kind == "move" and step.path == str(source):
+            _write(source / "new.md", "new")
+            raise OSError("stopped before marking the move")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_after_move)
+        assert home_migrate.run(layer) == 1
+    assert home_migrate.revert(layer) == 1
+    assert not home_migrate.journals(layer)[0].reverted
+    assert (target / "go.md").read_text() == "Go.\n"
+    assert (source / "new.md").read_text() == "new"
+    source.rename(layer.root / "recreated-commands")
+    assert home_migrate.revert(layer) == 0
+    assert (source / "go.md").read_text() == "Go.\n"
+
+
+def test_partial_hard_link_rewrite_cannot_be_silently_reverted(layer, tmp_path, monkeypatch):
+    prompt = layer.root / "agents/mine/01-prompt.md"
+    alias = tmp_path / "alias.md"
+    os.link(prompt, alias)
+    before = alias.read_bytes()
+    replace = home_migrate._replace_file
+
+    def stop_during_write(path, data):
+        if path.name == prompt.name:
+            with path.open("r+b") as stream:
+                stream.write(data[:20])
+            raise OSError("interrupted in-place rewrite")
+        return replace(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_replace_file", stop_during_write)
+        assert home_migrate.run(layer) == 1
+    assert alias.read_bytes() != before
+    assert home_migrate.revert(layer) == 1
+    journal = home_migrate.journals(layer)[0]
+    assert not journal.reverted
+    (saved,) = (journal.directory / "before").glob("*-01-prompt.md")
+    assert saved.read_bytes() == before
+    alias.write_bytes(saved.read_bytes())
+    assert home_migrate.revert(layer) == 0
+    assert os.path.samefile(prompt, alias)
+    assert alias.read_bytes() == before
+
+
+@pytest.mark.parametrize("resume_first", [False, True])
+def test_clock_rollback_does_not_hide_an_unfinished_journal(layer, monkeypatch, resume_first):
+    monkeypatch.setattr(home_migrate.time, "strftime", lambda _fmt: "2026-11-30T00-00-00")
+    assert home_migrate.run(layer) == 0
+    _write(layer.root / "help/example", "new help")
+    monkeypatch.setattr(home_migrate.time, "strftime", lambda _fmt: "2026-11-29T00-00-00")
+    apply = home_migrate.apply
+
+    def stop_after_move(step, index, journal):
+        apply(step, index, journal)
+        if step.kind == "move":
+            raise OSError("stopped after the move")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_after_move)
+        assert home_migrate.run(layer) == 1
+    assert home.previous_layout() == []
+    assert cli.main(["--list-agents"]) == 2
+    if resume_first:
+        assert home_migrate.run(layer) == 0
+    assert home_migrate.revert(layer) == 0
+    assert (layer.root / "help/example").read_text() == "new help"
+    assert (layer.root / "etc/commands/go.md").is_file()
+
+
+def test_cache_through_symlink_parent_is_not_quarantined(tmp_path):
+    root = tmp_path / "profile"
+    paths.configure_home(root)
+    outside = tmp_path / "outside"
+    index = _write(outside / "sessions.sqlite", "not sqlite")
+    _write(root / "sessions/project/chat/session.jsonl")
+    (root / "cache").symlink_to(outside, target_is_directory=True)
+    assert home_migrate.run(Layer(root, True)) == 0
+    assert index.read_text() == "not sqlite"
+
+
+def test_malformed_wal_index_is_quarantined_byte_for_byte(layer):
+    index = layer.root / "cache/sessions.sqlite"
+    build = index.with_name("build.sqlite")
+    with closing(sqlite3.connect(build)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE sessions (wrong_column TEXT)")
+        db.commit()
+        original = {}
+        for suffix in ("", "-wal", "-shm"):
+            source = build.with_name(build.name + suffix)
+            dest = index.with_name(index.name + suffix)
+            shutil.copyfile(source, dest)
+            original[dest.name] = dest.read_bytes()
+    assert home_migrate.run(layer) == 0
+    journal = home_migrate.journals(layer)[0].directory
+    (backup,) = (journal / "invalid-index").iterdir()
+    assert {file.name: file.read_bytes() for file in backup.iterdir()} == original
+    assert home_migrate.revert(layer) == 0
+    assert {name: index.with_name(name).read_bytes() for name in original} == original
+
+
+def test_a_displaced_legacy_file_does_not_rewrite_its_winner(layer):
+    loser = _write(layer.root / "auth/shared", "$JS_HOME/work/loser\n")
+    _write(layer.root / "auth/extra", "extra")
+    # The wildcard rule routes this file to the same destination.
+    winner = _write(layer.root / "config/auth/shared", "$JS_HOME/work/winner\n")
+    before = loser.read_bytes()
+    assert home_migrate.run(layer) == 0
+    assert (layer.root / "etc/auth/shared").read_text() == "$JS_HOME/home/winner\n"
+    assert home_migrate.revert(layer) == 0
+    assert loser.read_bytes() == before
+    assert winner.read_text() == "$JS_HOME/work/winner\n"
+
+
+def test_a_quoted_colon_list_rewrites_each_reference(layer):
+    _write(layer.root / "state/agent with spaces/debug.log", "log")
+    _write(layer.root / "JS.md", 'PATH="/bin:$JS_HOME/commands:$JS_HOME/state/agent with spaces/debug.log:/usr/bin"\n')
+    assert home_migrate.run(layer) == 0
+    assert (layer.root / "JS.md").read_text() == (
+        'PATH="/bin:$JS_HOME/etc/commands:$JS_HOME/var/log/agent with spaces/events.jsonl:/usr/bin"\n'
+    )
+
+
+
+def test_resumed_quarantine_checks_the_moved_cache_parent(layer, tmp_path, monkeypatch):
+    index = layer.root / "cache/sessions.sqlite"
+    index.write_bytes(b"not sqlite")
+    apply = home_migrate.apply
+
+    def stop_before_index(step, index, journal):
+        if step.kind == "index":
+            raise OSError("stopped before opening the database")
+        apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_before_index)
+        assert home_migrate.run(layer) == 1
+
+    cache = paths.cache_root()
+    saved = cache.rename(cache.with_name("saved-cache"))
+    outside = tmp_path / "outside-cache"
+    outside_index = _write(outside / index.name, "another unreadable database")
+    cache.symlink_to(outside, target_is_directory=True)
+    assert home_migrate.run(layer) == 1
+    assert outside_index.read_text() == "another unreadable database"
+    assert (saved / index.name).read_bytes() == b"not sqlite"
+    cache.unlink()
+    saved.rename(cache)
+    assert home_migrate.run(layer) == 0
