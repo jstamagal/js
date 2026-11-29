@@ -557,13 +557,14 @@ def _bookkeeping(block: _Block, name: str, row: tuple[str, str], style: str = ""
 
 
 def _finished_brief(block: _Block, name: str, args: dict, output: ScreenResult, kind: str,
-                    preview: int, malformed: bool) -> None:
+                    preview: int, malformed: bool, can_unfold: bool) -> None:
     """A finished exchange at TOOLS_DISPLAY 1."""
     colours = block.theme
     shown = declared(name)
     command = kind == "command" or shown.result == "command"
     row = bookkeeping_row(name, args, output) if kind in ("bookkeeping", "agent") and not malformed else None
-    if row is not None:
+    show_details = output.bookkeeping is not None and output.bookkeeping.show_details
+    if row is not None and (can_unfold or not (output.failed or show_details)):
         _bookkeeping(block, name, row, colours.error if output.failed else colours.warn if output.answer else "")
         return
     if output.answer:
@@ -649,7 +650,7 @@ def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, l
 def render_exchange(name: str, args: dict | None, result: Any = None, *, level: int,
                     preview: int = 12, width: int | None = None, malformed: bool = False,
                     settings: Any = None, live: list[str] | None = None, elapsed: str = "",
-                    plain: bool = False) -> str:
+                    plain: bool = False, can_unfold: bool = True) -> str:
     """One tool exchange behind its rail. `result` None is a call still
     running: `live` is the tail of its output so far, `elapsed` how long it
     has run. `plain` is the exchange as text without colour, for
@@ -688,7 +689,7 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
     block.whole = level >= 3
     block.plain = plain
     if level == 1:
-        _finished_brief(block, name, args, output, call_kind(name, args, settings), preview, malformed)
+        _finished_brief(block, name, args, output, call_kind(name, args, settings), preview, malformed, can_unfold)
     else:
         _finished_full(block, name, args, output, level, preview, malformed)
     return block.render()

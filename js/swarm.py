@@ -522,6 +522,8 @@ def render(msgs: list[Msg], me: str) -> str:
 
 def roster(room: Room, me: str | None = None) -> str:
     """One line per member: name, you, asleep or working or silent at rollcall, what it holds."""
+    from .toolkit.presentation import BookkeepingText
+
     held: dict[str, list[str]] = {}
     for key, claim in room.claims().items():
         held.setdefault(claim["holder"], []).append(key)
@@ -543,11 +545,15 @@ def roster(room: Room, me: str | None = None) -> str:
             bits.append(msgs.SWARM_ROSTER_HOLDS.words(claims=", ".join(sorted(held[name]))))
         lines.append(" ".join(bits))
     bus_view(members=members)
-    return "\n".join(lines) or msgs.SWARM_ROSTER_EMPTY.format()
+    if not members:
+        return msgs.SWARM_ROSTER_EMPTY
+    return BookkeepingText("\n".join(lines), row=("", msgs.plural(len(members), "agent")))
 
 
 def board(room: Room) -> str:
     """The work board as the model and the operator read it."""
+    from .toolkit.presentation import BookkeepingText
+
     lines = []
     cells = room.cells()
     bus_view(tasks=[cell.as_dict() for cell in cells])
@@ -557,7 +563,9 @@ def board(room: Room) -> str:
         first = (c.result if c.status == "done" else c.body).strip().splitlines()
         if first:
             lines.append(f'    {first[0][:160]}')
-    return "\n".join(lines) or msgs.SWARM_BOARD_EMPTY.format()
+    if not cells:
+        return msgs.SWARM_BOARD_EMPTY
+    return BookkeepingText("\n".join(lines), row=("", msgs.plural(len(cells), "task")))
 
 
 class Agent:

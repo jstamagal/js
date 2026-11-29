@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from .. import jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
 from . import reads as _reads
-from .presentation import Presentation
+from .presentation import BookkeepingText, Presentation
 from .reads import ReadLedger
 from .undo import UndoStore, session_directory
 
@@ -553,7 +553,7 @@ def _with_notices(result: Any, notices: str) -> Any:
     if not isinstance(result, str):
         return result
     text = f"{result}\n{notices}"
-    return Output(text) if isinstance(result, Output) else text
+    return _replace_result_text(result, text)
 
 
 def _as_jail_shows(result: Any) -> Any:
@@ -569,7 +569,13 @@ def _as_jail_shows(result: Any) -> Any:
         shown = _jail.shown(result)
     if shown == result:
         return result
-    return Output(shown) if isinstance(result, Output) else shown
+    return _replace_result_text(result, shown)
+
+
+def _replace_result_text(result: str, text: str) -> str:
+    if isinstance(result, BookkeepingText):
+        return result.with_text(text)
+    return Output(text) if isinstance(result, Output) else text
 
 
 async def call_tool_async(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:

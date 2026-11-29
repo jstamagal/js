@@ -15,10 +15,11 @@ import pytest
 from repl_driver import run_async
 from test_runtime_offline_integration import model_text_result, model_tool_call_result
 
-from js import cli, runtime, settings, tool_display
+from js import cli, runtime, settings, swarm, tool_display, tool_errors
 from js.config import from_env
+from js.console import ToolTrace
 from js.control_sequences import SGR
-from js.toolkit import ToolContext, subagents, task_jobs
+from js.toolkit import ToolContext, call_tool, subagents, task_jobs
 from js.toolkit.registry import build_default_registry
 from js.toolkit.tool_screen import _declarations, call_kind, tool_output
 
@@ -63,6 +64,10 @@ def _rows(name: str, args: dict, result, level: int = 1, width: int = 120) -> li
     return [row for row in SGR.sub("", shown).split("\n") if row.strip()]
 
 
+def _launched_handle(receipt: str) -> str:
+    return receipt.splitlines()[-1].split()[1]
+
+
 def _until(check, what: str) -> None:
     deadline = time.monotonic() + 5
     while not check():
@@ -72,9 +77,9 @@ def _until(check, what: str) -> None:
 
 def test_each_task_action_is_one_row_naming_its_handle_with_its_result_folded(workers):
     ctx = _context()
-    first = task_jobs.STARTED_LINE.match(subagents.task(tasks=["alpha", LABEL], agent_id="coder", context=ctx))
-    second = task_jobs.STARTED_LINE.match(subagents.task(tasks=["gamma"], agent_id="reader", context=ctx))
-    job, other = first.group(1), second.group(1)
+    first = subagents.task(tasks=["alpha", LABEL], agent_id="coder", context=ctx)
+    second = subagents.task(tasks=["gamma"], agent_id="reader", context=ctx)
+    job, other = _launched_handle(first), _launched_handle(second)
     workers.gate("gamma").set()
     _until(lambda: not task_jobs.find(other, ctx.task_owner).running(), "the second task to finish")
 
@@ -112,7 +117,7 @@ def test_a_task_call_that_started_subagents_is_one_row_of_its_handles(workers):
     for name, args in (("task", {"tasks": ["alpha", "beta"], "agent_id": "coder"}),
                        ("coder", {"tasks": ["alpha", "beta"]})):
         started = subagents.task(context=ctx, agent_id="coder", tasks=args["tasks"])
-        job = task_jobs.STARTED_LINE.match(started).group(1)
+        job = _launched_handle(started)
         [row] = _rows(name, args, started)
         assert job in row and f"{job}.1" in row and f"{job}.2" in row and "coder" in row
 
@@ -123,6 +128,74 @@ def test_a_task_call_that_waited_still_shows_what_its_subagents_answered(workers
     result = subagents.task(context=_context(main=False), **args)
     assert result == "result of alpha"
     assert any("result of alpha" in row for row in _rows("task", args, result))
+
+
+@pytest.mark.parametrize("name", ["task", "coder"])
+def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch, name):
+    receipt = subagents.task(tasks=["alpha"], agent_id="coder", context=_context())
+    answer = f"{receipt.splitlines()[0]}\nThe nested worker confirmed the fix."
+
+    async def quote_receipt(*args, **kwargs):
+        return answer
+
+    monkeypatch.setattr(subagents, "_run_one_task_async", quote_receipt)
+    args = {"tasks": ["report"]}
+    ctx = _context(main=False)
+    handler = subagents.task if name == "task" else subagents.named_agent_tool(name).handler
+    if name == "task":
+        args["agent_id"] = "coder"
+    result = handler(context=ctx, **args)
+    assert result == answer
+    assert any("The nested worker confirmed the fix." in row for row in _rows(name, args, result))
+
+
+@pytest.mark.parametrize("action", ["poll", "wait"])
+def test_stdout_trace_keeps_completed_task_results(workers, capsys, action):
+    ctx = _context(main=False)
+    ctx.config.settings = {"TOOLS_DISPLAY": 1}
+    job = _launched_handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx))
+    workers.gate("alpha").set()
+    _until(lambda: not task_jobs.find(job, ctx.task_owner).running(), "the task to finish")
+    args = {"action": action, "handle": job}
+    result = subagents.task(context=ctx, **args)
+
+    ToolTrace(runtime.Telemetry(None)).result(ctx, "task", result, args=args, malformed=False, opened=None)
+
+    assert "result of alpha" in SGR.sub("", capsys.readouterr().out)
+    [folded] = _rows("task", args, result)
+    assert "result of alpha" not in folded
+
+
+def test_stdout_trace_keeps_bookkeeping_error_and_retry_count(capsys):
+    ctx = _context()
+    ctx.config.settings = {"TOOLS_DISPLAY": 1}
+    args = {"action": "wait"}
+    error = subagents.task(context=ctx, **args) + "\nThe caller can continue in a new turn."
+    result = tool_errors.ToolErrorTracker(limit=4).record("task", error)
+
+    ToolTrace(runtime.Telemetry(None)).result(ctx, "task", result, args=args, malformed=False, opened=None)
+
+    trace = SGR.sub("", capsys.readouterr().out)
+    assert "a finished task's result reaches you" in " ".join(trace.replace(tool_display.RAIL, "").split())
+    assert "The caller can continue in a new turn." in trace
+    assert "3 of 4 tries left" in trace
+
+
+@pytest.mark.parametrize("name,noun", [("who", "agent"), ("tasks", "task")])
+def test_swarm_rows_count_records_with_multiline_text(tmp_path, name, noun):
+    agent = swarm.Agent(tmp_path / "worker")
+    agent.room.claim("first line\nsecond line", agent.name)
+    agent.room.post_cell(agent.name, "real task\n#999 [open] title continuation")
+    ctx = _context()
+    ctx.swarm = agent
+    tool = build_default_registry(()).by_name[name]
+    result = call_tool(tool, {}, ctx)
+
+    [folded] = _rows(name, {}, result)
+    assert f"1 {noun}" in folded and f"2 {noun}s" not in folded
+    assert ("second line" if name == "who" else "#999 [open] title continuation") in "\n".join(
+        _rows(name, {}, result, level=3)
+    )
 
 
 def test_the_stock_setup_shows_every_bookkeeping_tool_as_its_own_row():

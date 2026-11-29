@@ -6,12 +6,11 @@ import time
 from dataclasses import replace
 from typing import Any
 
-from .. import messages as msgs
 from ..swarm import BROADCAST, CLAIM_TTL_S, Agent, board, bus_view, clock, expiry, roster
 from . import policy
 from .core import Tool
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation, Row, outcome, said_row
+from .presentation import Presentation, said_row
 
 _OFF_BUS = 'ERROR: this agent is not on a swarm bus (run it with python -m js.swarm run SPEC.json)'
 
@@ -199,24 +198,6 @@ def _tasks(context: Any = None) -> str:
     return board(agent.room)
 
 
-def _who_row(args: dict, text: str | None) -> Row:
-    """`who`'s row: how many agents are on the bus."""
-    if text is None:
-        return "", ""
-    members = [line for line in text.split("\n") if line.strip()]
-    if text.startswith("ERROR") or text.strip() == msgs.SWARM_ROSTER_EMPTY:
-        return "", outcome(text)
-    return "", msgs.plural(len(members), "agent")
-
-
-def _board_row(args: dict, text: str | None) -> Row:
-    """`tasks`' row: how many tasks the board holds."""
-    if text is None:
-        return "", ""
-    cells = [line for line in text.split("\n") if line.startswith("#")]
-    return "", msgs.plural(len(cells), "task") if cells else outcome(text)
-
-
 def tools() -> tuple:
     return (
         Tool("send", load_description("send"), _send, {
@@ -226,7 +207,7 @@ def tools() -> tuple:
                      "description": load_parameter_description('send', 'kind')},
         }, required=("to", "text"), source="swarm", presentation=Presentation(key=("to",), said="text")),
         Tool("who", load_description("who"), _who, {}, read_only=True, source="swarm",
-             presentation=Presentation(row=_who_row)),
+             presentation=Presentation(row=said_row())),
         Tool("claim", load_description("claim"), _claim, {
             "key": {"type": "string", "description": load_parameter_description('claim', 'key')},
             "ttl": {"type": "number", "description": load_parameter_description('claim', 'ttl', SECONDS=f"{CLAIM_TTL_S:g}")},
@@ -261,7 +242,7 @@ def tools() -> tuple:
             "result": {"type": "string", "default": "", "description": load_parameter_description('finish_task', 'result')},
         }, required=("id",), source="swarm", presentation=Presentation(said="result")),
         Tool("tasks", load_description("tasks"), _tasks, {}, read_only=True, source="swarm",
-             presentation=Presentation(row=_board_row)),
+             presentation=Presentation(row=said_row())),
     )
 
 

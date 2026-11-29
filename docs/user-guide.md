@@ -517,7 +517,9 @@ first line of a command, a URL). Exchanges stack with no blank row between.
   sent, any other tool its result, each cut at `TOOLS_PREVIEW_LINES` lines on
   the screen, where Ctrl-O shows the rest.
   A failed call shows its error, on its own row out of its fold; a quiet call
-  that answered no stays in its fold, its name there in amber.
+  that answered no stays in its fold, its name there in amber. In the
+  `js -p` trace, completed task replies and bookkeeping errors show their
+  details up to `TOOLS_PREVIEW_LINES`, with any retry count after the error.
 - `2` shows every call on its own with its program and the first
   `TOOLS_PREVIEW_LINES` lines of the result.
 - `3` shows every call with its whole result.
