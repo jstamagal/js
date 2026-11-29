@@ -269,12 +269,23 @@ def _is_checkpoint(text: str) -> bool:
     headings = []
     has_body = False
     fence = ""
+    in_comment = False
     for line in text.splitlines():
         line = line.strip()
         if fence:
             if line.startswith(fence) and not line.strip(fence[0]):
                 fence = ""
             continue
+        if in_comment:
+            _, end, line = line.partition("-->")
+            if not end:
+                continue
+            in_comment = False
+        if "<!--" in line and not line.lstrip().startswith(("```", "~~~")):
+            line = re.sub(r"<!--.*?-->", "", line)
+            line, start, _ = line.partition("<!--")
+            in_comment = bool(start)
+        line = line.strip()
         marker = re.match(r"`{3,}|~{3,}", line)
         if marker:
             fence = marker[0]

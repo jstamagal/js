@@ -159,7 +159,11 @@ def test_a_replay_answered_as_the_agent_is_not_the_summary(monkeypatch, tmp_path
 OUTLINE = "\n".join(f"## {heading}" for heading in compaction_summary._COMPACTION_HEADINGS)
 
 
-@pytest.mark.parametrize("reply", [OUTLINE, f"Here is the template:\n```markdown\n{OUTLINE}\n```"])
+@pytest.mark.parametrize("reply", [
+    OUTLINE, f"Here is the template:\n```markdown\n{OUTLINE}\n```",
+    OUTLINE + "\n<!-- Leave blank until filled in -->",
+    OUTLINE + "\n<!--\nLeave blank until filled in\n-->",
+])
 def test_empty_checkpoint_outline_falls_back_to_transcript(monkeypatch, tmp_path, reply):
     provider = _Provider(replay_reply=reply)
     cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
