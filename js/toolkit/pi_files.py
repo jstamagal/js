@@ -37,7 +37,6 @@ import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Lock
 from urllib.parse import unquote, urlsplit
 
 from .. import imagefit
@@ -49,7 +48,6 @@ from .presentation import Presentation
 
 _MAX_LINES = 2000
 _MAX_BYTES = 50 * 1024
-_MUTATION_LOCKS = tuple(Lock() for _ in range(64))
 _PATH_SPACES = str.maketrans(dict.fromkeys("\u00a0\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000", " "))
 _FUZZY_PUNCTUATION = {
     **dict.fromkeys(map(ord, "‘’‚‛"), "'"),
@@ -360,7 +358,7 @@ def pi_edit(path: str, edits: list[dict[str, str]], *, context: ToolContext) -> 
         return "ERROR: Edit tool input is invalid. edits must contain at least one replacement."
     try:
         target = _path(path, context, write=True)
-        with _MUTATION_LOCKS[hash(target) % len(_MUTATION_LOCKS)]:
+        with context.editing(target):
             try:
                 if not os.access(target, os.R_OK | os.W_OK):
                     code = "EACCES" if target.exists() else "ENOENT"
@@ -383,8 +381,8 @@ def pi_edit(path: str, edits: list[dict[str, str]], *, context: ToolContext) -> 
                 return f"ERROR: No changes made to {path}. {detail}"
             final = updated if original == normalized else _preserve_endings(original, changes)
             data = (bom + final).encode()
-            with context.snapshotting(target):
-                target.write_bytes(data)
+            context.snapshot(target)
+            target.write_bytes(data)
     except (OSError, ValueError) as exc:
         return f"ERROR: {exc}"
     return f"Successfully replaced {len(edits)} block(s) in {path}."
@@ -394,12 +392,12 @@ def pi_write(path: str, content: str, *, context: ToolContext) -> str:
     try:
         target = _path(path, context, write=True)
         data = content.encode()
-        with _MUTATION_LOCKS[hash(target) % len(_MUTATION_LOCKS)]:
+        with context.editing(target):
             if target.exists() and not target.is_file():
                 raise OSError(f"not a regular file: {target}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            with context.snapshotting(target):
-                target.write_bytes(data)
+            context.snapshot(target)
+            target.write_bytes(data)
     except (OSError, ValueError) as exc:
         return f"ERROR: {exc}"
     return f"Successfully wrote to {path}"

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
+from ..oslock import hold_edit_paths
 from . import reads as _reads
 from .presentation import Presentation
 from .reads import ReadLedger
@@ -464,9 +465,15 @@ class ToolContext(_turn_settings.ContextSettings):
         return self.undo.capture(path, self.reads.coverage(path))
 
     @contextmanager
+    def editing(self, *paths: Path):
+        """Hold paths before the chat index, from validation through the edit."""
+        with hold_edit_paths(*paths), self.undo.editing():
+            yield
+
+    @contextmanager
     def snapshotting(self, path: Path):
-        """Capture the path and hold the undo transaction through its edit."""
-        with self.undo.editing():
+        """Capture the path and keep it locked through its edit."""
+        with self.editing(path):
             self.snapshot(path)
             yield
 

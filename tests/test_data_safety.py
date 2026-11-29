@@ -7,6 +7,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -265,31 +266,110 @@ def test_undo_waits_for_another_context_to_finish_its_edit(tmp_path, monkeypatch
     assert writer.undo.count(target) == 0
 
 
-def test_guarded_write_checks_hash_after_waiting_for_undo(tmp_path, monkeypatch):
+@pytest.mark.parametrize("storage", ["shared", "separate", "read-only"])
+@pytest.mark.parametrize("append", [False, True])
+def test_guarded_write_checks_hash_after_waiting_for_undo(tmp_path, monkeypatch, storage, append):
     chat = _chat()
     target = tmp_path / "file"
     writer, undoer = ToolContext(cwd=tmp_path), ToolContext(cwd=tmp_path)
-    for ctx in (writer, undoer):
-        ctx.configure_snapshot_store(chat)
+    writer.configure_snapshot_store(chat)
+    undoer.configure_snapshot_store(_chat("-other") if storage == "separate" else chat)
+    if storage == "read-only":
+        real_open = os.open
+        index = chat.parent / paths.UNDO_INDEX
+
+        def read_only(path, flags, *args, **kwargs):
+            if path == index and flags & os.O_RDWR:
+                raise PermissionError("undo index is read-only")
+            return real_open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", read_only)
     target.write_text("before")
     undoer.snapshot(target)
     target.write_text("after")
     expected = fs.file_bytes.hash_bytes(b"after")
-    waiting = threading.Event()
-    indexed = writer.undo._indexed
+    restoring, proceed, writing_started = threading.Event(), threading.Event(), threading.Event()
+    put_in_place = fs._put_in_place
 
-    def starting_edit():
-        waiting.set()
-        return indexed()
+    def pause_restore(*args):
+        restoring.set()
+        assert proceed.wait(5)
+        return put_in_place(*args)
 
-    monkeypatch.setattr(writer.undo, "_indexed", starting_edit)
-    with ThreadPoolExecutor(1) as pool:
-        with undoer.undo.editing():
-            writing = pool.submit(fs.write, str(target), "stale", overwrite=True,
-                                  expected_hash=expected, context=writer)
-            assert waiting.wait(5)
-            fs.undo(str(target), context=undoer)
+    def write():
+        writing_started.set()
+        return fs.write(str(target), "stale", overwrite=True, append=append, expected_hash=expected, context=writer)
+
+    monkeypatch.setattr(fs, "_put_in_place", pause_restore)
+    with ThreadPoolExecutor(2) as pool:
+        undoing = pool.submit(fs.undo, str(target), context=undoer)
+        try:
+            assert restoring.wait(5)
+            writing = pool.submit(write)
+            assert writing_started.wait(5)
+            with pytest.raises(TimeoutError):
+                writing.result(timeout=0.1)
+        finally:
+            proceed.set()
+        undoing.result(timeout=5)
         assert writing.result(timeout=5).startswith("ERROR")
+    assert target.read_text() == "before"
+
+
+@pytest.mark.parametrize("append", [False, True])
+def test_hash_guard_does_not_recreate_a_file_removed_by_undo(tmp_path, append):
+    chat = _chat()
+    target = tmp_path / "file"
+    context = ToolContext(cwd=tmp_path)
+    context.configure_snapshot_store(chat)
+    fs.write(str(target), "first edit", context=context)
+    expected = fs.file_bytes.hash_bytes(target.read_bytes())
+    fs.undo(str(target), context=context)
+
+    result = fs.write(str(target), "stale", expected_hash=expected, append=append, context=context)
+
+    assert result.startswith("ERROR")
+    assert not target.exists()
+    assert context.undo.count(target) == 0
+
+
+def test_guarded_write_in_a_different_process_waits_for_undo(tmp_path, monkeypatch):
+    target = tmp_path / "file"
+    context = ToolContext(cwd=tmp_path)
+    context.configure_snapshot_store(_chat())
+    target.write_text("before")
+    context.snapshot(target)
+    target.write_text("after")
+    expected = fs.file_bytes.hash_bytes(b"after")
+    restoring, proceed = threading.Event(), threading.Event()
+    put_in_place = fs._put_in_place
+
+    def pause_restore(*args):
+        restoring.set()
+        assert proceed.wait(5)
+        return put_in_place(*args)
+
+    monkeypatch.setattr(fs, "_put_in_place", pause_restore)
+    with ThreadPoolExecutor(1) as pool:
+        undoing = pool.submit(fs.undo, str(target), context=context)
+        try:
+            assert restoring.wait(5)
+            child = _child(f"""
+                from pathlib import Path
+                from js import paths, session_store
+                from js.toolkit import ToolContext, fs
+                target = Path({str(target)!r})
+                writer = ToolContext(cwd=target.parent)
+                writer.configure_snapshot_store(session_store.claim(paths.sessions_root() / "-other", "repl"))
+                print("ready", flush=True)
+                print(fs.write(str(target), "stale", overwrite=True, expected_hash={expected!r}, context=writer))
+            """)
+            assert not select.select([child.stdout], [], [], 0.1)[0]
+        finally:
+            proceed.set()
+        undoing.result(timeout=5)
+    assert child.communicate(timeout=5)[0].startswith("ERROR")
+    assert child.returncode == 0
     assert target.read_text() == "before"
 
 

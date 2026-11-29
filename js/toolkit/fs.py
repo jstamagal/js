@@ -704,11 +704,12 @@ def write(file_path: str | None = None, content: str | None = None, overwrite: b
     else:
         text = content
     try:
-        with context.undo.editing():
-            result = _write_text(context, raw_path, text, overwrite=overwrite, expected_hash=expected_hash,
-                                 append=append and source is None)
+        result = _write_text(context, raw_path, text, overwrite=overwrite, expected_hash=expected_hash,
+                             append=append and source is None)
     except jail.JailError as exc:
         result = jail.Refusal(f"ERROR: {exc}")
+    except OSError as exc:
+        result = f"ERROR: {exc}"
     if not result.startswith("ERROR"):
         if source is not None:
             held.release(source)
@@ -728,18 +729,27 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     if not raw_path:
         return "ERROR: file_path is required"
     target = context.resolve_path(raw_path, write=True)
-    if target.exists() and context.write_require_overwrite and not overwrite and not append:
+    with context.editing(target):
+        return _write_target(context, raw_path, target, content, overwrite=overwrite,
+                             expected_hash=expected_hash, append=append)
+
+
+def _write_target(context: ToolContext, raw_path: str, target: Path, content: str, *, overwrite: bool,
+                  expected_hash: str | None, append: bool) -> str:
+    replacing = target.exists()
+    if not replacing and expected_hash is not None:
+        return f"ERROR: {target} does not exist, so it cannot match the expected hash. Nothing was written."
+    if replacing and context.write_require_overwrite and not overwrite and not append:
         return (
             f'ERROR: {raw_path} already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.'
         )
-    replacing = target.exists()
     if replacing:
         try:
             current = file_bytes.read_regular_bytes(target)
         except OSError as exc:
             return f"ERROR: {exc}"
         current_hash = file_bytes.hash_bytes(current)
-        if expected_hash:
+        if expected_hash is not None:
             if expected_hash.strip() != current_hash:
                 return f'ERROR: {target} has hash {current_hash}, not the expected {expected_hash.strip()}; nothing was written. Read it, then retry.'
         elif not append:
@@ -757,13 +767,13 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     appending = append and replacing
     written = current + data if appending else data
     try:
-        with context.snapshotting(target):
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if append:
-                with target.open("ab") as stream:
-                    stream.write(data)
-            else:
-                target.write_bytes(written)
+        context.snapshot(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if append:
+            with target.open("ab") as stream:
+                stream.write(data)
+        else:
+            target.write_bytes(written)
     except OSError as exc:
         return f"ERROR: {exc}"
     _view(path=str(target), before=current.decode("utf-8", errors="replace") if replacing else None,
@@ -790,7 +800,7 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
 def remove(path: str, permanent: bool | None = False, context: ToolContext | None = None) -> str:
     assert context is not None
     target = _resolve_path_no_follow(context, path, write=True)
-    with context.undo.editing():
+    with context.editing(target):
         if not target.exists() and not target.is_symlink():
             return f"ERROR: no such path: {target}"
         try:
@@ -827,11 +837,14 @@ def undo(path: str, context: ToolContext | None = None) -> str:
     context.invalidate_search_cache()
     # write/patch key snapshots under resolve_path (follows symlinks); remove keys
     # under the no-follow abspath. Try both so undo finds the snapshot either laid it.
-    with context.undo.editing():
-        target = context.resolve_path(path, write=True)
+    target = context.resolve_path(path, write=True)
+    no_follow = None
+    with contextlib.suppress(jail.JailError):
+        no_follow = _resolve_path_no_follow(context, path, write=True)
+    with context.editing(target, no_follow or target):
         try:
             if not context.undo.count(target):
-                target = _resolve_path_no_follow(context, path, write=True)
+                target = no_follow or _resolve_path_no_follow(context, path, write=True)
             with context.undo.restoring(target) as (found, previous):
                 if not found:
                     return f"ERROR: no snapshot available for {target}"

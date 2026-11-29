@@ -1,10 +1,11 @@
-"""Locks js takes from the kernel: `flock` on a file or directory that already
-exists and that the lock protects. There are no lock files.
+"""Locks js takes from the kernel with `flock`.
 
 - A chat's directory: a process in the chat holds it shared (`hold_chat`), a
   process that must be alone in it (a subagent or swarm worker, a rotation)
   holds it exclusive. A chat is live while its directory is locked (`locked`).
 - A chat's `session.jsonl`: the journal. Writers hold it exclusive.
+- A directory in the user's runtime area: serializes edits to paths assigned
+  to that directory, including paths that can be deleted or replaced.
 - The home's `var/sessions/` directory (`home_lock_target`): every process that
   starts or opens a chat holds it shared for as long as it runs
   (`hold_home`); `js init -b` takes it exclusive, so no chat starts while the
@@ -19,7 +20,10 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
+import hashlib
 import os
+import stat
+import tempfile
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -60,6 +64,26 @@ def held(path: Path, mode: int, *, wait: bool = True) -> Iterator[int]:
         yield fd
     finally:
         os.close(fd)
+
+
+@contextlib.contextmanager
+def hold_edit_paths(*paths: Path) -> Iterator[None]:
+    """Lock stable path buckets in order so aliases and collisions share a hold."""
+    uid = os.geteuid()
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+    root = runtime / f"js-edit-{uid}"
+    root.mkdir(mode=0o700, exist_ok=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+        raise PermissionError(errno.EACCES, "edit lock directory must be private", str(root))
+    names = (path.parent.resolve() / path.name for path in paths)
+    buckets = sorted({hashlib.sha256(os.fsencode(name)).hexdigest()[:2] for name in names})
+    with contextlib.ExitStack() as stack:
+        for bucket in buckets:
+            directory = root / bucket
+            directory.mkdir(mode=0o700, exist_ok=True)
+            stack.enter_context(held(directory, EXCLUSIVE))
+        yield
 
 
 def locked(path: Path) -> bool | None:

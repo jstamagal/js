@@ -448,6 +448,9 @@ its `undo.jsonl`, held through snapshot and edit or through selection, restore
 and consumption; its `workspace` record, held while an opener claims and publishes
 a workspace; and the home's `var/sessions/`, held shared by every process
 that starts a chat, for as long as it runs.
+File edits and undo also lock their paths through validation and mutation.
+Those locks use directories in the user's runtime area, shared across chats
+and independent of the undo index.
 Deleting `var/cache/` at any time loses only what js rebuilds.
 
 `js init -b` and `-a` hold `var/sessions/` alone through the check and the move,
