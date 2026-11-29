@@ -219,8 +219,9 @@ def _commit(args: argparse.Namespace, setup: Setup) -> int:
 
 
 def _agent_bench(args: argparse.Namespace, setup: Setup) -> int | None:
-    """The run's agent runs its NN-benchmark.md cases when it has some and no
-    system prompt flag or chat mode replaces its prompt; None otherwise."""
+    """Launch a benchmark agent's suite when no chat or session is selected."""
+    if args.session is not None or os.environ.get("JS_SESSION"):
+        return None
     try:
         agent = _invocation_agent(args, setup.sources)
         agent_dir = _paths.agent_dirs(agent)

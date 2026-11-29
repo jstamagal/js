@@ -33,28 +33,30 @@ js --bench benchmarks:web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
   `--bench is its own mode. Name the agent as --bench AGENT, without --agent or a built-in mode.`
 - Implicit bench wins even over `-p`; `--chat`, `--system-prompt`,
   `--system-prompt-file` or `--you-are` turn it off. `-p`, `-f` and stdin are
-  not benchmark input.
+  not benchmark input. Selecting a session uses the normal prompt or REPL path.
 - Used with it: `-m`, `-r`, `--max-out`, sampling flags, `-C DIR`, `--loop`
   (one suite is one count), `--json`/`--json-stream`, `-q`, `--stats-json`,
-  `--stats-csv`.
+  `--stats-csv`, `--no-save`.
 
 ## What runs, in order
 
-1. The system prompt is settled and expanded once (with
-   `BENCH_FRESH_DIR=benchmark`, again in each case directory).
+1. Model, tools and the system prompt source are resolved once. The system
+   prompt expands separately for setup and for each case in its working
+   directory, with its own session values.
 2. **The setup exchange**: the agent's `N-user.md`/`N-agent.md` files run
    once, exactly as at the start of any conversation (pairs fabricated,
    unpaired user files are live turns, `%%PROMPT%%` empty, control words
    end the setup early). When the agent has exchanges, the setup is saved
-   as its own chat.
+   as its own chat by default.
 3. For each case: a copy of the setup history, plus the case body expanded
    **now** (so `!{sh ...}` in a case runs per case, after setup), sent as one
-   user message. The model runs a full turn with the agent's tools. Cases
-   never see each other.
+   user message. The model runs a full turn with the agent's tools. Setup and
+   cases each have a tool context with its own kernel lifetime.
 
-Inline expansion in bench runs uses unsaved-run values: `%%CURRENT_SESSION%%`
-is empty, `%%CURRENT_SESSION_FULLPATH%%` is `/dev/null`, `%%JS_WORK%%` is the
-agent's `<home>/home/<agent>/`. `%%PROMPT%%` in a case body stays literal.
+Inline expansion and the shell tool use the same `JS_WORK` for each chat.
+With `--no-save`, `%%CURRENT_SESSION%%` is empty, `%%CURRENT_SESSION_FULLPATH%%`
+is `/dev/null`, and `JS_WORK` is the agent's `<home>/home/<agent>/`.
+`%%PROMPT%%` in a case body stays literal.
 
 Setup is how a benchmark gets a fixture: an inline block in a setup user
 file or in the system prompt builds it, and its stdout is what the model is
@@ -77,6 +79,8 @@ separates files between cases; it is not a sandbox.
   `bench-YYYY-MM-DD-HH-MM[-N]` name.
   Each case chat holds the setup messages, then its own turn; metadata
   records `"mode": "bench"`, the agent, model and command line.
+  With `--no-save` the setup and cases stay in memory and `session` is null
+  in the stats.
 - `--stats-json PATH`: `{agent, model, provider, benchmarks: [...], setup: {...}}`.
   Each case row: `name`, `prompt` (expanded), `max_tokens`, `ok`, `error`,
   `tools` (names in call order), `session`, `calls`, `ttft_s`, `wall_s`,
@@ -89,8 +93,8 @@ separates files between cases; it is not a sandbox.
 - Without either stats flag, a pretty JSON payload is printed on stdout after
   the cases (with `--json`/`--json-stream`, the payload comes in their
   envelope instead).
-- Give stats paths as absolute paths when `BENCH_FRESH_DIR` is on: a
-  relative one resolves in the directory the suite ends in.
+- Relative stats paths resolve from the directory where the suite starts,
+  including DIR under `-C`.
 
 stderr shows per case `bench NAME: <first line of prompt>` and
 `NAME: N tok  T tok/s  ttft Xms  wall Ys` (or `NAME: <error>`), and
@@ -112,9 +116,8 @@ less "$JS_HOME/var/sessions/<project>/<session>/session.txt"
 ```
 
 `--list-sessions --json` records carry `name`, `folder`, `path`, `agent`,
-`model`, `mode`, `cwd`, `user_turns`, `title`, `mtime`. Do not reopen a case
-chat with `js -a <bench agent> --session ...`: implicit bench wins and runs
-the suite again. Read its `session.txt` instead.
+`model`, `mode`, `cwd`, `user_turns`, `title`, `mtime`. To continue a case
+chat, use `js -a AGENT --session NAME` or choose the chat in the session picker.
 
 ## Shape of a good benchmark agent
 

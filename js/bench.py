@@ -34,10 +34,13 @@ from . import (
     transcript as transcript_mod,
 )
 from .config import (
+    Config,
     InvocationSources,
     events_log,
     validate_agent_id,
 )
+from .toolkit.core import ToolContext
+from .toolkit.subagents import close_child_tools
 
 
 class _BenchTools:
@@ -91,20 +94,17 @@ def run_agent_bench(agent: str, args: argparse.Namespace, sources: InvocationSou
     return run_bench(agent, model=args.model, reasoning=args.reasoning,
                      maxout=args.max_out, quiet=args.quiet, sources=sources,
                      stats_json=args.stats_json, stats_csv=args.stats_csv,
-                     debug=args.debug)
+                     debug=args.debug, save_session=not args.no_save)
 
 
 FRESH_DIR_MODES = ("off", "run", "benchmark")
 
 
 class _Place:
-    """The directory the run's tools and prompt directives work in. `enter`
-    makes a new directory and moves the process and the stock tool context
-    into it; `restore` puts both back where the run started."""
+    """Create and enter directories for a suite's prompt directives."""
 
     def __init__(self) -> None:
         self.start = Path.cwd()
-        self.context_start = runtime.T.STOCK_CONTEXT.cwd
 
     def enter(self, directory: Path) -> Path:
         candidate, n = directory, 1
@@ -116,12 +116,10 @@ class _Place:
                 n += 1
                 candidate = directory.with_name(f"{directory.name}-{n}")
         os.chdir(candidate)
-        runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
         return Path.cwd()
 
     def restore(self) -> None:
         os.chdir(self.start)
-        runtime.T.STOCK_CONTEXT.cwd = self.context_start
 
 
 def _run_dir_name(agent_id: str, model: str) -> str:
@@ -132,12 +130,12 @@ def _run_dir_name(agent_id: str, model: str) -> str:
 def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                maxout: int | None, quiet: bool, sources: InvocationSources,
                stats_json: str | None, stats_csv: str | None,
-               debug: bool = False) -> int:
+               debug: bool = False, save_session: bool = True) -> int:
     """Run an agent's NN-benchmark.md turns, each on a clean slate (fresh
     context), measuring TTFT / tok-s / turn time. The persona (NN-prompt.md +
     agent.yaml) is rebuilt into each benchmark's head; benchmarks never see
     each other. The setup exchange and each benchmark are saved as chats of
-    their own, kind `bench`, filed in the start directory's project: each
+    their own by default, kind `bench`, filed in the start directory's project: each
     one's session, screen log and request trace are in its directory.
 
     `BENCH_FRESH_DIR run` works in a new directory under the run's directory,
@@ -148,7 +146,7 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     try:
         return _run_bench(bench_agent, model=model, reasoning=reasoning, maxout=maxout, quiet=quiet,
                           sources=sources, stats_json=stats_json, stats_csv=stats_csv, debug=debug,
-                          place=place)
+                          save_session=save_session, place=place)
     finally:
         place.restore()
 
@@ -156,7 +154,7 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
 def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                maxout: int | None, quiet: bool, sources: InvocationSources,
                stats_json: str | None, stats_csv: str | None,
-               debug: bool, place: _Place) -> int:
+               debug: bool, save_session: bool, place: _Place) -> int:
     try:
         agent_id = validate_agent_id(bench_agent)
     except (ValueError, OSError) as e:
@@ -180,7 +178,7 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
         return 2
     try:
         settled = run_assembly.settle(cfg, model=model, reasoning=reasoning_override, config_pins=True,
-                                      expand_prompt=fresh == "off")
+                                      expand_prompt=False)
     except run_assembly.RunNotSettled as e:
         msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(cfg, e.cause) if e.loading else e.cause)
         return 2
@@ -207,67 +205,78 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                     model=cfg.model, provider=cfg.provider_id)
     # The resolved OUTPUT_TOKENS_MAX: agent.yaml's max_tokens is one of its layers.
     agent_default_max = cfg.max_output_tokens
-    system = settled.system
-    raw_spec = run_dir = None
+    run_dir = None
     if fresh != "off":
         try:
-            raw_spec = settled.prompt_spec
             run_dir = place.enter(place.start / _run_dir_name(agent_id, cfg.model))
             cfg = replace(cfg, project_dir=run_dir)
-            prompt_spec = run_assembly.expand(raw_spec, cfg)
-        except (run_assembly.RunNotSettled, OSError, ValueError) as e:
-            msgs.warn(msgs.FAILED, error=getattr(e, "cause", e))
+        except OSError as e:
+            msgs.warn(msgs.FAILED, error=e)
             return 2
-        system = prompt_spec.system
         if not quiet:
             msgs.warn(msgs.BENCH_DIRECTORY, name="run", directory=run_dir)
 
     live = getattr(cfg, "settings", {}) or {}
 
     class _Chat:
-        """One saved chat of the bench: its config, and the request trace
-        (system prompt, tools, messages, FLIGHT lines) and screen log in its
-        directory, like every other run's."""
+        """One setup or case, with its own tools and optional saved chat."""
 
-        def __init__(self) -> None:
-            session = session_store.claim(cfg.sessions_dir, "bench")
-            self.cfg = replace(cfg, session_file=session)
-            self.lease = session_catalog.acquire_session(session)
-            start = getattr(session_catalog.session_leases, "start", None) or {}
-            session_catalog.record_session_start(session, cwd=place.start, agent=agent_id, model=cfg.model,
-                                                 provider=cfg.provider_id, mode="bench",
-                                                 command=start.get("command"))
-            autolog = debug_trace.debug_autolog_path(self.cfg, live)
-            self.trace = debug_trace.open_debug_trace_sink([autolog] if autolog is not None else [])
-            self.screen = None
+        def __init__(self, turn_cfg: Config) -> None:
+            self.context = ToolContext(cwd=Path.cwd())
+            self.cfg = turn_cfg
+            self.lease = self.trace = self.screen = None
+            if save_session:
+                session = session_store.claim(cfg.sessions_dir, "bench")
+                self.cfg = replace(turn_cfg, session_file=session)
+                self.lease = session_catalog.acquire_session(session)
+                start = getattr(session_catalog.session_leases, "start", None) or {}
+                session_catalog.record_session_start(session, cwd=place.start, agent=agent_id, model=cfg.model,
+                                                     provider=cfg.provider_id, mode="bench",
+                                                     command=start.get("command"))
+                autolog = debug_trace.debug_autolog_path(self.cfg, live)
+                self.trace = debug_trace.open_debug_trace_sink([autolog] if autolog is not None else [])
 
         def telemetry(self, tools: _BenchTools):
             telemetry = runtime.Telemetry(
-                debug_log=events_log(self.cfg.session_file, agent_id) if cfg.debug_log else None)
+                debug_log=events_log(self.cfg.session_file, agent_id) if save_session and cfg.debug_log else None)
             telemetry.trace_sink = self.trace
             telemetry.event_observer = tools.event
-            transcript_mod.sync_transcript_sink(self.cfg, live, telemetry)
-            self.screen = transcript_mod.transcript_sink(telemetry)
+            if save_session:
+                transcript_mod.sync_transcript_sink(self.cfg, live, telemetry)
+                self.screen = transcript_mod.transcript_sink(telemetry)
             if events is not None:
                 telemetry.sink = output.Fanout(output.sink_of(telemetry), headless.OutputEvents(events))
             return telemetry
 
-        def save(self, messages: list[dict]) -> None:
-            memory.persist_messages(self.cfg.session_file, messages, stamp=memory.config_stamp(self.cfg))
+        def expand(self) -> P.PromptSpec:
+            spec = run_assembly.expand(prompt_spec, self.cfg)
+            if save_session:
+                memory.record_prompt_seen(self.cfg.session_file, spec.source)
+                memory.append_system_prompt(self.cfg.session_file, spec.system)
+            return spec
 
-        def close(self) -> None:
-            if self.screen is not None:
-                self.screen.close()
-            if self.trace is not None:
-                self.trace.close()
-            self.lease.release()
+        def finish(self, messages: list[dict]) -> None:
+            try:
+                if save_session:
+                    memory.persist_messages(self.cfg.session_file, messages, stamp=memory.config_stamp(self.cfg))
+            finally:
+                try:
+                    close_child_tools(self.context)
+                finally:
+                    if self.screen is not None:
+                        self.screen.close()
+                    if self.trace is not None:
+                        self.trace.close()
+                    if self.lease is not None:
+                        self.lease.release()
 
         @property
-        def name(self) -> str:
-            return session_store.display_name(self.cfg.session_file)
+        def name(self) -> str | None:
+            return session_store.display_name(self.cfg.session_file) if save_session else None
 
-    def turn_options(cap, calls):
+    def turn_options(chat: _Chat, cap, calls):
         options = settled.turn_kwargs(max_output_override=cap, call_stats=calls)
+        options["tool_context"] = chat.context
         if events is not None:
             options["event_sink"] = events.runtime_event
         return options
@@ -294,15 +303,14 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     started = time.time()
     setup_chat = None
     if prompt_spec.exchanges:
-        setup_chat = _Chat()
+        setup_chat = _Chat(cfg)
         try:
             telemetry = setup_chat.telemetry(setup_tools)
-            # Run as without a session, so what each benchmark starts from does
-            # not depend on the chat's name; the exchange is saved after.
             with redirect(setup_chat, telemetry):
+                setup_spec = setup_chat.expand()
                 owning_loop.run_owning_loop(agent_messages.initialize(
-                    cfg, prompt_spec, setup_messages, telemetry, save=False, trace_override=True,
-                    **turn_options(maxout if maxout is not None else agent_default_max, setup_stats),
+                    setup_chat.cfg, setup_spec, setup_messages, telemetry, save=False, trace_override=True,
+                    **turn_options(setup_chat, maxout if maxout is not None else agent_default_max, setup_stats),
                 ))
         except (KeyboardInterrupt, Exception) as e:
             if isinstance(e, KeyboardInterrupt):
@@ -312,8 +320,7 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             msgs.warn(msgs.FAILED, error=f"{type(e).__name__}: {e}")
             return 1
         finally:
-            setup_chat.save(setup_messages)
-            setup_chat.close()
+            setup_chat.finish(setup_messages)
 
     setup_row = None
     if setup_chat is not None:
@@ -333,28 +340,25 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
         else:
             eff_max = agent_default_max
         prompt_text = bench.prompt
-        bench_cfg, bench_system, directory = cfg, system, run_dir
+        bench_cfg, directory = cfg, run_dir
         messages = copy.deepcopy(setup_messages)
         call_stats: list[dict] = []
         tool_names = _BenchTools()
-        turn_kwargs = turn_options(eff_max, call_stats)
         ok, err = True, None
         t_wall = time.time()
-        chat = _Chat()
+        chat = None
         try:
+            if fresh == "benchmark":
+                directory = place.enter(run_dir / bench.name)
+                bench_cfg = replace(cfg, project_dir=directory)
+            chat = _Chat(bench_cfg)
             telemetry = chat.telemetry(tool_names)
             with redirect(chat, telemetry):
-                if fresh == "benchmark":
-                    directory = place.enter(run_dir / bench.name)
-                    bench_cfg = replace(cfg, project_dir=directory)
-                    bench_system = run_assembly.expand(raw_spec, bench_cfg).system
-                # The prompt is expanded as for a run without a session, so
-                # what the model is sent does not depend on the chat's name.
-                expand_cfg, bench_cfg = bench_cfg, replace(bench_cfg, session_file=chat.cfg.session_file)
+                bench_system = chat.expand().system
 
                 async def run_benchmark():
                     nonlocal prompt_text
-                    prompt_text = P.expand_agent_text(bench.prompt, expand_cfg)
+                    prompt_text = P.expand_agent_text(bench.prompt, chat.cfg)
                     if not quiet:
                         first = (prompt_text.splitlines() or [""])[0][:80]
                         msgs.warn(msgs.BENCH_START, name=bench.name, prompt=first)
@@ -363,7 +367,8 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                     if sink is not None:
                         sink.write_user(prompt_text)
                     await runtime.run_turn_async(
-                        bench_cfg, bench_system, messages, telemetry, trace_override=True, **turn_kwargs,
+                        chat.cfg, bench_system, messages, telemetry, trace_override=True,
+                        **turn_options(chat, eff_max, call_stats),
                     )
 
                 owning_loop.run_owning_loop(run_benchmark())
@@ -374,11 +379,11 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
         except Exception as e:  # noqa: BLE001
             ok, err = False, f"{type(e).__name__}: {e}"
         finally:
-            chat.save(messages)
-            chat.close()
+            if chat is not None:
+                chat.finish(messages)
         row = {
             "name": bench.name, "prompt": prompt_text, "max_tokens": eff_max,
-            "ok": ok, "error": err, "tools": tool_names.names, "session": chat.name,
+            "ok": ok, "error": err, "tools": tool_names.names, "session": chat.name if chat is not None else None,
             **stats.summarize_calls(call_stats, wall_s=time.time() - t_wall),
         }
         if directory is not None:
@@ -391,7 +396,9 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     payload = {"agent": agent_id, "model": cfg.model, "provider": cfg.provider_id, "benchmarks": rows}
     if setup_row is not None:
         payload["setup"] = setup_row
-    stats_ok = stats.write_requested(stats_json, stats_csv, payload, rows, announce=True)
+    stats_ok = stats.write_requested(place.start / stats_json if stats_json else None,
+                                     place.start / stats_csv if stats_csv else None,
+                                     payload, rows, announce=True)
     if events is not None:
         events.result = payload
     elif not stats_json and not stats_csv:
