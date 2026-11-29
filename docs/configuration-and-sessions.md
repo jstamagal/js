@@ -538,7 +538,10 @@ the new ones, through the same table, except that `~/.js/agents/...` and
 - git's pointers between a linked worktree and its repository (the
   worktree's `.git` file and the repository's `.git/worktrees/<id>/gitdir`),
   wherever the other side is;
-- the session index's paths, `sessions/` to `var/sessions/`.
+- the session index's paths, `sessions/` to `var/sessions/`, when the
+  database can be verified and updated. An unreadable index or one with
+  only content-based identity evidence is kept with its sidecars in the
+  journal so js can rebuild the cache.
 
 Session records, logs and agent workspaces are not rewritten. What the
 migration cannot place is listed and left as it is: a top-level entry of
@@ -551,10 +554,20 @@ The migration refuses while the home is in use: a chat in it held, another
 process with a file in it open, or one working in it (this process's
 ancestors aside). It holds `sessions/` and `var/sessions/` alone while it
 runs, so no js of either layout starts a chat. The journal,
-`var/lib/migrate/<time>/` in the home, holds the whole plan before the first
-step and a line for each step done; a run that stopped is finished by the
-next `js migrate`, and every step first looks whether its work is done
-already.
+`var/lib/migrate/<time>-<suffix>/` in the home, holds the whole plan before
+the first step and records progress in both directions. Startup blocks
+while a home migration or revert is unfinished. Run `js migrate` to resume
+an interrupted apply, or `js migrate --revert` to resume an interrupted
+revert. A revert stops at the first conflict and resumes there on retry.
+
+Journals from older release builds can lack evidence of which file or
+directory was moved. When the migration cannot verify a move, identify
+and restore the original to the source path named in the error, then retry
+`js migrate --revert` before starting a fresh migration. An interrupted
+apply on a filesystem that uses directory snapshots also requires a revert
+before a fresh migration. If an older build overwrote a journal or marked a
+revert complete despite conflicts, inspect the home and backups before
+retrying.
 
 The per-agent `var/cache/agents/<agent>/` directory is created when something
 is written there. The agent id is validated (`^[A-Za-z0-9_-]+$`) *before* any
