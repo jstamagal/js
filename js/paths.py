@@ -832,7 +832,6 @@ def layout_dirs() -> tuple[Path, ...]:
         global_skills_dir(),
         sessions_root(),
         logs_root(),
-        schedule_logs_dir(home()),
         cache_root(),
         var_lib_dir(),
         tmp_root(),

@@ -471,3 +471,77 @@ def test_after_a_start_init_makes_only_the_jsrc(where):
     laid = init_home.lay(home)
     assert laid.made_files == ["jsrc"] and laid.made_dirs == []
     assert init_home._made(laid) == "jsrc"
+
+
+@pytest.mark.parametrize("change", ["unlink", "truncate", "replace", "overwrite"])
+def test_confirmation_keeps_entire_home_if_published_archive_changes(where, monkeypatch, change):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"old")
+    (home / "etc" / "other").write_bytes(b"also archived")
+    before = _files(home)
+    moved = _moved(home)
+    archive = init_home.tarball_name(moved, home.parent)
+
+    def confirm(_moved):
+        if change == "unlink":
+            archive.unlink()
+        elif change == "truncate":
+            archive.write_bytes(b"")
+        elif change == "replace":
+            info = archive.stat()
+            replacement = archive.with_suffix(".new")
+            replacement.write_bytes(archive.read_bytes())
+            replacement.chmod(stat.S_IMODE(info.st_mode))
+            os.utime(replacement, ns=(info.st_atime_ns, info.st_mtime_ns))
+            replacement.replace(archive)
+        else:
+            info = archive.stat()
+            with archive.open("r+b") as stream:
+                stream.write(b"bad!")
+            os.utime(archive, ns=(info.st_atime_ns, info.st_mtime_ns))
+        return True
+
+    monkeypatch.setattr(init_home, "_delete_agreed", confirm)
+    assert _init(home, "-a") == 1
+    assert _files(moved) == before
+
+
+def test_archive_header_permissions_must_match_the_moved_file(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").chmod(0o600)
+    moved = _moved(home)
+    monkeypatch.setattr(init_home, "_written", lambda _staged: (moved / "jsrc").chmod(0o640))
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 1
+    assert stat.S_IMODE((moved / "jsrc").stat().st_mode) == 0o640
+    assert not init_home.tarball_name(moved, home.parent).exists()
+
+
+def test_archive_can_remove_both_names_of_a_hardlinked_symlink(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    first = home / "first-link"
+    first.symlink_to("missing-target")
+    os.link(first, home / "second-link", follow_symlinks=False)
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 0
+
+    moved = _moved(home)
+    assert not moved.exists()
+    with tarfile.open(init_home.tarball_name(moved, home.parent), "r:gz") as tar:
+        for name in ("first-link", "second-link"):
+            assert tar.getmember(f"{moved.name}/{name}").linkname == "missing-target"
+
+
+def test_startup_accepts_a_file_at_the_optional_schedule_log_path(where):
+    _work, home = where
+    assert _init(home) == 0
+    log_dir = paths.schedule_logs_dir(home)
+    log_dir.write_text("operator data")
+
+    assert _init(home) == 0
+    assert log_dir.read_text() == "operator data"
