@@ -335,7 +335,7 @@ def _sed_quits(options: list[str]) -> bool:
 # Commands that run the command after them and pass its exit on, and their
 # options that take a value.
 _WRAPPERS = {"env": {"-u", "--unset", "-C", "--chdir"}, "nice": {"-n", "--adjustment"},
-             "nohup": set(), "time": set(), "exec": set(), "stdbuf": {"-i", "-o", "-e"},
+             "nohup": set(), "time": set(), "exec": {"-a"}, "stdbuf": {"-i", "-o", "-e"},
              "timeout": {"-s", "--signal", "-k", "--kill-after"}}
 # Options of a program that take the next word as their value, skipped when
 # finding the program's subcommand (`git -C DIR grep`).
@@ -439,7 +439,8 @@ def answer(command: str, returncode: int, stderr_bytes: int, answers: Any) -> tu
     commands = _simple_commands(command)
     if not commands or any(join in (_PIPE_JOINS | {"||"}) for _, _, join in commands):
         return None
-    if stderr_bytes and len(commands) > 1:
+    # A glob can fail in the shell before the named command starts.
+    if stderr_bytes and (len(commands) > 1 or any(char in command for char in "*?[]{}~")):
         return None
     candidates: list[tuple[str, str]] = []
     for index, (raw, redirected, join) in enumerate(commands):
@@ -460,7 +461,7 @@ def answer(command: str, returncode: int, stderr_bytes: int, answers: Any) -> tu
             candidates.append(meaning)
         elif not (index == len(commands) - 1 and returncode == 1 and raw[0] == "echo" and candidates):
             return None
-    if candidates and all(meaning[1] == candidates[-1][1] for meaning in candidates):
+    if candidates and all(meaning == candidates[-1] for meaning in candidates):
         return candidates[-1]
     return None
 

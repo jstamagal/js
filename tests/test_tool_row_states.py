@@ -67,6 +67,9 @@ def test_an_exit_the_table_lists_is_an_answer_of_the_command_that_set_it(command
 
 
 @pytest.mark.parametrize("command, code, stderr_bytes", [
+    ("grep absent [invalid\n# trailing comment", 1, 20),
+    ("exec -a grep false", 1, 0),
+    ("grep absent /dev/null && git grep absent", 1, 0),
     ("rg zzz src", 2, 0),                        # rg's 2 is an error
     ("python t.py | tail -5", 1, 0),             # python is not in the table
     ("curl -fsSL URL | rg zzz", 1, 40),          # curl failed, rg searched nothing
