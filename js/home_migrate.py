@@ -264,14 +264,19 @@ def _target_prefix(base: Path, parts: tuple[str, ...]) -> tuple[Path, tuple[str,
 def map_rel(layer: Layer, rel: tuple[str, ...], *, named: bool) -> tuple[str, ...] | None:
     """Where the old path ``rel`` (components under the layer) is in the
     current layout, by the longest leading part of it a rule names; None when
-    no rule names it. With ``named``, a path the layout's links still reach
-    maps to itself."""
+    no rule names it. With ``named``, keep the layout's aliases. A parent
+    traversal through the old layout can also be rebased to a stable path."""
     parts = tuple(part for part in rel[:-1] if part != ".") + rel[-1:]
+    rebased = False
     if ".." in parts:
         prefix, tail = _target_prefix(layer.root, parts)
-        if not prefix.is_relative_to(layer.root):
-            return None
-        parts = prefix.relative_to(layer.root).parts + tail
+        if prefix.is_relative_to(layer.root):
+            relative = prefix.relative_to(layer.root)
+        else:
+            relative = Path(os.path.relpath(prefix, layer.root))
+        direct = relative.parts + tail or (".",)
+        rebased = direct != parts
+        parts = direct
     for length in range(len(parts), 0, -1):
         head = parts[:length]
         if length < len(parts):
@@ -286,9 +291,9 @@ def map_rel(layer: Layer, rel: tuple[str, ...], *, named: bool) -> tuple[str, ..
             if any(os.path.lexists(parent) and not _real_dir(parent) for parent in parents):
                 continue
             if named and not rule.named:
-                return rel
+                return parts if rebased else rel
             return _new_rel(rule, head) + parts[length:]
-    return None
+    return parts if rebased else None
 
 
 def _old_tops(layer: Layer) -> frozenset[str]:

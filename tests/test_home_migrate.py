@@ -387,6 +387,45 @@ def test_dot_components_do_not_select_a_rule_inside_a_moved_symlink(tmp_path):
     assert (root / "home/notes/n.md").resolve() == external_note
 
 
+@pytest.mark.parametrize("tail", [
+    "../../bin/target.md",
+    "../../agents/mine/target.md",
+    "../../logs/target.md",
+    "../../unmapped/target.md",
+    "../../../outside/target.md",
+    "../../../outside/link/../target.md",
+])
+def test_rebased_parent_traversal_reaches_original_bytes_after_apply_and_revert(tmp_path, tail):
+    root = paths.configure_home(tmp_path / "profile")
+    layer = Layer(root, True)
+    original = f"$JS_HOME/work/mine/{tail}"
+    prompt = _write(root / "agents/mine/ref.md", original + "\n")
+    _write(root / "work/mine/keep", "workspace")
+    _write(tmp_path / "outside/target.md", "decoy")
+    (tmp_path / "physical/nested").mkdir(parents=True)
+    (tmp_path / "outside/link").symlink_to(tmp_path / "physical/nested")
+    target = root / "work/mine" / tail
+    _write(target.resolve(), "original target bytes")
+    absolute = prompt.with_name("absolute")
+    absolute.symlink_to(target)
+
+    def contents(reference):
+        return Path(reference.replace("$JS_HOME", str(root), 1)).read_bytes()
+
+    assert contents(original) == absolute.read_bytes() == b"original target bytes"
+    assert home_migrate.run(layer) == 0
+    moved = root / "etc/agents/mine"
+    rewritten = (moved / prompt.name).read_text().strip()
+    assert rewritten.startswith("$JS_HOME/")
+    assert contents(rewritten) == (moved / absolute.name).read_bytes() == b"original target bytes"
+    assert not (root / "work").exists()
+
+    assert home_migrate.revert(layer) == 0
+    assert prompt.read_text() == original + "\n"
+    assert os.readlink(absolute) == str(target)
+    assert contents(original) == absolute.read_bytes() == b"original target bytes"
+
+
 def test_a_home_of_the_layout_before_stops_js_and_gets_no_skeleton(layer, capsys, monkeypatch):
     monkeypatch.chdir(layer.root)
     before = manifest(layer.root)
