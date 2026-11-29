@@ -225,6 +225,33 @@ def test_prune_reclaims_dead_owners_only_after_the_whole_tree_finishes(main):
     assert task_jobs.jobs(owner_id) == []
 
 
+def test_new_descendants_of_an_expired_tree_share_its_retention_and_owner_scope(main):
+    root = _complete(main)
+    for _ in range(task_jobs.KEEP_FINISHED_JOBS):
+        _complete(main)
+    owner = main.task_owner
+    assert task_jobs.find(root.id, owner) is None
+
+    child = ToolContext(cwd=main.cwd, task_depth=1, task_worker=root.workers[0])
+    descendant = _open(child, parent=child.task_worker, depth=1)
+    grandchild = _complete(child, parent=descendant.workers[0], depth=2)
+    for _ in range(task_jobs.KEEP_FINISHED_JOBS):
+        _complete(main)
+    assert task_jobs.find(descendant.id, owner) is descendant
+    task_jobs.finish(descendant, "late result")
+    assert task_jobs.find(root.id, owner) is None
+    assert task_jobs.find(descendant.id, owner) is descendant
+    assert task_jobs.find(descendant.id, child.task_owner) is descendant
+    assert task_jobs.find(grandchild.id, owner) is grandchild
+    assert task_jobs.find(descendant.id, "unrelated") is None
+
+    for _ in range(task_jobs.KEEP_FINISHED_JOBS):
+        _complete(main)
+    assert task_jobs.find(descendant.id, owner) is None
+    assert task_jobs.find(descendant.id, child.task_owner) is None
+    assert task_jobs.find(grandchild.id, owner) is None
+
+
 @pytest.mark.parametrize("action", ["kill", "pause", "resume", "send", "wait"])
 @pytest.mark.parametrize("handle", ["", "   ", "t1.", ".1", "t1.0", "t1.1.1", "t999999999"])
 def test_invalid_or_unavailable_handles_cannot_mutate_the_default_task(main, action, handle):

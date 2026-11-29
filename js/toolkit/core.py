@@ -332,6 +332,10 @@ class TurnStatus:
             setattr(self, name, spec.default)
 
 
+class _TaskOwnerLifetime:
+    """Shared by shallow copies of a task owner's context."""
+
+
 @dataclass
 class ToolContext(_turn_settings.ContextSettings):
     """Mutable state shared across tool calls in a js process. The per-turn
@@ -406,6 +410,8 @@ class ToolContext(_turn_settings.ContextSettings):
     # Names this context as the owner of the background tasks it starts; only
     # the owner can poll, wait on or kill them.
     task_owner: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
+    task_owner_lifetime: _TaskOwnerLifetime = field(default_factory=_TaskOwnerLifetime, repr=False, compare=False,
+                                                    kw_only=True)
     # The subagent (`task_jobs.Worker`) whose turns run on this context; the
     # tasks they start hang under it in the tree. None on the main agent.
     task_worker: Any = field(default=None, repr=False)

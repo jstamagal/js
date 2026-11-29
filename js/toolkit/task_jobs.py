@@ -414,6 +414,7 @@ class TaskJob:
         self.id = job_id
         self.owner = owner if isinstance(owner, str) else owner.task_owner
         self._owner_context = None if isinstance(owner, str) else weakref.ref(owner)
+        self._owner_lifetime = None if isinstance(owner, str) else weakref.ref(owner.task_owner_lifetime)
         self.agent_id = agent_id
         self.count = count
         self.depth = depth
@@ -441,7 +442,7 @@ class TaskJob:
         return not self.future.done()
 
     def owner_alive(self) -> bool:
-        return self._owner_context is None or self._owner_context() is not None
+        return self._owner_lifetime is None or self._owner_lifetime() is not None
 
     def mark_delivered(self) -> None:
         self.delivered = True
@@ -539,10 +540,12 @@ def _prune() -> None:
                    for job in tree for worker in job.workers):
                 continue
             live_jobs = [job for job in tree if job.owner_alive()]
-            if not live_jobs:
+            # A surviving worker can attach new jobs to an expired root.
+            # Its ancestry still gives the root owner access to those jobs.
+            if not live_jobs and not root.owner_alive():
                 for job in tree:
                     del _JOBS[job.id]
-            elif root in live_jobs and not any(_unread(job, job.owner) for job in live_jobs):
+            elif not any(_unread(job, job.owner) for job in live_jobs):
                 completed = max(job.finished_at or 0.0 for job in tree)
                 settled.setdefault(root.owner, []).append((completed, tree))
         for kept in settled.values():
