@@ -427,7 +427,7 @@ def test_startup_refuses_an_incomplete_migration_after_moves_finish(layer, monke
 
 
 @pytest.mark.parametrize("complete", [False, True])
-def test_release_journal_without_source_identities(tmp_path, complete):
+def test_release_journal_without_source_identities(tmp_path, complete, capsys):
     root = tmp_path / "legacy-release"
     paths.configure_home(root)
     layer = Layer(root, True)
@@ -445,23 +445,99 @@ def test_release_journal_without_source_identities(tmp_path, complete):
     journal, = home_migrate.journals(layer)
     assert journal.complete == complete
     assert journal.done == {0}
-    assert home_migrate.pending_command(layer) == (None if complete else "js migrate")
+    assert (home_migrate.startup_pending(layer) is None) == complete
     if not complete:
         before = manifest(root)
         assert cli.main(["--list-agents"]) == 2
+        assert "js migrate --revert" in capsys.readouterr().err
+        assert home_migrate.run(layer, dry_run=True) == 0
+        assert "js migrate --revert" in capsys.readouterr().out
         assert home_migrate.run(layer) == 1
         assert manifest(root) == before
 
+    before = manifest(root)
+    assert home_migrate.revert(layer, dry_run=True) == 0
+    assert "would refuse" in capsys.readouterr().out
+    assert manifest(root) == before
     assert home_migrate.revert(layer) == 1
-    assert home_migrate.pending_command(layer) == "js migrate --revert"
+    capsys.readouterr()
+    assert cli.main(["--list-agents"]) == 2
+    recovery = capsys.readouterr().err
+    assert "js migrate --revert" in recovery
+    assert str(source) in recovery and str(target) in recovery
     assert moved.read_text() == "original"
     assert not source.exists()
     moved.parent.rename(source)  # The operator has identified and restored the original.
     assert home_migrate.revert(layer) == 0
-    assert home_migrate.pending_command(layer) is None
+    assert home_migrate.startup_pending(layer) is None
     assert (source / moved.name).read_text() == "original"
     assert home_migrate.run(layer) == 0
     assert moved.read_text() == "original"
+
+
+@pytest.mark.parametrize("redirect", ["var", "var/lib/migrate", "etc", "var/cache"])
+def test_redirected_migration_destination_is_refused_before_writing(tmp_path, redirect, capsys):
+    root = paths.configure_home(tmp_path / "profile")
+    source = _write(root / "commands/go.md", "original")
+    _write(root / "logs/main.log", "original log")
+    _write(root / "sessions/project/chat/session.jsonl")
+    _write(root / "cache/sessions.sqlite")
+    outside = tmp_path / "outside"
+    _write(outside / "sentinel", "outside")
+    link = root / redirect
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside, target_is_directory=True)
+    before = manifest(root)
+    external = manifest(outside)
+    layer = Layer(root, True)
+
+    assert home_migrate.run(layer, dry_run=True) == 0
+    assert str(link) in capsys.readouterr().out
+    assert home_migrate.run(layer) == 1
+    assert manifest(root) == before
+    assert manifest(outside) == external
+    assert source.read_text() == "original"
+
+
+def test_destination_orphan_wal_is_kept_separate_from_moved_index(layer, tmp_path):
+    old = layer.root / "cache/sessions.sqlite"
+    target = layer.root / "var/cache/sessions.sqlite"
+    unrelated = tmp_path / "unrelated.sqlite"
+    with closing(sqlite3.connect(old)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+    shutil.copyfile(old, unrelated)
+    with closing(sqlite3.connect(unrelated)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("INSERT INTO sessions (path) VALUES ('unrelated')")
+        db.commit()
+        orphan_bytes = unrelated.with_suffix(".sqlite-wal").read_bytes()
+    wal = target.with_suffix(".sqlite-wal")
+    wal.write_bytes(orphan_bytes)
+
+    assert home_migrate.run(layer) == 0
+    journal, = home_migrate.journals(layer)
+    saved = journal.directory / "displaced/var/cache/sessions.sqlite-wal"
+    assert saved.read_bytes() == orphan_bytes
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT path FROM sessions").fetchall() == [
+            (str(layer.root.joinpath("var/sessions", *CHAT, "session.jsonl")),)
+        ]
+    assert home_migrate.revert(layer) == 0
+    assert wal.read_bytes() == orphan_bytes
+    assert not target.exists()
+    assert old.is_file()
+
+
+@pytest.mark.parametrize("destination_suffix", ["", "-shm"])
+def test_source_orphan_wal_does_not_join_destination_index(layer, destination_suffix):
+    source = layer.root / "cache/sessions.sqlite"
+    target = layer.root / "var/cache/sessions.sqlite"
+    source.rename(target.with_name(target.name + destination_suffix))
+    source.with_suffix(".sqlite-wal").write_bytes(b"orphan")
+    before = manifest(layer.root)
+
+    assert home_migrate.run(layer) == 1
+    assert manifest(layer.root) == before
 
 
 def test_only_live_chat_workspace_and_links_are_rewritten(layer):

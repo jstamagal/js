@@ -278,6 +278,14 @@ def _real_dir(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
 
 
+def _redirected_directory(path: Path, root: Path) -> Path | None:
+    """The first existing component that is not a real directory."""
+    for directory in (*reversed(path.parents), path):
+        if directory.is_relative_to(root) and os.path.lexists(directory) and not _real_dir(directory):
+            return directory
+    return None
+
+
 def _is_empty(path: Path) -> bool:
     with os.scandir(path) as entries:
         return next(entries, None) is None
@@ -413,6 +421,14 @@ class _Planner:
         self._add(Step("mkdir", str(path)))
         self._made.add(path)
 
+    def _check_destination(self, parent: Path) -> bool:
+        if (redirected := _redirected_directory(parent, self.layer.root)) is not None:
+            blocked = (redirected, msgs.MIGRATE_DESTINATION_DIRECTORY.text(path=redirected))
+            if blocked not in self.plan.blocked:
+                self.plan.blocked.append(blocked)
+            return False
+        return True
+
     def _planned_identity(self, path: Path) -> dict[str, int | str] | None:
         try:
             device, inode, handle = _identity(path)
@@ -465,6 +481,8 @@ class _Planner:
         self._made.discard(path)
 
     def _blocked(self, source: Path, target: Path) -> bool:
+        if not self._check_destination(target.parent):
+            return True
         try:
             info = os.lstat(source)
         except OSError as exc:
@@ -494,6 +512,8 @@ class _Planner:
                 self._rmdir(target)
                 self._move(source, target)
         elif merge > 0 and _real_dir(source) and self.is_dir(target):
+            if self.layer.is_home and source == self.layer.root / "cache":
+                self._separate_index_bundles(source, target)
             for child in _sorted_entries(source):
                 if not self._gone_at(Path(child.path), source):
                     self.move_tree(Path(child.path), target / child.name, merge - 1)
@@ -502,6 +522,17 @@ class _Planner:
             self._aside(target)
             self._dir(target.parent)
             self._move(source, target)
+
+    def _separate_index_bundles(self, source: Path, target: Path) -> None:
+        """Keep both caches' files together when merging their directories."""
+        old = source / "sessions.sqlite"
+        new = target / old.name
+        if os.path.lexists(old):
+            self._aside(new)
+        elif any(self.exists(member) for member in _index_files(new)):
+            for sidecar in _index_sidecars(old):
+                if os.path.lexists(sidecar):
+                    self.plan.blocked.append((sidecar, msgs.MIGRATE_INDEX_ORPHAN.text(path=sidecar)))
 
     def place(self, path: Path, rel: tuple[str, ...]) -> None:
         """Plan the old path ``path`` (``rel`` under the layer) by the table."""
@@ -551,7 +582,9 @@ class _Planner:
         """The home's skeleton, and the two links where their names are free."""
         if self.layer.is_home:
             for rel in _HOME_SKELETON:
-                self._dir(self.layer.root / rel)
+                path = self.layer.root / rel
+                if self._check_destination(path.parent):
+                    self._dir(path)
         for name, target in paths.LAYER_LINKS:
             link = self.layer.root / name
             if self.exists(link) or not self.exists(self.layer.root / target):
@@ -850,6 +883,8 @@ class _Planner:
         if (not _real_dir(old.parent) or old.is_symlink() or not old.is_file() or later is None or later == old
                 or not _real_dir(self.layer.root / "sessions")):
             return
+        if not self._check_destination(later.parent):
+            return
         for database in (old, later):
             for member in _index_files(database):
                 if member.is_symlink():
@@ -906,6 +941,9 @@ def _walk(top: Path, skip: set[Path], *, sessions: Path | None = None) -> Iterat
 def plan(layer: Layer, journal: Path | None = None) -> Plan:
     """The migration of ``layer`` as it stands; nothing is changed."""
     planner = _Planner(layer, journal or new_journal())
+    if (redirected := _redirected_directory(planner.plan.journal.parent, paths.home())) is not None:
+        planner.plan.blocked.append((redirected, msgs.MIGRATE_DESTINATION_DIRECTORY.text(path=redirected)))
+        return planner.plan
     planner.lay_out()
     planner.finish_layout()
     planner.fix()
@@ -998,12 +1036,21 @@ def _unfinished(layer: Layer) -> Journal | None:
     return None
 
 
-def pending_command(layer: Layer) -> str | None:
-    """The command that finishes an interrupted migration or revert."""
+def startup_pending(layer: Layer) -> msgs.Said | None:
+    """The startup warning for an interrupted home migration or revert."""
     journal = _unfinished(layer)
     if journal is None:
         return None
-    return "js migrate --revert" if journal.reverting else "js migrate"
+    if journal.reverting:
+        indices = _revert_indices(journal)
+        if indices:
+            steps = _with_prior_identities(journal.steps)
+            if reason := _legacy_revert_refusal(steps[indices[0]]):
+                return msgs.MIGRATE_STARTUP_RECOVERY.said(layer=layer.root, reason=reason)
+        return msgs.MIGRATE_REVERT_PENDING.said(layer=layer.root)
+    if reason := _resume_refusal(journal):
+        return msgs.MIGRATE_STARTUP_RECOVERY.said(layer=layer.root, reason=reason)
+    return msgs.MIGRATE_STARTUP_PENDING.said(layer=layer.root, command="js migrate")
 
 
 def _marks(journal: Path) -> list[str]:
@@ -1254,7 +1301,12 @@ def _index_backup(journal: Path, index: int) -> Path:
 
 
 def _index_files(path: Path) -> Iterator[Path]:
-    for suffix in ("", *_SQLITE_SIDES):
+    yield path
+    yield from _index_sidecars(path)
+
+
+def _index_sidecars(path: Path) -> Iterator[Path]:
+    for suffix in _SQLITE_SIDES:
         yield path.with_name(path.name + suffix)
 
 
@@ -1517,7 +1569,7 @@ def apply(step: Step, index: int, journal: Path) -> None:
             raise StepFailed(msgs.MIGRATE_ASIDE_UNTRACKED.text(path=path))
         if os.path.lexists(path):
             if kind == "move" and step.source_handle is None:
-                raise StepFailed(msgs.MIGRATE_MOVE_UNTRACKED.text(source=path, target=target))
+                raise StepFailed(msgs.MIGRATE_PLAN_UNTRACKED.text(source=path, target=target))
             _check_move_source(step, path, journal, target)
             _rename(path, target, onto_empty=step.before == "empty")
         elif os.path.lexists(target):
@@ -1878,27 +1930,52 @@ def _write_directory_seal(steps: list[Step], journal: Path) -> None:
     archive._fsync_dir(journal)
 
 
+def _check_resume(steps: list[Step], journal: Path, done: set[int]) -> bool:
+    """Verify what an apply can resume. True when only the completion mark remains."""
+    fallback = [step for step in steps if step.source_origin]
+    if fallback:
+        if done or _FALLBACK_STARTED in _marks(journal):
+            if len(done) == len(steps) and (journal / _FALLBACK_SEAL).is_file():
+                _verify_directory_seal(journal)
+                return True
+            raise StepFailed(msgs.MIGRATE_FALLBACK_INTERRUPTED.text())
+        for step in fallback:
+            origin = Path(step.source_origin)
+            if not _matches_source(step, _identity(origin)):
+                raise Changed(msgs.MIGRATE_MOVE_CHANGED.text(path=origin))
+    elif done:
+        _verify_resume(steps, journal, done)
+    return False
+
+
+def _resume_refusal(journal: Journal) -> str | None:
+    steps = _with_prior_identities(journal.steps)
+    try:
+        if _check_resume(steps, journal.directory, journal.done):
+            return None
+    except (OSError, ValueError) as exc:
+        return str(exc)
+    for index, step in enumerate(steps):
+        if index not in journal.done and step.source_handle is None:
+            if step.kind == "move":
+                return msgs.MIGRATE_PLAN_UNTRACKED.text(source=step.path, target=step.target)
+            if step.kind == "aside":
+                return msgs.MIGRATE_ASIDE_UNTRACKED.text(path=step.path)
+    return None
+
+
 def _carry_out(layer: Layer, steps: list[Step], journal: Path, done: set[int]) -> bool:
     """Each of ``steps`` not in ``done``, shown as it is done, and the journal
     marked complete at the end. A failed step leaves the journal open for retry."""
     steps = _with_prior_identities(steps)
-    fallback = [step for step in steps if step.source_origin]
+    fallback = any(step.source_origin for step in steps)
     try:
+        if _check_resume(steps, journal, done):
+            _mark(journal, "complete")
+            return True
         if fallback:
-            if done or _FALLBACK_STARTED in _marks(journal):
-                if len(done) == len(steps) and (journal / _FALLBACK_SEAL).is_file():
-                    _verify_directory_seal(journal)
-                    _mark(journal, "complete")
-                    return True
-                raise StepFailed(msgs.MIGRATE_FALLBACK_INTERRUPTED.text())
-            for step in fallback:
-                origin = Path(step.source_origin)
-                if not _matches_source(step, _identity(origin)):
-                    raise Changed(msgs.MIGRATE_MOVE_CHANGED.text(path=origin))
             _mark(journal, _FALLBACK_STARTED)
-        elif done:
-            _verify_resume(steps, journal, done)
-        with _tree_checks_after_snapshot(bool(fallback)):
+        with _tree_checks_after_snapshot(fallback):
             for index, step in enumerate(steps):
                 if index not in done:
                     _show(layer, step)
@@ -2104,6 +2181,10 @@ def _dry_run(layer: Layer, unfinished: Journal | None) -> int:
     tally = Tally()
     remaining: list[Step] = []
     if unfinished is not None:
+        if reason := _resume_refusal(unfinished):
+            msgs.say(msgs.MIGRATE_WOULD_REFUSE, reason=reason)
+            say_outside(layer)
+            return 0
         remaining = [step for index, step in enumerate(unfinished.steps) if index not in unfinished.done]
         msgs.say(msgs.MIGRATE_WOULD_RESUME, journal=unfinished.directory, count=len(remaining))
         for step in remaining:
@@ -2131,6 +2212,30 @@ def _dry_run(layer: Layer, unfinished: Journal | None) -> int:
     return 0
 
 
+def _revert_indices(journal: Journal) -> list[int]:
+    # The step after the last one done may have been under way.
+    reached = min(max(journal.done, default=-1) + 1, len(journal.steps) - 1)
+    return [index for index in range(reached, -1, -1) if index not in journal.undone]
+
+
+def _legacy_revert_refusal(step: Step) -> str | None:
+    if step.kind in ("move", "aside") and step.source_handle is None:
+        source, target = Path(step.path), Path(step.target)
+        if os.path.lexists(target) and not os.path.lexists(source):
+            return msgs.MIGRATE_MOVE_UNTRACKED.text(source=source, target=target)
+    return None
+
+
+def _show_revert(layer: Layer, journal: Journal, steps: list[Step], indices: list[int]) -> None:
+    msgs.say(msgs.MIGRATE_REVERT_DRY_HEAD, layer=layer.root, journal=journal.directory)
+    for index in indices:
+        step = steps[index]
+        _show(layer, step, undoing=True)
+        if reason := _legacy_revert_refusal(step):
+            msgs.say(msgs.MIGRATE_WOULD_REFUSE, reason=reason)
+            return
+
+
 def revert(layer: Layer, *, dry_run: bool = False) -> int:
     """`js migrate --revert`: undo the steps of ``layer``'s newest migration not
     reverted yet, last first."""
@@ -2141,13 +2246,10 @@ def revert(layer: Layer, *, dry_run: bool = False) -> int:
             if journal is None:
                 msgs.say(msgs.MIGRATE_NOTHING_TO_REVERT, layer=layer.root)
                 return 0
-            # The step after the last one done may have been under way.
-            reached = min(max(journal.done, default=-1) + 1, len(journal.steps) - 1)
-            indices = [index for index in range(reached, -1, -1) if index not in journal.undone]
+            indices = _revert_indices(journal)
+            steps = _with_prior_identities(journal.steps)
             if dry_run:
-                msgs.say(msgs.MIGRATE_REVERT_DRY_HEAD, layer=layer.root, journal=journal.directory)
-                for index in indices:
-                    _show(layer, journal.steps[index], undoing=True)
+                _show_revert(layer, journal, steps, indices)
                 return 0
             reason = in_use(layer)
             if reason is not None:
@@ -2160,7 +2262,6 @@ def revert(layer: Layer, *, dry_run: bool = False) -> int:
             with _tree_checks_after_snapshot(verified):
                 if not journal.reverting:
                     _mark(journal.directory, "reverting")
-                steps = _with_prior_identities(journal.steps)
                 sidecars = _recorded_index_sidecars(steps, journal.directory)
                 for index in indices:
                     step = steps[index]

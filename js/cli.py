@@ -446,8 +446,8 @@ def _startup(command: str | None = None) -> int | None:
 
     display_mod.blocking_stdio()
     layer = home_migrate.Layer(_paths.home(), True)
-    if pending := home_migrate.pending_command(layer):
-        msgs.warn(msgs.MIGRATE_STARTUP_PENDING, layer=layer.root, command=pending)
+    if pending := home_migrate.startup_pending(layer):
+        msgs.warn(pending.message, **pending.fields)
         return 2
     previous = _home.previous_layout()
     if previous:

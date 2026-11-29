@@ -541,7 +541,8 @@ the new ones, through the same table, except that `~/.js/agents/...` and
 - the session index's paths, `sessions/` to `var/sessions/`, when the
   database can be verified and updated. An unreadable index or one with
   only content-based identity evidence is kept with its sidecars in the
-  journal so js can rebuild the cache.
+  journal so js can rebuild the cache. Destination sidecars are set aside
+  with any displaced index, including when its database is already absent.
 
 Session records, logs and agent workspaces are not rewritten. What the
 migration cannot place is listed and left as it is: a top-level entry of
@@ -549,6 +550,8 @@ neither layout, a path written in a file that has no one place now (a bare
 `~/.js/state`), a moved Python virtual environment (its scripts name the old
 path; build it again), a theme the jsrc picks that no layer has. A mount
 point, or a move across filesystems, blocks the run: it would need a copy.
+A destination that crosses a symlink or another non-directory also blocks
+the plan before a journal is created.
 
 The migration refuses while the home is in use: a chat in it held, another
 process with a file in it open, or one working in it (this process's
@@ -561,7 +564,8 @@ an interrupted apply, or `js migrate --revert` to resume an interrupted
 revert. A revert stops at the first conflict and resumes there on retry.
 
 Journals from older release builds can lack evidence of which file or
-directory was moved. When the migration cannot verify a move, identify
+directory was moved. A dry run and startup report when an interrupted
+apply needs recovery. When the migration cannot verify a move, identify
 and restore the original to the source path named in the error, then retry
 `js migrate --revert` before starting a fresh migration. An interrupted
 apply on a filesystem that uses directory snapshots also requires a revert
