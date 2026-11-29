@@ -224,11 +224,10 @@ def apply_rewrite(call: events.HandlerCall | None, outcome: ExecOutcome) -> bool
     tool = str(call.emission.payload.get("name") or "the call")
     try:
         arguments = json.loads(outcome.stdout)
-    except ValueError as exc:
+        if not isinstance(arguments, dict):
+            call.refusal = f"ERROR: an on tool_call handler rewrote {tool} to a non-object: {type(arguments).__name__}"
+            return True
+        call.arguments = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
+    except (ValueError, RecursionError) as exc:
         call.refusal = f"ERROR: an on tool_call handler rewrote {tool} to invalid JSON: {exc}"
-        return True
-    if not isinstance(arguments, dict):
-        call.refusal = f"ERROR: an on tool_call handler rewrote {tool} to a non-object: {type(arguments).__name__}"
-        return True
-    call.arguments = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
     return True

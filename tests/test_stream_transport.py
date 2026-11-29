@@ -11,7 +11,7 @@ from contextlib import suppress
 import ai
 import pytest
 
-from js import model_client, stream_transport
+from js import logins, model_client, routing, stream_transport
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
@@ -225,11 +225,14 @@ def test_owned_iterator_closes_transport_even_if_iterator_teardown_fails():
     asyncio.run(drive())
 
 
-def test_model_calls_on_one_loop_share_one_http_client_per_sdk():
+def test_model_calls_on_one_loop_share_one_http_client_per_login_route():
+    openai = ("openai", "openai", None, "synthetic-key", ())
+    anthropic = ("anthropic", "anthropic", None, "synthetic-key", ())
+
     async def clients():
-        first = model_client._shared_http_client("openai")
-        again = model_client._shared_http_client("openai")
-        other = model_client._shared_http_client("anthropic")
+        first = model_client._shared_http_client(openai)
+        again = model_client._shared_http_client(openai)
+        other = model_client._shared_http_client(anthropic)
         await model_client.close_shared_http_clients()
         return first, again, other
 
@@ -237,7 +240,59 @@ def test_model_calls_on_one_loop_share_one_http_client_per_sdk():
     later, _again, _other = asyncio.run(clients())
     assert first is again and first is not other
     assert first.is_closed and later is not first
-    assert model_client._shared_http_client("openai") is None  # off a loop
+    assert model_client._shared_http_client(openai) is None  # off a loop
+
+
+def test_model_http_cookies_stay_on_their_login_route(monkeypatch):
+    import httpx2
+    import openai
+
+    def response(request):
+        return httpx2.Response(200, headers={"Set-Cookie": "sample=first; Path=/"})
+
+    def mock_client():
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(response))
+
+    monkeypatch.setattr(openai, "DefaultAsyncHttpxClient", mock_client)
+
+    base_url = "https://proxy.test/v1"
+    for name in ("first-proxy", "second-proxy"):
+        logins.save_login(logins.Login(
+            provider_id=name, sdk_provider_id="openai", provider_base_url=base_url,
+            provider_api_key="synthetic-login-key",
+        ))
+
+    def model(model_id, provider_id, key):
+        route = routing.resolve_model_route(
+            model_id, configured_provider_id=provider_id,
+            configured_api_key=key, explicit_model=True,
+        )
+        return model_client.resolve_model(
+            route.model, provider_id=route.provider_id, provider_base_url=route.base_url,
+            provider_api_key=route.api_key, provider_headers=route.headers,
+        )
+
+    async def drive():
+        try:
+            first = model("first-model", "first-proxy", "synthetic-generic")
+            shared = model("second-model", "first-proxy", "synthetic-generic")
+            other_login = model("first-model", "second-proxy", "synthetic-generic")
+            other_key = model("first-model", "first-proxy", "synthetic-other")
+            assert first.provider.api_key == shared.provider.api_key == "synthetic-generic"
+            assert other_login.provider.api_key == "synthetic-generic"
+            assert other_key.provider.api_key == "synthetic-other"
+            client = model_client._http_client(first)
+            await client.get(base_url)
+            assert model_client._http_client(shared) is client
+            assert client.build_request("GET", base_url).headers.get("cookie") == "sample=first"
+            for separate in (other_login, other_key):
+                assert model_client._http_client(separate).build_request(
+                    "GET", base_url,
+                ).headers.get("cookie") is None
+        finally:
+            await model_client.close_shared_http_clients()
+
+    asyncio.run(drive())
 
 
 def test_concurrent_requests_on_one_client_see_only_their_own_hooks():

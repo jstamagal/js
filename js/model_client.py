@@ -179,9 +179,11 @@ def resolve_model(
             if wire.reasoning_content
             else OpenAIChatCompletionsProtocol()
         )
+    route_headers = tuple(sorted((name.lower(), value) for name, value in _without_framing(headers).items()))
+    client_key = wire.sdk, wire.provider_id, provider_base_url, provider_api_key, route_headers
     provider = ai.get_provider(
         wire.sdk,
-        client=_shared_http_client(wire.sdk),
+        client=_shared_http_client(client_key),
         base_url=provider_base_url,
         # With no provider a missing key goes out as "" (a keyless local
         # server), never as the SDK's env key.
@@ -192,18 +194,18 @@ def resolve_model(
     return ai.Model(id=model_id, provider=provider)
 
 
-# One HTTP client per event loop and SDK, shared by every model call on the
-# loop: its connections stay open between calls, and the TLS setup (reading
-# the CA bundle, several milliseconds) is done once instead of per call. Each
-# call's hooks reach only its own requests (`stream_transport.own_responses`).
-# A client is closed with its loop's `close_shared_http_clients`, or dropped
-# with the loop.
-_shared_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, Any]] = weakref.WeakKeyDictionary()
+# Each event loop reuses HTTP connections and cookies within a login route.
+# The route includes credential headers for logins that authenticate via headers.
+# Request hooks remain local to the call (stream_transport.own_responses).
+_HttpClientKey = tuple[str, str | None, str | None, str | None, tuple[tuple[str, str], ...]]
+_shared_clients: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[_HttpClientKey, Any]
+] = weakref.WeakKeyDictionary()
 
 
-def _shared_http_client(sdk: str) -> Any:
-    """The running loop's HTTP client for ``sdk``'s provider SDK; None off a
-    loop or for an SDK js builds no client for (the provider builds its own)."""
+def _shared_http_client(key: _HttpClientKey) -> Any:
+    """Return the running loop's HTTP client for the login route."""
+    sdk = key[0]
     if sdk not in ("openai", "anthropic"):
         return None
     try:
@@ -215,13 +217,13 @@ def _shared_http_client(sdk: str) -> Any:
     for closed in [known for known in _shared_clients if known.is_closed()]:
         _shared_clients.pop(closed, None)
     clients = _shared_clients.setdefault(loop, {})
-    client = clients.get(sdk)
+    client = clients.get(key)
     if client is None or client.is_closed:
         if sdk == "openai":
             from openai import DefaultAsyncHttpxClient
         else:
             from anthropic import DefaultAsyncHttpxClient
-        client = clients[sdk] = DefaultAsyncHttpxClient()
+        client = clients[key] = DefaultAsyncHttpxClient()
     return client
 
 

@@ -90,10 +90,12 @@ def test_nested_agent_precedence_and_verbatim_tts(monkeypatch, tmp_path):
     directory.mkdir(parents=True)
     (directory / "agent.yaml").write_text("model: fallback-writer\n")
     (directory / "01-prompt.md").write_text("Whisper the directions.")
+    monkeypatch.setenv("JS_EXTRA_HEADERS", "x-js-scrub: off; X-Pool: writer")
     script = "  Hello!\n"
     def writer(**kw):
         assert kw["model_id"] == "per-run"
         assert kw["provider_base_url"] == "http://writer.test/v1"
+        assert kw["provider_headers"] == {"X-JS-Scrub": "on", "X-Pool": "writer"}
         assert kw["tools"] is None
         assert "Whisper the directions." in str(kw["messages"][0])
         return SimpleNamespace(text="Speak quietly.", finish_reason="stop")
