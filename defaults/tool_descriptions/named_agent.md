@@ -1,4 +1,4 @@
-Run the `{{AGENT_ID}}` agent as a subagent. Provide one or more task strings; the agent loads its own persona and selected tool surface. By default the call returns the subagents' handles at once and they run while you work; their result comes to you in a `<js-reminder>` when they finish. Watch, stop and talk to them with the `task` tool's list, poll, kill and send actions.
+Run the `{{AGENT_ID}}` agent as a subagent. Provide one or more task strings; the agent loads its own persona and selected tool surface. Where results come to you on their own (the main agent), the call returns the subagents' handles at once and they run while you work; their result comes to you in a `<js-reminder>` when they finish, so do not wait for it: carry on, or end your turn. Elsewhere the call waits for their result unless `background` is true. Watch, stop and talk to them with the `task` tool's list, poll, kill and send actions.
 
 <!--parameters-->
 
@@ -16,4 +16,4 @@ Reasoning effort for the subagent(s): minimal, low, medium, high, xhigh or max. 
 
 ### background
 
-true (the default for the main agent): return the handles at once while the subagents run. false: wait for their result.
+Where results come to you on their own (the main agent), ignored: calls always return the handles at once. Elsewhere (inside a subagent, or a main agent nothing hands results to): true returns the handles at once while the subagents run; false (the default) waits for their result.
