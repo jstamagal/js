@@ -5,6 +5,7 @@ finished by the next; and a revert that puts the tree back."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import sqlite3
@@ -960,6 +961,17 @@ def test_resume_follows_a_moved_entry_into_displaced(layer, monkeypatch, interru
     with monkeypatch.context() as patch:
         patch.setattr(home_migrate, "apply", stop_at_displacement)
         assert home_migrate.run(layer) == 1
+    journal = home_migrate.journals(layer)[0]
+    live = layer.root / "etc/auth/shared"
+    aside = next(step for step in journal.steps if step.kind == "aside" and step.path == str(live))
+    occupied = live if interruption == "before-aside" else Path(aside.target)
+    saved = occupied.rename(layer.root / "saved-original")
+    _write(occupied, "replacement")
+    assert home_migrate.run(layer) == 1
+    assert home_migrate.journals(layer)[0].done == journal.done
+    assert occupied.read_text() == "replacement"
+    occupied.rename(layer.root / "saved-replacement")
+    saved.rename(occupied)
     assert home_migrate.run(layer) == 0
     assert (layer.root / "etc/auth/shared").read_text() == "second"
     assert home_migrate.revert(layer) == 0
@@ -991,3 +1003,112 @@ def test_resume_refuses_a_pending_rewrite_through_an_untracked_completed_move(la
     assert home_migrate.run(layer) == 1
     assert not home_migrate.journals(layer)[0].complete
     assert prompt.read_bytes() == before
+
+
+@pytest.mark.parametrize("individual", [False, True])
+def test_older_index_step_requires_evidence_for_the_database(tmp_path, monkeypatch, individual):
+    root = paths.configure_home(tmp_path / "profile")
+    layer = Layer(root, True)
+    record = _write(root / "sessions/project/chat/session.jsonl")
+    source = root / "cache/sessions.sqlite"
+    target = root / "var/cache/sessions.sqlite"
+    source.parent.mkdir()
+    if individual:
+        _write(target.with_name("existing"))
+
+    def seed(path):
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE sessions (path TEXT UNIQUE)")
+            db.execute("INSERT INTO sessions VALUES (?)", (str(record),))
+
+    seed(source)
+    write_plan = home_migrate._write_plan
+    apply = home_migrate.apply
+
+    def old_plan(plan):
+        for step in plan.steps:
+            if step.kind == "index":
+                step.source_inode = step.source_device = None
+        write_plan(plan)
+
+    def stop_at_index(step, index, journal):
+        if step.kind == "index":
+            raise OSError("interrupted before updating the index")
+        apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_write_plan", old_plan)
+        patch.setattr(home_migrate, "apply", stop_at_index)
+        assert home_migrate.run(layer) == 1
+
+    saved = target.rename(root / "saved-database")
+    seed(target)
+    before = target.read_bytes()
+
+    def must_not_open(*args, **kwargs):
+        pytest.fail("migration opened the unverified SQLite file")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", must_not_open)
+        assert home_migrate.run(layer) == int(individual)
+        assert target.read_bytes() == before
+        if not individual:
+            assert home_migrate.revert(layer) == 0
+            assert source.read_bytes() == before
+    if individual:
+        target.rename(root / "saved-replacement")
+        saved.rename(target)
+        assert home_migrate.run(layer) == 0
+        with closing(sqlite3.connect(target)) as db:
+            assert db.execute("SELECT path FROM sessions").fetchall() == [
+                (str(root / "var/sessions/project/chat/session.jsonl"),)]
+        assert home_migrate.revert(layer) == 0
+        with closing(sqlite3.connect(source)) as db:
+            assert db.execute("SELECT path FROM sessions").fetchall() == [(str(record),)]
+
+
+def test_revert_preserves_replacement_in_displaced_files(layer):
+    original = _write(layer.root / "auth/shared", "first")
+    winner = _write(layer.root / "config/auth/shared", "second")
+    assert home_migrate.run(layer) == 0
+    journal = home_migrate.journals(layer)[0]
+    step = next(step for step in journal.steps if step.kind == "aside" and step.path.endswith("/etc/auth/shared"))
+    displaced = Path(step.target)
+    saved = displaced.rename(layer.root / "saved-displaced")
+    _write(displaced, "unrelated replacement")
+
+    assert home_migrate.revert(layer) == 1
+    assert displaced.read_text() == "unrelated replacement"
+    assert not original.exists()
+    displaced.rename(layer.root / "saved-replacement")
+    saved.rename(displaced)
+    assert home_migrate.revert(layer) == 0
+    assert original.read_text() == "first"
+    assert winner.read_text() == "second"
+
+
+@pytest.mark.parametrize("individual", [False, True])
+def test_revert_older_aside_uses_only_exact_earlier_move_identity(layer, individual):
+    original = _write(layer.root / "auth/shared", "first")
+    _write(layer.root / "config/auth/shared", "second")
+    dest = layer.root / "etc/auth/shared"
+    if individual:
+        _write(dest.with_name("existing"))
+    assert home_migrate.run(layer) == 0
+    journal = home_migrate.journals(layer)[0]
+    plan_file = journal.directory / home_migrate.PLAN_FILE
+    lines = plan_file.read_text().splitlines()
+    rows = [json.loads(line) for line in lines[1:]]
+    aside = next(row for row in rows if row["kind"] == "aside" and row["path"] == str(dest))
+    aside.pop("source_inode")
+    aside.pop("source_device")
+    plan_file.write_text(lines[0] + "\n" + "".join(json.dumps(row) + "\n" for row in rows))
+
+    assert home_migrate.revert(layer) == int(not individual)
+    if not individual:
+        backup = Path(aside["target"])
+        assert backup.read_text() == "first"
+        assert not original.exists()
+        backup.rename(dest)
+        assert home_migrate.revert(layer) == 0
+    assert original.read_text() == "first"

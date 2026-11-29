@@ -1442,6 +1442,13 @@ MIGRATE_MOVE_CHANGED = Message("The file identity at {path} changed. Set the rep
 MIGRATE_MOVE_UNTRACKED = Message(
     "The journal cannot verify what moved from {source} to {target}. Set any replacement aside, restore the verified original "
     "to {source}, and retry")
+MIGRATE_ASIDE_SOURCE = Message("the displaced entry has no on-disk source to verify")
+MIGRATE_ASIDE_UNTRACKED = Message(
+    "The journal cannot verify displaced data at {path}. Run js migrate --revert and restore verified originals where requested")
+MIGRATE_INDEX_IDENTITY = Message("Left session index {path} as it is because its journal cannot verify the database identity.")
+MIGRATE_INDEX_BACKUP_UNVERIFIED = Message(
+    "The journal cannot verify the database in {backup}. Restore the verified index and its sidecars to {path}, "
+    "then retry with the backup directory empty")
 MIGRATE_INDEX_UNTRACKED = Message("Left session index {path} as it is because its journal has no record of its changes.")
 MIGRATE_INDEX_ASIDE = Message("Set aside the unreadable session index {path} in {backup}: {why}.")
 MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}; js migrate finishes, "
