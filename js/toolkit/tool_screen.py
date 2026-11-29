@@ -11,7 +11,7 @@ from ..control_sequences import clean
 from . import outcome as _outcome
 from .core import for_model
 from .discovery import discovery_tool
-from .presentation import GENERIC, Presentation, listed_names
+from .presentation import GENERIC, Presentation, Row, listed_names, outcome
 from .registry import build_default_registry
 from .results import result_text
 
@@ -57,11 +57,13 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
     """What TOOLS_DISPLAY 1 shows of a call.
 
-    quiet    one row, and a run of them folds into one row per tool
-    command  its output while it runs, one row once it ends
-    diff     the change it made
-    agent    a subagent run: a row when it starts, its result when it ends
-    loud     its result
+    quiet        one row, and a run of them folds into one row per tool
+    bookkeeping  one row of its own (`Presentation.row`), its result folded
+    command      its output while it runs, one row once it ends
+    diff         the change it made
+    agent        a subagent run: a row when it starts, its result when it
+                 ends; one row when what it returns is the handles it started
+    loud         its result
     """
     args = args if isinstance(args, dict) else {}
     if name in listed_names(settings, "TOOLS_QUIET"):
@@ -71,7 +73,30 @@ def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
     shown = declared(name)
     if shown.quiet_when is not None and shown.quiet_when(args, settings):
         return "quiet"
+    if shown.row is not None and shown.row(args, None) is not None:
+        return "bookkeeping"
     return shown.kind
+
+
+def bookkeeping_row(name: str, args: dict | None, output: ScreenResult | None = None) -> Row | None:
+    """What the one row of a bookkeeping call says after the tool's name
+    (`Presentation.row`), running (``output`` None) or finished; a failed
+    call's outcome is its error. None when the call is not bookkeeping. A
+    named agent's tool starts subagents as the `task` tool does, and has its
+    row."""
+    args = args if isinstance(args, dict) else {}
+    row = declared(name).row
+    if row is None and isinstance(args.get("tasks"), list):
+        row = declared("task").row
+    if row is None:
+        return None
+    if output is None:
+        return row(args, None)
+    if output.failed:
+        running = row(args, None)
+        # Its mark and colour say it failed; the words say why.
+        return None if running is None else (running[0], outcome(output.text, drop="ERROR"))
+    return row(args, output.text)
 
 
 @dataclass

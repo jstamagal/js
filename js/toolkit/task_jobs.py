@@ -38,6 +38,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import os
+import re
 import secrets
 import threading
 import time
@@ -818,6 +819,11 @@ def pause_tree(target: TaskJob | Worker, paused: bool) -> list[Worker]:
 
 
 # -- what the caller reads ----------------------------------------------------------
+
+# The first line of `started_text`: the job's id, how many subagents of which
+# agent, and their handles.
+STARTED_LINE = re.compile(r"^task (\S+) started: (\d+) subagents? of agent `([^`]*)` \(([^)]*)\)")
+
 
 def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None = None,
                  left: int | None = None) -> str:

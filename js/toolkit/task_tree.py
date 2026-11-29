@@ -328,6 +328,6 @@ def pause_text(target: TaskJob | Worker, changed: list[Worker], paused: bool) ->
     if not changed:
         return f"{name}: nothing running to {'pause' if paused else 'resume'}"
     if paused:
-        return (f"pausing {name}: {len(changed)} subagent{'s' if len(changed) != 1 else ''} ({_named(changed)}) "
-                "hold at their next tool boundary, giving up their slots, until resumed")
+        return (f"pausing {name}: {len(changed)} subagent{'s' if len(changed) != 1 else ''} ({_named(changed)}); "
+                "they hold at their next tool boundary, giving up their slots, until resumed")
     return f"resumed {name}: {len(changed)} subagent{'s' if len(changed) != 1 else ''} ({_named(changed)}) carry on"

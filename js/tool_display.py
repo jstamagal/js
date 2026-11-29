@@ -25,7 +25,7 @@ from .display import Theme, render_console, setting, theme
 from .text_layout import TAB, block_width, cells, cut_points
 from .toolkit import outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
-from .toolkit.tool_screen import ScreenResult, call_kind, declared, tool_output
+from .toolkit.tool_screen import ScreenResult, bookkeeping_row, call_kind, declared, tool_output
 from .toolkit.tool_suites import display_name
 
 # Transcript marker for a tool exchange: typeable ASCII, one per exchange, so a
@@ -543,12 +543,29 @@ def _capped(block: _Block, rows: list[Any], limit: int, draw: Callable[[list[Any
     return min(limit, len(rows))
 
 
+# The cells a bookkeeping row's outcome takes at most.
+_OUTCOME_CELLS = 60
+
+
+def _bookkeeping(block: _Block, name: str, row: tuple[str, str], style: str = "") -> None:
+    """A bookkeeping call's one row: `mark [name] what-it-did  how-it-came-out`,
+    the outcome cut to `_OUTCOME_CELLS`."""
+    about, said = clean(row[0]), clean(row[1]).replace("\n", " ")
+    if cells(said) > _OUTCOME_CELLS:
+        said = said[:_OUTCOME_CELLS - 1].rstrip() + fset.setting_value("DISPLAY_ELLIPSIS")
+    block.header(name, None, about=about, rest=Text(said, style or block.theme.dim) if said else "")
+
+
 def _finished_brief(block: _Block, name: str, args: dict, output: ScreenResult, kind: str,
                     preview: int, malformed: bool) -> None:
     """A finished exchange at TOOLS_DISPLAY 1."""
     colours = block.theme
     shown = declared(name)
     command = kind == "command" or shown.result == "command"
+    row = bookkeeping_row(name, args, output) if kind in ("bookkeeping", "agent") and not malformed else None
+    if row is not None:
+        _bookkeeping(block, name, row, colours.error if output.failed else colours.warn if output.answer else "")
+        return
     if output.answer:
         # It worked and answered no: what the answer means, and the last line it printed.
         last = _last_line(output)
@@ -639,8 +656,9 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
     `for_transcript`: the same rows with no escape sequences in them.
 
     TOOLS_DISPLAY  1  what `call_kind` says of the call: a quiet call is one
-                      row, a command its last line, a patch its diff, anything
-                      else its result; a failure shows its error
+                      row, a bookkeeping call one row of its own, a command
+                      its last line, a patch its diff, anything else its
+                      result; a failure shows its error
                    2  the program and the first `preview` result lines
                    3  the program and every result line
     A long line wraps; none is cut.
@@ -652,6 +670,11 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
     if result is None:
         block = _Block(width or block_width(), colours, MARK)
         block.whole = level >= 3
+        row = (bookkeeping_row(name, args) if level == 1 and not malformed
+               and call_kind(name, args, settings) == "bookkeeping" else None)
+        if row is not None:
+            _bookkeeping(block, name, row)
+            return block.render()
         block.header(name, args, malformed=malformed,
                      tail=msgs.TOOL_RUNNING.body_runs(elapsed=elapsed) if elapsed else "")
         if level >= 2:

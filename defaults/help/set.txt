@@ -1078,8 +1078,11 @@ NET_DISPLAY
 
 TOOLS_DISPLAY
     Tool exchange display: 0 nothing; 1 what matters: quiet calls fold into
-    one row per tool, a command shows its output while it runs and one row
-    after, a patch shows its diff, a failure its error; 2 every call with
+    one row per tool, an agent's bookkeeping is one row of what it did and
+    how it came out: task's list, poll, wait, send, kill, pause and resume,
+    a task started, tasks, who, tool_discovery, skill, subscribe and
+    wake_me; a command shows its output while it runs and one row after, a
+    patch shows its diff, a failure its error; 2 every call with
     the first TOOLS_PREVIEW_LINES result lines; 3 every call whole. At 1 and
     2 in the async screen, the reasoning_toggle key, Ctrl-O, unfolds every
     folded row and preview to its whole form and folds it back. Under js -p
@@ -1089,7 +1092,8 @@ TOOLS_DISPLAY
 
 TOOLS_QUIET
     Tools whose calls TOOLS_DISPLAY 1 shows as one row and folds: a JSON
-    list of tool names.
+    list of tool names. A tool named here folds even when it is
+    bookkeeping with a row of its own.
 
 SHELL_QUIET
     Shell commands TOOLS_DISPLAY 1 treats as quiet, by first word or first

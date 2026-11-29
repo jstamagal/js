@@ -35,7 +35,7 @@ from ..usage import session_key
 from . import subagent_budget, task_jobs, task_tree
 from .core import CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation
+from .presentation import Presentation, Row, outcome
 from .sanitize import int_or_default, text_or_default
 from .terminal import close_terminal_sessions
 
@@ -1304,6 +1304,31 @@ def _task_params(flags: tuple[str, ...]) -> dict:
     return params
 
 
+def task_row(args: dict, text: str | None) -> Row | None:
+    """The `task` tool's row (`Presentation.row`): every action on the
+    caller's tree, and a run whose call returned the handles it started,
+    `run t3  2 × coder: t3.1, t3.2`. None for a run that waited and returned
+    its subagents' results, or that has not returned yet."""
+    action = _job_action(args.get("action"))
+    if action == "run":
+        started = task_jobs.STARTED_LINE.match(text or "")
+        if started is None:
+            return None
+        job, count, agent, handles = started.groups()
+        return f"run {job}", f"{count} × {agent}: {handles}"
+    handle = str(text_or_default(args.get("handle")) or "").strip()
+    about = f"{action} {handle}".strip()
+    if text is None:
+        return about, ""
+    started = task_jobs.STARTED_LINE.match(text)
+    if started is not None:
+        # A send to a finished subagent continues its session as a new task.
+        job, count, agent, handles = started.groups()
+        return about, f"started {job}: {count} × {agent}: {handles}"
+    # A reply names its target first: `task t3 …` for a task, `t3.1 …` for a subagent.
+    return about, outcome(text, drop="" if not handle else handle if "." in handle else f"task {handle}")
+
+
 def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
     """The task description's list of the agents for delegated work."""
     if not agents:
@@ -1323,6 +1348,6 @@ def tools(flags: tuple[str, ...] = ("model_override",),
             text,
             task,
             _task_params(flags),
-            presentation=Presentation(key=("agent_id",)),
+            presentation=Presentation(key=("agent_id",), row=task_row),
         ),
     )
