@@ -15,11 +15,16 @@ from .results import result_text
 
 
 @cache
+def stock_tools() -> tuple[Any, ...]:
+    """Every stock tool, as the stock registry builds it, and the discovery
+    tool. The discovery tool is bound to one turn's surface; this one is
+    built only for its declaration."""
+    return (*build_default_registry(()).tools, discovery_tool(None))
+
+
+@cache
 def _declarations() -> dict[str, Presentation]:
-    # The discovery tool is bound to one turn's surface; this one is built
-    # only for its declaration.
-    tools = (*build_default_registry(()).tools, discovery_tool(None))
-    return {tool.name: tool.presentation for tool in tools}
+    return {tool.name: tool.presentation for tool in stock_tools()}
 
 
 def declared(name: str) -> Presentation:

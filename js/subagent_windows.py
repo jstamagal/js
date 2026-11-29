@@ -24,11 +24,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
-import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from . import display, fset, messages as msgs, runtime, screen, screen_scrollback
+from . import fset, messages as msgs, runtime, screen, screen_scrollback
 from .toolkit import subagents
 
 
@@ -67,14 +66,8 @@ class SubagentWindow:
     def telemetry(self, debug_log: Any) -> Any:
         """A Telemetry whose answer, reasoning and tool exchanges draw in this window."""
 
-        loop, app, scrollback = self._owner.loop, self._owner.app, self.scrollback
-        out = screen._ScreenStdout(loop, scrollback, app, sys.__stdout__)
-        telemetry = runtime.Telemetry(debug_log=debug_log)
-        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, app, level)
-        telemetry.display_factory = lambda markdown: display.Display(
-            out.write, live=screen.ScreenLive(loop, scrollback, app) if markdown else None, flush=out.flush)
-        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback, app)
-        return telemetry
+        return screen.drawing_into(runtime.Telemetry(debug_log=debug_log), self._owner.loop, self.scrollback,
+                                   self._owner.app)
 
     def writing(self):
         """Send this context's prints to the window."""
@@ -106,6 +99,14 @@ class SubagentWindow:
 
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
+
+    def state(self) -> str:
+        """What the window list says of it: running, new or finished."""
+        if self.busy():
+            return msgs.WINDOW_STATE_RUNNING.words()
+        if self.fresh:
+            return msgs.WINDOW_STATE_NEW.words()
+        return msgs.WINDOW_STATE_FINISHED.words()
 
     def send(self, text: str) -> None:
         """A line typed in the window: queued while a turn runs, else a new
@@ -220,6 +221,8 @@ class SubagentWindows:
             return msgs.NO_SUCH_WINDOW.said(number=number)
         if view.owner is None:
             return msgs.WINDOW_AGENT_MAIN.said()
+        if not isinstance(view.owner, SubagentWindow):
+            return msgs.WINDOW_RUNS_NO_AGENT.said(number=number, what=view.owner.state())
         if view.owner.busy():
             return msgs.WINDOW_AGENT_BUSY.said(number=number, agent=view.owner.agent)
         view.owner.agent, view.owner.launch, view.owner._resume = agent, None, None
@@ -243,14 +246,7 @@ class SubagentWindows:
 
     def _row(self, view: screen.View) -> dict:
         owner = view.owner
-        if owner is None:
-            state = ""
-        elif owner.busy():
-            state = msgs.WINDOW_STATE_RUNNING.words()
-        elif owner.fresh:
-            state = msgs.WINDOW_STATE_NEW.words()
-        else:
-            state = msgs.WINDOW_STATE_FINISHED.words()
+        state = "" if owner is None else owner.state()
         return {
             "number": view.number,
             "name": view.name or (msgs.WINDOW_MAIN.words() if owner is None else ""),

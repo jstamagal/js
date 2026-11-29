@@ -4,35 +4,16 @@ own text."""
 
 from __future__ import annotations
 
-from string import Formatter
-
 import pytest
 
 from js import fset, messages as msgs
-
-_FORMATTER = Formatter()
 
 
 def _sample(entry: msgs.Message) -> dict:
     """A value for every field of ``entry``, each with a space in it where
     its spec takes text, so a field that is not the last is seen to stay one
     word."""
-    values: dict = {}
-    for name, spec, _conversion in entry.fields():
-        for _literal, nested, _spec, _conv in _FORMATTER.parse(spec):
-            if nested is not None:
-                values[nested] = 6
-    for index, (name, spec, conversion) in enumerate(entry.fields()):
-        if name in values:
-            continue
-        for candidate in (f"w{index} x{index}", 1234.5, 3):
-            try:
-                format(_FORMATTER.convert_field(candidate, conversion), _FORMATTER.vformat(spec, (), values))
-            except (ValueError, TypeError):
-                continue
-            values[name] = candidate
-            break
-    return values
+    return entry.sample_fields(lambda index, _name: f"w{index} x{index}")
 
 
 def _drawn(entry: msgs.Message, fmt: str, values: dict) -> str:

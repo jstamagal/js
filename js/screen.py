@@ -16,7 +16,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 from prompt_toolkit.application import Application, get_app, run_in_terminal
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER, EditingMode
 from prompt_toolkit.filters import (
@@ -43,9 +45,12 @@ from prompt_toolkit.layout import (
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import MultiColumnCompletionsMenu
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.layout.processors import HighlightIncrementalSearchProcessor
-from prompt_toolkit.output import ColorDepth
-from prompt_toolkit.styles import DynamicStyle, Style
+from prompt_toolkit.layout.screen import Screen, WritePosition
+from prompt_toolkit.output import ColorDepth, DummyOutput
+from prompt_toolkit.output.vt100 import _EscapeCodeCache
+from prompt_toolkit.styles import DynamicStyle, Style, default_ui_style, merge_styles
 from prompt_toolkit.widgets import SearchToolbar
 
 from . import (
@@ -514,6 +519,17 @@ class _ScreenStdout:
         self._app.invalidate()
 
 
+def drawing_into(telemetry, loop, scrollback: screen_scrollback.Scrollback, app):
+    """``telemetry`` with its answer, reasoning and tool exchanges drawn in
+    ``scrollback``, as a window other than the main one draws them."""
+    out = _ScreenStdout(loop, scrollback, app, sys.__stdout__)
+    telemetry.reasoning_factory = lambda level: ScreenReasoningDisplay(loop, scrollback, app, level)
+    telemetry.display_factory = lambda markdown: display.Display(
+        out.write, live=ScreenLive(loop, scrollback, app) if markdown else None, flush=out.flush)
+    telemetry.exchange_factory = lambda: ScreenExchange(loop, scrollback, app)
+    return telemetry
+
+
 class InputEditor:
     """The input line as a buffer the `:` ex line acts on."""
 
@@ -844,6 +860,55 @@ def build_app(
         min_redraw_interval=_redraw_interval(),
     )
     return app, scrollback
+
+
+class FixedOutput(DummyOutput):
+    """An output that writes nothing, ``columns`` by ``rows`` cells: what
+    `snapshot` paints an application on."""
+
+    def __init__(self, columns: int, rows: int) -> None:
+        self._size = Size(rows=rows, columns=columns)
+
+    def get_size(self) -> Size:
+        return self._size
+
+
+def snapshot(app: Application) -> str:
+    """What ``app`` paints on its output's cells (a `FixedOutput`), as text
+    with the escapes a 24-bit terminal gets, a line a row, blank rows at
+    the bottom dropped. The picker or the REPL screen itself, drawn into a
+    scrollback or a file. It paints on an event loop of its own, which the
+    background work a paint starts (a buffer loading its history) runs on,
+    so it is called from a thread that runs no loop."""
+    size = app.output.get_size()
+    painted = Screen()
+
+    async def paint() -> None:
+        with set_app(app):
+            app.layout.container.write_to_screen(
+                painted, MouseHandlers(), WritePosition(0, 0, size.columns, size.rows), "", False, None)
+            painted.draw_all_floats()
+        await asyncio.sleep(0)
+
+    asyncio.run(paint())
+    style = merge_styles([default_ui_style(), app.style])
+    escapes = _EscapeCodeCache(ColorDepth.DEPTH_24_BIT)
+    rows: list[str] = []
+    for y in range(size.rows):
+        cells = painted.data_buffer[y]
+        row, last, x = "", None, 0
+        while x < size.columns:
+            char = cells[x]
+            attrs = style.get_attrs_for_style_str(char.style)
+            if attrs != last:
+                row += fset.RESET + escapes[attrs]
+                last = attrs
+            row += char.char
+            x += max(char.width, 1)
+        rows.append(row + fset.RESET)
+    while rows and not fset.plain(rows[-1]).strip():
+        rows.pop()
+    return "\n".join(rows) + "\n"
 
 
 class capture_stdio:

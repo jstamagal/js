@@ -144,6 +144,11 @@ fset STARTUP_MODEL %C13Model:%C  $0-
 fset STARTUP_PROMPT %C13Prompt:%C $0-
 fset STARTUP_MEMORY %C13Memory:%C $0-
 
+# The gallery's headings and the label over each sample.
+fset GALLERY_GROUP %C12━━ $0 ━━%C $1-
+fset GALLERY_SECTION %C12── $0-%C
+fset GALLERY_ITEM %C14$0-%C
+
 # Failures: the glyph in red, palette slot 04.
 fset FAILED %C04%G%C $0-
 fset CLEARING_FLIGHT_FAILED %C04%G%C Tool-result clearing: flight log not opened: $0-

@@ -178,7 +178,7 @@ COMMANDS: dict[str, Command] = {verb: _ROWS[verb] for verb in (
     "model", "pick-model", "provider", "baseurl", "apikey", "login", "logout", "models",
     "reset", "wipe", "persona", "tools", "skill", "skills",
     "turns", "cost", "copy", "session", "name",
-    "jobs", "cancel", "window", "flush",
+    "jobs", "cancel", "window", "gallery", "flush",
     "compact", "compact-auto", "refresh-model-catalog", "quit",
     "cd", "add", "drop", "exec",
 )} | _ROWS

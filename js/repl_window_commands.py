@@ -1,5 +1,7 @@
 """The REPL's /window: ircII's window ops over the screen's windows
-(`screen.Windows`) and the subagents in them (`subagent_windows`).
+(`screen.Windows`) and the subagents in them (`subagent_windows`); and
+/gallery, which opens the window that draws one of everything js shows
+(`js.gallery`).
 
 `/window` takes a chain of ops, run in order on the current window, as ircII
 does: `/window new hide`, `/window 3 kill`. An op may be shortened to any
@@ -9,6 +11,7 @@ window current. With no ops it lists the windows."""
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -246,7 +249,8 @@ def _apply(run: _Run, steps: list[tuple[str, Any]]) -> msgs.Said | None:
     return None
 
 
-def _say_rows(rows: list[dict]) -> None:
+def say_rows(rows: list[dict]) -> None:
+    """`/window list`'s rows (`SubagentWindows.rows`)."""
     for row in rows:
         mark = (msgs.WINDOW_MARK_CURRENT.words() if row["current"]
                 else msgs.WINDOW_MARK_ACTIVE.words() if row["active"] else "")
@@ -268,10 +272,27 @@ def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     run = _Run(windows, agent, [])
     refused = _on_loop(lambda: _apply(run, steps))
     for rows in run.listed:
-        _say_rows(rows)
+        say_rows(rows)
     return refused
+
+
+def _cmd_gallery(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+    """`/gallery [group]...`: the gallery in its window, made current; with
+    no screen, printed."""
+    from . import gallery
+
+    groups, refused = gallery.parse_groups(arg.split())
+    if refused is not None:
+        return refused
+    if state.windows is None or state.windows.app is None:
+        text, _stage = gallery.render(groups, state.settings, keymap=state.keymap)
+        sys.stdout.write(msgs.for_stream(text))
+        sys.stdout.flush()
+        return None
+    return gallery.open_window(state, groups, _on_loop)
 
 
 COMMANDS: dict[str, Command] = {
     "window": Command(_cmd_window, "window [op [arg]]...", msgs.CMD_WINDOW),
+    "gallery": Command(_cmd_gallery, "gallery [group]...", msgs.CMD_GALLERY, complete="gallery"),
 }

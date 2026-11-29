@@ -77,6 +77,8 @@ class Scrollback:
         self.toggle_key = msgs.describe_keys(keys.ACTION_BY_NAME["reasoning_toggle"].keys[0])
         # Called after each change to the buffer's text (`Windows` marks activity with it).
         self.changed: Callable[[], None] | None = None
+        # The lines it keeps; None is SCROLLBACK_LINES_MAX, 0 or less keeps every line.
+        self.lines_max: int | None = None
 
     def append(self, text: str) -> None:
         self._pending += _drawable(text)
@@ -100,8 +102,11 @@ class Scrollback:
         return sum(block.unfolded_rows() for block in self._spans)
 
     def _set_text(self, text: str, cursor: int, *, follow: bool) -> None:
-        lines = text.split("\n")
-        trimmed = "\n".join(lines[-(int(fset.setting_value("SCROLLBACK_LINES_MAX")) + self._unfolded_rows()):])
+        limit = int(fset.setting_value("SCROLLBACK_LINES_MAX")) if self.lines_max is None else self.lines_max
+        trimmed = text
+        if limit > 0 and text.count("\n") >= limit:
+            lines = text.split("\n")
+            trimmed = "\n".join(lines[-(limit + self._unfolded_rows()):])
         removed = len(text) - len(trimmed)
         if removed:
             for block in self._spans:
@@ -117,6 +122,13 @@ class Scrollback:
 
     def flush(self) -> None:
         self._commit()
+
+    def clear(self) -> None:
+        """Drop every line and every block it holds."""
+        self._pending = ""
+        self._spans.clear()
+        self._answer = None
+        self._set_text("", 0, follow=True)
 
     def reasoning(self, level: int) -> ReasoningBlock:
         self.flush()
