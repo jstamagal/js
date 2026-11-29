@@ -1249,18 +1249,37 @@ def run(layer: Layer, *, dry_run: bool = False) -> int:
     return 0
 
 
+def _covers(remaining: list[Step]):
+    """Whether a step of a new plan is one of ``remaining`` steps of a journal
+    (the same kind on the same path), or lies under a path one of them moves
+    or sets aside whole."""
+    same = {(step.kind, step.path) for step in remaining}
+    moved = [Path(step.path) for step in remaining if step.kind in ("move", "aside")]
+
+    def covered(step: Step) -> bool:
+        path = Path(step.path)
+        return (step.kind, step.path) in same or any(path.is_relative_to(top) for top in moved)
+
+    return covered
+
+
 def _dry_run(layer: Layer, unfinished: Journal | None) -> int:
+    """What `run` would do: the steps an unfinished journal has left, then
+    those of a plan of the layer as it stands that they do not cover."""
     msgs.say(msgs.MIGRATE_DRY_HEAD, layer=layer.root)
     tally = Tally()
+    remaining: list[Step] = []
     if unfinished is not None:
-        msgs.say(msgs.MIGRATE_WOULD_RESUME, journal=unfinished.directory,
-                 count=len(unfinished.steps) - len(unfinished.done))
-        for index, step in enumerate(unfinished.steps):
-            if index not in unfinished.done:
-                tally.add(step)
-                _show(layer, step)
+        remaining = [step for index, step in enumerate(unfinished.steps) if index not in unfinished.done]
+        msgs.say(msgs.MIGRATE_WOULD_RESUME, journal=unfinished.directory, count=len(remaining))
+        for step in remaining:
+            tally.add(step)
+            _show(layer, step)
     the_plan = plan(layer)
+    covered = _covers(remaining)
     for step in the_plan.steps:
+        if covered(step):
+            continue
         tally.add(step)
         _show(layer, step)
     _say_left(layer, the_plan)

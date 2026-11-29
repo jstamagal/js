@@ -219,6 +219,36 @@ def test_a_migration_that_stopped_is_finished_by_the_next(layer, monkeypatch):
     assert "~/.js/home/mine" in (paths.global_agents_dir() / "mine" / "01-prompt.md").read_text()
 
 
+def test_the_dry_run_of_a_migration_that_stopped_lists_each_step_once(layer, monkeypatch, capsys):
+    real_apply = home_migrate.apply
+    calls = []
+
+    def stop_after_ten(step, index, journal):
+        calls.append(index)
+        if len(calls) > 10:
+            raise OSError("stopped")
+        real_apply(step, index, journal)
+
+    monkeypatch.setattr(home_migrate, "apply", stop_after_ten)
+    assert home_migrate.run(layer) == 1
+    monkeypatch.setattr(home_migrate, "apply", real_apply)
+    unfinished = home_migrate.journals(layer)[0]
+    remaining = [step for index, step in enumerate(unfinished.steps) if index not in unfinished.done]
+    # Written after it stopped: no step of its journal moves it.
+    _write(layer.root / "worktrees" / "late" / "notes.md")
+    capsys.readouterr()
+
+    assert home_migrate.run(layer, dry_run=True) == 0
+
+    shown = [line for line in capsys.readouterr().out.splitlines() if not line.startswith("***")]
+    steps = [line for line in shown if not line.startswith(" ")]
+    assert len(steps) == len(set(steps))
+    for step in remaining:
+        entry, fields = home_migrate.describe(layer, step)[0]
+        assert entry.line(**fields) in steps
+    assert any("worktrees" in line for line in steps)
+
+
 def test_a_held_chat_refuses_the_migration_and_nothing_moves(layer):
     before = manifest(layer.root)
     with oslock.hold_chat(layer.root.joinpath("sessions", *CHAT)):

@@ -476,7 +476,8 @@ holds no lock).
 `js migrate` (`js.home_migrate`) moves the home, or with `DIR` the project
 `.js/` in DIR, from the layout before `etc/`, `lib/` and `var/` into this one.
 `-n`/`--dry-run` prints every step and what it leaves, and changes nothing;
-`--revert` undoes the last migration of that layer, last step first. One table,
+for a run that stopped, the steps its journal has left, then only those of a
+new plan they do not cover. `--revert` undoes the last migration of that layer, last step first. One table,
 `HOME_RULES` (`PROJECT_RULES`), says where each old path goes:
 
 | before | now |
