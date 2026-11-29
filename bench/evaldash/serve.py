@@ -30,7 +30,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -52,9 +52,11 @@ class Follower:
         self.run = run
         self.offsets: dict[Path, int] = {}
         self.partial: dict[Path, bytes] = {}
+        self.ended = False
 
     def poll(self) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
+        updated_cells: set[str] = set()
         for path, cell in adapter.discover(self.run.run_dir):
             offset = self.offsets.get(path, 0)
             try:
@@ -66,9 +68,12 @@ class Follower:
                 self.partial.pop(path, None)
             if size == offset:
                 continue
-            with path.open("rb") as fh:
-                fh.seek(offset)
-                data = fh.read(size - offset)
+            try:
+                with path.open("rb") as fh:
+                    fh.seek(offset)
+                    data = fh.read(size - offset)
+            except OSError:
+                continue
             self.offsets[path] = offset + len(data)
             data = self.partial.pop(path, b"") + data
             *lines, rest = data.split(b"\n")
@@ -76,7 +81,15 @@ class Follower:
                 self.partial[path] = rest
             for line in lines:
                 events.extend(self.run.feed_line(cell, line.decode("utf-8", errors="replace")))
-        return events
+                if cell is not None and cell in self.run.timelines:
+                    updated_cells.add(cell)
+        if any(e["type"] == "end" for e in events):
+            self.ended = True
+            updated_cells.update(self.run.timelines)
+        if self.ended:
+            for cell in sorted(updated_cells):
+                events.extend(self.run.timelines[cell].finish())
+        return sorted(events, key=lambda event: event["t"])
 
 
 class EventLog:
@@ -176,7 +189,7 @@ def make_handler(dash: Dashboard) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(body)
 
         def _confined(self, root: Path, rel: str) -> None:
-            target = (root / rel).resolve()
+            target = (root / unquote(rel)).resolve()
             if not target.is_relative_to(root.resolve()):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return

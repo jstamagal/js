@@ -1,6 +1,7 @@
 .commandcode/
 .reasonix/
 *.html
+!/bench/evaldash/static/index.html
 .env
 *.yaml1
 my_*

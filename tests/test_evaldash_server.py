@@ -206,3 +206,104 @@ def test_export_writes_an_mp4_of_the_run(tmp_path):
     data = out.read_bytes()
     assert data[4:8] == b"ftyp"
     assert not list(run.glob(".*partial*"))
+
+
+def test_completed_poll_orders_and_settles_timelines(tmp_path):
+    (tmp_path / "rig.jsonl").write_text(
+        _rig_line(0, ev="run")
+        + _rig_line(100_000_000, ev="cell_start", cell="c01")
+        + _rig_line(400_000_000, ev="run_end")
+    )
+    timeline = tmp_path / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    timeline.write_text(
+        _rig_line(200_000_000, ev="key", key="a")
+        + _rig_line(250_000_000, ev="key", key=None)
+        + _rig_line(300_000_000, ev="pty_read", bytes=8)
+        + _rig_line(350_000_000, ev="commit")
+    )
+    follower = serve.Follower(adapter.Run(tmp_path))
+    events = follower.poll()
+    assert [e["t"] for e in events] == sorted(e["t"] for e in events)
+    assert [e["key"] for e in events if e["type"] == "latency"] == ["a"]
+    assert events[-1]["type"] == "rate"
+    assert events[-1]["fps"] == events[-1]["bps"] == 0
+    assert follower.run.bad_lines == 1
+    assert follower.poll() == []
+
+
+@pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")
+def test_live_and_replay_attribute_late_latency_and_refresh_video(served):
+    from playwright.sync_api import sync_playwright
+
+    run, base = served
+    (run / "rig.jsonl").write_text(
+        _rig_line(0, ev="run", actions=[{"id": "a", "label": "Action A"}])
+        + _rig_line(10_000_000, ev="cell_start", cell="c01")
+        + _rig_line(20_000_000, ev="action_start", cell="c01", action="a")
+        + _rig_line(40_000_000, ev="action_end", cell="c01", action="a")
+    )
+    timeline = run / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    with sync_playwright() as pw:
+        with pw.chromium.launch() as browser:
+            page = browser.new_page()
+            page.goto(base)
+            page.wait_for_selector("#actions li.done")
+            timeline.write_text(_rig_line(30_000_000, ev="key", key="q"))
+            page.wait_for_selector("#trail span")
+            assert page.locator("#chord .what").text_content() == "Action A"
+            page.locator("#btn-replay").click()
+            with timeline.open("a") as fh:
+                fh.write(_rig_line(70_000_000, ev="pty_read", bytes=1))
+                fh.write(_rig_line(100_000_000, ev="commit"))
+            page.wait_for_selector("#actions .flag")
+            assert page.locator("#trail .slow").count() == 1
+            page.locator("#btn-live").click()
+            assert page.locator("#actions .flag").text_content() == "⚑1"
+            assert page.locator("#video-link").is_hidden()
+            (run / serve.VIDEO_FILE).write_bytes(b"offline fixture")
+            page.wait_for_selector("#video-link")
+            assert page.locator("#video-link").get_attribute("href") == "/video.mp4"
+
+
+@pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")
+def test_export_frame_waits_for_screenshot_decode(served):
+    from base64 import b64decode
+
+    from playwright.sync_api import sync_playwright
+
+    run, base = served
+    (run / "rig.jsonl").write_text(
+        _rig_line(0, ev="run")
+        + _rig_line(0, ev="cell_start", cell="c01")
+    )
+    timeline = run / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    timeline.write_text(_rig_line(10_000_000, ev="screenshot", path="screen shot.png"))
+    png = b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII="
+    )
+    (timeline.parent / "screen shot.png").write_bytes(png)
+    with sync_playwright() as pw:
+        with pw.chromium.launch() as browser:
+            page = browser.new_page()
+            page.goto(base + "/api/info")
+            page.wait_for_function("""async () =>
+                (await (await fetch('/api/events')).json()).events.some(e => e.type === 'screen')
+            """)
+            held = []
+            page.route("**/screen%20shot.png", lambda route: held.append(route))
+            with page.expect_response("**/api/events"):
+                page.goto(base + "/?export=1")
+            page.wait_for_function("window.evaldashReady")
+            with page.expect_request("**/screen%20shot.png"):
+                page.evaluate("""() => {
+                    window.rendered = false;
+                    window.evaldash.renderAt(1).then(() => { window.rendered = true; });
+                }""")
+            assert not page.evaluate("window.rendered")
+            assert len(held) == 1
+            held[0].continue_()
+            page.wait_for_function("window.rendered")
+            assert page.locator("#shot").evaluate("(img) => img.naturalWidth") == 1

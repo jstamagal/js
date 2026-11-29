@@ -190,3 +190,29 @@ def test_sample_records_are_valid_json_lines(tmp_path):
         for line in path.read_text().splitlines():
             rec = json.loads(line)
             assert isinstance(rec["t_ns"], int) and rec["ev"]
+
+
+def test_expiry_precedes_a_late_commit(tmp_path):
+    tl = _timeline(tmp_path)
+    tl.feed({"t_ns": 0, "ev": "key", "key": "a"})
+    tl.feed({"t_ns": 10 * MS, "ev": "key", "key": "b"})
+    tl.feed({"t_ns": 20 * MS, "ev": "pty_read", "bytes": 1})
+    events = tl.feed({"t_ns": 2005 * MS, "ev": "commit"})
+    assert [e["key"] for e in _types(events, "latency")] == ["b"]
+    assert [e["count"] for e in _types(events, "no_frame")] == [1]
+
+
+def test_screen_text_respects_run_boundary(tmp_path):
+    run_dir = tmp_path / "run"
+    cell = run_dir / "cells" / "c01"
+    cell.mkdir(parents=True)
+    (run_dir / "shared.txt").write_text("grid")
+    (cell / "outside.txt").symlink_to(tmp_path / "outside.txt")
+    run = adapter.Run(run_dir)
+
+    def dump(path):
+        return run.feed_line("c01", json.dumps({"t_ns": 1, "ev": "dump", "path": path}))
+
+    assert dump("../../shared.txt")[0]["text"] == "grid"
+    assert dump("outside.txt") == []
+    assert run.bad_lines == 1
