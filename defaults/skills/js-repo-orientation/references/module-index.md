@@ -44,7 +44,7 @@ Two searches find most things faster than this index:
 | `js/bench.py` | `js --bench AGENT`: an agent's benchmark cases, one row each; each case, and the setup when the agent has setup exchanges, is a saved chat. |
 | `js/stats.py` | Turn-stat aggregation, JSON/CSV for `--bench` and `--stats-json/--stats-csv`. |
 | `js/commit_cli.py` | `js --commit [DIR]`: snapshot the worktree, survey, run the commit agent. |
-| `js/commit_helper.py` | `python -m js.commit_helper -C DIR survey|stage <file> <hunks|all>|commit <msgfile>`: the deterministic staging the commit agent drives. |
+| `js/commit_helper.py` | `python -m js.commit_helper -C DIR survey\|stage <file> <hunks\|all>\|commit <msgfile>`: the deterministic staging the commit agent drives. |
 | `js/acp_agent.py` | ACP v1 stdio entry point (`js --acp`) and session adapter. |
 | `js/acp_turn.py` | Runs an ACP prompt through the headless entry point. |
 | `js/loop_controller.py` | Repeats whole CLI invocations as fresh processes. |
