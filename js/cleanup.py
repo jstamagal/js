@@ -934,6 +934,8 @@ class Cleanup:
                             if not member.isdir():
                                 return False
                         elif current.is_file():
+                            if not (member.isfile() or member.islnk()):
+                                return False
                             packed = archive.extractfile(member)
                             if packed is None or (member.isfile() and member.size != current.stat().st_size):
                                 return False
