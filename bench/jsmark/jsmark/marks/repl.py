@@ -173,8 +173,9 @@ class Session:
             stale(holds, before, self.screen)
         sent = self.term.send(data, label)
         if holds is None:
-            if self.term.renders:      # the eval terminal: to the first frame that changed
-                holds = changed()
+            if self.term.renders:      # the eval terminal: to the first frame committed after the key
+                frame = self.term.frame
+                holds = lambda sc, b: self.term.frame > frame  # noqa: E731
             else:
                 return self.burst(sent)
         seen = self.term.wait(lambda s: holds_after(holds, before, s), since=sent, timeout=WAIT_S)
@@ -819,13 +820,14 @@ def _two_filled(s: Session) -> None:
 
 
 def _active_two(s: Session) -> None:
-    """Window 2 with output since it was last current, window 1 current."""
+    """Window 2 hidden with output not yet seen, window 1 current: its
+    answer arrives after it is hidden (a window on screen has seen its own)."""
     _with_two(s)
     tag = s.token()
-    s.term.send(f"jsmark:answer n=3 rate=5 tag={tag}\r", "start")
-    s.settle(100, 2)
-    s.line("/window 1", None)
-    s.term.wait(lambda sc: sc.contains(f"{tag}-end"), since=0, timeout=WAIT_S)
+    s.term.send(f"jsmark:answer n=4 rate=2 tag={tag}\r", "start")
+    s.settle(100, 1)
+    s.line("/window hide", None)
+    time.sleep(2.5)
     s.settle(60, 2)
 
 
@@ -865,16 +867,18 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("fold-results", "tools-display", lambda s: (_tooled(s), s.line("/set TOOLS_DISPLAY 3", c))[1]),
         ReplCase("fold-results", "tools-quiet", lambda s: (_tooled(s), s.line("/set TOOLS_DISPLAY 1", c))[1]),
         ReplCase("fold-results", "long-result-fold", lambda s: (_tooled(s), s.key("\x0f", c))[1]),
-        K("paging", "page-up", "\x1b[5~", c, covers={"action": ["scroll_up"]},
+        ReplCase("paging", "page-up", lambda s: (_scrollback(s), s.key("\x1b[5~", c))[1], covers={"action": ["scroll_up"]},
           reset=lambda s: (s.term.send("\x1b[6~" * 3), s.settle(40, 2))),
-        ReplCase("paging", "page-down", lambda s: (s.term.send("\x1b[5~\x1b[5~"), s.settle(40, 2), s.key("\x1b[6~", c))[2],
+        ReplCase("paging", "page-down", lambda s: (_scrollback(s), s.term.send("\x1b[5~\x1b[5~"), s.settle(40, 2),
+                                                   s.key("\x1b[6~", c))[3],
                  covers={"action": ["scroll_down"]}, reset=lambda s: (s.term.send("\x1b[6~" * 4), s.settle(40, 2))),
-        K("scrolling", "redraw", "\x0c", c, covers={"action": ["redraw"]}),
-        ReplCase("scrolling", "page-to-top", lambda s: (s.key("\x1b[5~" * 40, c))),
+        # a redraw draws what was there: timed to the end of its output (the frame it commits)
+        K("scrolling", "redraw", "\x0c", None, covers={"action": ["redraw"]}),
+        ReplCase("scrolling", "page-to-top", lambda s: (_scrollback(s), s.key("\x1b[5~" * 40, c))[1]),
         ReplCase("scrolling", "back-to-bottom", lambda s: (s.term.send("\x1b[5~" * 10), s.settle(40, 2),
                                                           s.key("\x1b[6~" * 40, c))[2]),
         ReplCase("scrolling", "suspend-and-resume", _suspend, covers={"action": ["suspend"]}),
-        ReplCase("scrolling", "eof-in-line", lambda s: (s.clear(), s.type("abc"), s.key("\x01"), s.key("\x04", c))[3],
+        ReplCase("scrolling", "eof-in-line", lambda s: (s.clear(), s.type("abc"), s.key("\x01"), s.key("\x04", input_changed()))[3],
                  covers={"action": ["eof"]}),
     ]
     for name, size in (("smaller", (120, 40)), ("larger", (240, 70)), ("narrow", (40, 60)), ("short", (200, 10))):
@@ -952,11 +956,22 @@ def screen_cases(sf: dict) -> list[ReplCase]:
                  reset=_close_agents, samples=2),
         ReplCase("agents-view", "move", lambda s: (_agents(s, 32), _open_agents(s), s.key("\x1b[B", c))[2],
                  reset=_close_agents),
-        ReplCase("agents-view", "close", lambda s: (_open_agents(s), s.key("\x17a", lambda sc, b: not agents_open(sc)))[1]),
+        ReplCase("agents-view", "close", lambda s: (_close_agents(s), _open_agents(s),
+                                                     s.key("q", lambda sc, b: not agents_open(sc)))[2]),
         ReplCase("agents-view", "complete-key", lambda s: (s.clear(), s.type("/hel"), s.key("\t", c))[2],
                  covers={"action": ["complete"]}, reset=lambda s: (s.term.send("\x1b"), s.clear())),
     ]
     return out
+
+
+def _scrollback(s: Session) -> None:
+    """Pages of output above the screen, the view at the bottom."""
+    if not getattr(s, "scrolled", False):
+        for _ in range(3):
+            s.line("/set", None)
+        s.scrolled = True
+    s.term.send("\x1b[6~" * 40, "bottom")
+    s.settle(60, 2)
 
 
 def _suspend(s: Session) -> float | None:
@@ -1020,9 +1035,13 @@ def _open_agents(s: Session) -> None:
 
 def _close_agents(s: Session) -> None:
     """Close the agents view (its key toggles it): the prompt back."""
-    if agents_open(s.screen):
-        s.term.send("\x17a", "agents")
-        s.term.wait(lambda sc: not agents_open(sc), since=0, timeout=5)
+    # q closes the view while it has the keys; Ctrl-W a gives it them (Esc gives them back to the input)
+    for keys_ in ("q", "\x05\x15\x17a", "q"):
+        if not agents_open(s.screen):
+            break
+        s.term.send(keys_, "close agents")
+        s.term.wait(lambda sc: not agents_open(sc), since=0, timeout=1.5)
+    s.clear()
     s.settle(50, 2)
 
 
