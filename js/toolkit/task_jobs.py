@@ -172,6 +172,7 @@ class Worker:
         self._task: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self.stopping = False
+        self._run_lock = threading.Lock()
         self._usage_live: Any = None
         self._usage_base = Usage()
         self._usage_final: Usage | None = None
@@ -273,15 +274,28 @@ class Worker:
     def stop(self) -> bool:
         """Cancel this subagent; its job's other subagents carry on. False
         when it is not running."""
-        if not self.running() or self._task is None or self._loop is None:
-            return False
-        self.stopping = True
-        self.paused = False
-        try:
-            self._loop.call_soon_threadsafe(self._task.cancel)
-        except RuntimeError:
-            return False
-        return True
+        with self._run_lock:
+            if not self.running():
+                return False
+            self.stopping = True
+            if self._task is None:
+                self.state = "stopped"
+                self._finish()
+                return True
+            self.paused = False
+            assert self._loop is not None
+            try:
+                self._loop.call_soon_threadsafe(self._task.cancel)
+            except RuntimeError:
+                return False
+            return True
+
+    def stop_unstarted(self) -> None:
+        """Settle a worker whose job was cancelled before it could bind."""
+        with self._run_lock:
+            if self._task is None and self.running():
+                self.state = "stopped"
+                self._finish()
 
     # -- what it has done ------------------------------------------------------
 
@@ -348,17 +362,22 @@ class Worker:
 
     # -- running ---------------------------------------------------------------
 
-    async def run(self, coro: Coroutine[Any, Any, str]) -> str:
+    async def run(self, coro_factory: Callable[[int, Any], Coroutine[Any, Any, str]],
+                  idx: int, item: Any) -> str:
         """Run ``coro`` as this subagent and return its result. A stop of
         this one alone returns a STOPPED result; any other cancellation is
         raised, as is a snippet failure."""
+        stopped = f"STOPPED {self.handle} was stopped before it finished"
+        with self._run_lock:
+            if not self.running():
+                return stopped
+            self._task = asyncio.current_task()
+            self._loop = asyncio.get_running_loop()
+            if self.state == "queued":
+                self.begin()
         CURRENT_WORKER.set(self)
-        self._task = asyncio.current_task()
-        self._loop = asyncio.get_running_loop()
-        if self.state == "queued":
-            self.begin()
         try:
-            result = await coro
+            result = await coro_factory(idx, item)
             self.state = "error" if str(result).startswith("ERROR") else "done"
             return result
         except asyncio.CancelledError:
@@ -367,7 +386,7 @@ class Worker:
                 raise
             # Stopped on its own: its siblings carry on.
             asyncio.current_task().uncancel()
-            return f"STOPPED {self.handle} was stopped before it finished"
+            return stopped
         except snippets.SnippetError:
             self.state = "error"
             raise
@@ -375,13 +394,17 @@ class Worker:
             self.state = "error"
             return f"ERROR {type(exc).__name__}: {exc}"
         finally:
-            self.ended = time.monotonic()
-            self.paused = False
-            self._usage_final = self.own_usage()
-            self._usage_live = None
-            self.context = None
+            self._finish()
+
+    def _finish(self) -> None:
+        self.ended = time.monotonic()
+        self.paused = False
+        self._usage_final = self.own_usage()
+        self._usage_live = None
+        self.context = None
+        with self.job._lock:
             self.job.workers_done += 1
-            self.ended_event.set()
+        self.ended_event.set()
 
     def queue(self) -> None:
         """It waits for a slot at the subagent gate."""
@@ -588,6 +611,8 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
         return
     job.finished_at = time.monotonic()
     if outcome.cancelled():
+        for worker in job.workers:
+            worker.stop_unstarted()
         job.future.cancel()
     else:
         error = outcome.exception()
@@ -696,7 +721,7 @@ def start(
                    results_dir=results_dir, labels=labels, admit=admit, tree_max=tree_max)
 
     async def run_all() -> str:
-        results = await asyncio.gather(*(worker.run(coro_factory(idx, item))
+        results = await asyncio.gather(*(worker.run(coro_factory, idx, item)
                                          for worker, (idx, item) in zip(job.workers, indexed_items)))
         return assemble(list(results))
 

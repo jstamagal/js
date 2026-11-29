@@ -626,7 +626,7 @@ def close_child_tools(child_context: ToolContext) -> None:
 
 def _worker_runs(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]], coro_factory):
     """(index, supervisor label, coroutine) of each of ``job``'s workers."""
-    return [(idx, f"{worker.handle} {job.agent_id}", worker.run(coro_factory(idx, item)))
+    return [(idx, f"{worker.handle} {job.agent_id}", worker.run(coro_factory, idx, item))
             for worker, (idx, item) in zip(job.workers, indexed_items)]
 
 
@@ -1020,7 +1020,7 @@ def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, text: str) ->
         return f"ERROR: {worker.handle} is ending; send again once it has"
     if worker.session_file is None:
         return f"ERROR: {worker.handle} has no saved session to continue"
-    return _Resume(worker.agent, str(worker.session_file), text)
+    return _Resume(worker.agent, str(session_store.chat_of(worker.session_file)), text)
 
 
 def _handle_action(action: str, handle: Any, message: Any, context: ToolContext, *, detail: bool = False):

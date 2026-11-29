@@ -263,3 +263,76 @@ def test_a_subagent_reaches_only_its_own_tree(main, loop_sup):
     assert task_jobs.find(job.id, lead.context.task_owner) is None
     assert task_jobs.find(dig_a.handle, main.task_owner) is dig_a.job
     _call(loop, main, action="kill", handle=job.id)
+
+
+def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatch):
+    async def scenario():
+        sup = supervisor.Supervisor(asyncio.get_running_loop())
+        monkeypatch.setattr(supervisor, "get_current", lambda: sup)
+        executed = []
+
+        async def run(index, prompt):
+            executed.append(prompt)
+            return prompt
+
+        job = task_jobs.start([(1, "stop"), (2, "keep")], run, str, agent_id="worker",
+                              depth=0, owner="early-worker-kill", results_dir=tmp_path, on_loop=True)
+        stopped, sibling = job.workers
+        kill = task_jobs.kill_tree(stopped)
+        await task_jobs.wait_async(job, 2)
+
+        assert executed == ["keep"]
+        assert kill.ended()
+        assert stopped.state == "stopped" and stopped.ended_event.is_set()
+        assert stopped.started is None
+        assert sibling.state == "done"
+        assert job.workers_done == 2
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("via_supervisor", [False, True])
+def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monkeypatch, via_supervisor):
+    async def scenario():
+        sup = supervisor.Supervisor(asyncio.get_running_loop())
+        monkeypatch.setattr(supervisor, "get_current", lambda: sup)
+        executed = []
+
+        async def run(index, prompt):
+            executed.append(prompt)
+            return prompt
+
+        job = task_jobs.start([(1, "one"), (2, "two")], run, str, agent_id="worker",
+                              depth=0, owner="early-job-kill", results_dir=tmp_path, on_loop=True)
+        if via_supervisor:
+            assert sup.cancel_kind("subagent") == 1
+        else:
+            task_jobs.kill_tree(job)
+        await task_jobs.wait_async(job, 2)
+
+        assert job.cancelled()
+        assert executed == []
+        assert job.workers_done == 2
+        for worker in job.workers:
+            assert worker.state == "stopped"
+            assert worker.ended_event.is_set()
+            assert worker.started is None
+
+    asyncio.run(scenario())
+
+
+def test_send_to_finished_worker_continues_its_session(main, loop_sup):
+    job = _start(loop_sup, main, ["original"])
+    [worker] = job.workers
+    _call(loop_sup, main, action="send", handle=worker.handle, message="finish")
+    job.future.result(timeout=10)
+    assert worker.state == "done"
+    assert worker.session_file is not None
+
+    started = _call(loop_sup, main, action="send", handle=worker.handle, message="followup")
+    resumed = task_jobs.find(_handle(started), main.task_owner)
+    assert resumed is not None
+    [continued] = resumed.workers
+    _call(loop_sup, main, action="send", handle=continued.handle, message="finish")
+    assert "followup done" in resumed.future.result(timeout=10)
+    assert continued.session_file == worker.session_file

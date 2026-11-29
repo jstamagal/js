@@ -20,6 +20,7 @@ from turn_driver import config as turn_config, run_async as run_turn_async, scri
 from js import (
     context_window,
     runtime,
+    session_store,
     supervisor,
 )
 from js.conversation import Conversation
@@ -584,7 +585,7 @@ class Chatty:
         if session_id:
             return f"resumed {session_id}: {item}"
         worker = task_jobs.CURRENT_WORKER.get()
-        worker.session_file = self.tmp_path / f"worker-{idx}.jsonl"
+        worker.session_file = session_store.session_file_of(self.tmp_path / f"worker-{idx}")
         worker.messages = [{"role": "user", "content": item},
                            {"role": "assistant", "content": f"working on {item}",
                             "tool_calls": [{"function": {"name": "read"}}]}]
@@ -677,7 +678,7 @@ def test_send_to_a_finished_subagent_continues_its_session(chatty, ctx):
     again = _job(_handle(subagents.task(action="send", handle=f"{job.id}.1", message="and the tests?",
                                         context=ctx)), ctx)
     assert again.id != job.id
-    assert again.future.result(timeout=5) == f"resumed {job.workers[0].session_file}: and the tests?"
+    assert again.future.result(timeout=5) == f"resumed {chatty.tmp_path / "worker-1"}: and the tests?"
 
 
 def test_kill_of_one_subagent_leaves_the_others_running(chatty, ctx):
