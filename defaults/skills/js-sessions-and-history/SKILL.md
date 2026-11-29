@@ -66,9 +66,11 @@ var/sessions/<project-slug>/<chat>/
        for chat in "$r"/-home-me-js/*/; do [[ -d "$chat" ]] && chats+=("$chat"); done
      done
      (( ${#chats[@]} )) && ls -td -- "${chats[@]}" 2>/dev/null | head
+     for chat in "${chats[@]}"; do
+       [[ -f "$chat/session.txt" ]] && head -5 "$chat/session.txt"
+     done
      rg -l -i --glob session.txt 'words they used' "${roots[@]}"
    fi
-   head -5 "$H"/var/sessions/-home-me-js/*/session.txt           # header: agent, dir, mode, models, times
    js --list-sessions --json | jq -r '.[] | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
    for db in "$H/var/cache/sessions.sqlite" "$H/cache/sessions.sqlite"; do [ -f "$db" ] &&
      sqlite3 -readonly "$db" "SELECT s.path FROM docs JOIN sessions s ON s.id=docs.rowid

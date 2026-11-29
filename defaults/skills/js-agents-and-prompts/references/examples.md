@@ -229,7 +229,10 @@ if [ -n "$item" ] && [ "$(grep -c '^- ' "$R/out/${item%.txt}.md" 2>/dev/null)" =
 fi
 if [ -z "$item" ]; then
   item=$(ls "$R/queue" 2>/dev/null | head -1)
-  if [ -n "$item" ]; then mv "$R/queue/$item" "$R/doing/$item" || exit 1; fi
+  if [ -n "$item" ]; then
+    rm -f -- "$R/out/${item%.txt}.md" || exit 1
+    mv "$R/queue/$item" "$R/doing/$item" || exit 1
+  fi
 fi
 if [ -z "$item" ]; then
   echo "%%HALT%%"
@@ -357,6 +360,7 @@ Run:
 
 ```sh
 mkdir -p work
+rm -f work/ready.flag work/ready.tries
 (sleep 5; echo "the tide is in" > work/ready.flag) &
 js -a ready -p go
 ```

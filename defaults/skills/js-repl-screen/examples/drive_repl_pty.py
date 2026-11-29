@@ -13,9 +13,9 @@ Run from the repo root (the home is a fresh temporary directory, so no real
     uv run --extra test python defaults/skills/js-repl-screen/examples/drive_repl_pty.py \
         --rows 30 --cols 100 "/set TOOLS_DISPLAY 2" "hello"
 
-Each argument is one line typed at the prompt. A line starting with `/` is
-waited on for one second; any other line waits for the end of the recorded
-answer. `exit` is typed last.
+Each argument is one line typed at the prompt. The driver waits one second
+for local slash commands and waits for the fixture reply for prompts, including
+absolute paths such as /usr/bin/python. `exit` is typed last.
 """
 
 from __future__ import annotations
@@ -115,7 +115,9 @@ def main() -> int:
         for line in args.lines:
             time.sleep(0.3)
             os.write(master, line.encode() + b"\r")
-            if line.startswith("/"):
+            word = line.split(maxsplit=1)
+            local_command = word and re.fullmatch(r"/[A-Za-z][A-Za-z0-9_-]*", word[0])
+            if local_command and not (word[0] == "/skill" and len(word) > 1):
                 pump(timeout=1.0)
             else:
                 if not pump(until=f"JSREPLAY{next(turns)}END", timeout=60):
