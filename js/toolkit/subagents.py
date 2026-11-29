@@ -661,11 +661,8 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
         lambda results: _assemble_task_results(results, agent_id, session_id),
         agent_id=agent_id,
         depth=context.task_depth,
-        owner=context.task_owner,
+        owner=context,
         results_dir=context.tool_results_dir,
-        # A subagent can write anything, so the parent's memoized fs_search
-        # results are stale once it is done.
-        on_done=context.invalidate_search_cache,
         on_loop=on_loop,
     )
     return task_jobs.started_text(job, pollable=_pollable(context), comes_back=_when_idle(context) if _results_come_back(context) else None)
@@ -721,7 +718,7 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext)
                 f"a finished task's result reaches you at your next tool call, or {_when_idle(context)}. "
                 "If you have nothing else to do, end your turn; the operator can talk to you meanwhile.")
     wanted = str(text_or_default(handle) or "").strip()
-    if (handle is not None and not isinstance(handle, str)) or (wanted and not _TASK_HANDLE.fullmatch(wanted)):
+    if handle is not None and (not isinstance(handle, str) or not _TASK_HANDLE.fullmatch(wanted)):
         return "ERROR: expected a task handle (t1) or worker handle (t1.2)"
     job, worker = task_jobs.find_worker(wanted or None, context.task_owner)
     if job is None:

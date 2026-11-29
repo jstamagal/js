@@ -5,11 +5,13 @@ named in a js-reminder on the next user message."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import re
 import threading
 import time
 import types
+import weakref
 
 import pytest
 from repl_driver import record_turns, run_async as run_repl
@@ -339,6 +341,78 @@ def test_poll_misses_do_not_use_the_tool_retry_budget(ctx, loop_sup, monkeypatch
     for key in ("4", "5"):
         assert results[key].startswith("ERROR")
         assert "<retry>" in results[key]
+
+
+def test_explicit_blank_handles_do_not_target_the_default(workers, ctx, loop_sup, monkeypatch, tmp_path):
+    loop, _sup = loop_sup
+    registry = ToolRegistry(subagents.tools(), {})
+    handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
+    job = _job(handle, ctx)
+    args = [
+        {"action": "poll", "handle": ""},
+        {"action": "kill", "handle": " \t\n"},
+        {"action": "poll"},
+    ]
+    batches = [[(str(i), "task", json.dumps(arg))] for i, arg in enumerate(args)]
+    try:
+        results = _on_loop(loop, run_turn_async(tmp_path, monkeypatch, registry, batches, context=ctx)).results()
+        assert results["0"].startswith("ERROR")
+        assert results["1"].startswith("ERROR")
+        assert f"HANDLE {handle} RUNNING" in results["2"]
+    finally:
+        workers.release.set()
+        task_jobs.wait(job, 5)
+
+
+def test_pruning_reclaims_dead_owners_and_preserves_live_results(ctx, loop_sup, monkeypatch, tmp_path):
+    loop, _sup = loop_sup
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+    registry = ToolRegistry(subagents.tools(), {})
+
+    async def worker(idx, total, item, *args, **kwargs):
+        return f"result of {item}"
+
+    monkeypatch.setattr(subagents, "_run_one_task_async", worker)
+
+    sync_owner = _ctx()
+    sync_owner_ref = weakref.ref(sync_owner)
+    sync_handle = _handle(subagents.task(tasks=["sync"], agent_id="worker", background=True, context=sync_owner))
+    task_jobs.wait(_job(sync_handle, sync_owner), 5)
+    del sync_owner
+
+    async def dispatch(context, **args):
+        turn = await run_turn_async(tmp_path, monkeypatch, registry, [[("call", "task", json.dumps(args))]],
+                                    context=context)
+        return turn.results()["call"]
+
+    async def exercise():
+        async def finish(owner, item):
+            reply = await dispatch(owner, tasks=[item], agent_id="worker", background=True)
+            job = _job(_handle(reply), owner)
+            await task_jobs.wait_async(job, 5)
+            assert not job.running()
+            return job.id
+
+        recent = await finish(ctx, "recent")
+        assert "result of recent" in await dispatch(ctx, action="poll", handle=recent)
+        pending = await finish(ctx, "pending")
+
+        retired = _ctx()
+        owner_ref = weakref.ref(retired)
+        orphaned = await finish(retired, "orphaned")
+        assert _job(orphaned, retired) is not None
+        del retired
+        gc.collect()
+        assert owner_ref() is None and sync_owner_ref() is None
+
+        await finish(_subagent_ctx(), "unrelated")
+        assert orphaned not in task_jobs._JOBS
+        assert sync_handle not in task_jobs._JOBS
+        assert "result of recent" in await dispatch(ctx, action="poll", handle=recent)
+        assert pending in {job.id for job in task_jobs.outstanding(ctx.task_owner)}
+        assert any("result of pending" in note for note in _notes(ctx))
+
+    _on_loop(loop, exercise())
 
 
 def test_foreground_task_still_returns_the_result(workers):
