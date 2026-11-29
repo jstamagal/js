@@ -200,6 +200,8 @@ class Session:
         fills the screen the way the last sample's did still reads as new."""
         if holds is not None:
             if not at_prompt(self.screen):
+                self.term.wait(at_prompt, since=0, timeout=3)     # a redraw (/reset, /wipe) still drawing
+            if not at_prompt(self.screen):
                 raise WrongResult("the prompt was not on screen before the line: something the last step opened "
                                   "is still open")
             self.marker()
