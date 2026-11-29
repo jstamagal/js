@@ -155,3 +155,24 @@ def test_final_directory_sync_failure_keeps_visible_append_owned(tmp_path, monke
     snapshot.extend([new_message, {"role": "assistant", "content": "next answer"}])
     memory.persist_messages(path, snapshot)
     assert memory.load_replay_messages(path) == snapshot
+
+
+def test_append_keeps_a_legacy_unterminated_record_with_replacement_decoding(tmp_path, monkeypatch):
+    from collections import OrderedDict
+
+    path = tmp_path / "session.jsonl"
+    legacy = b'{"kind":"message","version":1,"id":"legacy","message":{"role":"user","content":"a\xffb"}}'
+    path.write_bytes(legacy)
+    previous = memory.load_replay_messages(path)
+
+    title = session_store.append(path, {"kind": "title", "title": "named"})
+    assert title["parent"] == "legacy"
+    assert path.read_bytes().startswith(legacy + b"\n")
+    assert memory.load_replay_messages(path) == previous == [{"role": "user", "content": "a\ufffdb"}]
+
+    # The title is outside the conversation path. A cold chain must recover
+    # the same parent from the now newline-terminated legacy record.
+    monkeypatch.setattr(session_store, "_chains", OrderedDict())
+    reply = session_store.append(path, {"kind": "message", "version": 1,
+                                        "message": {"role": "assistant", "content": "reply"}})
+    assert reply["parent"] == "legacy"

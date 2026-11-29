@@ -516,8 +516,8 @@ class _Chain:
             path = head.group(2) == b"role" or head.group(3).decode("utf-8", errors="replace") in _PATH_KINDS
         elif b'"id"' in line:
             try:
-                record = json.loads(line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
+                record = json.loads(line.decode("utf-8", errors="replace"))
+            except json.JSONDecodeError:
                 return
             if not isinstance(record, dict) or not isinstance(record.get("id"), str):
                 return
@@ -686,8 +686,8 @@ def _append_records(session_file: Path, records: Iterable[dict]) -> list[dict]:
             stream.seek(chain.offset)
             tail = stream.read(start - chain.offset)
             try:
-                final = json.loads(tail)
-            except (json.JSONDecodeError, UnicodeDecodeError):
+                final = json.loads(tail.decode("utf-8", errors="replace"))
+            except json.JSONDecodeError:
                 separator = b"!\n"
             else:
                 separator = b"\n"
