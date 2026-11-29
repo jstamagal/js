@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the offline suite on another host: copy this checkout's files there and
 # run pytest in the copy. Usage: scripts/test-on.sh HOST [pytest args...]
+# Send remote login banners to stderr so rsync has stdout for its protocol.
 set -euo pipefail
 host=$1; shift
 # Tracked files and new ones not ignored, less the project's own .js/ (its
