@@ -415,11 +415,12 @@ was born with. `/agent` alone names the agent of the window you are in.
 | `balance` | Share the rows evenly again |
 
 **Ctrl-W** then a digit makes that window current, as `/window N` does;
-Ctrl-W `n`, `p` and `b` are next, previous and back, Ctrl-W `a` goes to the
+Ctrl-W `n`, `p` and `b` are next, previous and back, Ctrl-W `+` goes to the
 next window with unseen output, Ctrl-W `u` up to the window of the agent that
 started this one, and Ctrl-W `g` starts `/window ` on the input line to reach
 any window by number or name. Ctrl-W `l` shows the windows, Ctrl-W `?` the
 window keys, Ctrl-W `h` hides the current window and Ctrl-W `k` kills it.
+Ctrl-W `a` brings up the agents pane ("The agents view").
 Ctrl-W followed by any other key still deletes the word before the cursor.
 Every window keeps running while it is hidden. On a split screen a line
 under each window names its agent by its run's path, the window that started
@@ -548,6 +549,58 @@ text. The scrollback echoes the line with the marker; the
 history file keeps the full text. A limit of 0 is no limit on that count.
 The terminal must send bracketed paste, which every common terminal does.
 
+### The agents view
+
+`/agents` (or **Ctrl-W `a`**) brings up a pane above the status bar with
+every subagent the main agent's tasks started, at every depth, live:
+
+```
+Agents  4 running · 1 paused · 1 done   6.0k in 600 out   new work: defaultagent claude-opus-5-5/medium · ~/js
+Running · 2
+◐ lead the parser dig  on 2 subagents (t2.1, t2.2)               t1.1  cpa/claude-opus-5-5  3.0k in 300 out  2m10s
+  ● dig at a  shell just test, 3s                               t2.1  cpa/claude-opus-5-5  1.0k in 100 out  1m02s
+  ‖ dig at b  held at its tool boundary; resume lets it carry on t2.2  cpa/claude-opus-5-5  1.0k in 100 out  1m02s
+● survey the docs  shell just test, 0s                           t1.3  cpa/claude-opus-5-5  1.0k in 100 out  2m10s
+Finished · 1
+✓ spawn a watcher  spawned                                       t1.2  cpa/claude-opus-5-5  2.0k in 200 out  2m10s
+  ● orphan  shell just test, 0s                                  t3.1  cpa/claude-opus-5-5  1.0k in 100 out  1m58s
+↑↓ move · enter open/fold · o window · m message · p pause/resume · x stop · n new task · esc input · q close · ? keys
+```
+
+The top line counts them by state and sums their tokens. The main agent's
+own subagents are grouped by state (needs you: paused or failed; running;
+finished), and each one's subagents nest beneath it, whatever their state.
+A row is its state mark (● running, ◐ waiting on its own subagents, ○
+queued for a slot under SUBAGENT_WORKERS_MAX, ‖ paused, ✓ done, ✗ failed,
+■ stopped), the label its task was given, what it is doing now or the last
+thing it wrote, and on the right its name (its handle and run's path, as
+its subagent lines and its window name it: `t2.1 defaultagent-02/coder-01`),
+model, tokens (its own and everything beneath it) and age. A finished agent with nothing running
+beneath it folds to one row.
+
+The pane takes the keys while it has the focus: ↑ ↓ (or k j) move, Enter
+opens a row (its task, latest text and session) and again folds it, `o`
+shows its window, `m` puts `/agents send HANDLE ` on the input line, `p`
+pauses it and everything beneath it at their next tool call (they give up
+their slots while held) and again resumes them, `x` twice stops it and
+everything beneath it, `n` puts `/agents new ` on the input line, Esc goes
+back to the input line with the pane still up and updating, `q` closes it,
+`?` lists the keys. Ctrl-W `a` moves between the pane and the input line.
+
+Every key is a command too, by the handle the pane shows:
+
+| Command | |
+|---|---|
+| `/agents list` | Print the tree as the main agent's `task` list gives it |
+| `/agents stop HANDLE` | Stop a task (`t1`) or a subagent (`t2.1`) and everything beneath it; says what stopped |
+| `/agents pause HANDLE`, `/agents resume HANDLE` | Hold it and everything beneath it at the next tool call, or let them go on |
+| `/agents send HANDLE TEXT` | A message to it, read at its next tool call; a finished one answers it in a new turn; `t1` reaches every running subagent of the task |
+| `/agents open HANDLE` | Show its window |
+| `/agents new AGENT TASK` | Start a background task as the main agent's; its result reaches the main agent |
+
+The view, `/jobs`' count and the main agent's `task` list read the same
+live jobs, so what you see and what the agent is told agree.
+
 ### Prompt history and keys
 
 Every line sent at the REPL prompt is appended to one file
@@ -578,10 +631,10 @@ Ctrl-D, `suspend` Ctrl-Z, `reasoning_toggle` Ctrl-O, `redraw` Ctrl-L,
 `scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to
 `window_9` Ctrl-W then the digit (`bind escape 2 window_2` adds ircII's
 Meta-2), and the other window keys, Ctrl-W then a letter: `window_next` n,
-`window_previous` p, `window_back` b, `window_active` a, `window_up` u,
+`window_previous` p, `window_back` b, `window_active` +, `window_up` u,
 `window_goto` g, `window_list` l, `window_keys` ?, `window_hide` h and
-`window_kill` k. `/window keys` lists the window keys as they are bound now.
-A bad line is one
+`window_kill` k; and `agents` Ctrl-W `a`, the agents pane. `/window keys`
+lists the window keys as they are bound now. A bad line is one
 `path:line: error` line in the startup banner and is skipped. Already received text
 and reasoning are retained as an interrupted assistant record. A turn with no
 recorded progress can be discarded; completed tool work is preserved.

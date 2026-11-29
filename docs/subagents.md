@@ -95,12 +95,14 @@ Each child says when it starts and when it ends, one line each, on stderr in
 `-p` and in the REPL's scrollback, whatever `TOOLS_DISPLAY` is:
 
 ```
-*** Subagent defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-5 effort medium  window 4
-*** Subagent defaultagent-02/coder-01 (1 of 2) ok: audit the read tool  1m 13s  12,345 tok in  678 tok out
+*** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-5 effort medium  window 4
+*** Subagent t2.1 defaultagent-02/coder-01 (1 of 2) ok: audit the read tool  1m 13s  12,345 tok in  678 tok out
 ```
 
-After `Subagent` comes the run's path from the chat, its `agents/`
-directories left out: `defaultagent-02/coder-01` is `coder-01`, started by
+After `Subagent` comes its name, the same everywhere a subagent shows (its
+lines, its window, the task tree, the agents pane; `task_jobs.agent_name`):
+its handle in the task tree, `t2.1`, which the task tool and `/agents` take,
+then the run's path from the chat, its `agents/` directories left out: `defaultagent-02/coder-01` is `coder-01`, started by
 `defaultagent-02`, which the main conversation started, and its session is
 `<chat>/agents/defaultagent-02/agents/coder-01/`. An unsaved run shows its
 agent instead. `(1 of 2)` is its place in a task call of more than one. The
@@ -225,20 +227,59 @@ their own, `background=false` waits and returns the result: one task returns the
 unless they pass `background=true`, since a subagent's turn ends with its
 answer and nobody would hand it a later result.
 
-**Watch.** `action="list"` lists the caller's jobs and each worker's state.
-`action="poll", handle="t1"` returns, while it runs, each worker's
-`task_jobs.Worker.report`: state (waiting, running, done, error, stopped),
-seconds, its tool calls so far and the latest few, the tail of the text it last
-wrote and its session file; once the job is done, the result.
-`handle="t1.2"` polls one worker. `action="wait", handle="t1", timeout=N`
-blocks up to N seconds, or until it ends; only where results do not come
-back on their own. In the REPL every worker also has a
-window (`subagent_windows`), and `/jobs` lists the handles with progress.
+**The tree.** Every fan-out is a job (`task_jobs.TaskJob`), foreground or
+background, at every depth: a call that waits for its workers is a job too.
+A job started from inside a subagent's turn hangs under that subagent
+(`ToolContext.task_worker` names the worker a context's turns are;
+`TaskJob.parent`, `Worker.children`), so from the main agent's jobs the
+whole tree beneath them is reachable. Handles are `tN` for a job and
+`tN.K` for its K-th worker, unique in the process. A handle reaches a job
+when the caller owns it or a job above it (`TaskJob.reachable_by`): the
+main agent reaches everything beneath its tasks, a subagent what it started
+and what that started. A finished tree is kept until it is one of more than
+`KEEP_FINISHED_JOBS` settled trees of its owner; a tree with anything still
+running stays.
 
-**Stop.** `action="kill", handle="t1"` cancels the job. `handle="t1.2"`
-cancels that worker alone (`Worker.stop`): its slot in the result reads
-`STOPPED`, and the others carry on. ^C on the main turn leaves background jobs
-running; `/cancel <id>` stops one by its supervisor job id.
+A node's live state comes from the runtime's own objects
+(`task_tree.activity`): `queued` while it waits at the subagent gate,
+`paused`/`pausing`, then from its turn's `TurnStatus` `retrying`, `tool`
+(name, main argument, seconds), `waiting` (its turn is in a call whose
+workers still run), `compacting`, `model` (waiting for the first byte, or
+writing), `starting` before its turn has a status; `done`, `error`,
+`stopped` once it ended. Tokens come from the session totals (`js.usage`):
+a worker's session is charged its calls and those of every worker beneath
+it (`usage_chain`), so its own use is that charge less its children's, and
+its tree's is its own plus its children's trees, still-running ones included.
+
+**Watch.** `action="list"` returns one counts line over the caller's trees,
+then each job's line and its workers' trees (`task_tree.listing`); a
+finished job, or a finished worker with nothing running beneath it, folds
+to one line. `action="poll", handle="t1"` unfolds that job's tree while it
+runs; once it is done, the line saying what its tree did
+(`task_tree.summary_line`) and the result. `handle="t1.2"` (any depth)
+shows that worker's line, its detail (task, tool calls, latest text,
+inbox, session, window) and the tree beneath it. `detail=true` adds the
+detail to every line of a list or poll. `action="wait", handle="t1",
+timeout=N` blocks up to N seconds, or until it ends; only where results do
+not come back on their own. `labels` names each task for its subagent
+lines, its window, the tree and the agents pane; without one the label is
+the prompt's first line (`task_jobs.task_label`).
+
+**Stop.** `action="kill", handle=...` stops the node and everything beneath
+it (`task_jobs.kill_tree`): a job is cancelled (a waited-on one by stopping
+each worker, so the waiting call returns their `STOPPED` results), a worker
+is stopped alone (`Worker.stop`) and its siblings carry on, and every
+background job beneath the node is killed too, which nothing else would
+reach. The kill waits up to `KILL_GRACE_S` and reports what was running and
+stopped, what had already finished and what was still ending
+(`task_tree.kill_text`). ^C on the main turn leaves background jobs
+running; `/cancel <id>` stops one supervisor job by id.
+
+**Pause.** `action="pause", handle=...` sets the node and every running
+worker beneath it to hold at its next tool boundary and before its next
+turn (`Worker.hold`, called from the worker's steer); while held it lends
+its gate slot, so a queued subagent can run. `action="resume"` lets them
+go on; what was sent meanwhile is read then.
 
 **Talk.** `action="send", handle="t1.2", message="..."`:
 
@@ -252,20 +293,30 @@ running; `/cancel <id>` stops one by its supervisor job id.
   that file and returns its handle. A worker whose parent session is not saved
   has no session to continue.
 
-A job of several workers needs the worker's handle to send to; a job of one
-takes `t1` too.
+A job's handle reaches each of its running workers; a job of one takes `t1`
+for its worker, finished or not.
 
-Each job belongs to the context that started it (`ToolContext.task_owner`): the
-main agent and each subagent see and act on only their own. `/reset` and
-`/wipe` drop the reminder for jobs of the conversation they end.
+Each job belongs to the context that started it (`ToolContext.task_owner`):
+the main agent and each subagent act on their own jobs and the trees beneath
+them. `/reset` and `/wipe` drop the reminder for jobs of the conversation
+they end.
 
-Under the REPL a job is one `subagent` job on the REPL's loop
-(`js/toolkit/task_jobs.py`), so it outlives the turn that started it. Without
-a supervisor (`-p`) it runs on a private loop in a daemon thread.
+Under the REPL a background job is one `subagent` job on the REPL's loop
+(`js/toolkit/task_jobs.py`), so it outlives the turn that started it, and
+each worker of a waited-on job is a `subagent` job labelled with its handle.
+Without a supervisor (`-p`) a background job runs on a private loop in a
+daemon thread.
+
+**The operator's view.** `/agents` and Ctrl-W `a` bring up the agents pane
+(`js/agents_view.py`) over the same jobs: one row per worker nested under
+the one that started it, grouped by the state of the main agent's own
+workers, with keys and `/agents` ops to open a window, message, pause,
+resume and stop any of them by handle (user guide, "The agents view").
+`/jobs` gives the counts line.
 
 **Results.** When a job started by the main agent finishes and the model has
 not read its result through poll or kill, a `<js-reminder>` hands the
-model the result. Each result is capped at `TOOL_RESULT_MAX`, and the results
+model the result, after the line saying what its tree did. Each result is capped at `TOOL_RESULT_MAX`, and the results
 in one delivery share the model's remaining attachment budget. The file
 holds the full result. Delivery happens at whichever comes first:
 

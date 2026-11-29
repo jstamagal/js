@@ -64,21 +64,22 @@ ACTIONS: tuple[Action, ...] = (
     Action("window_next", SCREEN, (("c-w", "n"),), msgs.KEY_ACTION_WINDOW_NEXT.words()),
     Action("window_previous", SCREEN, (("c-w", "p"),), msgs.KEY_ACTION_WINDOW_PREVIOUS.words()),
     Action("window_back", SCREEN, (("c-w", "b"),), msgs.KEY_ACTION_WINDOW_BACK.words()),
-    Action("window_active", SCREEN, (("c-w", "a"),), msgs.KEY_ACTION_WINDOW_ACTIVE.words()),
+    Action("window_active", SCREEN, (("c-w", "+"),), msgs.KEY_ACTION_WINDOW_ACTIVE.words()),
     Action("window_up", SCREEN, (("c-w", "u"),), msgs.KEY_ACTION_WINDOW_UP.words()),
     Action("window_goto", SCREEN, (("c-w", "g"),), msgs.KEY_ACTION_WINDOW_GOTO.words()),
     Action("window_list", SCREEN, (("c-w", "l"),), msgs.KEY_ACTION_WINDOW_LIST.words()),
     Action("window_keys", SCREEN, (("c-w", "?"),), msgs.KEY_ACTION_WINDOW_KEYS.words()),
     Action("window_hide", SCREEN, (("c-w", "h"),), msgs.KEY_ACTION_WINDOW_HIDE.words()),
     Action("window_kill", SCREEN, (("c-w", "k"),), msgs.KEY_ACTION_WINDOW_KILL.words()),
+    Action("agents", SCREEN, (("c-w", "a"),), msgs.KEY_ACTION_AGENTS.words()),
 )
 ACTION_BY_NAME: dict[str, Action] = {action.name: action for action in ACTIONS}
 
-# The keys `/window keys` lists: every window_* action, then the keys that
-# act on the window on screen.
+# The keys `/window keys` lists: every window_* action, the agents pane's
+# key, then the keys that act on the window on screen.
 WINDOW_KEYS: tuple[str, ...] = (
     *(action.name for action in ACTIONS if action.name.startswith("window_")),
-    "interrupt", "scroll_up", "scroll_down",
+    "agents", "interrupt", "scroll_up", "scroll_down",
 )
 
 # prompt_toolkit's pseudo-keys (`<any>`, `<sigint>`, `<bracketed-paste>`, ...) are

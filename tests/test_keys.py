@@ -30,13 +30,14 @@ DEFAULTS = {
     "window_next": (("c-w", "n"),),
     "window_previous": (("c-w", "p"),),
     "window_back": (("c-w", "b"),),
-    "window_active": (("c-w", "a"),),
+    "window_active": (("c-w", "+"),),
     "window_up": (("c-w", "u"),),
     "window_goto": (("c-w", "g"),),
     "window_list": (("c-w", "l"),),
     "window_keys": (("c-w", "?"),),
     "window_hide": (("c-w", "h"),),
     "window_kill": (("c-w", "k"),),
+    "agents": (("c-w", "a"),),
 }
 
 

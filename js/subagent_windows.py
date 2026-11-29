@@ -44,7 +44,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from . import fset, messages as msgs, runtime, screen, screen_scrollback, status_bar
-from .toolkit import subagents
+from .toolkit import subagents, task_jobs
 
 # What a window's run ended as: subagent_end's outcomes.
 OK, ERROR, CANCELLED = "ok", "error", "cancelled"
@@ -69,9 +69,9 @@ class _Launched:
 
 
 def _who(launch: dict) -> str:
-    """A launched subagent's name as its subagent lines give it: the run's
-    path, else its agent."""
-    return launch.get("handle") or launch.get("session") or launch["agent"]
+    """A launched subagent's name as its subagent lines give it: its handle
+    in the task tree and the run's path (`task_jobs.agent_name`)."""
+    return task_jobs.agent_name(launch.get("handle", ""), launch.get("path") or launch["agent"])
 
 
 # The subagent whose run this context is: a window's, or one that ran
@@ -107,8 +107,8 @@ class SubagentWindow(_Launched):
         self.outcome: str | None = None
 
     def who(self) -> str:
-        """The window's agent as its subagent lines name it: the run's path
-        (subagent_start's ``handle``), else its agent."""
+        """The window's agent as its subagent lines name it (`_who`), else
+        its agent."""
         return _who(self.launch) if self.launch is not None else self.agent
 
     def label(self) -> str:
@@ -116,7 +116,7 @@ class SubagentWindow(_Launched):
         (subagent_start's ``label``), else the first line of what was typed."""
         if self.launch is not None and self.launch.get("label"):
             return self.launch["label"]
-        return subagents.task_label(self.task_text)
+        return task_jobs.task_label(self.task_text)
 
     @property
     def scrollback(self) -> screen_scrollback.Scrollback:
@@ -374,12 +374,13 @@ class SubagentWindows:
 
     def find_closed(self, word: str) -> SubagentWindow | None:
         """The closed window ``word`` names: its place in `/window closed`,
-        counting from 1, else the newest whose name, run path or session it is."""
+        counting from 1, else the newest whose name, handle, run path or session it is."""
         if word.isdigit():
             index = int(word) - 1
             return self.closed_windows[index] if 0 <= index < len(self.closed_windows) else None
         return next((owner for owner in self.closed_windows
-                     if word in (owner.view.name, owner.who(), (owner.launch or {}).get("session"))), None)
+                     if word in (owner.view.name, owner.who(),
+                                 *((owner.launch or {}).get(key) for key in ("handle", "path", "session")))), None)
 
     def reopen(self, word: str) -> str | None:
         """Open the closed window ``word`` names again and make it current;

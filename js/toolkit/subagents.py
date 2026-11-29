@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import time
 from contextlib import contextmanager, nullcontext
@@ -13,7 +14,6 @@ from typing import Any
 
 from .. import (
     config,
-    control_sequences,
     login_defaults,
     oslock,
     output,
@@ -31,7 +31,7 @@ from ..session_catalog import record_session_start
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
-from . import task_jobs
+from . import task_jobs, task_tree
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
@@ -74,24 +74,6 @@ class _Launch:
 # Set in the coroutine each fan-out schedules, so it is the launching call's.
 _LAUNCH: ContextVar[_Launch] = ContextVar("js_subagent_launch", default=_Launch())
 
-# The most columns a subagent's label takes on its lines.
-LABEL_COLUMNS = 48
-
-
-def task_label(text: str) -> str:
-    """``text`` as a subagent's label: its first non-empty line, escapes
-    removed and spaces collapsed, cut at a word to `LABEL_COLUMNS` with an
-    ellipsis."""
-    lines = (" ".join(line.split()) for line in control_sequences.clean(str(text)).splitlines())
-    line = next((line for line in lines if line), "")
-    if len(line) <= LABEL_COLUMNS:
-        return line
-    cut = line[:LABEL_COLUMNS - 1]
-    if " " in cut and line[LABEL_COLUMNS - 1] != " ":
-        cut = cut.rsplit(" ", 1)[0]
-    return cut.rstrip(" ,.;:-") + "…"
-
-
 # Opens a window for a subagent this context launches: called with the
 # subagent_start fields, it returns the window (`subagent_windows.SubagentWindow`)
 # or None when none is free. The REPL screen sets it; None means no windows.
@@ -126,8 +108,10 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any, pr
     return {
         "agent": agent,
         "kind": launch.kind,
-        "label": task_label(launch.label or prompt),
-        "handle": session_store.run_path(session) if saved else agent,
+        "label": task_jobs.task_label(launch.label or prompt),
+        # Its handle in the task tree, set once it has one, and the run's path.
+        "handle": "",
+        "path": session_store.run_path(session) if saved else agent,
         "index": idx,
         "total": total,
         "model": cfg.model,
@@ -347,15 +331,13 @@ async def _run_one_task_async(
         chat = Conversation(cfg, system, registry=registry, context=child_context, telemetry=telemetry,
                             run_turn=assembly.turn)
         job_worker = task_jobs.claim_worker()
-        if job_worker is not None:
-            # What a poll of its handle shows, and where a sent message goes.
-            job_worker.agent = agent
-            job_worker.messages = chat.messages
-            if Path(cfg.session_file) != Path(os.devnull):
-                job_worker.session_file = Path(cfg.session_file)
         parent_hooks = parent_context.tool_call_hooks
         parent_approval = parent_context.tool_approval
         launch = _launch_fields(idx, total, agent, cfg, registry, prompt)
+        if job_worker is not None:
+            # Its node in the tree: what a poll of its handle shows, where a
+            # sent message goes, and where the tasks its turns start hang.
+            launch["handle"] = job_worker.handle
         opener = window_opener.get()
         window = opener(launch) if opener is not None else None
         # The window it shows in: None with no windows, 0 when none was free.
@@ -366,6 +348,16 @@ async def _run_one_task_async(
         launch["no_window_reason"] = launch["window"] == 0 and not (fan_out and fan_out.told_no_window)
         if launch["no_window_reason"] and fan_out is not None:
             fan_out.told_no_window = True
+        if job_worker is not None:
+            job_worker.agent = agent
+            job_worker.model, job_worker.effort = launch["route"], launch["effort"]
+            job_worker.window = launch["window"]
+            job_worker.messages = chat.messages
+            job_worker.context = child_context
+            child_context.task_worker = job_worker
+            job_worker.track_usage(session_key(Path(cfg.session_file), child_context))
+            if Path(cfg.session_file) != Path(os.devnull):
+                job_worker.session_file = Path(cfg.session_file)
         output.emit(output.event("subagent_start", **launch))
         if window is not None:
             # Its window shows what it streams, as window 1 shows a REPL turn.
@@ -392,7 +384,7 @@ async def _run_one_task_async(
             "approve": parent_approval,
         }
         steers = [steer for steer in (window.steer if window is not None else None,
-                                      job_worker.take_inbox if job_worker is not None else None)
+                                      job_worker.steer if job_worker is not None else None)
                   if steer is not None]
         if steers:
             turn_kwargs["steer"] = _joined_steer(steers)
@@ -402,12 +394,17 @@ async def _run_one_task_async(
             turn_kwargs["reasoning_effort_override"] = reasoning
         try:
             with window.writing() if window is not None else nullcontext():
+                if job_worker is not None:
+                    await job_worker.hold()
                 await agent_messages.initialize(cfg, prompt_spec, chat.messages, telemetry, tool_registry=registry,
                                                 tool_context=child_context, checkpoint=chat.save, **turn_kwargs)
                 await chat.turn({"role": "user", "content": prompt}, call_stats=call_stats, **turn_kwargs)
                 # What was sent to it after its last tool call is its next
                 # turn; the answer it had given stays in its result.
-                while job_worker is not None and (sent := job_worker.take_inbox(last=True)) is not None:
+                while job_worker is not None:
+                    await job_worker.hold()
+                    if (sent := job_worker.take_inbox(last=True)) is None:
+                        break
                     answered.append(chat.answer().strip())
                     await chat.turn(sent, call_stats=call_stats, **turn_kwargs)
             outcome = "ok"
@@ -476,13 +473,24 @@ async def _run_one_task_async(
 
 
 def _joined_steer(steers):
-    """One steer from several: the lines each has, as one user message."""
+    """One steer from several: the lines each has, as one user message. A
+    steer may return its message or an awaitable of it."""
     if len(steers) == 1:
         return steers[0]
 
-    def steer() -> dict | None:
-        taken = [message["content"] for message in (each() for each in steers) if message is not None]
+    def joined(messages: list) -> dict | None:
+        taken = [message["content"] for message in messages if message is not None]
         return {"role": "user", "content": "\n\n".join(taken)} if taken else None
+
+    def steer():
+        messages = [each() for each in steers]
+        if not any(inspect.isawaitable(message) for message in messages):
+            return joined(messages)
+
+        async def awaited() -> dict | None:
+            return joined([await m if inspect.isawaitable(m) else m for m in messages])
+
+        return awaited()
 
     return steer
 
@@ -496,9 +504,15 @@ def close_child_tools(child_context: ToolContext) -> None:
         child_context.kernel_session = None
 
 
-def _fan_out(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | None]:
-    """Run each subagent turn concurrently, results returned in task order. Two
-    ramps, chosen by whether a REPL supervisor is live:
+def _worker_runs(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]], coro_factory):
+    """(index, supervisor label, coroutine) of each of ``job``'s workers."""
+    return [(idx, f"{worker.handle} {job.agent_id}", worker.run(coro_factory(idx, item)))
+            for worker, (idx, item) in zip(job.workers, indexed_items)]
+
+
+def _fan_out(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | None]:
+    """Run each of ``job``'s subagent turns concurrently, results returned in
+    task order. Two ramps, chosen by whether a REPL supervisor is live:
 
     - Supervisor present: schedule each turn as a cancelable "subagent" job on
       the REPL's shared loop via `run_coroutine_threadsafe` (we're on a
@@ -509,11 +523,12 @@ def _fan_out(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | N
       the turns here.
     """
     results: list[str | None] = [None] * len(indexed_items)
+    runs = _worker_runs(job, indexed_items, coro_factory)
     sup = supervisor.get_current()
     if sup is not None:
         futures = {
-            sup.spawn_from_thread(coro_factory(idx, item), kind="subagent", label=f"task#{idx}"): idx
-            for idx, item in indexed_items
+            sup.spawn_from_thread(coro, kind="subagent", label=label): idx
+            for idx, label, coro in runs
         }
         for future, idx in futures.items():
             try:
@@ -525,10 +540,7 @@ def _fan_out(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | N
         return results
 
     async def _gather():
-        return await asyncio.gather(
-            *(coro_factory(idx, item) for idx, item in indexed_items),
-            return_exceptions=True,
-        )
+        return await asyncio.gather(*(coro for _idx, _label, coro in runs), return_exceptions=True)
 
     for (idx, _item), res in zip(indexed_items, owning_loop.run_owning_loop(_gather())):
         if isinstance(res, snippets.SnippetError):
@@ -541,7 +553,8 @@ def _fan_out(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | N
     return results
 
 
-async def _fan_out_async(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | None]:
+async def _fan_out_async(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]],
+                         coro_factory) -> list[str | None]:
     """On-loop sibling of `_fan_out` for the REPL. The CALLER is
     already a coroutine on the shared loop (the parent turn), so each child turn
     is scheduled as a cancelable "subagent" job on THAT loop and awaited with
@@ -552,16 +565,14 @@ async def _fan_out_async(indexed_items: list[tuple[int, Any]], coro_factory) -> 
     thread that its own descendants need for their leaf tool dispatch. Falls back
     to a plain on-loop gather when no supervisor is live (kept for symmetry)."""
     results: list[str | None] = [None] * len(indexed_items)
+    runs = _worker_runs(job, indexed_items, coro_factory)
     sup = supervisor.get_current()
     if sup is not None:
-        jobs = [
-            (idx, sup.spawn(coro_factory(idx, item), kind="subagent", label=f"task#{idx}"))
-            for idx, item in indexed_items
-        ]
+        spawned = [(idx, sup.spawn(coro, kind="subagent", label=label)) for idx, label, coro in runs]
         gathered = await asyncio.gather(
-            *(job.task for _idx, job in jobs), return_exceptions=True
+            *(tracked.task for _idx, tracked in spawned), return_exceptions=True
         )
-        for (idx, _job), res in zip(jobs, gathered):
+        for (idx, _tracked), res in zip(spawned, gathered):
             if isinstance(res, snippets.SnippetError):
                 raise res
             results[idx - 1] = (
@@ -571,10 +582,7 @@ async def _fan_out_async(indexed_items: list[tuple[int, Any]], coro_factory) -> 
             )
         return results
 
-    gathered = await asyncio.gather(
-        *(coro_factory(idx, item) for idx, item in indexed_items),
-        return_exceptions=True,
-    )
+    gathered = await asyncio.gather(*(coro for _idx, _label, coro in runs), return_exceptions=True)
     for (idx, _item), res in zip(indexed_items, gathered):
         if isinstance(res, snippets.SnippetError):
             raise res
@@ -591,6 +599,13 @@ def _subagent_worker_cap(context: ToolContext) -> int:
     once in the whole process."""
     default = _settings.default_value("SUBAGENT_WORKERS_MAX")
     return int_or_default(context.subagent_max_workers, default, minimum=1)
+
+
+def _given_labels(tasks: list[str], labels: list[str] | None) -> list[str]:
+    """The label the caller gave each non-empty task, in order, "" where it
+    gave none: each label stays with its task when empty tasks are dropped."""
+    given = list(labels or ())
+    return [given[n].strip() if n < len(given) else "" for n, item in enumerate(tasks) if item.strip()]
 
 
 def _prepare_fan_out(
@@ -622,10 +637,8 @@ def _prepare_fan_out(
         return "ERROR: task tasks must be strings", None
     if labels is not None and (not isinstance(labels, list) or any(not isinstance(label, str) for label in labels)):
         return "ERROR: task labels must be a list of strings", None
-    # Each label stays with its task when empty tasks are dropped.
-    given = list(labels or ())
-    labelled = [(item.strip(), given[n].strip() if n < len(given) else "")
-                for n, item in enumerate(tasks) if item.strip()]
+    labelled = list(zip([item.strip() for item in tasks if item.strip()], _given_labels(tasks, labels),
+                        strict=True))
     normalized_items = [item for item, _label in labelled]
     if not normalized_items:
         return "ERROR: task requires at least one non-empty task", None
@@ -667,7 +680,12 @@ def _prepare_fan_out(
     def _coro(idx: int, item: Any):
         async def _gated() -> str:
             _LAUNCH.set(_Launch(kind, labelled[idx - 1][1], fan_out))
+            node = task_jobs.CURRENT_WORKER.get()
+            if node is not None:
+                node.queue()
             await subagent_gate.GATE.acquire(limit)
+            if node is not None:
+                node.begin()
             slot = subagent_gate.Slot(limit)
             subagent_gate.SLOT.set(slot)
             try:
@@ -711,7 +729,7 @@ def _job_action(action: Any) -> str:
     return (text_or_default(action, "run") or "run").strip().lower()
 
 
-ACTIONS = ("run", "list", "poll", "wait", "kill", "send")
+ACTIONS = ("run", "list", "poll", "wait", "kill", "pause", "resume", "send")
 
 
 def _find_job(action: str, handle: Any, context: ToolContext) -> tuple[str | None, task_jobs.TaskJob | None]:
@@ -734,7 +752,7 @@ def _pollable(context: ToolContext) -> bool:
 
 
 def _start_background(indexed_items, coro_factory, agent_id: str, session_id: str | None,
-                      context: ToolContext, *, on_loop: bool) -> str:
+                      context: ToolContext, *, on_loop: bool, labels: list[str] = ()) -> str:
     job = task_jobs.start(
         indexed_items, coro_factory,
         lambda results: _assemble_task_results(results, agent_id, session_id),
@@ -746,6 +764,8 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
         # results are stale once it is done.
         on_done=context.invalidate_search_cache,
         on_loop=on_loop,
+        parent=context.task_worker,
+        labels=labels,
     )
     return task_jobs.started_text(job, pollable=_pollable(context), comes_back=_when_idle(context) if _results_come_back(context) else None)
 
@@ -787,14 +807,61 @@ class _Resume:
     message: str
 
 
-def _handle_action(action: str, handle: Any, message: Any, context: ToolContext):
-    """What list, poll, kill (of one subagent) and send answer without
-    waiting: the reply text, a `_Resume` to start, or a job for the caller to
-    wait on, kill or report (``(job, was_running)``)."""
+@dataclass(frozen=True)
+class _Wait:
+    """A wait on a job, for the caller to block on."""
+
+    job: task_jobs.TaskJob
+
+
+@dataclass(frozen=True)
+class _Killing:
+    """A kill under way, for the caller to wait out and report."""
+
+    kill: task_jobs.Kill
+
+
+def _kill_reply(killing: _Killing) -> str:
+    kill = killing.kill
+    target = kill.target
+    if isinstance(target, task_jobs.TaskJob):
+        if not kill.stopping and not target.running():
+            # Nothing left to stop: the result is the answer.
+            return task_jobs.report(target, "kill")
+        target.delivered = True
+    return task_tree.kill_text(kill, task_jobs.KILL_GRACE_S)
+
+
+def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, text: str) -> str | _Resume:
+    if worker is None:
+        # A job of several: each of its running subagents gets it.
+        running = [w for w in job.workers if w.running()]
+        reached = [w for w in running if w.send(text)]
+        if not reached:
+            handles = ", ".join(w.handle for w in job.workers)
+            return (f"ERROR: no subagent of task {job.id} is running to read it; "
+                    f"send to one of {handles} to continue its session")
+        return (f"sent to {len(reached)} subagent{'s' if len(reached) != 1 else ''} of task {job.id} "
+                f"({', '.join(w.handle for w in reached)}); each reads it at its next tool call, "
+                "or as its next turn when it makes none")
+    if worker.running():
+        if worker.send(text):
+            return (f"sent to {worker.handle}; it reads it at its next tool call, "
+                    "or as its next turn when it makes none")
+        return f"ERROR: {worker.handle} is ending; send again once it has"
+    if worker.session_file is None:
+        return f"ERROR: {worker.handle} has no saved session to continue"
+    return _Resume(worker.agent, str(worker.session_file), text)
+
+
+def _handle_action(action: str, handle: Any, message: Any, context: ToolContext, *, detail: bool = False):
+    """What an action on the tree answers: the reply text, a `_Resume` to
+    start, a `_Wait` to block on or a `_Killing` to wait out. A handle names
+    any job or subagent in the caller's trees."""
     if action not in ACTIONS:
         return f"ERROR: unknown action {action!r}; expected one of {', '.join(ACTIONS)}"
     if action == "list":
-        return task_jobs.list_text(context.task_owner)
+        return task_jobs.list_text(context.task_owner, detail=detail)
     if action == "wait" and _results_come_back(context):
         return ("ERROR: wait is for subagents. Your tasks' results come to you on their own: "
                 f"a finished task's result reaches you at your next tool call, or {_when_idle(context)}. "
@@ -804,31 +871,33 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext)
         return error
     wanted = str(text_or_default(handle) or "").strip()
     _job, worker = task_jobs.find_worker(wanted or job.id, context.task_owner)
+    if "." in wanted and worker is None:
+        return f"ERROR: task {job.id} has no subagent {wanted}"
     if action == "send":
         text = str(text_or_default(message) or "").strip()
         if not text:
             return 'ERROR: send needs a message'
-        if worker is None:
-            handles = ", ".join(w.handle for w in job.workers)
-            return f"ERROR: task {job.id} has several subagents; send to one of {handles}"
-        if worker.running():
-            if worker.send(text):
-                return (f"sent to {worker.handle}; it reads it at its next tool call, "
-                        "or as its next turn when it makes none")
-            return f"ERROR: {worker.handle} is ending; send again once it has"
-        if worker.session_file is None:
-            return f"ERROR: {worker.handle} has no saved session to continue"
-        return _Resume(worker.agent, str(worker.session_file), text)
-    if "." in wanted:
-        if worker is None:
-            return f"ERROR: task {job.id} has no subagent {wanted}"
-        if action == "poll":
-            return worker.report()
-        if action == "kill":
-            if not worker.stop():
-                return f"{worker.handle} is not running ({worker.state})"
-            return f"stopping {worker.handle}; the rest of task {job.id} carries on"
-    return job, job.running()
+        return _send(job, worker, text)
+    # A subagent's handle names it and what is beneath it; a task's handle
+    # names the task.
+    target: task_jobs.TaskJob | task_jobs.Worker = worker if "." in wanted else job
+    if action == "poll":
+        if isinstance(target, task_jobs.Worker):
+            return task_tree.worker_text(target)
+        return task_jobs.report(job, "poll", detail=detail)
+    if action == "kill":
+        return _Killing(task_jobs.kill_tree(target))
+    if action in ("pause", "resume"):
+        paused = action == "pause"
+        return task_tree.pause_text(target, task_jobs.pause_tree(target, paused), paused)
+    return _Wait(job)
+
+
+def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: list[str]) -> task_jobs.TaskJob:
+    """The job of a call that waits for its subagents, in the caller's tree."""
+    return task_jobs.open_job(indexed_items, agent_id=agent_id, depth=context.task_depth,
+                              owner=context.task_owner, parent=context.task_worker, background=False,
+                              results_dir=context.tool_results_dir, labels=labels)
 
 
 def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool) -> str:
@@ -852,32 +921,31 @@ def task(
     context: ToolContext | None = None,
     reasoning: str = "",
     message: str = "",
+    detail: bool | None = None,
     labels: list[Any] | None = None,
 ) -> str:
     return _run_task(tasks, agent_id, session_id, model, background, action, handle, timeout, context,
-                     reasoning, launch="task", message=message, labels=labels)
+                     reasoning, launch="task", message=message, detail=detail, labels=labels)
 
 
 def _run_task(tasks, agent_id, session_id, model, background, action, handle, timeout, context, reasoning,
-              *, launch: str, message: str = "", labels: Any = None) -> str:
+              *, launch: str, message: str = "", detail: Any = None, labels: Any = None) -> str:
     """`task`, launched as ``launch`` ("task" or "agent")."""
     assert context is not None
     action = _job_action(action)
     model = str(model or "").strip()
     reasoning = str(reasoning or "").strip().lower()
     if action != "run":
-        answer = _handle_action(action, handle, message, context)
+        answer = _handle_action(action, handle, message, context, detail=_flag(detail))
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
             return _resumed(answer, model, reasoning, context, on_loop=False)
-        job, was_running = answer
-        if action == "kill":
-            job.kill()
-            task_jobs.wait(job, task_jobs.KILL_GRACE_S)
-        elif action == "wait":
-            task_jobs.wait(job, _wait_limit(timeout))
-        return task_jobs.report(job, action, was_running=was_running)
+        if isinstance(answer, _Killing):
+            task_jobs.wait_killed(answer.kill, task_jobs.KILL_GRACE_S)
+            return _kill_reply(answer)
+        task_jobs.wait(answer.job, _wait_limit(timeout))
+        return task_jobs.report(answer.job, action, detail=_flag(detail))
     agent_id = str(agent_id).strip()
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
@@ -885,13 +953,21 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory = prepared
+    named = _given_labels(tasks, labels)
     if in_background:
-        return _start_background(indexed_items, coro_factory, agent_id, session_id, context, on_loop=False)
-    results = _fan_out(indexed_items, coro_factory)
-    # A subagent runs with its own ToolContext and can write anything under any
-    # root, so the parent's memoized fs_search results are no longer trustworthy.
-    context.invalidate_search_cache()
-    return _assemble_task_results(results, agent_id, session_id)
+        return _start_background(indexed_items, coro_factory, agent_id, session_id, context, on_loop=False,
+                                 labels=named)
+    job = _open_waited(indexed_items, agent_id, context, named)
+    text = None
+    try:
+        results = _fan_out(job, indexed_items, coro_factory)
+        # A subagent runs with its own ToolContext and can write anything under any
+        # root, so the parent's memoized fs_search results are no longer trustworthy.
+        context.invalidate_search_cache()
+        text = _assemble_task_results(results, agent_id, session_id)
+        return text
+    finally:
+        task_jobs.finish(job, text)
 
 
 task._js_fan_out = True  # type: ignore[attr-defined]
@@ -910,6 +986,7 @@ async def task_async(
     reasoning: str = "",
     launch: str = "task",
     message: str = "",
+    detail: bool | None = None,
     labels: list[Any] | None = None,
 ) -> str:
     """Async twin of :func:`task`: awaits child turns
@@ -922,22 +999,20 @@ async def task_async(
     model = str(model or "").strip()
     reasoning = str(reasoning or "").strip().lower()
     if action != "run":
-        answer = _handle_action(action, handle, message, context)
+        answer = _handle_action(action, handle, message, context, detail=_flag(detail))
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
             return _resumed(answer, model, reasoning, context, on_loop=True)
-        job, was_running = answer
-        if action == "kill":
-            job.kill()
-            await task_jobs.wait_async(job, task_jobs.KILL_GRACE_S)
-        elif action == "wait":
-            limit = _wait_limit(timeout)
-            # A wait to the end lends this subagent's slot to the job; a timed
-            # wait keeps it, so it returns when its time is up.
-            async with subagent_gate.lend_slot() if limit is None else nullcontext():
-                await task_jobs.wait_async(job, limit)
-        return task_jobs.report(job, action, was_running=was_running)
+        if isinstance(answer, _Killing):
+            await task_jobs.wait_killed_async(answer.kill, task_jobs.KILL_GRACE_S)
+            return _kill_reply(answer)
+        limit = _wait_limit(timeout)
+        # A wait to the end lends this subagent's slot to the job; a timed
+        # wait keeps it, so it returns when its time is up.
+        async with subagent_gate.lend_slot() if limit is None else nullcontext():
+            await task_jobs.wait_async(answer.job, limit)
+        return task_jobs.report(answer.job, action, detail=_flag(detail))
     agent_id = str(agent_id).strip()
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
@@ -945,12 +1020,20 @@ async def task_async(
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory = prepared
+    named = _given_labels(tasks, labels)
     if in_background:
-        return _start_background(indexed_items, coro_factory, agent_id, session_id, context, on_loop=True)
-    async with subagent_gate.lend_slot():
-        results = await _fan_out_async(indexed_items, coro_factory)
-    context.invalidate_search_cache()
-    return _assemble_task_results(results, agent_id, session_id)
+        return _start_background(indexed_items, coro_factory, agent_id, session_id, context, on_loop=True,
+                                 labels=named)
+    job = _open_waited(indexed_items, agent_id, context, named)
+    text = None
+    try:
+        async with subagent_gate.lend_slot():
+            results = await _fan_out_async(job, indexed_items, coro_factory)
+        context.invalidate_search_cache()
+        text = _assemble_task_results(results, agent_id, session_id)
+        return text
+    finally:
+        task_jobs.finish(job, text)
 
 
 def is_fan_out_handler(handler: Any) -> bool:
@@ -982,6 +1065,7 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
         reasoning=args.get("reasoning", ""),
         launch=launch,
         message=args.get("message", ""),
+        detail=args.get("detail"),
         labels=args.get("labels"),
     )
 
@@ -1025,6 +1109,7 @@ def _task_params(flags: tuple[str, ...]) -> dict:
         "handle": {"type": "string", "description": load_parameter_description('task', 'handle')},
         "message": {"type": "string", "description": load_parameter_description('task', 'message')},
         "timeout": {"type": "integer", "description": load_parameter_description('task', 'timeout')},
+        "detail": {"type": "boolean", "description": load_parameter_description('task', 'detail')},
     }
     if "model_override" in flags:
         params["model"] = {"type": "string", "description": load_parameter_description('task', 'model')}

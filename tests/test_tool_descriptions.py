@@ -124,7 +124,7 @@ def test_core_tool_schemas_match_canonical_surface_names():
     # poll, wait and kill of a background handle take neither tasks nor agent_id.
     assert task.required == ()
     assert set(task.params) == {"tasks", "labels", "agent_id", "session_id", "model", "reasoning", "background",
-                                "action", "message",
+                                "action", "message", "detail",
                                 "handle", "timeout"}
 
 

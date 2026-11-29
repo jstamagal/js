@@ -27,6 +27,7 @@ from prompt_toolkit.key_binding import merge_key_bindings
 
 from . import (
     agent_messages,
+    agents_view,
     attach,
     cache_keepalive,
     clipimage,
@@ -369,6 +370,16 @@ def _wake_on(state: ReplState) -> bool:
 def _wake_due(state: ReplState) -> bool:
     """A background task of the main agent finished unread and SUBAGENT_WAKE is on."""
     return state.running and _wake_on(state) and task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner)
+
+
+def _new_work(state: ReplState, cfg: Config) -> str:
+    """What a new task runs on unless told otherwise, for the agents view:
+    the main agent's agent, model, effort and directory."""
+    live = state.config_for_turn(cfg)
+    effort = live.reasoning_effort or ""
+    cwd, home = str(Path.cwd()), str(Path.home())
+    where = "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + "/") else cwd
+    return f"{live.agent_id} {live.model}{'/' + effort if effort else ''} · {where}"
 
 
 def _wake_message() -> dict:
@@ -905,6 +916,13 @@ class Repl:
             return context
 
         child_windows.parent_context = window_parent_context
+        # The operator's agents view of the main agent's task tree.
+        agents = agents_view.AgentsView(
+            lambda: task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner),
+            defaults=lambda: _new_work(state, cfg),
+            open_window=windows.switch,
+        )
+        state.agents_view = agents
         opener_token = subagents.window_opener.set(child_windows.open)
         def wake() -> None:
             if not (sup.turn_active() or steer_inbox or not queue.empty()) and _wake_due(state):
@@ -1097,9 +1115,11 @@ class Repl:
             ]),
             keymap=state.keymap,
             windows=windows,
+            agents=agents,
         )
         windows.set_main(scrollback)
         child_windows.attach(app)
+        agents.invalidate = app.invalidate
         previous_reasoning_factory = telemetry.reasoning_factory
         previous_display_factory = telemetry.display_factory
         previous_exchange_factory = telemetry.exchange_factory
@@ -1108,6 +1128,7 @@ class Repl:
             loop, scrollback, app, markdown, getattr(sys.stdout, "write_unlogged", sys.stdout.write), sys.stdout.flush)
         telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
         ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
+        pane_ticker = loop.create_task(agents_view.tick(agents))
         try:
             # The chat's screen.log is window 1's: what lands in a subagent's
             # window (`screen.writing_to`) is not in it.
@@ -1143,6 +1164,7 @@ class Repl:
                 mcp_host.channel_sink = None
             network_display.install_sink(None)
             ticker.cancel()
+            pane_ticker.cancel()
             telemetry.reasoning_factory = previous_reasoning_factory
             telemetry.display_factory = previous_display_factory
             telemetry.exchange_factory = previous_exchange_factory
@@ -1151,6 +1173,7 @@ class Repl:
             runtime.T.STOCK_CONTEXT.delivers_task_results = False
             subagents.window_opener.reset(opener_token)
             state.windows = None
+            state.agents_view = None
             consumer.cancel()
             with contextlib.suppress(asyncio.CancelledError, snippets.SnippetError):
                 await consumer

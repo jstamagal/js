@@ -29,7 +29,7 @@ from . import (
 )
 from .reasoning_display import ReasoningDisplay, StderrReasoning
 from .screen import Windows
-from .toolkit import shell
+from .toolkit import shell, task_jobs
 from .toolkit.core import ToolContext
 from .toolkit.tool_screen import call_kind, declared, tool_output
 
@@ -284,7 +284,7 @@ def _subagent_names(event: dict) -> dict:
     """The holes both subagent lines share: who it is and what it is for."""
     total = event["total"]
     return {
-        "handle": event.get("handle") or event["agent"],
+        "name": task_jobs.agent_name(event.get("handle", ""), event.get("path") or event["agent"]),
         "position": msgs.SUBAGENT_POSITION.words(index=event["index"], total=total) if total > 1 else "",
         "label": event.get("label", ""),
     }

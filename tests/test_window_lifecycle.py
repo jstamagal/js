@@ -20,6 +20,7 @@ from repl_driver import run_async
 from test_subagent_windows import _settle, _text, _until
 
 from js import (
+    agents_view,
     cli,
     fset,
     keys,
@@ -33,7 +34,7 @@ from js import (
     subagent_windows,
 )
 from js.config import from_env
-from js.toolkit import ToolContext, subagents
+from js.toolkit import ToolContext, subagents, task_jobs, task_tree
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 LAUNCH = {"agent": "w", "kind": "task", "index": 1, "total": 1, "model": "m", "provider": "p",
@@ -54,7 +55,7 @@ def _launch(owner, session: str, context: contextvars.Context | None = None):
     `finished`; the window and the context its run has, from which it
     launches subagents of its own."""
     context = (context or contextvars.copy_context()).copy()
-    window = context.run(owner.open, {**LAUNCH, "session": session})
+    window = context.run(owner.open, {**LAUNCH, "session": session, "path": session})
     if window is not None:
         window.running(SimpleNamespace(turn_status=None), f"task for {session}")
         window.task = asyncio.get_running_loop().create_future()
@@ -277,13 +278,14 @@ def test_a_nested_fan_out_gets_a_window_for_every_agent_and_they_close_once_ende
         await on_line("launch worker " + ",".join(f"work {n}" for n in range(workers)))
         await _until(lambda: len(windows.windows.numbers()) == 1 + workers + workers * helpers, timeout=30)
         rows = windows.rows()
-        by_number = {row["number"]: row for row in rows}
-        # A row names its agent by the run's path, as its subagent lines do.
-        worker_rows = [row for row in rows if row["who"].rsplit("/", 1)[-1].startswith("worker")]
-        helper_rows = [row for row in rows if row["who"].rsplit("/", 1)[-1].startswith("helper")]
+        # A row names its agent as its subagent lines do: its handle, then
+        # the run's path.
+        path = {row["number"]: row["who"].split()[-1] for row in rows}
+        worker_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("worker")]
+        helper_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("helper")]
         assert len(worker_rows) == workers and len(helper_rows) == workers * helpers
         assert all(row["parent"] == 1 for row in worker_rows)
-        assert all(row["who"].startswith(by_number[row["parent"]]["who"] + "/") for row in helper_rows)
+        assert all(path[row["number"]].startswith(path[row["parent"]] + "/") for row in helper_rows)
         assert all(row["kind"] == "running" for row in rows[1:])
         lines = repl_window_commands.list_lines(windows, keys.default_keymap())
         assert len(lines) == len(rows) + 2
@@ -295,15 +297,18 @@ def test_a_nested_fan_out_gets_a_window_for_every_agent_and_they_close_once_ende
 
 
 def test_a_window_names_its_agent_as_its_subagent_lines_do(monkeypatch, tmp_path):
-    """The overview row and the split-screen line give the run's path and the
-    task's label, the `handle` and `label` of its subagent_start."""
+    """One name and one label for a subagent everywhere it shows: its start
+    line, its window's overview row and split-screen line, its task-tree line
+    and its agents-pane row give its handle and run's path
+    (`task_jobs.agent_name`) and its caller's label."""
     release = asyncio.Event()
     sessions: dict[str, str] = {}
+    contexts: dict[str, ToolContext] = {}
 
     async def child(cfg, messages):
         sessions[cfg.agent_id] = cfg.session_file
         if cfg.agent_id == "worker":
-            context = ToolContext(cwd=tmp_path)
+            context = contexts["worker"] = ToolContext(cwd=tmp_path)
             context.config = cfg
             await subagents.task_async(tasks=["check the lexer\nin detail"], labels=["lexer audit"],
                                        agent_id="helper", context=context)
@@ -316,12 +321,25 @@ def test_a_window_names_its_agent_as_its_subagent_lines_do(monkeypatch, tmp_path
         await _until(lambda: len(windows.windows.numbers()) == 3)
         rows = {row["number"]: row for row in windows.rows()}
         helper = next(row for row in rows.values() if row["parent"] not in (None, 1))
-        assert helper["who"] == session_store.run_path(Path(sessions["helper"]))
-        assert helper["who"] == rows[helper["parent"]]["who"] + "/" + Path(sessions["helper"]).parent.name
+        handle = windows.windows.view(helper["number"]).owner.launch["handle"]
+        assert handle.startswith("t")
+        assert helper["who"] == task_jobs.agent_name(handle, session_store.run_path(Path(sessions["helper"])))
+        assert helper["who"].endswith(rows[helper["parent"]]["who"].split()[-1] + "/"
+                                      + Path(sessions["helper"]).parent.name)
         assert helper["task"] == "lexer audit"
-        assert rows[helper["parent"]]["task"] == subagents.task_label("audit the screen")
+        assert rows[helper["parent"]]["task"] == task_jobs.task_label("audit the screen")
         line = windows.windows.label(windows.windows.view(helper["number"]))
         assert helper["who"] in line and helper["task"] in line
+        # Its start line, in the window of the worker that started it.
+        started = f"Subagent {helper['who']} started: {helper['task']}"
+        await _until(lambda: started in _text(windows.windows.view(helper["parent"]).scrollback))
+        owner = contexts["worker"].task_owner
+        _job, worker = task_jobs.find_worker(handle, owner)
+        assert (worker.name, worker.label) == (helper["who"], helper["task"])
+        assert task_tree.node_line(worker).startswith(f"{worker.name} [")
+        assert worker.label in task_tree.node_line(worker)
+        pane = "".join(text for _style, text in agents_view.AgentsView(lambda: task_jobs.jobs(owner)).fragments(200))
+        assert worker.name in pane and worker.label in pane
         release.set()
         await _until(lambda: windows.windows.numbers() == [1])
 
@@ -441,7 +459,7 @@ def test_the_active_and_up_keys_move_between_windows():
         windows.view(number).scrollback.flush()
     windows.parent_of = lambda view: {3: 2, 2: 1}.get(view.number)
 
-    _drive(["\x17a"], windows)
+    _drive(["\x17+"], windows)
     assert windows.current == 3
     _drive(["\x17u"], windows)
     assert windows.current == 2

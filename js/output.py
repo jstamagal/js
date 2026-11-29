@@ -34,7 +34,8 @@ The loop's events, and their fields:
                    and the failure that ended them
     user_echo      text
     subagent_start agent, kind (task/agent/background), label (what it is
-                   for), handle (its run's path from the chat, as
+                   for), handle (its node in the task tree, `t1.2`; ""
+                   outside one), path (its run's path from the chat, as
                    `defaultagent-02/coder-01`), index, total, model,
                    provider, route, effort, tools, session, session_file,
                    window (None with no windows, 0 when none was free),

@@ -446,7 +446,48 @@ PERSONA_TRUNCATED = Message("Truncated. {size} bytes in all.")
 REPL_ONLY = Message("{command} is unavailable outside the REPL.")
 NO_JOBS = Message("No running jobs.")
 JOB_ROW = Message("[{id}] {kind}{label}", banner=False)
-TASK_ROW = Message("{handle}  agent {agent}  {done} of {count} done  {seconds}s  {state}", banner=False)
+JOBS_TASKS = Message("Subagents: {summary}. /agents shows them.", banner=False)
+
+# The agents view (`js.agents_view`, `/agents`): one row per subagent of the
+# main agent's tasks, nested under the one that started it.
+AGENTS_HEADER = Message("Agents  {counts}   {tokens}   new work: {defaults}", banner=False)
+AGENTS_NONE = Message("no subagents", banner=False)
+AGENTS_COUNT_RUNNING = Message("{n} running", banner=False)
+AGENTS_COUNT_QUEUED = Message("{n} queued", banner=False)
+AGENTS_COUNT_PAUSED = Message("{n} paused", banner=False)
+AGENTS_COUNT_ERROR = Message("{n} failed", banner=False)
+AGENTS_COUNT_DONE = Message("{n} done", banner=False)
+AGENTS_COUNT_STOPPED = Message("{n} stopped", banner=False)
+AGENTS_SECTION_NEEDS_YOU = Message("Needs you · {n}", banner=False)
+AGENTS_SECTION_RUNNING = Message("Running · {n}", banner=False)
+AGENTS_SECTION_FINISHED = Message("Finished · {n}", banner=False)
+AGENTS_MARK_RUNNING = Message("●", banner=False)
+AGENTS_MARK_WAITING = Message("◐", banner=False)
+AGENTS_MARK_QUEUED = Message("○", banner=False)
+AGENTS_MARK_PAUSED = Message("‖", banner=False)
+AGENTS_MARK_DONE = Message("✓", banner=False)
+AGENTS_MARK_ERROR = Message("✗", banner=False)
+AGENTS_MARK_STOPPED = Message("■", banner=False)
+AGENTS_ROW_RIGHT = Message("{name}  {model}  {tokens}  {age}", banner=False)
+AGENTS_FOLDED = Message("+{n} below", banner=False)
+AGENTS_EMPTY = Message("No subagents yet. The tasks the agent starts show here; n starts one.", banner=False)
+AGENTS_KEYS = Message("↑↓ move · enter open/fold · o window · m message · p pause/resume · x stop · n new task · esc input · q close · ? keys", banner=False)
+AGENTS_HELP = Message(
+    "↑ ↓ k j  move between agents\n"
+    "enter     open the agent: its task, latest text and session; again folds it and what is beneath it\n"
+    "o         show the agent's window\n"
+    "m         write a message to the agent on the input line; it reads it at its next tool call\n"
+    "p         pause the agent and everything beneath it at their next tool call, or resume them\n"
+    "x x       stop the agent and everything beneath it\n"
+    "n         start a new task on the input line: agent, then what to do\n"
+    "esc       back to the input line; the view stays up and keeps updating\n"
+    "q         close the view; /agents or Ctrl-W a brings it back\n"
+    "?         these keys", banner=False)
+AGENTS_STOP_ARMED = Message("Press x again to stop {handle} and the {below} beneath it.", banner=False)
+AGENTS_NO_WINDOW = Message("{handle} has no window: none was free when it started.", banner=False)
+AGENTS_TREE = Message("{tree}", banner=False)
+AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
+AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | send <handle> <text> | open <handle> | new <agent> <task>]")
 TASK_WAKE = Message("A background task finished; handing its result to the agent.")
 
 # Windows on the REPL screen (`js.subagent_windows`, `/window`).
@@ -687,6 +728,7 @@ CMD_COPY = Message("Copy the last answer, or the one N back, to the clipboard as
 CMD_SESSION = Message("Open the session picker. Words after it start a search.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has.")
 CMD_JOBS = Message("List running turns and subagents.")
+CMD_AGENTS = Message("The agents view: every subagent, live; stop, pause or message any of them by handle.")
 CMD_CANCEL = Message("Cancel a job by id, or the active turn.")
 CMD_AGENT = Message("Bare, the agent of the window you are in; with NAME, the window goes on with a new "
                     "conversation with NAME (window 1: a new chat).")
@@ -1181,8 +1223,8 @@ STEERED = Message("Steered.")
 # words; `label` says what it is for; `effort` is "" or SUBAGENT_EFFORT's
 # words; `tokens` is "" or SUBAGENT_TOKENS's; `window` is "",
 # SUBAGENT_WINDOW's or SUBAGENT_NO_WINDOW's words.
-SUBAGENT_STARTED = Message("Subagent {handle}{position} started: {label}  {model}{effort}{window}")
-SUBAGENT_FINISHED = Message("Subagent {handle}{position} {outcome}: {label}  {elapsed}{tokens}")
+SUBAGENT_STARTED = Message("Subagent {name}{position} started: {label}  {model}{effort}{window}")
+SUBAGENT_FINISHED = Message("Subagent {name}{position} {outcome}: {label}  {elapsed}{tokens}")
 SUBAGENT_POSITION = Message(" ({index} of {total})", banner=False)
 SUBAGENT_EFFORT = Message(" effort {effort}", banner=False)
 SUBAGENT_WINDOW = Message("  window {number}", banner=False)
@@ -1960,6 +2002,7 @@ KEY_ACTION_WINDOW_KEYS = Message("List every window key and /window op.", banner
 KEY_ACTION_WINDOW_HIDE = Message("Hide the current window from a split screen.", banner=False)
 
 KEY_ACTION_WINDOW_KILL = Message("Kill the current window and stop what runs in it.", banner=False)
+KEY_ACTION_AGENTS = Message("Bring up the agents view, or move between it and the input line.", banner=False)
 
 KEY_CONTROL_PREFIX = Message("Ctrl-", banner=False)
 

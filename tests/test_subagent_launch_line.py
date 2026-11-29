@@ -13,7 +13,7 @@ import pytest
 from js import agent_messages, console, logins, memory, output, runtime
 from js.config import from_env
 from js.logins import Login
-from js.toolkit import ToolContext, subagents
+from js.toolkit import ToolContext, subagents, task_jobs
 
 
 class _Events:
@@ -225,15 +225,15 @@ def test_a_label_stays_with_its_task_when_an_empty_task_is_dropped(parent_cfg, c
 def test_a_task_label_is_its_first_line_cleaned_and_cut_at_a_word():
     long = "RESEARCH ONLY, change no files. Read the whole of the transcript and report"
 
-    assert subagents.task_label("\n\n  Fix   the \x1b[31mparser\x1b[0m\nmore detail") == "Fix the parser"
-    label = subagents.task_label(long)
-    assert len(label) <= subagents.LABEL_COLUMNS
+    assert task_jobs.task_label("\n\n  Fix   the \x1b[31mparser\x1b[0m\nmore detail") == "Fix the parser"
+    label = task_jobs.task_label(long)
+    assert len(label) <= task_jobs.LABEL_COLUMNS
     assert long.startswith(label.rstrip("…"))
     assert label.endswith("…")
     assert not label.rstrip("…").endswith(" ")
 
 
-def test_the_handle_is_the_runs_path_naming_the_subagent_that_started_it(tmp_path):
+def test_the_path_is_the_runs_path_naming_the_subagent_that_started_it(tmp_path):
     from js import session_store
 
     chat = tmp_path / "repl-2026-11-29-11-19"
@@ -248,7 +248,7 @@ def test_a_saved_subagents_event_names_its_run(parent_cfg, child_turn, tmp_path)
     _result, events = _run(parent_cfg("tools: []\n"), tmp_path)
 
     (start,) = events.named("subagent_start")
-    assert start["handle"] == child_turn["cfg"].session_file.parent.name
+    assert start["path"] == child_turn["cfg"].session_file.parent.name
 
 
 def test_only_the_first_of_a_fan_out_with_no_window_free_says_why(parent_cfg, child_turn, tmp_path, monkeypatch):
