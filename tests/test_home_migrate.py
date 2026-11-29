@@ -745,11 +745,13 @@ def test_legacy_unmarked_move_resume_refuses_a_replacement(layer, monkeypatch):
         write_plan(plan)
 
     def stop_after_move(step, index, journal):
-        apply(step, index, journal)
         if step.kind == "move" and step.path == str(source):
+            # Reproduce the rename already performed by the older executable.
+            source.rename(target)
             target.rename(saved)
             _write(target / "unrelated", "replacement")
             raise OSError("stopped before marking")
+        apply(step, index, journal)
 
     with monkeypatch.context() as patch:
         patch.setattr(home_migrate, "_write_plan", legacy_plan)
@@ -761,6 +763,7 @@ def test_legacy_unmarked_move_resume_refuses_a_replacement(layer, monkeypatch):
     assert not home_migrate.journals(layer)[0].complete
     target.rename(layer.root / "replacement-commands")
     saved.rename(source)
+    assert home_migrate.revert(layer) == 0
     assert home_migrate.run(layer) == 0
     assert (target / "go.md").is_file()
 
@@ -1236,7 +1239,10 @@ def test_revert_checks_every_quarantined_sidecar_before_restoring(layer, monkeyp
 
 
 @pytest.mark.parametrize("interrupt", [False, True])
-def test_live_sqlite_checkpoint_can_consume_original_sidecars(layer, tmp_path, monkeypatch, interrupt):
+@pytest.mark.parametrize("whole", [False, True])
+def test_live_sqlite_checkpoint_can_consume_original_sidecars(layer, tmp_path, monkeypatch, interrupt, whole):
+    if whole:
+        (paths.cache_root() / "models-cache.json").unlink()
     old = layer.root / "cache/sessions.sqlite"
     new = paths.cache_root() / old.name
     old_path = str(layer.root.joinpath("sessions", *CHAT, "session.jsonl"))
@@ -1283,3 +1289,159 @@ def test_legacy_index_transaction_with_only_device_and_inode_is_not_replayed(lay
     monkeypatch.setattr(sqlite3, "connect", must_not_open)
     assert home_migrate.revert(layer) == 0
     assert (layer.root / "cache/sessions.sqlite").read_bytes() == before
+
+
+def test_handle_lookup_retries_with_fid_after_unsupported_default(tmp_path, monkeypatch):
+    flags_seen = []
+
+    def lookup(dir_fd, path, buffer, mount, flags):
+        flags_seen.append(flags)
+        if flags == 0:
+            home_migrate.ctypes.set_errno(home_migrate.errno.EOPNOTSUPP)
+            return -1
+        handle = buffer._obj
+        handle.size = 1
+        handle.kind = 7
+        handle.data[0] = 0xAB
+        return 0
+
+    monkeypatch.setattr(home_migrate, "_name_to_handle_at", lookup)
+    assert home_migrate._file_handle(tmp_path) == "7:ab"
+    assert flags_seen == [0, 0x200]
+
+
+@pytest.mark.parametrize("libc_symbol", [False, True])
+def test_quiescent_migration_and_revert_without_filesystem_handles(layer, monkeypatch, libc_symbol):
+    def unsupported(*args):
+        home_migrate.ctypes.set_errno(home_migrate.errno.EOPNOTSUPP)
+        return -1
+
+    monkeypatch.setattr(home_migrate, "_name_to_handle_at", unsupported if libc_symbol else None)
+    _write(layer.root / "etc/commands/stay", "existing")
+    launch = _write(layer.root / "commands/launch", "$JS_HOME/commands")
+    os.link(launch, layer.root / "stray-hardlink")
+    before = manifest(layer.root, skip=("var/lib/migrate",))
+    assert home_migrate.run(layer) == 0
+    target = layer.root / "etc/commands/launch"
+    assert target.read_text() == "$JS_HOME/etc/commands"
+    assert os.path.samefile(target, layer.root / "stray-hardlink")
+    assert home_migrate.revert(layer) == 0
+    assert manifest(layer.root, skip=("var/lib/migrate",)) == before
+
+
+def test_interrupted_directory_snapshot_refuses_to_resume_but_can_revert(tmp_path, monkeypatch):
+    monkeypatch.setattr(home_migrate, "_name_to_handle_at", None)
+    root = paths.configure_home(tmp_path / "profile")
+    layer = Layer(root, True)
+    source = root / "commands"
+    dest = root / "etc/commands"
+    _write(source / "go.md")
+    apply = home_migrate.apply
+
+    def stop_after_move(step, index, journal):
+        apply(step, index, journal)
+        if step.kind == "move" and step.path == str(source):
+            raise OSError("interrupted at directory rename")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_after_move)
+        assert home_migrate.run(layer) == 1
+    assert home_migrate.run(layer) == 1
+    saved = dest.rename(root / "saved")
+    _write(dest / "unrelated")
+    assert home_migrate.revert(layer) == 1
+    assert (dest / "unrelated").is_file()
+    dest.rename(root / "replacement")
+    saved.rename(dest)
+    assert home_migrate.revert(layer) == 0
+    assert (source / "go.md").is_file()
+
+
+@pytest.mark.parametrize("existing_wal,committed", [(False, False), (True, False), (False, True)])
+def test_index_resume_preserves_a_new_or_replaced_wal_carried_by_the_cache(tmp_path, monkeypatch, existing_wal, committed):
+    root = paths.configure_home(tmp_path / "profile")
+    layer = Layer(root, True)
+    moved = root / "var/cache/sessions.sqlite"
+    legacy = root / "cache/sessions.sqlite"
+    chat = _write(root / "sessions/project/chat/session.jsonl")
+    legacy.parent.mkdir()
+    with closing(sqlite3.connect(legacy)) as db, db:
+        db.execute("CREATE TABLE sessions (path TEXT UNIQUE)")
+        db.execute("INSERT INTO sessions VALUES (?)", (str(chat),))
+    if existing_wal:
+        _write(legacy.with_suffix(".sqlite-wal"), "original WAL")
+    apply = home_migrate.apply
+
+    def stop_at_index(step, index, journal):
+        if step.kind == "index":
+            if committed:
+                apply(step, index, journal)
+            raise OSError("interrupted at SQLite")
+        apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_at_index)
+        assert home_migrate.run(layer) == 1
+    wal = moved.with_suffix(".sqlite-wal")
+    if existing_wal:
+        wal.rename(root / "saved-wal")
+    _write(wal, "unrelated WAL")
+
+    def must_not_open(*args, **kwargs):
+        pytest.fail("opened SQLite with an unverified sidecar")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", must_not_open)
+        assert home_migrate.run(layer) == 1
+    assert wal.read_text() == "unrelated WAL"
+    wal.unlink()
+    if existing_wal:
+        (root / "saved-wal").rename(wal)
+    assert home_migrate.run(layer) == 0
+    assert home_migrate.revert(layer) == 0
+
+
+def test_legacy_directory_inode_alone_does_not_authorize_resume_or_revert(tmp_path, monkeypatch):
+    root = paths.configure_home(tmp_path / "profile")
+    layer = Layer(root, True)
+    source = root / "commands"
+    dest = root / "etc/commands"
+    _write(source / "go.md")
+    apply = home_migrate.apply
+    write_plan = home_migrate._write_plan
+
+    def inode_only_plan(plan):
+        for step in plan.steps:
+            if step.kind == "move" and step.path == str(source):
+                step.source_handle = None
+        write_plan(plan)
+
+    def interrupt(step, index, journal):
+        if step.kind == "move" and step.path == str(source):
+            source.rename(dest)
+        elif index > 1:
+            raise OSError("interrupted after marking the directory move")
+        else:
+            apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_write_plan", inode_only_plan)
+        patch.setattr(home_migrate, "apply", interrupt)
+        assert home_migrate.run(layer) == 1
+    saved = dest.rename(root / "saved")
+    _write(dest / "replacement")
+    identity = home_migrate._identity
+    original = identity(saved)
+
+    def reused_inode(path):
+        actual = identity(path)
+        return original[:2] + actual[2:] if path == dest else actual
+
+    monkeypatch.setattr(home_migrate, "_identity", reused_inode)
+    assert home_migrate.run(layer) == 1
+    assert home_migrate.revert(layer) == 1
+    assert (dest / "replacement").is_file()
+    dest.rename(root / "replacement")
+    saved.rename(source)
+    assert home_migrate.revert(layer) == 0
+    assert home_migrate.run(layer) == 0

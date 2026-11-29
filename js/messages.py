@@ -1436,16 +1436,26 @@ MIGRATE_REWRITE_UNRESOLVED = Message(
     "The file matches neither version in the plan. Compare it with {backup} before retrying.")
 MIGRATE_INDEX_PATH = Message("The session index path crosses a symlink or leaves the home: {path}.")
 MIGRATE_RESUME_UNTRACKED = Message(
-    "The journal cannot verify the earlier move to {path}, which an unfinished step uses. Run js migrate --revert, "
+    "The journal cannot verify the earlier move to {path}. Run js migrate --revert, "
     "restoring verified originals where requested, then run js migrate again")
 MIGRATE_MOVE_CHANGED = Message("The file identity at {path} changed. Set the replacement aside and restore the original before retrying")
 MIGRATE_MOVE_UNTRACKED = Message(
     "The journal cannot verify what moved from {source} to {target}. Set any replacement aside, restore the verified original "
-    "to {source}, and retry")
+    "to {source}, then run js migrate --revert before starting a fresh migration")
 MIGRATE_HANDLE_UNAVAILABLE = Message("The filesystem cannot provide a stable file handle for {path}")
 MIGRATE_ASIDE_SOURCE = Message("the displaced entry has no on-disk source to verify")
 MIGRATE_ASIDE_UNTRACKED = Message(
     "The journal cannot verify displaced data at {path}. Run js migrate --revert and restore verified originals where requested")
+MIGRATE_INDEX_CONTENT_PROOF = Message("the cache is kept byte-for-byte when the filesystem provides content evidence only")
+MIGRATE_FALLBACK_INTERRUPTED = Message(
+    "This filesystem uses directory snapshots. A previous migration attempt may have moved files. "
+    "Run js migrate --revert, restoring verified originals where requested, then run js migrate again")
+MIGRATE_FALLBACK_SEAL_CHANGED = Message(
+    "The directory at {path} no longer matches the completed migration. Restore the verified directory at that path "
+    "before retrying js migrate --revert")
+MIGRATE_FALLBACK_REVERT = Message(
+    "The journal cannot verify the directory at {path}. Compare it with your backup, restore the verified original to "
+    "{source}, and retry js migrate --revert")
 MIGRATE_INDEX_IDENTITY = Message("Left session index {path} as it is because its journal cannot verify the database identity.")
 MIGRATE_INDEX_BACKUP_UNVERIFIED = Message(
     "The journal cannot verify the database in {backup}. Restore the verified index and its sidecars to {path}, "
