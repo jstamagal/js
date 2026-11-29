@@ -23,7 +23,7 @@ from typing import Any
 @dataclass
 class Job:
     """One tracked coroutine. `task` is the live `asyncio.Task`; `kind` is
-    "turn" (a main REPL turn) or "subagent" (a fan-out worker)."""
+    "turn", "subagent", or "benchmark"."""
 
     id: int
     kind: str
@@ -75,7 +75,7 @@ class Supervisor:
     def cancel(self, job_id: int) -> bool:
         """Cancel one job by id. Returns True if a live job was cancelled."""
         job = self._jobs.get(job_id)
-        if job is None or job.task.done():
+        if job is None or job.task.done() or job.task.cancelling():
             return False
         job.task.cancel()
         return True

@@ -30,6 +30,7 @@ from . import (
     agents_view,
     attach,
     cache_keepalive,
+    cli_options,
     clipimage,
     command_line,
     console,
@@ -57,6 +58,7 @@ from . import (
     prompt_commands,
     prompt_history,
     providers,
+    repl_benchmark,
     repl_commands,
     repl_settings_commands,
     repl_state,
@@ -745,6 +747,7 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
     agent_id, session_file = cfg.agent_id, cfg.session_file
     windows = state.windows
     window = activity = None
+    benchmark = False
     if windows is not None:
         if len(windows.windows.numbers()) > 1:
             window = windows.windows.current
@@ -752,6 +755,9 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
         shown = windows.on_screen()
         if shown is not None:
             launch = shown.launch
+            benchmark = shown.benchmark
+            if benchmark:
+                provider = model = context = None
             agent_id, session_file = shown.agent, None
             if launch is not None:
                 provider, model = launch["provider"], launch["model"]
@@ -766,7 +772,10 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
     phase, output_tokens, throbber, keepalive = "", None, "", None
     if turn_active:
         throbber = status_bar.throbber_frame(now)
-        phase, output_tokens = status_bar.turn_centre(context.turn_status, now=now)
+        if benchmark:
+            phase = msgs.WINDOW_BENCH_LABEL.words()
+        else:
+            phase, output_tokens = status_bar.turn_centre(context.turn_status, now=now)
     elif context is runtime.T.STOCK_CONTEXT and keepalive_at is not None:
         keepalive = cache_keepalive.clock_text(keepalive_at)
     return status_bar.status_line(
@@ -851,6 +860,7 @@ class Repl:
     prompt_spec: P.PromptSpec
     history: prompt_history.PromptHistory | None = None
     banner: str = ""
+    sources: InvocationSources = field(default_factory=InvocationSources)
     telemetry: runtime.Telemetry = field(init=False)
     completer: replcomplete.JsCompleter = field(init=False)
     _sup: supervisor.Supervisor | None = field(init=False, default=None)
@@ -906,7 +916,12 @@ class Repl:
         # Each subagent a turn launches gets a window; set before the consumer
         # starts, so every turn it runs inherits it.
         windows = screen.Windows()
-        child_windows = subagent_windows.SubagentWindows(windows, sup)
+        options = cli_options.current()
+
+        def run_benchmark(owner):
+            return repl_benchmark.run(owner.agent, self.sources, options, state.settings, Path.cwd(), owner.scrollback)
+
+        child_windows = subagent_windows.SubagentWindows(windows, sup, run_benchmark=run_benchmark)
         state.windows = child_windows
 
         def window_parent_context():
@@ -923,7 +938,7 @@ class Repl:
         agents = agents_view.AgentsView(
             lambda: task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner),
             defaults=lambda: _new_work(state, cfg),
-            open_window=windows.switch,
+            open_window=child_windows.show_worker,
         )
         state.agents_view = agents
         opener_token = subagents.window_opener.set(child_windows.open)
@@ -1108,7 +1123,7 @@ class Repl:
             on_line=on_line,
             on_interrupt=on_interrupt,
             on_eof=on_eof,
-            turn_active=sup.turn_active,
+            turn_active=lambda: _bar_turning(sup, child_windows),
             status=self.status,
             editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
             echo=lambda line: _echoes(line, state),
@@ -1133,8 +1148,7 @@ class Repl:
         ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
         pane_ticker = loop.create_task(agents_view.tick(agents))
         try:
-            # The chat's screen.log is window 1's: what lands in a subagent's
-            # window (`screen.writing_to`) is not in it.
+            # The original chat's screen.log follows its own scrollback.
             with screen.capture_stdio(loop, scrollback), transcript_mod.transcript_stdio(
                     telemetry, logged=lambda: screen.writing_to.get() is None):
                 try:
@@ -1159,6 +1173,11 @@ class Repl:
                     # Whatever still runs ends while stdout is the scrollback, so
                     # nothing reaches the terminal after the screen has closed.
                     await wind_down()
+                    benchmarks = [job.task for job in sup.jobs("benchmark")]
+                    for task in benchmarks:
+                        if not task.cancelling():
+                            task.cancel()
+                    await asyncio.gather(*benchmarks, return_exceptions=True)
                     for task in closing:
                         with contextlib.suppress(Exception):
                             await task
@@ -1301,7 +1320,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources))
     repl_settings_commands.mark_saved(state)
     session = Repl(cfg, state, prompt_spec, history,
-                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]))
+                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]), sources=sources)
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
     transcript_stack = contextlib.ExitStack()
     # prompt_toolkit creates its output from sys.stdout on first use. The

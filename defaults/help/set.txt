@@ -907,7 +907,7 @@ SCREEN_REDRAWS_MAX
     arrives. 0 redraws on every change.
 
 WINDOW_MAX
-    Windows open at once on the REPL screen, window 1 included. With this
+    Windows open at once on the REPL screen, including the original chat. With this
     many open, the window whose agent ended longest ago, off screen and not
     named, closes for a new one; a subagent launched when none can runs
     without one. As many closed windows are kept to reopen.
