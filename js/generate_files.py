@@ -89,6 +89,31 @@ def destinations(a):
     return fmt, outputs
 
 
+def _gif_has_trailer(data: bytes) -> bool:
+    """Walk GIF blocks so a semicolon inside a payload cannot end the image."""
+    def color_table_size(flags: int) -> int:
+        return 3 * (2 << (flags & 7)) if flags & 0x80 else 0
+
+    if len(data) < 13:
+        return False
+    pos = 13 + color_table_size(data[10])
+    while pos < len(data):
+        block = data[pos]
+        if block == 0x3B:  # Trailer
+            return True
+        if block == 0x21:  # Extension introducer and label
+            pos += 2
+        elif block == 0x2C and pos + 10 < len(data):  # Image descriptor
+            # Skip the descriptor, optional local color table and LZW code size.
+            pos += 11 + color_table_size(data[pos + 9])
+        else:
+            return False
+        while pos < len(data) and data[pos]:
+            pos += 1 + data[pos]
+        pos += 1  # Zero-length sub-block terminates this block.
+    return False
+
+
 def image_bytes(data, fmt):
     fmt = {"jpg": "JPEG"}.get(fmt, fmt.upper())
     from PIL import Image, ImageSequence
@@ -107,7 +132,7 @@ def image_bytes(data, fmt):
     with Image.open(source) as img:
         for frame in ImageSequence.Iterator(img):
             frame.load()
-        if img.format == "GIF" and data[source.tell() - 1:source.tell()] != b";":
+        if img.format == "GIF" and not _gif_has_trailer(data):
             raise ValueError("missing GIF trailer")
         if img.format == fmt:
             return data
