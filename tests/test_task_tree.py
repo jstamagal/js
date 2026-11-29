@@ -381,3 +381,150 @@ def test_cancel_waited_job_before_workers_bind(main, monkeypatch, cancel_parent)
             assert worker.started is None
 
     asyncio.run(scenario())
+
+
+def _dispatch_task(context, **args):
+    tool = next(tool for tool in subagents.tools() if tool.name == "task")
+    return subagents.dispatch_fan_out_async(tool, args, context)
+
+
+@pytest.mark.parametrize("async_dispatch", [False, True])
+def test_wait_for_worker_leaves_sibling_and_job_result_pending(main, loop_sup, async_dispatch):
+    main.delivers_task_results = False
+    job = _start(loop_sup, main, ["one", "two"], background=True)
+    first, second = job.workers
+
+    async def exercise():
+        args = dict(action="wait", handle=first.handle, context=main)
+        if async_dispatch:
+            waiting = asyncio.create_task(_dispatch_task(**args))
+        else:
+            waiting = asyncio.create_task(asyncio.to_thread(subagents.task, **args))
+        try:
+            assert first.send("finish")
+            result = await asyncio.wait_for(asyncio.shield(waiting), 2)
+            assert first.state == "done" and first.name in result
+            assert second.running() and job.running() and not job.delivered
+        finally:
+            second.send("finish")
+            await task_jobs.wait_async(job, 2)
+            await waiting
+
+    asyncio.run_coroutine_threadsafe(exercise(), loop_sup).result(timeout=6)
+
+
+@pytest.mark.parametrize("outcome", ["finish", "timeout", "cancel"])
+def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, loop_sup, monkeypatch, outcome):
+    main.delivers_task_results = False
+    main.subagent_max_workers = 1
+    gate = subagent_gate.GATE
+
+    async def exercise():
+        await gate.acquire(1)
+        slot = subagent_gate.Slot(1)
+        token = subagent_gate.SLOT.set(slot)
+        try:
+            started = await _dispatch_task(main, tasks=["child"], agent_id="worker", background=True)
+            job = task_jobs.find(_handle(started), main.task_owner)
+            child = job.workers[0]
+            immediate = await _dispatch_task(main, action="wait", handle=child.handle, timeout=0)
+            assert child.state == "queued" and child.name in immediate and slot.held
+
+            target_wait_ended = asyncio.Event()
+            original_wait = task_jobs.wait_async
+
+            async def observe_wait(target, timeout):
+                try:
+                    await original_wait(target, timeout)
+                finally:
+                    target_wait_ended.set()
+
+            monkeypatch.setattr(task_jobs, "wait_async", observe_wait)
+            wait = asyncio.create_task(_dispatch_task(
+                main, action="wait", handle=child.handle, timeout=1 if outcome == "timeout" else 10))
+            try:
+                async with asyncio.timeout(2):
+                    while child.state != "running":
+                        await asyncio.sleep(0.01)
+                assert not slot.held and gate.running == 1
+                if outcome == "cancel":
+                    wait.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await wait
+                    assert child.running() and not child.future.cancelled() and slot.lent == 0
+                elif outcome == "timeout":
+                    await asyncio.wait_for(target_wait_ended.wait(), 2)
+                    assert child.running() and not wait.done() and not slot.held
+                else:
+                    assert not wait.done()
+            finally:
+                child.send("finish")
+                await original_wait(job, 2)
+                if not wait.cancelled():
+                    assert child.name in await asyncio.wait_for(wait, 2)
+                    assert slot.held and gate.running == 1
+        finally:
+            if slot.held:
+                gate.release()
+            slot.active = False
+            subagent_gate.SLOT.reset(token)
+        assert gate.running == 0
+
+    asyncio.run_coroutine_threadsafe(exercise(), loop_sup).result(timeout=8)
+
+
+def test_usage_poll_during_finalization(main, monkeypatch, tmp_path):
+    job = task_jobs.TaskJob("t1", "worker", 1, 0, tmp_path / "result")
+    worker = task_jobs.Worker(job, 1, "one")
+    worker._usage_live = task_jobs.Usage(calls=1, input_tokens=10)
+    poll = threading.current_thread()
+    observed = threading.Event()
+    finished = threading.Event()
+    original = task_jobs.Worker.__getattribute__
+
+    def access(self, name):
+        value = original(self, name)
+        if self is worker and name == "_usage_live" and threading.current_thread() is poll and not observed.is_set():
+            observed.set()
+            assert finished.wait(2)
+        return value
+
+    def finish():
+        if observed.wait(2):
+            worker.stop()
+        finished.set()
+
+    monkeypatch.setattr(task_jobs.Worker, "__getattribute__", access)
+    thread = threading.Thread(target=finish)
+    thread.start()
+    try:
+        assert worker.own_usage().input_tokens == 10
+        assert worker.future.done()
+        assert worker.usage().input_tokens == 10
+    finally:
+        thread.join(timeout=3)
+
+
+def test_usage_breakdown_reads_each_live_worker_once(monkeypatch, tmp_path):
+    parent = None
+    workers = []
+    for i in range(8):
+        job = task_jobs.TaskJob(f"t{i + 1}", "worker", 1, i, tmp_path / "result", parent=parent)
+        worker = task_jobs.Worker(job, 1, "one")
+        job.workers.append(worker)
+        worker._usage_live = task_jobs.Usage(calls=8 - i, input_tokens=10 * (8 - i))
+        if parent is not None:
+            parent.children.append(job)
+        workers.append(worker)
+        parent = worker
+    reads = []
+    original = task_jobs._usage_of
+
+    def count(tally):
+        reads.append(tally)
+        return original(tally)
+
+    monkeypatch.setattr(task_jobs, "_usage_of", count)
+    own, total = workers[0].usage_breakdown()
+    assert own.input_tokens == 10 and total.input_tokens == 80
+    assert reads == [w._usage_live for w in reversed(workers)]

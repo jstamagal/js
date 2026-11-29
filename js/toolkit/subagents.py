@@ -978,9 +978,9 @@ class _Resume:
 
 @dataclass(frozen=True)
 class _Wait:
-    """A wait on a job, for the caller to block on."""
+    """A wait on one resolved tree target."""
 
-    job: task_jobs.TaskJob
+    target: task_jobs.TaskJob | task_jobs.Worker
 
 
 @dataclass(frozen=True)
@@ -1059,7 +1059,14 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
     if action in ("pause", "resume"):
         paused = action == "pause"
         return task_tree.pause_text(target, task_jobs.pause_tree(target, paused), paused)
-    return _Wait(job)
+    return _Wait(target)
+
+
+def _wait_reply(waiting: _Wait, *, detail: bool) -> str:
+    target = waiting.target
+    if isinstance(target, task_jobs.Worker):
+        return task_tree.worker_text(target)
+    return task_jobs.report(target, "wait", detail=detail)
 
 
 def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: list[str]) -> task_jobs.TaskJob:
@@ -1114,8 +1121,8 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
         if isinstance(answer, _Killing):
             task_jobs.wait_killed(answer.kill, task_jobs.KILL_GRACE_S)
             return _kill_reply(answer)
-        task_jobs.wait(answer.job, _wait_limit(timeout))
-        return task_jobs.report(answer.job, action, detail=_flag(detail))
+        task_jobs.wait(answer.target, _wait_limit(timeout))
+        return _wait_reply(answer, detail=_flag(detail))
     agent_id = str(agent_id or "").strip() or default_agent(context)
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
@@ -1186,11 +1193,12 @@ async def task_async(
                 raise CancelledWithResult(_kill_reply(answer)) from cancelled
             return _kill_reply(answer)
         limit = _wait_limit(timeout)
-        # A wait to the end lends this subagent's slot to the job; a timed
-        # wait keeps it, so it returns when its time is up.
-        async with subagent_gate.lend_slot() if limit is None else nullcontext():
-            await task_jobs.wait_async(answer.job, limit)
-        return task_jobs.report(answer.job, action, detail=_flag(detail))
+        if limit != 0:
+            # The deadline bounds the wait on the target. The caller then
+            # takes its turn at the gate before resuming.
+            async with nullcontext() if answer.target.future.done() else subagent_gate.lend_slot():
+                await task_jobs.wait_async(answer.target, limit)
+        return _wait_reply(answer, detail=_flag(detail))
     agent_id = str(agent_id or "").strip() or default_agent(context)
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch

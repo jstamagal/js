@@ -131,10 +131,10 @@ def node_line(worker: Worker, now: float | None = None) -> str:
     parts.append("/".join(filter(None, [worker.model, worker.effort])))
     if worker.started is not None:
         parts.append(age(worker.elapsed()))
-    usage = worker.usage()
+    own, usage = worker.usage_breakdown()
     if usage.calls:
         below = worker.descendants()
-        parts.append(f"{tokens(worker.own_usage())}, with {len(below)} below {tokens(usage)}" if below
+        parts.append(f"{tokens(own)}, with {len(below)} below {tokens(usage)}" if below
                      else tokens(usage))
     if doing:
         parts.append(doing)

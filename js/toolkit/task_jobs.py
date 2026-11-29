@@ -151,6 +151,7 @@ class Worker:
         self.started: float | None = None
         self.ended: float | None = None
         self.ended_event = threading.Event()
+        self.future: concurrent.futures.Future[None] = concurrent.futures.Future()
         # The jobs its turns started, oldest first.
         self.children: list[TaskJob] = []
         # The ToolContext its turn runs on, while it runs: its turn_status is
@@ -304,8 +305,8 @@ class Worker:
         from .. import usage
 
         live = usage.totals(key)
-        self._usage_live = live
         self._usage_base = _usage_of(live)
+        self._usage_live = live
 
     def _below_usage(self) -> Usage:
         below = Usage()
@@ -314,18 +315,30 @@ class Worker:
                 below = below.plus(child.usage())
         return below
 
-    def own_usage(self) -> Usage:
-        """What its own model calls used: its session's charge while it ran,
-        less what the subagents beneath it were charged."""
-        if self._usage_final is not None:
-            return self._usage_final
-        if self._usage_live is None:
+    def _own_usage(self, below: Usage) -> Usage:
+        # _finish publishes the final value before clearing the live tally.
+        live = self._usage_live
+        final = self._usage_final
+        if final is not None:
+            return final
+        if live is None:
             return Usage()
-        return _usage_of(self._usage_live).minus(self._usage_base).minus(self._below_usage())
+        return _usage_of(live).minus(self._usage_base).minus(below)
+
+    def own_usage(self) -> Usage:
+        """This worker's own model calls, excluding its subagents."""
+        final = self._usage_final
+        return final if final is not None else self._own_usage(self._below_usage())
+
+    def usage_breakdown(self) -> tuple[Usage, Usage]:
+        """Own and subtree usage from one walk of the descendants."""
+        below = self._below_usage()
+        own = self._own_usage(below)
+        return own, own.plus(below)
 
     def usage(self) -> Usage:
         """What it and every subagent beneath it used, those still running included."""
-        return self.own_usage().plus(self._below_usage())
+        return self.usage_breakdown()[1]
 
     def tool_calls(self) -> list[dict]:
         return [call for message in list(self.messages or ()) if message.get("role") == "assistant"
@@ -409,6 +422,7 @@ class Worker:
         with self.job._lock:
             self.job.workers_done += 1
         self.ended_event.set()
+        self.future.set_result(None)
 
     def queue(self) -> None:
         """It waits for a slot at the subagent gate."""
@@ -914,26 +928,24 @@ def report(job: TaskJob, action: str, *, was_running: bool = False, detail: bool
     return f'{prefix} after {job.elapsed():.0f}s{where}\n{task_tree.summary_line(job)}\n{job.result()}'
 
 
-def wait(job: TaskJob, timeout: float | None) -> None:
-    """Block up to ``timeout`` seconds for ``job`` to end. For a caller off
-    the job's loop."""
+def wait(target: TaskJob | Worker, timeout: float | None) -> None:
+    """Block up to ``timeout`` seconds for the target to end, off its loop."""
     with contextlib.suppress(TimeoutError, concurrent.futures.CancelledError):
-        job.future.result(timeout=timeout)
+        target.future.result(timeout=timeout)
 
 
-async def wait_async(job: TaskJob, timeout: float | None) -> None:
-    """Await up to ``timeout`` seconds for ``job`` to end without blocking
-    the loop; a job that ends cancelled ends the wait. Cancelling the caller
-    cancels the wait, not the job, and raises in the caller."""
+async def wait_async(target: TaskJob | Worker, timeout: float | None) -> None:
+    """Await target completion without blocking its loop. Cancellation of
+    the caller leaves the target running and propagates to the caller."""
     try:
-        await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(job.future)), timeout)
+        await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(target.future)), timeout)
     except TimeoutError:
         pass
     except asyncio.CancelledError:
         # The job's own end, unless it was not cancelled or the caller has a
         # cancel asked of it too.
         caller = asyncio.current_task()
-        if not job.future.cancelled() or (caller is not None and caller.cancelling()):
+        if not target.future.cancelled() or (caller is not None and caller.cancelling()):
             raise
 
 

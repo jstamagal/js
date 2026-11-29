@@ -229,4 +229,7 @@ For list and poll: add each worker's task, tool calls, latest text and session u
 
 ### timeout
 
-Seconds a wait blocks; without it, wait blocks until the task ends.
+Seconds to wait for the task or named worker to end. A worker wait returns
+that worker's status even while its siblings are running. Omit it to wait until completion, or
+use 0 to check immediately. A waiting subagent lends its worker slot and
+reacquires a slot before continuing, which can take longer than the timeout.
