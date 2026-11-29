@@ -796,9 +796,8 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
             return _resumed(answer, model, reasoning, context, on_loop=False)
         job, was_running = answer
         if action == "kill":
-            job.kill()
-            task_jobs.wait(job, task_jobs.KILL_GRACE_S)
-        elif action == "wait":
+            return task_jobs.kill(job, was_running)
+        if action == "wait":
             task_jobs.wait(job, _wait_limit(timeout))
         return task_jobs.report(job, action, was_running=was_running)
     agent_id = str(agent_id).strip()
@@ -851,9 +850,8 @@ async def task_async(
             return _resumed(answer, model, reasoning, context, on_loop=True)
         job, was_running = answer
         if action == "kill":
-            job.kill()
-            await task_jobs.wait_async(job, task_jobs.KILL_GRACE_S)
-        elif action == "wait":
+            return await task_jobs.kill_async(job, was_running)
+        if action == "wait":
             limit = _wait_limit(timeout)
             # A wait to the end lends this subagent's slot to the job; a timed
             # wait keeps it, so it returns when its time is up.

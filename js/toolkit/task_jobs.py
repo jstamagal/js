@@ -37,6 +37,7 @@ from typing import Any
 
 from .. import paths, snippets, supervisor
 from ..text_bytes import byte_size, cap_text
+from .core import CancelledWithResult
 
 # Finished jobs kept for a later poll once their result was delivered or noted.
 KEEP_FINISHED_JOBS = 5
@@ -474,14 +475,36 @@ def wait(job: TaskJob, timeout: float | None) -> None:
 
 async def wait_async(job: TaskJob, timeout: float | None) -> None:
     """Await up to ``timeout`` seconds for ``job`` to end without blocking
-    the loop. Cancelling the caller cancels the wait, not the job."""
+    the loop; a job that ends cancelled ends the wait. Cancelling the caller
+    cancels the wait, not the job, and raises in the caller."""
     try:
         await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(job.future)), timeout)
     except TimeoutError:
         pass
     except asyncio.CancelledError:
-        if not job.future.cancelled():
+        caller = asyncio.current_task()
+        if caller is not None and caller.cancelling():
             raise
+
+
+def kill(job: TaskJob, was_running: bool) -> str:
+    """Kill ``job`` and say what the kill did, once its workers have had up
+    to KILL_GRACE_S to wind down. For a caller off the job's loop."""
+    job.kill()
+    wait(job, KILL_GRACE_S)
+    return report(job, "kill", was_running=was_running)
+
+
+async def kill_async(job: TaskJob, was_running: bool) -> str:
+    """`kill` without blocking the loop. The kill is done as it is asked
+    for, so a caller cancelled while the workers wind down still has what
+    it did: the cancellation is a `CancelledWithResult` carrying the report."""
+    job.kill()
+    try:
+        await wait_async(job, KILL_GRACE_S)
+    except asyncio.CancelledError as cancelled:
+        raise CancelledWithResult(report(job, "kill", was_running=was_running)) from cancelled
+    return report(job, "kill", was_running=was_running)
 
 
 def jobs(owner: str) -> list[TaskJob]:
