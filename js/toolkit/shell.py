@@ -403,6 +403,8 @@ def _unwrapped(words: list[str]) -> list[str]:
             return words
         wrapper, words = Path(words[0]).name, words[1:]
         while words and (words[0].startswith("-") or _ASSIGNMENT_RE.match(words[0])):
+            if wrapper == "exec" and words[0] not in {"-a", "-c", "-l", "--"}:
+                return []
             words = words[2:] if words[0] in valued else words[1:]
         if wrapper == "timeout" and words:
             words = words[1:]  # the duration
@@ -477,6 +479,11 @@ def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any) -
     if returncode != 141:
         return ""
     commands = _simple_commands(command)
+    while commands and commands[0][2] in _LIST_JOINS:
+        raw, redirected, _join = commands[0]
+        if redirected or raw[0] not in {"echo", "printf", "true", ":"}:
+            return ""
+        commands = commands[1:]
     if (stderr_bytes or len(commands) < 2
             or any(join not in _PIPE_JOINS for _, _, join in commands[:-1])):
         return ""

@@ -69,6 +69,7 @@ def test_an_exit_the_table_lists_is_an_answer_of_the_command_that_set_it(command
 @pytest.mark.parametrize("command, code, stderr_bytes", [
     ("grep absent [invalid\n# trailing comment", 1, 20),
     ("exec -a grep false", 1, 0),
+    ("exec -ca grep false", 1, 0),
     ("grep absent /dev/null && git grep absent", 1, 0),
     ("rg zzz src", 2, 0),                        # rg's 2 is an error
     ("python t.py | tail -5", 1, 0),             # python is not in the table
@@ -152,6 +153,7 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
     ("ls /no/such/directory", outcome.ERROR),
     ("rg zzz /no/such/directory", outcome.ERROR),
     ("exit 3", outcome.ERROR),
+    ("printf start; yes | head -n 1", outcome.OK),
     ("yes | head -n 1", outcome.OK),                   # SIGPIPE 141, the output is complete
     ("true", outcome.OK),
 ])
