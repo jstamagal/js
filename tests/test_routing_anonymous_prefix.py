@@ -3,11 +3,12 @@
 from dataclasses import replace
 
 import pytest
-from turn_driver import config
+from repl_driver import turn_stub
+from turn_driver import config, js
 
-from js import routing, run_assembly
-from js.config import from_env
-from js.logins import Login
+from js import cli, routing, run_assembly
+from js.config import InvocationSources, from_env
+from js.logins import Login, save_login
 
 LOGIN = Login(provider_id="openai", sdk_provider_id="openai",
               provider_base_url="https://api.openai.com/v1", provider_api_key="saved-key",
@@ -72,7 +73,7 @@ def test_prefix_policy_that_keeps_gateway_also_keeps_gateway_tuple():
 @pytest.mark.parametrize("login_lookup", [lookup, lambda _: None])
 def test_key_only_configuration_routes_the_named_provider(login_lookup):
     route = routing.resolve_model_route(
-        "openai/gpt-5", configured_api_key="per-run-key",
+        "openai/gpt-5", unscoped_api_key="per-run-key",
         explicit_model=True, prefix_overrides_provider=True, env={}, login_lookup=login_lookup,
     )
     assert (route.provider_id, route.model, route.api_key) == ("openai", "gpt-5", "per-run-key")
@@ -99,6 +100,89 @@ def test_invocation_api_key_overrides_saved_key(monkeypatch, tmp_path):
 
 def test_implicit_model_does_not_claim_an_unbound_key():
     route = routing.resolve_model_route(
-        "openai/gpt-5", configured_api_key="unbound-key", env={}, login_lookup=lookup,
+        "openai/gpt-5", unscoped_api_key="unbound-key", env={}, login_lookup=lookup,
     )
     assert route.api_key == LOGIN.provider_api_key
+
+@pytest.mark.parametrize("model_source", ["env", "extra", "flag"])
+@pytest.mark.parametrize("key_source", ["jsrc", "env", "extra"])
+@pytest.mark.parametrize("endpoint", ["unpinned", "anonymous", "pinned"])
+def test_startup_key_scope(monkeypatch, tmp_path, model_source, key_source, endpoint):
+    save_login(LOGIN)
+    save_login(Login(provider_id="anthropic", sdk_provider_id="anthropic",
+                     provider_base_url="https://anthropic.test", provider_api_key="saved-anthropic"))
+    jsrc = tmp_path / ".js" / "jsrc"
+    jsrc.parent.mkdir(exist_ok=True)
+    settings = ["set MODEL anthropic/claude-default", "set API_KEY generic-jsrc-key"]
+    if endpoint == "pinned":
+        settings.append("set PROVIDER anthropic")
+    if endpoint != "unpinned":
+        settings.append("set BASE_URL https://previous.test/v1")
+    jsrc.write_text("\n".join(settings) + "\n")
+
+    extras = []
+    if key_source != "jsrc":
+        monkeypatch.setenv("JS_API_KEY", "environment-key")
+    if key_source == "extra":
+        extras.append("API_KEY=extra-key")
+
+    target = "openai/gpt-5"
+    if model_source == "env":
+        monkeypatch.setenv("JS_MODEL", target)
+    if model_source == "extra":
+        extras.append(f"MODEL={target}")
+
+    cfg = from_env(save_session=False, cwd=tmp_path, sources=InvocationSources(extras=tuple(extras)))
+    if model_source == "flag":
+        cfg = run_assembly.route(cfg, target)
+
+    expected = {"jsrc": "generic-jsrc-key", "env": "environment-key", "extra": "extra-key"}
+    assert (cfg.provider_id, cfg.model, cfg.provider_base_url) == (
+        "openai", "gpt-5", LOGIN.provider_base_url)
+    assert cfg.provider_api_key == (expected[key_source] if endpoint == "unpinned" else "saved-key")
+
+@pytest.mark.parametrize("base_url", ["https://proxy-a.test/v1", "https://proxy-b.test/v1"])
+def test_explicit_proxy_uses_generic_key_for_model_changes(monkeypatch, tmp_path, base_url):
+    monkeypatch.setenv("JS_PROVIDER", "omp")
+    monkeypatch.setenv("JS_BASE_URL", base_url)
+    monkeypatch.setenv("JS_API_KEY", "example-only")
+    monkeypatch.setenv("JS_MODEL", "model-one")
+
+    cfg = from_env(save_session=False, cwd=tmp_path)
+    changed = run_assembly.route(cfg, "model-two")
+
+    assert (cfg.model, changed.model) == ("model-one", "model-two")
+    for selection in (cfg, changed):
+        assert (selection.provider_id, selection.provider_base_url, selection.provider_api_key) == (
+            "omp", base_url, "example-only")
+
+
+@pytest.mark.parametrize("saved_target", [False, True])
+def test_cli_model_flag_preserves_the_generic_key_at_the_turn_boundary(monkeypatch, tmp_path, saved_target):
+    monkeypatch.chdir(tmp_path)
+    if saved_target:
+        save_login(LOGIN)
+    save_login(Login(provider_id="anthropic", sdk_provider_id="anthropic",
+                     provider_base_url="https://anthropic.test", provider_api_key="saved-anthropic"))
+    monkeypatch.setenv("JS_MODEL", "anthropic/claude-default")
+    monkeypatch.setenv("JS_API_KEY", "per-run-key")
+    sent = []
+
+    def capture_turn(cfg, system, messages, telemetry, **kwargs):
+        sent.append((kwargs["provider_id_override"], kwargs["provider_api_key_override"]))
+        messages.append({"role": "assistant", "content": "ok"})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(capture_turn))
+    assert js(monkeypatch, "-m", "openai/gpt-5", "-p", "hi", "--no-save") == 0
+    assert sent == [("openai", "per-run-key")]
+
+def test_provider_environment_key_does_not_follow_model_switch(monkeypatch, tmp_path):
+    save_login(LOGIN)
+    monkeypatch.setenv("JS_MODEL", "openrouter/test-model")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-only")
+
+    cfg = from_env(save_session=False, cwd=tmp_path)
+    switched = run_assembly.route(cfg, "openai/gpt-5")
+
+    assert (cfg.provider_id, cfg.provider_api_key) == ("openrouter", "openrouter-only")
+    assert (switched.provider_id, switched.provider_api_key) == ("openai", LOGIN.provider_api_key)

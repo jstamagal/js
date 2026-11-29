@@ -170,15 +170,19 @@ def resume(cfg: Any, model: str | None, reasoning: str | None) -> Resume:
                   layer={"EFFORT": effort} if effort else {})
 
 
-def route(cfg: Any, model: str | None) -> Any:
-    """``cfg`` routed to ``model``, a model the run names; ``cfg`` when it is None."""
+def route(cfg: Any, model: str | None, *, from_stamp: bool = False) -> Any:
+    """Route to a model named by this run or its session stamp."""
     if model is None:
         return cfg
+    unscoped_key = None
+    if getattr(cfg, "has_unscoped_api_key", False) and not from_stamp:
+        unscoped_key = cfg.settings.get("API_KEY")
     return config.apply_route(cfg, routing.resolve_model_route(
         model,
         configured_provider_id=cfg.provider_id,
         configured_base_url=cfg.provider_base_url,
         configured_api_key=cfg.provider_api_key,
+        unscoped_api_key=unscoped_key,
         configured_headers=getattr(cfg, "provider_headers", {}),
         env=os.environ,
         explicit_model=True,
@@ -256,7 +260,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     try:
         if resumed.stamp is None:
             cfg = P.apply_agent_model(cfg, prompt_spec, model, config_pins=config_pins)
-        cfg = route(cfg, model)
+        cfg = route(cfg, model, from_stamp=resumed.from_stamp)
     except ValueError as exc:
         raise RunNotSettled(exc, loading=False) from exc
     prompt_spec = for_model(prompt_spec, cfg)
