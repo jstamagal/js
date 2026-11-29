@@ -737,7 +737,7 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
 
 
 def _check_append_target(fd: int, target: Path, expected: bytes) -> None:
-    """Recheck the opened file and its name after recording the undo snapshot."""
+    """Recheck the opened file and its name immediately before appending."""
     before = os.fstat(fd)
     expected_view = memoryview(expected)
     offset = 0
@@ -788,15 +788,22 @@ def _write_target(context: ToolContext, raw_path: str, target: Path, content: st
         return f"ERROR: {exc}"
     try:
         if guarded_stream is not None:
-            mode = stat.S_IMODE(os.fstat(guarded_stream.fileno()).st_mode)
-            snapshot = context.snapshot(target, file_state=(current, mode))
+            fd = guarded_stream.fileno()
+            mode = stat.S_IMODE(os.fstat(fd).st_mode)
+            _check_append_target(fd, target, current)
+            appended = 0
+            pending = memoryview(data)
             try:
-                _check_append_target(guarded_stream.fileno(), target, current)
-            except OSError:
-                context.undo.discard(target, snapshot)
-                raise
-            guarded_stream.write(data)
-            guarded_stream.flush()
+                while appended < len(pending):
+                    count = os.write(fd, pending[appended:])
+                    if count == 0:
+                        raise OSError(f"could not append to {target}: write returned zero bytes")
+                    appended += count
+            finally:
+                # The preimage is already in memory. Publish it only once
+                # the append has changed the file, including a partial write.
+                if appended:
+                    context.snapshot(target, file_state=(current, mode))
         elif append:
             context.snapshot(target)
             target.parent.mkdir(parents=True, exist_ok=True)

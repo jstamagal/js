@@ -129,9 +129,9 @@ and deletes it once written. Whole-file write arguments cut off inside
 alone adds `content` to the end of the file without a prior read. Resend the
 content if a plain append is refused. With `expected_hash`, the append requires
 an existing file with that hash before writing. The append uses the same open
-file it checked and refuses if the path changes to a different file during
-the undo snapshot. The result hash describes the bytes read back up to the
-file size observed after the append.
+file it checked and verifies the path and bytes before appending. The undo
+entry is published once bytes have been appended. The result hash describes
+the bytes read back up to the file size observed after the append.
 Held content goes when js exits and after `HELD_TTL` seconds.
 
 ### `patch`
