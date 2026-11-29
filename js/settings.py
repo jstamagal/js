@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import jsrc_line, messages as msgs, paths
+from . import jsrc_line, messages as msgs, paths, spelling
 
 # The built-in default layer: one `set` line per registered setting.
 PACKAGE_JSRC = paths.defaults_dir() / "jsrc"
@@ -430,16 +430,22 @@ REGISTRY: tuple[SettingSpec, ...] = (
 )
 
 SPEC_BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in REGISTRY}
-SPEC_BY_UPPER: dict[str, SettingSpec] = {spec.key.upper(): spec for spec in REGISTRY}
-SPEC_BY_ALIAS: dict[str, SettingSpec] = {alias: spec for spec in REGISTRY for alias in spec.aliases}
+# Keyed by `spelling.fold` of the key or alias: any case, any spelling.
+SPEC_BY_FOLDED: dict[str, SettingSpec] = {spelling.fold(spec.key): spec for spec in REGISTRY}
+SPEC_BY_ALIAS: dict[str, SettingSpec] = {spelling.fold(alias): spec for spec in REGISTRY for alias in spec.aliases}
 
 
+def alias_spec(verb: str) -> SettingSpec | None:
+    """The spec jsrc verb ``verb`` sets (`model X` is `set MODEL X`), in any
+    case and spelling (`js.spelling`); None for a verb that is no alias."""
+    return SPEC_BY_ALIAS.get(spelling.fold(verb))
 
 
 def spec_for(name: str) -> SettingSpec | None:
-    """The spec a `set` name refers to: its key in any case (`model` is
-    `MODEL`, `UI.TOOLS` is `ui.tools`), or a jsrc verb alias."""
-    return SPEC_BY_KEY.get(name) or SPEC_BY_UPPER.get(name.upper()) or SPEC_BY_ALIAS.get(name)
+    """The spec a `set` name refers to: its key in any case and spelling
+    (`model` is `MODEL`, `UI.TOOLS` is `ui.tools`, COLOUR is COLOR:
+    `js.spelling`), or a jsrc verb alias."""
+    return SPEC_BY_KEY.get(name) or SPEC_BY_FOLDED.get(spelling.fold(name)) or alias_spec(name)
 
 
 def canonical_env_name(key: str) -> str:
@@ -450,11 +456,12 @@ def canonical_env_name(key: str) -> str:
 
 def env_names_for(spec: SettingSpec) -> tuple[str, ...]:
     """Env vars that feed ``spec``, highest precedence first: ``JS_<KEY>``,
-    then ``spec.env``, if any."""
-    canon = canonical_env_name(spec.key)
-    if spec.env and spec.env != canon:
-        return (canon, spec.env)
-    return (canon,)
+    then ``JS_<KEY>`` in its other spellings (`js.spelling`), then
+    ``spec.env``, if any."""
+    names = spelling.spellings(canonical_env_name(spec.key))
+    if spec.env and spec.env not in names:
+        return (*names, spec.env)
+    return names
 
 
 # ---------------------------------------------------------------------------
@@ -485,10 +492,11 @@ def get_dotted(settings: dict, path: tuple[str, ...], default: Any = None) -> An
 
 def parent_spec(key: str) -> SettingSpec | None:
     """The registered setting ``key`` sits under (`EXTRA_PARAMS` for
-    `extra_params.organization`, the setting's name in any case), or None."""
-    upper = key.upper()
+    `extra_params.organization`, the setting's name in any case and
+    spelling), or None."""
+    folded = spelling.fold(key)
     for spec in REGISTRY:
-        if upper.startswith(spec.key.upper() + "."):
+        if folded.startswith(spelling.fold(spec.key) + "."):
             return spec
     return None
 
@@ -497,7 +505,9 @@ def child_key(key: str) -> str:
     """``key`` with the setting it sits under spelled as registered and the
     child's own part as typed: `extra_params.Team` is `EXTRA_PARAMS.Team`."""
     spec = parent_spec(key)
-    return key if spec is None else spec.key + key[len(spec.key):]
+    if spec is None:
+        return key
+    return spec.key + "." + key.split(".", spec.key.count(".") + 1)[-1]
 
 
 # ---------------------------------------------------------------------------

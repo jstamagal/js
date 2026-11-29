@@ -33,7 +33,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 from prompt_toolkit.completion import Completer, Completion
 
-from . import events, fset, setting_values
+from . import events, fset, setting_values, spelling
 
 _TRAILING_TOKEN = re.compile(r"\S*$")  # run of non-space chars before the cursor
 
@@ -50,7 +50,8 @@ def _prefix(pool: Iterable[str], token: str) -> list[str]:
 
 def value_candidates(key: str, token: str, enums: Mapping | None = None) -> list[str]:
     """Known-good values for `key` (e.g. reasoning-effort stops), prefix-matched."""
-    values = (_VALUE_ENUM_KNOBS if enums is None else enums).get(key.upper())
+    table = _VALUE_ENUM_KNOBS if enums is None else enums
+    values = next((found for name, found in table.items() if spelling.fold(name) == spelling.fold(key)), None)
     if values is None:
         return []
     return _prefix(values, token.lower())
@@ -176,15 +177,14 @@ class JsCompleter(Completer):
         unset = source in ("set", "fset") and token.startswith("-")
         key_token = token[1:] if unset else token
         prefix = "-" if unset else ""
-        if source in ("set", "keys"):
-            # `set` takes a setting name in any case. A lowercase prefix gets
-            # its matches in lowercase, so the part they share can be filled in.
-            keys = [key for key in self._setting_keys if key.upper().startswith(key_token.upper())]
-            return sorted({prefix + (key.lower() if key_token.islower() else key) for key in keys}), len(token)
-        if source == "fset" and len(words) == 1:
-            # `fset` takes a name in any case, the same way.
-            names = [name for name in self._fset_names if name.startswith(key_token.upper())]
-            return sorted({prefix + (name.lower() if key_token.islower() else name) for name in names}), len(token)
+        if source in ("set", "keys") or source == "fset" and len(words) == 1:
+            # `set` and `fset` take a name in any case and spelling. Each match
+            # comes in the spelling that continues the prefix (`COLOU` gives
+            # `COLOUR_ERROR`), and a lowercase prefix gets it in lowercase, so
+            # the part they share can be filled in.
+            pool = self._setting_keys if source in ("set", "keys") else self._fset_names
+            found = [spelled for name in pool if (spelled := spelling.continuing(name, key_token)) is not None]
+            return sorted({prefix + (name.lower() if key_token.islower() else name) for name in found}), len(token)
         if source == "names":
             return _prefix(list(self._names()) if self._names else [], token), len(token)
         if source == "events":
