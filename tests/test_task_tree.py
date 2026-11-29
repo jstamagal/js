@@ -7,16 +7,19 @@ with the model turn replaced."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import inspect
 import re
 import threading
 import time
 import types
+import weakref
 from pathlib import Path
 
 import pytest
 
 from js import runtime, supervisor, usage
+from js.tool_errors import ToolErrorTracker
 from js.toolkit import ToolContext, subagent_gate, subagents, task_jobs, task_tree
 
 
@@ -138,6 +141,100 @@ def _call(loop, context, **kwargs) -> str:
 def _by_title(job: task_jobs.TaskJob) -> dict[str, task_jobs.Worker]:
     return {worker.label: worker for worker in job.nodes()}
 
+
+def _open(owner, *, parent=None, depth=0, background=False):
+    return task_jobs.open_job(
+        [(1, "synthetic worker")], agent_id="worker", depth=depth,
+        owner=owner, parent=parent, background=background, results_dir=owner.cwd,
+    )
+
+
+def _complete(owner, **kwargs):
+    job = _open(owner, **kwargs)
+    task_jobs.finish(job, "synthetic result")
+    return job
+
+
+@pytest.mark.parametrize("late_descendant", [False, True])
+def test_retention_ranks_whole_trees_by_last_completion(main, late_descendant):
+    owner = main.task_owner
+    child = ToolContext(cwd=main.cwd)
+    tree = _open(main)
+    descendant = _open(child, parent=tree.workers[0], depth=1)
+    if late_descendant:
+        task_jobs.finish(tree, "parent finished early")
+    old = _open(main)
+    old_descendant = _complete(child, parent=old.workers[0], depth=1)
+    task_jobs.finish(old, "old tree")
+    other = _complete(child)
+    for _ in range(task_jobs.KEEP_FINISHED_JOBS - 1):
+        _complete(main)
+
+    assert task_jobs.find(tree.id, owner) is tree
+    assert task_jobs.find(descendant.id, owner) is descendant
+    task_jobs.finish(descendant, "descendant finished")
+    if not late_descendant:
+        task_jobs.finish(tree, "parent finished last")
+
+    assert task_jobs.find(tree.id, owner) is tree
+    assert task_jobs.find(descendant.id, child.task_owner) is descendant
+    assert task_jobs.find(descendant.id, owner) is descendant
+    assert task_jobs.find(old.id, owner) is None
+    assert task_jobs.find(old_descendant.id, child.task_owner) is None
+    assert task_jobs.find(other.id, child.task_owner) is other
+    assert task_jobs.find(other.id, owner) is None
+
+    tracker = ToolErrorTracker(limit=1)
+    for handle in (old.id, old_descendant.workers[0].handle, f"{tree.id}.999"):
+        result = subagents.task(action="poll", handle=handle, context=main)
+        assert handle in result
+        assert tracker.record("task", result) == result
+    assert tracker.steer_due() == []
+
+
+def test_retention_protects_pending_delivery_even_when_the_last_job_is_old(main):
+    tree = _open(main, background=True)
+    child = ToolContext(cwd=main.cwd)
+    descendant = _complete(child, parent=tree.workers[0], depth=1)
+    task_jobs.finish(tree, "unread root result")
+    for _ in range(task_jobs.KEEP_FINISHED_JOBS):
+        _complete(main)
+    assert task_jobs.find(descendant.id, main.task_owner) is descendant
+    [note] = task_jobs.completion_notes(main.task_owner)
+    assert "unread root result" in note
+    assert task_jobs.find(tree.id, main.task_owner) is None
+    assert task_jobs.find(descendant.id, child.task_owner) is None
+
+
+def test_prune_reclaims_dead_owners_only_after_the_whole_tree_finishes(main):
+    owner = ToolContext(cwd=main.cwd)
+    owner_id = owner.task_owner
+    owner_ref = weakref.ref(owner)
+    unread = _complete(owner, background=True)
+    tree = _open(owner, background=True)
+    descendant = _open(owner, parent=tree.workers[0], depth=1)
+    task_jobs.finish(tree, "parent result")
+    del owner
+    gc.collect()
+    assert owner_ref() is None
+    _complete(main)
+    assert task_jobs.find(unread.id, owner_id) is None
+    assert task_jobs.find(tree.id, owner_id) is tree
+    assert task_jobs.find(descendant.id, owner_id) is descendant
+    task_jobs.finish(descendant, "last result")
+    assert task_jobs.jobs(owner_id) == []
+
+
+@pytest.mark.parametrize("action", ["kill", "pause", "resume", "send", "wait"])
+@pytest.mark.parametrize("handle", ["", "   ", "t1.", ".1", "t1.0", "t1.1.1", "t999999999"])
+def test_invalid_or_unavailable_handles_cannot_mutate_the_default_task(main, action, handle):
+    main.delivers_task_results = False
+    job = _open(main)
+    worker = job.workers[0]
+    result = subagents.task(action=action, handle=handle, message="finish", context=main)
+    assert result.startswith("ERROR")
+    assert job.running() and worker.running()
+    assert not worker.paused and not worker.inbox
 
 def test_the_main_agent_sees_and_steers_the_whole_tree(main, loop_sup):
     loop = loop_sup

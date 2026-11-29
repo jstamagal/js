@@ -41,17 +41,20 @@ import os
 import secrets
 import threading
 import time
+import weakref
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import control_sequences, paths, session_store, snippets, supervisor
 from ..text_bytes import byte_size, cap_text
 
-# Finished top-level jobs kept per owner for a later look once their result
-# was delivered or noted.
+if TYPE_CHECKING:
+    from .core import ToolContext
+
+# Settled trees kept per root owner for later polls.
 KEEP_FINISHED_JOBS = 5
 
 # How much of a subagent's latest text a detailed poll shows.
@@ -407,9 +410,10 @@ def claim_worker() -> Worker | None:
 
 class TaskJob:
     def __init__(self, job_id: str, agent_id: str, count: int, depth: int, result_path: Path,
-                 owner: str = "", *, parent: Worker | None = None, background: bool = True) -> None:
+                 owner: str | ToolContext = "", *, parent: Worker | None = None, background: bool = True) -> None:
         self.id = job_id
-        self.owner = owner
+        self.owner = owner if isinstance(owner, str) else owner.task_owner
+        self._owner_context = None if isinstance(owner, str) else weakref.ref(owner)
         self.agent_id = agent_id
         self.count = count
         self.depth = depth
@@ -435,6 +439,19 @@ class TaskJob:
 
     def running(self) -> bool:
         return not self.future.done()
+
+    def owner_alive(self) -> bool:
+        return self._owner_context is None or self._owner_context() is not None
+
+    def mark_delivered(self) -> None:
+        self.delivered = True
+        _prune()
+
+    def invalidate_owner_search_cache(self) -> None:
+        context = self._owner_context() if self._owner_context is not None else None
+        if context is not None:
+            with contextlib.suppress(Exception):
+                context.invalidate_search_cache()
 
     def elapsed(self) -> float:
         return (self.finished_at or time.monotonic()) - self.started
@@ -506,28 +523,33 @@ _SEQ = 0
 listener: Callable[[TaskJob], None] | None = None
 
 
-def _settled_root(job: TaskJob) -> bool:
-    return not job.tree_running() and (job.delivered or job.noted or job.depth != 0)
-
-
 def _prune() -> None:
-    """Keep the newest KEEP_FINISHED_JOBS settled trees of each owner: a tree
-    whose jobs have all finished and whose result needs nothing more (read,
-    noted, or started by a subagent, never noted). A tree goes whole."""
+    """Keep intact trees with running work or results due to a live owner.
+    Rank the remaining trees by their last completion within each root owner."""
     with _JOBS_LOCK:
-        roots: dict[int, TaskJob] = {}
+        trees: dict[TaskJob, list[TaskJob]] = {}
         for job in _JOBS.values():
-            root = job.root()
-            roots.setdefault(id(root), root)
-        settled: dict[str, list[TaskJob]] = {}
-        for root in roots.values():
-            if _settled_root(root):
-                settled.setdefault(root.owner, []).append(root)
-        stale = {id(root) for kept in settled.values()
-                 for root in (kept[:-KEEP_FINISHED_JOBS] if len(kept) > KEEP_FINISHED_JOBS else [])}
-        if stale:
-            for job_id in [job_id for job_id, job in _JOBS.items() if id(job.root()) in stale]:
-                _JOBS.pop(job_id, None)
+            trees.setdefault(job.root(), []).append(job)
+        settled: dict[str, list[tuple[float, list[TaskJob]]]] = {}
+        for root, tree in trees.items():
+            if any(job.running() for job in tree):
+                continue
+            # A failed fan-out can finish before its other workers unwind.
+            if any(worker._task is not None and not worker.ended_event.is_set()
+                   for job in tree for worker in job.workers):
+                continue
+            live_jobs = [job for job in tree if job.owner_alive()]
+            if not live_jobs:
+                for job in tree:
+                    del _JOBS[job.id]
+            elif root in live_jobs and not any(_unread(job, job.owner) for job in live_jobs):
+                completed = max(job.finished_at or 0.0 for job in tree)
+                settled.setdefault(root.owner, []).append((completed, tree))
+        for kept in settled.values():
+            kept.sort(key=lambda entry: entry[0])
+            for _, tree in kept[:-KEEP_FINISHED_JOBS]:
+                for job in tree:
+                    del _JOBS[job.id]
 
 
 def find(handle: str | None, owner: str) -> TaskJob | None:
@@ -555,9 +577,8 @@ def find_worker(handle: str | None, owner: str) -> tuple[TaskJob | None, Worker 
     if job is None:
         return None, None
     if index:
-        if not index.isdigit():
-            return job, None
-        return job, next((w for w in job.workers if w.index == int(index)), None)
+        index = index.lstrip("0")
+        return job, next((w for w in job.workers if str(w.index) == index), None)
     return job, job.workers[0] if len(job.workers) == 1 else None
 
 
@@ -600,6 +621,7 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
     if on_done is not None:
         with contextlib.suppress(Exception):
             on_done()
+    job.invalidate_owner_search_cache()
     if listener is not None:
         with contextlib.suppress(Exception):
             listener(job)
@@ -611,7 +633,7 @@ def open_job(
     *,
     agent_id: str,
     depth: int,
-    owner: str,
+    owner: str | ToolContext,
     parent: Worker | None = None,
     background: bool = True,
     results_dir: Path | None = None,
@@ -623,6 +645,7 @@ def open_job(
     ``labels`` say what the items are for, in order; an item without one is
     labelled from its prompt (`task_label`). ``results_dir`` is where a
     background job's result is kept, the chat's `tool-results/`.
+    An owner context lets pruning reclaim the jobs when the owner is gone.
 
     ``admit`` (`subagent_budget.admit`) runs under the jobs' lock with the
     tree as it stands; its refusal is raised as `Refused` and opens nothing.
@@ -675,7 +698,7 @@ def start(
     *,
     agent_id: str,
     depth: int,
-    owner: str,
+    owner: str | ToolContext,
     results_dir: Path | None = None,
     on_done: Callable[[], None] | None = None,
     on_loop: bool = False,
@@ -864,7 +887,7 @@ def report(job: TaskJob, action: str, *, was_running: bool = False, detail: bool
             *([held] if (held := task_tree.tree_held_line(job)) else []),
             f'HANDLE {job.id} RUNNING',
         ])
-    job.delivered = True
+    job.mark_delivered()
     if job.cancelled():
         return "\n".join([f'task {job.id} was cancelled after {job.elapsed():.0f}s; it has no result',
                           task_tree.summary_line(job)])
