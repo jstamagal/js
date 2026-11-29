@@ -18,6 +18,7 @@ from js import (
     archive,
     cli,
     entry,
+    journal_tail,
     memory,
     paths,
     rotate,
@@ -127,6 +128,23 @@ def test_a_rotated_session_keeps_its_bytes_and_its_place_in_the_mirror(project):
         assert _digest(live) == digest
         assert live.stat().st_mtime_ns == mtime_ns
     assert not archived.exists()
+
+
+def test_rotation_discards_an_uncommitted_tail(project):
+    session = _session(project, "interrupted", "committed question")
+    before = session.read_bytes()
+    journal_tail._checkpoint(session).write_text(str(len(before)))
+    with session.open("ab") as stream:
+        stream.write(b'{"kind":"mark","version":1,"marker":"rollback_to:0"}\n')
+    os.utime(session, (OLD, OLD))
+
+    tally = _rotate()
+
+    assert tally.failed == 0
+    assert not session.exists()
+    assert not journal_tail.pending(session)
+    assert archive.restore(session)
+    assert session.read_bytes() == before
 
 
 def test_a_rotated_session_is_listed_searched_and_read(project):

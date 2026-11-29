@@ -137,15 +137,11 @@ def test_failed_closing_note_leaves_the_original_turn_live_and_saved(tmp_path, m
     path = tmp_path / "session.jsonl"
     live = [{"role": "user", "content": "keep this question"}]
     M.persist_messages(path, live)
-    real_append = session_store.append
-
-    def fail_replacement(path, record):
-        if record["kind"] == "message":
-            raise OSError(errno.ENOSPC, "session full")
-        return real_append(path, record)
+    def fail_replacement(*args):
+        raise OSError(errno.ENOSPC, "session full")
 
     with monkeypatch.context() as faults:
-        faults.setattr(session_store, "append", fail_replacement)
+        faults.setattr(session_store.journal_tail, "write", fail_replacement)
         with pytest.raises(OSError, match="session full"):
             repl_session_commands.append_closing_note(SimpleNamespace(session_file=path),
                                                        SimpleNamespace(messages=live), "bye")

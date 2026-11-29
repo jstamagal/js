@@ -45,13 +45,13 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import archive, media, messages as msgs, oslock, paths
+from . import archive, journal_tail, media, messages as msgs, oslock, paths
 
 if TYPE_CHECKING:
     from .config import Config
@@ -369,7 +369,7 @@ def started_in(session_file: Path) -> str | None:
     """The start directory the session's first record names, or None when
     its first record is not a start record."""
     try:
-        with archive.open_read(session_file, binary=True) as stream:
+        with archive.open_read(session_file, binary=True, shared_lock=True) as stream:
             line = stream.readline()
         record = json.loads(line)
     except (OSError, ValueError):
@@ -492,10 +492,10 @@ def on_path(record: dict) -> bool:
     return kind in _PATH_KINDS or (kind is None and "role" in record)
 
 
-def new_id(taken: set[str]) -> str:
+def new_id(taken: set[str], reserved: Set[str] = frozenset()) -> str:
     while True:
         candidate = secrets.token_hex(_ID_BYTES)
-        if candidate not in taken:
+        if candidate not in taken and candidate not in reserved:
             return candidate
 
 
@@ -510,7 +510,7 @@ class _Chain:
     leaf: str | None = None
 
     def feed(self, line: bytes) -> None:
-        head = _HEAD.match(line)
+        head = _HEAD.match(line) if line.endswith(b"}") else None
         if head is not None:
             record_id = head.group(1).decode("utf-8", errors="replace")
             path = head.group(2) == b"role" or head.group(3).decode("utf-8", errors="replace") in _PATH_KINDS
@@ -614,16 +614,16 @@ def _open_locked(session_file: Path, mode: str, **open_kw):
 
 
 @contextlib.contextmanager
-def journal(session_file: Path):
+def journal(session_file: Path, *, restore: bool = True):
     """Hold the journal `session_file` exclusive for this thread, reentrantly
     (`oslock.hold_journal`): every read and append it makes meanwhile, and
     no other open, in this process or another, gets in. A file that is not
-    there (a session not saved, or removed) is not held."""
+    there is not held. With ``restore=False``, a rotated journal stays archived."""
     session_file = Path(session_file)
     if session_file == Path(os.devnull):
         yield
         return
-    if not session_file.exists():
+    if restore and not session_file.exists():
         restore_rotated(session_file)
     if not session_file.exists():
         yield
@@ -642,60 +642,71 @@ def file_key(session_file: str) -> str:
 
 
 def append(session_file: Path, record: dict[str, Any]) -> dict[str, Any]:
-    """Append `record` to `session_file` under an exclusive lock, with a fresh
-    id and its parent, and fsync, once the images it names are linked into
-    the chat's `images/` (`js.media`; OSError when one cannot be). Returns
-    the record as written. A record for
-    os.devnull, the file of a session that is not saved, is discarded."""
+    """Append one record and return it with its assigned id and parent."""
     session_file = Path(session_file)
     if session_file == Path(os.devnull):
         return dict(record)
-    session_file.parent.mkdir(parents=True, exist_ok=True)
-    if not session_file.exists():
-        # Appending to a rotated session's live path would start it empty.
-        restore_rotated(session_file)
-    key = file_key(str(session_file))
-    parts = media.parts_of(record)
-    if parts:
-        # The images first: a record must never be durable while its image is not.
-        media.link_into(chat_of(session_file), parts)
-    with _open_locked(session_file, "a+b") as stream:
-        fd = stream.fileno()
-        with _chains_lock:
-            chain, torn = _chain(key, fd)
-            linked = _linked(record, new_id(chain.taken), chain.leaf)
-            # A line a crashed writer left unfinished is closed first, so this
-            # record does not run into it.
-            data = (b"\n" if torn else b"") + _encode(linked)
-            stream.write(data)
-            stream.flush()
-            os.fsync(fd)
-            chain.taken.add(linked["id"])
-            if on_path(linked):
-                chain.leaf = linked["id"]
-            chain.offset = os.fstat(fd).st_size
-    return linked
+    return _append_records(session_file, [record])[0]
 
 
 def append_group(session_file: Path, records: Iterable[dict]) -> list[str]:
-    """Append related records under one lock and return their ids. A failed write restores the original EOF."""
+    """Commit related records together and return their ids."""
+    session_file = Path(session_file)
     if session_file == Path(os.devnull):
+        return []
+    return [record["id"] for record in _append_records(session_file, records)]
+
+
+def _append_records(session_file: Path, records: Iterable[dict]) -> list[dict]:
+    records = list(records)
+    if not records:
         return []
     session_file.parent.mkdir(parents=True, exist_ok=True)
     if not session_file.exists():
         restore_rotated(session_file)
-    with _open_locked(session_file, "a+b") as checkpoint, oslock.hold_journal(session_file, contextlib.nullcontext()):
-        fd = checkpoint.fileno()
+    for record in records:
+        parts = media.parts_of(record)
+        if parts:
+            # The images first: a record must never be durable while its image is not.
+            media.link_into(chat_of(session_file), parts)
+    key = file_key(str(session_file))
+    with _open_locked(session_file, "a+b", buffering=0) as stream:
+        fd = stream.fileno()
+        journal_tail.recover(session_file, fd)
+        with _chains_lock:
+            chain, torn = _chain(key, fd)
+        parent = chain.leaf
+        rows = []
+        ids = set()
+        separator = b""
         start = os.fstat(fd).st_size
-        try:
-            return [append(session_file, record)["id"] for record in records]
-        except BaseException:
-            if os.fstat(fd).st_size != start:
-                os.ftruncate(fd, start)
-                with _chains_lock:
-                    _chains.pop(file_key(str(session_file)), None)
-                os.fsync(fd)
-            raise
+        if torn:
+            # A legacy writer may have left a complete final object without
+            # its LF, or an incomplete object. Only the former can be a parent.
+            stream.seek(chain.offset)
+            tail = stream.read(start - chain.offset)
+            try:
+                final = json.loads(tail)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                separator = b"!\n"
+            else:
+                separator = b"\n"
+                if isinstance(final, dict) and isinstance(final.get("id"), str):
+                    ids.add(final["id"])
+                    if on_path(final):
+                        parent = final["id"]
+        for record in records:
+            record_id = new_id(chain.taken, ids)
+            ids.add(record_id)
+            rows.append(_linked(record, record_id, parent))
+            if on_path(record):
+                parent = record_id
+        data = separator + b"".join(map(_encode, rows))
+        journal_tail.write(session_file, stream, data, start)
+        chain.taken.update(ids)
+        chain.leaf = parent
+        chain.offset = start + len(data)
+    return rows
 
 
 def link_lines(lines: Iterable[str]) -> tuple[list[str], int]:
@@ -738,6 +749,7 @@ def link_file(session_file: Path) -> int:
     given one; with none to give, the file is left untouched."""
     session_file = Path(session_file)
     with _open_locked(session_file, "r+", encoding="utf-8", errors="surrogateescape") as stream:
+        journal_tail.recover(session_file, stream.fileno())
         info = os.fstat(stream.fileno())
         lines, given = link_lines(stream)
         if not given:
@@ -749,6 +761,7 @@ def link_file(session_file: Path) -> int:
             os.fsync(out.fileno())
         os.chmod(staging, info.st_mode & 0o7777)
         os.utime(staging, ns=(info.st_atime_ns, info.st_mtime_ns))
+        archive._fsync_dir(session_file.parent)
         os.replace(staging, session_file)
     return given
 

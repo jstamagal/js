@@ -100,8 +100,7 @@ def test_model_turn_retains_original_provider_error_when_required_recovery_write
     assert messages == before
 
 
-@pytest.mark.parametrize("completed_rows", [1, 3])
-def test_disk_full_mid_rewrite_preserves_replay_and_allows_retry(tmp_path, monkeypatch, completed_rows):
+def test_disk_full_mid_rewrite_preserves_replay_and_allows_retry(tmp_path, monkeypatch):
     from js import memory
 
     setup = _Setup(tmp_path, signed_history())
@@ -110,18 +109,14 @@ def test_disk_full_mid_rewrite_preserves_replay_and_allows_retry(tmp_path, monke
     original = path.read_bytes()
     replay = memory.load_replay_messages(path)
     real_fsync = os.fsync
-    synced = 0
     full = path.stat()
 
     def fail_journal_sync(fd):
-        nonlocal synced
-        if os.path.samestat(os.fstat(fd), full):
-            synced += 1
-            if synced == completed_rows:
-                tail = path.read_bytes()[len(original):].splitlines()
-                assert json.loads(tail[0])["marker"].startswith("rollback_to:")
-                assert len(tail) == completed_rows
-                raise OSError(errno.ENOSPC, "disk full during rewrite")
+        if os.path.samestat(os.fstat(fd), full) and os.fstat(fd).st_size > len(original):
+            tail = path.read_bytes()[len(original):].splitlines()
+            assert json.loads(tail[0])["marker"].startswith("rollback_to:")
+            assert len(tail) > 1
+            raise OSError(errno.ENOSPC, "disk full during rewrite")
         return real_fsync(fd)
 
     def recover():

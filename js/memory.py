@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from . import (
     history_record,
+    journal_tail,
     media,
     message_times,
     messages as msgs,
@@ -70,7 +71,8 @@ def _save_lock(path: Path):
 
 def _revision(stream) -> tuple[int, int, int]:
     info = os.fstat(stream.fileno())
-    return info.st_dev, info.st_ino, info.st_size
+    size = stream.seek(0, os.SEEK_END)
+    return info.st_dev, info.st_ino, size
 
 
 def _check_snapshot(path: Path, messages: list[dict]) -> None:
@@ -158,6 +160,8 @@ def _open_locked(path: Path, mode: str):
         session_store.restore_rotated(path)
     if any(flag in mode for flag in "wax"):
         path.parent.mkdir(parents=True, exist_ok=True)
+    if mode in {"r", "rb"} and path != Path(os.devnull):
+        return journal_tail.open_read(path, binary="b" in mode)
     # Text reads replace bytes that are not UTF-8 (a torn multibyte char from
     # a crashed writer) instead of raising on every later read of the file.
     f = open(path, mode) if "b" in mode else open(path, mode, encoding="utf-8", errors="replace")
@@ -832,7 +836,7 @@ def _stat_revision(path: Path) -> tuple[int, int, int] | None:
         info = os.stat(path)
     except OSError:
         return None
-    return info.st_dev, info.st_ino, info.st_size
+    return info.st_dev, info.st_ino, journal_tail.committed_size(path, info.st_size)
 
 
 def _saved_prefix(path: Path, key: str, messages: list[dict]) -> int | None:
