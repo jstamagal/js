@@ -174,7 +174,10 @@ def theme_error(name: str) -> str | None:
         return None
     path = theme_path(name)
     if path is None:
-        return f"unknown theme {name!r}; searched " + paths.searched("themes")
+        from . import setting_choices
+
+        return _msgs.FSET_NO_THEME.said(error=setting_choices.for_fset(THEME).refusal(name),
+                                        searched=paths.searched("themes"))
     _themes.pop(path, None)
     for entry, value in theme_entries(name).items():
         if not _PALETTE_NAME.fullmatch(entry) or int(entry[-2:]) >= PALETTE_SIZE or not _HEX.fullmatch(value):
@@ -301,12 +304,15 @@ def check(name: str, value: str) -> str | None:
     if name == THEME:
         return theme_error(value)
     if name == CODE_STYLE:
-        from pygments.styles import get_all_styles
+        from . import setting_choices
 
-        if value not in set(get_all_styles()):
-            return _msgs.FSET_NO_CODE_STYLE.said(value=value)
+        choices = setting_choices.for_fset(CODE_STYLE)
+        if value not in choices.values:
+            return choices.refusal(value)
     if name == "MARK_GAP" and not _DIGITS.fullmatch(value):
-        return _msgs.EXPECTED_NONNEGATIVE_INTEGER.said()
+        from . import setting_choices
+
+        return _msgs.EXPECTED_BOUND.said(bound=setting_choices.bound_for_fset(name).text(integer=True))
     if name in ("MARK_USER", "MARK_AGENT") and _MARK_MODIFIER.search(value):
         return _msgs.FSET_MARK_MODIFIER.said()
     if _PALETTE_NAME.fullmatch(name) and not _HEX.fullmatch(value):

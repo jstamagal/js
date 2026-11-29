@@ -27,6 +27,7 @@ from . import (
     runtime,
     session_catalog,
     session_store,
+    setting_choices,
     setting_values,
     settings,
     snippets,
@@ -94,7 +95,7 @@ def run_agent_bench(agent: str, args: argparse.Namespace, sources: InvocationSou
                      debug=args.debug)
 
 
-FRESH_DIR_MODES = ("off", "run", "benchmark")
+FRESH_DIR_MODES = setting_choices.FRESH_DIR_MODES
 
 
 class _Place:

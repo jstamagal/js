@@ -53,8 +53,8 @@ CONTEXT_SIZE
     multi-model setup use CONTEXT_SIZE_PER_MODEL instead.
 
 EFFORT
-    Thinking effort word, sent as typed: off|minimal|low|medium|high|
-    xhigh|max or any other word. A model js recognizes may take a ladder
+    Thinking effort word, sent as typed: one of the words below or any
+    other word. A model js recognizes may take a ladder
     word as its nearest effort; the run line shows what was sent. Clear
     with `set -EFFORT`. A subagent's agent.yaml reasoning beats the effort
     it inherits from its parent, never an EFFORT from env, a flag or /set.

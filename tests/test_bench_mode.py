@@ -357,10 +357,11 @@ def test_bench_fresh_dir_benchmark_gives_each_benchmark_its_own(tmp_path, monkey
     assert Path.cwd() == work.resolve()
 
 
-def test_bench_fresh_dir_refuses_an_unknown_value(tmp_path, monkeypatch):
-    rc, work, rows, systems, expansions = _fresh_dir_bench(tmp_path, monkeypatch, "sometimes")
-    assert rc == 2
-    assert list(work.iterdir()) == [] and systems == []
+def test_bench_fresh_dir_refuses_an_unknown_value():
+    from js import setcmd
+
+    result = setcmd.apply_config_line({}, "set BENCH_FRESH_DIR sometimes")
+    assert result.error is not None and not result.changed
 
 
 def test_a_setup_exchange_without_a_model_call_is_a_saved_setup_row(tmp_path, monkeypatch):

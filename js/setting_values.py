@@ -16,18 +16,10 @@ from . import (
     jsrc_line,
     mcp_config,
     messages as msgs,
-    reasoning as _reasoning,
     sampling as _sampling,
+    setting_choices,
 )
 from .settings import SPEC_BY_KEY, SettingSpec, default_value
-
-# What a line typed while a turn runs does: now = join the running turn at its
-# next tool boundary, batch = one message after the turn, one = one turn per line.
-STEER_MODES: tuple[str, ...] = ("now", "batch", "one")
-
-# The order Up offers prompts in: last = newest first, cwd = this directory's first.
-HISTORY_ORDERS: tuple[str, ...] = ("last", "cwd")
-
 
 # ---------------------------------------------------------------------------
 # Value coercion (shared by the env layer and the `set` command)
@@ -52,16 +44,10 @@ def is_key_name(value: object) -> bool:
         return False
     return True
 
-# The effort words js knows: the ladder in js/reasoning.py, its bottom stop
-# spelled "off". `EFFORT` takes any one word and stores it as typed; these
-# are what completion offers.
-REASONING_EFFORT_VALUES: tuple[str, ...] = ("off", *_reasoning.EFFORT_LADDER[1:])
-
-
 def steer_mode(value: Any) -> str:
     """The STEER_MODE mode ``value`` names, or its defaults/jsrc value for anything else."""
     text = str(value or "").strip().lower()
-    return text if text in STEER_MODES else default_value("STEER_MODE")
+    return text if text in setting_choices.STEER_MODES else default_value("STEER_MODE")
 
 
 def parse_bool(raw: str) -> bool | None:
@@ -92,43 +78,6 @@ def coerce_extra_value(raw: str) -> Any:
     if lowered in {"null", "none"}:
         return None
     return raw
-
-
-_NONNEGATIVE_KNOBS = frozenset({
-    "RETRY_COUNT_MAX", "RETRY_WAIT_MAX", "CONNECT_TIMEOUT", "FIRST_BYTE_TIMEOUT", "STREAM_IDLE_TIMEOUT",
-    "OUTPUT_TOKENS_RETRY_MAX", "OUTPUT_RESUMES_MAX",
-    "COMPACTION_HEADROOM_TOKENS", "COMPACTION_REPLY_RESERVE_TOKENS", "COMPACTION_KEEP_TOOL_RESULTS",
-    "COMPACTION_OVERFLOW_KEEP_TOOL_RESULTS", "COMPACTION_REATTACH_FILES_MAX",
-    "COMPACTION_REATTACH_TOKENS_MAX", "COMPACTION_REATTACH_FILE_TOKENS_MAX",
-    "COMPACTION_SUMMARY_RESULT_CHARS_MAX", "COMPACTION_CACHE_TTL",
-    "CACHE_KEEPALIVE_IDLE_MAX", "CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN",
-})
-
-# Integer settings whose readers take only 1 and up.
-_POSITIVE_INTEGERS = frozenset({
-    "REPLY_TOOL_CALLS_MAX", "SUBAGENT_WORKERS_MAX", "TOOLS_PREVIEW_LINES", "KERNEL_LINES_MAX",
-    "TERMINAL_COLUMNS", "TERMINAL_ROWS", "PARALLEL_TOOLS_MAX", "HISTORY_SIZE", "LSP_TIMEOUT",
-    "CONTEXT_SIZE_UNKNOWN", "COMPACTION_KEEP_RECENT_TOKENS", "COMPACTION_MIN_SAVINGS_TOKENS",
-    "COMPACTION_FAILURES_MAX", "COMPACTION_HINT_TIMEOUT", "COMPACTION_SUMMARY_TOKENS_MAX",
-    "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX", "COMPACTION_CONSECUTIVE_MAX",
-})
-
-# Fractions of the context window: above 0, at most 1.
-_WINDOW_FRACTIONS = frozenset({"COMPACTION_WARN_AT", "COMPACTION_START_AT", "COMPACTION_FORCE_AT"})
-
-
-# The values a sampling setting can take: (lowest, highest), None = open.
-_SAMPLING_RANGES: dict[str, tuple[float | None, float | None]] = {
-    "TEMPERATURE": (0.0, None),
-    "TOP_P": (0.0, 1.0),
-    "REPETITION_PENALTY": (0.0, None),
-    "PRESENCE_PENALTY": (-2.0, 2.0),
-    "MIN_P": (0.0, 1.0),
-    "XTC_PROBABILITY": (0.0, 1.0),
-    "XTC_THRESHOLD": (0.0, 1.0),
-    "DRY_MULTIPLIER": (0.0, None),
-    "DRY_BASE": (0.0, None),
-}
 
 
 def _unquoted(spec: SettingSpec, text: str) -> str:
@@ -174,30 +123,21 @@ def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
         except ValueError as exc:
             return None, str(exc)
         return text, None
-    if spec.key == "STEER_MODE":
-        v = text.lower()
-        if v not in STEER_MODES:
-            return None, msgs.EXPECTED_ONE_OF.said(choices="|".join(STEER_MODES))
-        return v, None
-    if spec.key == "PARANOID_MODE":
-        v = text.lower()
-        if v not in ("off", "on"):
-            return None, msgs.EXPECTED_ONE_OF.said(choices="off|on")
-        return v, None
-    if spec.key == "PROVIDER" and text:
+    if spec.key == "PROVIDER":
+        if not text:
+            return text, None
         from . import providers as _providers
 
         if _providers.get_provider(text) is None:
-            return None, msgs.UNKNOWN_PROVIDER_ID.said(provider=text)
+            nearest = ", ".join(setting_choices.for_setting("PROVIDER").nearest(text))
+            return None, msgs.UNKNOWN_PROVIDER_ID.said(provider=text, nearest=nearest)
         return text, None
-    if spec.key == "HISTORY_ORDER":
-        if text not in HISTORY_ORDERS:
-            return None, msgs.EXPECTED_ONE_OF.said(choices="|".join(HISTORY_ORDERS))
-        return text, None
-    if spec.key == "EDITING_MODE":
-        if text not in ("emacs", "vi"):
-            return None, msgs.EXPECTED_ONE_OF.said(choices="emacs|vi")
-        return text, None
+    choices = setting_choices.for_setting(spec.key)
+    if choices is not None and not choices.open and spec.type == "str":
+        found = choices.match(text)
+        if found is None:
+            return None, choices.refusal(text)
+        return found, None
     if spec.key == "PASTE_IMAGE_KEY":
         if not is_key_name(text):
             return None, msgs.EXPECTED_KEY.said(value=text)
@@ -223,21 +163,18 @@ def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
     if kind == "bool":
         parsed = parse_bool(text)
         if parsed is None:
-            return None, msgs.EXPECTED_ONE_OF.said(choices="on|off")
+            return None, choices.refusal(text)
         return parsed, None
+    bound = setting_choices.bound_for_setting(spec.key)
     if kind == "int":
         try:
             value = int(text)
         except ValueError:
             return None, msgs.EXPECTED_INTEGER.said()
-        if spec.key in _NONNEGATIVE_KNOBS and value < 0:
-            return None, msgs.EXPECTED_NONNEGATIVE_INTEGER.said()
-        if spec.key == "TOP_K" and value < 0:
-            return None, msgs.EXPECTED_NONNEGATIVE_INTEGER.said()
-        if spec.key in {"REASONING_DISPLAY", "NET_DISPLAY", "TOOLS_DISPLAY"} and value not in range(4):
-            return None, msgs.EXPECTED_LEVEL.said()
-        if spec.key in _POSITIVE_INTEGERS and value < 1:
-            return None, msgs.EXPECTED_POSITIVE_INTEGER.said()
+        if choices is not None and choices.match(str(value)) is None:
+            return None, choices.refusal(text)
+        if bound is not None and not bound.admits(value):
+            return None, msgs.EXPECTED_BOUND.said(bound=bound.text(integer=True))
         return value, None
     if kind == "float":
         try:
@@ -246,16 +183,8 @@ def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
             return None, msgs.EXPECTED_NUMBER.said()
         if not math.isfinite(number):  # nan or inf is no setting's value
             return None, msgs.EXPECTED_FINITE_NUMBER.said()
-        low, high = _SAMPLING_RANGES.get(spec.key, (None, None))
-        if (low is not None and number < low) or (high is not None and number > high):
-            return None, (msgs.EXPECTED_AT_LEAST.said(low=low) if high is None
-                          else msgs.EXPECTED_RANGE.said(low=low, high=high))
-        if spec.key in _NONNEGATIVE_KNOBS and number < 0:
-            return None, msgs.EXPECTED_NONNEGATIVE_NUMBER.said()
-        if spec.key in {"MCP_TIMEOUT", "COMPACTION_CHARS_PER_TOKEN", *_WINDOW_FRACTIONS} and number <= 0:
-            return None, msgs.EXPECTED_POSITIVE_NUMBER.said()
-        if spec.key in _WINDOW_FRACTIONS and number > 1:
-            return None, msgs.EXPECTED_RANGE.said(low=0, high=1)
+        if bound is not None and not bound.admits(number):
+            return None, msgs.EXPECTED_BOUND.said(bound=bound.text(integer=False))
         return number, None
     if kind in ("json", "map"):
         if spec.key in {"MCP_SERVERS", "MCP_AGENT_POLICY"}:

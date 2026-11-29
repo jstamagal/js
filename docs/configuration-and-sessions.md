@@ -113,7 +113,14 @@ Every setting is registered in `js/settings.py` `REGISTRY` with its type; its
 help text is its entry in `defaults/help/set.txt` and its default is its line in
 `defaults/jsrc`. `/set` with no argument lists every setting and its current value,
 `/set NAME` shows one, `/set compaction` one group and `/set *_FILE` the names
-a wildcard matches; `/help set NAME` prints a setting's help. Empty-state rendering uses `off` for false booleans, `<none>` for no-value
+a wildcard matches; `/help set NAME` prints a setting's help. What a setting
+or an /fset entry can be set to is owned by `js/setting_choices.py`: the
+choices of a name that takes one of a known set (every on/off setting, the
+`*_DISPLAY` levels, `KERNEL_VERBOSITY`, `CODE_STYLE`, `THEME`, …) and the
+bound of a number. `set` and `fset` refuse a value outside them, naming the
+nearest choices; `/set NAME`, `/show NAME` and `/fset NAME` list them under
+the value with the current one in brackets; `/help set NAME` and
+`/help fset NAME` list them; Tab completes them after the name. Empty-state rendering uses `off` for false booleans, `<none>` for no-value
 settings, and `<unset>` for settings that explicitly defer to provider defaults. With
 `PARANOID_MODE` `on`, a set secret setting (`API_KEY`, `ENDPOINT_DEFAULT_KEY`, `EXTRA_HEADERS`,
 `EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `TAVILY_API_KEY`) shows as `<set>`; with the default `off` it shows in full.

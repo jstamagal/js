@@ -294,7 +294,8 @@ def _replayed(result: setcmd.CommandResult) -> str | None:
 
 def _cmd_fset(arg: str, state: ReplState, cfg: Config) -> str | None:
     baseline = cfg.settings if isinstance(getattr(cfg, "settings", None), dict) else None
-    result = setcmd.fset_command(state.settings, arg, baseline)
+    result = setcmd.fset_command(state.settings, arg, baseline,
+                                 columns=None if state.rc_replay else text_layout.block_width())
     return _replayed(result) if state.rc_replay else apply_settings_result(result, state, cfg)
 
 

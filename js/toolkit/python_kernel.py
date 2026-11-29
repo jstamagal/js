@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import jail, messages as msgs, output, paths, settings as _settings
+from .. import jail, messages as msgs, output, paths, setting_choices, settings as _settings
 from ..text_bytes import byte_prefix, byte_size, byte_suffix
 from . import python_kernel_bridge
 from .core import Tool, ToolContext, ToolOutput, current_observer, current_registry
@@ -94,7 +94,7 @@ print('__JS_NS__' + __js_probe())
 del __js_probe
 """
 
-VERBOSITY_LEVELS = ("quiet", "normal", "verbose")
+VERBOSITY_LEVELS = setting_choices.KERNEL_VERBOSITIES
 # One read of the iopub queue, in seconds. Short enough that a poll that finds
 # nothing feels immediate, long enough not to spin the CPU.
 POLL_SLICE = 0.25
