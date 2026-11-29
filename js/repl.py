@@ -1104,15 +1104,15 @@ class Repl:
         previous_display_factory = telemetry.display_factory
         previous_exchange_factory = telemetry.exchange_factory
         telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level)
-        telemetry.display_factory = lambda markdown: display_mod.Display(
-            getattr(sys.stdout, "write_unlogged", sys.stdout.write),
-            live=screen.ScreenLive(loop, scrollback, app) if markdown else None,
-            flush=sys.stdout.flush,
-        )
+        telemetry.display_factory = lambda markdown: screen.reply_display(
+            loop, scrollback, app, markdown, getattr(sys.stdout, "write_unlogged", sys.stdout.write), sys.stdout.flush)
         telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
         ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
         try:
-            with screen.capture_stdio(loop, scrollback), transcript_mod.transcript_stdio(telemetry):
+            # The chat's screen.log is window 1's: what lands in a subagent's
+            # window (`screen.writing_to`) is not in it.
+            with screen.capture_stdio(loop, scrollback), transcript_mod.transcript_stdio(
+                    telemetry, logged=lambda: screen.writing_to.get() is None):
                 try:
                     network_display.install_sink(network_display.NetSink(
                         level=lambda: _live_level(state, "NET_DISPLAY"),

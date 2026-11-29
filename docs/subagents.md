@@ -95,20 +95,26 @@ Each child says when it starts and when it ends, one line each, on stderr in
 `-p` and in the REPL's scrollback, whatever `TOOLS_DISPLAY` is:
 
 ```
-*** Subagent 1 of 2 started: explore (named agent)  cpa/claude-opus-5-5  effort medium  12 tools  session task-20261105-abcd
-*** Subagent 1 of 2 ok: explore  1m 13s  12,345 tok in  678 tok out
+*** Subagent defaultagent-02/coder-01 (1 of 2) started: audit the read tool  claude-opus-5-5 effort medium  window 4
+*** Subagent defaultagent-02/coder-01 (1 of 2) ok: audit the read tool  1m 13s  12,345 tok in  678 tok out
 ```
 
-In the async REPL the launch line also names the subagent's window: each
-subagent gets one (2 to 9) that shows everything it streams and takes lines
-typed in it (user guide, "Windows").
-
-The kind is `task`, `named agent` or `background task`. Model, effort, tool
-count and session are the child's own, after its `agent.yaml` and the tool
-call's `model`/`reasoning` are applied; the effort is what its requests send.
-The end line says `ok`, `error` or `cancelled`. The lines are the output
-events `subagent_start` and `subagent_end` (`js/output.py`), formatted through
-the `SUBAGENT_STARTED` and `SUBAGENT_FINISHED` entries. Swarm agents run on
+After `Subagent` comes the run's path from the chat, its `agents/`
+directories left out: `defaultagent-02/coder-01` is `coder-01`, started by
+`defaultagent-02`, which the main conversation started, and its session is
+`<chat>/agents/defaultagent-02/agents/coder-01/`. An unsaved run shows its
+agent instead. `(1 of 2)` is its place in a task call of more than one. The
+label is what the caller's `labels` gave that task, else the task's first
+line, cut to 48 columns. Model and effort are the child's own, after its
+`agent.yaml` and the tool call's `model`/`reasoning` are applied; the effort
+is what its requests send. In the async REPL the launch line also names the
+subagent's window (user guide, "Windows"); the first of a task call's
+subagents to find none free says `no window: WINDOW_MAX (N) windows are
+open`, the rest say nothing of a window. The end line says `ok`, `error` or
+`cancelled`. The lines are the output events `subagent_start` and
+`subagent_end` (`js/output.py`), formatted through the `SUBAGENT_STARTED` and
+`SUBAGENT_FINISHED` entries. A subagent with no window to show it draws
+nothing else, kernel cells included. Swarm agents run on
 their own path (`js/swarm_run.py`) and report through the swarm's event
 stream instead.
 

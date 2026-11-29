@@ -446,6 +446,19 @@ class ScreenLive:
         self._loop.call_soon_threadsafe(self._apply, "answer_commit", rendered)
 
 
+def reply_display(loop, scrollback: screen_scrollback.Scrollback, app: Application, markdown: bool,
+                  write: Callable[[str], object], flush: Callable[[], None]) -> display.Display:
+    """The Display one streamed reply draws in ``scrollback`` with: rendered
+    Markdown on a `ScreenLive` when ``markdown``, else the text through
+    ``write``. From now until its `end`, notices for ``scrollback`` wait
+    (`Scrollback.notice`). Its calls are queued on the loop in the same order
+    as ordinary stdout writes; the notices a reply's end lets through ask for
+    their own redraw (`Scrollback.changed`)."""
+    loop.call_soon_threadsafe(scrollback.reply_open)
+    return display.Display(write, live=ScreenLive(loop, scrollback, app) if markdown else None, flush=flush,
+                           on_end=lambda: loop.call_soon_threadsafe(scrollback.reply_close))
+
+
 class ScreenExchange:
     """One tool exchange on the scrollback: drawn when the call starts,
     redrawn in place while it runs, and replaced by the finished exchange when
@@ -516,6 +529,11 @@ class _ScreenStdout:
     def _fold(self, scrollback: screen_scrollback.Scrollback, folded: str, whole: str) -> None:
         span = scrollback.exchange_open(folded)
         scrollback.exchange_close(span, folded, whole)
+
+    def write_notice(self, text: str) -> None:
+        """A notice line, held while a reply streams in its window
+        (`Scrollback.notice`)."""
+        self._loop.call_soon_threadsafe(self._target().notice, text)
 
 
 class InputEditor:

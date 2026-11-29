@@ -13,6 +13,7 @@ from typing import Any
 
 from .. import (
     config,
+    control_sequences,
     login_defaults,
     oslock,
     output,
@@ -50,10 +51,46 @@ class SubagentAssembly:
     suppress_output: bool = True
 
 
-# How the running subagent was launched: "task" (the task tool), "agent" (a
-# named-agent tool) or "background" (task with background=true). Set in the
-# coroutine each fan-out schedules, so it is the launching call's.
-_LAUNCH_KIND: ContextVar[str] = ContextVar("js_subagent_launch_kind", default="task")
+@dataclass
+class _FanOut:
+    """What the subagents of one task call share: whether one of them has
+    said that no window was free for it."""
+
+    told_no_window: bool = False
+
+
+@dataclass(frozen=True)
+class _Launch:
+    """How the running subagent was launched: ``kind`` "task" (the task
+    tool), "agent" (a named-agent tool) or "background" (task with
+    background=true); the ``label`` its caller gave it, "" for none; the
+    ``fan_out`` it is one of."""
+
+    kind: str = "task"
+    label: str = ""
+    fan_out: _FanOut | None = None
+
+
+# Set in the coroutine each fan-out schedules, so it is the launching call's.
+_LAUNCH: ContextVar[_Launch] = ContextVar("js_subagent_launch", default=_Launch())
+
+# The most columns a subagent's label takes on its lines.
+LABEL_COLUMNS = 48
+
+
+def task_label(text: str) -> str:
+    """``text`` as a subagent's label: its first non-empty line, escapes
+    removed and spaces collapsed, cut at a word to `LABEL_COLUMNS` with an
+    ellipsis."""
+    lines = (" ".join(line.split()) for line in control_sequences.clean(str(text)).splitlines())
+    line = next((line for line in lines if line), "")
+    if len(line) <= LABEL_COLUMNS:
+        return line
+    cut = line[:LABEL_COLUMNS - 1]
+    if " " in cut and line[LABEL_COLUMNS - 1] != " ":
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,.;:-") + "…"
+
 
 # Opens a window for a subagent this context launches: called with the
 # subagent_start fields, it returns the window (`subagent_windows.SubagentWindow`)
@@ -76,17 +113,21 @@ def _tool_count(registry: Any) -> int:
         return 0
 
 
-def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any) -> dict[str, Any]:
-    """What the subagent_start event says of a child about to run: its own
-    model, the effort its requests send, its tools and its session."""
+def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any, prompt: str) -> dict[str, Any]:
+    """What the subagent_start event says of a child about to run: what it
+    is for, its own model, the effort its requests send, its tools and its
+    session."""
     from ..runtime import with_login_defaults
 
     effort = with_login_defaults(cfg, None, None, None).reasoning_effort
     session = Path(cfg.session_file)
     saved = session != Path(os.devnull)
+    launch = _LAUNCH.get()
     return {
         "agent": agent,
-        "kind": _LAUNCH_KIND.get(),
+        "kind": launch.kind,
+        "label": task_label(launch.label or prompt),
+        "handle": session_store.run_path(session) if saved else agent,
         "index": idx,
         "total": total,
         "model": cfg.model,
@@ -101,6 +142,20 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any) ->
 
 def _task_text(item: Any) -> str:
     return str(item).strip()
+
+
+class _Unshown:
+    """The sink of a subagent shown nowhere: its kernel cells and notes are
+    dropped; every other event goes on to ``sink``."""
+
+    DROPPED = frozenset({"kernel_execution", "kernel_note"})
+
+    def __init__(self, sink: output.Sink) -> None:
+        self._sink = sink
+
+    def emit(self, event: output.OutputEvent) -> None:
+        if event.name not in self.DROPPED:
+            self._sink.emit(event)
 
 
 def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContext:
@@ -300,11 +355,17 @@ async def _run_one_task_async(
                 job_worker.session_file = Path(cfg.session_file)
         parent_hooks = parent_context.tool_call_hooks
         parent_approval = parent_context.tool_approval
-        launch = _launch_fields(idx, total, agent, cfg, registry)
+        launch = _launch_fields(idx, total, agent, cfg, registry, prompt)
         opener = window_opener.get()
         window = opener(launch) if opener is not None else None
         # The window it shows in: None with no windows, 0 when none was free.
         launch["window"] = None if opener is None else (window.number if window is not None else 0)
+        # The first of a fan-out to find no window free says why; the rest of
+        # it say nothing of a window.
+        fan_out = _LAUNCH.get().fan_out
+        launch["no_window_reason"] = launch["window"] == 0 and not (fan_out and fan_out.told_no_window)
+        if launch["no_window_reason"] and fan_out is not None:
+            fan_out.told_no_window = True
         output.emit(output.event("subagent_start", **launch))
         if window is not None:
             # Its window shows what it streams, as window 1 shows a REPL turn.
@@ -318,9 +379,14 @@ async def _run_one_task_async(
         answered: list[str] = []
         outcome = "error"
         error: str | None = None
+        shown = window is not None or not assembly.suppress_output
+        if not shown:
+            # Shown nowhere: its kernel cells are not drawn, as its answers
+            # and tool calls are not.
+            telemetry.sink = _Unshown(output.sink_of(telemetry))
         turn_kwargs = {
             "trace_override": None if window is not None else False,
-            "suppress_output": False if window is not None else assembly.suppress_output,
+            "suppress_output": not shown,
             "sampling": sampling,
             "event_hooks": None if parent_hooks is None else RefusableOnly(parent_hooks),
             "approve": parent_approval,
@@ -535,8 +601,11 @@ def _prepare_fan_out(
     context: ToolContext,
     reasoning: str = "",
     kind: str = "task",
+    labels: Any = None,
 ) -> tuple[str, None] | tuple[None, tuple[list[tuple[int, Any]], Any]]:
     """Validate a task/named-agent call and build (indexed_items, coro_factory).
+    ``labels`` says what each task is for, in task order; a task without one
+    is labelled from its text.
 
     Returns ``(error_message, None)`` on a validation/depth failure, else
     ``(None, (indexed_items, coro_factory))``. Shared verbatim by the sync
@@ -551,7 +620,13 @@ def _prepare_fan_out(
         return "ERROR: task tasks must be a list of strings", None
     if any(not isinstance(item, str) for item in tasks):
         return "ERROR: task tasks must be strings", None
-    normalized_items = [item.strip() for item in tasks if item.strip()]
+    if labels is not None and (not isinstance(labels, list) or any(not isinstance(label, str) for label in labels)):
+        return "ERROR: task labels must be a list of strings", None
+    # Each label stays with its task when empty tasks are dropped.
+    given = list(labels or ())
+    labelled = [(item.strip(), given[n].strip() if n < len(given) else "")
+                for n, item in enumerate(tasks) if item.strip()]
+    normalized_items = [item for item, _label in labelled]
     if not normalized_items:
         return "ERROR: task requires at least one non-empty task", None
     if session_id and len(normalized_items) > 1:
@@ -587,10 +662,11 @@ def _prepare_fan_out(
     full_registry = registry_factory(getattr(parent_cfg, "prompt_roots", None), flags=reg_flags)
     total = len(normalized_items)
     limit = _subagent_worker_cap(context)
+    fan_out = _FanOut()
 
     def _coro(idx: int, item: Any):
         async def _gated() -> str:
-            _LAUNCH_KIND.set(kind)
+            _LAUNCH.set(_Launch(kind, labelled[idx - 1][1], fan_out))
             await subagent_gate.GATE.acquire(limit)
             slot = subagent_gate.Slot(limit)
             subagent_gate.SLOT.set(slot)
@@ -776,13 +852,14 @@ def task(
     context: ToolContext | None = None,
     reasoning: str = "",
     message: str = "",
+    labels: list[Any] | None = None,
 ) -> str:
     return _run_task(tasks, agent_id, session_id, model, background, action, handle, timeout, context,
-                     reasoning, launch="task", message=message)
+                     reasoning, launch="task", message=message, labels=labels)
 
 
 def _run_task(tasks, agent_id, session_id, model, background, action, handle, timeout, context, reasoning,
-              *, launch: str, message: str = "") -> str:
+              *, launch: str, message: str = "", labels: Any = None) -> str:
     """`task`, launched as ``launch`` ("task" or "agent")."""
     assert context is not None
     action = _job_action(action)
@@ -804,7 +881,7 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
     agent_id = str(agent_id).strip()
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
-    error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind)
+    error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind, labels)
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory = prepared
@@ -833,6 +910,7 @@ async def task_async(
     reasoning: str = "",
     launch: str = "task",
     message: str = "",
+    labels: list[Any] | None = None,
 ) -> str:
     """Async twin of :func:`task`: awaits child turns
     on the caller's loop via :func:`_fan_out_async` instead of blocking a
@@ -863,7 +941,7 @@ async def task_async(
     agent_id = str(agent_id).strip()
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
-    error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind)
+    error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind, labels)
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory = prepared
@@ -904,14 +982,16 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
         reasoning=args.get("reasoning", ""),
         launch=launch,
         message=args.get("message", ""),
+        labels=args.get("labels"),
     )
 
 
 def named_agent_tool(agent_id: str, description: str | None = None) -> Tool:
     def run_named_agent(tasks: list[Any], model: str = "", reasoning: str = "",
-                        background: bool | None = None, context: ToolContext | None = None) -> str:
+                        background: bool | None = None, labels: list[Any] | None = None,
+                        context: ToolContext | None = None) -> str:
         return _run_task(tasks, agent_id, None, model, background, "run", None, None, context, reasoning,
-                         launch="agent")
+                         launch="agent", labels=labels)
 
     # Tag so the runtime recognizes this as fan-out and awaits it on-loop under a
     # supervisor (like the `task` tool); `_js_agent_id` carries the fixed worker.
@@ -928,7 +1008,8 @@ def named_agent_tool(agent_id: str, description: str | None = None) -> Tool:
         {"tasks": {"type": "array", "items": {"type": "string"}, "description": load_parameter_description('named_agent', 'tasks')},
          "model": {"type": "string", "description": load_parameter_description('named_agent', 'model')},
          "reasoning": {"type": "string", "description": load_parameter_description('named_agent', 'reasoning')},
-         "background": {"type": "boolean", "description": load_parameter_description('named_agent', 'background')}},
+         "background": {"type": "boolean", "description": load_parameter_description('named_agent', 'background')},
+         "labels": {"type": "array", "items": {"type": "string"}, "description": load_parameter_description('named_agent', 'labels')}},
         required=("tasks",),
     )
 
@@ -936,6 +1017,7 @@ def named_agent_tool(agent_id: str, description: str | None = None) -> Tool:
 def _task_params(flags: tuple[str, ...]) -> dict:
     params = {
         "tasks": {"type": "array", "items": {"type": "string"}, "description": load_parameter_description('task', 'tasks')},
+        "labels": {"type": "array", "items": {"type": "string"}, "description": load_parameter_description('task', 'labels')},
         "agent_id": {"type": "string", "description": load_parameter_description('task', 'agent_id')},
         "session_id": {"type": "string", "description": load_parameter_description('task', 'session_id')},
         "background": {"type": "boolean", "description": load_parameter_description('task', 'background')},

@@ -374,7 +374,8 @@ class Display:
     surface is not shown the open block is not rendered; it is drawn at the
     first interval's end that finds it shown.
     Without one it writes the text as it arrives, no cursor movement. Either
-    way the text comes in through one `StreamCleaner`.
+    way the text comes in through one `StreamCleaner`. `end()` finishes it
+    when its stream is over and tells ``on_end``.
     """
 
     def __init__(
@@ -385,8 +386,10 @@ class Display:
         flush: Callable[[], None] | None = None,
         refresh_s: float = 0.1,
         colour: bool = True,
+        on_end: Callable[[], None] | None = None,
     ) -> None:
         self._write = write
+        self._on_end = on_end
         self._colour = colour  # the stream takes colour escapes
         self._flush = flush or (lambda: None)
         self.live = live
@@ -620,6 +623,13 @@ class Display:
         self._wrote = False
         self._last_char = "\n"
         self.field = None
+
+    def end(self) -> None:
+        """Finish the stream for good: `finish`, then tell ``on_end`` once."""
+        self.finish()
+        on_end, self._on_end = self._on_end, None
+        if on_end is not None:
+            on_end()
 
 
 def blocking_stdio() -> None:

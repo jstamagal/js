@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import inspect
 import itertools
 import json
@@ -363,6 +364,7 @@ def _dispatch_tool_calls(
         with ThreadPoolExecutor(max_workers=len(task_indices), thread_name_prefix="js-runtime-task") as executor:
             futures = {
                 idx: executor.submit(
+                    contextvars.copy_context().run,
                     _dispatch,
                     tool_calls[idx].name,
                     tool_calls[idx].arguments(),
@@ -426,7 +428,7 @@ def _dispatch_tool_calls(
             continue
         with ThreadPoolExecutor(max_workers=min(limit, len(group)),
                                 thread_name_prefix="js-runtime-read") as executor:
-            futures = [executor.submit(run_leaf, idx, True) for idx in group]
+            futures = [executor.submit(contextvars.copy_context().run, run_leaf, idx, True) for idx in group]
         for future in futures:
             future.result()
 
@@ -491,9 +493,12 @@ async def dispatch_batch(
         # A running Python worker cannot be cancelled. Keep its future alive,
         # stop its queued calls, and collect its result before the caller saves
         # the interrupted turn. Never block the event loop with shutdown(wait).
+        # The calls run in a copy of the turn's context, as asyncio.to_thread
+        # runs a function: what they print lands in the turn's window
+        # (`screen.writing_to`).
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-runtime-leaf") as executor:
             future = loop.run_in_executor(
-                executor, _dispatch_tool_calls, calls, telemetry, cap_bytes,
+                executor, contextvars.copy_context().run, _dispatch_tool_calls, calls, telemetry, cap_bytes,
                 trace, error_tracker, registry, tool_context, progress, concurrent,
             )
             try:
