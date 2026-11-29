@@ -469,7 +469,14 @@
 # Only with `js -C DIR`: paths that are always empty inside, whatever DIR
 # and JAIL_BIND show, so a jail rooted at your home still shows no keys.
 #   example:  set JAIL_HIDE ["~/.js", "~/.ssh", "~/work/secrets"]
-#set JAIL_HIDE ["~/.js", "~/.ssh", "~/.gnupg", "~/.netrc", "~/.aws", "~/.config/gh"]
+#set JAIL_HIDE ["~/.js", "~/.ssh", "~/.gnupg", "~/.netrc", "~/.aws", "~/.config/gh", "~/.cache/huggingface/token"]
+
+# Only under `js -C DIR`: variables the commands in the jail get from other
+# variables of your environment. A JSON object, name in the jail to name on
+# the host. Keep a second, weaker credential under its own name and hand the
+# jail that one.
+#   example:  set JAIL_ENV {"HF_TOKEN": "HF_READ_ONLY_TOKEN"}
+#set JAIL_ENV {}
 
 
 ################################################################################

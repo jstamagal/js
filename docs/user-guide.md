@@ -677,11 +677,16 @@ see `<dir>`, and it puts the tools in a jail:
   `uv tool`) need that tree bound: `set JAIL_BIND [..., "/home/linuxbrew"]`.
 - The `JAIL_HIDE` setting lists paths that are always empty in the jail,
   whatever DIR and `JAIL_BIND` show, and that the file tools refuse. The
-  default is `~/.js`, `~/.ssh`, `~/.gnupg`, `~/.netrc`, `~/.aws` and
-  `~/.config/gh`. The `~/.js` entry also hides the selected profile under
+  default is `~/.js`, `~/.ssh`, `~/.gnupg`, `~/.netrc`, `~/.aws`,
+  `~/.config/gh` and `~/.cache/huggingface/token`. The `~/.js` entry also hides the selected profile under
   `--home` or `JS_HOME`, so a jail rooted at your home still shows no keys.
   Replacing `JAIL_HIDE` keeps the operator's explicit choice; an empty list
   clears these entries. The selected profile's private `tmp` stays available.
+- The `JAIL_ENV` setting gives commands in the jail a variable from another
+  variable of js's environment: a JSON object, name in the jail to name on
+  the host. With `{"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`, a read-only Hub token
+  exported as `HF_READ_ONLY_TOKEN` is what jailed commands see as `HF_TOKEN`,
+  and your own `HF_TOKEN` stays out of the jail. The default is empty.
 
 `-C` needs `bwrap` (bubblewrap). Without it, or when a startup self-test of the
 jail fails, js prints one line and exits; nothing runs unjailed. A missing or

@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The jail can be handed a weaker credential under the usual name.** `JAIL_ENV` maps a variable in the jail to another variable of js's environment: `{"HF_TOKEN": "HF_READ_ONLY_TOKEN"}` gives jailed commands a read-only Hub token as `HF_TOKEN` and keeps your own out. `JAIL_HIDE` lists `~/.cache/huggingface/token`.
 - **A bench can work in a new directory each time.** `BENCH_FRESH_DIR run` makes `<time>-<agent>-<model>/` inside the run's directory for each `js --bench`; `benchmark` also gives every benchmark its own directory inside it. Under `-C` the jail stays DIR, so browsers, caches and tools in DIR are shared while each benchmark's files stay apart.
 - **Prompts know where the run works and where the agent lives.** `%%CURRENT_DIR%%` is the run's directory (DIR under `-C`, else the start directory) and `%%CURRENT_AGENT_DIR%%` is the directory the agent's prompt files were loaded from, so a prompt can run a script kept beside it.
 - **Inline `!{...}` arguments keep balanced braces.** `!{sh echo "${HOME:-none}"}` and `!{sh awk '{print $1}' f}` run whole; they were cut at the first `}`, the shell got half a command, and the rest of the script reached the model as text.

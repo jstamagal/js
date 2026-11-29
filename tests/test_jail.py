@@ -30,6 +30,7 @@ from js import (
     setting_values,
     settings,
     tool_errors,
+    turn_settings,
 )
 from js.toolkit import ToolContext, call_tool, python_kernel, shell, terminal
 from js.toolkit.registry import build_default_registry
@@ -734,3 +735,36 @@ def test_pi_tools_respect_the_same_jail(jailed, operator_home):
     result = tool("pi_bash", jailed, command='test ! -e "$HOME/notes.txt" && cat inside.txt')
     assert not result.is_error and result.dehydrated() == "inside\n"
     assert outside.read_text() == SECRET
+
+
+@needs_bwrap
+def test_jail_env_gives_a_command_a_variable_from_another_host_variable(jailed, monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "the-operators-own")
+    monkeypatch.setenv("HF_READ_ONLY_TOKEN", "the-weak-one")
+    monkeypatch.delenv("JS_TEST_ABSENT_SOURCE", raising=False)
+    jailed.jail_env = (("HF_TOKEN", "HF_READ_ONLY_TOKEN"), ("OTHER_NAME", "JS_TEST_ABSENT_SOURCE"))
+
+    code, result = run_shell('echo "token=$HF_TOKEN other=${OTHER_NAME:-unset}"', jailed)
+
+    assert code == 0
+    assert "token=the-weak-one other=unset" in result
+    assert "the-operators-own" not in result
+
+
+@needs_bwrap
+def test_jail_env_values_are_in_the_environment_and_not_on_the_command_line(jailed, monkeypatch):
+    monkeypatch.setenv("HF_READ_ONLY_TOKEN", "the-weak-one")
+    jailed.jail_env = (("HF_TOKEN", "HF_READ_ONLY_TOKEN"),)
+    env = {"PATH": os.environ["PATH"]}
+
+    argv = jail.wrap(["true"], jailed, cwd=jailed.cwd, env=env)
+
+    assert env["HF_TOKEN"] == "the-weak-one"
+    assert "the-weak-one" not in argv
+
+
+def test_jail_env_setting_is_a_map_of_variable_names():
+    assert turn_settings.variable_map({"HF_TOKEN": "HF_READ_ONLY_TOKEN"}) == (("HF_TOKEN", "HF_READ_ONLY_TOKEN"),)
+    assert turn_settings.variable_map(None) == ()
+    assert turn_settings.variable_map({"HF_TOKEN": "not a name"}) is turn_settings.INVALID
+    assert turn_settings.variable_map(["HF_TOKEN"]) is turn_settings.INVALID

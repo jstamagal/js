@@ -265,6 +265,14 @@ JAIL_BIND
     write. A path that does not exist is skipped. Commands see each at its
     real path; the file tools may read it, and write it when it is :rw.
 
+JAIL_ENV
+    Under `js -C DIR`, variables a jailed command gets from other variables
+    of js's environment: a JSON object, name in the jail to name on the
+    host. {"HF_TOKEN": "HF_READ_ONLY_TOKEN"} gives commands in the jail
+    HF_TOKEN with the value of your HF_READ_ONLY_TOKEN, whatever your own
+    HF_TOKEN holds and whether or not SHELL_ENV_KEEP lists it. A host
+    variable that is unset gives nothing.
+
 JAIL_HIDE
     Under `js -C DIR`, paths that are always empty in the jail, whatever
     DIR and JAIL_BIND show: a JSON list, absolute or starting with ~. A

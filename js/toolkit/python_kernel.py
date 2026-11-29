@@ -244,6 +244,7 @@ class KernelSession:
     # allowlisted environment names; taken from the ToolContext that started it.
     jail_bind: tuple[str, ...] = ()
     jail_hide: tuple[str, ...] | None = None
+    jail_env: tuple[tuple[str, str], ...] = ()
     env_allow: tuple[str, ...] = ()
     # Why this kernel replaced an earlier one in the same context: "died",
     # "jail" (the jail settings changed), or "" for the first kernel.
@@ -303,6 +304,7 @@ class KernelSession:
         """Make the manager launch (and relaunch) the kernel in the jail, and
         return the environment the kernel gets there."""
         env = {key: os.environ[key] for key in self.env_allow if key in os.environ}
+        env.update(jail.mapped_environment(self.jail_env))
         runtime = (Path(sys.executable), Path(sys.prefix), Path(sys.base_prefix))
         socket_dir = self.socket_dir
         format_command = self.manager.format_kernel_cmd
@@ -455,6 +457,7 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
     session = KernelSession(cwd=Path(context.cwd), artifacts=artifacts,
                             jail_bind=tuple(getattr(context, "jail_bind", ()) or ()),
                             jail_hide=getattr(context, "jail_hide", None),
+                            jail_env=tuple(getattr(context, "jail_env", ()) or ()),
                             env_allow=tuple(getattr(context, "shell_env_allow", ()) or ()),
                             replaced=replaced)
     try:
