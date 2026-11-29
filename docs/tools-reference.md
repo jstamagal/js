@@ -127,8 +127,8 @@ under the cwd. For an unread existing file, the recovery hint asks for a read
 before the retry. `from_held` writes the held content, through the same checks,
 and deletes it once written. Whole-file write arguments cut off inside
 `content` hold the part that arrived; `from_held` with `append=true` adds `content` after it. `append`
-alone adds `content` to the end of the file without a prior read. Resend the
-content if a plain append is refused. With `expected_hash`, the append requires
+alone adds `content` to the end of the file without a prior read. Resend the full content only after a refusal that wrote no bytes.
+After an I/O error, inspect the end of the file and append only what is missing. With `expected_hash`, the append requires
 an existing file with that hash before writing. The append uses the same open
 file it checked and verifies the path and bytes before appending. The undo
 entry is published once bytes have been appended. The result hash describes

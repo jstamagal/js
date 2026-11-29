@@ -22,7 +22,8 @@ sending the content again. For an unread existing file, read it first. The
 held content is deleted once written. A whole-file call cut off mid-content
 holds what arrived. Add the rest with `from_held`, `append: true` and `content` holding only the rest.
 `append: true` without `from_held` adds `content` to the end of the file without
-a prior read. Resend the content if a plain append is refused. Its result hash
+a prior read. Resend the full content only after a refusal that wrote no bytes.
+After an I/O error, inspect the end of the file and append only what is missing. Its result hash
 describes the bytes read back up to the file size observed after the append.
 {{#if skill tool_discovery}}
 The first call that touches a file a skill's `paths:` names starts its result
