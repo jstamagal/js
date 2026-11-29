@@ -163,7 +163,8 @@ class Step:
     ``before`` and ``after`` are the file's sha256 before and after, and
     ``edits`` each [start, end, old, new] of it, the bytes as surrogate-escaped
     text, with ``lines`` the line of each. For a move, ``before`` is `empty`
-    when it takes the place of an empty directory. For a relink, ``before`` is
+    when it takes the place of an empty directory, and ``source_inode``
+    identifies the source across the rename. For a relink, ``before`` is
     the link's target before and ``target`` after. For the index, ``before``
     and ``target`` are the path prefixes."""
 
@@ -174,6 +175,7 @@ class Step:
     after: str = ""
     edits: list = field(default_factory=list)
     lines: list = field(default_factory=list)
+    source_inode: int | None = None
 
 
 @dataclass
@@ -365,7 +367,8 @@ class _Planner:
         self._made.add(path)
 
     def _move(self, source: Path, target: Path, *, empty: bool = False) -> None:
-        self._add(Step("move", str(source), str(target), before="empty" if empty else ""))
+        self._add(Step("move", str(source), str(target), before="empty" if empty else "",
+                       source_inode=source.lstat().st_ino if empty else None))
         self.moves.append((source, target))
         self._gone.add(source)
         self._gone.discard(target)
@@ -522,7 +525,11 @@ class _Planner:
         found = []
         for layer in self._named_layers():
             alternatives = b"|".join(re.escape(prefix) for prefix in self._prefixes(layer))
-            found.append((layer, re.compile(rb"(?<![\w./~$%{-])(" + alternatives + rb")/([\w.@%+=:~/-]*)")))
+            pattern = re.compile(
+                rb"""(?P<quote>["'])?(?<![\w./~$%{-])(?P<base>""" + alternatives +
+                rb""")/(?P<relative>(?(quote)(?:(?!(?P=quote))[^\r\n])+|[\w.@%+=:~/-]*))(?(quote)(?P=quote))"""
+            )
+            found.append((layer, pattern))
         return found
 
     def references(self, data: bytes) -> tuple[list[list], list[int], list[tuple[int, str]]]:
@@ -539,7 +546,8 @@ class _Planner:
             for found in pattern.finditer(data):
                 if any(start < found.end() and found.start() < end for start, end in taken):
                     continue
-                trimmed = found.group(2).rstrip(b".,:;")
+                relative = found.group("relative")
+                trimmed = relative if found.group("quote") else relative.rstrip(b".,:;")
                 parts = tuple(part for part in os.fsdecode(trimmed).split("/") if part)
                 if not parts or parts[0] not in tops:
                     continue
@@ -547,12 +555,12 @@ class _Planner:
                 line = data.count(b"\n", 0, found.start()) + 1
                 mapped = map_rel(layer, parts, named=True)
                 if mapped is None:
-                    unplaced.append((line, os.fsdecode(found.group(1) + b"/" + trimmed)))
+                    unplaced.append((line, os.fsdecode(found.group("base") + b"/" + trimmed)))
                     continue
                 if mapped == parts:
                     continue
                 new = "/".join(mapped) + ("/" if trimmed.endswith(b"/") else "")
-                start, end = found.start(2), found.start(2) + len(trimmed)
+                start, end = found.start("relative"), found.start("relative") + len(trimmed)
                 edits.append([start, end, os.fsdecode(data[start:end]), new])
                 lines.append(line)
         order = sorted(range(len(edits)), key=lambda index: edits[index][0])
@@ -704,7 +712,7 @@ class _Planner:
         for source, target in self.moves:
             text = target.relative_to(self.layer.root).parts[0] in _CONFIG_TREES
             workspace = source == sessions or source.is_relative_to(sessions)
-            for now in _walk(source, sources - {source}):
+            for now in _walk(source, sources - {source}, sessions=sessions if workspace else None):
                 self._fix_entry(now, target / now.relative_to(source), text=text, workspace=workspace)
         # What stays where it is: the top of the layer and its configuration trees.
         for entry in _sorted_entries(self.layer.root):
@@ -746,7 +754,8 @@ class _Planner:
             return
         old = self.layer.root / "cache" / "sessions.sqlite"
         later = self.after(old)
-        if not old.is_file() or later is None or later == old or not _real_dir(self.layer.root / "sessions"):
+        if (old.is_symlink() or not old.is_file() or later is None or later == old
+                or not _real_dir(self.layer.root / "sessions")):
             return
         root = os.path.realpath(self.layer.root)
         before, after = os.path.join(root, "sessions") + "/", os.path.join(root, "var", "sessions") + "/"
@@ -768,24 +777,30 @@ class _Planner:
                 self.plan.left.append((self.layer.root / "jsrc", msgs.MIGRATE_WHY_THEME.text(name=name)))
 
 
-def _walk(top: Path, skip: set[Path]) -> Iterator[Path]:
-    """``top`` and everything under it but ``skip`` and what is under those,
-    not following symlinks and not entering a `.git` directory."""
+def _walk(top: Path, skip: set[Path], *, sessions: Path | None = None) -> Iterator[Path]:
+    """Walk migration candidates, pruning skipped paths, Git metadata,
+    symlink targets and chat undo directories."""
+    def undo_copy(path: Path) -> bool:
+        return sessions is not None and paths.UNDO_DIR in path.relative_to(sessions).parts[2:]
+
+    if undo_copy(top):
+        return
     yield top
     if not _real_dir(top) or top.name == ".git":
         return
     for directory, dirs, files in os.walk(top, onerror=lambda _exc: None):
         here = Path(directory)
-        dirs[:] = [name for name in dirs if here / name not in skip]
+        dirs[:] = [name for name in dirs if here / name not in skip and not undo_copy(here / name)]
         for name in (*dirs, *files):
-            if here / name not in skip:
-                yield here / name
+            path = here / name
+            if path not in skip and not undo_copy(path):
+                yield path
         dirs[:] = [name for name in dirs if name != ".git"]
 
 
 def plan(layer: Layer, journal: Path | None = None) -> Plan:
     """The migration of ``layer`` as it stands; nothing is changed."""
-    planner = _Planner(layer, journal or new_journal(layer))
+    planner = _Planner(layer, journal or new_journal())
     planner.lay_out()
     planner.finish_layout()
     planner.fix()
@@ -794,7 +809,7 @@ def plan(layer: Layer, journal: Path | None = None) -> Plan:
 
 def needed(layer: Layer) -> bool:
     """Whether anything at the top of ``layer`` is of the layout before."""
-    planner = _Planner(layer, new_journal(layer))
+    planner = _Planner(layer, new_journal())
     planner.lay_out()
     return bool(planner.moves or planner.plan.blocked or any(step.kind == "rmdir" for step in planner.plan.steps))
 
@@ -807,9 +822,9 @@ def journals_dir() -> Path:
     return paths.home() / JOURNAL_ROOT
 
 
-def new_journal(layer: Layer) -> Path:
+def new_journal() -> Path:
     stamp = time.strftime("%Y-%m-%dT%H-%M-%S")
-    return journals_dir() / (stamp if layer.is_home else stamp + paths.project_slug(layer.root.parent))
+    return journals_dir() / f"{stamp}~{time.time_ns():020d}-{secrets.token_hex(4)}"
 
 
 @dataclass
@@ -820,11 +835,13 @@ class Journal:
     done: set[int]
     complete: bool
     reverted: bool
+    reverting: bool
+    undone: set[int]
 
 
 def _write_plan(the_plan: Plan) -> None:
     journal = the_plan.journal
-    journal.mkdir(parents=True, exist_ok=True)
+    journal.mkdir(parents=True)
     staged = journal / f".{PLAN_FILE}.partial"
     with open(staged, "w", encoding="utf-8") as stream:
         stream.write(json.dumps({"layer": str(the_plan.layer.root), "home": the_plan.layer.is_home}) + "\n")
@@ -839,35 +856,67 @@ def read_journal(directory: Path) -> Journal | None:
     try:
         lines = (directory / PLAN_FILE).read_text(encoding="utf-8").splitlines()
         head = json.loads(lines[0])
+        layer = Layer(Path(head["layer"]), bool(head["home"]))
         steps = [Step(**json.loads(line)) for line in lines[1:] if line.strip()]
-    except (OSError, ValueError, IndexError, TypeError):
+        marks = _marks(directory)
+    except (OSError, ValueError, IndexError, KeyError, TypeError):
         return None
-    done: set[int] = set()
-    complete = reverted = False
-    with contextlib.suppress(OSError):
-        for word in (directory / DONE_FILE).read_text(encoding="utf-8").split():
-            if word == "complete":
-                complete = True
-            elif word == "reverted":
-                reverted = True
-            elif word.isdigit():
-                done.add(int(word))
-    return Journal(directory, Layer(Path(head["layer"]), bool(head["home"])), steps, done, complete, reverted)
+    done = {int(word) for word in marks if word.isdecimal()}
+    undone = {int(word[7:]) for word in marks if word.startswith("undone:") and word[7:].isdecimal()}
+    return Journal(directory, layer, steps, done, "complete" in marks, "reverted" in marks,
+                   "reverting" in marks, undone)
+
+
+def _iter_journals(layer: Layer) -> Iterator[Journal]:
+    try:
+        entries = _sorted_entries(journals_dir())
+    except OSError:
+        return
+    for entry in reversed(entries):
+        journal = read_journal(Path(entry.path))
+        if journal is not None and journal.layer == layer:
+            yield journal
 
 
 def journals(layer: Layer) -> list[Journal]:
     """The journals of ``layer``'s migrations, newest first."""
+    return list(_iter_journals(layer))
+
+
+def _unfinished(layer: Layer) -> Journal | None:
+    for journal in _iter_journals(layer):
+        if not journal.reverted:
+            return journal if not journal.complete or journal.reverting else None
+    return None
+
+
+def pending_command(layer: Layer) -> str | None:
+    """The command that finishes an interrupted migration or revert."""
+    journal = _unfinished(layer)
+    if journal is None:
+        return None
+    return "js migrate --revert" if journal.reverting else "js migrate"
+
+
+def _marks(journal: Path) -> list[str]:
     try:
-        entries = _sorted_entries(journals_dir())
-    except OSError:
+        data = (journal / DONE_FILE).read_bytes()
+    except FileNotFoundError:
         return []
-    found = [read_journal(Path(entry.path)) for entry in reversed(entries)]
-    return [journal for journal in found if journal is not None and journal.layer.root == layer.root]
+    return data.rpartition(b"\n")[0].decode("ascii").splitlines()
 
 
 def _mark(journal: Path, word: str) -> None:
-    with open(journal / DONE_FILE, "a", encoding="utf-8") as stream:
-        stream.write(word + "\n")
+    with open(journal / DONE_FILE, "a+b") as stream:
+        # A stopped write may have left an incomplete final record.
+        stream.seek(0, os.SEEK_END)
+        end = stream.tell()
+        if end:
+            stream.seek(max(0, end - 64))
+            tail = stream.read()
+            if not tail.endswith(b"\n"):
+                stream.truncate(end - len(tail) + tail.rfind(b"\n") + 1)
+        stream.write((word + "\n").encode("ascii"))
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -906,14 +955,20 @@ def _replace_file(path: Path, data: bytes) -> None:
             os.fsync(stream.fileno())
         os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
         return
+    _stage_bytes(path, data, info.st_mode & 0o7777, (info.st_atime_ns, info.st_mtime_ns))
+
+
+def _stage_bytes(path: Path, data: bytes, mode: int, times: tuple[int, int] | None = None) -> None:
     staged = path.with_name(f".{path.name}.migrate-{secrets.token_hex(4)}")
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with open(staged, "xb") as stream:
+        with os.fdopen(fd, "wb") as stream:
             stream.write(data)
             stream.flush()
+            os.fchmod(stream.fileno(), mode)
+            if times is not None:
+                os.utime(stream.fileno(), ns=times)
             os.fsync(stream.fileno())
-        os.chmod(staged, info.st_mode & 0o7777)
-        os.utime(staged, ns=(info.st_atime_ns, info.st_mtime_ns))
         os.replace(staged, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -928,13 +983,9 @@ def _kept(journal: Path, index: int, path: Path) -> Path:
 
 def _keep(journal: Path, index: int, path: Path, data: bytes) -> None:
     kept = _kept(journal, index, path)
-    if kept.exists():
-        return
     kept.parent.mkdir(parents=True, exist_ok=True)
-    with open(kept, "wb") as stream:
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
+    if not kept.exists() or kept.read_bytes() != data:
+        _stage_bytes(kept, data, 0o600)
 
 
 def _relink(path: Path, target: str) -> None:
@@ -952,11 +1003,74 @@ def _rename(source: Path, target: Path, *, onto_empty: bool = False) -> None:
     os.rename(source, target)
 
 
+class InvalidIndex(ValueError):
+    """The cache is missing the SQLite header or the sessions path column."""
+
+
 def _reroot(database: Path, before: str, after: str) -> None:
-    with contextlib.closing(sqlite3.connect(database, timeout=30)) as connection:
+    # Opening a non-database with SQLite may change its sidecars.
+    with database.open("rb") as stream:
+        if stream.read(16) != b"SQLite format 3\0":
+            raise InvalidIndex("session index has no SQLite header")
+    with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True, timeout=30)) as connection:
         with connection:
+            if not any(column[1] == "path" for column in connection.execute("PRAGMA table_info(sessions)")):
+                raise InvalidIndex("session index has no sessions.path column")
             connection.execute("UPDATE OR IGNORE sessions SET path = ? || substr(path, ?) WHERE substr(path, 1, ?) = ?",
                                (after, len(before) + 1, len(before), before))
+
+
+def _index_backup(journal: Path, index: int) -> Path:
+    return journal / "invalid-index" / f"{index:05d}"
+
+
+def _index_files(path: Path) -> Iterator[Path]:
+    for suffix in ("", *_SQLITE_SIDES):
+        yield path.with_name(path.name + suffix)
+
+
+def _malformed_index(exc: Exception) -> bool:
+    from .session_index import _is_corrupt
+
+    return isinstance(exc, InvalidIndex) or (isinstance(exc, sqlite3.Error) and _is_corrupt(exc))
+
+
+def _apply_index(path: Path, step: Step, backup: Path) -> None:
+    if not backup.is_dir():
+        try:
+            _reroot(path, step.before, step.target)
+            return
+        except (InvalidIndex, sqlite3.DatabaseError) as exc:
+            if not _malformed_index(exc):
+                raise
+            backup.mkdir(parents=True)
+            msgs.warn(msgs.MIGRATE_INDEX_ASIDE, path=path, backup=backup, why=exc)
+    for member in _index_files(path):
+        if os.path.lexists(member):
+            _rename(member, backup / member.name)
+
+
+def _undo_index(path: Path, step: Step, backup: Path, *, applied: bool) -> None:
+    if backup.is_dir():
+        members = [(backup / member.name, member) for member in reversed(list(_index_files(path)))
+                   if os.path.lexists(backup / member.name)]
+        for _saved, member in members:
+            if os.path.lexists(member):
+                raise StepFailed(msgs.MIGRATE_FAIL_TAKEN.text(path=member))
+        # Publish the restored database after its sidecars are back.
+        for saved, member in members:
+            _rename(saved, member)
+    elif path.is_file():
+        try:
+            _reroot(path, step.target, step.before)
+        except (InvalidIndex, sqlite3.DatabaseError) as exc:
+            if applied or not _malformed_index(exc):
+                raise
+
+
+def _check_move_source(step: Step, path: Path) -> None:
+    if step.source_inode is not None and path.lstat().st_ino != step.source_inode:
+        raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
 
 
 def apply(step: Step, index: int, journal: Path) -> None:
@@ -966,8 +1080,11 @@ def apply(step: Step, index: int, journal: Path) -> None:
     if kind in ("move", "aside"):
         target = Path(step.target)
         if os.path.lexists(path):
+            _check_move_source(step, path)
             _rename(path, target, onto_empty=step.before == "empty")
-        elif not os.path.lexists(target):
+        elif os.path.lexists(target):
+            _check_move_source(step, target)
+        else:
             raise StepFailed(msgs.MIGRATE_FAIL_GONE.text(path=path))
     elif kind == "mkdir":
         if not os.path.lexists(path):
@@ -1000,46 +1117,67 @@ def apply(step: Step, index: int, journal: Path) -> None:
         _keep(journal, index, path, data)
         _replace_file(path, _apply_edits(data, step.edits))
     elif kind == "index":
-        _reroot(path, step.before, step.target)
+        _apply_index(path, step, _index_backup(journal, index))
     else:
         raise StepFailed(msgs.MIGRATE_FAIL_KIND.text(kind=kind))
 
 
-def undo(step: Step, index: int, journal: Path) -> str | None:
+def undo(step: Step, index: int, journal: Path, *, applied: bool) -> str | None:
     """Undo ``step`` where the layer shows it done; why it is left, when it is."""
     path = Path(step.path)
     kind = step.kind
     if kind in ("move", "aside"):
         target = Path(step.target)
-        if os.path.lexists(target) and not os.path.lexists(path):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            os.rename(target, path)
-            if step.before == "empty":
-                target.mkdir()
-        elif os.path.lexists(target):
-            return msgs.MIGRATE_FAIL_TAKEN.text(path=path)
+        source_exists, target_exists = os.path.lexists(path), os.path.lexists(target)
+        restore_empty = step.before == "empty"
+        if source_exists and target_exists:
+            if (restore_empty and _real_dir(target) and _is_empty(target)
+                    and (step.source_inode is None or path.lstat().st_ino == step.source_inode)):
+                return None
+            if applied:
+                return msgs.MIGRATE_FAIL_TAKEN.text(path=path)
+            return None
+        if target_exists:
+            _check_move_source(step, target)
+            _rename(target, path)
+        elif not source_exists:
+            if applied or step.source_inode is not None:
+                return msgs.MIGRATE_FAIL_GONE.text(path=path)
+            return None
+        else:
+            _check_move_source(step, path)
+        if restore_empty:
+            target.mkdir()
     elif kind == "mkdir":
         if _real_dir(path) and _is_empty(path):
             path.rmdir()
     elif kind == "rmdir":
         if not os.path.lexists(path):
             path.mkdir(parents=True)
+        elif applied and not _real_dir(path):
+            return msgs.MIGRATE_FAIL_TAKEN.text(path=path)
     elif kind == "link":
         if path.is_symlink() and os.readlink(path) == step.target:
             path.unlink()
+        elif applied and os.path.lexists(path):
+            return msgs.MIGRATE_FAIL_CHANGED.text()
     elif kind == "relink":
         if path.is_symlink() and os.readlink(path) == step.target:
             _relink(path, step.before)
+        elif applied and not (path.is_symlink() and os.readlink(path) == step.before):
+            return msgs.MIGRATE_FAIL_CHANGED.text()
     elif kind == "rewrite":
         data = path.read_bytes()
         if _sha(data) == step.before:
             return None
         if _sha(data) != step.after:
+            return msgs.MIGRATE_FAIL_CHANGED.text() if applied else None
+        original = _kept(journal, index, path).read_bytes()
+        if _sha(original) != step.before:
             return msgs.MIGRATE_FAIL_CHANGED.text()
-        _replace_file(path, _kept(journal, index, path).read_bytes())
+        _replace_file(path, original)
     elif kind == "index":
-        if path.is_file():
-            _reroot(path, step.target, step.before)
+        _undo_index(path, step, _index_backup(journal, index), applied=applied)
     return None
 
 
@@ -1092,10 +1230,9 @@ def in_use(layer: Layer) -> str | None:
 
 @contextlib.contextmanager
 def held(layer: Layer) -> Iterator[None]:
-    """The home's `sessions/` and `var/sessions/` held alone, so no js of
-    either layout starts a chat while the home moves; `oslock.Busy` when
-    another process holds either."""
-    fds = []
+    """Hold the layer against another migration and the home's session
+    directories against new chats."""
+    fds = [oslock.take(layer.root, oslock.EXCLUSIVE, wait=False)]
     try:
         if layer.is_home:
             oslock.release_home(layer.root)
@@ -1178,17 +1315,14 @@ def _say_left(layer: Layer, the_plan: Plan) -> None:
 
 def _carry_out(layer: Layer, steps: list[Step], journal: Path, done: set[int]) -> bool:
     """Each of ``steps`` not in ``done``, shown as it is done, and the journal
-    marked complete at the end. A step whose file changed since the plan is
-    said and passed by; any other failure stops. False when a step failed."""
+    marked complete at the end. A failed step leaves the journal open for retry."""
     for index, step in enumerate(steps):
         if index in done:
             continue
         _show(layer, step)
         try:
             apply(step, index, journal)
-        except Changed as exc:
-            msgs.warn(msgs.MIGRATE_STEP_PASSED, path=_shown(layer, step.path), why=exc)
-        except OSError as exc:
+        except (OSError, sqlite3.Error) as exc:
             msgs.warn(msgs.MIGRATE_STEP_FAILED, error=exc, journal=journal)
             return False
         _mark(journal, str(index))
@@ -1198,16 +1332,25 @@ def _carry_out(layer: Layer, steps: list[Step], journal: Path, done: set[int]) -
 
 def run(layer: Layer, *, dry_run: bool = False) -> int:
     """`js migrate [--dry-run]` of ``layer``."""
-    unfinished = next((journal for journal in journals(layer)[:1] if not journal.complete and not journal.reverted),
-                      None)
-    if unfinished is None and not needed(layer):
-        msgs.say(msgs.MIGRATE_CURRENT, layer=layer.root)
-        return 0
     if dry_run:
+        unfinished = _unfinished(layer)
+        if unfinished is not None and unfinished.reverting:
+            msgs.say(msgs.MIGRATE_REVERT_PENDING, layer=layer.root)
+            return 0
+        if unfinished is None and not needed(layer):
+            msgs.say(msgs.MIGRATE_CURRENT, layer=layer.root)
+            return 0
         return _dry_run(layer, unfinished)
     tally = Tally()
     try:
         with held(layer):
+            unfinished = _unfinished(layer)
+            if unfinished is not None and unfinished.reverting:
+                msgs.warn(msgs.MIGRATE_REVERT_PENDING, layer=layer.root)
+                return 1
+            if unfinished is None and not needed(layer):
+                msgs.say(msgs.MIGRATE_CURRENT, layer=layer.root)
+                return 0
             reason = in_use(layer)
             if reason is not None:
                 msgs.warn(msgs.MIGRATE_IN_USE, layer=layer.root, reason=reason)
@@ -1280,38 +1423,44 @@ def _dry_run(layer: Layer, unfinished: Journal | None) -> int:
 def revert(layer: Layer, *, dry_run: bool = False) -> int:
     """`js migrate --revert`: undo the steps of ``layer``'s newest migration not
     reverted yet, last first."""
-    journal = next((journal for journal in journals(layer) if not journal.reverted), None)
-    if journal is None:
-        msgs.say(msgs.MIGRATE_NOTHING_TO_REVERT, layer=layer.root)
-        return 0
-    # The step after the last one done may have been under way.
-    reached = min(max(journal.done, default=-1) + 1, len(journal.steps) - 1)
-    indices = range(reached, -1, -1)
-    if dry_run:
-        msgs.say(msgs.MIGRATE_REVERT_DRY_HEAD, layer=layer.root, journal=journal.directory)
-        for index in indices:
-            _show(layer, journal.steps[index], undoing=True)
-        return 0
-    left = 0
     try:
         with held(layer):
+            journal = next((journal for journal in _iter_journals(layer) if not journal.reverted), None)
+            if journal is None:
+                msgs.say(msgs.MIGRATE_NOTHING_TO_REVERT, layer=layer.root)
+                return 0
+            # The step after the last one done may have been under way.
+            reached = min(max(journal.done, default=-1) + 1, len(journal.steps) - 1)
+            indices = [index for index in range(reached, -1, -1) if index not in journal.undone]
+            if dry_run:
+                msgs.say(msgs.MIGRATE_REVERT_DRY_HEAD, layer=layer.root, journal=journal.directory)
+                for index in indices:
+                    _show(layer, journal.steps[index], undoing=True)
+                return 0
             reason = in_use(layer)
             if reason is not None:
                 msgs.warn(msgs.MIGRATE_IN_USE, layer=layer.root, reason=reason)
                 return 1
+            if not journal.reverting:
+                _mark(journal.directory, "reverting")
             for index in indices:
                 step = journal.steps[index]
                 _show(layer, step, undoing=True)
                 try:
-                    why = undo(step, index, journal.directory)
-                except OSError as exc:
+                    why = undo(step, index, journal.directory, applied=index in journal.done)
+                except (OSError, sqlite3.Error, InvalidIndex) as exc:
                     why = str(exc)
                 if why is not None:
-                    left += 1
                     msgs.warn(msgs.MIGRATE_UNDO_LEFT, path=_shown(layer, step.path), why=why)
+                    msgs.warn(msgs.MIGRATE_REVERT_PENDING, layer=layer.root)
+                    return 1
+                _mark(journal.directory, f"undone:{index}")
             _mark(journal.directory, "reverted")
     except oslock.Busy:
         msgs.warn(msgs.MIGRATE_IN_USE, layer=layer.root, reason=msgs.INIT_HOME_HELD.text())
         return 1
-    msgs.say(msgs.MIGRATE_REVERTED, layer=layer.root, journal=journal.directory, left=left)
-    return 1 if left else 0
+    except OSError as exc:
+        msgs.warn(msgs.FAILED, error=exc)
+        return 1
+    msgs.say(msgs.MIGRATE_REVERTED, layer=layer.root, journal=journal.directory, left=0)
+    return 0

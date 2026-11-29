@@ -296,3 +296,158 @@ def test_a_project_js_of_the_old_shape_is_migrated(tmp_path, monkeypatch):
         "see ~/.js/home and ~/.js/agents/x\n")
     assert cli.main(["migrate", str(project), "--revert"]) == 0
     assert paths.old_shape_layers() == (project / ".js",)
+
+
+def test_revert_conflict_can_be_resolved_and_retried(layer):
+    before = manifest(layer.root, skip=("var/lib/migrate",))
+    assert home_migrate.run(layer) == 0
+    prompt = paths.global_agents_dir() / "mine" / "01-prompt.md"
+    migrated = prompt.read_bytes()
+    prompt.write_text("edited after migration\n")
+    assert home_migrate.revert(layer) == 1
+    journal = home_migrate.journals(layer)[0]
+    assert not journal.reverted
+    assert home_migrate.run(layer) == 1
+    assert prompt.read_text() == "edited after migration\n"
+    assert cli.main(["--list-agents"]) == 2
+    prompt.write_bytes(migrated)
+    assert home_migrate.revert(layer) == 0
+    after = manifest(layer.root, skip=("var/lib/migrate",))
+    assert after.keys() == before.keys()
+    assert (layer.root / "agents/mine/01-prompt.md").read_text().startswith("Work in ~/.js/work/")
+
+
+def test_two_migrations_in_the_same_second_keep_separate_journals(layer, monkeypatch):
+    monkeypatch.setattr(home_migrate.time, "strftime", lambda _format: "2026-01-01T00-00-00")
+    assert home_migrate.run(layer) == 0
+    first = home_migrate.journals(layer)[0]
+    _write(layer.root / "help/second.txt", "Second.\n")
+    assert home_migrate.run(layer) == 0
+    second, original = home_migrate.journals(layer)
+    assert original == first
+    assert second.directory != first.directory
+    assert home_migrate.revert(layer) == 0
+    assert (layer.root / "help/second.txt").read_text() == "Second.\n"
+    assert home_migrate.revert(layer) == 0
+    assert (layer.root / "commands/go.md").read_text() == "Go.\n"
+
+
+def test_startup_refuses_an_incomplete_migration_after_moves_finish(layer, monkeypatch):
+    real_apply = home_migrate.apply
+
+    def stop_at_rewrite(step, index, journal):
+        if step.kind == "rewrite":
+            raise OSError("stopped after moves")
+        real_apply(step, index, journal)
+
+    monkeypatch.setattr(home_migrate, "apply", stop_at_rewrite)
+    assert home_migrate.run(layer) == 1
+    assert home.previous_layout() == []
+    before = manifest(layer.root)
+    assert cli.main(["--list-agents"]) == 2
+    assert cli.main(["init"]) == 2
+    assert manifest(layer.root) == before
+    monkeypatch.setattr(home_migrate, "apply", real_apply)
+    assert cli.main(["migrate"]) == 0
+    assert cli.main(["--list-agents"]) == 0
+
+
+def test_only_live_chat_workspace_and_links_are_rewritten(layer):
+    chat = layer.root.joinpath("sessions", *CHAT)
+    copy = _write(chat / "undo/nested/workspace", "work/mine\n")
+    link = copy.with_name("link")
+    original = layer.root / "work/mine"
+    link.symlink_to(original)
+    assert home_migrate.run(layer) == 0
+    moved = paths.sessions_root().joinpath(*CHAT)
+    assert (moved / "workspace").read_text().startswith("home/mine/")
+    assert (moved / "undo/nested/workspace").read_text() == "work/mine\n"
+    assert os.readlink(moved / "undo/nested/link") == str(original)
+
+
+def test_quoted_reference_maps_the_full_path(layer):
+    _write(layer.root / "state/agent with spaces/debug.log", "log\n")
+    prompt = layer.root / "agents/mine/01-prompt.md"
+    prompt.write_text('see "$JS_HOME/state/agent with spaces/debug.log"\n')
+    assert home_migrate.run(layer) == 0
+    assert (paths.global_agents_dir() / "mine/01-prompt.md").read_text() == (
+        'see "$JS_HOME/var/log/agent with spaces/events.jsonl"\n'
+    )
+
+
+@pytest.mark.parametrize("wrong_schema", [False, True])
+def test_a_malformed_index_does_not_stop_migration_or_revert(layer, wrong_schema):
+    index = layer.root / "cache/sessions.sqlite"
+    index.unlink()
+    if wrong_schema:
+        with closing(sqlite3.connect(index)) as db:
+            db.execute("CREATE TABLE sessions (wrong_column TEXT)")
+    else:
+        index.write_bytes(b"not sqlite\x00")
+    before = index.read_bytes()
+    assert home_migrate.run(layer) == 0
+    assert not (paths.cache_root() / "sessions.sqlite").exists()
+    journal = home_migrate.journals(layer)[0].directory
+    (saved,) = (journal / "invalid-index").glob("*/sessions.sqlite")
+    assert saved.read_bytes() == before
+    assert home_migrate.revert(layer) == 0
+    assert index.read_bytes() == before
+
+
+
+def test_revert_resumes_after_a_move_back_before_the_empty_directory_is_restored(layer, monkeypatch):
+    assert home_migrate.run(layer) == 0
+    mkdir = Path.mkdir
+    target = paths.sessions_root()
+
+    def stop_before_mkdir(self, *args, **kwargs):
+        if self == target:
+            raise OSError("interrupted after move back")
+        return mkdir(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", stop_before_mkdir)
+        assert home_migrate.revert(layer) == 1
+    assert not target.exists()
+    assert (layer.root / "sessions").is_dir()
+    assert home_migrate.revert(layer) == 0
+    assert target.is_dir() and not list(target.iterdir())
+
+
+def test_migration_replays_an_unrecorded_move_and_discards_a_torn_mark(layer, monkeypatch):
+    def stop_during_mark(journal, word):
+        with (journal / home_migrate.DONE_FILE).open("ab") as stream:
+            stream.write(word.encode("ascii"))
+        raise OSError("interrupted before writing the newline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_mark", stop_during_mark)
+        assert home_migrate.run(layer) == 1
+    journal = home_migrate.journals(layer)[0]
+    assert not journal.done
+    assert home_migrate.run(layer) == 0
+    journal = home_migrate.journals(layer)[0]
+    assert journal.done == set(range(len(journal.steps)))
+    assert journal.complete
+    assert home_migrate.revert(layer) == 0
+
+
+def test_cache_quarantine_resumes_after_moving_the_database_before_its_sidecar(layer, monkeypatch):
+    index = layer.root / "cache/sessions.sqlite"
+    index.write_bytes(b"not sqlite\x00")
+    _write(index.with_suffix(".sqlite-wal"), "sidecar")
+    rename = home_migrate._rename
+
+    def stop_before_sidecar(source, target, **kwargs):
+        if source.name == "sessions.sqlite-wal" and "invalid-index" in target.parts:
+            raise OSError("interrupted before sidecar move")
+        return rename(source, target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_rename", stop_before_sidecar)
+        assert home_migrate.run(layer) == 1
+    assert not (paths.cache_root() / index.name).exists()
+    assert home_migrate.run(layer) == 0
+    assert home_migrate.revert(layer) == 0
+    assert index.read_bytes() == b"not sqlite\x00"
+    assert index.with_suffix(".sqlite-wal").read_text() == "sidecar"
