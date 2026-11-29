@@ -516,13 +516,13 @@ def answer(command: str, returncode: int, stderr_bytes: int, answers: Any, *,
 def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any, *,
                pipefail: bool = True) -> str:
     """The lines a result carries for an exit that is not a failure: an
-    answer from SHELL_ANSWER_EXITS, or 141 (SIGPIPE) when the last stage is a
-    reader that stops early. "" for any other exit."""
+    answer from SHELL_ANSWER_EXITS, or 141 (SIGPIPE) from a two-stage
+    pipefail pipeline with a reader that stops early. "" for any other exit."""
     answered = answer(command, returncode, stderr_bytes, answers, pipefail=pipefail)
     if answered is not None:
         program, words = answered
         return ANSWER_LINES.format(words=words, program=program, code=returncode)
-    if returncode != 141:
+    if returncode != 141 or not pipefail:
         return ""
     commands = _simple_commands(command)
     while commands and commands[0][2] in _LIST_JOINS:
@@ -530,8 +530,9 @@ def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any, *
         if redirected or raw[0] not in {"echo", "printf", "true", ":"}:
             return ""
         commands = commands[1:]
-    if (stderr_bytes or len(commands) < 2
-            or any(join not in {"|", "|&"} for _, _, join in commands[:-1])):
+    # Pipefail returns the rightmost nonzero status. With multiple producers,
+    # a SIGPIPE can hide a different failure farther to the left.
+    if stderr_bytes or len(commands) != 2 or commands[0][2] not in _PIPE_JOINS:
         return ""
     words = _unwrapped(commands[-1][0])
     if not words:

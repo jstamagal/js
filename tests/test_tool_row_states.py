@@ -133,7 +133,6 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
     ("printf 'a\\n' | grep -c zzz | cat", outcome.NO),
     ("cat /dev/null | grep zzz", outcome.NO),
     ("printf 'a\\n' |& grep zzz", outcome.ERROR),
-    ("yes |& head -n 1", outcome.OK),
     ("printf 'a\\n' | grep a | grep zzz", outcome.ERROR),
     ("printf 'a\\n' | grep zzz |", outcome.ERROR),
     ("cat missing.txt | grep needle", outcome.ERROR),
@@ -175,6 +174,34 @@ def test_a_shell_result_carries_its_outcome_for_the_model(tmp_path, command, sta
     result = shell.shell(command, context=context)
     assert outcome_of("shell", result).state == state
     assert ("\nanswer=" in str(result)) == (state == outcome.NO)
+
+
+@pytest.mark.parametrize("program", ["bash", "zsh"])
+@pytest.mark.parametrize("operator", ["|", "|&"])
+@pytest.mark.parametrize("pipeline, code, state", [
+    ("yes apple {pipe} head -n 1", 141, outcome.OK),
+    ("false {pipe} yes apple {pipe} head -n 1", 141, outcome.ERROR),
+    ("yes apple {pipe} head -n invalid", 1, outcome.ERROR),
+])
+def test_early_reader_completion_preserves_exit_and_output(tmp_path, program, operator, pipeline, code, state):
+    shell_path = shell._resolve_shell(program)
+    if shell_path is None:
+        pytest.skip(f"{program} is unavailable")
+    command = pipeline.format(pipe=operator)
+    context = ToolContext(cwd=tmp_path, shell_program=program, shell_pipefail=True)
+    _, env = shell.shell_environment(context)
+    expected = subprocess.run([shell_path, "-o", "pipefail", "-c", command], stdin=subprocess.DEVNULL,
+                              capture_output=True, check=False, cwd=tmp_path, env=env, text=True)
+
+    result = shell.shell(command, context=context)
+
+    assert expected.returncode == code
+    assert f"\nexit={code}\n" in str(result)
+    if expected.stdout:
+        assert str(result).partition("--- stdout ---\n")[2] == expected.stdout
+    if expected.stderr:
+        assert str(result).partition("--- stderr ---\n")[2] == expected.stderr
+    assert outcome_of("shell", result).state == state
 
 
 @pytest.mark.parametrize("program", ["bash", "zsh", "/bin/sh"])

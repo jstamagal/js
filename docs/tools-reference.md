@@ -322,8 +322,10 @@ result carries an `answer=` line and the call counts as an answer of no.
 This also covers an unconditional guard such as `true && grep pattern file`.
 For a plain `|` pipeline with empty stderr, js can report an answer when
 one stage matches the table and the other stages have recognized forms. With
-`SHELL_PIPEFAIL` off, only the final stage can supply that answer. Shell commands run as
-written, with classification applied afterward.
+`SHELL_PIPEFAIL` off, only the final stage can supply that answer. With
+`SHELL_PIPEFAIL` on, js can also mark exit 141 as completed output for a
+two-stage pipeline ending in an early reader such as `head`. Shell commands
+run as written, with classification applied afterward.
 
 The command's environment always includes the resolved `JS_HOME`, plus the names in `SHELL_ENV_KEEP` and
 the `env` parameter. When the command text references (`$NAME`, `${NAME}`) a
