@@ -805,6 +805,26 @@ function tick(wall) {
   requestAnimationFrame(tick);
 }
 
+// Each poll that finishes a cell publishes a new estimate of when its gauges settle.
+function appendEvents(batch) {
+  const finalRates = new Map();
+  for (const e of batch) {
+    if (e.type === "rate" && e.final) finalRates.set(e.cell, e);
+  }
+  const before = ALL.length;
+  if (finalRates.size) {
+    ALL = ALL.filter((e) => !(e.type === "rate" && e.final && finalRates.has(e.cell)));
+  }
+  let rebuild = ALL.length !== before;
+  for (const e of batch) {
+    if (e.type === "rate" && e.final && finalRates.get(e.cell) !== e) continue;
+    if (ALL.length && eventOrder(e, ALL.at(-1)) < 0) rebuild = true;
+    ALL.push(e);
+  }
+  if (rebuild) ALL.sort(eventOrder);
+  return rebuild;
+}
+
 function connect() {
   const es = new EventSource("/events");
   es.onopen = () => { live.connected = true; };
@@ -812,15 +832,9 @@ function connect() {
   es.onmessage = (msg) => {
     const batch = JSON.parse(msg.data);
     if (!batch.length) return;
-    const late = (ALL.length && eventOrder(batch[0], ALL.at(-1)) < 0)
-      || batch.some((event, i) => i > 0 && eventOrder(event, batch[i - 1]) < 0);
     const seekTime = S.t;
-    for (const e of batch) ALL.push(e);
-    if (late) {
-      // The insert can shift the replay cursor and change earlier attribution.
-      ALL.sort(eventOrder);
-      resetState();
-    }
+    const late = appendEvents(batch);
+    if (late) resetState();
     if (mode === "live") seek(duration());
     else if (late) seek(seekTime);
     live.lastT = Math.max(live.lastT, duration());
@@ -855,7 +869,7 @@ async function main() {
   if (EXPORT) {
     document.body.classList.add("export");
     const data = await (await fetch("/api/events")).json();
-    ALL = data.events.sort(eventOrder);
+    appendEvents(data.events);
     mode = "replay";
     replay.speed = Number(params.get("speed") || 1);
     window.evaldash = {

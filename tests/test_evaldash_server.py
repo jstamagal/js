@@ -377,3 +377,44 @@ def test_coalesced_polls_retain_run_end_and_latest_key(served):
             page.wait_for_selector("#closing")
             assert page.locator(".lat-side b").first.text_content() == "b"
             assert page.locator("#g-latency .value").text_content() == "—"
+
+
+@pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")
+def test_replay_rates_match_fresh_load_after_late_records(served, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    _, base = served
+    (tmp_path / "rig.jsonl").write_text(
+        _rig_line(0, ev="run") + _rig_line(0, ev="cell_start", cell="c01")
+        + _rig_line(3_000_000_000, ev="run_end")
+    )
+    timeline = tmp_path / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    timeline.write_text(_rig_line(0, ev="start"))
+    follower = serve.Follower(adapter.Run(tmp_path))
+    first = follower.poll()
+    with timeline.open("a") as fh:
+        fh.write(_rig_line(750_000_000, ev="pty_read", bytes=64))
+        fh.write(_rig_line(760_000_000, ev="commit"))
+        fh.write(_rig_line(1_100_000_000, ev="end"))
+    late = follower.poll()
+    fresh = serve.read_run(tmp_path)
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        for batches in ([fresh], [first, late], [first + late]):
+            page = browser.new_page()
+            page.add_init_script("""window.EventSource = class {
+                constructor() {
+                    window.sendEvents = (events) => this.onmessage({data: JSON.stringify(events)});
+                }
+            };""")
+            page.goto(base)
+            page.wait_for_function("typeof window.sendEvents === 'function'")
+            for batch in batches:
+                page.evaluate("sendEvents", batch)
+            rate = page.evaluate("""() => {
+                setMode("replay"); seek(1.5);
+                const rate = S.rates.get("c01");
+                return [rate.fps, rate.bps];
+            }""")
+            assert rate == [1, 64]
+            page.close()

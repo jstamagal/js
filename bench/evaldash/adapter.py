@@ -287,7 +287,7 @@ class TimelineNormalizer:
         if self.next_tick is None:
             return []
         events = [{"t": round(self.last_t + RATE_WINDOW_S + RATE_TICK_S, 6),
-                   "cell": self.cell, "type": "rate", "fps": 0, "bps": 0}]
+                   "cell": self.cell, "type": "rate", "fps": 0, "bps": 0, "final": True}]
         cutoff = round(end_t - KEY_EXPIRY_S, 6)
         count = self.no_frame + sum(k["t"] < cutoff for k in self.pending)
         # A later poll can still deliver a terminal record from before run end.
