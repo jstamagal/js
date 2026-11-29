@@ -291,7 +291,7 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("cancel_at", ["before_fanout", "before_workers", "supervisor"])
+@pytest.mark.parametrize("cancel_at", ["before_fanout", "before_workers", "supervisor", "delayed_hook"])
 def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monkeypatch, cancel_at):
     async def scenario():
         sup = supervisor.Supervisor(asyncio.get_running_loop())
@@ -309,6 +309,11 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
         elif cancel_at == "before_workers":
             asyncio.get_running_loop().call_soon(task_jobs.kill_tree, job)
         else:
+            if cancel_at == "delayed_hook":
+                # Simulate the killing thread being delayed after it records
+                # the request, before it stops workers and queues cancellation.
+                monkeypatch.setattr(job, "stop_unstarted_workers", lambda: None)
+                job.set_cancel(lambda: None)
             task_jobs.kill_tree(job)
         await task_jobs.wait_async(job, 2)
 

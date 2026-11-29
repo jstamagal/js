@@ -371,6 +371,10 @@ class Worker:
         with self._run_lock:
             if not self.running():
                 return stopped
+            if self.job.kill_requested:
+                self.state = "stopped"
+                self._finish()
+                return stopped
             self._task = asyncio.current_task()
             self._loop = asyncio.get_running_loop()
             if self.state == "queued":
@@ -506,6 +510,11 @@ class TaskJob:
     def stop_unstarted_workers(self) -> None:
         for worker in self.workers:
             worker.stop_unstarted()
+
+    @property
+    def kill_requested(self) -> bool:
+        with self._lock:
+            return self._kill_requested
 
     def set_cancel(self, cancel: Callable[[], None]) -> None:
         with self._lock:
@@ -728,6 +737,8 @@ def start(
     async def run_all() -> str:
         results = await asyncio.gather(*(worker.run(coro_factory, idx, item)
                                          for worker, (idx, item) in zip(job.workers, indexed_items)))
+        if job.kill_requested:
+            raise asyncio.CancelledError
         return assemble(list(results))
 
     label = label.replace("{id}", job.id) if label else f"task {job.id} (background)"
