@@ -119,6 +119,27 @@ def test_decodable_image_with_missing_trailer_preserves_output(monkeypatch, tmp_
     assert output.read_bytes() == original
 
 
+@pytest.mark.parametrize(("label", "size", "extra", "valid"), [
+    (0xF9, 3, b"", False), (0xF9, 4, b"", True), (0xF9, 4, b"\x01x", False),
+    (0xFF, 10, b"", False), (0xFF, 11, b"\x01x", True),
+    (0x01, 11, b"", False), (0x01, 12, b"\x01x", True),
+])
+def test_gif_extension_headers_checked_before_replacing_output(monkeypatch, tmp_path, label, size, extra, valid):
+    output = tmp_path / "out.gif"
+    original = encoded("GIF")
+    output.write_bytes(original)
+    frame = encoded("GIF", "orange")
+    table_size = 3 * (2 << (frame[10] & 7)) if frame[10] & 0x80 else 0
+    start = 13 + table_size
+    headers = {0xF9: bytes(4), 0xFF: b"TESTAPP1001", 0x01: bytes.fromhex("0000 0000 0100 0100 01 01 00 01")}
+    extension = bytes([0x21, label, size]) + headers[label][:size] + extra + b"\x00"
+    payload = b"GIF89a" + frame[6:start] + extension + frame[start:]
+    mock_http(monkeypatch, lambda req: httpx.Response(200, json={
+        "data": [{"b64_json": base64.b64encode(payload).decode()}]}))
+    status = run("--t2i", "-u", "https://m@paint.test/v1", "-p", "go", "-o", str(output))
+    assert (status, output.read_bytes()) == ((0, payload) if valid else (1, original))
+
+
 def test_nested_agent_precedence_and_verbatim_tts(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     from js import paths

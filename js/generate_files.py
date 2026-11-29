@@ -89,8 +89,12 @@ def destinations(a):
     return fmt, outputs
 
 
-def _gif_has_trailer(data: bytes) -> bool:
-    """Walk GIF blocks so a semicolon inside a payload cannot end the image."""
+# GIF89a fixed-size headers for graphic control, plain text and application extensions.
+_GIF_EXTENSION_HEADERS = {0xF9: 4, 0x01: 12, 0xFF: 11}
+
+
+def _gif_blocks_complete(data: bytes) -> bool:
+    """Check block lengths and terminators through the GIF trailer."""
     def color_table_size(flags: int) -> int:
         return 3 * (2 << (flags & 7)) if flags & 0x80 else 0
 
@@ -101,8 +105,16 @@ def _gif_has_trailer(data: bytes) -> bool:
         block = data[pos]
         if block == 0x3B:  # Trailer
             return True
-        if block == 0x21:  # Extension introducer and label
+        if block == 0x21 and pos + 2 < len(data):
+            label = data[pos + 1]
             pos += 2
+            header_size = _GIF_EXTENSION_HEADERS.get(label)
+            if header_size is not None:
+                if data[pos] != header_size:
+                    return False
+                pos += 1 + header_size
+                if label == 0xF9 and data[pos:pos + 1] != b"\x00":
+                    return False
         elif block == 0x2C and pos + 10 < len(data):  # Image descriptor
             # Skip the descriptor, optional local color table and LZW code size.
             pos += 11 + color_table_size(data[pos + 9])
@@ -132,8 +144,8 @@ def image_bytes(data, fmt):
     with Image.open(source) as img:
         for frame in ImageSequence.Iterator(img):
             frame.load()
-        if img.format == "GIF" and not _gif_has_trailer(data):
-            raise ValueError("missing GIF trailer")
+        if img.format == "GIF" and not _gif_blocks_complete(data):
+            raise ValueError("invalid or incomplete GIF blocks")
         if img.format == fmt:
             return data
         img.seek(0)
