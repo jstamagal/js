@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import errno
 import gzip
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -214,6 +216,9 @@ def test_gzip_at_sixty_days_then_tar_at_ninety(spaces):
         assert "sdcpp-bench/NOTES.md.gz" in archive.getnames()
     index = (area / cleanup.INDEX).read_text()
     assert "tarred" in index and "sdcpp-bench/NOTES.md.gz" in index
+    [pending] = (area / cleanup.PENDING).iterdir()
+    packed_size = cleanup.size(pending / "original")
+    assert run(workspace, area, days=101).freed == packed_size
     assert not list((area / cleanup.PENDING).iterdir())
     assert not (area / cleanup.RECOVERY).exists()
 
@@ -245,10 +250,10 @@ def test_an_interrupted_gzip_swap_is_finished(spaces, already_swapped):
         assert gzip.decompress(member.read()) == b"a\n"
         assert "piece/a.txt.gz.gz" not in packed.getnames()
     assert not old.exists() and not new.exists()
-    [pending] = (area / cleanup.PENDING).iterdir()
-    assert (pending / "original" / "a.txt").read_text() == "a\n"
-    assert run(workspace, area, days=21).freed == 2
-    assert not pending.exists()
+    originals = [slot / "original" for slot in (area / cleanup.PENDING).iterdir()]
+    assert {child.name for original in originals for child in original.iterdir()} == {"a.txt", "a.txt.gz"}
+    assert run(workspace, area, days=21).freed == 2 + len(gzip.compress(b"a\n"))
+    assert not list((area / cleanup.PENDING).iterdir())
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -400,8 +405,23 @@ def test_unchanged_gzip_reclaims_the_original_after_open_handles_close(spaces):
     assert not (area / cleanup.RECOVERY).exists()
 
 
+def _legacy_reclaim_record(slot: Path) -> None:
+    # The exact whole-tree digest written by ae66423f.
+    root = slot / "original"
+    digest = hashlib.sha256()
+    for path in [root, *sorted(root.rglob("*"))]:
+        relative = path.relative_to(root)
+        info = path.lstat()
+        stamp = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_nlink, info.st_ctime_ns)
+        digest.update(repr((os.fsencode(relative), stamp if relative.parts else stamp[:3])).encode("ascii"))
+    state = slot / "state.json"
+    details = {"name": json.loads(state.read_text())["name"], "stamp": digest.hexdigest()}
+    state.write_text(json.dumps(details))
+
+
+@pytest.mark.parametrize("legacy", [False, True])
 @pytest.mark.parametrize("edit_shared_file", [False, True])
-def test_gzip_reconciles_pending_siblings_that_share_an_inode(spaces, edit_shared_file):
+def test_gzip_reconciles_pending_siblings_that_share_an_inode(spaces, edit_shared_file, legacy):
     workspace, area = spaces
     first, second = area / "first", area / "second"
     first.mkdir(parents=True)
@@ -412,6 +432,9 @@ def test_gzip_reconciles_pending_siblings_that_share_an_inode(spaces, edit_share
     age(area, 70)
 
     assert run(workspace, area).gzipped == ["first", "second"]
+    if legacy:
+        for slot in (area / cleanup.PENDING).iterdir():
+            _legacy_reclaim_record(slot)
     replacement = data.upper()
     if edit_shared_file:
         original = next((area / cleanup.PENDING).iterdir()) / "original" / "notes"
@@ -483,6 +506,85 @@ def test_a_linked_loose_file_frees_only_its_last_link(spaces, tmp_path):
     assert report.freed == len(b"\0single")
     assert not (workspace / "linked.bin").exists()
     assert outside.read_bytes() == payload
+
+
+@pytest.mark.parametrize("external_link", [False, True])
+def test_dry_run_matches_loose_hardlink_reclamation(spaces, tmp_path, external_link):
+    workspace, area = spaces
+    data = b"\0linked file"
+    (workspace / "first.bin").write_bytes(data)
+    os.link(workspace / "first.bin", workspace / "second.bin")
+    if external_link:
+        os.link(workspace / "second.bin", tmp_path / "external.bin")
+
+    preview = run(workspace, area, days=40, dry=True)
+    assert (workspace / "first.bin").read_bytes() == (workspace / "second.bin").read_bytes() == data
+
+    result = run(workspace, area, days=40)
+    assert preview.freed == result.freed == (0 if external_link else len(data))
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_gzip_symlinks_to_the_public_piece_keep_their_targets(spaces, restart):
+    workspace, area = spaces
+    piece = area / "piece"
+    piece.mkdir(parents=True)
+    (piece / "notes").write_bytes(b"original")
+    (piece / "simple").symlink_to("notes")
+    (piece / "alias").symlink_to("../piece/notes")
+    (piece / "chain").symlink_to("alias")
+    age(piece, 70)
+    if restart:
+        old = area / ".piece.cleanup-old"
+        piece.rename(old)
+        piece.mkdir()
+        (piece / "notes.gz").write_bytes(gzip.compress(b"original"))
+        for name in ("simple", "alias", "chain"):
+            (piece / f"{name}.gz").symlink_to(os.readlink(old / name) + ".gz")
+
+    report = run(workspace, area)
+
+    assert not report.failed
+    for name in ("simple", "alias", "chain"):
+        link = piece / f"{name}.gz"
+        assert link.is_symlink()
+        assert gzip.decompress(link.read_bytes()) == b"original"
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_tar_coverage_late_save_survives_reconciliation(spaces, monkeypatch, restart):
+    workspace, area = spaces
+    piece = area / "piece"
+    piece.mkdir(parents=True)
+    for name in ("first", "second"):
+        (piece / name).write_bytes(b"original")
+    archive_path = area / "piece.tar"
+    if restart:
+        with tarfile.open(archive_path, "w") as packed:
+            packed.add(piece, arcname="piece")
+    else:
+        staged = cleanup.Cleanup(workspace, AGES, archive=area, now=NOW)
+        staged._save_record("piece", {"gzipped": "2026-11-29"})
+        age(piece, 100)
+    read = tarfile.TarFile.extractfile
+    compared = []
+
+    def read_with_save(archive, member):
+        if len(compared) == 1:
+            (piece / compared[0]).write_bytes(b"late save during tar coverage")
+        compared.append(Path(member.name).name)
+        return read(archive, member)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(tarfile.TarFile, "extractfile", read_with_save)
+        report = run(workspace, area)
+
+    assert len(compared) == 2 and not report.failed and not piece.exists()
+    assert run(workspace, area).freed == 0
+    recovery = area / cleanup.RECOVERY / "piece-tar-original"
+    assert (recovery / compared[0]).read_bytes() == b"late save during tar coverage"
+    with tarfile.open(archive_path) as packed:
+        assert packed.extractfile(f"piece/{compared[0]}").read() == b"original"
 
 
 def test_an_interrupted_gzip_build_is_undone(spaces):
@@ -724,6 +826,32 @@ def test_recovery_patch_restores_utf16_with_git_apply(spaces, tmp_path):
     patch = area / "sd-bench" / "sd-worktree.patch"
     _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(patch))
     assert {name: (recovery / name).read_bytes() for name in expected} == expected
+
+
+def test_worktree_recovery_ignores_inherited_git_repository_locations(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    decoy = tmp_path / "decoy"
+    _git("clone", "-q", str(owner), str(decoy))
+    (checkout / "main.c").write_text("staged in linked checkout\n")
+    _git("-C", str(checkout), "add", "main.c")
+    (checkout / "main.c").write_text("working version\n")
+
+    with monkeypatch.context() as inherited:
+        inherited.setenv("GIT_DIR", str(decoy / ".git"))
+        inherited.setenv("GIT_WORK_TREE", str(decoy))
+        inherited.setenv("GIT_INDEX_FILE", str(decoy / ".git" / "index"))
+        inherited.setenv("GIT_OBJECT_DIRECTORY", str(decoy / ".git" / "objects"))
+        inherited.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(decoy / ".git" / "objects"))
+        inherited.setenv("GIT_PREFIX", "decoy/")
+        report = run(workspace, area, days=40)
+
+    assert not report.failed and not checkout.exists()
+    patch = area / "sd-bench" / "sd-worktree-staged.patch"
+    base = patch.read_text().splitlines()[0].split()[1]
+    _git("-C", str(decoy), "checkout", "-q", "--detach", base)
+    _git("-C", str(decoy), "apply", "--cached", "--whitespace=nowarn", str(patch))
+    assert _git("-C", str(decoy), "show", ":main.c") == "staged in linked checkout\n"
 
 
 def test_a_tracked_save_during_the_build_copy_is_recoverable(spaces, tmp_path, monkeypatch):
@@ -994,7 +1122,13 @@ def test_unchanged_worktree_reclaims_the_original_and_build_data(spaces, tmp_pat
 def test_retry_archives_piece_after_worktree_handoff_left_an_empty_stage(spaces, tmp_path, monkeypatch):
     workspace, area = spaces
     owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
-    stage = checkout.parent / f".{checkout.name}.cleanup-worktree"
+    piece = checkout.parent
+    stage = piece / f".{checkout.name}.cleanup-worktree"
+    ages = cleanup.Ages(archive=1, gzip=60 * DAY, tar=90 * DAY)
+    time.sleep(1.05)
+
+    def cleanup_now():
+        return cleanup.Cleanup(workspace, ages, archive=area, log=area.parent / "cleanup.log").run()
     rmdir = Path.rmdir
 
     def interrupted(path, *args, **kwargs):
@@ -1004,16 +1138,22 @@ def test_retry_archives_piece_after_worktree_handoff_left_an_empty_stage(spaces,
 
     with monkeypatch.context() as fault:
         fault.setattr(Path, "rmdir", interrupted)
-        report = run(workspace, area, days=40)
+        report = cleanup_now()
     assert report.failed and stage.is_dir() and not list(stage.iterdir())
     assert str(checkout) not in _git("-C", str(owner), "worktree", "list")
     assert list((area / cleanup.PENDING).iterdir())
 
-    report = run(workspace, area, days=41)
+    unrelated = workspace / "recent"
+    unrelated.mkdir()
+    (unrelated / "notes").write_text("still live")
+    assert cleanup.newest(piece, arrived=True) > time.time() - ages.archive
+
+    report = cleanup_now()
 
     assert not report.failed and report.archived == ["sd-bench"] and not stage.exists()
     assert not list((area / cleanup.PENDING).iterdir())
     assert (area / "sd-bench" / "sd-worktree.patch").is_file()
+    assert (unrelated / "notes").read_text() == "still live"
 
 
 def test_retry_after_partial_patch_publication_keeps_the_earlier_patch(spaces, tmp_path, monkeypatch):

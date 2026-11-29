@@ -1012,8 +1012,8 @@ Cleanup verifies gzip copies against the source. If it detects a difference
 after publication, it restores the original directory and keeps the published
 copy in a separate `*-gzip-recovery` archive.
 
-Gzip conversion and worktree retirement move the original directory by
-rename into a private `.cleanup-pending/` directory in the archive area, or
+Gzip conversion, tar creation, and worktree retirement move the original
+directory by rename into a private `.cleanup-pending/` directory in the archive area, or
 in the workspace when the archive is on another filesystem. On the next
 cleanup, unchanged originals with no visible open handles are removed
 automatically. Changed originals go to `.cleanup-recovery/` for manual
@@ -1031,8 +1031,9 @@ access private staging can race reclamation.
 
 What archiving removes and keeps:
 
-- Text is kept, binary is junk. Text means no NUL byte in the first 8 KiB, git's
-  rule. Binaries go whatever they are (objects, libraries, programs, renders,
+- Text is kept, binary is junk. Cleanup treats files with no NUL byte in the
+  first 8 KiB as text. It also keeps UTF-16 or UTF-32 text marked with a
+  byte-order mark. Binaries go whatever they are (objects, libraries, programs, renders,
   images, dumps, downloads, data arrays), except `perf.data`, which is left and
   listed.
 - `node_modules`, `__pycache__`, virtualenvs, `.triton-cache`, `.cache`, `cache`
@@ -1059,6 +1060,11 @@ What archiving removes and keeps:
   Cleanup verifies the recovered file bytes before retiring the worktree.
   It moves the worktree aside before removing its Git registration and stages
   the original for reconciliation on the next run. Branches are kept.
+  If Git retirement fails and the worktree is returned to its live path,
+  cleanup can try again once the Git error clears and the piece is eligible.
+  If retirement hands off the original but stops before archiving the piece,
+  the next run can finish immediately. A nonempty `.cleanup-worktree` staging
+  directory indicates an unfinished handoff and needs operator review.
   Clones, worktrees with submodules or sparse exclusions,
   detached worktrees with unique commits, and checkouts that cleanup cannot
   compare or patch stay live for review.

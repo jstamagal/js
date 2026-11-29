@@ -50,6 +50,7 @@ import tarfile
 import tempfile
 import time
 import zlib
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -296,6 +297,14 @@ def _human(count: float) -> str:
     return f"{count:.1f} GiB"
 
 
+_GIT_LOCATIONS = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                  "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"}
+
+
+def _git_environment() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key not in _GIT_LOCATIONS}
+
+
 class Cleanup:
     """One workspace's run: `run` applies the rules, or with ``dry`` only
     says what it would do."""
@@ -309,6 +318,7 @@ class Cleanup:
         self.dry = dry
         self.now = _now() if now is None else now
         self.report = Report(self.workspace, self.area)
+        self._preview_unlinks: Counter[tuple[int, int]] = Counter()
         self.tracked = self._tracked(self.workspace)
 
     # --- guards and bookkeeping ---------------------------------------
@@ -332,7 +342,12 @@ class Cleanup:
         path = self._inside(path)
         info = path.lstat()
         directory = stat.S_ISDIR(info.st_mode)
-        amount = size(path) if directory else info.st_size if info.st_nlink == 1 else 0
+        links = info.st_nlink
+        if self.dry and not directory:
+            inode = (info.st_dev, info.st_ino)
+            links -= self._preview_unlinks[inode]
+            self._preview_unlinks[inode] += 1
+        amount = size(path) if directory else info.st_size if links == 1 else 0
         if not self.dry:
             if directory:
                 shutil.rmtree(path)
@@ -381,9 +396,9 @@ class Cleanup:
         """The files a git repository holding ``directory`` tracks under it."""
         try:
             out = subprocess.run(["git", "--no-optional-locks", "-C", str(directory), "ls-files", "-z", "--full-name"],
-                                 capture_output=True, timeout=60, check=False)
+                                 capture_output=True, timeout=60, check=False, env=_git_environment())
             top = subprocess.run(["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
-                                 capture_output=True, text=True, timeout=60, check=False)
+                                 capture_output=True, text=True, timeout=60, check=False, env=_git_environment())
         except (OSError, subprocess.SubprocessError):
             return set()
         if out.returncode or top.returncode:
@@ -445,12 +460,26 @@ class Cleanup:
         if resolved in self.tracked or self.area.is_relative_to(resolved):
             return
         age = self.now - newest(entry, arrived=True)
-        if age < self.ages.archive:
+        if age < self.ages.archive and not self._resuming_handoff(entry):
             return
         if entry.is_file():
             self._loose_file(entry)
         elif entry.is_dir():
             self._archive_piece(entry)
+
+    def _resuming_handoff(self, piece: Path) -> bool:
+        if not piece.is_dir():
+            return False
+        handoffs = self._record(piece.name).get("worktree_handoffs")
+        if not isinstance(handoffs, dict):
+            return False
+        info = piece.lstat()
+        for relative, identity in handoffs.items():
+            path = Path(relative)
+            if (identity == [info.st_dev, info.st_ino] and path.parts and not path.is_absolute()
+                    and ".." not in path.parts and not os.path.lexists(piece / path)):
+                return True
+        return False
 
     def _loose_file(self, path: Path) -> None:
         if not is_text(path):
@@ -491,6 +520,8 @@ class Cleanup:
         record["archived"] = _date(self.now)
         self._save_record(piece.name, record)
         self._move(piece, target, f"unmodified {self.ages.archive / _DAY:g} days")
+        if record.pop("worktree_handoffs", None):
+            self._save_record(piece.name, record)
         self.report.archived.append(piece.name)
 
     def _clean_tree(self, piece: Path, directory: Path, record: dict) -> bool:
@@ -639,7 +670,8 @@ class Cleanup:
     def _git(checkout: Path, *args: str, env=None, input=None, stdin=None) -> subprocess.CompletedProcess:
         # No optional locks: a linked worktree's index belongs to its repository.
         return subprocess.run(["git", "--no-optional-locks", "-C", str(checkout), *args],
-                              capture_output=True, timeout=300, check=False, env=env, input=input, stdin=stdin)
+                              capture_output=True, timeout=300, check=False,
+                              env=_git_environment() if env is None else env, input=input, stdin=stdin)
 
     def _git_checked(self, checkout: Path, *args: str, allowed=(0,), **kwargs) -> bytes:
         try:
@@ -727,7 +759,13 @@ class Cleanup:
                         or git(checkout, "ls-files", "--others", "-z") != untracked
                         or self._worktree_stamp(checkout, paths) != stamp):
                     raise OSError(f"git worktree changed while saving its recovery patch: {checkout}")
+                relative_checkout = str(checkout.relative_to(piece))
+                info = piece.lstat()
+                handoffs = record.setdefault("worktree_handoffs", {})
+                handoffs[relative_checkout] = [info.st_dev, info.st_ino]
+                self._save_record(piece.name, record)
                 self._retire_worktree(piece, checkout, original)
+                handoffs.pop(relative_checkout)
             except OSError as exc:
                 self.report.failed.append((checkout, str(exc)))
                 return False
@@ -809,12 +847,35 @@ class Cleanup:
         return digest.hexdigest()
 
     def _reconcile_originals(self) -> None:
+        slots = []
         for directory in dict.fromkeys((self.area / PENDING, self.workspace / PENDING)):
-            if directory.is_symlink() or not directory.is_dir():
-                continue
-            for slot in sorted(directory.iterdir()):
-                if slot.is_dir() and not slot.is_symlink():
-                    self._attempt(slot, self._reconcile_original)
+            if directory.is_dir() and not directory.is_symlink():
+                slots.extend(slot for slot in sorted(directory.iterdir()) if slot.is_dir() and not slot.is_symlink())
+        # Authenticate the legacy whole-tree stamps while their hard links
+        # still have the link counts and change times from capture.
+        for slot in slots:
+            try:
+                self._upgrade_reclaim_record(slot)
+            except OSError as exc:
+                self.report.failed.append((slot, str(exc)))
+                return
+        for slot in slots:
+            self._attempt(slot, self._reconcile_original)
+
+    def _upgrade_reclaim_record(self, slot: Path) -> None:
+        source, state = slot / "original", slot / "state.json"
+        if (not source.is_dir() or source.is_symlink() or not state.is_file()
+                or state.is_symlink() or state.with_suffix(".tmp").is_symlink()):
+            return
+        try:
+            details = json.loads(state.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeError):
+            return
+        if not isinstance(details, dict) or "stamps" in details or not isinstance(details.get("stamp"), str):
+            return
+        stamps = self._tree_stamp(source)
+        if self._tree_digest(stamps) == details["stamp"]:
+            self._write_reclaim_record(state, self._reclaim_record(details.get("name"), source, stamps))
 
     @staticmethod
     def _write_reclaim_record(state: Path, details: dict) -> None:
@@ -902,8 +963,6 @@ class Cleanup:
             self.report.left.append((source, "original is in use or open handles cannot be checked"))
             return
         stamps = self._tree_stamp(source)
-        if "stamps" not in details and self._tree_digest(stamps) == details["stamp"]:
-            details = self._reclaim_record(name, source, stamps)
         if "stamps" not in details or not self._matches_reclaim_record(source, details, stamps):
             recovery = slot.parent.parent / RECOVERY
             recovery.mkdir(mode=0o700, exist_ok=True)
@@ -1001,9 +1060,8 @@ class Cleanup:
             snapshot = Path(temp) / "index"
             # The original index carries flags such as intent-to-add that ls-files --stage omits.
             snapshot.write_bytes(index)
-            env = {**os.environ, "GIT_INDEX_FILE": str(snapshot), "GIT_OBJECT_DIRECTORY": str(storage)}
-            alternates = env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-            env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects + (os.pathsep + alternates if alternates else "")
+            env = {**_git_environment(), "GIT_INDEX_FILE": str(snapshot), "GIT_OBJECT_DIRECTORY": str(storage),
+                   "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
             staged = git(checkout, "write-tree", env=env).decode().strip()
             git(checkout, "read-tree", "--empty", env=env)
             original = self._worktree_entries(checkout, paths, env)
@@ -1143,7 +1201,7 @@ class Cleanup:
                 # Every name gains `.gz`: one name per file, whatever it was.
                 target = mirror / f"{name}.gz"
                 if source.is_symlink():
-                    target.symlink_to(self._gzip_link(source))
+                    target.symlink_to(self._gzip_link(source, piece, piece))
                     info = source.lstat()
                     os.utime(target, (info.st_atime, info.st_mtime), follow_symlinks=False)
                     continue
@@ -1161,17 +1219,28 @@ class Cleanup:
         self._finish_gzip(piece, old)
 
     @staticmethod
-    def _gzip_link(source: Path) -> str:
+    def _gzip_link(source: Path, tree: Path, visible: Path) -> str:
         link = os.readlink(source)
-        if not os.path.isabs(link) and (source.parent / link).is_file():
-            return link + ".gz"
-        return link
+        if os.path.isabs(link):
+            return link
+        target = Path(os.path.abspath(visible / source.relative_to(tree).parent / link))
+        seen = set()
+        while target.is_relative_to(visible):
+            original = tree / target.relative_to(visible)
+            if not original.is_symlink():
+                return link + ".gz" if original.is_file() else link
+            if target in seen:
+                return link
+            seen.add(target)
+            target = Path(os.path.abspath(target.parent / os.readlink(original)))
+        return link + ".gz" if target.is_file() else link
 
     def _gzip_matches(self, old: Path, packed: Path) -> bool:
         """Verify a complete gzip mirror against the original tree."""
         if not (old.is_dir() and packed.is_dir()) or old.is_symlink() or packed.is_symlink():
             return False
         expected = set()
+        visible = old.with_name(old.name[1:].removesuffix(".cleanup-old"))
         try:
             for root, dirs, files in os.walk(old, onerror=_walk_error):
                 here = Path(root)
@@ -1188,7 +1257,7 @@ class Cleanup:
                     target = packed / relative / f"{name}.gz"
                     expected.add(target.relative_to(packed))
                     if source.is_symlink():
-                        if not target.is_symlink() or os.readlink(target) != self._gzip_link(source):
+                        if not target.is_symlink() or os.readlink(target) != self._gzip_link(source, old, visible):
                             return False
                     else:
                         info = source.lstat()
@@ -1250,6 +1319,7 @@ class Cleanup:
             return
         staged = self._inside(piece.with_name(f".{piece.name}.tar.tmp"))
         stamp = newest(piece)
+        original = self._tree_stamp(piece)
         with tarfile.open(staged, "w") as archive:
             archive.add(piece, arcname=piece.name)
         os.utime(staged, (stamp, stamp))
@@ -1257,7 +1327,12 @@ class Cleanup:
             raise OSError(f"archive does not cover {piece}")
         os.link(staged, tar)
         staged.unlink()
-        shutil.rmtree(piece)
+        self._stage_original(piece, f"{piece.name}-tar-original", original)
+
+    def _recover_tar(self, piece: Path, packed: Path) -> None:
+        original = self._tree_stamp(piece)
+        if self._tar_covers(packed, piece):
+            self._stage_original(piece, f"{piece.name}-tar-original", original)
 
     def _recover(self) -> None:
         """Finish or undo a stage change an interrupted run left half done."""
@@ -1290,8 +1365,8 @@ class Cleanup:
             elif name.startswith(".") and name.endswith(".tar.tmp"):
                 entry.unlink()
             elif name.endswith(".tar") and (piece := self.area / name[:-4]).is_dir():
-                if not piece.is_symlink() and self._tar_covers(entry, piece):
-                    shutil.rmtree(piece)
+                if not piece.is_symlink():
+                    self._attempt(piece, lambda path: self._recover_tar(path, entry))
 
     @staticmethod
     def _piece_name(path: Path) -> str | None:
