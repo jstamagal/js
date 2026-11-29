@@ -851,11 +851,12 @@ def test_a_prompt_run_with_no_prompt_of_its_own_hands_back_what_its_exchanges_st
     async def exchanges(*_args, **_kwargs):
         subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx)
         threading.Timer(0.2, workers.release.set).start()
+        return agent_messages.Initialization()
 
     monkeypatch.setattr(agent_messages, "initialize", exchanges)
     prepared = types.SimpleNamespace(
-        cfg=cfg, messages=chat.messages, user_message=None, control=None,
-        inputs=types.SimpleNamespace(save=False, debug=False, debug_file=None, tool_context=ctx),
+        cfg=cfg, messages=chat.messages, user_message=None, control=None, prompt=None, attachments=[],
+        inputs=types.SimpleNamespace(save=False, debug=False, debug_file=None, tool_context=ctx, stdin_attachment=None),
         telemetry=runtime.Telemetry(debug_log=None),
         settled=types.SimpleNamespace(system="sys", prompt_spec=types.SimpleNamespace(exchanges=[object()])))
     prompt_run._turns(prepared, chat, None, {})

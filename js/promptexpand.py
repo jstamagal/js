@@ -171,7 +171,8 @@ def expand_prompt(
 
     ``variables`` supplies the independent js built-ins, including substitutions
     in subsystem bodies. Unknown built-ins stay literal.
-    ``variable_spans`` collects the output spans of direct built-in replacements.
+    ``variable_spans`` collects direct built-in replacements and values forwarded
+    verbatim by a subsystem that used the built-in.
 
     ``timeout_s`` and ``max_output_bytes`` left None take the js/jsrc values of
     INLINE_CODE_TIMEOUT and SHELL_OUTPUT_MAX.
@@ -186,6 +187,8 @@ def expand_prompt(
     environ = os.environ if env is None else env
     builtins = variables or {}
     warning = msgs.warn if warn is None else warn
+    substituted: dict[str, str] = {}
+
     def dispatch(*args):
         if subsystems is None:
             return _run_subsystem(*args)
@@ -196,7 +199,13 @@ def expand_prompt(
             return m.group(0)[1:]
         if m.group("vtick") is not None:
             return m.group(0)
-        return builtins.get(m.group("variable"), m.group(0))
+        name = m.group("variable")
+        if name in builtins:
+            value = builtins[name]
+            if variable_spans is not None:
+                substituted[name] = value
+            return value
+        return m.group(0)
 
     def _resolve(m: re.Match) -> str:
         if m.group("literal_span") is not None:
@@ -270,11 +279,17 @@ def expand_prompt(
 
     def _resolve_with_spans(m: re.Match) -> str:
         nonlocal offset
+        substituted.clear()
         result = _resolve(m)
-        name = m.group("variable")
-        if name in builtins and m.group("vbs") is None and m.group("vtick") is None:
-            start = m.start() + offset
-            variable_spans.setdefault(name, []).append((start, start + len(result)))
+        start = m.start() + offset
+        if m.group("variable") in substituted:
+            variable_spans.setdefault(m.group("variable"), []).append((start, start + len(result)))
+        elif m.group("fsub") is not None or m.group("isub") is not None:
+            for name, value in substituted.items():
+                value = value.rstrip("\n")
+                if value:
+                    for match in re.finditer(re.escape(value), result):
+                        variable_spans.setdefault(name, []).append((start + match.start(), start + match.end()))
         offset += len(result) - (m.end() - m.start())
         return result
 

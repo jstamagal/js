@@ -172,8 +172,13 @@ def attachment_room_bytes(cfg: Config, system: str = "", messages: list[dict] | 
     ATTACHMENT_CONTEXT_MAX of the room left before compaction starts, after
     ``system`` and ``messages``, at COMPACTION_CHARS_PER_TOKEN. The rest of
     that room is the turn's own, for its tool calls and their results."""
-    window = configured_context_window(
-        cfg, lambda: resolve_context_window(cfg.model, cfg.provider_id, getattr(cfg, "provider_base_url", None)))
+    token = _CONTEXT_WINDOW_OVERRIDES.set(None)
+    try:
+        install_context_window_overrides(cfg)
+        window = configured_context_window(
+            cfg, lambda: resolve_context_window(cfg.model, cfg.provider_id, getattr(cfg, "provider_base_url", None)))
+    finally:
+        _CONTEXT_WINDOW_OVERRIDES.reset(token)
     _, start_at, _ = thresholds(cfg)
     used = estimated_prompt_tokens(cfg, system, messages) if system or messages else 0
     room_tokens = int(effective_context_window(cfg, window) * start_at) - used

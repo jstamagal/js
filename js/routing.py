@@ -166,6 +166,7 @@ def resolve_model_route(
     configured_provider_id: str | None = None,
     configured_base_url: str | None = None,
     configured_api_key: str | None = None,
+    unscoped_api_key: str | None = None,
     configured_headers: Mapping[str, str] | None = None,
     env: Mapping[str, str] | None = None,
     explicit_model: bool = False,
@@ -173,6 +174,7 @@ def resolve_model_route(
     use_saved_login: bool = True,
     login_lookup=None,
     prefix_allowed=None,
+    parse_prefix: bool = True,
 ) -> ModelRoute:
     """Resolve ``requested_model`` into a full route.
 
@@ -181,8 +183,11 @@ def resolve_model_route(
 
     - ``prefix_login``: a saved ``js --login`` exists for the prefixed provider.
       This is authoritative: it overrides a pinned ``PROVIDER`` and carries the
-      login's base/key.
+      login's endpoint and supplies any missing credentials.
     - the prefix names the explicitly pinned ``configured_provider_id``.
+    - an explicit model prefix identifies the provider for ``unscoped_api_key``,
+      the generic API_KEY supplied without a configured provider or base URL.
+      This key can also accompany a model chosen after the default route resolves.
     - a provider that opts into env-key routing has its dedicated key set and
       no explicit provider pin takes precedence.
     - ``prefix_overrides_provider`` (invocation-explicit ``-m``/``JS_MODEL`` and
@@ -205,12 +210,16 @@ def resolve_model_route(
     source = os.environ if env is None else env
     configured_provider_id = providers.normalize_provider_id(configured_provider_id)
 
-    parsed_provider_id, parsed_model = providers.parse_model_prefix(str(requested_model))
+    parsed_provider_id, parsed_model = (
+        providers.parse_model_prefix(str(requested_model)) if parse_prefix else (None, requested_model)
+    )
     prefix_login = lookup_login(parsed_provider_id) if parsed_provider_id is not None else None
     prefix_provider = providers.get_provider(parsed_provider_id)
+    bind_unscoped_key = explicit_model and bool(unscoped_api_key)
     routes_by_prefix = parsed_provider_id is not None and (
         prefix_login is not None
         or parsed_provider_id == configured_provider_id
+        or bind_unscoped_key
         or (
             (configured_provider_id is None or prefix_overrides_provider)
             and has_prefix_env_key(prefix_provider, source)
@@ -237,13 +246,13 @@ def resolve_model_route(
         model = str(requested_model)
         provider_id = configured_provider_id
 
-    # When a prefix routed to a provider other than the configured one (or to
-    # one when none is configured), the configured base/key/headers belong to
-    # the old provider or an anonymous endpoint — start fresh so the new
-    # provider's saved login / env / defaults fill them in.
+    # Endpoint settings belong to the configured route. A key supplied on its
+    # own belongs to the explicitly named provider.
     switched = routes_by_prefix and parsed_provider_id != configured_provider_id
     base_url = None if switched else configured_base_url
     api_key = None if switched else configured_api_key
+    if bind_unscoped_key:
+        api_key = unscoped_api_key
     headers: dict[str, str] = {} if switched else dict(configured_headers or {})
 
     # Fill missing base/key/headers from a saved login. Normally gated by

@@ -65,6 +65,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
     stamp = memory.stamp_for(model, provider_id, reasoning)
     sink = telemetry.transcript_log
     took_prompt = False
+    prompt_in_history = False
     for exchange in spec.exchanges:
         user_text = None
         if exchange.user is not None:
@@ -78,7 +79,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
                 if word == PASS:
                     continue
                 return Initialization(word, took_prompt)
-            took_prompt = took_prompt or bool(prompt_spans)
+            prompt_in_history = prompt_in_history or bool(prompt_spans)
             message = {"role": "user", "content": user_text}
             messages.append(message)
             if save:
@@ -94,6 +95,7 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
             if sink is not None:
                 sink.write_assistant(text)
         elif user_text is not None:
+            took_prompt = prompt_in_history
             if echo_user is not None:
                 echo_user(user_text)
             try:

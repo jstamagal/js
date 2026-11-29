@@ -197,8 +197,8 @@ turns before it left: the saved session at `%%CURRENT_SESSION_FULLPATH%%`,
 files the model wrote. When the last line of the expanded text is a control
 word, the file is a control step: nothing of it is sent, and its agent file is
 not recorded. The word is written in the file or printed by its inline code.
-The text inserted directly from `%%PROMPT%%` is treated as data when checking
-the final line.
+The final-line check treats text inserted from `%%PROMPT%%` as data, including
+when a directive forwards the prompt verbatim.
 
 | Word | Effect |
 |---|---|

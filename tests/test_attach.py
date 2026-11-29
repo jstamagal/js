@@ -120,6 +120,26 @@ def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path,
     assert "UNIQUE SUFFIX" not in content
 
 
+def test_first_repl_attachment_uses_the_model_window(monkeypatch, tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_text("UNIQUE PREFIX\n" + "x" * 2_000 + "UNIQUE SUFFIX", encoding="utf-8")
+    cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
+        "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": 1_000},
+        "CONTEXT_SIZE_UNKNOWN": 100_000,
+        "COMPACTION_HEADROOM_TOKENS": 0,
+    })
+    seen = []
+
+    def turn(cfg, system, messages, *_args, **_kwargs):
+        seen.append(messages[-1]["content"])
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
+    run_async(monkeypatch, cfg, [f"summarize @{note}"], wait=True)
+    [content] = seen
+    assert "UNIQUE PREFIX" in content
+    assert "UNIQUE SUFFIX" not in content
+
+
 def test_prompt_at_path_attaches_the_file(monkeypatch, tmp_path, capsys):
     note = tmp_path / "prompt.txt"
     note.write_text("review these commits\n", encoding="utf-8")

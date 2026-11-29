@@ -38,6 +38,7 @@ from . import (
     owning_loop,
     paths as _paths,
     persona as P,
+    providers,
     repl_state,
     repl_workspace_commands,
     routing,
@@ -187,10 +188,9 @@ def _prompt_run(inputs: PromptInputs, opened: dict) -> int:
         return code
     cut_off = _load_history(prepared)
     _emit_start(prepared)
-    if (code := _build_user_message(prepared, cut_off)) is not None:
-        return code
+    context_window.install_context_window_overrides(prepared.cfg)
     _open_live_state(prepared)
-    if (code := _run_turns(prepared, opened)) is not None:
+    if (code := _run_turns(prepared, opened, cut_off)) is not None:
         return code
     return _finish(prepared)
 
@@ -238,7 +238,7 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
         return 2
     # A resumed session continues on the model, provider and reasoning of its
     # last stamp unless this run names them. Read before this start records its own.
-    resumed = run_assembly.resume(cfg, inputs.model, effort)
+    resumed = run_assembly.resume(cfg, inputs.model, effort, explicit_endpoint=inputs.sources.explicit_endpoint)
     if inputs.save:
         session_catalog.activate_saved_session(
             cfg,
@@ -320,38 +320,30 @@ def _emit_start(prepared: _PreparedRun) -> None:
     )
 
 
-def _build_user_message(prepared: _PreparedRun, cut_off: bool) -> int | None:
+def _build_user_message(prepared: _PreparedRun, cut_off: bool) -> None:
     """The message the prompt sends: its attachments, and the notes on a
     switch of mode or model and on a turn cut off. With no prompt, a saved
-    session records -p as its mode. An exit code when an attachment cannot be
-    read."""
+    session records -p as its mode."""
     inputs = prepared.inputs
     if prepared.prompt is None:
         if inputs.save and prepared.cfg.session_file != Path(os.devnull):
             M.record_turn_mode(prepared.cfg.session_file, "-p")
-        return None
+        return
     settled_cfg = prepared.settled.config
-    context_window.install_context_window_overrides(settled_cfg)
-    try:
-        user_message = attach.build_user_message(
-            prepared.prompt,
-            prepared.attachments,
-            settled_cfg,
-            stdin_attachment=inputs.stdin_attachment,
-            room_bytes=context_window.attachment_room_bytes(
-                settled_cfg, prepared.settled.system, prepared.messages),
-        )
-    except attach.AttachmentError as e:
-        with transcript_mod.transcript_stdio(prepared.telemetry):
-            msgs.warn(msgs.FAILED, error=e)
-        return 2
+    user_message = attach.build_user_message(
+        prepared.prompt,
+        prepared.attachments,
+        settled_cfg,
+        stdin_attachment=inputs.stdin_attachment,
+        room_bytes=context_window.attachment_room_bytes(
+            settled_cfg, prepared.settled.system, prepared.messages),
+    )
     if inputs.save:
         user_message = conversation.note_mode_switch(prepared.cfg, user_message, "-p")
     user_message = conversation.note_model_switch(settled_cfg, user_message)
     if cut_off:
         user_message = attach.with_note(user_message, snippets.render('turn-cut-off'))
     prepared.user_message = user_message
-    return None
 
 
 def _open_live_state(prepared: _PreparedRun) -> None:
@@ -364,7 +356,7 @@ def _open_live_state(prepared: _PreparedRun) -> None:
     prepared.state = _run_state(cfg, prepared.settled.system, prepared.messages, hooks)
 
 
-def _run_turns(prepared: _PreparedRun, opened: dict) -> int | None:
+def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | None:
     """The turns, with the debug trace open and session_start fired first;
     SIGTERM (a runner, `timeout`) ends them like ^C. The session is saved and
     the handler SIGTERM had put back however they end. An exit code when they
@@ -401,7 +393,7 @@ def _run_turns(prepared: _PreparedRun, opened: dict) -> int | None:
         getattr(cfg, "settings", None) or {}, ("SUBAGENT_WAKE",), True)
 
     def turns() -> None:
-        _turns(prepared, chat, transcript, turn_kwargs)
+        _turns(prepared, chat, transcript, turn_kwargs, cut_off)
 
     previous_sigterm = None
     with contextlib.suppress(ValueError):  # not the main thread: no signal hook
@@ -422,7 +414,7 @@ def _run_turns(prepared: _PreparedRun, opened: dict) -> int | None:
         except Exception as e:  # noqa: BLE001
             with transcript_mod.transcript_stdio(telemetry):
                 msgs.warn(msgs.FAILED, error=network_display.error_text(e))
-            code = 2 if isinstance(e, snippets.SnippetError) else 1
+            code = 2 if isinstance(e, (attach.AttachmentError, snippets.SnippetError)) else 1
             events = inputs.events
             if events is not None and not events.errored:
                 headless.emit_failure(events, network_display.error_text(e), code)
@@ -451,7 +443,7 @@ def _open_trace_sink(prepared: _PreparedRun) -> debug_trace.DebugTraceSink | Non
     return debug_trace.open_debug_trace_sink(sink_paths)
 
 
-def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: dict) -> None:
+def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: dict, cut_off: bool = False) -> None:
     """The agent's startup exchanges when the session has no messages, then
     the prompt's turn. Exchanges that end on LOOP or HALT end the run: the
     prompt is not sent."""
@@ -466,17 +458,20 @@ def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: 
     # with attachments still sends its turn: the attachments ride on it.
     taken = False
     if prompt_spec.exchanges and not prepared.messages:
-        # No user message: no prompt to take, and PROMPT expands empty.
-        prompt = prepared.prompt if prepared.user_message is not None else None
         initialization = owning_loop.run_owning_loop(agent_messages.initialize(
             cfg, prompt_spec, prepared.messages, replace(telemetry, transcript_log=transcript),
             system=prepared.settled.system, save=inputs.save, trace_override=trace_override,
-            tool_context=inputs.tool_context, echo_user=echo_user, prompt=prompt or "",
+            tool_context=inputs.tool_context, echo_user=echo_user, prompt=prepared.prompt or "",
             **turn_kwargs,
         ))
         prepared.control = initialization.control
         taken = (initialization.took_prompt and not prepared.attachments
                  and inputs.stdin_attachment is None)
+    if prepared.control is not None or taken:
+        if inputs.save:
+            M.record_turn_mode(cfg.session_file, "-p")
+    else:
+        _build_user_message(prepared, cut_off)
     if prepared.control is not None:
         return
     if prepared.user_message is None or taken:
@@ -664,10 +659,16 @@ def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str 
         words += ["--agent", selected_agent]
     if cfg is not None:
         saved_login = login_defaults.login_for(cfg.provider_id, cfg.provider_base_url)
-        if cfg.provider_base_url and (saved_login is None or saved_login.provider_id != cfg.provider_id):
-            wire = routing.resolve_wire(cfg.provider_id).name
-            scheme, _, host = cfg.provider_base_url.partition("://")
-            words += ["-u", f"{wire}+{scheme}://{cfg.model}@{host}"]
+        provider = providers.get_provider(cfg.provider_id)
+        if (routing.has_prefix_env_key(provider, os.environ)
+                and providers.provider_base_url(provider, None, os.environ) == cfg.provider_base_url):
+            # The session stamp retains this provider's identity and dedicated key route.
+            pass
+        elif cfg.provider_base_url and (saved_login is None or saved_login.provider_id != cfg.provider_id):
+            words += ["-u", run_assembly.endpoint_resume_url(cfg)]
+        elif cfg.provider_id is None and getattr(cfg, "literal_model", False):
+            # The session stamp retains the downstream id for a providerless route.
+            pass
         else:
             route = f"{cfg.provider_id}/{cfg.model}" if cfg.provider_id else cfg.model
             words += ["--model", route]

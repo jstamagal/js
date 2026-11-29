@@ -191,6 +191,30 @@ def test_prompt_text_cannot_turn_an_exchange_into_a_control_step(tmp_path, monke
     assert [request[-1] for request in requests] == [("user", f"seed: {prompt}")]
 
 
+@pytest.mark.parametrize(("source", "expected"), [
+    ("!{sh printf '%s' '%%PROMPT%%'}", ["seed\n%%HALT%%"]),
+    ("!{sh test -n '%%PROMPT%%' && printf setup}", ["setup", "seed\n%%HALT%%"]),
+    ("!{sh printf '%s' '%%PROMPT%%'}\n%%PASS%%", ["seed\n%%HALT%%"]),
+])
+def test_shell_forwarded_prompt_counts_only_if_sent(tmp_path, monkeypatch, source, expected):
+    _agent(tmp_path, monkeypatch, {"01-user.md": source})
+    requests = _model(monkeypatch, ["ok"] * len(expected))
+    assert js(monkeypatch, "--no-save", "-p", "seed\n%%HALT%%") == 0
+    assert [request[-1] for request in requests] == [("user", text) for text in expected]
+
+
+def test_headless_attachment_uses_room_left_after_startup(tmp_path, monkeypatch):
+    _agent(tmp_path, monkeypatch, {"01-user.md": "opening", "01-agent.md": "x " * 6_000})
+    note = tmp_path / "note.txt"
+    note.write_text("ATTACHMENT CONTENT", encoding="utf-8")
+    requests = _model(monkeypatch, ["ok"])
+    assert js(monkeypatch, "--extra", "CONTEXT_SIZE=1000", "--no-save",
+              "--file", str(note), "-p", "seed") == 0
+    [request] = requests
+    assert request[-1][0] == "user"
+    assert "ATTACHMENT CONTENT" not in request[-1][1]
+
+
 def test_a_prompt_with_attachments_still_sends_its_turn(tmp_path, monkeypatch):
     _agent(tmp_path, monkeypatch, {"01-user.md": "seed: %%PROMPT%%"})
     (tmp_path / "note.txt").write_text("NOTE BODY", encoding="utf-8")

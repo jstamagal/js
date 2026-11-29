@@ -167,6 +167,7 @@ class Config(_turn_settings.ConfigSettings):
     explicit_provider: bool = False  # PROVIDER was set by config/env/CLI extras, not inferred from a model prefix
     invocation_model: bool = False  # MODEL was set by a JS_* env var or --extra, not a jsrc file
     vision_enabled: bool = False
+    literal_model: bool = False  # cfg.model is the downstream id of the settled route
     settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
     prompt_roots: tuple[Path, ...] = field(default_factory=tuple, compare=False)
     agents_files: tuple[Path, ...] = field(default_factory=tuple, compare=False)
@@ -393,6 +394,7 @@ class InvocationSources:
     presets: tuple[str, ...] = ()
     ignore_local_config: bool = False
     ignore_global_config: bool = False
+    explicit_endpoint: bool = False
 
 
 def _preset_config_paths(sources: InvocationSources, project_dir: Path) -> list[Path]:
@@ -579,15 +581,18 @@ def from_env(
     explicit_provider = _cfg_provider_id is not None
     _cfg_base_url = _settings.get_dotted(js_root_settings, ("BASE_URL",))
     _cfg_api_key = _settings.get_dotted(js_root_settings, ("API_KEY",))
+    has_unscoped_api_key = bool(_cfg_api_key) and not explicit_provider and not _cfg_base_url
     try:
         route = resolve_route(
             raw_model,
             configured_provider_id=_cfg_provider_id,
             configured_base_url=_cfg_base_url,
             configured_api_key=_cfg_api_key,
+            unscoped_api_key=_cfg_api_key if has_unscoped_api_key else None,
             env=env,
             explicit_model=explicit_model,
             prefix_overrides_provider=invocation_explicit_model and not explicit_provider,
+            parse_prefix=not sources.explicit_endpoint,
         )
     except _routing.ProviderNotLoggedInError as exc:
         if assembly.missing_login is not None:
@@ -674,6 +679,7 @@ def from_env(
         session_file=session_file,
         history_file=history_file,
         vision_enabled=vision_enabled_for_model(model, js_root_settings),
+        literal_model=sources.explicit_endpoint,
         settings=js_root_settings,
         prompt_roots=prompt_roots,
         agents_files=instruction_files,
