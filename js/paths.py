@@ -708,8 +708,8 @@ def sessions_root() -> Path:
 
 
 def archive_root() -> Path:
-    """Where rotated files live (`js.archive`): `var/` mirrored, one
-    compressed file per original. Made by the first rotation."""
+    """Rotation mirrors `var/sessions/` and `var/log/` here. Cleanup
+    archives workspaces alongside them."""
     return var_dir() / "archive"
 
 

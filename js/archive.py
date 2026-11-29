@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from . import paths
+from . import oslock, paths
 
 _CHUNK = 1 << 20
 _XZ_PRESET = 6
@@ -66,12 +66,12 @@ def _compressor(fmt: str):
 
 def archive_base(live: Path) -> Path | None:
     """Where `live`'s archive goes, without the compression suffix, or None
-    when `live` is outside the home's `var/`."""
+    when `live` is outside the session and log trees."""
     try:
         relative = Path(os.path.abspath(live)).relative_to(Path(os.path.abspath(paths.var_dir())))
     except ValueError:
         return None
-    if relative.parts and relative.parts[0] == paths.archive_root().name:
+    if not relative.parts or relative.parts[0] not in (paths.sessions_root().name, paths.logs_root().name):
         return None
     return paths.archive_root() / relative
 
@@ -88,7 +88,7 @@ def archives_of(live: Path) -> list[Path]:
     if base is None:
         return []
     return [candidate for suffix in FORMATS.values()
-            if (candidate := base.with_name(base.name + suffix)).is_file()]
+            if (candidate := base.with_name(base.name + suffix)).is_file() and not candidate.is_symlink()]
 
 
 def live_path(archived: Path) -> Path | None:
@@ -99,7 +99,8 @@ def live_path(archived: Path) -> Path | None:
         return None
     if relative.suffix not in FORMATS.values():
         return None
-    return paths.var_dir() / relative.with_suffix("")
+    live = paths.var_dir() / relative.with_suffix("")
+    return live if archive_base(live) is not None else None
 
 
 def located(live: Path) -> Path | None:
@@ -163,9 +164,16 @@ def open_log(live: Path) -> IO[str]:
     and opened again."""
     live = Path(live)
     live.parent.mkdir(parents=True, exist_ok=True)
+    root = paths.archive_root()
+    mirrored = archive_base(live) is not None
+    if mirrored:
+        _make_dirs(root)
     for _ in range(3):
-        restore(live)
-        stream = open(live, "a", encoding="utf-8", errors="backslashreplace")  # noqa: SIM115 - the caller closes it
+        hold = oslock.held(root, oslock.EXCLUSIVE) if mirrored else contextlib.nullcontext()
+        with hold:
+            if mirrored:
+                _restore(live)
+            stream = open(live, "a", encoding="utf-8", errors="backslashreplace")  # noqa: SIM115 - the caller closes it
         try:
             fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
             opened = os.fstat(stream.fileno())
@@ -324,6 +332,14 @@ def archive_file(live: Path, fmt: str, *, source: IO[bytes] | None = None,
     target = archive_path(live, fmt)
     if target is None:
         raise ValueError(f"not under the home: {live}")
+    root = paths.archive_root()
+    _make_dirs(root)
+    with oslock.held(root, oslock.EXCLUSIVE, wait=False):
+        return _archive_file(live, target, fmt, source, unused)
+
+
+def _archive_file(live: Path, target: Path, fmt: str, source: IO[bytes] | None,
+                  unused: Callable[[], bool] | None) -> Archived:
     for other in archives_of(live):
         if not is_prefix(other, live):
             raise Conflict(str(other))
@@ -358,7 +374,9 @@ def archive_file(live: Path, fmt: str, *, source: IO[bytes] | None = None,
         # From here to the unlink, live and archive are identical; a
         # restore leaves both alone.
         now = os.stat(live)
-        if (now.st_size, now.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
+        if (now.st_size, now.st_mtime_ns, now.st_dev, now.st_ino) != (
+            info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino
+        ):
             raise Changed(str(live))
         if unused is not None and not unused():
             raise InUse(str(live))
@@ -380,6 +398,14 @@ def restore(live: Path) -> bool:
     then is the archive removed. A failure (a full disk) removes the partial
     copy and leaves the archive."""
     live = Path(live)
+    root = paths.archive_root()
+    if archive_base(live) is None or not root.is_dir():
+        return False
+    with oslock.held(root, oslock.EXCLUSIVE):
+        return _restore(live)
+
+
+def _restore(live: Path) -> bool:
     found = archives_of(live)
     if not found or live.exists():
         return False
@@ -389,8 +415,11 @@ def restore(live: Path) -> bool:
     staging = _staging(live)
     try:
         with _opener(archived.suffix)(archived, "rb") as packed, open(staging, "wb") as out:
-            while chunk := packed.read(_CHUNK):
-                out.write(chunk)
+            try:
+                while chunk := packed.read(_CHUNK):
+                    out.write(chunk)
+            except (EOFError, lzma.LZMAError) as exc:
+                raise OSError(f"cannot decompress {archived}: {exc}") from exc
             _settle(out, info)
         try:
             os.link(staging, live)
@@ -404,8 +433,10 @@ def restore(live: Path) -> bool:
             staging.unlink()
         raise
     _fsync_dir(live.parent)
-    for other in found:
-        other.unlink()
+    archived.unlink()
+    for other in found[1:]:
+        if is_prefix(other, live):
+            other.unlink()
     _fsync_dir(archived.parent)
     _prune(archived.parent)
     return True

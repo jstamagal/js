@@ -1001,12 +1001,12 @@ is live, arrived: a tree copied in with old times counts from the copy):
 | age | stage | example |
 |-----|-------|---------|
 | under `CLEANUP_ARCHIVE_AGE_MAX` (30 days) | live, untouched | `~/.js/home/ape/repl-2026-11-01-09-30/` |
-| 30 days | archived: moved out of the workspace, junk removed | `~/.js/var/archive/work/ape/repl-2026-11-01-09-30/` |
+| 30 days | archived: moved out of the workspace, junk removed | `~/.js/var/archive/home/ape/repl-2026-11-01-09-30/` |
 | `CLEANUP_GZIP_AGE_MAX` (60 days) | each file gzipped in place, every name gaining `.gz` (`x.gz` becomes `x.gz.gz`) | `…/repl-2026-11-01-09-30/fa_v2.hip.gz` |
-| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/var/archive/work/ape/repl-2026-11-01-09-30.tar` |
+| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/var/archive/home/ape/repl-2026-11-01-09-30.tar` |
 
 The archive area is outside the workspace, so old work stays out of agents'
-context: `~/.js/var/archive/work/<agent>/` for an agent's work directory, beside the session
+context: `~/.js/var/archive/home/<agent>/` for an agent's work directory, beside the session
 archive, and `~/.js/var/archive/<path with dashes>/` for any other workspace.
 
 What archiving removes and keeps:
@@ -1025,13 +1025,17 @@ What archiving removes and keeps:
   the piece. The rest of it goes, text or not. A directory that also holds
   `CMakeLists.txt`, `configure`, `meson.build` or `.git` is a source tree built
   in place, not a build directory.
-- A linked git worktree whose repository is elsewhere is compared with that
-  repository. What the repository lacks (commits on no other branch,
-  uncommitted changes, untracked text) is written to `<name>-worktree.patch` in
-  the piece, then the worktree is retired with `git worktree remove`. Branches are
-  never deleted. A clone, a worktree with submodules, or one the rules cannot
-  compare keeps its piece live, its build and dependency directories still
-  removed; the agent is asked about it once, and again only when it changes.
+- A linked Git worktree whose repository is elsewhere is compared with that
+  repository. Cleanup writes changes to `<name>-worktree.patch` in the piece,
+  including tracked and untracked binary files outside the regenerable trees.
+  To recover, check out the revision on the patch's `Base-commit` line in a
+  disposable checkout and run `git apply --allow-empty <name>-worktree.patch`.
+  If there is a separate `<name>-worktree-staged.patch`, apply it with
+  `git apply --cached` to a checkout of that patch's own base revision to
+  recover the staged version. Cleanup retires the worktree after verifying and
+  saving the patches. Branches are kept. Clones, worktrees with submodules,
+  detached worktrees with unique commits, and checkouts that cleanup cannot
+  compare or patch stay live for review.
 - Files the workspace's own git repository tracks never move or go.
 - Loose files at the top of a workspace go to `loose-<date>/` pieces by the day
   they were last modified, binaries removed.

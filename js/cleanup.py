@@ -40,8 +40,10 @@ import gzip
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tarfile
+import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -267,6 +269,10 @@ class _quiet:
         return isinstance(exc, OSError)
 
 
+def _walk_error(exc: OSError) -> None:
+    raise exc
+
+
 def _now() -> float:
     return time.time()
 
@@ -442,7 +448,7 @@ class Cleanup:
             return
         group = f"loose-{_date(path.lstat().st_mtime)}"
         target = self.area / group / path.name
-        if target.exists() or (self.area / f"{group}.tar").exists():
+        if os.path.lexists(target) or self._piece_name(self.area / f"{group}.tar") == group:
             self.report.left.append((path, f"{target} exists"))
             return
         record = self._record(group) or {"piece": group, "from": f"loose files at the top of {self.workspace}",
@@ -454,7 +460,7 @@ class Cleanup:
 
     def _archive_piece(self, piece: Path) -> None:
         target = self.area / piece.name
-        if target.exists() or (self.area / f"{piece.name}.tar").exists():
+        if os.path.lexists(target) or self._piece_name(self.area / f"{piece.name}.tar") == piece.name:
             self.report.left.append((piece, f"{target} already exists in the archive"))
             return
         if any(path.is_relative_to(piece.resolve(strict=False)) for path in self.tracked):
@@ -610,91 +616,168 @@ class Cleanup:
     # --- source checkouts -------------------------------------------------
 
     @staticmethod
-    def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess:
-        # No optional locks: `git status` would otherwise refresh the index,
-        # which for a linked worktree is inside the owner's repository.
+    def _git(checkout: Path, *args: str, env=None, input=None, stdin=None) -> subprocess.CompletedProcess:
+        # No optional locks: a linked worktree's index belongs to its repository.
         return subprocess.run(["git", "--no-optional-locks", "-C", str(checkout), *args],
-                              capture_output=True, timeout=300, check=False)
+                              capture_output=True, timeout=300, check=False, env=env, input=input, stdin=stdin)
+
+    def _git_checked(self, checkout: Path, *args: str, allowed=(0,), **kwargs) -> bytes:
+        try:
+            result = self._git(checkout, *args, **kwargs)
+        except subprocess.SubprocessError as exc:
+            raise OSError(f"git {args[0]}: {exc}") from exc
+        if result.returncode not in allowed:
+            raise OSError(f"git {args[0]}: {os.fsdecode(result.stderr).strip() or result.returncode}")
+        return result.stdout
 
     def _checkout(self, piece: Path, checkout: Path, record: dict) -> bool:
-        """Settle a linked worktree whose repository is outside the
-        workspace: clean its junk, write a patch of what the repository
-        lacks, retire it. False for any other checkout, and for one git
-        cannot compare."""
-        # Junk inside the checkout goes first, whatever becomes of the checkout:
-        # what is left is what counts.
-        for entry in sorted(checkout.iterdir()):
-            if entry.is_dir() and not entry.is_symlink() and entry.name != ".git":
-                if self._junk_tree(entry):
-                    self._remove_tree(entry, record, f"regenerable tree: {entry.name}")
-                elif self._is_build(entry):
-                    self._build_directory(piece, entry, record)
+        """Settle a linked worktree whose repository is outside the workspace."""
         if not (checkout / ".git").is_file():
             return False
-        listing = self._git(checkout, "worktree", "list", "--porcelain")
-        if listing.returncode:
-            return False
-        first = listing.stdout.decode("utf-8", "replace").split("\n\n", 1)[0].splitlines()
-        owner = Path(first[0].removeprefix("worktree ")) if first and first[0].startswith("worktree ") else None
-        owner_head = next((line.removeprefix("HEAD ") for line in first if line.startswith("HEAD ")), None)
-        if owner is None or owner_head is None or owner.resolve(strict=False).is_relative_to(self.workspace):
-            return False
-        if (checkout / ".gitmodules").is_file():
-            return False
-        branch = self._git(checkout, "symbolic-ref", "--short", "HEAD").stdout.decode().strip()
-        refs = self._git(checkout, "for-each-ref", "--format=%(refname)", "refs/heads").stdout.decode().split()
-        others = [ref for ref in refs if ref != f"refs/heads/{branch}"]
-        missing = self._git(checkout, "rev-list", "HEAD", "--not", *others).stdout.decode().split()
-        status = self._git(checkout, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored")
-        if status.returncode:
-            return False
-        changed, untracked = False, []
-        for item in status.stdout.decode("utf-8", "surrogateescape").split("\0"):
-            if len(item) < 4:
-                continue
-            code, name = item[:2], item[3:]
-            path = checkout / name
-            if code in ("??", "!!"):
-                if path.is_file() and not path.is_symlink() and is_text(path):
-                    untracked.append(name)
-            else:
-                changed = True
-        if missing or changed or untracked:
-            patch = self._patch(piece, checkout, owner_head, bool(missing), changed, untracked)
-            record["patches"].append(str(patch.relative_to(piece)))
-            self.report.patches.append(str(patch))
-        if not self.dry:
-            retired = self._git(checkout, "worktree", "remove", "--force", str(checkout))
-            if retired.returncode:
-                self.report.failed.append((checkout, retired.stderr.decode("utf-8", "replace").strip()))
+        try:
+            listing = self._git_checked(checkout, "worktree", "list", "--porcelain", "-z")
+            first = listing.split(b"\0\0", 1)[0].split(b"\0")
+            owner = Path(os.fsdecode(first[0][9:])) if first[0].startswith(b"worktree ") else None
+            owner_head = next((line[5:].decode() for line in first if line.startswith(b"HEAD ")), None)
+            if owner is None or owner_head is None or owner.resolve(strict=False).is_relative_to(self.workspace):
                 return False
+            if (checkout / ".gitmodules").exists():
+                return False
+            git = self._git_checked
+            branch = os.fsdecode(git(checkout, "symbolic-ref", "-q", "HEAD", allowed=(0, 1))).strip()
+            refs = os.fsdecode(git(checkout, "for-each-ref", "--format=%(refname)", "refs/heads")).splitlines()
+            others = [ref for ref in refs if ref != branch]
+            missing = git(checkout, "rev-list", "HEAD", "--not", owner_head, *others)
+            if missing and not branch:
+                return False  # retiring a detached checkout would drop its only commit reference
+            head = git(checkout, "rev-parse", "HEAD").decode().strip()
+            base = git(checkout, "merge-base", head, owner_head).decode().strip() if missing else head
+
+            index = git(checkout, "ls-files", "--stage", "-z")
+            tracked = set()
+            for entry in git(checkout, "ls-tree", "-r", "-z", head).split(b"\0")[:-1]:
+                info, name = entry.split(b"\t", 1)
+                if info.startswith(b"160000 "):
+                    return False
+                tracked.add(os.fsdecode(name))
+            for entry in index.split(b"\0")[:-1]:
+                info, name = entry.split(b"\t", 1)
+                mode, _, stage = info.split()
+                if mode == b"160000" or stage != b"0":
+                    return False
+                tracked.add(os.fsdecode(name))
+            junk = [entry for entry in sorted(checkout.iterdir())
+                    if entry.is_dir() and not entry.is_symlink() and entry.name != ".git"
+                    and (self._junk_tree(entry) or self._is_build(entry))
+                    and not any(name.startswith(entry.name + "/") for name in tracked)]
+            untracked = os.fsdecode(git(checkout, "ls-files", "--others", "-z")).split("\0")
+            paths = {name for name in tracked.union(untracked) if name
+                     and all(name != entry.name and not name.startswith(entry.name + "/") for entry in junk)}
+            patches = self._patches(piece, checkout, head, base, index, paths, bool(missing))
+        except OSError as exc:
+            self.report.failed.append((checkout, str(exc)))
+            return False
+
+        for patch in patches:
+            relative = str(patch.relative_to(piece))
+            if relative not in record["patches"]:
+                record["patches"].append(relative)
+            self.report.patches.append(str(patch))
+        self._save_record(piece.name, record)
+        for entry in junk:
+            if self._junk_tree(entry):
+                self._remove_tree(entry, record, f"regenerable tree: {entry.name}")
+            else:
+                self._build_directory(piece, entry, record)
+        if not self.dry:
+            try:
+                git(checkout, "worktree", "remove", "--force", str(checkout))
+            except OSError as exc:
+                self.report.failed.append((checkout, str(exc)))
+                return False
+        short_branch = branch.removeprefix("refs/heads/")
         record["retired"].append({"path": str(checkout.relative_to(self.workspace)), "repository": str(owner),
-                                  "branch": branch or None})
+                                  "branch": short_branch or None})
         self.report.retired.append(str(checkout))
-        self._log("retired", checkout, f"linked worktree of {owner}" + (f", branch {branch} kept" if branch else "")
-                  + (", patch written" if missing or changed or untracked else ", its repository has its work"))
+        self._log("retired", checkout, f"linked worktree of {owner}" + (f", branch {short_branch} kept"
+                  if short_branch else "") + (", patch written" if patches else ", its repository has its work"))
         return True
 
-    def _patch(self, piece: Path, checkout: Path, owner_head: str, commits: bool, changed: bool,
-               untracked: list[str]) -> Path:
-        """Write what the owner's repository lacks of ``checkout`` beside the
-        piece's results, its modification time the piece's, so the clock
-        does not restart."""
+    def _patches(self, piece: Path, checkout: Path, head: str, base: str, index: bytes,
+                 paths: set[str], missing: bool) -> list[Path]:
+        """Build recovery diffs from exact file bytes and the staged blobs."""
+        git = self._git_checked
         name = "-".join(checkout.relative_to(piece).parts) or checkout.name
         patch = self._inside(piece / f"{name}-worktree.patch")
         if self.dry:
-            return patch
-        parts: list[bytes] = []
-        if commits:
-            base = self._git(checkout, "merge-base", "HEAD", owner_head).stdout.decode().strip() or owner_head
-            parts.append(self._git(checkout, "format-patch", "--stdout", f"{base}..HEAD").stdout)
-        if changed:
-            parts.append(self._git(checkout, "diff", "HEAD").stdout)
-        for name_ in untracked:
-            parts.append(self._git(checkout, "diff", "--no-index", "/dev/null", name_).stdout)
+            status = git(checkout, "status", "--porcelain=v1", "-z", "--untracked-files=no")
+            return [patch] if missing or status or paths - {
+                os.fsdecode(line.split(b"\t", 1)[1]) for line in index.split(b"\0")[:-1]} else []
+        objects = os.fsdecode(git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "objects")).rstrip("\n")
+        with tempfile.TemporaryDirectory() as temp:
+            storage = Path(temp) / "objects"
+            storage.mkdir()
+            env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index"), "GIT_OBJECT_DIRECTORY": str(storage)}
+            alternates = env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+            env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects + (os.pathsep + alternates if alternates else "")
+            git(checkout, "update-index", "-z", "--index-info", env=env, input=index)
+            staged = git(checkout, "write-tree", env=env).decode().strip()
+            git(checkout, "read-tree", "--empty", env=env)
+            entries = []
+            for name_ in sorted(paths):
+                path = checkout / name_
+                if path.parent.resolve() != path.parent:
+                    continue  # a tracked parent directory was replaced by a link
+                try:
+                    info = path.lstat()
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                if stat.S_ISLNK(info.st_mode):
+                    mode = b"120000"
+                    blob = git(checkout, "hash-object", "-w", "--stdin", env=env, input=os.fsencode(os.readlink(path)))
+                elif stat.S_ISREG(info.st_mode):
+                    mode = b"100755" if info.st_mode & stat.S_IXUSR else b"100644"
+                    with path.open("rb") as source:
+                        blob = git(checkout, "hash-object", "-w", "--stdin", env=env, stdin=source)
+                elif stat.S_ISDIR(info.st_mode) and not name_.endswith("/"):
+                    continue  # a tracked file was replaced by a directory
+                else:
+                    raise OSError(f"cannot represent {path} in a git patch")
+                entries.append(mode + b" " + blob.strip() + b"\t" + os.fsencode(name_) + b"\0")
+            git(checkout, "update-index", "-z", "--index-info", env=env, input=b"".join(entries))
+            tree = git(checkout, "write-tree", env=env).decode().strip()
+
+            head_tree = git(checkout, "rev-parse", f"{head}^{{tree}}").decode().strip()
+            patches = []
+            if missing or tree != head_tree or staged != head_tree:
+                summary = git(checkout, "log", "--format=%h %s", f"{base}..{head}") if missing else b""
+                patches.append((patch, self._diff(checkout, base, tree, summary, env)))
+            if staged not in (head_tree, tree):
+                staged_patch = patch.with_name(f"{patch.stem}-staged.patch")
+                patches.append((staged_patch, self._diff(checkout, head, staged, b"", env)))
         stamp = newest(piece)
-        patch.write_bytes(b"".join(parts))
-        os.utime(patch, (stamp, stamp))
+        for path, data in patches:
+            with tempfile.NamedTemporaryFile(dir=piece) as temporary:
+                temporary.write(data)
+                temporary.flush()
+                os.utime(temporary.name, (stamp, stamp))
+                os.fsync(temporary.fileno())
+                try:
+                    os.link(temporary.name, path)
+                except FileExistsError:
+                    if path.is_symlink() or path.read_bytes() != data:
+                        raise
+        return [path for path, _data in patches]
+
+    def _diff(self, checkout: Path, base: str, tree: str, summary: bytes, env: dict[str, str]) -> bytes:
+        git = self._git_checked
+        diff = git(checkout, "diff", "--binary", "--no-renames", "--no-textconv", "--no-ext-diff",
+                   "--no-color", "--src-prefix=a/", "--dst-prefix=b/", base, tree, "--", env=env)
+        patch = f"Base-commit: {base}\n".encode() + summary + b"\n" + diff
+        git(checkout, "read-tree", base, env=env)
+        git(checkout, "apply", "--cached", "--allow-empty", "--whitespace=nowarn", env=env, input=patch)
+        if git(checkout, "write-tree", env=env).decode().strip() != tree:
+            raise OSError(f"recovery patch does not reconstruct the expected tree for {checkout}")
         return patch
 
     # --- days 60 and 90 ---------------------------------------------------
@@ -708,10 +791,13 @@ class Cleanup:
         record = self._record(entry.name)
         if age >= self.ages.gzip and not record.get("gzipped"):
             self._gzip(entry)
-            record["gzipped"] = _date(self.now)
-            self._save_record(entry.name, record)
+            record = self._record(entry.name)
             self.report.gzipped.append(entry.name)
         if age >= self.ages.tar:
+            target = entry.with_name(f"{entry.name}.tar")
+            if os.path.lexists(target):
+                self.report.left.append((entry, f"{target} already exists in the archive"))
+                return
             self._tar(entry)
             record["tarred"] = _date(self.now)
             self._save_record(entry.name, record)
@@ -727,11 +813,13 @@ class Cleanup:
         old = self._inside(piece.with_name(f".{piece.name}.cleanup-old"))
         if new.exists():
             shutil.rmtree(new)
-        for root, dirs, files in os.walk(piece):
+        for root, dirs, files in os.walk(piece, onerror=_walk_error):
             here = Path(root)
+            links = [name for name in dirs if (here / name).is_symlink()]
+            dirs[:] = [name for name in dirs if name not in links]
             mirror = new / here.relative_to(piece)
             mirror.mkdir(parents=True, exist_ok=True)
-            for name in files:
+            for name in files + links:
                 source = here / name
                 # Every name gains `.gz`: one name per file, whatever it was.
                 target = mirror / f"{name}.gz"
@@ -741,18 +829,26 @@ class Cleanup:
                     if not os.path.isabs(link) and pointed.is_file():
                         link += ".gz"
                     target.symlink_to(link)
-                    stat = source.lstat()
-                    os.utime(target, (stat.st_atime, stat.st_mtime), follow_symlinks=False)
+                    info = source.lstat()
+                    os.utime(target, (info.st_atime, info.st_mtime), follow_symlinks=False)
                     continue
-                stat = source.lstat()
+                info = source.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    raise OSError(f"cannot gzip non-regular file {source}")
                 # "x": the staging tree never has a file written over.
                 with source.open("rb") as raw, open(target, "xb") as out, \
-                        gzip.GzipFile(fileobj=out, mode="wb", mtime=int(stat.st_mtime), filename="") as packed:
+                        gzip.GzipFile(fileobj=out, mode="wb", mtime=int(info.st_mtime), filename="") as packed:
                     shutil.copyfileobj(raw, packed, 1 << 20)
                 shutil.copymode(source, target)
-                os.utime(target, (stat.st_atime, stat.st_mtime))
+                os.utime(target, (info.st_atime, info.st_mtime))
         os.rename(piece, old)
         os.rename(new, piece)
+        self._finish_gzip(piece, old)
+
+    def _finish_gzip(self, piece: Path, old: Path) -> None:
+        record = self._record(piece.name)
+        record.setdefault("gzipped", _date(self.now))
+        self._save_record(piece.name, record)
         shutil.rmtree(old)
 
     def _tar(self, piece: Path) -> None:
@@ -767,7 +863,10 @@ class Cleanup:
         with tarfile.open(staged, "w") as archive:
             archive.add(piece, arcname=piece.name)
         os.utime(staged, (stamp, stamp))
-        os.rename(staged, tar)
+        if not self._tar_covers(staged, piece):
+            raise OSError(f"archive does not cover {piece}")
+        os.link(staged, tar)
+        staged.unlink()
         shutil.rmtree(piece)
 
     def _recover(self) -> None:
@@ -780,22 +879,75 @@ class Cleanup:
             name = entry.name
             if name.startswith(".") and name.endswith(".cleanup-new"):
                 piece = self.area / name[1:-len(".cleanup-new")]
-                old = self.area / f".{piece.name}.cleanup-old"
-                if old.exists() and not piece.exists():
-                    os.rename(entry, piece)
-                    shutil.rmtree(old)
-                elif not old.exists():
+                if not piece.with_name(f".{piece.name}.cleanup-old").exists():
                     shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
             elif name.startswith(".") and name.endswith(".cleanup-old"):
                 piece = self.area / name[1:-len(".cleanup-old")]
-                if piece.exists():
-                    shutil.rmtree(entry)
-                elif not (self.area / f".{piece.name}.cleanup-new").exists():
+                new = piece.with_name(f".{piece.name}.cleanup-new")
+                if not piece.exists() and not new.exists():
                     os.rename(entry, piece)
+                else:
+                    if not piece.exists():
+                        os.rename(new, piece)
+                    self._finish_gzip(piece, entry)
             elif name.startswith(".") and name.endswith(".tar.tmp"):
                 entry.unlink()
-            elif name.endswith(".tar") and (self.area / name[:-4]).is_dir():
-                shutil.rmtree(self.area / name[:-4])
+            elif name.endswith(".tar") and (piece := self.area / name[:-4]).is_dir():
+                if not piece.is_symlink() and self._tar_covers(entry, piece):
+                    shutil.rmtree(piece)
+
+    @staticmethod
+    def _piece_name(path: Path) -> str | None:
+        if path.is_symlink():
+            return None
+        if path.is_dir():
+            return path.name
+        if path.suffix == ".tar" and path.is_file():
+            with contextlib.suppress(OSError, tarfile.TarError):
+                with tarfile.open(path, "r:") as archive:
+                    root = archive.next()
+                    if root is not None and root.isdir() and root.name == path.stem:
+                        return root.name
+        return None
+
+    @staticmethod
+    def _tar_covers(path: Path, piece: Path) -> bool:
+        """Every entry still in the directory has its bytes in the published tar."""
+        if path.is_symlink() or not path.is_file():
+            return False
+        try:
+            with tarfile.open(path, "r:") as archive:
+                members = {member.name: member for member in archive}
+                if piece.name not in members or not members[piece.name].isdir():
+                    return False
+
+                for root, dirs, files in os.walk(piece, onerror=_walk_error):
+                    for name in dirs + files:
+                        current = Path(root) / name
+                        member = members.get(str(current.relative_to(piece.parent)))
+                        if member is None or member.mode != stat.S_IMODE(current.lstat().st_mode):
+                            return False
+                        if current.is_symlink():
+                            if not member.issym() or member.linkname != os.readlink(current):
+                                return False
+                        elif current.is_dir():
+                            if not member.isdir():
+                                return False
+                        elif current.is_file():
+                            packed = archive.extractfile(member)
+                            if packed is None or (member.isfile() and member.size != current.stat().st_size):
+                                return False
+                            with packed, current.open("rb") as plain:
+                                while chunk := plain.read(1 << 20):
+                                    if packed.read(len(chunk)) != chunk:
+                                        return False
+                                if packed.read(1):
+                                    return False
+                        else:
+                            return False
+        except (OSError, tarfile.TarError, KeyError):
+            return False
+        return True
 
     # --- the log and the indexes -----------------------------------------
 
@@ -808,12 +960,12 @@ class Cleanup:
             stream.write("".join(f"{line}\n" for line in self.report.lines))
 
     def _stage(self, path: Path) -> str:
-        if path.suffix == ".tar":
+        if path.is_file() and path.suffix == ".tar":
             return "tarred"
         return "gzipped" if self._record(path.name).get("gzipped") else "archived"
 
     def _files(self, path: Path) -> list[tuple[str, int]]:
-        if path.suffix == ".tar":
+        if path.is_file() and path.suffix == ".tar":
             with tarfile.open(path) as archive:
                 return [(member.name, member.size) for member in archive.getmembers() if member.isfile()]
         out = []
@@ -841,11 +993,15 @@ class Cleanup:
         for path in sorted(self.area.iterdir()):
             if path.name.startswith(".") or path.name in _OWN_FILES or path.name in (RECORDS, DESCRIPTIONS):
                 continue
-            if not (path.is_dir() or path.suffix == ".tar"):
+            name = self._piece_name(path)
+            if name is None:
                 continue
-            name = path.name[:-4] if path.suffix == ".tar" else path.name
             record = self._record(name)
-            files = self._files(path)
+            try:
+                files = self._files(path)
+            except (OSError, tarfile.TarError) as exc:
+                self.report.failed.append((path, str(exc)))
+                continue
             lines += [f"## {name}", "",
                       f"- stage: {self._stage(path)}",
                       f"- path: {path}",
@@ -931,7 +1087,7 @@ class Cleanup:
         for path in sorted(self.area.iterdir()):
             if path.name.startswith(".") or path.name in _OWN_FILES or path.name in (RECORDS, DESCRIPTIONS):
                 continue
-            name = path.name[:-4] if path.suffix == ".tar" else path.name
-            if (path.is_dir() or path.suffix == ".tar") and not (self.area / DESCRIPTIONS / f"{name}.md").is_file():
+            name = self._piece_name(path)
+            if name is not None and not (self.area / DESCRIPTIONS / f"{name}.md").is_file():
                 out.append(path)
         return out

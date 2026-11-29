@@ -848,8 +848,10 @@ directory and its subagent runs' alone, and each of their records, from the
 first file to the last: a chat any process is in is skipped, and one opened
 while it rotates waits for it. Then it takes every file under `var/log/` whose
 own modification time falls in AGE, except a file already compressed and
-anything under `var/log/archive/`, each only while it can hold it alone: every
-log writer holds its log shared, so a log is never unlinked under a writer.
+anything under `var/log/archive/` or `var/log/schedule/`. Scheduled logs stay
+live for cron's append redirection. Rotation holds each selected log
+exclusively while moving it. A chat with files left live after a partial
+rotation is eligible for retry.
 In a home that holds sessions of the layout before one directory per chat,
 `js rotate` and `js cleanup` of the home's workspaces do nothing and say why
 in one line.
@@ -875,9 +877,11 @@ first and says so in one line on stderr, as does anything that loads or
 appends to the conversation; a rotated log is put back when it is next
 written.
 
-`js rotate --restore` puts every archived file back; `js rotate --restore
-SESSION` puts back every file of that chat's directory, its subagent runs'
-included. `--dry-run` lists what it would restore.
+`js rotate --restore` puts back rotated files from the `sessions/` and
+`log/` branches of the archive. `js rotate --restore SESSION` puts back
+files from a single chat and its subagent runs. A damaged archive stays in
+place and restore continues with the other files. `--dry-run` lists what it
+would restore.
 `js rotate --extra KEY=VALUE` sets `ROTATE_*` for one run, as `JS_ROTATE_AGE`
 and the other env names do.
 

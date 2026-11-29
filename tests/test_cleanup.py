@@ -223,18 +223,23 @@ def test_a_piece_past_ninety_days_reaches_the_last_stage_in_one_run(spaces):
     assert (area / "sdcpp-bench.tar").is_file() and not (area / "sdcpp-bench").exists()
 
 
-def test_an_interrupted_gzip_swap_is_finished(spaces):
+@pytest.mark.parametrize("already_swapped", [False, True])
+def test_an_interrupted_gzip_swap_is_finished(spaces, already_swapped):
     workspace, area = spaces
     old = area / ".piece.cleanup-old"
-    new = area / ".piece.cleanup-new"
+    new = area / ("piece" if already_swapped else ".piece.cleanup-new")
     old.mkdir(parents=True)
     (old / "a.txt").write_text("a\n")
     new.mkdir()
     (new / "a.txt.gz").write_bytes(gzip.compress(b"a\n"))
 
-    run(workspace, area)
+    age(new, 80)
+    run(workspace, area, days=20)
 
-    assert (area / "piece" / "a.txt.gz").is_file()
+    with tarfile.open(area / "piece.tar") as packed:
+        member = packed.extractfile("piece/a.txt.gz")
+        assert gzip.decompress(member.read()) == b"a\n"
+        assert "piece/a.txt.gz.gz" not in packed.getnames()
     assert not old.exists() and not new.exists()
 
 
@@ -263,6 +268,49 @@ def test_an_interrupted_tar_is_finished_or_undone(spaces):
 
     assert (area / "done.tar").is_file() and not (area / "done").exists()
     assert (area / "half").is_dir() and not (area / ".half.tar.tmp").exists()
+
+
+def test_directories_named_like_tarballs_are_preserved(spaces):
+    workspace, area = spaces
+    for name in ("study", "study.tar"):
+        piece = workspace / name
+        piece.mkdir()
+        (piece / "notes").write_text(name)
+
+    run(workspace, area, days=40)
+    run(workspace, area, days=45)
+
+    assert {path.name for path in cleanup.Cleanup(workspace, AGES, archive=area).undescribed()} == {
+        "study", "study.tar",
+    }
+    for name in ("study", "study.tar"):
+        assert (area / name / "notes").read_text() == name
+    run(workspace, area, days=100)
+    run(workspace, area, days=100)
+    for name in ("study", "study.tar"):
+        with tarfile.open(area / f"{name}.tar") as packed:
+            assert gzip.decompress(packed.extractfile(f"{name}/notes.gz").read()) == name.encode()
+
+
+@pytest.mark.parametrize("valid_tar", [False, True])
+def test_a_tar_without_the_current_bytes_does_not_remove_the_directory(spaces, valid_tar):
+    workspace, area = spaces
+    piece = area / "study"
+    piece.mkdir(parents=True)
+    notes = piece / "notes"
+    notes.write_text("old")
+    path = area / "study.tar"
+    if valid_tar:
+        with tarfile.open(path, "w") as packed:
+            packed.add(piece, arcname="study")
+    else:
+        path.write_bytes(b"interrupted")
+    notes.write_text("new")
+
+    run(workspace, area)
+
+    assert notes.read_text() == "new"
+    assert path.is_file()
 
 
 def test_nothing_outside_the_workspace_and_archive_is_touched(spaces, tmp_path):
@@ -323,6 +371,76 @@ def test_a_worktree_with_work_its_repository_lacks_is_patched_then_retired(space
     assert not (owner / ".git" / "worktrees" / "sd").exists()
     assert "agent" in _git("-C", str(owner), "branch", "--list", "agent")
     assert report.retired == [str(checkout)]
+
+
+def test_a_recovery_patch_reconstructs_the_worktree_and_staged_bytes(spaces, tmp_path):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    binary = checkout / "tracked.bin"
+    binary.write_bytes(b"committed\0bytes")
+    _git("-C", str(checkout), "add", binary.name)
+    _git("-C", str(checkout), "commit", "-qm", "add a binary")
+    binary.write_bytes(b"staged\0bytes")
+    _git("-C", str(checkout), "add", binary.name)
+    binary.write_bytes(b"worktree\0bytes")
+    (checkout / "main.c").write_bytes(b"int main(void) { return 2; }\r\n")
+    (checkout / ".gitignore").write_text("*.bin\n")
+    (checkout / "new binary.bin").write_bytes(bytes(range(256)))
+    (checkout / "empty").touch()
+    (checkout / "link").symlink_to("new binary.bin")
+    (checkout / "script").write_text("#!/bin/sh\n")
+    (checkout / "script").chmod(0o755)
+    expected = {name: (checkout / name).read_bytes()
+                for name in ("tracked.bin", "main.c", "tune.h", "new binary.bin", "empty", ".gitignore", "script")}
+
+    report = run(workspace, area, days=40)
+
+    assert not report.failed
+    assert not checkout.exists()
+    recovery = tmp_path / "recovery"
+    _git("clone", "-q", str(owner), str(recovery))
+    patch = area / "sd-bench" / "sd-worktree.patch"
+    _git("-C", str(recovery), "apply", str(patch))
+    assert {name: (recovery / name).read_bytes() for name in expected} == expected
+    assert os.readlink(recovery / "link") == "new binary.bin"
+    assert (recovery / "script").stat().st_mode & 0o111
+
+    _git("-C", str(recovery), "checkout", "-q", "--force", "origin/agent")
+    _git("-C", str(recovery), "apply", "--cached", str(patch.with_name("sd-worktree-staged.patch")))
+    assert subprocess.check_output(["git", "-C", str(recovery), "show", ":tracked.bin"]) == b"staged\0bytes"
+
+
+def test_failed_patch_generation_leaves_the_worktree_in_place(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    original_git = cleanup.Cleanup._git
+
+    def failing_git(directory, *args, **kwargs):
+        if args[0] == "diff":
+            return subprocess.CompletedProcess(args, 128, b"", b"cannot read object")
+        return original_git(directory, *args, **kwargs)
+
+    monkeypatch.setattr(cleanup.Cleanup, "_git", staticmethod(failing_git))
+    before = snapshot(checkout)
+    report = run(workspace, area, days=40)
+
+    assert report.failed and not report.retired
+    assert snapshot(checkout) == before
+    assert str(checkout) in _git("-C", str(owner), "worktree", "list")
+    assert not list(area.rglob("*.patch"))
+
+
+def test_a_detached_worktree_with_unreferenced_commits_stays_live(spaces, tmp_path):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    _git("-C", str(checkout), "checkout", "-q", "--detach")
+    _git("-C", str(owner), "branch", "-D", "agent")
+    head = _git("-C", str(checkout), "rev-parse", "HEAD")
+
+    report = run(workspace, area, days=40)
+
+    assert not report.retired
+    assert _git("-C", str(checkout), "rev-parse", "HEAD") == head
 
 
 def test_a_worktree_its_repository_already_has_is_retired_without_a_patch(spaces, tmp_path):
