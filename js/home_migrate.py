@@ -46,7 +46,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -179,6 +179,7 @@ class Step:
     lines: list = field(default_factory=list)
     source_inode: int | None = None
     source_device: int | None = None
+    index_tracked: bool = False
 
 
 @dataclass
@@ -290,6 +291,7 @@ class _Planner:
         self.layer = layer
         self.plan = Plan(layer, journal)
         self.moves: list[tuple[Path, Path]] = []
+        self._move_identities: dict[Path, dict[str, int]] = {}
         self._relocations: list[tuple[Path, Path | None]] = []
         self._made: set[Path] = set()     # made by a mkdir or a link, or the journal's
         self._links: set[Path] = set()    # made by a link
@@ -312,7 +314,8 @@ class _Planner:
             rb"""(?P<quote>["'])(?=:*(?:""" + path_start + rb"""))(?P<body>(?:(?!(?P=quote))[^\r\n])*)(?P=quote)"""
         )
         self._quoted_reference = re.compile(base + rb"(?P<relative>.*)")
-        self._path_separator = re.compile(rb":(?=(?P<known>" + known_path + rb")|/|~/|\.\.?/)")
+        self._known_separator = re.compile(rb":(?=" + known_path + rb")")
+        self._path_separator = re.compile(rb":(?=/|~/|\.\.?/)")
 
     # The picture.
 
@@ -385,8 +388,9 @@ class _Planner:
 
     def _move(self, source: Path, target: Path, *, empty: bool = False) -> None:
         info = source.lstat()
-        self._add(Step("move", str(source), str(target), before="empty" if empty else "",
-                       source_inode=info.st_ino, source_device=info.st_dev))
+        identity = {"source_inode": info.st_ino, "source_device": info.st_dev}
+        self._move_identities[target] = identity
+        self._add(Step("move", str(source), str(target), before="empty" if empty else "", **identity))
         self.moves.append((source, target))
         self._relocations.append((source, target))
         self._gone.add(source)
@@ -545,25 +549,36 @@ class _Planner:
             for found in self._reference.finditer(data, cursor, quote.start()):
                 yield found, False
             start, end = quote.span("body")
-            for separator in self._path_separator.finditer(data, start, end):
-                if not separator.group("known") and self._literal_colon(data, start, separator.end()):
-                    continue
-                if found := self._quoted_reference.fullmatch(data, start, separator.start()):
-                    yield found, True
+            for separator in self._known_separator.finditer(data, start, end):
+                yield from self._quoted_paths(data, start, separator.start())
                 start = separator.end()
-            if found := self._quoted_reference.fullmatch(data, start, end):
-                yield found, True
+            yield from self._quoted_paths(data, start, end)
             cursor = quote.end()
         for found in self._reference.finditer(data, cursor):
             yield found, False
 
+    def _quoted_paths(self, data: bytes, start: int, end: int) -> Iterator[tuple[re.Match[bytes], bool]]:
+        whole = self._quoted_reference.fullmatch(data, start, end)
+        if whole is not None and self._reference_exists(whole):
+            yield whole, True
+            return
+        for separator in self._path_separator.finditer(data, start, end):
+            if self._literal_colon(data, start, separator.end()):
+                continue
+            if found := self._quoted_reference.fullmatch(data, start, separator.start()):
+                yield found, True
+            start = separator.end()
+        if found := self._quoted_reference.fullmatch(data, start, end):
+            yield found, True
+
     def _literal_colon(self, data: bytes, start: int, end: int) -> bool:
         """An on-disk path component can end in a colon, even inside a quoted list."""
         found = self._quoted_reference.fullmatch(data, start, end)
-        if found is None:
-            return False
+        return found is not None and self._reference_exists(found)
+
+    def _reference_exists(self, found: re.Match[bytes]) -> bool:
         layer = self._prefix_layers[found.group("base")]
-        return os.path.lexists(layer.root / os.fsdecode(found.group("relative")))
+        return os.path.lexists(layer.root / os.fsdecode(found.group("relative")).lstrip("/"))
 
     def references(self, data: bytes) -> tuple[list[list], list[int], list[tuple[int, str]]]:
         """The edits that make ``data`` name the current layout where it names
@@ -597,7 +612,7 @@ class _Planner:
     def _rewrite(self, later: Path, edits: list[list], lines: list[int], data: bytes) -> None:
         if edits:
             self._add(Step("rewrite", str(later), before=_sha(data), after=_sha(_apply_edits(data, edits)),
-                           edits=edits, lines=lines))
+                           edits=edits, lines=lines, **self._move_identities.get(later, {})))
 
     def text_file(self, now: Path, later: Path) -> None:
         """Plan the rewrite of the text file now at ``now``, at ``later`` after the moves."""
@@ -634,7 +649,7 @@ class _Planner:
             still = Path(os.path.normpath(later.parent / target)) == moved
             new = target if still else os.path.relpath(moved, later.parent)
         if new != target:
-            self._add(Step("relink", str(later), new, before=target))
+            self._add(Step("relink", str(later), new, before=target, **self._move_identities.get(later, {})))
 
     def _map_reference(self, text: str) -> str | None:
         """The absolute path ``text``, under this layer or the home, as the
@@ -786,13 +801,14 @@ class _Planner:
         if (not _real_dir(old.parent) or old.is_symlink() or not old.is_file() or later is None or later == old
                 or not _real_dir(self.layer.root / "sessions")):
             return
-        for member in _index_files(old):
-            if member.is_symlink():
-                self.plan.blocked.append((member, msgs.MIGRATE_INDEX_PATH.text(path=member)))
-                return
+        for database in (old, later):
+            for member in _index_files(database):
+                if member.is_symlink():
+                    self.plan.blocked.append((member, msgs.MIGRATE_INDEX_PATH.text(path=member)))
+                    return
         root = os.path.realpath(self.layer.root)
         before, after = os.path.join(root, "sessions") + "/", os.path.join(root, "var", "sessions") + "/"
-        self._add(Step("index", str(later), after, before=before))
+        self._add(Step("index", str(later), after, before=before, index_tracked=True))
 
     def _theme(self) -> None:
         """Say so when the home's jsrc picks a theme the migrated home will not have."""
@@ -979,7 +995,7 @@ def _apply_edits(data: bytes, edits: list[list]) -> bytes:
     return bytes(out + data[cursor:])
 
 
-def _replace_file(path: Path, data: bytes) -> None:
+def _replace_file(path: Path, data: bytes, record: Callable[[Path], None] | None = None) -> None:
     """Write ``data`` over ``path``, keeping its mode and times: by a rename,
     or in place when the file has other hard links, which keep it."""
     info = os.stat(path)
@@ -991,10 +1007,11 @@ def _replace_file(path: Path, data: bytes) -> None:
             os.fsync(stream.fileno())
         os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
         return
-    _stage_bytes(path, data, info.st_mode & 0o7777, (info.st_atime_ns, info.st_mtime_ns))
+    _stage_bytes(path, data, info.st_mode & 0o7777, (info.st_atime_ns, info.st_mtime_ns), record)
 
 
-def _stage_bytes(path: Path, data: bytes, mode: int, times: tuple[int, int] | None = None) -> None:
+def _stage_bytes(path: Path, data: bytes, mode: int, times: tuple[int, int] | None = None,
+                 record: Callable[[Path], None] | None = None) -> None:
     staged = path.with_name(f".{path.name}.migrate-{secrets.token_hex(4)}")
     fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -1005,6 +1022,8 @@ def _stage_bytes(path: Path, data: bytes, mode: int, times: tuple[int, int] | No
             if times is not None:
                 os.utime(stream.fileno(), ns=times)
             os.fsync(stream.fileno())
+        if record is not None:
+            record(staged)
         os.replace(staged, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -1024,10 +1043,16 @@ def _keep(journal: Path, index: int, path: Path, data: bytes) -> None:
         _stage_bytes(kept, data, 0o600)
 
 
-def _relink(path: Path, target: str) -> None:
+def _relink(path: Path, target: str, record: Callable[[Path], None] | None = None) -> None:
     staged = path.with_name(f".{path.name}.migrate-{secrets.token_hex(4)}")
     os.symlink(target, staged)
-    os.replace(staged, path)
+    try:
+        if record is not None:
+            record(staged)
+        os.replace(staged, path)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def _rename(source: Path, target: Path, *, onto_empty: bool = False) -> None:
@@ -1068,8 +1093,8 @@ def _index_changes(journal: Path, index: int) -> Path:
     return journal / f"index-{index:05d}.json"
 
 
-def _index_identity(database: Path) -> list[int]:
-    info = database.stat()
+def _identity(path: Path) -> list[int]:
+    info = path.lstat()
     return [info.st_dev, info.st_ino]
 
 
@@ -1078,10 +1103,11 @@ def _replay_index(database: Path, changes: Path, *, undoing: bool) -> None:
     record = json.loads(changes.read_bytes())
     if not record["rows"]:
         return
-    if _index_identity(database) != record["database"]:
+    if _identity(database) != record["database"]:
         if undoing:
             return  # js rebuilt this cache after migration.
         raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+    _check_index_paths(database, changes)
     with _open_index(database) as connection:
         rows = ((before, row, after) if undoing else (after, row, before)
                 for row, before, after in record["rows"])
@@ -1136,12 +1162,14 @@ def _apply_index(path: Path, step: Step, backup: Path, changes: Path) -> None:
         except (InvalidIndex, sqlite3.DatabaseError) as exc:
             if not _malformed_index(exc):
                 raise
+            _check_index_paths(path, backup, changes)
             backup.mkdir(parents=True)
             msgs.warn(msgs.MIGRATE_INDEX_ASIDE, path=path, backup=backup, why=exc)
         else:
+            _check_index_paths(path, backup, changes)
             with _open_index(path) as connection:
                 rows = _reroot(connection, step.before, step.target)
-                record = {"database": _index_identity(path), "rows": rows}
+                record = {"database": _identity(path), "rows": rows}
                 # A retry sees this before it can observe a committed SQLite update.
                 _stage_bytes(changes, json.dumps(record).encode("ascii"), 0o600)
                 archive._fsync_dir(changes.parent)
@@ -1151,7 +1179,7 @@ def _apply_index(path: Path, step: Step, backup: Path, changes: Path) -> None:
             _rename(member, backup / member.name)
 
 
-def _undo_index(path: Path, backup: Path, changes: Path, *, applied: bool) -> None:
+def _undo_index(path: Path, backup: Path, changes: Path, *, may_have_changed: bool) -> None:
     if changes.is_file():
         _check_index_paths(path, changes)
         if path.is_file():
@@ -1166,16 +1194,37 @@ def _undo_index(path: Path, backup: Path, changes: Path, *, applied: bool) -> No
         # Publish the restored database after its sidecars are back.
         for saved, member in members:
             _rename(saved, member)
-    elif applied:
+    elif may_have_changed:
         msgs.warn(msgs.MIGRATE_INDEX_UNTRACKED, path=path)
 
 
-def _check_move_source(step: Step, path: Path) -> None:
+def _replacement_record(step: Step, journal: Path, target: Path) -> Path:
+    return journal / f"inode-{step.source_device}-{step.source_inode}-{_sha(os.fsencode(target))}.json"
+
+
+def _check_move_source(step: Step, path: Path, journal: Path, target: Path) -> None:
     if step.source_inode is None:
         return
-    info = path.lstat()
-    if info.st_ino != step.source_inode or (step.source_device is not None and info.st_dev != step.source_device):
-        raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+    device, inode = _identity(path)
+    if inode == step.source_inode and (step.source_device is None or device == step.source_device):
+        return
+    record = _replacement_record(step, journal, target)
+    if record.is_file() and [device, inode] in json.loads(record.read_bytes()):
+        return
+    raise Changed(msgs.MIGRATE_MOVE_CHANGED.text(path=path))
+
+
+def _record_replacement(step: Step, path: Path, journal: Path) -> Callable[[Path], None]:
+    """Publish both inode identities before replacing a moved entry."""
+    record = _replacement_record(step, journal, path)
+
+    def save(staged: Path) -> None:
+        _check_move_source(step, path, journal, path)
+        data = json.dumps([_identity(path), _identity(staged)]).encode("ascii")
+        _stage_bytes(record, data, 0o600)
+        archive._fsync_dir(record.parent)
+
+    return save
 
 
 def apply(step: Step, index: int, journal: Path) -> None:
@@ -1185,10 +1234,12 @@ def apply(step: Step, index: int, journal: Path) -> None:
     if kind in ("move", "aside"):
         target = Path(step.target)
         if os.path.lexists(path):
-            _check_move_source(step, path)
+            _check_move_source(step, path, journal, target)
             _rename(path, target, onto_empty=step.before == "empty")
         elif os.path.lexists(target):
-            _check_move_source(step, target)
+            if kind == "move" and step.source_inode is None:
+                raise StepFailed(msgs.MIGRATE_MOVE_UNTRACKED.text(source=path, target=target))
+            _check_move_source(step, target, journal, target)
         else:
             raise StepFailed(msgs.MIGRATE_FAIL_GONE.text(path=path))
     elif kind == "mkdir":
@@ -1208,12 +1259,15 @@ def apply(step: Step, index: int, journal: Path) -> None:
         elif not (path.is_symlink() and os.readlink(path) == step.target):
             raise StepFailed(msgs.MIGRATE_FAIL_TAKEN.text(path=path))
     elif kind == "relink":
+        _check_move_source(step, path, journal, path)
         current = os.readlink(path)
         if current == step.before:
-            _relink(path, step.target)
+            record = _record_replacement(step, path, journal) if step.source_inode is not None else None
+            _relink(path, step.target, record)
         elif current != step.target:
             raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
     elif kind == "rewrite":
+        _check_move_source(step, path, journal, path)
         data = path.read_bytes()
         if _sha(data) == step.after:
             return
@@ -1223,7 +1277,11 @@ def apply(step: Step, index: int, journal: Path) -> None:
                 raise Changed(msgs.MIGRATE_REWRITE_UNRESOLVED.text(backup=kept))
             raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
         _keep(journal, index, path, data)
-        _replace_file(path, _apply_edits(data, step.edits))
+        replacement = _apply_edits(data, step.edits)
+        if step.source_inode is None:
+            _replace_file(path, replacement)
+        else:
+            _replace_file(path, replacement, _record_replacement(step, path, journal))
     elif kind == "index":
         _apply_index(path, step, _index_backup(journal, index), _index_changes(journal, index))
     else:
@@ -1240,21 +1298,20 @@ def undo(step: Step, index: int, journal: Path, *, applied: bool) -> str | None:
         restore_empty = step.before == "empty"
         if source_exists and target_exists:
             if restore_empty and _real_dir(target) and _is_empty(target):
-                _check_move_source(step, path)
+                _check_move_source(step, path, journal, target)
                 return None
             return msgs.MIGRATE_FAIL_TAKEN.text(path=path)
         if target_exists:
-            if not applied or restore_empty:
-                if step.kind == "move" and step.source_inode is None:
-                    return msgs.MIGRATE_FAIL_CHANGED.text()
-                _check_move_source(step, target)
+            if kind == "move" and step.source_inode is None:
+                return msgs.MIGRATE_MOVE_UNTRACKED.text(source=path, target=target)
+            _check_move_source(step, target, journal, target)
             _rename(target, path)
         elif not source_exists:
             if applied or step.source_inode is not None:
                 return msgs.MIGRATE_FAIL_GONE.text(path=path)
             return None
-        elif not applied or restore_empty:
-            _check_move_source(step, path)
+        else:
+            _check_move_source(step, path, journal, target)
         if restore_empty:
             target.mkdir()
     elif kind == "mkdir":
@@ -1271,11 +1328,14 @@ def undo(step: Step, index: int, journal: Path, *, applied: bool) -> str | None:
         elif applied and os.path.lexists(path):
             return msgs.MIGRATE_FAIL_CHANGED.text()
     elif kind == "relink":
+        _check_move_source(step, path, journal, path)
         if path.is_symlink() and os.readlink(path) == step.target:
-            _relink(path, step.before)
+            record = _record_replacement(step, path, journal) if step.source_inode is not None else None
+            _relink(path, step.before, record)
         elif applied and not (path.is_symlink() and os.readlink(path) == step.before):
             return msgs.MIGRATE_FAIL_CHANGED.text()
     elif kind == "rewrite":
+        _check_move_source(step, path, journal, path)
         data = path.read_bytes()
         if _sha(data) == step.before:
             return None
@@ -1287,9 +1347,13 @@ def undo(step: Step, index: int, journal: Path, *, applied: bool) -> str | None:
         original = kept.read_bytes()
         if _sha(original) != step.before:
             return msgs.MIGRATE_FAIL_CHANGED.text()
-        _replace_file(path, original)
+        if step.source_inode is None:
+            _replace_file(path, original)
+        else:
+            _replace_file(path, original, _record_replacement(step, path, journal))
     elif kind == "index":
-        _undo_index(path, _index_backup(journal, index), _index_changes(journal, index), applied=applied)
+        _undo_index(path, _index_backup(journal, index), _index_changes(journal, index),
+                    may_have_changed=applied or not step.index_tracked)
     return None
 
 

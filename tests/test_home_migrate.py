@@ -728,3 +728,162 @@ def test_sidecar_added_after_plan_can_be_reverted_without_opening_the_index(laye
     assert home_migrate.revert(layer) == 0
     assert (layer.root / "cache/sessions.sqlite").is_file()
     assert outside.read_text() == "unrelated"
+
+
+def test_legacy_unmarked_move_resume_refuses_a_replacement(layer, monkeypatch):
+    source = layer.root / "commands"
+    target = layer.root / "etc/commands"
+    saved = layer.root / "saved-commands"
+    apply = home_migrate.apply
+    write_plan = home_migrate._write_plan
+
+    def legacy_plan(plan):
+        for step in plan.steps:
+            if step.kind == "move" and step.path == str(source):
+                step.source_inode = step.source_device = None
+        write_plan(plan)
+
+    def stop_after_move(step, index, journal):
+        apply(step, index, journal)
+        if step.kind == "move" and step.path == str(source):
+            target.rename(saved)
+            _write(target / "unrelated", "replacement")
+            raise OSError("stopped before marking")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_write_plan", legacy_plan)
+        patch.setattr(home_migrate, "apply", stop_after_move)
+        assert home_migrate.run(layer) == 1
+
+    assert home_migrate.run(layer) == 1
+    assert (target / "unrelated").read_text() == "replacement"
+    assert not home_migrate.journals(layer)[0].complete
+    target.rename(layer.root / "replacement-commands")
+    saved.rename(source)
+    assert home_migrate.run(layer) == 0
+    assert (target / "go.md").is_file()
+
+
+def test_revert_checks_the_identity_of_a_completed_move(layer):
+    assert home_migrate.run(layer) == 0
+    source = layer.root / "commands"
+    target = layer.root / "etc/commands"
+    saved = target.rename(layer.root / "saved-commands")
+    _write(target / "unrelated", "replacement")
+
+    assert home_migrate.revert(layer) == 1
+    assert (target / "unrelated").read_text() == "replacement"
+    assert not source.exists()
+    target.rename(layer.root / "replacement-commands")
+    saved.rename(target)
+    assert home_migrate.revert(layer) == 0
+    assert (source / "go.md").is_file()
+
+
+def test_existing_destination_index_sidecar_is_refused_before_moves(layer, tmp_path):
+    outside = _write(tmp_path / "outside-wal", "unrelated")
+    sidecar = paths.cache_root() / "sessions.sqlite-wal"
+    sidecar.symlink_to(outside)
+    before = manifest(layer.root)
+    assert home_migrate.run(layer) == 1
+    assert manifest(layer.root) == before
+    sidecar.unlink()
+    assert home_migrate.run(layer) == 0
+    assert outside.read_text() == "unrelated"
+
+
+def test_index_sidecar_is_checked_again_after_probe(layer, tmp_path, monkeypatch):
+    outside = _write(tmp_path / "outside-wal", "unrelated")
+    sidecar = paths.cache_root() / "sessions.sqlite-wal"
+    probe = home_migrate._probe_index
+    open_index = home_migrate._open_index
+
+    def reject_live_open(database):
+        assert database != paths.cache_root() / "sessions.sqlite"
+        return open_index(database)
+
+    def add_sidecar(*args):
+        probe(*args)
+        sidecar.symlink_to(outside)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_probe_index", add_sidecar)
+        patch.setattr(home_migrate, "_open_index", reject_live_open)
+        assert home_migrate.run(layer) == 1
+    assert sidecar.is_symlink()
+    assert outside.read_text() == "unrelated"
+    sidecar.unlink()
+    assert home_migrate.run(layer) == 0
+
+
+def test_quoted_existing_path_keeps_colon_dot_directory(layer):
+    _write(layer.root / "state/dot:./debug.log", "log")
+    config = _write(layer.root / "JS.md", 'FILE="$JS_HOME/state/dot:./debug.log"\n'
+                    'PATH="$JS_HOME/state/dot:./debug.log:$JS_HOME/toolbox"\n')
+    assert home_migrate.run(layer) == 0
+    assert config.read_text() == ('FILE="$JS_HOME/var/log/dot:./events.jsonl"\n'
+                                  'PATH="$JS_HOME/var/log/dot:./events.jsonl:$JS_HOME/bin"\n')
+
+
+
+@pytest.mark.parametrize("kind", ["rewrite", "relink"])
+def test_atomic_replacement_of_a_moved_entry_can_resume_and_revert(layer, monkeypatch, kind):
+    source = layer.root / "commands/extra"
+    target = layer.root / "etc/commands/extra"
+    _write(target.with_name("existing"))
+    original = str(layer.root / "work/mine")
+    if kind == "rewrite":
+        _write(source, original)
+    else:
+        source.symlink_to(original)
+    apply = home_migrate.apply
+
+    def stop_after_replacement(step, index, journal):
+        apply(step, index, journal)
+        if step.kind == kind and step.path == str(target):
+            raise OSError("stopped after atomic replacement")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_after_replacement)
+        assert home_migrate.run(layer) == 1
+    assert home_migrate.run(layer) == 0
+    assert home_migrate.revert(layer) == 0
+    assert not os.path.lexists(target)
+    restored = source.read_text() if kind == "rewrite" else os.readlink(source)
+    assert restored == original
+
+
+def test_unmarked_legacy_index_warns_and_keeps_rows(layer, monkeypatch):
+    apply = home_migrate.apply
+    write_plan = home_migrate._write_plan
+    warn = home_migrate.msgs.warn
+    warnings = []
+
+    def legacy_plan(plan):
+        for step in plan.steps:
+            if step.kind == "index":
+                step.index_tracked = False
+        write_plan(plan)
+
+    def stop_after_untracked_index(step, index, journal):
+        apply(step, index, journal)
+        if step.kind == "index":
+            home_migrate._index_changes(journal, index).unlink()
+            raise OSError("stopped before marking legacy index")
+
+    def remember(message, **fields):
+        warnings.append(message)
+        warn(message, **fields)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "_write_plan", legacy_plan)
+        patch.setattr(home_migrate, "apply", stop_after_untracked_index)
+        assert home_migrate.run(layer) == 1
+
+    with closing(sqlite3.connect(paths.cache_root() / "sessions.sqlite")) as db:
+        migrated_rows = db.execute("SELECT id, path FROM sessions ORDER BY id").fetchall()
+    monkeypatch.setattr(home_migrate.msgs, "warn", remember)
+    assert home_migrate.revert(layer) == 0
+    assert home_migrate.msgs.MIGRATE_INDEX_UNTRACKED in warnings
+    with closing(sqlite3.connect(layer.root / "cache/sessions.sqlite")) as db:
+        assert db.execute("SELECT id, path FROM sessions ORDER BY id").fetchall() == migrated_rows
