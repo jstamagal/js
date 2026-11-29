@@ -5,6 +5,12 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -446,6 +452,122 @@ def test_guarded_append_only_publishes_undo_if_the_write_changes_bytes(tmp_path,
         assert target.read_bytes() == original
     assert _outcome(fs.undo(str(target), context=reopened)) == "accepted"
     assert target.read_bytes() == b"older\n"
+
+
+def test_concurrent_guarded_appends_undo_in_write_order(tmp_path, monkeypatch):
+    target = tmp_path / "f.txt"
+    original = b"before"
+    target.write_bytes(original)
+    first = _session_context(tmp_path, "one")
+    second = _session_context(tmp_path, "one")
+    write_fd = os.write
+    first_wrote = Event()
+    second_started = Event()
+    release = Event()
+
+    def pause_after_first_write(fd, data):
+        count = write_fd(fd, data)
+        if bytes(data) == b"A":
+            first_wrote.set()
+            assert release.wait(5)
+        return count
+
+    def append(instance, content, expected):
+        return fs.write(str(target), content, append=True,
+                        expected_hash=fs.file_bytes.hash_bytes(expected), context=instance)
+
+    def append_second():
+        second_started.set()
+        return append(second, "B", original + b"A")
+
+    monkeypatch.setattr(os, "write", pause_after_first_write)
+    with ThreadPoolExecutor(2) as pool:
+        first_result = pool.submit(append, first, "A", original)
+        try:
+            assert first_wrote.wait(5)
+            second_result = pool.submit(append_second)
+            assert second_started.wait(5)
+            with pytest.raises(TimeoutError):
+                second_result.result(timeout=0.25)
+        finally:
+            release.set()
+        assert _outcome(first_result.result(timeout=5)) == "accepted"
+        assert _outcome(second_result.result(timeout=5)) == "accepted"
+
+    assert target.read_bytes() == original + b"AB"
+    reopened = _session_context(tmp_path, "one")
+    for expected in (original + b"A", original):
+        assert _outcome(fs.undo(str(target), context=reopened)) == "accepted"
+        assert target.read_bytes() == expected
+
+
+@pytest.mark.parametrize("boundary", ["before-write", "before-index", "after-index"])
+def test_guarded_append_sigkill_reopen_boundary(tmp_path, boundary):
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"older")
+    _session_context(tmp_path, "one").snapshot(target)
+    target.write_bytes(b"before")
+    script = """
+import os
+import signal
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+from js.toolkit import ToolContext, fs
+
+target = Path(sys.argv[1])
+boundary = sys.argv[2]
+context = ToolContext(cwd=target.parent)
+context.configure_snapshot_store(target.parent / "sessions/one/session.jsonl")
+
+def kill():
+    os.kill(os.getpid(), signal.SIGKILL)
+
+def replace_before_write(fd, path, expected):
+    path.rename(path.with_suffix(".moved"))
+    path.write_bytes(b"external")
+    kill()
+
+def before_index(fd, entry, *, new_copy):
+    assert entry["op"] == "copy" and new_copy.is_file()
+    kill()
+
+capture = context.snapshot
+
+def after_index(path, **kwargs):
+    capture(path, **kwargs)
+    kill()
+
+hook = {
+    "before-write": (fs, "_check_append_target", replace_before_write),
+    "before-index": (context.undo, "_write_line", before_index),
+    "after-index": (context, "snapshot", after_index),
+}[boundary]
+with patch.object(*hook):
+    fs.write(str(target), "A", append=True,
+             expected_hash=fs.file_bytes.hash_bytes(b"before"), context=context)
+"""
+    child = subprocess.run([sys.executable, "-c", script, str(target), boundary],
+                           cwd=Path(fs.__file__).parents[2], timeout=10, check=False)
+
+    assert child.returncode == -signal.SIGKILL
+    reopened = _session_context(tmp_path, "one")
+    assert reopened.undo.count(target) == (2 if boundary == "after-index" else 1)
+    if boundary == "before-write":
+        assert target.read_bytes() == b"external"
+        assert target.with_suffix(".moved").read_bytes() == b"before"
+    else:
+        assert target.read_bytes() == b"beforeA"
+        if boundary == "before-index":
+            target.write_bytes(b"external after restart")
+            assert _session_context(tmp_path, "one").undo.count(target) == 1
+            assert target.read_bytes() == b"external after restart"
+        else:
+            assert _outcome(fs.undo(str(target), context=reopened)) == "accepted"
+            assert target.read_bytes() == b"before"
+            assert _outcome(fs.undo(str(target), context=reopened)) == "accepted"
+            assert target.read_bytes() == b"older"
 
 
 def test_append_readback_stops_at_the_observed_size(tmp_path, monkeypatch):

@@ -135,6 +135,20 @@ entry is published once bytes have been appended. The result hash describes
 the bytes read back up to the file size observed after the append.
 Held content goes when js exits and after `HELD_TTL` seconds.
 
+Guarded appends hold the file edit lock through the undo index update, so
+concurrent js writes publish their undo entries in write order. The append
+and the index update are separate operations. If the process receives
+`SIGKILL` before its first successful append write, it leaves no new undo
+entry. If it dies after writing bytes and before a complete undo index
+record is available, the appended bytes may remain at EOF without a new
+undo entry. A snapshot copy written before the index record can remain
+unreferenced. Reopening leaves the file and older undo entries as they are.
+The index does not infer an undo from file contents or unreferenced copies.
+Once the index record is complete and synced, the new undo can restore the
+validated pre-append bytes. An undo spanning the intermediate crash window
+would require a recovery journal that can identify the interrupted append
+without treating later external edits as its result.
+
 ### `patch`
 
 Performs exact replacements in one file, one or many.
