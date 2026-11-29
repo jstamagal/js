@@ -842,23 +842,27 @@ def _two_filled(s: Session) -> None:
     """Two windows on screen, each with rows of output, window 1 current."""
     _with_two(s)
     tag = s.token()
-    s.turn(f"jsmark:answer n=12 tag={tag}", shows(f"{tag}-end"))
-    s.idle_prompt()
+    s.clear()
+    s.type(f"jsmark:answer n=12 tag={tag}")
+    s.term.send("\r", "fill")
+    s.term.wait(lambda sc: sc.contains(f"{tag}-end"), since=0, timeout=8)
+    s.idle_prompt(10)
     s.line("/window 1", None)
     s.line("/help", None)
 
 
 def _active_two(s: Session) -> None:
-    """Window 2 hidden with output not yet seen, window 1 current: its
-    answer arrives after it is hidden (a window on screen has seen its own)."""
-    _with_two(s)
+    """A hidden window with output not yet seen, window 1 current: a
+    worker the main conversation started, still streaming in its own
+    window (a finished worker's window has nothing new)."""
+    _one_window(s)
     tag = s.token()
-    s.term.send(f"jsmark:answer n=4 rate=2 tag={tag}\r", "start")
-    s.settle(100, 1)
-    s.line("/window hide", None)
-    s.line("/window 1", None)
-    time.sleep(2.5)
-    s.settle(60, 2)
+    s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {
+        "tasks": [f"jsmark:worker id=act{tag} rounds=40 chunks=5 rate=10"]}}) + f" tag={tag}",
+        shows(f"{tag}-done"))
+    s.idle_prompt()
+    time.sleep(1.0)
+    s.term.drain()
 
 
 def _silent(s: Session, line: str, verify: Callable) -> float | None:
