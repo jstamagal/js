@@ -40,9 +40,8 @@ def _no(words: str = "no match", program: str = "rg", code: int = 1) -> str:
     return _shell_result(code, outcome.ANSWER_LINES.format(words=words, program=program, code=code))
 
 
-def _answer(command: str, code: int = 1, stderr_bytes: int = 0, *, pipefail: bool = True,
-            table=TABLE) -> str | None:
-    found = shell.answer(command, code, stderr_bytes, table, pipefail)
+def _answer(command: str, code: int = 1, stderr_bytes: int = 0, *, table=TABLE) -> str | None:
+    found = shell.answer(command, code, stderr_bytes, table)
     return None if found is None else found[0]
 
 
@@ -51,9 +50,6 @@ def _answer(command: str, code: int = 1, stderr_bytes: int = 0, *, pipefail: boo
 
 @pytest.mark.parametrize("command, program", [
     ("rg -n zzz src", "rg"),
-    ("rg -n zzz src | head -30", "rg"),               # pipefail: the exit is rg's, head passes it on
-    ("cat f | grep -c zzz | sort | uniq", "grep"),
-    ("cd ~/js && rg zzz js | wc -l", "rg"),
     ("echo ---; diff a b", "diff"),                    # only the last list's exit is the command's
     ("[ -f x ] && echo yes", "["),
     ("test -f a && test -f b", "test"),
@@ -70,26 +66,26 @@ def test_an_exit_the_table_lists_is_an_answer_of_the_command_that_set_it(command
     assert _answer(command) == program
 
 
-@pytest.mark.parametrize("command, code, stderr_bytes, pipefail", [
-    ("rg zzz src", 2, 0, True),                        # rg's 2 is an error
-    ("python t.py | tail -5", 1, 0, True),             # python is not in the table
-    ("curl -fsSL URL | rg zzz", 1, 40, True),          # curl failed, rg searched nothing
-    ("gen 2>/dev/null | rg zzz", 1, 0, True),          # gen's failure would not reach stderr
-    ("cd /nowhere && rg zzz", 1, 30, True),
-    ("python check.py && rg zzz", 1, 0, True),         # the 1 can be python's: rg never ran
-    ("set -e\nfalse\nrg zzz f", 1, 0, True),
-    ("set -euo pipefail; make; rg zzz log", 1, 0, True),
-    ("cd /nowhere || exit 1\nrg zzz f", 1, 0, True),
-    ("if [ ! -d x ]; then exit 1; fi\nrg zzz f", 1, 0, True),
-    ("[ -d x ] || { exit 1; }\nrg zzz f", 1, 0, True),
-    ("python check.py &&\n  rg zzz f", 1, 0, True),     # one && chain over two lines
-    ("sudo -u nobody rg zzz f", 1, 0, True),           # sudo exits 1 when it fails itself
-    ("for f in *; do rg x $f; done", 1, 0, True),
-    ("rg zzz | head", 1, 0, False),                    # without pipefail the exit is head's
-    ("rg 'unclosed", 1, 0, True),
+@pytest.mark.parametrize("command, code, stderr_bytes", [
+    ("rg zzz src", 2, 0),                        # rg's 2 is an error
+    ("python t.py | tail -5", 1, 0),             # python is not in the table
+    ("curl -fsSL URL | rg zzz", 1, 40),          # curl failed, rg searched nothing
+    ("gen 2>/dev/null | rg zzz", 1, 0),          # gen's failure would not reach stderr
+    ("cd /nowhere && rg zzz", 1, 30),
+    ("python check.py && rg zzz", 1, 0),         # the 1 can be python's: rg never ran
+    ("set -e\nfalse\nrg zzz f", 1, 0),
+    ("set -euo pipefail; make; rg zzz log", 1, 0),
+    ("cd /nowhere || exit 1\nrg zzz f", 1, 0),
+    ("if [ ! -d x ]; then exit 1; fi\nrg zzz f", 1, 0),
+    ("[ -d x ] || { exit 1; }\nrg zzz f", 1, 0),
+    ("python check.py &&\n  rg zzz f", 1, 0),     # one && chain over two lines
+    ("sudo -u nobody rg zzz f", 1, 0),           # sudo exits 1 when it fails itself
+    ("for f in *; do rg x $f; done", 1, 0),
+    ("rg zzz | head", 1, 0),                     # no stage statuses
+    ("rg 'unclosed", 1, 0),
 ])
-def test_an_exit_that_is_not_an_answer_is_none(command, code, stderr_bytes, pipefail):
-    assert _answer(command, code, stderr_bytes, pipefail=pipefail) is None
+def test_an_exit_that_is_not_an_answer_is_none(command, code, stderr_bytes):
+    assert _answer(command, code, stderr_bytes) is None
 
 
 def test_only_a_command_that_is_the_whole_script_answers_with_stderr():
@@ -128,6 +124,17 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
 
 @pytest.mark.parametrize("command, state", [
     ("printf 'a\\n' | rg zzz | head -3", outcome.NO),
+    ("grep absent /dev/null # nothing to find", outcome.NO),
+    ("grep absent /dev/null\n# trailing comment", outcome.NO),
+    ("printf 'a\\n' | grep a | awk 'BEGIN { exit 1 }'", outcome.ERROR),
+    ("printf 'b\\na\\n' | grep . | sort -c 2>/dev/null", outcome.ERROR),
+    ("false | grep absent", outcome.ERROR),
+    ("false | # upstream failure\n grep absent", outcome.ERROR),
+    ("false | grep absent | head -3", outcome.ERROR),
+    ("cd . && grep absent /dev/null | wc -l", outcome.NO),
+    ("printf 'a\\n' | grep -c absent | sort | uniq # counts", outcome.NO),
+    ("false && grep absent /dev/null | head -3", outcome.ERROR),
+    ("false 2>/dev/null | grep absent /dev/null", outcome.ERROR),
     ("diff <(echo a) <(echo b)", outcome.NO),
     ("test -f /no/such/file", outcome.NO),
     ("ls /no/such/directory", outcome.ERROR),
@@ -136,10 +143,31 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
     ("yes | head -n 1", outcome.OK),                   # SIGPIPE 141, the output is complete
     ("true", outcome.OK),
 ])
-def test_a_shell_result_carries_its_outcome_for_the_model(tmp_path, command, state):
-    result = shell.shell(command, context=ToolContext(cwd=tmp_path))
+@pytest.mark.parametrize("program", ["bash", "zsh"])
+def test_a_shell_result_carries_its_outcome_for_the_model(tmp_path, command, state, program):
+    if shell._resolve_shell(program) is None:
+        pytest.skip(f"{program} is unavailable")
+    context = ToolContext(cwd=tmp_path)
+    context.shell_program = program
+    result = shell.shell(command, context=context)
     assert outcome_of("shell", result).state == state
     assert ("\nanswer=" in str(result)) == (state == outcome.NO)
+
+
+def test_a_pipeline_answer_survives_returning_a_handle(tmp_path):
+    context = ToolContext(cwd=tmp_path, shell_program="bash", shell_wait_seconds=1)
+    started = shell.shell("sleep 1.2; printf 'x' | grep absent", context=context)
+    handle = re.search(r"handle (\d+)", started).group(1)
+    for action in ("wait", "poll"):
+        result = shell.shell(action=action, handle=handle, context=context)
+        assert outcome_of("shell", result).state == outcome.NO
+
+
+@pytest.mark.parametrize("program, state", [("bash", outcome.NO), ("/bin/sh", outcome.ERROR)])
+def test_pipeline_answer_with_pipefail_disabled(tmp_path, program, state):
+    context = ToolContext(cwd=tmp_path, shell_program=program, shell_pipefail=False)
+    result = shell.shell("printf 'x' | grep absent", context=context)
+    assert outcome_of("shell", result).state == state
 
 
 def test_a_command_named_with_its_subcommand_answers(tmp_path):
@@ -192,8 +220,19 @@ def test_an_older_result_that_noted_no_matches_is_an_answer():
 
 
 def test_session_text_says_what_an_answer_means():
-    assert session_text._outcome(_no("files differ", "diff")).startswith("files differ")
-    assert session_text._outcome(_shell_result(2, stderr="boom")).startswith("exit 2")
+    assert session_text._outcome("shell", _no("files differ", "diff")).startswith("files differ")
+    assert session_text._outcome("shell", _shell_result(2, stderr="boom")).startswith("exit 2")
+
+
+@pytest.mark.parametrize("content", [_no(), _shell_result(2, stderr="boom"), "exit=1\nfile contents"])
+def test_transcript_uses_the_call_name_to_classify_shell_results(content):
+    transcript = session_text._Transcript()
+    transcript.feed({"role": "assistant", "tool_calls": [
+        {"id": "read-call", "function": {"name": "read", "arguments": {"path": "a.txt"}}},
+    ]})
+    transcript.feed({"role": "tool", "tool_call_id": "read-call", "content": content})
+    row, = transcript.entries.values()
+    assert row.outcome == f"{len(content.encode())}B"
 
 
 # --- the row -----------------------------------------------------------------
