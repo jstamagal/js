@@ -142,11 +142,12 @@ def test_pi_edit_counts_only_fuzzy_matches_with_complete_source_spans(tmp_path, 
 
 
 @pytest.mark.parametrize("ending", [b"", b"\n", b"\r\n"])
-def test_pi_edit_uses_the_exact_range_when_fuzzy_matching_trims_it(tmp_path, ending):
+@pytest.mark.parametrize("leading", ["", " \t\n"])
+def test_pi_edit_uses_the_exact_range_when_fuzzy_matching_trims_it(tmp_path, ending, leading):
     target = tmp_path / "sample"
-    target.write_bytes("left ‘untouched’ target  ".encode() + ending)
+    target.write_bytes("left ‘untouched’ ".encode() + (leading + "target  ").encode() + ending)
 
-    result = pi_edit("sample", [{"oldText": "target  ", "newText": "changed "}],
+    result = pi_edit("sample", [{"oldText": leading + "target  ", "newText": "changed "}],
                      context=ToolContext(cwd=tmp_path))
 
     assert not result.startswith("ERROR"), result

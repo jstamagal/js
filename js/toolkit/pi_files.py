@@ -425,10 +425,11 @@ def _match_edits(content: str, edits: list[dict[str, str]], path: str) -> list[_
         candidates = set(matches)
         if exact_start >= 0:
             exact_end = exact_start + len(old)
-            # A fuzzy match can trim the exact match's trailing whitespace.
+            # A fuzzy match can omit whitespace at either edge of the exact span.
             # Use the exact span when both describe that occurrence.
             for start, end in matches:
-                if start == exact_start and end <= exact_end and not _fuzzy(content[end:exact_end]):
+                if (exact_start <= start and end <= exact_end
+                        and not _fuzzy(content[exact_start:start]) and not _fuzzy(content[end:exact_end])):
                     candidates.discard((start, end))
             candidates.add((exact_start, exact_end))
         if len(candidates) > 1 or (exact_start >= 0 and content.find(old, exact_start + 1) >= 0):
