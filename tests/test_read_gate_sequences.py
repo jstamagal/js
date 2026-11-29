@@ -186,8 +186,7 @@ def test_append_reports_observed_hash_without_granting_concurrent_coverage(tmp_p
         return snapshot(path)
 
     monkeypatch.setattr(context, "snapshot", concurrent_append)
-    result = fs.write(file_path=str(target), content="added 😀\n", append=True,
-                      expected_hash=prior.content_hash, context=context)
+    result = fs.write(file_path=str(target), content="added 😀\n", append=True, context=context)
 
     actual = "before é\r\nexternal Ω\r\nadded 😀\r\n".encode()
     assert target.read_bytes() == actual
@@ -270,6 +269,25 @@ def test_guarded_append_does_not_recreate_a_removed_file(tmp_path, monkeypatch, 
     assert result.startswith("ERROR")
     assert not target.exists()
     assert context.undo.count(target) == 0
+
+
+def test_guarded_append_refuses_same_inode_edit_during_snapshot(tmp_path, monkeypatch):
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"before\n")
+    context = _session_context(tmp_path, "one")
+    expected = fs.file_bytes.hash_bytes(target.read_bytes())
+    capture = context.snapshot
+
+    def change_after_capture(path):
+        entry = capture(path)
+        path.write_bytes(b"update\n")
+        return entry
+
+    monkeypatch.setattr(context, "snapshot", change_after_capture)
+    result = fs.write(file_path=str(target), content="added\n", append=True, expected_hash=expected, context=context)
+    assert result.startswith("ERROR")
+    assert target.read_bytes() == b"update\n"
+    assert _session_context(tmp_path, "one").undo.count(target) == 0
 
 
 def test_guarded_append_refuses_replacement_during_snapshot(tmp_path, monkeypatch):

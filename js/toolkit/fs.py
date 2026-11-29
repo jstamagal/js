@@ -736,6 +736,23 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
                          expected_hash=expected_hash, append=append)
 
 
+def _check_append_target(fd: int, target: Path, expected: bytes) -> None:
+    """Recheck the opened file and its name after recording the undo snapshot."""
+    before = os.fstat(fd)
+    expected_view = memoryview(expected)
+    offset = 0
+    while offset < len(expected) and before.st_size == len(expected):
+        chunk = os.pread(fd, min(65536, len(expected) - offset), offset)
+        if not chunk or chunk != expected_view[offset:offset + len(chunk)]:
+            break
+        offset += len(chunk)
+    after = target.stat()
+    if not os.path.samestat(before, after):
+        raise OSError(f"{target} was replaced before append. Nothing was written. Read it, then retry.")
+    if offset != len(expected) or after.st_size != len(expected) or before.st_ctime_ns != after.st_ctime_ns:
+        raise OSError(f"{target} changed before append. Nothing was written. Read it, then retry.")
+
+
 def _write_target(context: ToolContext, raw_path: str, target: Path, content: str, *,
                   overwrite: bool, expected_hash: str | None, append: bool,
                   guarded_stream: BinaryIO | None = None) -> str:
@@ -773,8 +790,7 @@ def _write_target(context: ToolContext, raw_path: str, target: Path, content: st
         snapshot = context.snapshot(target)
         if guarded_stream is not None:
             try:
-                if not os.path.samestat(os.fstat(guarded_stream.fileno()), target.stat()):
-                    raise OSError(f"{target} was replaced before append. Nothing was written. Read it, then retry.")
+                _check_append_target(guarded_stream.fileno(), target, current)
             except OSError:
                 context.undo.discard(target, snapshot)
                 raise
