@@ -203,7 +203,7 @@ def test_the_screen_binds_the_history_search_keys():
 
     app, _ = screen.build_app(prompt="", history=None, completer=None,
                               on_line=lambda line: None, on_interrupt=lambda: False, on_eof=lambda: None,
-                              keymap=keymap, application_factory=lambda **kwargs: SimpleNamespace(**kwargs))
+                              keymap=keymap, application_factory=lambda **kwargs: SimpleNamespace(invalidate=lambda: None, **kwargs))
 
     for key in ("c-r", "c-f"):
         bound = app.key_bindings.get_bindings_for_keys((_parse_key(key),))

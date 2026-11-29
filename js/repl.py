@@ -712,6 +712,14 @@ def _live_level(state: ReplState, key: str) -> int:
     return value if isinstance(value, int) and value in range(4) else default
 
 
+def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentWindows) -> bool:
+    """Whether the status bar's throbber turns: the window on screen runs a
+    turn (`_status_bar_line`). Subagents streaming in hidden windows change
+    only the activity mark, which their windows redraw for themselves."""
+    shown = windows.on_screen()
+    return shown.busy() if shown is not None else sup.turn_active()
+
+
 def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: int,
                      keepalive_at: float | None = None) -> str:
     """The REPL status bar from live state: what is running, on what, how full.
@@ -1095,16 +1103,16 @@ class Repl:
         previous_reasoning_factory = telemetry.reasoning_factory
         previous_display_factory = telemetry.display_factory
         previous_exchange_factory = telemetry.exchange_factory
-        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, app, level)
+        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level)
         telemetry.display_factory = lambda markdown: display_mod.Display(
             getattr(sys.stdout, "write_unlogged", sys.stdout.write),
             live=screen.ScreenLive(loop, scrollback, app) if markdown else None,
             flush=sys.stdout.flush,
         )
-        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback, app)
-        ticker = loop.create_task(status_bar.tick(app, lambda: sup.turn_active() or bool(sup.jobs("subagent"))))
+        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
+        ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
         try:
-            with screen.capture_stdio(loop, scrollback, app), transcript_mod.transcript_stdio(telemetry):
+            with screen.capture_stdio(loop, scrollback), transcript_mod.transcript_stdio(telemetry):
                 try:
                     network_display.install_sink(network_display.NetSink(
                         level=lambda: _live_level(state, "NET_DISPLAY"),

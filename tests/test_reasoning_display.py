@@ -3,7 +3,6 @@
 import asyncio
 import io
 import json
-from types import SimpleNamespace
 
 import ai
 import ai.types.events as events
@@ -187,10 +186,9 @@ def test_the_reasoning_toggle_key_keeps_input_intact_and_restores_reasoning():
 def test_screen_reasoning_shares_stdout_ordering_without_losing_queued_input():
     async def drive():
         scroll = screen_scrollback.Scrollback()
-        app = SimpleNamespace(invalidate=lambda: None)
         loop = asyncio.get_running_loop()
-        output = screen._ScreenStdout(loop, scroll, app, io.StringIO())
-        display = screen.ScreenReasoningDisplay(loop, scroll, app, 2)
+        output = screen._ScreenStdout(loop, scroll, io.StringIO())
+        display = screen.ScreenReasoningDisplay(loop, scroll, 2)
         output.write("before\n")
         display.append("first\n")
         output.write("queued input\n")
@@ -281,7 +279,6 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
         "VISION=off", "REASONING_DISPLAY=1",
     )))
     scroll = screen_scrollback.Scrollback()
-    app = SimpleNamespace(invalidate=lambda: None)
     received_before_answer = []
 
     def sse(delta, finish=None):
@@ -314,9 +311,9 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
         )) as client:
             monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
             loop = asyncio.get_running_loop()
-            telemetry = runtime.Telemetry(None, reasoning_factory=lambda level: screen.ScreenReasoningDisplay(loop, scroll, app, level))
+            telemetry = runtime.Telemetry(None, reasoning_factory=lambda level: screen.ScreenReasoningDisplay(loop, scroll, level))
             messages = [{"role": "user", "content": "first"}]
-            with screen.capture_stdio(loop, scroll, app):
+            with screen.capture_stdio(loop, scroll):
                 await runtime.run_turn_async(
                     cfg, "system", messages, telemetry, trace_override=False,
                     tool_context=ToolContext(cwd=tmp_path),

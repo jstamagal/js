@@ -45,7 +45,7 @@ from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import MultiColumnCompletionsMenu
 from prompt_toolkit.layout.processors import HighlightIncrementalSearchProcessor
 from prompt_toolkit.output import ColorDepth
-from prompt_toolkit.styles import DynamicStyle, Style
+from prompt_toolkit.styles import DynamicStyle
 from prompt_toolkit.widgets import SearchToolbar
 
 from . import (
@@ -113,9 +113,10 @@ class Windows:
     conversation; ``open`` numbers the next one with the lowest free number
     from 2. ``visible`` lists the windows on screen, top to bottom; the rest
     are hidden and keep running. ``current`` is the visible window that
-    lines, scroll keys and the status bar act on. Output to a hidden window
-    marks it active until it is shown. ``WINDOW_MAX`` caps how many windows
-    are open at once."""
+    lines, scroll keys and the status bar act on. Output to a window on
+    screen asks for a redraw (``invalidate``); output to a hidden one marks
+    it active until it is shown, and asks for one only to show the mark.
+    ``WINDOW_MAX`` caps how many windows are open at once."""
 
     # Ctrl-W then a digit reaches windows 1 to 9.
     KEYED = 9
@@ -142,6 +143,8 @@ class Windows:
             self._views[1] = View(1, scrollback)
             self._views[1].seen = True
             self.visible = [1]
+            scrollback.changed = functools.partial(self._changed, self._views[1])
+            scrollback.on_screen = functools.partial(self._on_screen, self._views[1])
 
     def view(self, number: int | None = None) -> View | None:
         return self._views.get(self.current if number is None else number)
@@ -168,11 +171,19 @@ class Windows:
         view = self._views[free] = View(free, screen_scrollback.Scrollback(), owner)
         view.scrollback.toggle_key = self._views[1].scrollback.toggle_key if 1 in self._views else ""
         view.scrollback.changed = functools.partial(self._changed, view)
+        view.scrollback.on_screen = functools.partial(self._on_screen, view)
         self.invalidate()
         return view
 
+    def _on_screen(self, view: View) -> bool:
+        return view.number in self.visible and self._views.get(view.number) is view
+
     def _changed(self, view: View) -> None:
-        if view.number not in self.visible and not view.active and self._views.get(view.number) is view:
+        if self._views.get(view.number) is not view:
+            return
+        if view.number in self.visible:
+            self.invalidate()
+        elif not view.active:
             view.active = True
             self.invalidate()
 
@@ -345,10 +356,12 @@ class Windows:
         """The scrollback region: the windows on screen stacked top to bottom,
         each over a line naming it when there is more than one, each view
         keeping its own prompt_toolkit Window (and so its own scroll
-        position)."""
+        position). A window's scrollback is synced when it is laid out, so
+        only the windows drawn hand their text to prompt_toolkit."""
         def pane(view: View, *, split: bool = True) -> Window:
             if view.window is None:
                 view.window = make(view.scrollback)
+            view.scrollback.sync()
             view.window.height = _pane_height(view.height if split else None)
             return view.window
 
@@ -380,11 +393,15 @@ class Windows:
         return DynamicContainer(current)
 
 
+# The writers below change a scrollback on the loop and ask for no redraw:
+# the scrollback's window does that when it is on screen (`Windows`).
+
+
 class ScreenReasoningDisplay:
     """Schedule reasoning and ordinary stdout writes on the same loop queue."""
 
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application, level: int) -> None:
-        self._loop, self._scrollback, self._app = loop, scrollback, app
+    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, level: int) -> None:
+        self._loop, self._scrollback = loop, scrollback
         self._level = level
         self._block: screen_scrollback.ReasoningBlock | None = None
 
@@ -392,7 +409,6 @@ class ScreenReasoningDisplay:
         if self._block is None:
             self._block = self._scrollback.reasoning(self._level)
         getattr(self._block, method)(*args)
-        self._app.invalidate()
 
     def append(self, text: str) -> None:
         self._loop.call_soon_threadsafe(self._apply, "append", text)
@@ -419,7 +435,9 @@ class ScreenLive:
 
     def _apply(self, method: str, rendered: str) -> None:
         getattr(self._scrollback, method)(rendered)
-        self._app.invalidate()
+
+    def shown(self) -> bool:
+        return self._scrollback.on_screen()
 
     def update(self, rendered: str) -> None:
         self._loop.call_soon_threadsafe(self._apply, "answer_update", rendered)
@@ -434,24 +452,21 @@ class ScreenExchange:
     it ends. Calls are queued on the loop in the same order as ordinary stdout
     writes."""
 
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application) -> None:
-        self._loop, self._scrollback, self._app = loop, scrollback, app
+    def __init__(self, loop, scrollback: screen_scrollback.Scrollback) -> None:
+        self._loop, self._scrollback = loop, scrollback
         self._span: screen_scrollback.AnswerSpan | None = None
 
     def _open(self, rendered: str) -> None:
         self._span = self._scrollback.exchange_open(rendered)
-        self._app.invalidate()
 
     def _close(self, rendered: str, expanded: str | None) -> None:
         if self._span is None:
             self._span = self._scrollback.exchange_open(rendered)
         self._scrollback.exchange_close(self._span, rendered, expanded)
-        self._app.invalidate()
 
     def _update(self, rendered: str, expanded: str | None) -> None:
         if self._span is not None:
             self._scrollback.exchange_update(self._span, rendered, expanded)
-            self._app.invalidate()
 
     def open(self, rendered: str) -> None:
         self._loop.call_soon_threadsafe(self._open, rendered)
@@ -471,11 +486,9 @@ class _ScreenStdout:
     """`sys.stdout` for the life of the app. Writes from executor threads are
     marshalled onto the loop; the app repaints on its own schedule."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, scrollback: screen_scrollback.Scrollback,
-                 app: Application, real) -> None:
+    def __init__(self, loop: asyncio.AbstractEventLoop, scrollback: screen_scrollback.Scrollback, real) -> None:
         self._loop = loop
         self._scrollback = scrollback
-        self._app = app
         self._real = real
         self.encoding = getattr(real, "encoding", "utf-8")
 
@@ -483,19 +496,11 @@ class _ScreenStdout:
         return writing_to.get() or self._scrollback
 
     def write(self, s: str) -> int:
-        self._loop.call_soon_threadsafe(self._append, self._target(), s)
+        self._loop.call_soon_threadsafe(self._target().append, s)
         return len(s)
 
-    def _append(self, scrollback: screen_scrollback.Scrollback, s: str) -> None:
-        scrollback.append(s)
-        self._app.invalidate()
-
     def flush(self) -> None:
-        self._loop.call_soon_threadsafe(self._flush, self._target())
-
-    def _flush(self, scrollback: screen_scrollback.Scrollback) -> None:
-        scrollback.flush()
-        self._app.invalidate()
+        self._loop.call_soon_threadsafe(self._target().flush)
 
     def isatty(self) -> bool:
         return True
@@ -511,7 +516,6 @@ class _ScreenStdout:
     def _fold(self, scrollback: screen_scrollback.Scrollback, folded: str, whole: str) -> None:
         span = scrollback.exchange_open(folded)
         scrollback.exchange_close(span, folded, whole)
-        self._app.invalidate()
 
 
 class InputEditor:
@@ -770,12 +774,20 @@ def build_app(
         except Exception:  # noqa: BLE001 — the bar must never take the screen down
             return " "
 
-    def _style() -> Style:
+    # The bar's style sheet and the screen's own style, resolved from the
+    # colour settings once a frame (`_before_render`); prompt_toolkit asks
+    # for them two or three times while it draws one.
+    frame: dict = {}
+
+    def _resolve_colours() -> None:
         try:
             colours = status_colours()
         except Exception:  # noqa: BLE001
             colours = ""
-        return status_bar.status_style_sheet(colours)
+        frame["sheet"] = status_bar.status_style_sheet(colours)
+        frame["screen"] = status_bar.screen_style()
+
+    _resolve_colours()
 
     def _input_height() -> Dimension:
         try:
@@ -790,8 +802,7 @@ def build_app(
     layout = Layout(
         FloatContainer(
             HSplit([
-                windows.container(lambda shown: Window(
-                    BufferControl(buffer=shown.buffer, lexer=screen_scrollback.AnsiLexer(), focusable=False), wrap_lines=True)),
+                windows.container(lambda shown: Window(screen_scrollback.ScrollbackControl(shown), wrap_lines=True)),
                 Window(FormattedTextControl(_status_text), height=1, style="class:status"),
                 Window(BufferControl(buffer=input_buffer,
                                      input_processors=[HighlightIncrementalSearchProcessor()],
@@ -810,7 +821,7 @@ def build_app(
                     filter=has_focus(ex_buffer),
                 ),
                 search_toolbar,
-            ], style=status_bar.screen_style),
+            ], style=lambda: frame["screen"]),
             floats=[Float(xcursor=True, ycursor=True, transparent=True,
                           content=MultiColumnCompletionsMenu())],
         ),
@@ -823,9 +834,10 @@ def build_app(
         cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
         return 1.0 / cap if cap > 0 else None
 
-    def _sync_editing_mode(app: Application) -> None:
+    def _before_render(app: Application) -> None:
         app.editing_mode = _editing_mode()
         app.min_redraw_interval = _redraw_interval()
+        _resolve_colours()
 
     if layout_factory is not None:
         layout = layout_factory(layout)
@@ -833,24 +845,25 @@ def build_app(
     app = factory(
         layout=layout,
         key_bindings=kb if key_bindings is None else merge_key_bindings([kb, key_bindings]),
-        style=DynamicStyle(_style),
+        style=DynamicStyle(lambda: frame["sheet"]),
         # Truecolor always: on TERM=linux prompt_toolkit would otherwise pick
         # 4-bit and snap the bar's hex to the nearest of sixteen colours.
         color_depth=ColorDepth.DEPTH_24_BIT,
         editing_mode=_editing_mode(),
-        before_render=_sync_editing_mode,
+        before_render=_before_render,
         full_screen=True,
         mouse_support=False,
         min_redraw_interval=_redraw_interval(),
     )
+    windows.invalidate = app.invalidate
     return app, scrollback
 
 
 class capture_stdio:
     """Route sys.stdout/sys.stderr into the scrollback while the app runs."""
 
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application) -> None:
-        self._proxy = _ScreenStdout(loop, scrollback, app, sys.__stdout__)
+    def __init__(self, loop, scrollback: screen_scrollback.Scrollback) -> None:
+        self._proxy = _ScreenStdout(loop, scrollback, sys.__stdout__)
 
     def __enter__(self):
         self._saved = (sys.stdout, sys.stderr)

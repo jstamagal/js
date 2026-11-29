@@ -16,7 +16,7 @@ def test_exit_arm_uses_registered_timeout(monkeypatch):
     fset.bind_settings({"EXIT_ARM_TIMEOUT": 17.0})
     app, _ = screen.build_app(prompt="", history=None, completer=None,
                               on_line=lambda line: None, on_interrupt=lambda: False,
-                              on_eof=lambda: None, application_factory=lambda **kwargs: SimpleNamespace(**kwargs))
+                              on_eof=lambda: None, application_factory=lambda **kwargs: SimpleNamespace(invalidate=lambda: None, **kwargs))
     # The input's first interrupt arms the expiry timer.
     buffer = app.layout.current_buffer
     buffer.text = "unfinished"

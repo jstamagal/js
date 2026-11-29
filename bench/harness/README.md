@@ -20,6 +20,7 @@ just harnessbench --json
 | session | saving a session after each of 300 tool rounds, the last save, and replaying the 1.4 MB file. Milliseconds. |
 | budget | what a model call computes before it sends, on a 600-message history: tool specs, token estimate, usage anchor, budget status. Milliseconds. |
 | turn | one turn of 40 tool rounds and a 2000-token reply, in-process, drawing to a discarded stdout as `-p` does. CPU seconds. |
+| redraw | the REPL screen (60x200, drawn to /dev/null) with eight hidden subagent windows each fed reasoning, a Markdown answer, tool exchanges and printed rows every 10 ms through the screen's own writers, and a key typed at the prompt every 100 ms; 6 s with window 1 idle (`hidden_`), then 6 s with it streaming too (`visible_`). Renders a second and their time, main-thread CPU, loop lag (how late a 5 ms timer fires) and key-to-screen latency. |
 | idle | CPU milliseconds a second of a REPL sitting at its prompt on a pty. |
 | repl | the same 40-round turn typed into a REPL on a pty and drawn on the screen. CPU seconds. |
 

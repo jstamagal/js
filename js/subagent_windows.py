@@ -68,12 +68,12 @@ class SubagentWindow:
         """A Telemetry whose answer, reasoning and tool exchanges draw in this window."""
 
         loop, app, scrollback = self._owner.loop, self._owner.app, self.scrollback
-        out = screen._ScreenStdout(loop, scrollback, app, sys.__stdout__)
+        out = screen._ScreenStdout(loop, scrollback, sys.__stdout__)
         telemetry = runtime.Telemetry(debug_log=debug_log)
-        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, app, level)
+        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level)
         telemetry.display_factory = lambda markdown: display.Display(
             out.write, live=screen.ScreenLive(loop, scrollback, app) if markdown else None, flush=out.flush)
-        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback, app)
+        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
         return telemetry
 
     def writing(self):
