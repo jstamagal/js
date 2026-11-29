@@ -126,7 +126,7 @@ def _read_stdin_if_piped() -> str:
             return text
         _stdin_read = buffer.read()
         with io.TextIOWrapper(io.BytesIO(_stdin_read), encoding=sys.stdin.encoding,
-                              errors=sys.stdin.errors) as replay:
+                              errors=sys.stdin.errors, newline="") as replay:
             return replay.read()
     except (OSError, ValueError):
         return ""

@@ -1,6 +1,7 @@
 """Repeat complete CLI invocations as fresh, isolated processes."""
 from __future__ import annotations
 
+import codecs
 import os
 import re
 import signal
@@ -141,6 +142,11 @@ def run(argv: list[str], limit: str, *, bench: str | None, prompt: str | None,
         env.pop("JS_SESSION", None)
         env[_CHILD_ENV] = _FRESH_CHILD
     stdout_encoding = env.get("PYTHONIOENCODING", "").partition(":")[0] or None
+    if relay is not None and stdout_encoding:
+        stdout_encoding = codecs.lookup(stdout_encoding).name
+        if stdout_encoding in ("utf-16", "utf-32"):
+            # Python writes native-endian stdout on a pipe without a BOM.
+            stdout_encoding += "-le" if sys.byteorder == "little" else "-be"
     deadline = time.monotonic() + seconds if seconds is not None else None
     completed = failures = attempts = 0
     max_attempts = count * int(_settings.knob(settings, "LOOP_ATTEMPTS_MULTIPLIER")) if count is not None else None
