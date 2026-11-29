@@ -39,7 +39,7 @@ cores (about two minutes). Focused runs (`just test-file`, one test) stay
 local.
 
 ## Privacy 
-- Keep our chat out of the files unless its relavent.
+- Keep our chat out of the files unless its relavent. NEVER commit or push personal chat or scratch notes.
 Commentary about having a hard drive go bad - No.
 Commentary about technical discussions in which we arrived at a genuine shared conclusion and information is not a temporary state - Yes.
 
