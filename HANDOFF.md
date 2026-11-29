@@ -32,7 +32,8 @@ stays, and JS Mark doesn't use it (it has its own `jsmark/model.py`).
 ## Where everything is
 
 - Worktree `~/.js/worktrees/js-jsmark`, branch `jsmark` (from origin/integration
-  c7af0c28). Pushed to GitHub with a draft PR; see the PR for the link.
+  c7af0c28). Pushed to GitHub (origin/jsmark). No PR yet: the GitHub API rate
+  limit refused `gh pr create`. Open a draft PR against `integration`.
 - Code: `bench/jsmark/` (runner `run.py`, package `jsmark/`, marks in
   `jsmark/marks/{tool,prompt,cli,agent,repl}.py`). Entry: `just jsmark ...`.
 - Results: `bench/jsmark/results/<run>/` (gitignored). It now holds about 25 GB
