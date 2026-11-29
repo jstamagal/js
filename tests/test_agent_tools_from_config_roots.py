@@ -257,7 +257,8 @@ def test_symlinked_agent_is_a_tool_before_its_target_is_checked(tmp_path, monkey
     assert capsys.readouterr().err == ""
 
 
-def test_a_symlinked_agent_on_a_network_mount_is_a_tool_and_is_not_read_through(tmp_path, monkeypatch):
+@pytest.mark.parametrize("hops", ["direct", "chain", "parent"])
+def test_a_symlinked_agent_on_a_network_mount_is_a_tool_and_is_not_read_through(tmp_path, monkeypatch, hops):
     """Seen live: an agent linked to a host with its lid closed stalled every run 5s."""
     from js import jail, paths
 
@@ -265,23 +266,43 @@ def test_a_symlinked_agent_on_a_network_mount_is_a_tool_and_is_not_read_through(
     remote = tmp_path / "remote"
     _agent_dir(remote / "group", "leaf")
     (root / "local").mkdir(parents=True)
-    (root / "group").symlink_to(remote / "group")
-    (root / "local" / "remote_leaf").symlink_to("../../remote/group/leaf")
+    target = remote / "group"
+    intermediates = set()
+    if hops == "chain":
+        alias = tmp_path / "group_alias"
+        alias.symlink_to(target)
+        target = alias
+        intermediates.add(alias)
+    if hops == "parent":
+        alias = tmp_path / "remote_alias"
+        alias.symlink_to(remote)
+        target = alias / "group"
+        intermediates.add(alias)
+    (root / "group").symlink_to(target)
+    (root / "local" / "remote_leaf").symlink_to(Path(os.path.relpath(target, root / "local")) / "leaf")
     source_link = root / "local" / "source_link" / "01-prompt.md"
     source_link.parent.mkdir()
-    source_link.symlink_to(remote / "group" / "leaf" / "01-prompt.md")
-    monkeypatch.setattr(jail, "_mounts", lambda: [jail._Mount("0:1", Path("/"), remote, "nfs4")])
+    source_link.symlink_to(target / "leaf" / "01-prompt.md")
+    direct_mount = root / "mounted"
+    _agent_dir(direct_mount, "leaf")
+    monkeypatch.setattr(jail, "_mounts", lambda: [
+        jail._Mount("0:1", Path("/"), remote, "nfs4"),
+        jail._Mount("0:2", Path("/"), direct_mount, "nfs4"),
+    ])
     real_iterdir, real_stat = Path.iterdir, Path.stat
     read: list[Path] = []
-    links = {root / "group", root / "local" / "remote_leaf", source_link}
+    links = {root / "group", root / "local" / "remote_leaf", source_link, *intermediates}
+
+    def on_mount(path):
+        return path.is_relative_to(remote) or path.is_relative_to(direct_mount)
 
     def iterdir(self):
-        if self in links or self.is_relative_to(remote):
+        if self in links or on_mount(self):
             read.append(self)
         return real_iterdir(self)
 
     def stat(self, *args, **kwargs):
-        if (self in links or self.is_relative_to(remote)) and kwargs.get("follow_symlinks", True):
+        if on_mount(self) or (self in links and kwargs.get("follow_symlinks", True)):
             read.append(self)
         return real_stat(self, *args, **kwargs)
 
@@ -291,6 +312,31 @@ def test_a_symlinked_agent_on_a_network_mount_is_a_tool_and_is_not_read_through(
     assert [name for name, _ in paths.walk_agent_dirs(root)] == ["group", "local"]
     assert paths.agent_names((root,)) == ["group", "local"]
     assert read == []
+
+
+def test_unreadable_nested_agent_manifest_does_not_hide_descendants(tmp_path, monkeypatch):
+    import errno
+
+    from js import paths
+
+    root = tmp_path / "agents"
+    leaf = _agent_dir(root / "meta" / "group", "leaf")
+    manifest = leaf.parent / "agent.yaml"
+    manifest.symlink_to(tmp_path / "unreadable" / "agent.yaml")
+    real_is_file = Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        if self == manifest:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real_is_file(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    errors = []
+    assert dict(paths.walk_agent_dirs(root, on_error=errors.append)) == {"meta": root / "meta", "meta:group:leaf": leaf}
+    assert [error.filename for error in errors] == [str(manifest)]
+    names, tools = _listed_and_tools(root)
+    assert "meta:group:leaf" in names
+    assert "meta__group__leaf" in tools
 
 
 @pytest.mark.parametrize("filename", ["agent.yaml", "01-prompt.md"])

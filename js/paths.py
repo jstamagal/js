@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -144,8 +145,9 @@ def _submodule_marker(marker: Path) -> bool:
     line = next((row for row in text.splitlines() if row.startswith("gitdir:")), "")
     if not line:
         return False
-    parts = (marker.parent / line[len("gitdir:"):].strip()).resolve(strict=False).parts
-    return any(
+    gitdir = (marker.parent / line[len("gitdir:"):].strip()).resolve(strict=False)
+    parts = gitdir.parts
+    under_modules = any(
         part == ".git" and (
             parts[i + 1] == "modules"
             or (parts[i + 1] == "worktrees" and parts[i + 3:i + 4] == ("modules",)
@@ -153,6 +155,9 @@ def _submodule_marker(marker: Path) -> bool:
         )
         for i, part in enumerate(parts[:-1])
     )
+    # A linked worktree of a submodule also lives under modules/, with a
+    # commondir pointing back to the submodule's own gitdir.
+    return under_modules and not (gitdir / "commondir").is_file()
 
 
 def _git_root(current: Path) -> Path | None:
@@ -457,21 +462,54 @@ def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = 
     targets. Directory identity prevents cycles on each descent."""
     from . import jail
 
-    network_mounts = tuple(m.point for m in jail._mounts() if m.fstype in jail.NETWORK_FS)
+    network_mounts = {mount.point for mount in jail._mounts() if mount.fstype in jail.NETWORK_FS}
 
-    def on_network(path: Path) -> bool:
-        return bool(network_mounts) and any(
-            Path(os.path.abspath(path)).is_relative_to(mount) for mount in network_mounts
-        )
-
-    def network_link(path: Path) -> bool:
-        return bool(network_mounts) and path.is_symlink() and on_network(path.parent / path.readlink())
-
-    def local_source(path: Path) -> bool:
-        return not on_network(path) and not network_link(path) and path.is_file()
+    def network_status(path: Path) -> tuple[bool, bool]:
+        """Whether resolving the path reaches a network mount and whether
+        its final component was reached as a symlink."""
+        if not network_mounts:
+            return False, False
+        absolute = path.absolute()
+        resolved = Path(absolute.anchor)
+        pending = deque(absolute.parts[1:])
+        links = 0
+        final_link = False
+        # Check each component before even reading its symlink metadata.
+        while pending and resolved not in network_mounts:
+            part = pending.popleft()
+            if part == "..":
+                resolved = resolved.parent
+                continue
+            candidate = resolved / part
+            if candidate in network_mounts:
+                return True, final_link
+            if not candidate.is_symlink():
+                resolved = candidate
+                continue
+            links += 1
+            if links > 40:
+                return False, final_link
+            if not pending:
+                final_link = True
+            target = candidate.readlink()
+            if target.is_absolute():
+                resolved = Path(target.anchor)
+                pending.extendleft(reversed(target.parts[1:]))
+            else:
+                pending.extendleft(reversed(target.parts))
+        return resolved in network_mounts, final_link
 
     def visit(directory: Path, prefix: str, ancestors: frozenset[tuple[int, int]],
               report: Callable[[OSError], None] | None) -> Iterator[tuple[str, Path]]:
+        def local_source(path: Path) -> bool:
+            try:
+                network, _ = network_status(path)
+                return not network and path.is_file()
+            except OSError as exc:
+                if report:
+                    report(exc)
+                return False
+
         try:
             status = directory.stat()
             identity = (status.st_dev, status.st_ino)
@@ -490,10 +528,9 @@ def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = 
                 continue
             agent_id = f"{prefix}:{entry.name}" if prefix else entry.name
             try:
-                if on_network(entry):
-                    continue
-                if network_link(entry):
-                    if not prefix:
+                network, linked = network_status(entry)
+                if network:
+                    if not prefix and linked:
                         yield agent_id, entry
                 elif not prefix and include_unverified_links and entry.is_symlink():
                     yield agent_id, entry
@@ -506,7 +543,8 @@ def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = 
                 if on_error:
                     on_error(exc)
 
-    if not on_network(root) and not network_link(root) and root.is_dir():
+    network, _ = network_status(root)
+    if not network and root.is_dir():
         yield from visit(root, "", frozenset(), on_error)
 
 

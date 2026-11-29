@@ -97,6 +97,19 @@ def test_submodule_in_a_linked_worktree_uses_the_linked_project(tmp_path):
     assert paths.project_namespace(tree / "sub") == tree
     assert paths.project_dirs(tree / "sub") == (setup,)
 
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    git(unrelated, "init")
+    git(unrelated, "commit", "--allow-empty", "-m", "initial")
+    standalone = unrelated / "standalone"
+    git(tree / "sub", "worktree", "add", "--detach", str(standalone))
+    (unrelated / ".js").mkdir()
+    standalone_setup = standalone / ".js"
+    standalone_setup.mkdir()
+    assert paths.project_root(standalone) == standalone
+    assert paths.project_namespace(standalone) == standalone
+    assert paths.project_dirs(standalone) == (standalone_setup,)
+
 
 def test_home_as_the_root_loads_the_home_once(tmp_path):
     # The suite's HOME is tmp_path, so ~/.js is tmp_path/.js.
