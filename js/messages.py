@@ -1674,7 +1674,7 @@ GALLERY_RETRIES = Message("retries, a repeated outage folded into one line, a re
 GALLERY_USAGE = Message("usage", banner=False)
 GALLERY_CONTINUE = Message("the Continue and Resume lines", banner=False)
 GALLERY_BACKGROUND = Message("a background task's result arriving", banner=False)
-GALLERY_ENTRIES = Message("every message: {section}", banner=False)
+GALLERY_ENTRIES = Message("message format samples: {section}", banner=False)
 GALLERY_STATUS = Message("the status bar and the input line", banner=False)
 GALLERY_BAR_IDLE = Message("idle", banner=False)
 GALLERY_BAR_TURN = Message("a turn streaming", banner=False)
