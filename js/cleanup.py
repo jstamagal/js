@@ -42,6 +42,7 @@ import errno
 import gzip
 import hashlib
 import json
+import lzma
 import os
 import shutil
 import stat
@@ -55,8 +56,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import messages as msgs, oslock, paths as _paths
-from .session_store import slug
+from . import archive, messages as msgs, oslock, paths as _paths
+from .session_store import slug, workspace_from_pointer
 
 INDEX = "INDEX.md"
 RECORDS = "records"
@@ -453,8 +454,7 @@ class Cleanup:
             self._reconcile_originals()
             self._recover()
         if self._tracking_error is None:
-            for entry in sorted(self.workspace.iterdir()):
-                self._attempt(entry, self._live_entry)
+            self._attempt(self.workspace, self._live_entries)
         else:
             self.report.failed.append((self.workspace, self._tracking_error))
         if self.area.is_dir():
@@ -474,7 +474,39 @@ class Cleanup:
         except OSError as exc:
             self.report.failed.append((entry, str(exc)))
 
-    def _live_entry(self, entry: Path) -> None:
+    def _live_entries(self, workspace: Path) -> None:
+        entries = sorted(workspace.iterdir())
+        work = _paths.work_dir().resolve(strict=False)
+        if workspace.is_relative_to(work) or work.is_relative_to(workspace):
+            chats = self._workspace_chats(workspace)
+        else:
+            chats = []
+        for entry in entries:
+            self._attempt(entry, lambda path: self._live_entry(path, chats))
+
+    @staticmethod
+    def _workspace_chats(workspace: Path) -> list[tuple[Path, Path]]:
+        """Read live and rotated workspace records without creating a workspace."""
+        root = _paths.archive_root()
+        hold = oslock.held(root, oslock.SHARED) if root.is_dir() else contextlib.nullcontext()
+        chats = []
+        with hold:
+            for pointer in archive.files_under(_paths.sessions_root(), _paths.WORKSPACE_FILE):
+                try:
+                    with archive.open_read(pointer) as stream:
+                        work = workspace_from_pointer(stream.read())
+                except FileNotFoundError:
+                    continue
+                except (EOFError, lzma.LZMAError, zlib.error) as exc:
+                    raise OSError(f"cannot read the chat workspace at {pointer}: {exc}") from exc
+                if work is None:
+                    continue
+                work = work.resolve(strict=False)
+                if work.is_relative_to(workspace) or workspace.is_relative_to(work):
+                    chats.append((work, pointer.parent))
+        return chats
+
+    def _live_entry(self, entry: Path, chats: list[tuple[Path, Path]]) -> None:
         name = entry.name
         if name.startswith(".") or name in _OWN_FILES or entry.is_symlink():
             return
@@ -484,10 +516,18 @@ class Cleanup:
         age = self.now - newest(entry, arrived=True)
         if age < self.ages.archive and not self._resuming_handoff(entry):
             return
-        if entry.is_file():
-            self._loose_file(entry)
-        elif entry.is_dir():
-            self._archive_piece(entry)
+        with contextlib.ExitStack() as holds:
+            try:
+                for work, chat in chats:
+                    if resolved.is_relative_to(work) or work.is_relative_to(resolved):
+                        holds.enter_context(oslock.held(chat, oslock.EXCLUSIVE, wait=False))
+            except oslock.Busy:
+                self.report.left.append((entry, "workspace belongs to an open chat"))
+                return
+            if entry.is_file():
+                self._loose_file(entry)
+            elif entry.is_dir():
+                self._archive_piece(entry)
 
     def _resuming_handoff(self, piece: Path) -> bool:
         if not piece.is_dir():

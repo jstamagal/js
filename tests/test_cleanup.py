@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from js import cleanup
+from js import archive, cleanup, oslock, paths, session_catalog, session_store
 
 DAY = 86400
 AGES = cleanup.Ages(archive=30 * DAY, gzip=60 * DAY, tar=90 * DAY)
@@ -870,7 +870,7 @@ def _worktree_piece(tmp_path: Path, workspace: Path, *, work: bool) -> tuple[Pat
     _git("-C", str(owner), "add", "main.c")
     _git("-C", str(owner), "commit", "-q", "-m", "base")
     piece = workspace / "sd-bench"
-    piece.mkdir()
+    piece.mkdir(exist_ok=True)
     checkout = piece / "sd"
     _git("-C", str(owner), "worktree", "add", "-q", str(checkout), "-b", "agent")
     (checkout / "build").mkdir()
@@ -882,6 +882,54 @@ def _worktree_piece(tmp_path: Path, workspace: Path, *, work: bool) -> tuple[Pat
         (checkout / "tune.h").write_text("#define TILE 64\n")
     (piece / "results.csv").write_text("it/s\n3.2\n")
     return owner, checkout
+
+
+def test_worktree_retirement_holds_the_chat_closed_until_the_piece_moves(tmp_path, monkeypatch):
+    session = session_store.named(session_store.project_folder(tmp_path / "project"), "sd-bench")
+    piece = session_store.work_dir("agent", session)
+    workspace = piece.parent
+    area = cleanup.archive_area(workspace)
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
+
+    with session_catalog.acquire_session(session):
+        report = run(workspace, area, days=40)
+        assert not report.retired and not report.patches
+        assert checkout.is_dir() and (checkout / "build" / "main.o").is_file()
+        assert (checkout / "tune.h").read_text() == "#define TILE 64\n"
+        assert not (area / piece.name).exists()
+
+    # A released chat's pointer can already have been rotated.
+    archive.archive_file(session.parent / paths.WORKSPACE_FILE, "gz")
+    move = cleanup.Cleanup._move
+    retirement = cleanup.Cleanup._retire_worktree
+    checked = []
+
+    def assert_held():
+        with pytest.raises(oslock.Busy):
+            with oslock.held(session.parent, oslock.SHARED, wait=False):
+                pass
+
+    def retire_while_held(cleaner, original_piece, original_checkout, stamp):
+        assert_held()
+        checked.append("retire")
+        return retirement(cleaner, original_piece, original_checkout, stamp)
+
+    def move_while_held(cleaner, source, destination, reason):
+        if source == piece:
+            assert_held()
+            checked.append("archive")
+        return move(cleaner, source, destination, reason)
+
+    monkeypatch.setattr(cleanup.Cleanup, "_retire_worktree", retire_while_held)
+    monkeypatch.setattr(cleanup.Cleanup, "_move", move_while_held)
+    report = run(workspace, area, days=40)
+
+    assert not report.failed and report.retired == [str(checkout)]
+    assert checked == ["retire", "archive"]
+    assert str(checkout) not in _git("-C", str(owner), "worktree", "list")
+    assert (area / piece.name / "sd-worktree.patch").is_file()
+    with oslock.held(session.parent, oslock.SHARED, wait=False):
+        pass
 
 
 def test_a_worktree_with_work_its_repository_lacks_is_patched_then_retired(spaces, tmp_path):

@@ -994,9 +994,11 @@ js cleanup --no-model          # the rules only
 
 `set CLEANUP_DIRS ["~/.js/home/*", "~/inbox/agents/*"]` names the workspaces; `DIR/*`
 is each directory in DIR, so each harness directory of `~/inbox/agents` is a
-workspace of its own. Each directory at the top of a workspace is one piece of
-work, and its age is the time since its newest file was modified (or, while it
-is live, arrived: a tree copied in with old times counts from the copy):
+workspace of its own. Cleanup leaves workspaces recorded by open chats under
+the home's sessions directory in place. Each directory at the top of a
+workspace is one piece of work. Its age is the time since its newest file
+was modified, or since it arrived while live. A tree copied in with old
+timestamps counts from the copy.
 
 | age | stage | example |
 |-----|-------|---------|
