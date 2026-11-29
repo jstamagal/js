@@ -998,10 +998,10 @@ CLEANUP_DIRS
 
 MIGRATE_SCRIPT_DIRS
     The directories whose scripts `js migrate --dry-run` reads for paths of
-    the home in the layout before etc/ and var/ (~/.js/work, ~/.js/logs,
-    ~/.js/sessions, ...): a JSON list, absolute or starting with ~. Each file
-    in them is read, not what is beneath. It reports each with its file and
-    line and changes nothing outside the home.
+    the home in the layout before etc/ and var/, such as ~/.js/work,
+    ~/.js/logs and ~/.js/sessions: a JSON list, absolute or starting with ~.
+    Each file in them is read, not what is beneath. It reports each with its
+    file and line and changes nothing outside the home.
 
 MIGRATE_INSTRUCTION_FILES
     The instruction files of other agents that `js migrate --dry-run` reads
