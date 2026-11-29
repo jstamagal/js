@@ -1,7 +1,7 @@
 """Filename conventions shared by agent discovery and prompt loading."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 AGENT_MANIFEST = "agent.yaml"
@@ -47,5 +47,5 @@ def _is_agent_filename(path: Path) -> bool:
     )
 
 
-def has_agent_source(entries: Iterable[Path]) -> bool:
-    return any(_is_agent_filename(p) and (p.is_symlink() or p.is_file()) for p in entries)
+def has_agent_source(entries: Iterable[Path], *, is_file: Callable[[Path], bool] = Path.is_file) -> bool:
+    return any(_is_agent_filename(path) and is_file(path) for path in entries)

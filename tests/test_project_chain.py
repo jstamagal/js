@@ -2,6 +2,7 @@
 the root down to the working directory layered over the home, nearest wins."""
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,30 @@ def test_a_worktree_is_its_own_root(tmp_path, mono):
     tree.mkdir(parents=True)
     (tree / ".git").write_text(f"gitdir: {root / '.git' / 'worktrees' / 'topic'}\n", encoding="utf-8")
     assert paths.project_root(tree) == tree.resolve()
+
+
+def test_submodule_in_a_linked_worktree_uses_the_linked_project(tmp_path):
+    def git(directory, *args):
+        subprocess.run(
+            ["git", "-C", str(directory), "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+            check=True, capture_output=True,
+        )
+
+    source, repo, tree = (tmp_path / name for name in ("source", "repo", "tree"))
+    for directory in (source, repo):
+        directory.mkdir()
+        git(directory, "init")
+        git(directory, "commit", "--allow-empty", "-m", "initial")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", str(source), "sub")
+    git(repo, "commit", "-m", "add submodule")
+    git(repo, "worktree", "add", "--detach", str(tree))
+    git(tree, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+
+    setup = tree / ".js"
+    setup.mkdir()
+    assert paths.project_root(tree / "sub") == tree
+    assert paths.project_namespace(tree / "sub") == tree
+    assert paths.project_dirs(tree / "sub") == (setup,)
 
 
 def test_home_as_the_root_loads_the_home_once(tmp_path):

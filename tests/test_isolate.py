@@ -180,6 +180,21 @@ def test_isolate_with_no_project_layer_borders_nothing(tmp_path):
     assert paths.isolation(loose) is None
 
 
+@pytest.mark.parametrize("parent_layer", [False, True])
+def test_isolate_preserves_a_nearer_marker(tmp_path, parent_layer):
+    root = tmp_path / "repo"
+    (root / ".git").mkdir(parents=True)
+    if parent_layer:
+        (root / ".js").mkdir()
+    project = root / "project"
+    marker = _write(project / ".isolate")
+    paths.configure_isolate(True)
+
+    assert paths.isolation(project) == paths.Isolation(project, marker)
+    assert paths.project_chain(project) == (project,)
+    assert not paths.uses_home(project)
+
+
 def test_isolate_outside_a_repository_borders_the_nearest_js(tmp_path):
     scratch = tmp_path / "scratch"
     (scratch / ".js").mkdir(parents=True)

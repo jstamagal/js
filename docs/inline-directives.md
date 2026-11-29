@@ -32,7 +32,7 @@ variables and of any filename convention:
 | `CURRENT_DIR` | Absolute directory the run works in: DIR under `-C`, else the directory js started in; under `--bench` with `BENCH_FRESH_DIR`, the new directory. Code directives run there. |
 | `CURRENT_AGENT_DIR` | Absolute directory the active agent's prompt files were loaded from, so a prompt reaches a file kept beside it: `!{sh sh '%%CURRENT_AGENT_DIR%%/setup.sh'}`. |
 | `CURRENT_PROJECT` | The project's name: the last component of `CURRENT_PROJECT_ROOT`, e.g. `monorepo`. |
-| `CURRENT_PROJECT_ROOT` | Absolute project root: the project chain's root, else the directory js started in. Sessions are filed under it. |
+| `CURRENT_PROJECT_ROOT` | Absolute directory used to group sessions for the project. Usually the Git root, even when a nested isolation border starts the setup chain farther down. Outside Git, it is the isolation root or the start directory. When the Git root is the user’s home directory, js uses the isolation border or the start directory. |
 | `PROMPT` | In user message files only: the run's `-p` text (`-p -` reads it from stdin). Empty with no `-p`. A user file that names it takes the prompt, which is then not sent again after the exchanges. See [message files](technical-guide.md#message-files). |
 
 ```text

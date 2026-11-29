@@ -828,8 +828,7 @@ OPT_PRESET = Message(
 OPT_NO_LOCAL_CONFIG = Message("Ignore project .js/jsrc and .js/jsrc.local.")
 OPT_HOME = Message("Use DIR as the complete js profile; overrides JS_HOME.")
 OPT_NO_GLOBAL_CONFIG = Message("Ignore the platform jsrc.")
-OPT_ISOLATE = Message("Isolate config for this run at the nearest project .js/, "
-                      "as a .isolate marker there would.")
+OPT_ISOLATE = Message("Use the nearest project .js/ as an isolation border if it is closer than any marker.")
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
 ISOLATE_TRACKED = Message("{marker} is tracked by git, so it is ignored. A .isolate belongs in your "
                           "global gitignore, not in a commit.")

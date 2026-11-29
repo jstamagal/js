@@ -264,27 +264,47 @@ def test_a_symlinked_agent_on_a_network_mount_is_a_tool_and_is_not_read_through(
     root = tmp_path / "agents"
     remote = tmp_path / "remote"
     _agent_dir(remote / "group", "leaf")
-    root.mkdir()
+    (root / "local").mkdir(parents=True)
     (root / "group").symlink_to(remote / "group")
+    (root / "local" / "remote_leaf").symlink_to("../../remote/group/leaf")
+    source_link = root / "local" / "source_link" / "01-prompt.md"
+    source_link.parent.mkdir()
+    source_link.symlink_to(remote / "group" / "leaf" / "01-prompt.md")
     monkeypatch.setattr(jail, "_mounts", lambda: [jail._Mount("0:1", Path("/"), remote, "nfs4")])
     real_iterdir, real_stat = Path.iterdir, Path.stat
     read: list[Path] = []
+    links = {root / "group", root / "local" / "remote_leaf", source_link}
 
     def iterdir(self):
-        if self.name == "group":
+        if self in links or self.is_relative_to(remote):
             read.append(self)
         return real_iterdir(self)
 
     def stat(self, *args, **kwargs):
-        if self.name == "group" and kwargs.get("follow_symlinks", True):
+        if (self in links or self.is_relative_to(remote)) and kwargs.get("follow_symlinks", True):
             read.append(self)
         return real_stat(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "iterdir", iterdir)
     monkeypatch.setattr(Path, "stat", stat)
 
-    assert [name for name, _ in paths.walk_agent_dirs(root)] == ["group"]
+    assert [name for name, _ in paths.walk_agent_dirs(root)] == ["group", "local"]
+    assert paths.agent_names((root,)) == ["group", "local"]
     assert read == []
+
+
+@pytest.mark.parametrize("filename", ["agent.yaml", "01-prompt.md"])
+def test_dangling_nested_agent_source_does_not_shadow_the_lower_layer(tmp_path, filename):
+    from js import paths
+
+    stock, project = tmp_path / "stock", tmp_path / "project"
+    working = _agent_dir(stock / "group", "child")
+    broken = project / "group" / "child"
+    broken.mkdir(parents=True)
+    (broken / filename).symlink_to("missing")
+
+    assert paths.agent_dirs("group:child", (stock, project)) == (working,)
+    assert paths.agent_names((project,)) == ["group"]
 
 
 def test_selecting_an_unreachable_agent_stops_with_a_plain_error(tmp_path, monkeypatch):
