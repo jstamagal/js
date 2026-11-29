@@ -137,42 +137,50 @@ def _shutdown_live_kernels() -> None:
 def resolve_verbosity(context: Any, override: str = "") -> str:
     """Per-call parameter beats the setting beats its js/jsrc value.
 
-    `KERNEL_VERBOSITY` sets the level for the session; the per-call parameter
-    changes it for one cell, so a noisy cell can be quieted or one cell made
-    verbose without changing the setting.
+    `KERNEL_VERBOSITY` sets the level for the session, read as it is drawn
+    (`settings.display_value`), so a `/set` reaches every running agent's
+    next render; the per-call parameter changes it for one cell, so a noisy
+    cell can be quieted or one cell made verbose without changing the setting.
     """
     chosen = str(override or "").strip().lower()
     if chosen in VERBOSITY_LEVELS:
         return chosen
-    configured = str(getattr(context, "kernel_verbosity", "") or "").strip().lower()
+    agent_settings = getattr(getattr(context, "config", None), "settings", None)
+    configured = str(_settings.display_value(agent_settings if isinstance(agent_settings, dict) else None,
+                                             "KERNEL_VERBOSITY") or "").strip().lower()
     if configured in VERBOSITY_LEVELS:
         return configured
     return _settings.default_value("KERNEL_VERBOSITY")
 
 
-def render_execution(context: Any, **fields: Any) -> None:
+# Each render_* takes ``level``, the call's own verbosity ("" for none), and
+# resolves it (`resolve_verbosity`) as it emits.
+
+
+def render_execution(context: Any, *, level: str = "", **fields: Any) -> None:
     """Emit the execution's fields for the sink to render."""
-    output.emit(output.event("kernel_execution", context=context, **fields))
+    output.emit(output.event("kernel_execution", context=context, level=resolve_verbosity(context, level),
+                             **fields))
 
 
 def render_event(context: Any, level: str, message: str, *, style: str = "COLOR_ACCENT",
                  verbose_only: bool = False) -> None:
     """Emit a lifecycle or activity note as text."""
-    output.emit(output.event("kernel_note", context=context, kind="event", level=level,
+    output.emit(output.event("kernel_note", context=context, kind="event", level=resolve_verbosity(context, level),
                              content=message, style=style, verbose_only=verbose_only))
 
 
 def render_entry(context: Any, level: str, runs: list, *, style: str = "COLOR_ACCENT",
                  verbose_only: bool = False) -> None:
     """Emit a catalogue entry's colour runs."""
-    output.emit(output.event("kernel_note", context=context, kind="entry", level=level,
+    output.emit(output.event("kernel_note", context=context, kind="entry", level=resolve_verbosity(context, level),
                              content=runs, style=style, verbose_only=verbose_only))
 
 
 def render_note(context: Any, level: str, lines: list, *, style: str = "COLOR_ACCENT",
                 verbose_only: bool = False) -> None:
     """Emit a note's lines of colour runs."""
-    output.emit(output.event("kernel_note", context=context, kind="note", level=level,
+    output.emit(output.event("kernel_note", context=context, kind="note", level=resolve_verbosity(context, level),
                              content=lines, style=style, verbose_only=verbose_only))
 
 
@@ -939,7 +947,8 @@ def kernel(
     limit = _positive_seconds(timeout, 120.0)
     mode = text_or_default(action, "run").strip().lower() or "run"
     target = text_or_default(handle).strip()
-    level = resolve_verbosity(context, verbosity)
+    # The call's own verbosity; each render resolves it as it is drawn.
+    level = text_or_default(verbosity)
     if mode not in KERNEL_ACTIONS:
         return f"ERROR: action must be one of {', '.join(KERNEL_ACTIONS)}"
 

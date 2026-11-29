@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
@@ -61,6 +62,30 @@ _LAUNCH_KIND: ContextVar[str] = ContextVar("js_subagent_launch_kind", default="t
 window_opener: ContextVar[Any] = ContextVar("js_subagent_window_opener", default=None)
 
 
+# The subagent turns running now, on every loop and at any depth. Each runs
+# on the settings its subagent started with.
+_running = 0
+_running_lock = threading.Lock()
+
+
+@contextmanager
+def _running_turn():
+    """Count the body as a running subagent turn."""
+    global _running
+    with _running_lock:
+        _running += 1
+    try:
+        yield
+    finally:
+        with _running_lock:
+            _running -= 1
+
+
+def running_count() -> int:
+    """How many subagent turns are running now."""
+    return _running
+
+
 def _route(model: str, provider: str | None) -> str:
     """``provider/model`` as a route names it; the model alone when it already
     carries the provider or there is none."""
@@ -105,7 +130,7 @@ def _task_text(item: Any) -> str:
 
 def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContext:
     # A subagent gets its own kernel (kernel_session stays None) but the
-    # parent's per-turn settings, kernel verbosity among them.
+    # parent's per-turn settings, which it keeps while it runs.
     child = ToolContext(cwd=parent.cwd, model=parent.model, **_turn_settings.inherit(parent))
     child.subagent_assembly = parent.subagent_assembly
     child.tool_registry = registry
@@ -335,7 +360,7 @@ async def _run_one_task_async(
             # tool call's reasoning is told to the turn so it is what is sent.
             turn_kwargs["reasoning_effort_override"] = reasoning
         try:
-            with window.writing() if window is not None else nullcontext():
+            with _running_turn(), window.writing() if window is not None else nullcontext():
                 await agent_messages.initialize(cfg, prompt_spec, chat.messages, telemetry, tool_registry=registry,
                                                 tool_context=child_context, checkpoint=chat.save, **turn_kwargs)
                 await chat.turn({"role": "user", "content": prompt}, call_stats=call_stats, **turn_kwargs)
@@ -366,7 +391,7 @@ async def _run_one_task_async(
 
                 async def resume(text: str) -> None:
                     """One turn typed in its window, on its own session."""
-                    with worker_session(Path(cfg.session_file)), window.writing():
+                    with worker_session(Path(cfg.session_file)), window.writing(), _running_turn():
                         try:
                             await chat.turn({"role": "user", "content": text}, **turn_kwargs)
                         finally:

@@ -30,6 +30,7 @@ from .config import Config
 from .repl_state import Command, ReplState
 from .sampling import Sampling
 from .session_catalog import record_model_switch
+from .toolkit import subagents
 
 # ---------------------------------------------------------------------------
 # Effective /set view — annotate knobs whose live value bypasses the store
@@ -260,7 +261,24 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> str | None:
     if result.error is None:
         unset = parts[0].startswith("-")
         _note_live_set(state, parts[0][1:] if unset else parts[0], unset=unset)
-    return apply_settings_result(result, state, cfg)
+    error = apply_settings_result(result, state, cfg)
+    if error is None:
+        _say_reach(result.changed_keys)
+    return error
+
+
+def _say_reach(keys: list[str]) -> None:
+    """Say how each changed setting reaches the subagents running now, when
+    it does not reach them at once (`settings.reach`)."""
+    running = subagents.running_count()
+    if not running:
+        return
+    for key in keys:
+        reach = settings.reach(key)
+        if reach == settings.REACH_LATER_AGENTS:
+            msgs.say(msgs.SETTING_LATER_AGENTS, key=key, count=running)
+        elif reach == settings.REACH_NEXT_TURN:
+            msgs.say(msgs.SETTING_NEXT_TURN, key=key, count=running)
 
 
 def _note_live_set(state: ReplState, name: str, *, unset: bool) -> None:

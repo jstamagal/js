@@ -38,7 +38,8 @@ if TYPE_CHECKING:
 
 
 def _tool_settings(tool_context: ToolContext | None) -> Any:
-    """Live settings for the display dials; `/set TOOLS_DISPLAY 3` reaches the next exchange."""
+    """The settings of the agent drawing: what `display.setting` reads a
+    setting from when the operator's store does not hold it."""
     context = tool_context or T.STOCK_CONTEXT
     return getattr(getattr(context, "config", None), "settings", None)
 
@@ -186,11 +187,11 @@ class ToolTrace:
                     name, args, None, level=level, preview=tool_display.preview_lines(settings),
                     malformed=malformed, settings=settings))
         if opened.exchange is not None and declared(name).live:
-            threading.Thread(target=self._follow, args=(opened, tool_context, level),
+            threading.Thread(target=self._follow, args=(opened, tool_context),
                              name="js-live-output", daemon=True).start()
         return opened
 
-    def _follow(self, opened: _OpenCall, tool_context: ToolContext | None, level: int) -> None:
+    def _follow(self, opened: _OpenCall, tool_context: ToolContext | None) -> None:
         """Redraw a running command with the tail of its output until it ends."""
 
         command = (opened.args or {}).get("command")
@@ -198,6 +199,8 @@ class ToolTrace:
             return
         while not opened.done.wait(_LIVE_TICK_S):
             settings = _tool_settings(tool_context)
+            # Its row is on the screen at any level: a /set redraws it as it now draws.
+            level = max(1, tool_display.tools_level(settings))
             rows = int(display.setting(settings, "SHELL_LIVE_LINES_MAX"))
             tail = shell.live_tail(tool_context, command, rows)
             if tail is None:
@@ -213,10 +216,18 @@ class ToolTrace:
 
     def result(self, tool_context: ToolContext | None, name: str, result: Any, *,
                args: dict | None, malformed: bool, opened: _OpenCall | None) -> None:
+        # The display settings are read now: a /set since the call started
+        # draws its result. What the call put on the screen is finished.
         settings = _tool_settings(tool_context)
         level = tool_display.tools_level(settings)
+        drawn = opened is not None and (opened.exchange is not None or opened.fold is not None)
         if level <= 0:
-            return
+            if not drawn:
+                if opened is not None:
+                    opened.done.set()
+                return
+            # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
+            level = 1
         finished = tool_display.render_exchange(
             name, args, result, level=level, preview=tool_display.preview_lines(settings),
             malformed=malformed, settings=settings)
@@ -230,7 +241,10 @@ class ToolTrace:
             if opened is not None:
                 opened.done.set()
             fold = opened.fold if opened is not None else None
-            quiet = (level == 1 and not malformed and self._factory() is not None
+            # A call shown as it started stays where it was shown: in its
+            # fold row, or in a row of its own.
+            quiet = (fold is not None if opened is not None
+                     else level == 1 and not malformed and self._factory() is not None
                      and call_kind(name, args, settings) == "quiet")
             failed = tool_output(name, result).failed
             if fold is None and quiet and not failed:

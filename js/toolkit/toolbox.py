@@ -720,7 +720,8 @@ def toolbox(
     verb = text_or_default(action, "list").strip().lower()
     name = text_or_default(name).strip()
     scope = text_or_default(scope).strip().lower()
-    level = python_kernel.resolve_verbosity(context, verbosity)
+    # The call's own verbosity; each render resolves it as it is drawn.
+    level = text_or_default(verbosity)
     cwd = Path(context.cwd)
     model = context.model or "unknown"
 

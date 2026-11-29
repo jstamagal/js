@@ -278,6 +278,9 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
     if live_settings is None:
         live_settings = copy.deepcopy(cfg.settings) if isinstance(cfg.settings, dict) else {}
     fset.bind_settings(live_settings)
+    # The store /set changes is the operator's: every agent draws its display
+    # settings from it (`settings.display_value`).
+    settings.bind_screen_settings(live_settings)
     if tool_registry is None:
         tool_registry = run_assembly.registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases)
     event_hooks = events.EventHooks()

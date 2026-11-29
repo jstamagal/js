@@ -92,8 +92,10 @@ def echo_user(text: str) -> None:
 
 
 def setting(settings: Any, key: str) -> Any:
-    """Knob ``key`` from live settings; its js/jsrc value when absent."""
-    return _settings.knob(settings if isinstance(settings, dict) else None, key)
+    """Setting ``key`` as it is drawn now (`settings.display_value`): a display
+    setting from the operator's store, anything else from ``settings``, the
+    drawing agent's store; its js/jsrc value when neither holds it."""
+    return _settings.display_value(settings if isinstance(settings, dict) else None, key)
 
 
 def markdown_enabled(settings: Any) -> bool:
