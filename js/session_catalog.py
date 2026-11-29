@@ -245,7 +245,10 @@ def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None
     for line in lines:
         for ticks, name in _SPILL.findall(line):
             if ticks:
-                name = name.partition(ticks)[0]
+                for run in re.finditer(r"`+", name):
+                    if run.group() == ticks:
+                        name = name[:run.start()]
+                        break
             relative = Path(name)
             if relative.is_absolute() or ".." in relative.parts:
                 continue

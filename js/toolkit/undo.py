@@ -239,16 +239,22 @@ class UndoStore:
 
     @staticmethod
     def _write_line(fd: int, line: dict[str, Any], *, new_copy: Path | None = None) -> None:
-        size = os.fstat(fd).st_size
-        data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogateescape")
-        prefix = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
-        view = memoryview(prefix + data + b"\n")
+        rollback_size = None
         try:
+            size = os.fstat(fd).st_size
+            data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogateescape")
+            prefix = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
+            view = memoryview(prefix + data + b"\n")
+            rollback_size = size
             while view:
-                view = view[os.write(fd, view):]
+                written = os.write(fd, view)
+                if not written:
+                    raise OSError("undo index write made no progress")
+                view = view[written:]
             os.fsync(fd)
         except OSError:
-            os.ftruncate(fd, size)
+            if rollback_size is not None:
+                os.ftruncate(fd, rollback_size)
             if new_copy is not None:
                 with suppress(OSError):
                     _remove_copy(new_copy)

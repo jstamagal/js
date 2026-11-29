@@ -193,22 +193,24 @@ def test_undo_keeps_every_snapshot(tmp_path):
     assert again.count(target) == 150
 
 
-def test_failed_undo_index_sync_removes_its_copy_and_keeps_local_snapshot(tmp_path, monkeypatch):
+@pytest.mark.parametrize("operation", ["pread", "fsync"])
+def test_failed_undo_index_update_removes_its_copy_and_keeps_local_snapshot(tmp_path, monkeypatch, operation):
     chat = _chat()
     target = tmp_path / "file"
     store = undo.UndoStore()
     store.attach(chat.parent)
     index = chat.parent / paths.UNDO_INDEX
-    real_sync = os.fsync
+    index.write_bytes(b"{}\n")
+    original = getattr(os, operation)
 
-    def fail_index_sync(fd):
-        if index.exists() and os.path.samestat(os.fstat(fd), index.stat()):
-            raise OSError("injected index sync failure")
-        real_sync(fd)
+    def fail_index_operation(fd, *args):
+        if os.path.samestat(os.fstat(fd), index.stat()):
+            raise OSError("injected index failure")
+        return original(fd, *args)
 
-    monkeypatch.setattr(os, "fsync", fail_index_sync)
+    monkeypatch.setattr(os, operation, fail_index_operation)
     store.record(target, b"original")
-    assert index.read_bytes() == b""
+    assert index.read_bytes() == b"{}\n"
     assert not any(p.is_file() for p in (chat.parent / paths.UNDO_DIR).rglob("*"))
     with store.restoring(target) as entry:
         assert entry == (True, b"original")

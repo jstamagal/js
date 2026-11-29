@@ -27,10 +27,10 @@ def test_branch_carries_results_referenced_in_markdown(tmp_path):
     chat = tmp_path / "sessions" / "-project" / "parent" / "session.jsonl"
     results = chat.parent / paths.TOOL_RESULTS_DIR
     results.mkdir(parents=True)
-    names = ["result.txt", "inner`mark.txt", "bare`mark.txt"]
+    names = ["result.txt", "inner`mark.txt", "bare`mark.txt", "two``marks.txt"]
     for name in names:
         (results / name).write_text(name)
-    _message(chat, "tool", f"Read `{results / names[0]}`, then ``{results / names[1]}`` and {results / names[2]}")
+    _message(chat, "tool", f"Read `{results / names[0]}`, then ``{results / names[1]}`` and {results / names[2]} or `{results / names[3]}`")
     message_id = json.loads(chat.read_text().splitlines()[-1])["id"]
 
     branch = branch_session(chat, message_id, cwd=tmp_path)
