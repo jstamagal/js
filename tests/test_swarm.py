@@ -1388,3 +1388,47 @@ def test_sharded_output_survives_quiet_periods_and_detects_reader_disconnect(tmp
     assert received.count(b"\n") == expected_lines
     assert not watchdog.is_set()
     assert len(children) == 2 and all(child.poll() is not None for child in children)
+
+
+def test_unsharded_runner_stops_when_reader_disconnects_during_sleep(tmp_path, monkeypatch):
+    _agent_dir(tmp_path, monkeypatch)
+    room = swarm.Room(tmp_path / "bus")
+
+    async def stream(**kwargs):
+        kwargs["on_text"]("offline reply")
+        return _text("offline reply")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    spec = _spec(tmp_path, [{"name": "a", "opener": "go", "session": "s-a"}])
+    reading, writing = os.pipe()
+    received = []
+    watchdog = threading.Event()
+
+    def read_until_sleep():
+        with os.fdopen(reading, "r") as reader:
+            for line in reader:
+                event = json.loads(line)
+                received.append(event)
+                if event["type"] == "sleep":
+                    return
+
+    def stop():
+        watchdog.set()
+        room.send("steer", "a", "test timeout", kind=swarm.STOP)
+
+    reader = threading.Thread(target=read_until_sleep)
+    timer = threading.Timer(3, stop)
+    reader.start()
+    timer.start()
+    try:
+        with os.fdopen(writing, "w") as out:
+            assert swarm_run.run(spec, out=out) == 130
+    finally:
+        timer.cancel()
+        reader.join()
+
+    assert received[-1]["type"] == "sleep"
+    assert not watchdog.is_set()
+    started = next(event for event in received if event["type"] == "agent_start")
+    messages = memory.load_replay_messages(Path(started["session"]))
+    assert [message["content"] for message in messages] == ["go", "offline reply"]

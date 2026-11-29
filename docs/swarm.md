@@ -182,7 +182,9 @@ to one per CPU, and 1 runs every agent in one process. One process runs every
 agent on one core, so a large swarm queues behind itself there: each runner is
 a `python -m js.swarm run` of its share, and the one started relays their
 events, sends `SIGINT` and `SIGTERM` on to each, and ends with one `run_end`.
-The bus is files, so agents in different runners talk as agents in one do.
+Closing the reader of a piped event stream stops the run, including agents
+that are asleep. The bus is files, so agents in different runners talk as
+agents in one do.
 
 `slots` caps how many agents may be mid-turn at once; the rest wait for a
 slot before starting their next turn, including a startup exchange that calls

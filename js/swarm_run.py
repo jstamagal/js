@@ -166,6 +166,15 @@ class AgentStderr:
 DELTA_FLUSH_S = 0.05
 
 
+def _output_poller(out: TextIO) -> select.poll | None:
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        poller = select.poll()
+        # Error and hangup are reported even with an empty event mask.
+        poller.register(out.fileno(), 0)
+        return poller
+    return None
+
+
 class AgentEvents(headless.JsonEvents):
     """One agent's events, stamped with its name and sent to the runner."""
 
@@ -286,6 +295,7 @@ class Runner:
         self.spec_slots = slots
         self.out = out
         self.delta_flush: asyncio.TimerHandle | None = None
+        self.output_closed = False
         self.tasks: dict[str, asyncio.Task] = {}
         # Each agent's turn in flight, which `cancel` cancels.
         self.turns: dict[str, asyncio.Task] = {}
@@ -302,23 +312,31 @@ class Runner:
         self.code = 0
 
     def write_event(self, kind: str, line: str) -> None:
-        self.out.write(line)
+        if self.output_closed:
+            return
+        try:
+            self.out.write(line)
+        except (BrokenPipeError, ValueError):
+            self.disconnect_output()
+            return
         if kind not in {"text", "reasoning"}:
             self.flush_events()
         elif self.delta_flush is None:
-            self.delta_flush = asyncio.get_running_loop().call_later(DELTA_FLUSH_S, self.flush_deltas)
+            self.delta_flush = asyncio.get_running_loop().call_later(DELTA_FLUSH_S, self.flush_events)
 
     def flush_events(self) -> None:
         if self.delta_flush is not None:
             self.delta_flush.cancel()
             self.delta_flush = None
-        self.out.flush()
+        if not self.output_closed:
+            try:
+                self.out.flush()
+            except (BrokenPipeError, ValueError):
+                self.disconnect_output()
 
-    def flush_deltas(self) -> None:
-        try:
-            self.flush_events()
-        except (OSError, ValueError):
-            self.cancel_all()
+    def disconnect_output(self) -> None:
+        self.output_closed = True
+        self.cancel_all()
 
     async def run(self) -> int:
         loop = asyncio.get_running_loop()
@@ -367,8 +385,12 @@ class Runner:
         return task
 
     async def watch(self) -> None:
-        """Act on the runner's message kinds as they land, every poll."""
+        """Check the standalone output pipe and act on runner messages."""
+        poller = _output_poller(self.out) if self.control is None else None
         while True:
+            if poller is not None and poller.poll(0):
+                self.disconnect_output()
+                return
             self.sweep()
             await asyncio.sleep(swarm.POLL_S)
 
@@ -766,12 +788,9 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
                 return
 
     finished = threading.Event()
-    output_watcher = None
-    with contextlib.suppress(AttributeError, OSError, ValueError):
-        poller = select.poll()
-        # Error and hangup are reported even with an empty event mask.
-        poller.register(out.fileno(), 0)
-        output_watcher = threading.Thread(target=watch_output, args=(poller,), daemon=True)
+    poller = _output_poller(out)
+    output_watcher = (threading.Thread(target=watch_output, args=(poller,), daemon=True)
+                      if poller is not None else None)
 
     def relay(i: int, child: subprocess.Popen) -> None:
         for line in child.stdout:
