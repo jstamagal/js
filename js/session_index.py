@@ -407,19 +407,22 @@ def _best_line(highlighted: str, meta: list) -> tuple[int, str, tuple[tuple[int,
 def search(expression: str, root: Path | None = None) -> dict[str, float]:
     """Session path -> BM25 score for every session under `root` whose text
     matches the FTS5 `expression`. A lower score ranks higher."""
+    with _lock:
+        return _search(_connection(), expression, root)
+
+
+def _search(connection: sqlite3.Connection, expression: str, root: Path | None = None) -> dict[str, float]:
     root = Path(paths.sessions_root() if root is None else root)
     prefix = _file_key(root).rstrip("/") + "/"
-    with _lock:
-        connection = _connection()
-        try:
-            rows = connection.execute(
-                "SELECT sessions.path, bm25(docs) FROM docs JOIN sessions ON sessions.id = docs.rowid "
-                "WHERE docs MATCH ? AND substr(sessions.path, 1, ?) = ?",
-                (expression, len(prefix), prefix)).fetchall()
-        except sqlite3.OperationalError as exc:
-            if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
-                raise
-            return {}  # an expression FTS5 cannot parse matches nothing
+    try:
+        rows = connection.execute(
+            "SELECT sessions.path, bm25(docs) FROM docs JOIN sessions ON sessions.id = docs.rowid "
+            "WHERE docs MATCH ? AND substr(sessions.path, 1, ?) = ?",
+            (expression, len(prefix), prefix)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
+            raise
+        return {}  # an expression FTS5 cannot parse matches nothing
     return {path: score for path, score in rows}
 
 
@@ -463,20 +466,24 @@ def matching_lines(expression: str, scores: dict[str, float],
 
 
 class LineReader:
-    """`matching_lines` on a connection of its own, for a thread that reads
-    hits while this process's connection serves searches. `interrupt`, from
-    any thread, ends a read in progress with an `sqlite3.OperationalError`
-    whose code is SQLITE_INTERRUPT."""
+    """Picker searches and excerpts on a connection owned by the reader thread.
+    `interrupt`, from any thread, ends an active query with SQLITE_INTERRUPT."""
 
     def __init__(self) -> None:
         self._connection: sqlite3.Connection | None = None
 
+    def _connect(self) -> sqlite3.Connection:
+        if self._connection is None:
+            self._connection = sqlite3.connect(db_path(), timeout=5, isolation_level=None,
+                                               check_same_thread=False)
+        return self._connection
+
+    def search(self, expression: str) -> dict[str, float]:
+        return _search(self._connect(), expression)
+
     def __call__(self, expression: str, scores: dict[str, float]) -> Iterator[tuple[str, Hit]]:
         try:
-            if self._connection is None:
-                self._connection = sqlite3.connect(db_path(), timeout=5, isolation_level=None,
-                                                   check_same_thread=False)
-            yield from matching_lines(expression, scores, self._connection)
+            yield from matching_lines(expression, scores, self._connect())
         except sqlite3.Error as exc:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
                 raise

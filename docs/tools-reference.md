@@ -913,8 +913,9 @@ The stock generated tools include:
 - `defaultagent`
 - `slim`
 
-Direct agent tools take `tasks` (required), and optional `model` and
-`reasoning`:
+Direct agent tools require `tasks` and accept optional `model`, `reasoning`
+and `background`. Set `background` to `true` to receive a task handle
+while the agent runs.
 
 ```json
 {"tasks":["one or more task strings"]}

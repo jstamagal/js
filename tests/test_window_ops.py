@@ -218,6 +218,15 @@ def test_window_new_launches_its_agent_on_the_first_line_and_resumes_after(monke
     assert seen == [["first"], ["first", "second"]]
 
 
+def test_window_chain_can_select_a_name_assigned_in_that_chain(monkeypatch, tmp_path):
+    async def script(on_line, windows):
+        await on_line("/window new name scratch hide scratch")
+        assert windows.windows.current == 2
+        assert windows.windows.view().name == "scratch"
+
+    _repl(monkeypatch, tmp_path, script, None)
+
+
 def test_a_refused_op_stops_the_chain(monkeypatch, tmp_path):
     async def child(cfg, messages, kwargs):
         messages.append({"role": "assistant", "content": "ok"})

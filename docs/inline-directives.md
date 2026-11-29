@@ -110,7 +110,7 @@ the inline form when both could match.
 | `file` | read-only | `!{file PATH}` → contents of `PATH` (`~` expanded). Missing/unreadable file → embeds nothing (no error). |
 | `sh` | code | Run the body with `sh -c`, inject stdout. |
 | `bash` | code | Run the body with `bash -c`, inject stdout. |
-| `python` / `py` | code | Write the body to a temp `.py`, run with `python3`, inject stdout. |
+| `python` / `py` | code | Write the body to a temp `.py`, run with js's Python interpreter (`sys.executable`), inject stdout. |
 | `node` / `js` | code | Write the body to a temp `.js`, run with `node`, inject stdout. |
 | `c` | code | Write the body to a temp `.c`, compile with `cc`, run the binary, inject stdout. |
 

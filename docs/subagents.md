@@ -53,8 +53,8 @@ The `slim` agent can be called directly as a tool.
 ```
 
 Direct tools call the same task implementation with the agent id fixed. They
-expose `tasks`, `model` and `reasoning`; they do not expose `agent_id` or
-`session_id`.
+expose `tasks`, `model`, `reasoning` and `background`. Set `background: true`
+to start the work and receive a task handle immediately.
 
 For nested agents, use a double underscore between directory names in the
 tool name. An `agent.yaml` entry of `meta__workflow-creator:eager` exposes
