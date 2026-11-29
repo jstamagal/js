@@ -410,6 +410,28 @@ def test_corrupt_archive_does_not_interrupt_bulk_restore(project, corrupt):
     assert good.read_bytes() == original
 
 
+@pytest.mark.parametrize("with_xz", [False, True])
+def test_corrupt_gzip_deflate_is_preserved_and_bulk_restore_continues(project, with_xz):
+    bad = _log("a.log")
+    good = _log("z.log")
+    original = bad.read_bytes()
+    good_bytes = good.read_bytes()
+    corrupt = bytes.fromhex("1f8b08000000000000ff07")
+    gzip_path = archive.archive_path(bad, "gz")
+    archive.archive_file(bad, "xz" if with_xz else "gz")
+    gzip_path.write_bytes(corrupt)
+    archive.archive_file(good, "xz")
+
+    restored, _, failed = rotate.restore_all(rotate.archived_files())
+
+    assert gzip_path.read_bytes() == corrupt
+    assert good.read_bytes() == good_bytes
+    if with_xz:
+        assert restored == 2 and not failed and bad.read_bytes() == original
+    else:
+        assert restored == 1 and [path for path, _ in failed] == [bad] and not bad.exists()
+
+
 def test_rotation_leaves_schedule_logs_available_for_cron_append(project):
     log = _log("schedule/rotate.log")
     original = log.read_bytes()

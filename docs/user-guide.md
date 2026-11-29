@@ -1033,10 +1033,11 @@ What archiving removes and keeps:
   `git apply --allow-empty --whitespace=nowarn <name>-worktree.patch`.
   If there is a matching `-staged.patch`, apply it with
   `git apply --cached --whitespace=nowarn` at that patch's own base revision
-  to recover the staged version. If a
-  retirement fails and the worktree changes before retry, cleanup saves the
-  newer snapshot with a numbered suffix and keeps the earlier patch.
-  Cleanup verifies the recovered file bytes before retiring the worktree. Branches are kept. Clones, worktrees with submodules,
+  to recover the staged version. If a retirement fails and the worktree
+  changes before retry, cleanup saves the newer snapshot with a numbered
+  suffix and keeps the earlier patch.
+  Cleanup verifies the recovered file bytes before retiring the worktree.
+  Branches are kept. Clones, worktrees with submodules or sparse exclusions,
   detached worktrees with unique commits, and checkouts that cleanup cannot
   compare or patch stay live for review.
 - Files the workspace's own git repository tracks never move or go.

@@ -657,6 +657,11 @@ class Cleanup:
             head = git(checkout, "rev-parse", "HEAD").decode().strip()
             base = git(checkout, "merge-base", head, owner_head).decode().strip() if missing else head
 
+            index_path = Path(os.fsdecode(git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+                              .rstrip("\n"))
+            index_bytes = index_path.read_bytes()
+            if any(entry.startswith(b"S ") for entry in git(checkout, "ls-files", "-t", "-z").split(b"\0")):
+                return False  # skip-worktree paths can be absent from a sparse checkout
             index = git(checkout, "ls-files", "--stage", "-z")
             tracked = set()
             for entry in git(checkout, "ls-tree", "-r", "-z", head).split(b"\0")[:-1]:
@@ -673,6 +678,7 @@ class Cleanup:
             junk = [entry for entry in sorted(checkout.iterdir())
                     if entry.is_dir() and not entry.is_symlink() and entry.name != ".git"
                     and (self._junk_tree(entry) or self._is_build(entry))
+                    and entry.name not in tracked
                     and not any(name.startswith(entry.name + "/") for name in tracked)]
             discarded = []
             for entry in junk:
@@ -682,14 +688,14 @@ class Cleanup:
                 discarded.append((entry, reason, max(0, size(entry) - copied)))
             # Build copies can take time. Take the recovery snapshot after them.
             if git(checkout, "rev-parse", "HEAD").decode().strip() != head or (
-                git(checkout, "ls-files", "--stage", "-z") != index
+                index_path.read_bytes() != index_bytes
             ):
                 raise OSError(f"git checkout or index changed while copying builds in {checkout}")
             untracked = git(checkout, "ls-files", "--others", "-z")
             paths = {name for name in tracked.union(os.fsdecode(untracked).split("\0")) if name
                      and all(name != entry.name and not name.startswith(entry.name + "/") for entry in junk)}
             stamp = self._worktree_stamp(checkout, paths)
-            patches = self._patches(piece, checkout, head, base, index, paths, bool(missing))
+            patches = self._patches(piece, checkout, head, base, index_bytes, paths, bool(missing), tracked)
         except OSError as exc:
             self.report.failed.append((checkout, str(exc)))
             return False
@@ -703,7 +709,7 @@ class Cleanup:
         if not self.dry:
             try:
                 if (git(checkout, "rev-parse", "HEAD").decode().strip() != head
-                        or git(checkout, "ls-files", "--stage", "-z") != index
+                        or index_path.read_bytes() != index_bytes
                         or git(checkout, "ls-files", "--others", "-z") != untracked
                         or self._worktree_stamp(checkout, paths) != stamp):
                     raise OSError(f"git worktree changed while saving its recovery patch: {checkout}")
@@ -737,23 +743,24 @@ class Cleanup:
         return stamps
 
     def _patches(self, piece: Path, checkout: Path, head: str, base: str, index: bytes,
-                 paths: set[str], missing: bool) -> list[Path]:
+                 paths: set[str], missing: bool, tracked: set[str]) -> list[Path]:
         """Build recovery diffs from exact file bytes and the staged blobs."""
         git = self._git_checked
         name = "-".join(checkout.relative_to(piece).parts) or checkout.name
         patch = self._inside(piece / f"{name}-worktree.patch")
         if self.dry:
             status = git(checkout, "status", "--porcelain=v1", "-z", "--untracked-files=no")
-            return [patch] if missing or status or paths - {
-                os.fsdecode(line.split(b"\t", 1)[1]) for line in index.split(b"\0")[:-1]} else []
+            return [patch] if missing or status or paths - tracked else []
         objects = os.fsdecode(git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "objects")).rstrip("\n")
         with tempfile.TemporaryDirectory() as temp:
             storage = Path(temp) / "objects"
             storage.mkdir()
-            env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index"), "GIT_OBJECT_DIRECTORY": str(storage)}
+            snapshot = Path(temp) / "index"
+            # The original index carries flags such as intent-to-add that ls-files --stage omits.
+            snapshot.write_bytes(index)
+            env = {**os.environ, "GIT_INDEX_FILE": str(snapshot), "GIT_OBJECT_DIRECTORY": str(storage)}
             alternates = env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
             env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects + (os.pathsep + alternates if alternates else "")
-            git(checkout, "update-index", "-z", "--index-info", env=env, input=index)
             staged = git(checkout, "write-tree", env=env).decode().strip()
             git(checkout, "read-tree", "--empty", env=env)
             original = self._worktree_entries(checkout, paths, env)
@@ -1000,10 +1007,15 @@ class Cleanup:
                             if not member.isdir():
                                 return False
                         elif current.is_file():
-                            if not (member.isfile() or member.islnk()):
+                            while member.islnk():
+                                target = members.get(member.linkname)
+                                if target is None or target.offset >= member.offset:
+                                    return False
+                                member = target
+                            if not member.isfile() or member.size != current.stat().st_size:
                                 return False
                             packed = archive.extractfile(member)
-                            if packed is None or (member.isfile() and member.size != current.stat().st_size):
+                            if packed is None:
                                 return False
                             with packed, current.open("rb") as plain:
                                 while chunk := plain.read(1 << 20):
@@ -1037,11 +1049,10 @@ class Cleanup:
             with tarfile.open(path) as archive:
                 return [(member.name, member.size) for member in archive.getmembers() if member.isfile()]
         out = []
-        for root, _dirs, files in os.walk(path):
+        for root, _dirs, files in os.walk(path, onerror=_walk_error):
             for name in sorted(files):
                 full = Path(root) / name
-                with _quiet():
-                    out.append((str(full.relative_to(path.parent)), full.lstat().st_size))
+                out.append((str(full.relative_to(path.parent)), full.lstat().st_size))
         return sorted(out)
 
     def _archive_index(self) -> str:

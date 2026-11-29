@@ -314,6 +314,50 @@ def test_a_tar_without_the_current_bytes_does_not_remove_the_directory(spaces, v
     assert path.is_file()
 
 
+def test_recovery_keeps_a_directory_beside_a_cyclic_tar(spaces):
+    workspace, area = spaces
+    piece = area / "study"
+    piece.mkdir(parents=True)
+    notes = piece / "notes"
+    notes.write_text("original")
+    with tarfile.open(area / "study.tar", "w") as packed:
+        packed.add(piece, arcname="study", recursive=False)
+        other = tarfile.TarInfo("study/alias")
+        other.type, other.linkname = tarfile.SYMTYPE, "notes"
+        packed.addfile(other)
+        link = packed.gettarinfo(notes, arcname="study/notes")
+        link.type, link.linkname, link.size = tarfile.LNKTYPE, "study/alias", 0
+        packed.addfile(link)
+
+    report = run(workspace, area)
+
+    assert not report.failed
+    assert notes.read_text() == "original"
+
+
+def test_archive_index_reports_unreadable_subdirectories(spaces, monkeypatch):
+    workspace, area = spaces
+    unreadable = area / "unreadable"
+    readable = area / "readable"
+    unreadable.mkdir(parents=True)
+    readable.mkdir()
+    (readable / "notes").write_text("visible")
+    walk = os.walk
+
+    def fail_one_directory(path, *args, onerror=None, **kwargs):
+        if path == unreadable:
+            if onerror:
+                onerror(PermissionError("denied"))
+            return
+        yield from walk(path, *args, onerror=onerror, **kwargs)
+
+    monkeypatch.setattr(os, "walk", fail_one_directory)
+    report = run(workspace, area)
+
+    assert [path for path, _ in report.failed] == [unreadable]
+    assert "readable/notes" in (area / cleanup.INDEX).read_text()
+
+
 def test_nothing_outside_the_workspace_and_archive_is_touched(spaces, tmp_path):
     workspace, area = spaces
     outside = tmp_path / "elsewhere"
@@ -389,7 +433,7 @@ def test_a_recovery_patch_reconstructs_the_worktree_and_staged_bytes(spaces, tmp
     (checkout / "new binary.bin").write_bytes(bytes(range(256)))
     (checkout / "empty").touch()
     (checkout / "link").symlink_to("new binary.bin")
-    (checkout / "script").write_text("#!/bin/sh\n")
+    (checkout / "script").write_text("#!/bin/sh\necho hello  \n")
     (checkout / "script").chmod(0o755)
     expected = {name: (checkout / name).read_bytes()
                 for name in ("tracked.bin", "main.c", "tune.h", "new binary.bin", "empty", ".gitignore", "script")}
@@ -400,6 +444,7 @@ def test_a_recovery_patch_reconstructs_the_worktree_and_staged_bytes(spaces, tmp
     assert not checkout.exists()
     recovery = tmp_path / "recovery"
     _git("clone", "-q", str(owner), str(recovery))
+    _git("-C", str(recovery), "config", "apply.whitespace", "fix")
     patch = area / "sd-bench" / "sd-worktree.patch"
     _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(patch))
     assert {name: (recovery / name).read_bytes() for name in expected} == expected
@@ -489,6 +534,122 @@ def test_retry_after_a_locked_worktree_keeps_both_recovery_versions(spaces, tmp_
         assert (recovery / "tune.h").read_text() == f"#define TILE {expected}\n"
 
 
+def test_a_directory_that_replaces_a_tracked_junk_name_is_recoverable(spaces, tmp_path):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=False)
+    cache = checkout / "cache"
+    cache.write_text("tracked")
+    _git("-C", str(checkout), "add", "cache")
+    _git("-C", str(checkout), "commit", "-qm", "Track cache file")
+    _git("-C", str(owner), "merge", "--ff-only", "agent")
+    cache.unlink()
+    cache.mkdir()
+    (cache / "notes").write_text("replacement directory")
+
+    report = run(workspace, area, days=40)
+
+    assert not report.failed and not checkout.exists()
+    recovery = tmp_path / "recovery"
+    _git("clone", "-q", str(owner), str(recovery))
+    patch = area / "sd-bench" / "sd-worktree.patch"
+    _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(patch))
+    assert (recovery / "cache" / "notes").read_text() == "replacement directory"
+
+
+@pytest.mark.parametrize("split_index", [False, True])
+def test_a_staged_patch_keeps_an_empty_file_and_excludes_intent_to_add(spaces, tmp_path, split_index):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=False)
+    (checkout / "intent").write_text("unstaged")
+    (checkout / "empty").touch()
+    _git("-C", str(checkout), "add", "-N", "intent")
+    _git("-C", str(checkout), "add", "empty")
+    if split_index:
+        _git("-C", str(checkout), "update-index", "--split-index")
+
+    report = run(workspace, area, days=40)
+
+    assert not report.failed and not checkout.exists()
+    patch, staged = sorted((area / "sd-bench").glob("*.patch"), key=lambda path: len(path.name))
+    recovery = tmp_path / "recovery"
+    _git("clone", "-q", str(owner), str(recovery))
+    _git("-C", str(recovery), "apply", "--cached", "--whitespace=nowarn", str(staged))
+    assert _git("-C", str(recovery), "diff", "--cached", "--name-only").splitlines() == ["empty"]
+    _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(patch))
+    assert (recovery / "intent").read_text() == "unstaged"
+
+
+def test_sparse_checkout_with_omitted_tracked_files_stays_live(spaces, tmp_path):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=False)
+    for directory in ("visible", "omitted"):
+        (checkout / directory).mkdir()
+        (checkout / directory / "notes").write_text(directory)
+    _git("-C", str(checkout), "add", "visible", "omitted")
+    _git("-C", str(checkout), "commit", "-qm", "Add directories")
+    _git("-C", str(owner), "merge", "--ff-only", "agent")
+    _git("-C", str(checkout), "sparse-checkout", "set", "visible")
+    assert not (checkout / "omitted" / "notes").exists()
+    edit = checkout / "visible" / "notes"
+    edit.write_text("new")
+    report = run(workspace, area, days=40)
+    assert not report.retired and not report.patches
+    assert edit.read_text() == "new"
+    _git("-C", str(checkout), "sparse-checkout", "disable")
+    assert (checkout / "omitted" / "notes").read_text() == "omitted"
+
+
+def test_a_save_after_patch_publication_prevents_retirement(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    _, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    save = cleanup.Cleanup._save_record
+    applied = []
+
+    def save_and_edit(run_, piece, record):
+        save(run_, piece, record)
+        if record["patches"] and not applied:
+            applied.append(True)
+            (checkout / "main.c").write_text("edited during verification")
+
+    monkeypatch.setattr(cleanup.Cleanup, "_save_record", save_and_edit)
+    report = run(workspace, area, days=40)
+    assert applied and report.failed and not report.retired
+    assert (checkout / "main.c").read_text() == "edited during verification"
+    assert len(report.patches) == 1 and Path(report.patches[0]).is_file()
+
+
+def test_retry_after_partial_patch_publication_keeps_the_earlier_patch(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=False)
+    source = checkout / "main.c"
+    source.write_text("staged version\n")
+    _git("-C", str(checkout), "add", "main.c")
+    source.write_text("first version\n")
+    link = os.link
+
+    def fail_staged(source, destination, *args, **kwargs):
+        if destination.name.endswith("-staged.patch"):
+            raise OSError("out of space")
+        return link(source, destination, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(os, "link", fail_staged)
+        report = run(workspace, area, days=40)
+    assert report.failed and checkout.exists()
+    earlier = (checkout.parent / "sd-worktree.patch").read_bytes()
+    source.write_text("second version\n")
+    report = run(workspace, area, days=41)
+    assert not report.failed and not checkout.exists()
+    archived = area / "sd-bench"
+    assert (archived / "sd-worktree.patch").read_bytes() == earlier
+    recovery = tmp_path / "recovery"
+    _git("clone", "-q", str(owner), str(recovery))
+    _git("-C", str(recovery), "apply", "--cached", "--whitespace=nowarn", str(archived / "sd-worktree-2-staged.patch"))
+    assert _git("-C", str(recovery), "show", ":main.c") == "staged version\n"
+    _git("-C", str(recovery), "apply", "--allow-empty", "--whitespace=nowarn", str(archived / "sd-worktree-2.patch"))
+    assert (recovery / "main.c").read_text() == "second version\n"
+
+
 def test_failed_patch_generation_leaves_the_worktree_in_place(spaces, tmp_path, monkeypatch):
     workspace, area = spaces
     owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
@@ -506,7 +667,7 @@ def test_failed_patch_generation_leaves_the_worktree_in_place(spaces, tmp_path, 
     assert report.failed and not report.retired
     assert snapshot(checkout) == before
     assert str(checkout) in _git("-C", str(owner), "worktree", "list")
-    assert not list(area.rglob("*.patch"))
+    assert not list(checkout.parent.rglob("*.patch"))
 
 
 def test_a_detached_worktree_with_unreferenced_commits_stays_live(spaces, tmp_path):

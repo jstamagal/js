@@ -36,6 +36,7 @@ import hashlib
 import lzma
 import os
 import secrets
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,8 +59,6 @@ def _compressor(fmt: str):
     if fmt == "xz":
         return lzma.LZMACompressor(preset=_XZ_PRESET)
     if fmt == "gz":
-        import zlib
-
         return zlib.compressobj(_GZIP_LEVEL, zlib.DEFLATED, 31)
     raise ValueError(f"unknown compression format: {fmt}")
 
@@ -259,7 +258,7 @@ def is_prefix(archived: Path, live: Path) -> bool:
             while chunk := packed.read(_CHUNK):
                 if plain.read(len(chunk)) != chunk:
                     return False
-    except (OSError, EOFError, lzma.LZMAError):
+    except (OSError, EOFError, lzma.LZMAError, zlib.error):
         return False
     return True
 
@@ -418,7 +417,7 @@ def _restore(live: Path) -> bool:
             try:
                 while chunk := packed.read(_CHUNK):
                     out.write(chunk)
-            except (EOFError, lzma.LZMAError) as exc:
+            except (EOFError, lzma.LZMAError, zlib.error) as exc:
                 raise OSError(f"cannot decompress {archived}: {exc}") from exc
             _settle(out, info)
         try:
