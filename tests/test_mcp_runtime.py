@@ -530,6 +530,36 @@ def test_agent_alias_can_find_load_and_call_a_remote_tool(tmp_path, kind):
     asyncio.run(drive())
 
 
+@pytest.mark.parametrize("kind", ["", "mcp"])
+def test_alias_match_preserves_first_search_fallback(tmp_path, monkeypatch, kind):
+    from js.mcp import host as host_module
+
+    monkeypatch.setattr(host_module, "transport_factory", lambda server, **_: server)
+
+    class Client(FakeClient):
+        def __init__(self, server, **kwargs):
+            super().__init__(server, **kwargs)
+            self.server = server
+
+        async def list_tools(self, *, timeout=None):
+            tool = "send" if self.server.name == "agentbus" else "dispatch"
+            return [{"name": tool, "inputSchema": {"type": "object"}}]
+
+    async def run():
+        servers = tuple(MCPServer(name, name, "stdio", command="fake")
+                        for name in ("agentbus", "mailer"))
+        host = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=Client)
+        try:
+            registry = build_default_registry().select([], tool_aliases={"agentbus__send": "dispatch"})
+            surface = registry.lazy_surface(tmp_path, mcp_host=host)
+            found = json.loads(await surface.discover_async(query="dispatch", kind=kind))["results"]
+            assert {"mcp:agentbus__send", "mcp:mailer__dispatch"} <= {item["id"] for item in found}
+        finally:
+            await host.close()
+
+    asyncio.run(run())
+
+
 def test_loading_remote_tool_returns_server_instructions(tmp_path):
     class IRCClient(FakeClient):
         initialize_result = SimpleNamespace(instructions="Silence is the default.")
