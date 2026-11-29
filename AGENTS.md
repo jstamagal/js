@@ -76,7 +76,10 @@ through it; `js/toolkit/` is the tools — model-facing contracts live
 in `tool_descriptions/*.md`, not in code. Agents are prompt directories
 (`js/persona.py` + `defaults/agents/`; the nearest layer's directory of a name replaces lower ones whole; `agent.yaml`
 beside the prompt picks model, reasoning and tool surface, resolved against
-`tools.yaml` noun:modifier rules). The project chain (`js/paths.py`
+`tools.yaml` noun:modifier rules, and declares what the agent is for,
+`description:` and `kind:` (subagent, chat, benchmark, stage);
+`js/agent_catalog.py` lists every agent with those and its health, for
+`--list-agents`, `--verify` and the named-agent tool descriptions). The project chain (`js/paths.py`
 `project_root`/`project_dirs`): the root is the nearest `.git`, lifted out of a
 submodule; each `.js/` from the root down to the start directory is a layer
 over the home, nearest wins; no repository means home only. An untracked `.isolate` marker in a directory

@@ -907,7 +907,10 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
     )
 
 
-def named_agent_tool(agent_id: str, description: str | None = None) -> Tool:
+def named_agent_tool(agent_id: str, description: str | None = None, *, about: str = "", kind: str = "") -> Tool:
+    """The tool that runs agent ``agent_id``. Its description is
+    ``description`` when given, else named_agent.md led by what the agent's
+    agent.yaml says it is for (``about``) and what its ``kind`` means."""
     def run_named_agent(tasks: list[Any], model: str = "", reasoning: str = "",
                         background: bool | None = None, context: ToolContext | None = None) -> str:
         return _run_task(tasks, agent_id, None, model, background, "run", None, None, context, reasoning,
@@ -918,8 +921,10 @@ def named_agent_tool(agent_id: str, description: str | None = None) -> Tool:
     run_named_agent._js_fan_out = True  # type: ignore[attr-defined]
     run_named_agent._js_agent_id = agent_id  # type: ignore[attr-defined]
 
+    flags = ("model_override", *(("described",) if about else ()), *((f"kind_{kind}",) if kind else ()))
     text = description or (
-        snippets.substitute(load_description("named_agent"), {"AGENT_ID": agent_id})
+        snippets.substitute(load_description("named_agent", flags=flags),
+                            {"AGENT_ID": agent_id, "AGENT_DESCRIPTION": about})
     )
     return Tool(
         agent_id,

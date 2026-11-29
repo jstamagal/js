@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import subprocess
 from pathlib import Path
+from string import Template
 
 import pytest
 
@@ -167,9 +168,31 @@ def test_init_agent_makes_the_agent_in_the_home(project):
     assert {path.name for path in agent.iterdir()} == {"agent.yaml", "01-prompt.md"}
     assert "dan" in paths.agent_names()
     spec = persona.load_agent_manifest(agent / "agent.yaml")
-    stock = persona.load_agent_manifest(paths.defaults_dir() / "scaffold/agent.yaml")
-    assert spec.tool_selectors == stock.tool_selectors
+    assert spec.tool_selectors == _scaffold_manifest(project).tool_selectors
+    assert (spec.kind, spec.description) == ("", "")
     assert "dan" in (agent / "01-prompt.md").read_text()
+
+
+def _scaffold_manifest(directory: Path) -> persona.PromptSpec:
+    """The stock scaffold agent.yaml with its holes left blank, loaded."""
+    text = (paths.defaults_dir() / "scaffold/agent.yaml").read_text(encoding="utf-8")
+    rendered = directory / "scaffold-agent.yaml"
+    rendered.write_text(Template(text).safe_substitute(kind="", description=""), encoding="utf-8")
+    return persona.load_agent_manifest(rendered)
+
+
+@pytest.mark.parametrize("description", ["Reads the tree: returns a map", "two\nlines and a \"quote\""])
+def test_init_agent_declares_the_kind_and_description_given(project, description):
+    assert entry.main(["init", "agent", "dan", "--kind", "subagent", "--description", description]) == 0
+    spec = persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml")
+    assert (spec.kind, spec.description) == ("subagent", " ".join(description.split()))
+
+
+def test_init_agent_refuses_an_unknown_kind(project):
+    with pytest.raises(SystemExit) as refused:
+        entry.main(["init", "agent", "dan", "--kind", "persona"])
+    assert refused.value.code == 2
+    assert not (paths.global_agents_dir() / "dan").exists()
 
 
 def test_init_agent_respects_the_home_flag(project, tmp_path):
@@ -210,14 +233,14 @@ def test_init_agent_proceeds_over_a_stock_name(project):
 def test_a_home_scaffold_template_replaces_the_stock_one(project):
     own = paths.etc_dir() / "scaffold/agent.yaml"
     own.parent.mkdir(parents=True)
-    text = "# $$ and ${name} stay\ntools:\n  - read:eager\n"
-    own.write_text(text)
-    assert init_cli.run_init_agent("dan") == 0
-    assert (paths.global_agents_dir() / "dan/agent.yaml").read_text() == text
+    own.write_text("# ${name} stays\nkind: ${kind}\ntools:\n  - read:eager\n")
+    assert init_cli.run_init_agent("dan", kind="chat") == 0
+    assert (paths.global_agents_dir() / "dan/agent.yaml").read_text() == (
+        "# ${name} stays\nkind: chat\ntools:\n  - read:eager\n")
 
 
-def test_every_stock_agent_template_entry_selects_a_tool():
-    spec = persona.load_agent_manifest(paths.defaults_dir() / "scaffold/agent.yaml")
+def test_every_stock_agent_template_entry_selects_a_tool(tmp_path):
+    spec = _scaffold_manifest(tmp_path)
     tools = registry.build_default_registry().tools
     for rule in policy.expand(spec.tool_selectors, policy.ToolsConfig(), "scaffold"):
         assert any(rule.matches(tool) for tool in tools), rule.entry.text

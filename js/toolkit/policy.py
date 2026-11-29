@@ -224,16 +224,19 @@ def resolve(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Decision, ...
     return tuple(decisions)
 
 
+def unmatched(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Rule, ...]:
+    """The rules whose exact noun names no tool at all."""
+    return tuple(rule for rule in rules if rule.entry.noun != "tag" and not rule.entry.is_glob
+                 and not any(rule.matches(tool) for tool in tools))
+
+
 def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule], agent_id: str | None = None) -> None:
     """One warning event per exact noun that names no tool at all."""
-    for rule in rules:
-        if rule.entry.noun == "tag" or rule.entry.is_glob:
-            continue
-        if not any(rule.matches(tool) for tool in tools):
-            if agent_id:
-                output.notice(msgs.TOOL_ENTRY_UNMATCHED_FOR, entry=rule.label, agent=agent_id)
-            else:
-                output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label)
+    for rule in unmatched(tools, rules):
+        if agent_id:
+            output.notice(msgs.TOOL_ENTRY_UNMATCHED_FOR, entry=rule.label, agent=agent_id)
+        else:
+            output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label)
 
 
 @dataclass(frozen=True)

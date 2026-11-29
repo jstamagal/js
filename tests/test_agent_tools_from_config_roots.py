@@ -387,7 +387,7 @@ def test_a_symlink_back_up_the_tree_ends_discovery(tmp_path):
 
     names, _ = _listed_and_tools(root)
 
-    assert names == ["back", "meta", "meta:leaf"]
+    assert names == ["back", "meta:leaf"]
 
 
 def test_an_unlistable_symlinked_agent_target_stays_a_tool_silently(tmp_path, monkeypatch, capsys):

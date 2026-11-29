@@ -1,0 +1,2 @@
+description: Writes the media-model prompt for a `js generate` brief when no model-specific writer applies.
+kind: stage

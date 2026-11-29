@@ -5,6 +5,10 @@ from collections.abc import Iterable
 from pathlib import Path
 
 AGENT_MANIFEST = "agent.yaml"
+# What an agent is written for, the agent.yaml `kind:`: one delegated to by
+# another agent, which answers that agent; a persona the operator chats with;
+# a set of --bench turns; one step of a pipeline js or a script runs.
+AGENT_KINDS = ("subagent", "chat", "benchmark", "stage")
 PROMPT_KIND = "prompt"
 ENV_KIND = "env"
 MESSAGE_FILE = re.compile(r"(?:(\d+)[-_])?(user|agent)")

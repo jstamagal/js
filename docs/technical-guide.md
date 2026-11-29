@@ -110,6 +110,7 @@ persists each completed turn.
 | `js/headless.py` | `js -p --json-stream`: typed runtime events as JSON Lines (docs/headless-json.md); `json_run` wraps a run so stdout ends with its result |
 | `js/messages.py` | every string the operator reads, as named entries; the banner slot; each entry's default format |
 | `js/persona.py` | prompt-directory concatenation and `agent.yaml` |
+| `js/agent_catalog.py` | the agent catalog: each agent's description, kind, layer and health, for `--list-agents`, `--verify` and the named-agent tools |
 | `js/events.py` | event names, `on` handler table, handler refusals, the approval a program passes to `run_turn_async` |
 | `js/hookexec.py` | `exec`: runs a command for the command layer; event JSON on stdin, exit 2 refuses |
 | `js/prompt_commands.py` | `~/.js/etc/commands/NAME.md` as `/NAME`, argument placeholders |
@@ -146,6 +147,8 @@ files. The manifest is `agent.yaml` in the same
 directory:
 
 ```yaml
+description: Researches a question on the web and in code; returns sourced findings.
+kind: subagent
 model: cpa/claude-fable-5-1
 reasoning: high
 tools:
@@ -160,6 +163,35 @@ resolution and `tools.yaml` are described in [tool-system.md](tool-system.md).
 No entries means no tools exposed to the model. A `00-tools.yaml` or a
 frontmatter `00*.md` fails the load with a line naming `agent.yaml`; `just
 migrate-agents` converts them.
+
+`description` is one line on what the agent is for; line breaks in it become
+spaces. `kind` is what its prompt is written for: `subagent` (another agent
+delegates to it and reads its reply), `chat` (it talks with the operator),
+`benchmark` (its `*benchmark.md` turns run with `--bench`) or `stage` (one step
+of a pipeline js or a script runs, such as the `js generate` writers). Another
+value fails the load. Neither key changes how the agent runs: `--list-agents`
+shows them, and the agent's named-agent tool description leads with the
+description and a line for any kind but `subagent`.
+
+### The agent catalog
+
+`js/agent_catalog.py` lists every agent of the layers with the directory a run
+of it loads, its layer (`stock`, `home`, `project`) and the lower directories it
+shadows. A top-level directory with no agent file of its own that holds nested
+agents is a namespace (`benchmarks` for `benchmarks:web-art`), not an agent:
+the listing, the tool registry and `-a` all skip it. An agent with no `kind` and
+benchmark files is a benchmark by its files.
+
+Each entry's problems name the check that failed: `empty` (an empty directory),
+`no-prompt` (no `*prompt.md` holds text; the `.md` files js does not read are
+named), `link` (a symlink to nothing), `unreadable`, `load` (the files or
+`agent.yaml` do not load, as a run would fail), `kind` (`kind: benchmark` with
+no benchmark), `model` (the pinned model routes to a provider with no login, or
+to one whose cached model list lacks it), `tool` (an entry selects no tool, or
+names an unknown tag) and `tool-kind` (an entry runs an agent that declares a
+kind other than `subagent`). The model check reads the saved logins and the
+cached model lists, not the network: a provider with no cached list is a note.
+`js --verify` reports the same problems.
 
 ### Message files
 

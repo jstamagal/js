@@ -49,6 +49,8 @@ class PromptSpec:
     # whether or not it was applied; `for_model` compares against it.
     model_profile: model_profiles.ModelProfile | None = None
     tool_aliases: dict[str, str] = field(default_factory=dict)
+    description: str = ""  # agent.yaml `description:`, what the agent is for, on one line
+    kind: str = ""         # agent.yaml `kind:`, one of agent_files.AGENT_KINDS; "" when undeclared
 
     def __post_init__(self) -> None:
         if not self.source:
@@ -93,7 +95,8 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
     return tuple(AgentExchange(number, **numbered[number]) for number in sorted(numbered))
 
 
-_MANIFEST_KEYS = ("model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools", "skills", "models", "aliases")
+_MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools",
+                  "skills", "models", "aliases")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
@@ -184,6 +187,27 @@ def _coerce_tool_aliases(path: Path, raw: Any) -> dict[str, str]:
     return raw
 
 
+def coerce_description(path: Path, raw: Any) -> str:
+    """agent.yaml `description:` as one line: its whitespace runs, line breaks
+    included, become single spaces."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError(msgs.AGENT_MANIFEST_DESCRIPTION_MUST_BE_TEXT.format(path=path))
+    return " ".join(raw.split())
+
+
+def coerce_kind(path: Path, raw: Any) -> str:
+    """agent.yaml `kind:`, one of `agent_files.AGENT_KINDS`, or "" when unset."""
+    if raw is None or raw == "":
+        return ""
+    kind = raw.strip().lower() if isinstance(raw, str) else raw
+    if kind not in agent_files.AGENT_KINDS:
+        raise ValueError(msgs.AGENT_MANIFEST_UNKNOWN_KIND.format(
+            kind=raw, path=path, kinds=", ".join(agent_files.AGENT_KINDS)))
+    return kind
+
+
 def _coerce_model(raw: Any) -> str:
     model = str(raw or "").strip()
     return "" if model.lower() == model_profiles.INHERIT else model
@@ -269,6 +293,8 @@ def load_agent_manifest(manifest_path: Path) -> PromptSpec:
         )
     return PromptSpec(
         system="",
+        description=coerce_description(manifest_path, manifest.get("description")),
+        kind=coerce_kind(manifest_path, manifest.get("kind")),
         tool_selectors=_coerce_tool_selectors(manifest_path, manifest.get("tools")),
         tool_aliases=_coerce_tool_aliases(manifest_path, manifest.get("aliases")),
         sampling=model_profiles.coerce_sampling(manifest_path, manifest.get("sampling")),

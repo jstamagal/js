@@ -28,7 +28,7 @@ def test_fresh_cli_selects_home_before_reading_tool_setup(tmp_path, source):
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert selected.is_dir()
-    assert 'defaultagent' in json.loads(result.stdout)
+    assert 'defaultagent' in [agent['name'] for agent in json.loads(result.stdout)['agents']]
 
 
 def test_malformed_selected_tool_setup_exits_two(tmp_path):

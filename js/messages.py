@@ -684,7 +684,7 @@ SHORT_HELP = Message(
     '  js --session NAME -p "continue"      Resume a session.\n'
     '  js --last -p "continue"              Resume this agent\'s latest session.\n'
     '  js --list-sessions --json            Inspect saved sessions.\n'
-    '  js --list-agents                     List available agents.\n'
+    '  js --list-agents                     List agents: what each is for, and whether it works.\n'
     '  js --list-models                     List runnable provider/model names.\n'
     '  js --login                          Sign in to a provider.\n'
     '  js --verify                         Check agents and tool configuration.\n'
@@ -843,7 +843,10 @@ ACP_HELP_UNSUPPORTED = Message("Run help separately from --acp.")
 OPT_JSON = Message("Print the completed run or listing as one JSON object.")
 OPT_JSON_STREAM = Message("Stream JSON Lines while the run executes.")
 OPT_LIST_SESSIONS = Message("List saved sessions; requires --json.")
-OPT_LIST_AGENTS = Message("List available agents.")
+OPT_LIST_AGENTS = Message(
+    "List the agents: what each is for, its kind, its layer and whether it works, with the reason when it does not. "
+    "FILTER is comma-separated terms: a kind, which is subagent, chat, benchmark, stage or none; healthy or "
+    "unhealthy; NS: for a namespace; or a glob over names.")
 OPT_LIST_PROVIDERS = Message("List providers; requires --json.")
 OPT_LIST_LOGINS = Message("List saved logins; requires --json.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
@@ -881,6 +884,10 @@ INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then 
                           "Sessions, logs, logins and everything else stay in the old one.")
 INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory from the scaffold templates.")
 INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a.")
+INIT_OPT_AGENT_KIND = Message(
+    "What the agent is written for, its agent.yaml kind: subagent, delegated to by another agent; "
+    "chat, talking with you; benchmark, run with --bench; or stage, one step of a pipeline.")
+INIT_OPT_AGENT_DESCRIPTION = Message("What the agent is for, in one line: its agent.yaml description.")
 INIT_MADE = Message("Made {made} in {directory}.")
 INIT_MADE_LEFT_ALONE = Message("Made {made} in {directory}; left alone: {kept}.")
 INIT_NOTHING_MADE = Message("Nothing to make in {directory}; already there: {kept}.")
@@ -2061,6 +2068,51 @@ MODEL_PROFILE_CORE = "core in {where} must be true or false"
 MODEL_PROFILE_PROMPT = "prompt in {where}: {error}"
 
 AGENT_MANIFEST_UNKNOWN_KEY_S_IN_ALLOWED = "unknown key(s) {value} in {manifest_path}; allowed: {value2}"
+
+CATALOG_EMPTY = "the directory is empty"
+
+CATALOG_NO_PROMPT = "no prompt: js reads prompt text from files named *prompt.md, such as 01-prompt.md"
+
+CATALOG_NO_PROMPT_UNREAD = "no prompt: js reads prompt text from files named *prompt.md; not read: {files}"
+
+CATALOG_PROMPT_EMPTY = "no prompt: {files} holds no text"
+
+CATALOG_LINK_MISSING = "{name} links to {target}, which does not exist"
+
+CATALOG_UNREADABLE = "unreadable: {error}"
+
+CATALOG_MODEL_UNROUTED = "model {model}: {error}"
+
+CATALOG_MODEL_NO_PROVIDER = "model {model} names no provider and none is configured"
+
+CATALOG_MODEL_UNLISTED = "model {model} goes to {provider}, which does not list {model_id}; `js --list-models {provider}` lists what it serves"
+
+CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider} is cached; `js --list-models {provider}` fetches it"
+
+CATALOG_TOOL_UNMATCHED = "tool entry {entry} matches no tool"
+
+CATALOG_TOOL_KIND = "tool entry {entry} runs agent {agent}, a {kind} agent, not a subagent"
+
+CATALOG_KIND_WITHOUT_BENCHMARKS = "kind is benchmark, but no *benchmark.md file holds a benchmark"
+
+CATALOG_NETWORK_MOUNT = "links into a network mount, so it is not read"
+
+CATALOG_HEADINGS = Message("NAME KIND LAYER HEALTH DESCRIPTION", banner=False)
+
+CATALOG_HEALTHY = Message("ok", banner=False)
+
+CATALOG_UNHEALTHY = Message("unhealthy", banner=False)
+
+CATALOG_NAMESPACE = Message("{namespace}: ({count})", banner=False)
+
+CATALOG_SUMMARY = Message(
+    "{count} agents: {healthy} ok, {unhealthy} unhealthy, {undescribed} without a description.", banner=False)
+
+CATALOG_NO_MATCH = Message("No agent matches {filter!r}.")
+
+AGENT_MANIFEST_DESCRIPTION_MUST_BE_TEXT = "description in {path} must be text"
+
+AGENT_MANIFEST_UNKNOWN_KIND = "kind {kind!r} in {path} is not one of: {kinds}"
 
 
 AGENT_MANIFEST_MIGRATION_HINT = "move its settings to agent.yaml beside the prompt (just migrate-agents)"

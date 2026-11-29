@@ -105,7 +105,7 @@ def parser() -> argparse.ArgumentParser:
     isolate_group.add_argument("--no-isolate", action="store_true", help=msgs.OPT_NO_ISOLATE.words())
     groups['CONFIG'].add_argument("--migrate-config", action="store_true", help=msgs.OPT_MIGRATE_CONFIG.words())
     groups['SESSIONS'].add_argument("--list-sessions", action="store_true", help=msgs.OPT_LIST_SESSIONS.words())
-    groups['RUNNING'].add_argument("--list-agents", action="store_true", help=msgs.OPT_LIST_AGENTS.words())
+    groups['RUNNING'].add_argument("--list-agents", nargs="?", const="", metavar="FILTER", help=msgs.OPT_LIST_AGENTS.words())
     groups['SESSIONS'].add_argument("--last", action="store_true", help=msgs.OPT_LAST.words())
     groups['OUTPUT & DEBUG'].add_argument("--json", action="store_true", help=msgs.OPT_JSON.words())
     groups['OUTPUT & DEBUG'].add_argument("--json-stream", action="store_true", help=msgs.OPT_JSON_STREAM.words())

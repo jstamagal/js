@@ -622,8 +622,11 @@ def _agent_tools(prompts_root: Path | Sequence[Path], reserved: set[str]) -> tup
     ``from_env`` passes stock ``defaults/agents/``, then ``~/.js/etc/agents/``,
     then project ``.js/etc/agents/``. Later roots shadow earlier roots for the same
     agent id. A nested id has a direct tool when replacing its separators
-    with double underscores gives a unique provider-safe name.
+    with double underscores gives a unique provider-safe name. Each tool's
+    description leads with the agent.yaml `description:` and `kind:`.
     """
+    from .. import agent_catalog
+
     def unreadable(exc: OSError) -> None:
         output.notice(msgs.AGENT_DIR_UNREADABLE, path=exc.filename, error=exc.strerror)
 
@@ -646,7 +649,8 @@ def _agent_tools(prompts_root: Path | Sequence[Path], reserved: set[str]) -> tup
         elif key in reserved:
             output.notice(msgs.AGENT_NAME_IS_TOOL, agent=agent_id, root=by_id[agent_id].parent)
             continue
-        tools.append(replace(subagents.named_agent_tool(agent_id), name=name, source="agent"))
+        about, kind = agent_catalog.about(by_id[agent_id])
+        tools.append(replace(subagents.named_agent_tool(agent_id, about=about, kind=kind), name=name, source="agent"))
     return tuple(tools)
 
 

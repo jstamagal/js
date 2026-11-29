@@ -681,8 +681,9 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     if args.logout:
         from . import login_cli
         return login_cli.main(["logout", args.logout])
-    if args.list_agents:
-        return listings.run_list_agents(args)
+    if args.list_agents is not None:
+        return listings.run_list_agents(args, lambda: run_assembly.from_env(
+            args.session, save_session=False, sources=setup.sources, agent_id=args.agent))
     if args.list_providers:
         return listings.print_json(listings.providers_json())
     if args.list_logins:

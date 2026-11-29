@@ -1,3 +1,5 @@
+description: The stock main agent for the operator's own chat; general coding and operations work with the full tool surface, in the ape voice.
+kind: chat
 tools:
   - read:eager
   - write:eager

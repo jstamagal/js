@@ -1,3 +1,5 @@
+description: Describes the pieces `js cleanup` archived and the checkouts it left; run by `js cleanup` after its rules.
+kind: stage
 tools:
   - read:eager
   - fs_search:eager
