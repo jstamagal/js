@@ -35,7 +35,9 @@ import shlex
 import stat
 import unicodedata
 from bisect import bisect_right
+from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from threading import Lock
 from urllib.parse import unquote, urlsplit
@@ -247,7 +249,10 @@ def pi_read(path: str, offset: float | None = None, limit: float | None = None, 
 
 
 def _fuzzy(text: str) -> str:
-    normalized = unicodedata.normalize("NFKC", text)
+    return _fuzzy_text(unicodedata.normalize("NFKC", text))
+
+
+def _fuzzy_text(normalized: str) -> str:
     return "\n".join(line.rstrip(_JS_WHITESPACE) for line in normalized.split("\n")).translate(_FUZZY_PUNCTUATION)
 
 
@@ -268,9 +273,8 @@ def _splice(content: str, changes: list[_Replacement]) -> str:
     return "".join(parts)
 
 
-def _canonical_owners(text: str) -> list[int]:
+def _canonical_owners(text: str) -> Iterator[int]:
     """Original character indices in canonical NFKD order."""
-    owners: list[int] = []
     marks: list[tuple[int, int]] = []
     for index, char in enumerate(text):
         for part in unicodedata.normalize("NFKD", char):
@@ -278,30 +282,25 @@ def _canonical_owners(text: str) -> list[int]:
             if order:
                 marks.append((order, index))
             else:
-                owners.extend(owner for _, owner in sorted(marks))
+                yield from (owner for _, owner in sorted(marks))
                 marks.clear()
-                owners.append(index)
-    owners.extend(owner for _, owner in sorted(marks))
-    return owners
+                yield index
+    yield from (owner for _, owner in sorted(marks))
 
 
-def _fuzzy_boundaries(original: str) -> list[tuple[int, int]]:
+def _fuzzy_boundaries(original: str, normalized: str) -> list[tuple[int, int]]:
     """At each fuzzy boundary, give the original end on the left and start on the right.
 
     Trimmed whitespace can leave a gap between them. If they cross, the
     boundary cuts through a character or a reordered combining sequence.
     """
-    normalized = unicodedata.normalize("NFKC", original)
-    starts = list(range(len(normalized)))
-    ends = list(range(1, len(normalized) + 1))
-    if normalized != original:
-        # Both strings have the same NFKD form. Align their decomposed
-        # characters to account for expansion, composition and reordering.
-        starts = [len(original)] * len(normalized)
-        ends = [0] * len(normalized)
-        for source, dest in zip(_canonical_owners(original), _canonical_owners(normalized), strict=True):
-            starts[dest] = min(starts[dest], source)
-            ends[dest] = max(ends[dest], source + 1)
+    # Both strings have the same NFKD form. Align their decomposed
+    # characters to account for expansion, composition and reordering.
+    starts = [len(original)] * len(normalized)
+    ends = [0] * len(normalized)
+    for source, dest in zip(_canonical_owners(original), _canonical_owners(normalized), strict=True):
+        starts[dest] = min(starts[dest], source)
+        ends[dest] = max(ends[dest], source + 1)
 
     retained = []
     offset = 0
@@ -321,46 +320,87 @@ def _fuzzy_boundaries(original: str) -> list[tuple[int, int]]:
     return list(zip(left_ends, reversed(right_starts), strict=True))
 
 
+class _FuzzySource:
+    def __init__(self, original: str):
+        self.original = original
+        self.normalized = unicodedata.normalize("NFKC", original)
+        self.text = _fuzzy_text(self.normalized)
+        self._line_starts: list[list[int]] | None = None
+        self._line_maps: dict[int, list[tuple[int, int]] | None] = {}
+
+    def _boundary(self, offset: int, *, start: bool) -> int | None:
+        if self._line_starts is None:
+            self._line_starts = [
+                [0, *(match.end() for match in re.finditer("\n", text)), len(text)]
+                for text in (self.original, self.normalized, self.text)
+            ]
+        original_lines, normalized_lines, fuzzy_lines = self._line_starts
+        # At a line break, an end belongs to the preceding character.
+        line = bisect_right(fuzzy_lines, offset if start else offset - 1) - 1
+        original_start, original_end = original_lines[line:line + 2]
+        local = offset - fuzzy_lines[line]
+        if line not in self._line_maps:
+            normalized_start, normalized_end = normalized_lines[line:line + 2]
+            original = self.original[original_start:original_end]
+            normalized = self.normalized[normalized_start:normalized_end]
+            self._line_maps[line] = None if original == normalized else _fuzzy_boundaries(original, normalized)
+        boundaries = self._line_maps[line]
+        if boundaries is not None:
+            left, right = boundaries[local]
+            if left > right:
+                return None
+            return original_start + (right if start else left)
+        # On an unchanged line only the newline can move, when trailing
+        # whitespace is trimmed. The last boundary before it has two sides.
+        newline = original_end > original_start and self.original[original_end - 1] == "\n"
+        fuzzy_end = fuzzy_lines[line + 1] - fuzzy_lines[line]
+        if newline and (local == fuzzy_end or (start and local == fuzzy_end - 1)):
+            return original_end - (local == fuzzy_end - 1)
+        return original_start + local
+
+    def matches(self, needle: str) -> tuple[list[tuple[int, int]], bool]:
+        matches = []
+        partial = False
+        if needle:
+            offset = self.text.find(needle)
+            while offset >= 0:
+                start = self._boundary(offset, start=True)
+                end = self._boundary(offset + len(needle), start=False)
+                if start is None or end is None:
+                    partial = True
+                else:
+                    matches.append((start, end))
+                    if len(matches) == 2:
+                        break
+                offset = self.text.find(needle, offset + 1)
+        return matches, partial
+
+
 def _match_edits(content: str, edits: list[dict[str, str]], path: str) -> list[_Replacement]:
     normalized = [(file_bytes.normalize_line_endings(edit["oldText"], "\n"),
                    file_bytes.normalize_line_endings(edit["newText"], "\n")) for edit in edits]
     single = len(edits) == 1
-    fuzzy = _fuzzy(content)
-    line_starts = None
+    fuzzy_matches = cache(_FuzzySource(content).matches)
     matched = []
     for index, (old, new) in enumerate(normalized):
         old_label = "oldText" if single else f"edits[{index}].oldText"
         if not old:
             raise ValueError(f"{old_label} must not be empty in {path}.")
 
-        fuzzy_old = _fuzzy(old)
         exact_start = content.find(old)
-        fuzzy_start = fuzzy.find(fuzzy_old) if fuzzy_old else -1
-        if exact_start < 0 and fuzzy_start < 0:
+        matches, partial = fuzzy_matches(_fuzzy(old))
+        if exact_start < 0 and not matches:
+            if partial:
+                raise ValueError(f"{old_label} matches part of a Unicode sequence in {path}. Please include the whole sequence.")
             label = "the exact text" if single else f"edits[{index}]"
             raise ValueError(f"Could not find {label} in {path}. The {old_label} must match exactly including all whitespace and newlines.")
-        if ((exact_start >= 0 and content.find(old, exact_start + 1) >= 0)
-                or (fuzzy_start >= 0 and fuzzy.find(fuzzy_old, fuzzy_start + 1) >= 0)):
+        if len(matches) > 1 or (exact_start >= 0 and content.find(old, exact_start + 1) >= 0):
             label = "The text" if single else f"edits[{index}].oldText"
             raise ValueError(f"{label} has multiple matches in {path}. Please provide more context to make it unique.")
         if exact_start >= 0:
             start, end = exact_start, exact_start + len(old)
         else:
-            if line_starts is None:
-                line_starts = [[0, *(match.end() for match in re.finditer("\n", text)), len(text)]
-                               for text in (content, fuzzy)]
-            original_lines, fuzzy_lines = line_starts
-            fuzzy_end = fuzzy_start + len(fuzzy_old)
-            first_line = bisect_right(fuzzy_lines, fuzzy_start) - 1
-            last_line = bisect_right(fuzzy_lines, fuzzy_end - 1) - 1
-            offset = original_lines[first_line]
-            boundaries = _fuzzy_boundaries(content[offset:original_lines[last_line + 1]])
-            left, start = boundaries[fuzzy_start - fuzzy_lines[first_line]]
-            end, right = boundaries[fuzzy_end - fuzzy_lines[first_line]]
-            if left > start or end > right:
-                raise ValueError(f"{old_label} matches part of a Unicode sequence in {path}. Please include the whole sequence.")
-            start += offset
-            end += offset
+            start, end = matches[0]
         matched.append((index, _Replacement(start, end, new)))
 
     matched.sort(key=lambda pair: pair[1].start)

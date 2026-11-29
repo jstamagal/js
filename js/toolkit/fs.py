@@ -732,6 +732,8 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
             f'ERROR: {raw_path} already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.'
         )
     replacing = target.exists()
+    if append and expected_hash and not replacing:
+        return f"ERROR: {target} is missing; could not verify the expected hash. Nothing was written."
     if replacing:
         try:
             current = file_bytes.read_regular_bytes(target)
@@ -757,7 +759,12 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
         context.snapshot(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         if append:
-            with target.open("ab") as stream:
+            flags = os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK
+            if not expected_hash:
+                flags |= os.O_CREAT
+            with os.fdopen(os.open(target, flags, 0o666), "ab") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise OSError(f"not a regular file: {target}")
                 stream.write(data)
         else:
             target.write_bytes(data)
@@ -766,7 +773,7 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     written = data
     if append:
         try:
-            written = file_bytes.read_regular_bytes(target)
+            written = file_bytes.read_regular_bytes(target, observed_size=True)
         except OSError as exc:
             # The append already succeeded. A retry would add the data again.
             return f"appended {len(data)} bytes to {target} (hash unavailable: {exc})"

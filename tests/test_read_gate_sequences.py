@@ -4,6 +4,9 @@ functions: which edits the read gate admits, and which it refuses and why."""
 from __future__ import annotations
 
 import json
+import os
+
+import pytest
 
 from js.toolkit import ToolContext, call_tool, fs, patch
 from js.toolkit.registry import build_default_registry
@@ -227,8 +230,8 @@ def test_append_readback_error_preserves_success_and_prior_coverage(tmp_path, mo
     prior = context.reads.coverage(target)
     read_bytes = fs.file_bytes.read_regular_bytes
 
-    def cannot_read_after_append(path):
-        data = read_bytes(path)
+    def cannot_read_after_append(path, **kwargs):
+        data = read_bytes(path, **kwargs)
         if data.endswith(b"added\n"):
             raise OSError("readback failed")
         return data
@@ -240,6 +243,58 @@ def test_append_readback_error_preserves_success_and_prior_coverage(tmp_path, mo
     assert prior.content_hash not in result
     assert context.reads.coverage(target) == prior
     assert target.read_bytes() == b"before\nadded\n"
+
+
+@pytest.mark.parametrize("remove_during_append", [False, True])
+def test_guarded_append_does_not_recreate_a_removed_file(tmp_path, monkeypatch, remove_during_append):
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"before\n")
+    context = ToolContext(cwd=tmp_path)
+    _read(context, target)
+    expected_hash = context.reads.coverage(target).content_hash
+    if remove_during_append:
+        monkeypatch.setattr(context, "snapshot", lambda path: path.unlink())
+    else:
+        target.unlink()
+
+    result = fs.write(file_path=str(target), content="added\n", append=True,
+                      expected_hash=expected_hash, context=context)
+
+    assert result.startswith("ERROR")
+    assert not target.exists()
+
+
+def test_append_readback_stops_at_the_observed_size(tmp_path, monkeypatch):
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"before\n")
+    observed = b"before\nadded\n"
+    context = ToolContext(cwd=tmp_path)
+    _read(context, target)
+    real_read = os.read
+    inode = target.stat().st_ino
+    read_calls = 0
+
+    def grow_during_readback(fd, size):
+        nonlocal read_calls
+        info = os.fstat(fd)
+        if info.st_ino == inode and info.st_size >= len(observed):
+            read_calls += 1
+            if read_calls <= 3:
+                with target.open("ab") as stream:
+                    stream.write(b"more\n")
+        return real_read(fd, size)
+
+    monkeypatch.setattr(os, "read", grow_during_readback)
+    result = fs.write(file_path=str(target), content="added\n", append=True,
+                      context=context)
+
+    observed_hash = fs.file_bytes.hash_bytes(observed)
+    assert observed_hash in result
+    assert target.read_bytes() == observed + b"more\n"
+    assert read_calls == 1
+    assert context.reads.coverage(target).content_hash == observed_hash
+    monkeypatch.setattr(os, "read", real_read)
+    assert _patch(context, target, "more\n", "changed\n") == "changed since read"
 
 
 def test_coverage_and_undo_survive_a_restart_on_the_same_session(tmp_path):

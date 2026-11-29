@@ -23,7 +23,7 @@ held content is deleted once written. A whole-file call cut off mid-content
 holds what arrived. Add the rest with `from_held`, `append: true` and `content` holding only the rest.
 `append: true` without `from_held` adds `content` to the end of the file without
 a prior read. Resend the content if a plain append is refused. Its result hash
-describes the bytes read back after the append.
+describes the bytes read back up to the file size observed after the append.
 {{#if skill tool_discovery}}
 The first call that touches a file a skill's `paths:` names starts its result
 with a `<js-reminder>` offering that skill, once per session. The reminder is
@@ -46,7 +46,7 @@ File content to write or text to append.
 ### expected_hash
 
 The file's current hash, as a read or write result printed it. A match permits
-an overwrite without a prior read. For an append, this is a check before writing.
+an overwrite without a prior read. A guarded append requires an existing file with that hash before writing.
 
 ### file_path
 

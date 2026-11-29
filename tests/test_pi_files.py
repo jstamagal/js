@@ -128,6 +128,40 @@ def test_pi_edit_refuses_missing_ambiguous_or_partial_unicode_matches(tmp_path, 
     assert context.undo.count(target) == 0
 
 
+@pytest.mark.parametrize("original", ["ffﬁ", "ｆｆﬁ", "ﬀﬁ"])
+def test_pi_edit_counts_only_fuzzy_matches_with_complete_source_spans(tmp_path, original):
+    target = tmp_path / "sample"
+    target.write_bytes(original.encode())
+
+    result = pi_edit("sample", [{"oldText": "ff", "newText": "changed"}],
+                     context=ToolContext(cwd=tmp_path))
+
+    assert not result.startswith("ERROR"), result
+    assert target.read_bytes() == "changedﬁ".encode()
+
+
+def test_pi_edit_maps_a_line_once_for_a_batch_of_fuzzy_edits(tmp_path, monkeypatch):
+    from js.toolkit import pi_files
+
+    target = tmp_path / "sample"
+    prefix = "x" * 10_000
+    target.write_bytes(f"{prefix} ‘one’ cafe\u0301".encode())
+    edits = [{"oldText": "'one'", "newText": "first"}, {"oldText": "café", "newText": "second"}]
+    map_boundaries = pi_files._fuzzy_boundaries
+    calls = []
+
+    def record_mapping(*args):
+        calls.append(True)
+        return map_boundaries(*args)
+
+    monkeypatch.setattr(pi_files, "_fuzzy_boundaries", record_mapping)
+    result = pi_edit("sample", edits, context=ToolContext(cwd=tmp_path))
+
+    assert not result.startswith("ERROR"), result
+    assert target.read_bytes() == f"{prefix} first second".encode()
+    assert len(calls) == 1
+
+
 def test_pi_edit_accepts_unique_exact_whitespace(tmp_path):
     target = tmp_path / "sample"
     target.write_bytes(b"x y")

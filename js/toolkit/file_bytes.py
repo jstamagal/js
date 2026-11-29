@@ -12,19 +12,23 @@ def hash_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
 
 
-def read_regular_bytes(path: Path, limit: int | None = None) -> bytes:
+def read_regular_bytes(path: Path, limit: int | None = None, *, observed_size: bool = False) -> bytes:
     """Read bytes from *path*, refusing anything that is not a regular file and
     never blocking on a FIFO/socket/device.
 
     O_NONBLOCK makes the open return immediately for a pipe with no writer (the
     kernel would otherwise park the caller in fifo_open->wait_for_partner);
     on a regular file the flag has no effect and the read proceeds normally.
+    With observed_size, read at most the length observed on the open file.
     Raises OSError for a non-regular file or any read error so callers degrade
     exactly as they do for a plain OSError."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise OSError(f"not a regular file: {path}")
+        if observed_size:
+            limit = info.st_size if limit is None else min(limit, info.st_size)
         chunks: list[bytes] = []
         read_so_far = 0
         while limit is None or read_so_far < limit:

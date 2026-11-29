@@ -127,8 +127,9 @@ before the retry. `from_held` writes the held content, through the same checks,
 and deletes it once written. Whole-file write arguments cut off inside
 `content` hold the part that arrived; `from_held` with `append=true` adds `content` after it. `append`
 alone adds `content` to the end of the file without a prior read. Resend the
-content if a plain append is refused. For an append, `expected_hash` is checked
-before writing. The result hash describes the bytes read back after the append.
+content if a plain append is refused. With `expected_hash`, the append requires
+an existing file with that hash before writing. The result hash describes the
+bytes read back up to the file size observed after the append.
 Held content goes when js exits and after `HELD_TTL` seconds.
 
 ### `patch`
