@@ -400,6 +400,91 @@ def test_unchanged_gzip_reclaims_the_original_after_open_handles_close(spaces):
     assert not (area / cleanup.RECOVERY).exists()
 
 
+@pytest.mark.parametrize("edit_shared_file", [False, True])
+def test_gzip_reconciles_pending_siblings_that_share_an_inode(spaces, edit_shared_file):
+    workspace, area = spaces
+    first, second = area / "first", area / "second"
+    first.mkdir(parents=True)
+    second.mkdir()
+    data = b"shared data" * 20
+    (first / "notes").write_bytes(data)
+    os.link(first / "notes", second / "notes")
+    age(area, 70)
+
+    assert run(workspace, area).gzipped == ["first", "second"]
+    replacement = data.upper()
+    if edit_shared_file:
+        original = next((area / cleanup.PENDING).iterdir()) / "original" / "notes"
+        info = original.stat()
+        original.write_bytes(replacement)
+        os.utime(original, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    report = run(workspace, area)
+
+    assert not report.failed and not list((area / cleanup.PENDING).iterdir())
+    if edit_shared_file:
+        assert report.freed == 0
+        for name in ("first", "second"):
+            assert (area / cleanup.RECOVERY / f"{name}-gzip-original" / "notes").read_bytes() == replacement
+    else:
+        assert report.freed == len(data)
+        assert not (area / cleanup.RECOVERY).exists()
+    for piece in (first, second):
+        assert gzip.decompress((piece / "notes.gz").read_bytes()) == data
+
+
+@pytest.mark.parametrize("edit_before_retry", [False, True])
+def test_partial_reclaim_retries_only_unchanged_remaining_files(spaces, monkeypatch, edit_before_retry):
+    workspace, area = spaces
+    piece = area / "piece"
+    piece.mkdir(parents=True)
+    (piece / "first").write_bytes(b"first file")
+    (piece / "second").write_bytes(b"second file")
+    age(piece, 70)
+    assert run(workspace, area).gzipped == ["piece"]
+    [slot] = (area / cleanup.PENDING).iterdir()
+    remaining = slot / "original" / "second"
+    unlink = Path.unlink
+
+    def fail_second(path, *args, **kwargs):
+        if path == remaining:
+            raise OSError("interrupted after first unlink")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "unlink", fail_second)
+        report = run(workspace, area)
+    assert report.failed and report.freed == len(b"first file")
+    assert not (remaining.parent / "first").exists()
+    if edit_before_retry:
+        remaining.write_bytes(b"newer surviving bytes")
+
+    report = run(workspace, area)
+
+    assert not report.failed and not slot.exists()
+    if edit_before_retry:
+        recovery = area / cleanup.RECOVERY / "piece-gzip-original" / "second"
+        assert report.freed == 0 and recovery.read_bytes() == b"newer surviving bytes"
+    else:
+        assert report.freed == len(b"second file")
+        assert not (area / cleanup.RECOVERY).exists()
+
+
+def test_a_linked_loose_file_frees_only_its_last_link(spaces, tmp_path):
+    workspace, area = spaces
+    payload = b"\0external"
+    outside = tmp_path / "external.bin"
+    outside.write_bytes(payload)
+    os.link(outside, workspace / "linked.bin")
+    (workspace / "single.bin").write_bytes(b"\0single")
+
+    report = run(workspace, area, days=40)
+
+    assert report.freed == len(b"\0single")
+    assert not (workspace / "linked.bin").exists()
+    assert outside.read_bytes() == payload
+
+
 def test_an_interrupted_gzip_build_is_undone(spaces):
     workspace, area = spaces
     (area / "piece").mkdir(parents=True)
@@ -904,6 +989,31 @@ def test_unchanged_worktree_reclaims_the_original_and_build_data(spaces, tmp_pat
     assert external.read_bytes() == b"\0" * 256
     assert (area / "sd-bench" / "sd-worktree.patch").is_file()
     assert (area / "sd-bench" / "build-kept" / "sd" / "build" / "CMakeCache.txt").is_file()
+
+
+def test_retry_archives_piece_after_worktree_handoff_left_an_empty_stage(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    stage = checkout.parent / f".{checkout.name}.cleanup-worktree"
+    rmdir = Path.rmdir
+
+    def interrupted(path, *args, **kwargs):
+        if path == stage:
+            raise OSError("interrupted after handing off the original")
+        return rmdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(Path, "rmdir", interrupted)
+        report = run(workspace, area, days=40)
+    assert report.failed and stage.is_dir() and not list(stage.iterdir())
+    assert str(checkout) not in _git("-C", str(owner), "worktree", "list")
+    assert list((area / cleanup.PENDING).iterdir())
+
+    report = run(workspace, area, days=41)
+
+    assert not report.failed and report.archived == ["sd-bench"] and not stage.exists()
+    assert not list((area / cleanup.PENDING).iterdir())
+    assert (area / "sd-bench" / "sd-worktree.patch").is_file()
 
 
 def test_retry_after_partial_patch_publication_keeps_the_earlier_patch(spaces, tmp_path, monkeypatch):

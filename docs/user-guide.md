@@ -1018,9 +1018,10 @@ in the workspace when the archive is on another filesystem. On the next
 cleanup, unchanged originals with no visible open handles are removed
 automatically. Changed originals go to `.cleanup-recovery/` for manual
 recovery. Originals stay pending while a visible handle remains open or
-when cleanup cannot check for open handles. The log records each move.
-Freed bytes count file data unlinked on that run, once per inode whose last
-link was removed.
+when cleanup cannot check for open handles. A failed reclaim resumes on a
+later run if the remaining files still match. The log records each move.
+For reconciled originals and loose files, freed bytes count file data
+unlinked on that run, once per inode whose last link was removed.
 
 Keep editors and build jobs stopped during cleanup. Published gzip files,
 tarballs, patches, and retained build outputs reflect snapshots. Cleanup

@@ -330,9 +330,11 @@ class Cleanup:
 
     def _remove(self, path: Path, reason: str) -> None:
         path = self._inside(path)
-        amount = size(path)
+        info = path.lstat()
+        directory = stat.S_ISDIR(info.st_mode)
+        amount = size(path) if directory else info.st_size if info.st_nlink == 1 else 0
         if not self.dry:
-            if path.is_dir() and not path.is_symlink():
+            if directory:
                 shutil.rmtree(path)
             else:
                 path.unlink()
@@ -511,8 +513,11 @@ class Cleanup:
                 if entry.name == ".git":
                     continue
                 if entry.name.startswith(".") and entry.name.endswith(".cleanup-worktree"):
-                    self.report.left.append((entry, "interrupted worktree retirement holds original files"))
-                    settled = False
+                    if any(entry.iterdir()):
+                        self.report.left.append((entry, "interrupted worktree retirement holds original files"))
+                        settled = False
+                    elif not self.dry:
+                        entry.rmdir()
                 elif self._is_checkout(entry):
                     settled = self._clean_tree(piece, entry, record) and settled
                 elif self._junk_tree(entry):
@@ -771,6 +776,7 @@ class Cleanup:
     def _stage_original(self, source: Path, name: str, stamps: dict[Path, tuple[int, ...]]) -> None:
         """Move the original inode tree into a private, same-filesystem slot."""
         source = self._inside(source)
+        details = self._reclaim_record(name, source, stamps)
         for root in (self.area, self.workspace):
             directory = self._inside(root / PENDING)
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -779,11 +785,12 @@ class Cleanup:
             slot = Path(tempfile.mkdtemp(dir=directory))
             state = slot / "state.json"
             try:
-                state.write_text(json.dumps({"name": name, "stamp": self._tree_digest(stamps)}), encoding="utf-8")
+                self._write_reclaim_record(state, details)
                 destination = slot / "original"
                 os.rename(source, destination)
             except OSError as exc:
                 state.unlink(missing_ok=True)
+                state.with_suffix(".tmp").unlink(missing_ok=True)
                 slot.rmdir()
                 if exc.errno != errno.EXDEV or root == self.workspace:
                     raise
@@ -809,20 +816,82 @@ class Cleanup:
                 if slot.is_dir() and not slot.is_symlink():
                     self._attempt(slot, self._reconcile_original)
 
+    @staticmethod
+    def _write_reclaim_record(state: Path, details: dict) -> None:
+        temporary = state.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as stream:
+            json.dump(details, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, state)
+        directory = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+    @staticmethod
+    def _link_digest(path: Path, mode: int) -> str | None:
+        if stat.S_ISLNK(mode):
+            return hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+        if stat.S_ISREG(mode):
+            with path.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+        return None
+
+    def _reclaim_record(self, name: str, source: Path, stamps: dict[Path, tuple[int, ...]]) -> dict:
+        shared = {}
+        for relative, stamp in stamps.items():
+            if stamp[5] <= 1 or stat.S_ISDIR(stamp[2]):
+                continue
+            path = source / relative
+            # A checksum can account for another link being removed later. It
+            # must describe the file at capture, before it became eligible.
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                if self._file_stamp(path) == stamp:
+                    digest = self._link_digest(path, stamp[2])
+                    if digest is not None and self._file_stamp(path) == stamp:
+                        shared[str(relative)] = digest
+        return {"name": name, "stamps": {str(path): list(stamp) for path, stamp in stamps.items()}, "shared": shared}
+
+    def _matches_reclaim_record(self, source: Path, details: dict, stamps: dict[Path, tuple[int, ...]]) -> bool:
+        recorded = details["stamps"]
+        reclaiming = details.get("reclaiming") is True
+        if not reclaiming and len(recorded) != len(stamps):
+            return False
+        for path, stamp in stamps.items():
+            previous = recorded.get(str(path))
+            if not isinstance(previous, list) or len(previous) != len(stamp):
+                return False
+            if not path.parts or reclaiming and stat.S_ISDIR(stamp[2]):
+                if previous[:3] != list(stamp[:3]):
+                    return False
+            elif previous != list(stamp):
+                expected = details["shared"].get(str(path))
+                if (not expected or previous[:5] != list(stamp[:5])
+                        or self._link_digest(source / path, stamp[2]) != expected):
+                    return False
+        return True
+
     def _reconcile_original(self, slot: Path) -> None:
         source, state = slot / "original", slot / "state.json"
+        temporary = state.with_suffix(".tmp")
         if not os.path.lexists(source):
             state.unlink(missing_ok=True)
+            temporary.unlink(missing_ok=True)
             slot.rmdir()
             return
-        if not source.is_dir() or source.is_symlink() or state.is_symlink():
+        if not source.is_dir() or source.is_symlink() or state.is_symlink() or temporary.is_symlink():
             raise OSError(f"unexpected cleanup staging contents: {slot}")
         try:
             details = json.loads(state.read_text(encoding="utf-8"))
-            name, expected = details["name"], details["stamp"]
-            if not isinstance(name, str) or Path(name).name != name or name.startswith("."):
+            name = details["name"]
+            if not isinstance(name, str) or not name or Path(name).name != name or name.startswith("."):
                 raise ValueError("invalid recovery name")
-            if not isinstance(expected, str) or len(expected) != 64:
+            if "stamps" in details:
+                if not isinstance(details["stamps"], dict) or not isinstance(details.get("shared"), dict):
+                    raise ValueError("invalid reclaim records")
+            elif not isinstance(details.get("stamp"), str):
                 raise ValueError("invalid source stamp")
         except (ValueError, TypeError, KeyError) as exc:
             raise OSError(f"cannot read cleanup staging record {state}: {exc}") from exc
@@ -833,7 +902,9 @@ class Cleanup:
             self.report.left.append((source, "original is in use or open handles cannot be checked"))
             return
         stamps = self._tree_stamp(source)
-        if self._tree_digest(stamps) != expected:
+        if "stamps" not in details and self._tree_digest(stamps) == details["stamp"]:
+            details = self._reclaim_record(name, source, stamps)
+        if "stamps" not in details or not self._matches_reclaim_record(source, details, stamps):
             recovery = slot.parent.parent / RECOVERY
             recovery.mkdir(mode=0o700, exist_ok=True)
             if recovery.is_symlink():
@@ -843,20 +914,31 @@ class Cleanup:
             self.report.moved += 1
             self._log("retained", source, "original changed after capture", destination)
         else:
-            # Count file bytes once, and only when the inode has no links outside the tree.
-            inodes: dict[tuple[int, int], tuple[int, int, int]] = {}
-            for device, inode, mode, length, _, links, _ in stamps.values():
-                if stat.S_ISDIR(mode):
-                    continue
-                _, _, count = inodes.get((device, inode), (0, 0, 0))
-                inodes[device, inode] = length, links, count + 1
-            amount = sum(length for length, links, count in inodes.values() if links == count)
-            shutil.rmtree(source)
-            self.report.freed += amount
-            self.report.removed += 1
-            self._log("deleted", source, f"unchanged original reclaimed, {_human(amount)}")
+            if details.get("reclaiming") is not True:
+                details["reclaiming"] = True
+                self._write_reclaim_record(state, details)
+            self._reclaim_tree(source, stamps)
         state.unlink()
+        temporary.unlink(missing_ok=True)
         slot.rmdir()
+
+    def _reclaim_tree(self, source: Path, stamps: dict[Path, tuple[int, ...]]) -> None:
+        reclaimed = 0
+        try:
+            for relative in sorted(stamps, key=lambda path: (-len(path.parts), path)):
+                path = source / relative
+                info = path.lstat()
+                if stat.S_ISDIR(info.st_mode):
+                    path.rmdir()
+                else:
+                    path.unlink()
+                    if info.st_nlink == 1:
+                        reclaimed += info.st_size
+        finally:
+            self.report.freed += reclaimed
+            if reclaimed:
+                self._log("deleted", source, f"original file data reclaimed, {_human(reclaimed)}")
+        self.report.removed += 1
 
     @staticmethod
     def _original_in_use(source: Path) -> bool:
