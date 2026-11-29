@@ -218,6 +218,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--condition", action="append", default=[], choices=list(score.CONDITIONS),
                     help="REPL Mark under this condition only (repeatable); a REPL test's score needs all three")
     ap.add_argument("--list", action="store_true", help="each mark's tests and how many cases each has")
+    ap.add_argument("--gaps", action="store_true",
+                    help="what js can do that no case fires, per mark; exit 1 when there is any")
     ap.add_argument("--probe", action="store_true", help="which profile dials work on this box")
     ap.add_argument("--keep-work", action="store_true", help="keep the run's work directory")
     ap.add_argument("--json", action="store_true", help="print scorecard.json instead of the scorecard")
@@ -307,6 +309,56 @@ def target_met(card: dict, args: argparse.Namespace) -> bool:
     return total is not None and total["score"] >= args.target
 
 
+def gaps(mark: str, found: dict) -> list[str]:
+    """What the js under test can do that no case of ``mark`` fires."""
+    if mark == "tool":
+        from jsmark import complete
+
+        return complete.tool_gaps(found)
+    return mark_module(mark).gaps(found)
+
+
+def list_marks(args: argparse.Namespace, root: Path) -> int:
+    """--list (tests and case counts) or --gaps (what no case fires); with
+    --json, each mark's listing and gaps as one object."""
+    import tempfile
+
+    results.RESULTS.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix="list-", dir=results.RESULTS))
+    bench = Bench(root, sys.executable, profiles.PROFILES[args.profile], run_dir, results.RunLog(run_dir), args.test)
+    marks = selected_marks(args)
+    procs = start_services(bench, marks)
+    out: dict[str, dict] = {}
+    try:
+        for mark in marks:
+            found = listing(bench, mark)
+            out[mark] = {"listing": found, "gaps": gaps(mark, found)}
+    finally:
+        for proc in procs:
+            proc.terminate()
+        shutil.rmtree(bench.work_root, ignore_errors=True)
+        shutil.rmtree(run_dir, ignore_errors=True)
+    if args.json:
+        print(json.dumps(out))
+    for mark, got in out.items():
+        if args.json:
+            break
+        tests: dict[str, int] = {}
+        for case in got["listing"]["cases"]:
+            tests[case["test"]] = tests.get(case["test"], 0) + 1
+        if args.gaps:
+            print(f"{score.MARKS[mark][0]}: {len(got['gaps'])} gaps")
+            for gap in got["gaps"]:
+                print(f"  {gap}")
+            for what, why in (got["listing"].get("not_offered") or {}).items():
+                print(f"  not offered by this js: {what} ({why})")
+            continue
+        print(f"{score.MARKS[mark][0]}: {len(tests)} tests, {sum(tests.values())} cases")
+        for test, count in tests.items():
+            print(f"  {test:<34} {count}")
+    return 1 if args.gaps and any(got["gaps"] for got in out.values()) else 0
+
+
 def against_argv(args: argparse.Namespace) -> list[str]:
     """The command line that measures ``--against``'s commit the way this
     run measures its own: the same marks, tests, profile, runs, backend and
@@ -375,26 +427,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"jsmark: not recording the reference: {why}", file=sys.stderr)
         return 2
     import_js_under_test(root)
-    if args.list:
-        run_dir = results.RESULTS / "list"
-        run_dir.mkdir(parents=True, exist_ok=True)
-        bench = Bench(root, sys.executable, profiles.PROFILES[args.profile], run_dir, results.RunLog(run_dir), args.test)
-        procs = start_services(bench, selected_marks(args))
-        try:
-            for mark in selected_marks(args):
-                found = listing(bench, mark)
-                tests: dict[str, int] = {}
-                for case in found["cases"]:
-                    tests[case["test"]] = tests.get(case["test"], 0) + 1
-                print(f"{score.MARKS[mark][0]}: {len(tests)} tests, {sum(tests.values())} cases")
-                for test, count in tests.items():
-                    print(f"  {test:<34} {count}")
-        finally:
-            for proc in procs:
-                proc.terminate()
-            shutil.rmtree(bench.work_root, ignore_errors=True)
-            shutil.rmtree(run_dir, ignore_errors=True)
-        return 0
+    if args.list or args.gaps:
+        return list_marks(args, root)
     before = run_against(args) if args.against else None
     card, run_dir = measure(args, root)
     if args.json:

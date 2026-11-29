@@ -274,6 +274,10 @@ class PtyTerminal:
     def mark(self, label: str) -> None:
         self.timeline.record("mark", label=label)
 
+    def key_time(self, sent: int) -> int:
+        """When the key sent at ``sent`` reached js: here, when it was written."""
+        return sent
+
 
 # ------------------------------------------------------------------ eval terminal
 
@@ -297,6 +301,45 @@ def chord(data: str) -> str | None:
     return None
 
 
+PASTE_START, PASTE_END = "\x1b[200~", "\x1b[201~"
+
+
+def chords(data: str) -> list[tuple[str, str]]:
+    """``data`` as the pty backend would send it, as eval-terminal steps:
+    ("key", chord) for a key, ("type", text) for a run of printable text,
+    ("paste", text) for a bracketed paste."""
+    out: list[tuple[str, str]] = []
+    i = 0
+    while i < len(data):
+        if data.startswith(PASTE_START, i):
+            end = data.find(PASTE_END, i)
+            end = len(data) if end < 0 else end
+            out.append(("paste", data[i + len(PASTE_START):end]))
+            i = end + len(PASTE_END)
+            continue
+        seq = next((k for k in sorted(KEYSYMS, key=len, reverse=True) if len(k) > 1 and data.startswith(k, i)), None)
+        if seq is not None:
+            out.append(("key", KEYSYMS[seq]))
+            i += len(seq)
+            continue
+        char = data[i]
+        if char == "\x1b" and i + 1 < len(data) and data[i + 1].isprintable():
+            out.append(("key", "alt+" + data[i + 1]))
+            i += 2
+            continue
+        key = chord(char)
+        if key is None:
+            raise ValueError(f"the eval terminal has no key for {char!r}")
+        if char.isprintable() and out and out[-1][0] == "type":
+            out[-1] = ("type", out[-1][1] + char)
+        elif char.isprintable():
+            out.append(("type", char))
+        else:
+            out.append(("key", key))
+        i += 1
+    return out
+
+
 def eval_terminal_available() -> str | None:
     """None when the eval terminal can be used, else why not."""
     if not EVAL_TERMINAL_DOC.exists():
@@ -313,10 +356,16 @@ def eval_terminal_available() -> str | None:
 
 class EvalTerminal(PtyTerminal):
     """The instrumented foot on a private headless sway, driven over its
-    control socket. Keys go through foot's keyboard path; the screen is
-    foot's own grid (``dump``); each case's time comes from foot's
-    timeline (``inject`` to ``commit``). Text that has no key (a paste) is
-    written to foot's pty through ``type``."""
+    control socket as EVAL-TERMINAL.md (protocol 1) defines it, started the
+    way its own client (``tools/eval-terminal start``) starts it: an empty
+    foot.ini, ``cursor.blink=no``, a floating window at 0,0, keyboard focus
+    before the first key.
+
+    Keys go through foot's keyboard path (``key``, ``via: client``); text
+    with no key of its own (a bracketed paste) is typed. The screen is
+    foot's own grid (``dump``). A key's time starts at its ``key_in``
+    record and ends at the ``commit`` of the frame whose dump first showed
+    the effect: the frame out."""
 
     name = "evalterm"
     renders = True
@@ -325,10 +374,16 @@ class EvalTerminal(PtyTerminal):
         super().__init__(timeline)
         self.renderer = renderer
         self.runtime = Path(tempfile.mkdtemp(prefix="jsmark-evalterm-"))
+        os.chmod(self.runtime, 0o700)
         self.sock: socket.socket | None = None
         self.reader = None
         self.compositor: subprocess.Popen | None = None
         self.foot_timeline = self.runtime / "timeline.jsonl"
+        self.frame = 0
+        self.keys: dict[int, int] = {}      # our send time -> foot's key_id
+        self.key_in: dict[int, int] = {}    # key_id -> its key_in press
+        self.commits: dict[int, int] = {}   # frame -> its commit
+        self.offset = 0
 
     def _request(self, **req) -> dict:
         assert self.sock is not None
@@ -338,56 +393,142 @@ class EvalTerminal(PtyTerminal):
             raise RuntimeError(f"eval terminal: {req.get('cmd')}: {reply.get('error')}")
         return reply
 
+    def _renderer_env(self) -> dict[str, str]:
+        if self.renderer == "software":
+            return {"WLR_RENDERER": "pixman"}
+        nodes = sorted(Path("/sys/class/drm").glob("renderD*"))
+        boot = [n for n in nodes if (n / "device" / "boot_vga").exists()
+                and (n / "device" / "boot_vga").read_text().strip() == "1"]
+        node = (boot or nodes or [None])[0]
+        env = {"WLR_RENDERER": "gles2"}
+        if node is not None:
+            env["WLR_RENDER_DRM_DEVICE"] = f"/dev/dri/{node.name}"
+        return env
+
     def start(self, argv, *, env, cwd, cols, rows):  # noqa: D102
         why = eval_terminal_available()
         if why is not None:
             raise RuntimeError(f"the eval terminal cannot run: {why}")
-        compositor_env = {**os.environ, "XDG_RUNTIME_DIR": str(self.runtime), "WLR_BACKENDS": "headless",
-                          "WLR_LIBINPUT_NO_DEVICES": "1"}
-        compositor_env["WLR_RENDERER"] = "gles2" if self.renderer == "gpu" else "pixman"
         config = self.runtime / "sway.conf"
-        config.write_text("output HEADLESS-1 resolution 3840x2160\n")
-        self.compositor = subprocess.Popen(["sway", "-c", str(config)], env=compositor_env,
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + 10
-        while not any(self.runtime.glob("wayland-*")) and time.monotonic() < deadline:
+        config.write_text("xwayland disable\nswaybg_command -\nswaynag_command -\n"
+                          "output HEADLESS-1 mode 3840x2160@60Hz position 0 0 scale 1\n"
+                          "default_border none\ndefault_floating_border none\nfocus_follows_mouse no\n"
+                          'for_window [app_id="foot-eval"] floating enable, move position 0 0\n')
+        base = {k: v for k, v in env.items() if k in ("HOME", "USER", "LOGNAME", "PATH", "LANG")}
+        sway_env = {**base, "XDG_RUNTIME_DIR": str(self.runtime), "WLR_BACKENDS": "headless",
+                    "WLR_LIBINPUT_NO_DEVICES": "1", "WLR_HEADLESS_OUTPUTS": "1", **self._renderer_env()}
+        log = open(self.runtime / "sway.log", "wb")  # noqa: SIM115 - the compositor's for its life
+        self.compositor = subprocess.Popen(["sway", "-c", str(config)], env=sway_env, stdin=subprocess.DEVNULL,
+                                           stdout=log, stderr=log, start_new_session=True)
+        deadline = time.monotonic() + 15
+        display = None
+        while display is None and time.monotonic() < deadline:
+            if self.compositor.poll() is not None:
+                raise RuntimeError(f"sway exited ({self.compositor.returncode}); see {self.runtime / 'sway.log'}")
+            socks = [p.name for p in self.runtime.glob("wayland-*") if not p.name.endswith(".lock")]
+            if socks and list(self.runtime.glob("sway-ipc.*.sock")):
+                display = socks[0]
             time.sleep(0.05)
+        if display is None:
+            raise RuntimeError("sway did not come up")
+        self.display = display
         socket_path = self.runtime / "control.sock"
-        foot_env = {**env, "XDG_RUNTIME_DIR": str(self.runtime),
-                    "WAYLAND_DISPLAY": next(self.runtime.glob("wayland-*")).name,
+        empty = self.runtime / "foot.ini"
+        empty.write_text("")
+        foot_env = {**env, "XDG_RUNTIME_DIR": str(self.runtime), "WAYLAND_DISPLAY": display,
                     "FOOT_EVAL_CONTROL": str(socket_path), "FOOT_EVAL_TIMELINE": str(self.foot_timeline)}
         started = time.monotonic_ns()
-        self.timeline.record("start", started, cols=cols, rows=rows, backend=self.name)
-        self.proc = subprocess.Popen([str(EVAL_TERMINAL_BINARY), "--window-size-chars", f"{cols}x{rows}",
-                                      "--working-directory", str(cwd), *argv], env=foot_env,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        while not socket_path.exists() and time.monotonic() < deadline:
+        self.timeline.record("start", started, cols=cols, rows=rows, backend=self.name, renderer=self.renderer)
+        self.proc = subprocess.Popen([str(EVAL_TERMINAL_BINARY), f"--config={empty}", "--app-id=foot-eval",
+                                      f"--window-size-chars={cols}x{rows}", "-o", "cursor.blink=no",
+                                      f"--working-directory={cwd}", "--", *argv], env=foot_env, cwd=str(cwd),
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
+        status = None
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"foot exited ({self.proc.returncode})")
+            if socket_path.exists():
+                if self.sock is None:
+                    self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    self.sock.connect(str(socket_path))
+                    self.reader = self.sock.makefile("r")
+                status = self._request(cmd="status")
+                if status.get("focused"):
+                    break
             time.sleep(0.05)
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.connect(str(socket_path))
-        self.reader = self.sock.makefile("r")
-        status = self._request(cmd="status")
+        if status is None or not status.get("focused"):
+            raise RuntimeError("foot did not get keyboard focus")
         if status.get("protocol") != PROTOCOL:
             raise RuntimeError(f"eval terminal speaks protocol {status.get('protocol')}, not {PROTOCOL}")
         self.cols, self.rows = status["cols"], status["rows"]
         self.screen = Screen(self.cols, self.rows)
         return started
 
+    def alive(self) -> bool:
+        """js is running: foot ends when the program it runs ends."""
+        return self.proc is not None and self.proc.poll() is None
+
     def _sync_screen(self) -> None:
         dump = self._request(cmd="dump")
-        self.screen = Screen(dump["cols"], dump["rows"])
-        self.screen.feed("\r\n".join(dump["lines"]).encode())
+        self.frame = dump.get("frame", self.frame)
+        screen = Screen(dump["cols"], dump["rows"])
+        screen.feed("\r\n".join(dump["lines"]).encode())
+        row, col = dump.get("cursor", [0, 0])
+        screen.screen.cursor.y, screen.screen.cursor.x = row, col
+        self.screen = screen
 
     def send(self, data, label=""):  # noqa: D102
+        """Each key through foot's keyboard; a run of text typed; a
+        bracketed paste put on the clipboard and pasted with foot's own
+        binding (Control+Shift+v), so it arrives as a terminal paste does.
+        The time is the first key's."""
         text = data.decode() if isinstance(data, bytes) else data
-        key = chord(text)
         t = time.monotonic_ns()
-        if key is not None:
-            self._request(cmd="key", key=key)
-        else:
-            self._request(cmd="type", text=text, cps=1000)
-        self.timeline.record("key", t, key=label or (key or text[:40]))
+        first = 0
+        for kind, value in chords(text):
+            if kind == "paste":
+                subprocess.run(["wl-copy", "--type", "text/plain"], input=value.encode(), check=True,
+                               env={**os.environ, "XDG_RUNTIME_DIR": str(self.runtime),
+                                    "WAYLAND_DISPLAY": self.display})
+                reply = self._request(cmd="key", key="ctrl+shift+v")
+                key_id = reply.get("key_id", 0)
+            elif kind == "key":
+                key_id = self._request(cmd="key", key=value).get("key_id", 0)
+            else:
+                reply = self._request(cmd="type", text=value, interval_ms=0)
+                key_id = reply.get("first_key_id", 0)
+            first = first or key_id
+        self.keys[t] = first
+        self.timeline.record("key", t, key=label or text[:40])
         return t
+
+    def key_time(self, sent: int) -> int:
+        """When the key sent at ``sent`` entered foot (its ``key_in`` press)."""
+        key_id = self.keys.get(sent)
+        if not key_id:
+            return sent
+        self._read_timeline()
+        return self.key_in.get(key_id, sent)
+
+    def _read_timeline(self) -> None:
+        """foot's records since the last read: each key's ``key_in`` press
+        and each frame's ``commit``."""
+        self._request(cmd="flush")
+        try:
+            with open(self.foot_timeline, encoding="utf-8") as lines:
+                lines.seek(self.offset)
+                for line in lines:
+                    if not line.endswith("\n"):
+                        break
+                    self.offset += len(line.encode())
+                    record = json.loads(line)
+                    if record.get("ev") == "commit":
+                        self.commits[record["frame"]] = record["t"]
+                    elif record.get("ev") == "key_in" and record.get("state") == "press" and record.get("key_id"):
+                        self.key_in[record["key_id"]] = record["t"]
+        except OSError:
+            pass
 
     def resize(self, cols, rows):  # noqa: D102
         t = time.monotonic_ns()
@@ -396,35 +537,54 @@ class EvalTerminal(PtyTerminal):
         self.timeline.record("resize", t, cols=cols, rows=rows)
         return t
 
+    def _idle(self, ms: float, timeout: float) -> bool:
+        try:
+            self._request(cmd="wait_idle", ms=max(1, int(ms)), timeout_ms=max(1, int(timeout * 1000)))
+            return True
+        except RuntimeError:
+            return False          # never idle (a hammered js keeps drawing): the screen is read as it is
+
     def wait(self, predicate, *, since, timeout):  # noqa: D102
         seen = Seen()
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            self._request(cmd="wait_idle", ms=5, timeout_ms=int(max(1, deadline - time.monotonic()) * 1000))
+        self._sync_screen()
+        if predicate(self.screen):
+            seen.effect = since
+            return seen
+        while time.monotonic() < deadline and self.alive():
+            self._idle(2, min(0.25, max(0.001, deadline - time.monotonic())))
             self._sync_screen()
             if predicate(self.screen):
-                seen.effect = self._committed_after(since)
+                seen.effect = self._commit_of(self.frame, since)
+                seen.frame = self.frame
+                self.timeline.dump(self.screen, self.cell_dir)
                 return seen
         return seen
 
-    def _committed_after(self, since: int) -> int:
-        """The first frame foot committed after ``since``: the frame out."""
-        self._request(cmd="flush")
-        best = None
-        with open(self.foot_timeline, encoding="utf-8") as lines:
-            for line in lines:
-                record = json.loads(line)
-                if record.get("ev") == "commit" and record["t"] >= since:
-                    best = record["t"] if best is None else min(best, record["t"])
-        return best if best is not None else time.monotonic_ns()
+    def _commit_of(self, frame: int, since: int) -> int:
+        """The commit of ``frame``: the frame out that showed the effect."""
+        self._read_timeline()
+        t = self.commits.get(frame)
+        return t if t is not None and t >= since else time.monotonic_ns()
 
     def quiet(self, gap_ms, timeout):  # noqa: D102
-        self._request(cmd="wait_idle", ms=int(gap_ms), timeout_ms=int(timeout * 1000))
+        idle = self._idle(gap_ms, timeout)
         self._sync_screen()
-        return True
+        return idle
 
     def drain(self) -> None:
         self._sync_screen()
+
+    def _next(self, deadline):  # noqa: D102 - the stream cases read the screen frame by frame instead
+        if time.monotonic() >= deadline or not self.alive():
+            return None
+        self._idle(2, max(0.001, min(0.05, deadline - time.monotonic())))
+        before = self.frame
+        self._sync_screen()
+        return None if self.frame == before else (self._commit_of(self.frame, 0), b"")
+
+    def _take(self, chunk) -> None:
+        pass
 
     def close(self, timeout: float = 5.0):  # noqa: D102
         try:
@@ -437,6 +597,10 @@ class EvalTerminal(PtyTerminal):
         code = super().close(timeout)
         if self.compositor is not None:
             self.compositor.terminate()
+            try:
+                self.compositor.wait(5)
+            except subprocess.TimeoutExpired:
+                self.compositor.kill()
         shutil.rmtree(self.runtime, ignore_errors=True)
         return code
 

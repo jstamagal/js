@@ -156,7 +156,8 @@ class Session:
     def type(self, text: str) -> None:
         """``text`` on the input line, untimed."""
         self.term.send(text, "type")
-        tail = text.splitlines()[-1][-20:] if text.strip() else ""
+        # the input line's text is read stripped, so a trailing space is not looked for
+        tail = text.splitlines()[-1][-20:].strip() if text.strip() else ""
         self.term.wait(lambda s: tail in input_text(s), since=0, timeout=WAIT_S)
 
     def key(self, data: str, holds: Callable[[Screen], bool] | None = None, label: str = "") -> float | None:
@@ -173,7 +174,7 @@ class Session:
             else:
                 return self.burst(sent)
         seen = self.term.wait(lambda s: holds_after(holds, before, s), since=sent, timeout=WAIT_S)
-        return None if seen.effect is None else self.js_ms(sent, seen.effect)
+        return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
 
     def burst(self, sent: int) -> float | None:
         """ms from ``sent`` to the last byte of the output burst it caused
@@ -236,7 +237,7 @@ class Session:
         stale(holds, before, self.screen)
         sent = self.term.send("\r", "submit")
         seen = self.term.wait(lambda s: holds_after(holds, before, s), since=sent, timeout=timeout)
-        return None if seen.effect is None else self.js_ms(sent, seen.effect)
+        return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
 
     def idle_prompt(self, timeout: float = 60) -> None:
         """Wait for the REPL's turn to end: the prompt back, the status bar idle."""
@@ -292,11 +293,10 @@ def input_text(screen: Screen) -> str:
 
 
 def shows(needle: str) -> Callable:
-    """A line holding ``needle`` that was not on the screen before."""
+    """js drew something new above the input, and ``needle`` is on the
+    screen: a command's output that says what it is."""
     def holds(screen: Screen, before: Snapshot) -> bool:
-        old = {line for line in before.lines if needle in line}
-        return any(needle in line and (line not in old or i >= len(before.lines) or before.lines[i] != line)
-                   for i, line in enumerate(screen.lines))
+        return transcript(screen.lines) != transcript(before.lines) and screen.contains(needle)
     return holds
 
 
@@ -320,6 +320,21 @@ def advanced(n: int = 1) -> Callable:
 
 def changed() -> Callable:
     return lambda screen, before: screen.lines != before.lines
+
+
+def transcript(lines: list[str]) -> list[str]:
+    """The rows above the status bar: what js has drawn, without the input
+    box and the status bar (whose clock and counters change on their own)."""
+    for row in range(len(lines) - 1, -1, -1):
+        if lines[row].lstrip().startswith(PROMPT):
+            return lines[:max(0, row - 1)]
+    return lines
+
+
+def output_changed() -> Callable:
+    """js drew something above the input: a command's output, a notice,
+    a pane or a scroll. Enter clearing the input line is not enough."""
+    return lambda screen, before: transcript(screen.lines) != transcript(before.lines)
 
 
 # ------------------------------------------------------------------ cases
@@ -465,8 +480,10 @@ def _held(s: Session) -> list[float]:
 # What Tab completes after a command of each completion kind js declares
 # (`Command.complete`): the text typed before Tab.
 COMPLETE_INPUT = {"set": ["/set TOOLS_DI", "/set ", "/set TOOLS_DISPLAY "], "fset": ["/fset ", "/fset THE"],
-                  "path": ["{verb} {files}/tr", "{verb} {files}/"]}
-COMPLETION_TESTS = {"set": "completion-settings", "fset": "completion-settings", "path": "completion-names"}
+                  "keys": ["{verb} TOOLS_DI", "{verb} "], "path": ["{verb} {files}/tr", "{verb} {files}/"],
+                  "events": ["{verb} ", "{verb} t"], "names": ["{verb} ", "{verb} j"]}
+COMPLETION_TESTS = {"set": "completion-settings", "fset": "completion-settings", "keys": "completion-settings",
+                    "path": "completion-names", "events": "completion-names", "names": "completion-names"}
 # Name kinds the spec asks Tab to complete; a build that declares none of
 # them for any command has nothing to time there (reported, not a case).
 SPEC_NAME_KINDS = ("agent", "model", "session", "skill")
@@ -570,9 +587,9 @@ def _interrupted(s: Session) -> None:
 
 def help_cases(sf: dict) -> list[ReplCase]:
     out = [L("help", "commands", "/help", shows("/" + list(sf["commands"].values())[-1].split()[0])),
-           L("help", "window", "/help window", changed(), covers={"command": ["help"]})]
+           L("help", "window", "/help window", output_changed(), covers={"command": ["help"]})]
     for verb, usage in sf["commands"].items():
-        out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", changed(),
+        out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", output_changed(),
                      samples=HELP_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
         needle = info["doc"][:40] if info["doc"] else key
@@ -582,13 +599,13 @@ def help_cases(sf: dict) -> list[ReplCase]:
         out.append(L("help", f"fset-{slug(key)}", f"/help fset {key}", shows(doc[:40] or key), samples=HELP_SAMPLES,
                      covers={"help_fset": [key]}))
     for op in sf["window_ops"]:
-        out.append(L("help", f"window-op-{slug(op)}", f"/window help {op}", changed(), samples=HELP_SAMPLES,
+        out.append(L("help", f"window-op-{slug(op)}", f"/window help {op}", output_changed(), samples=HELP_SAMPLES,
                      covers={"window_op_help": [op]}))
     return out
 
 
 def command_cases(sf: dict) -> list[ReplCase]:
-    c = changed()
+    c = output_changed()
     out = [
         L("settings", "dump", "/set", c, covers={"command": ["set"]}),
         L("settings", "show-one", "/set TOOLS_DISPLAY", shows("TOOLS_DISPLAY")),
@@ -618,17 +635,20 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("session-commands", "copy", "/copy", c, covers={"command": ["copy"]}),
         L("session-commands", "reset", "/reset", c, covers={"command": ["reset"]}, conditions=("idle", "hammered")),
         L("session-commands", "wipe", "/wipe", c, covers={"command": ["wipe"]}, conditions=("idle", "hammered")),
-        L("compaction", "compact", "/compact", c, covers={"command": ["compact"]}, samples=2),
-        L("compaction", "compact-focus", "/compact keep the decisions", c, samples=2),
-        L("compaction", "compact-auto", "/compact-auto", c, covers={"command": ["compact-auto"]}),
-        L("model-commands", "model", "/model", c, covers={"command": ["model"]}),
+        ReplCase("compaction", "compact", lambda s: (_chatted(s), s.line("/compact", c))[1],
+                 covers={"command": ["compact"]}, samples=2),
+        ReplCase("compaction", "compact-focus", lambda s: (_chatted(s), s.line("/compact keep the decisions", c))[1],
+                 samples=2),
+        L("compaction", "compact-auto", "/compact-auto on", c, covers={"command": ["compact-auto"]}),
+        L("model-commands", "model", "/model", c, covers={"command": ["model"]}, reset=_escape),
         L("model-commands", "model-set", "/model fake", c),
-        L("model-commands", "models", "/models", c, covers={"command": ["models"]}),
+        L("model-commands", "models", "/models", c, covers={"command": ["models"]}, reset=_escape),
         L("model-commands", "pick-model", "/pick-model", c, covers={"command": ["pick-model"]},
           reset=lambda s: (s.term.send("\x1b"), s.settle(50, 2))),
         L("model-commands", "provider", "/provider", c, covers={"command": ["provider"]}),
-        L("model-commands", "baseurl", "/baseurl", c, covers={"command": ["baseurl"]}),
-        L("model-commands", "apikey", "/apikey", c, covers={"command": ["apikey"]}),
+        # with no argument these clear the endpoint and key: set them to what they are
+        L("model-commands", "baseurl", f"/baseurl {sf['base_url']}", c, covers={"command": ["baseurl"]}),
+        L("model-commands", "apikey", "/apikey jsmark", c, covers={"command": ["apikey"]}),
         L("model-commands", "login", "/login", c, covers={"command": ["login"]}),
         L("model-commands", "logout", "/logout zz-none", c, covers={"command": ["logout"]}),
         L("model-commands", "refresh-catalog", "/refresh-model-catalog", c, covers={"command": ["refresh-model-catalog"]}),
@@ -655,12 +675,12 @@ def command_cases(sf: dict) -> list[ReplCase]:
 
 
 def window_cases(sf: dict) -> list[ReplCase]:
-    c = changed()
+    c = output_changed()
     W = "\x17"
     reopen = lambda s: (s.line("/window new name jsmark-w", None), s.line("/window kill", None))  # noqa: E731
     out = [
         L("window-open-and-close", "new", "/window new", c, reset=lambda s: s.line("/window kill", None),
-          covers={"op": ["new"]}),
+          covers={"op": ["new"], "command": ["window"]}),
         ReplCase("window-open-and-close", "kill", lambda s: (s.line("/window new", None), s.line("/window kill", c))[1],
                  covers={"op": ["kill"]}),
         ReplCase("window-open-and-close", "kill-others", lambda s: (s.line("/window new", None),
@@ -742,7 +762,7 @@ def _windows(s: Session, count: int) -> None:
 
 
 def screen_cases(sf: dict) -> list[ReplCase]:
-    c = changed()
+    c = output_changed()
     files = sf["files"]
     out = [
         ReplCase("fold-reasoning", "toggle", lambda s: (_reasoned(s), s.key("\x0f", c))[1],
@@ -883,9 +903,37 @@ def _quit(s: Session) -> float | None:
 
 
 def _escape(s: Session) -> None:
+    """Close a picker or pane: Esc, then the prompt back."""
     s.term.send("\x1b", "escape")
+    s.term.wait(at_prompt, since=0, timeout=5)
     s.settle(50, 2)
     s.clear()
+
+
+def _chatted(s: Session, turns: int = 4) -> None:
+    """A few turns in the chat since the last sample, so a compaction has
+    something to summarize."""
+    for _ in range(turns):
+        tag = s.token()
+        s.turn(f"jsmark:answer n=3 tag={tag}", shows(f"{tag}-end"))
+        s.idle_prompt()
+
+
+def recover(s: Session) -> bool:
+    """After a wrong case: close whatever is open and get the prompt back,
+    so the next case starts where every case starts. False: it did not
+    come back, and the session is ended (the next case starts a new one)."""
+    for data in ("\x1b", "\x07", "\x03"):
+        s.settle(100, 1)
+        if at_prompt(s.screen):
+            break
+        s.term.send(data, "recover")
+        s.term.wait(at_prompt, since=0, timeout=3)
+    if at_prompt(s.screen):
+        s.clear()
+        return True
+    s.close()
+    return False
 
 
 def _row(s: Session, prompt: str) -> float | None:
@@ -1041,6 +1089,7 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
     setup = prepare(bench)
     sf = surface()
     sf["files"] = str(setup["files"])
+    sf["base_url"] = f"http://127.0.0.1:{bench.services.get('model_port', 9)}/v1"
     cases = selected(bench, sf)
     out: list[score.CaseRun] = []
     for condition in bench.conditions:
@@ -1078,8 +1127,12 @@ def _sample(session: Session, case: ReplCase) -> tuple[list[float], str]:
         try:
             got = case.run(session)
         except WrongResult as exc:
+            if session.term.alive():
+                recover(session)
             return samples, str(exc)[:300]
         except Exception as exc:  # noqa: BLE001 - a case that raises is wrong, named
+            if session.term.alive():
+                recover(session)
             return samples, f"raised {type(exc).__name__}: {exc}"[:300]
         finally:
             if case.reset is not None and session.term.alive():
@@ -1088,7 +1141,10 @@ def _sample(session: Session, case: ReplCase) -> tuple[list[float], str]:
                 except Exception:  # noqa: BLE001
                     pass
         if got is None or got == []:
-            return samples, "the screen never showed the effect: " + session.screen.text()[-200:].replace("\n", " | ")
+            wrong = "the screen never showed the effect: " + session.screen.text()[-200:].replace("\n", " | ")
+            if session.term.alive():
+                recover(session)
+            return samples, wrong
         samples.extend(got if isinstance(got, list) else [got])
         if not session.term.alive() and case.run is not _quit:
             return samples, "js exited"
@@ -1098,6 +1154,7 @@ def _sample(session: Session, case: ReplCase) -> tuple[list[float], str]:
 def listing(bench) -> dict:
     sf = surface()
     sf["files"] = "/S/files"
+    sf["base_url"] = "http://127.0.0.1:9/v1"
     cases = all_cases(sf)
     return {"surface": {k: v for k, v in sf.items() if k != "files"},
             "cases": [{"id": c.id, "test": f"repl.{c.test}", "covers": c.covers, "conditions": list(c.conditions)}
