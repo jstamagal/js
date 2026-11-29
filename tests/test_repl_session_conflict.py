@@ -23,12 +23,12 @@ def _config(tmp_path, monkeypatch):
 def test_repl_reloads_stale_session_and_accepts_next_turn(tmp_path, monkeypatch):
     cfg = _config(tmp_path, monkeypatch)
     requests = []
+    cached_at_turn_start = []
 
     def turn(turn_cfg, system, messages, telemetry, **kwargs):
+        cached_at_turn_start.append(runtime.T.STOCK_CONTEXT.cached_request)
         requests.append([dict(message) for message in messages])
         messages.append({"role": "assistant", "content": f"reply {len(requests)}"})
-        if len(requests) == 2:
-            assert runtime.T.STOCK_CONTEXT.cached_request is None
         if len(requests) == 1:
             from test_cache_keepalive import _request
             runtime.T.STOCK_CONTEXT.cached_request = _request(model=turn_cfg.model)
@@ -42,6 +42,7 @@ def test_repl_reloads_stale_session_and_accepts_next_turn(tmp_path, monkeypatch)
     state = run_async(monkeypatch, cfg, ["conflicted question", "next question"], wait=True)
 
     assert len(requests) == 2
+    assert cached_at_turn_start[1] is None
     assert {"role": "assistant", "content": "external answer"} in requests[1]
     saved = memory.load_replay_messages(cfg.session_file)
     assert saved == state.messages
