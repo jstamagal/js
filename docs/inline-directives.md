@@ -12,6 +12,94 @@ prompt: the `*-prompt.md` and `*-env.md` files in the agent's directory, the glo
 `AGENTS.local.md`. User/agent message files and benchmarks expand separately
 when reached. The implementation is `js/promptexpand.py`.
 
+## Seeing what a prompt expands to: `js expand`
+
+`js expand` runs the expansion a run runs and prints the result. It calls no
+model and saves no session.
+
+```bash
+js expand FILE                     # one prompt file, expanded
+echo 'at !{sh pwd}' | js expand    # a snippet from stdin (or: js expand -)
+js expand --agent coder            # the whole system prompt, as sent
+js expand --agent coder -m MODEL   # for that model: its agent.yaml profile applies
+js expand --agent coder --messages -p "task"   # and the turns the message files send
+js expand --agent coder --trace    # each part, each directive, why it was empty
+js expand --agent coder --json     # the same as one JSON object
+```
+
+It is the same code path as a run: the run's setup (`--extra`, `--preset`,
+`.env`, `-C DIR` and its jail, `--im-a-pussy`, `-i`), the agent settled
+through `run_assembly.settle_for` as the REPL settles it (`--mode repl`, the
+default) or as `-p` does (`--mode headless`, which `-p` implies, and which sets
+`JS_MODE` the way the run does), and `persona.expand_agent_text` for every
+text. What it prints for an agent is byte for byte the system prompt that run
+sends. The prompt options a run takes (`--system-prompt`, `--system-prompt-file`,
+`--you-are`, `--append-system-prompt`, `--no-env`, `--chat`, `--no-agents-md`,
+`--bare`, `--tools`) change what it assembles in the same way.
+
+A FILE is read the way its name makes js read it: a `*-prompt.md`, `*-env.md`,
+`JS.md` or `AGENTS.md` as system-prompt text, an `NN-user.md` / `NN-agent.md`
+whole (a user file gets `%%PROMPT%%`, empty without `-p`), an
+`NN-benchmark.md` as its body without frontmatter. A file in an agent's
+directory is expanded as that agent's, so `%%CURRENT_AGENT_DIR%%` and
+`%%CURRENT_SESSION_AGENT%%` are what that agent's run gives it. A FILE is
+named relative to where js was started, also under `-C`.
+
+Without a session (`-s NAME` names one), the built-ins are those of a run that
+saves no chat: `CURRENT_SESSION` is empty and `JS_WORK` is the agent's
+`home/<agent>/`. With `-s NAME` they are that session's, and a session that
+recorded a system prompt prints the recorded one, which is what it sends on a
+resume. A run started inside js inherits `JS_SESSION`, as `js -p` would.
+
+`--messages` expands each message file as it stands now. A run expands each one
+when it is reached, after the turns before it, so a directive that reads what
+an earlier turn changed can differ in the run. A user file with no agent file
+after it is a model turn; what follows it depends on that answer.
+
+`--trace` prints each part under the file it came from, then one line per
+directive: its line in that file, what it did, how long it took, and the
+detail:
+
+```text
+── system ~/.js/etc/agents/demo/01-prompt.md
+You are demo working in /home/me/src/proj.
+Branch: none
+Rules:
+Shell: /usr/bin/bash
+
+      1  ok          0.0ms  %%CURRENT_SESSION_AGENT%%  4 bytes
+      1  ok          0.0ms  %%CURRENT_DIR%%  17 bytes
+      2  ok          1.9ms  !{sh git branch --show-current 2>/dev/null || echo none}  4 bytes
+      3  missing     0.0ms  !{file %%JS_HOME%%/etc/custom/rules.md}  /home/me/.js/etc/custom/rules.md: No such file or directory
+      4  ok          0.0ms  {{JS_SHELL}}  13 bytes
+
+── system ~/.js/etc/agents/demo/02-env.md
+python 3.13.14
+GPU: NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. ...
+Unknown: %%NOT_A_BUILTIN%%
+
+      1  ok         11.4ms  ```!python …  14 bytes
+      5  exited    450.2ms  !{sh nvidia-smi -L}  exit 9, no stderr  143 bytes
+      6  unknown     0.0ms  %%NOT_A_BUILTIN%%
+
+Directives: 8, 463.5ms in all
+```
+
+| Status | Meaning |
+| --- | --- |
+| `ok` | It produced text. |
+| `empty` | It ran and produced nothing. |
+| `exited` | Its command exited non-zero; its stdout was used. |
+| `failed` | It could not be resolved (non-zero exit with no stdout, timeout, unknown subsystem, missing interpreter) and expanded to nothing; the exit code and stderr are shown. |
+| `off` | It runs code and inline code is off; it expanded to nothing. |
+| `missing` | `!{file}` named a file that cannot be read; it expanded to nothing. |
+| `unset` | `{{NAME}}` or `!{env NAME}` named an unset variable; it expanded to nothing. |
+| `unknown` | `%%NAME%%` is not a built-in and stayed literal. |
+| `literal` | Escaped, or in a backtick code span: kept as written. |
+
+With `--trace` or `--json` the warnings a run prints on stderr are in the
+report instead. Without them, `js expand` warns exactly as a run does.
+
 ## Syntax
 
 There are four forms.
@@ -107,7 +195,7 @@ the inline form when both could match.
 | Subsystem | Kind | What it does |
 | --- | --- | --- |
 | `env` | read-only | `!{env NAME}` → value of env var `NAME` (unset → empty). Same as `{{NAME}}`. |
-| `file` | read-only | `!{file PATH}` → contents of `PATH` (`~` expanded). Missing/unreadable file → embeds nothing (no error). |
+| `file` | read-only | `!{file PATH}` → contents of `PATH` (`~` expanded). Missing/unreadable file → embeds nothing, with no warning; `js expand --trace` shows it as `missing`. |
 | `sh` | code | Run the body with `sh -c`, inject stdout. |
 | `bash` | code | Run the body with `bash -c`, inject stdout. |
 | `python` / `py` | code | Write the body to a temp `.py`, run with `python3`, inject stdout. |
@@ -133,10 +221,11 @@ or `JS_INLINE_CODE_TIMEOUT` to override it. `SHELL_OUTPUT_MAX` caps output.
 
 ## When and where directives run
 
-- **Working directory.** Every code subsystem runs in the directory js was
-  started from. `python`, `node` and `c` write the snippet (and compile it)
-  in a temp dir under js's tmp dir, but the snippet itself runs in the
-  invocation directory, so it sees the same paths `!{sh pwd}` does.
+- **Working directory.** Every code subsystem runs in the run's directory: DIR
+  under `-C`, else the directory js was started from. `python`, `node` and `c`
+  write the snippet (and compile it) in a temp dir under js's tmp dir, but the
+  snippet itself runs in the run's directory, so it sees the same paths
+  `!{sh pwd}` does.
 - **Environment.** Directives inherit js's environment, including the
   exported `JS_ROOT`, `JS_HOME`, `JS_WORK`, `JS_SHELL` and `JS_SECRET_PATTERNS`.
 - **How often.** The system prompt is expanded each time js loads the agent:

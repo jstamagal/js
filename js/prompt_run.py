@@ -264,9 +264,9 @@ def _settle(prepared: _PreparedRun) -> int | None:
     when it does not settle."""
     inputs, resumed = prepared.inputs, prepared.resumed
     try:
-        settled = run_assembly.settle(
-            prepared.cfg, reasoning=prepared.effort, resumed=resumed, config_pins=inputs.config_pins,
-            agent_reasoning=not inputs.config_pins and resumed.stamp is None and prepared.effort is None)
+        settled = run_assembly.settle_for(
+            run_assembly.PROMPT, prepared.cfg, reasoning=prepared.effort, resumed=resumed,
+            config_pins=inputs.config_pins)
     except run_assembly.RunNotSettled as e:
         with transcript_mod.transcript_stdio(prepared.telemetry):
             msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(prepared.cfg, e.cause) if e.loading else e.cause)

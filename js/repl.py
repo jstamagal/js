@@ -1189,8 +1189,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     # expansion, since expanded output such as a clock differs on every launch.
     # The live state resolves the agent and login layers every turn.
     try:
-        settled = run_assembly.settle(cfg, resumed=resumed, config_pins=True, layered=False,
-                                      expand_recorded=True)
+        settled = run_assembly.settle_for(run_assembly.REPL, cfg, resumed=resumed)
     except run_assembly.RunNotSettled as e:
         msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(cfg, e.cause) if e.loading else e.cause)
         return 2
