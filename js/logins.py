@@ -838,21 +838,19 @@ async def _fetch_model_ids(login: Login) -> list[str]:
     if endpoint_provider_def is not None:
         providers.assert_endpoint_configured(endpoint_provider_def, login.provider_base_url)
     sdk = login.effective_provider_id
-    keyless_proxy = (
-        sdk == "openai" and login.provider_base_url and not login.provider_api_key
-        and not providers.openai_key_is_scoped(endpoint_provider_def)
-    )
+    # The shape selects a protocol for a new login. The login's own provider
+    # determines which environment credentials the endpoint can use.
+    api_key = providers.sdk_api_key(sdk, provider_def, login.provider_api_key)
     provider = ai.get_provider(
         sdk,
         base_url=login.provider_base_url,
-        api_key="" if keyless_proxy else login.provider_api_key,
+        api_key=api_key,
         headers=login.provider_headers or None,
     )
     try:
-        if keyless_proxy and not any(name.lower() == "authorization" for name in login.provider_headers):
-            from openai import omit
-
-            page = await provider.sdk_client.models.list(extra_headers={"Authorization": omit})
+        omissions = providers.sdk_keyless_headers(sdk, login.provider_headers) if api_key == "" else {}
+        if omissions:
+            page = await provider.sdk_client.models.list(extra_headers=omissions)
             model_ids = sorted(model.id for model in page.data)
         else:
             model_ids = await provider.list_models()

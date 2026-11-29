@@ -26,6 +26,7 @@ import ai.types.messages
 import ai.types.tools
 import ai.types.usage
 from ai.models.core import params as ai_params
+from ai.providers.anthropic.provider import AnthropicCompatibleProvider
 from ai.providers.openai.protocol import OpenAIChatCompletionsProtocol
 from ai.providers.openai.provider import OpenAICompatibleProvider
 
@@ -180,18 +181,11 @@ def resolve_model(
             if wire.reasoning_content
             else OpenAIChatCompletionsProtocol()
         )
-    api_key = provider_api_key
-    # An empty SDK key preserves a keyless proxy route. OPENAI_API_KEY is
-    # available only to routes that declare it as their credential source.
-    if provider_id is None or (
-        wire.sdk == "openai" and not providers.openai_key_is_scoped(wire.provider)
-    ):
-        api_key = api_key or ""
     provider = ai.get_provider(
         wire.sdk,
         client=_shared_http_client(wire.sdk),
         base_url=provider_base_url,
-        api_key=api_key,
+        api_key=providers.sdk_api_key(wire.sdk, wire.provider, provider_api_key),
         headers=_without_framing(headers) or None,
         protocol=protocol,
     )
@@ -296,8 +290,6 @@ def _sdk_client(model: ai.Model) -> Any:
     """The OpenAI or Anthropic SDK client of ``model``'s provider, built on
     first use; None for any other provider. Building the first one in a
     process imports the provider SDK, about a second of blocking work."""
-    from ai.providers.anthropic.provider import AnthropicCompatibleProvider
-
     if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)):
         return model.provider.sdk_client
     return None
@@ -339,14 +331,13 @@ async def _open_stream(
         sdk_client = _sdk_client(model)
         if sdk_client is not None:
             sdk_client.max_retries = 0
-        if isinstance(model.provider, OpenAICompatibleProvider) and model.provider.api_key == "":
-            from openai import omit
-
+        if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)) and model.provider.api_key == "":
+            sdk = "openai" if isinstance(model.provider, OpenAICompatibleProvider) else "anthropic"
             params = params or ai_params.InferenceRequestParams()
             extra_headers = params.extra_headers or {}
-            if not any(name.lower() == "authorization" for name in (*model.provider.headers, *extra_headers)):
-                # The SDK requires an explicit omission for a request without auth.
-                params = replace(params, extra_headers={**extra_headers, "Authorization": omit})
+            omissions = providers.sdk_keyless_headers(sdk, (*model.provider.headers, *extra_headers))
+            if omissions:
+                params = replace(params, extra_headers={**extra_headers, **omissions})
         http_client = _http_client(model)
         if http_client is not None:
             headers = dict(getattr(model.provider, "headers", None) or {})
