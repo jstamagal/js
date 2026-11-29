@@ -673,6 +673,24 @@ def test_gzip_links_still_reach_their_targets_after_the_swap(spaces, position):
         assert not outside_notes.with_suffix(".gz").exists()
 
 
+@pytest.mark.parametrize("external", [False, True])
+def test_gzip_link_through_renamed_directory_and_file_links(spaces, external):
+    workspace, area = spaces
+    piece = area / "piece"
+    (piece / "sub" / "deep").mkdir(parents=True)
+    notes = area.parent / "outside" if external else piece / "notes"
+    notes.write_bytes(b"linked data")
+    alias = piece / "sub" / "alias"
+    alias.symlink_to(os.path.relpath(notes, alias.parent))
+    (piece / "bridge").symlink_to("sub/deep")
+    (piece / "link").symlink_to("bridge/../alias")
+    age(piece, 70)
+
+    assert not run(workspace, area).failed
+    data = (piece / "link.gz").read_bytes()
+    assert (data if external else gzip.decompress(data)) == b"linked data"
+
+
 @pytest.mark.parametrize("restart", [False, True])
 def test_tar_coverage_late_save_survives_reconciliation(spaces, monkeypatch, restart):
     workspace, area = spaces

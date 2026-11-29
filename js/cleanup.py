@@ -1273,9 +1273,11 @@ class Cleanup:
                 if followed > 40:
                     return link
                 inside = candidate.is_relative_to(visible)
-                moved_link |= inside
                 if authored and not parts:
                     linked_leaf = inside
+                    if inside and moved_link:
+                        link = os.path.relpath(candidate, base)
+                moved_link |= inside
                 redirected = os.readlink(original)
                 if os.path.isabs(redirected):
                     target = Path("/")
