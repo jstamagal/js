@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A provider prefix leaves an anonymous endpoint's credentials behind.** With a bare `-u`/`BASE_URL` and no provider, `openai/gpt-5` (a provider with a saved login) went to the anonymous endpoint with its key and headers; it now uses that provider's login. The `js login` provider typeahead ignores spaces and case: `open r` finds OpenRouter and `google v` Google Vertex AI.
 - **MCP: a closed host stays closed, and same-origin POST redirects are followed.** Once a run closes its MCP host, its remote and control tools are gone from the tool surface and nothing reconnects, even a connection or tool refresh that was in flight. A streamable HTTP server answering 307 or 308 on the same origin gets the request again, body and headers included, instead of the call failing.
 - **Every tool call in a batch gets its own answer.** Two calls whose arguments do not parse are no longer folded into one, a call to an unknown tool with unparseable arguments says what failed to parse, and calls the model gave the same id get distinct ids, so each result answers one call and the history stays balanced.
 - **`.env` reading takes tabs, and double-quoted values use JSON escapes.** `export` may be followed by a tab, and a comment after a tab is dropped. A double-quoted value uses JSON escapes (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX`; any other backslash is kept), so a key js saved with a quote, backslash or newline in it reads back the same.

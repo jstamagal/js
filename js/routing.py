@@ -233,10 +233,11 @@ def resolve_model_route(
         model = str(requested_model)
         provider_id = configured_provider_id
 
-    # When a prefix switched to a DIFFERENT provider than the one configured, the
-    # configured base/key/headers belong to the old provider — start fresh so the
-    # new provider's saved login / env / defaults fill them in.
-    switched = routes_by_prefix and configured_provider_id is not None and parsed_provider_id != configured_provider_id
+    # When a prefix routed to a provider other than the configured one (or to
+    # one when none is configured), the configured base/key/headers belong to
+    # the old provider or an anonymous endpoint — start fresh so the new
+    # provider's saved login / env / defaults fill them in.
+    switched = routes_by_prefix and parsed_provider_id != configured_provider_id
     base_url = None if switched else configured_base_url
     api_key = None if switched else configured_api_key
     headers: dict[str, str] = {} if switched else dict(configured_headers or {})

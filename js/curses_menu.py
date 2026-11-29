@@ -59,6 +59,14 @@ def _curses_hint(message: msgs.Message, keymap: CursesKeymap, defaults: CursesKe
     return message.with_keymap(convert(keymap), convert(defaults))
 
 
+def _typeahead_matches(text: str, query: str) -> bool:
+    """Whether ``query``, spaces and case ignored, begins at a word of ``text``
+    and runs on through the words after it."""
+    prefix = "".join(query.casefold().split())
+    words = text.casefold().split()
+    return not prefix or any("".join(words[start:]).startswith(prefix) for start in range(len(words)))
+
+
 def _curses_picker(
     stdscr: curses.window,
     rows: list[tuple[str, str]],
@@ -90,7 +98,7 @@ def _curses_picker(
     searching = False
     while True:
         matches = [i for i, row in enumerate(rows)
-                   if (any(word.startswith(query.casefold()) for word in " ".join(row).casefold().split())
+                   if (_typeahead_matches(" ".join(row), query)
                        if typeahead else query.casefold() in " ".join(row).casefold())]
         idx = max(0, min(idx, len(matches) - 1))
         stdscr.clear()
