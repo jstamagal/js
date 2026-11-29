@@ -102,6 +102,11 @@ def build(mark: str, work: Path, args) -> tuple[list[Case], dict, list]:
         from .marks import prompt as prompt_mark
 
         return prompt_mark.cases(work), (prompt_mark.enumerate_surface() if args.list else {}), []
+    if mark == "agent":
+        from .marks import agent as agent_mark
+
+        built = agent_mark.cases(work)
+        return built, (agent_mark.enumerate_surface(built) if args.list else {}), []
     raise SystemExit(f"jsmark.child: no in-process mark {mark!r}")
 
 
@@ -140,6 +145,11 @@ def main(argv: list[str] | None = None) -> int:
                 samples, wrong = measure(case)
             except Exception as exc:  # noqa: BLE001 - a case that raises is a wrong result, named
                 samples, wrong = [], f"raised {type(exc).__name__}: {exc}"[:300]
+            if case.finish is not None:
+                try:
+                    case.finish()
+                except Exception as exc:  # noqa: BLE001
+                    wrong = wrong or f"could not stop what it left running: {exc}"[:300]
             out.write(json.dumps({"id": case.id, "samples": [round(s, 4) for s in samples], "wrong": wrong,
                                   "wall": round(time.perf_counter() - began, 3)}) + "\n")
             out.flush()

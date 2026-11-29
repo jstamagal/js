@@ -1,8 +1,9 @@
 """A case, and how the child process samples one.
 
 A case is one thing js does, fired with real data: ``sample()`` does it once
-and returns how long it took (ms) and why its result was wrong ("" when
-right). ``prepare()`` runs before every sample and is not timed. Each case is
+and returns how long it took (ms, or a list of times when one sample times
+several things, as each worker one start began) and why its result was
+wrong ("" when right). ``prepare()`` runs before every sample and is not timed. Each case is
 sampled once untimed first, then until it has ``SAMPLES_MIN`` samples and
 either ``SAMPLES_MAX`` or ``CASE_BUDGET_MS`` of sampling.
 """
@@ -28,6 +29,7 @@ class Case:
     samples_max: int = SAMPLES_MAX
     warm: bool = True                         # one untimed sample first
     covers: dict[str, Any] = field(default_factory=dict)   # what it exercises, for completeness
+    finish: Callable[[], None] | None = None  # after the last sample: stop what the case left running
 
     @property
     def test(self) -> str:
@@ -60,7 +62,8 @@ def measure(case: Case) -> tuple[list[float], str]:
         spent += (time.perf_counter() - started) * 1000
         if wrong:
             return samples, wrong
-        samples.append(ms)
+        # a sample may time several things at once (each worker a start began)
+        samples.extend(ms if isinstance(ms, list) else [ms])
     return samples, ""
 
 

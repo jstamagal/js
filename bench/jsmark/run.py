@@ -37,7 +37,7 @@ from jsmark import cases as case_mod  # noqa: E402
 from jsmark import data, homes, profiles, report, results, score  # noqa: E402
 
 REPO = HERE.parent.parent
-IN_PROCESS = ("tool", "prompt")
+IN_PROCESS = ("tool", "prompt", "agent")
 CHILD_TIMEOUT_S = 1800
 
 
@@ -142,6 +142,8 @@ def run_child(bench: Bench, mark: str, run: int, *, listing: bool = False) -> li
     if listing:
         argv.append("--list")
     extra = {"JSMARK_HTTP_PORT": str(bench.services["http_port"])} if "http_port" in bench.services else {}
+    if "model_log" in bench.services:
+        extra["JSMARK_MODEL_LOG"] = str(bench.services["model_log"])
     stderr = open(bench.run_dir / "runs" / f"{mark}-{'list' if listing else run}.stderr", "w")  # noqa: SIM115
     with stderr:
         done = subprocess.run(bench.scoped(argv), env=bench.env(home, user, **extra), cwd=str(work),
