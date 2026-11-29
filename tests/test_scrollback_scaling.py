@@ -1,0 +1,199 @@
+"""What a scrollback change and a frame cost does not grow with the scrollback:
+a frame reads the rows it shows, a change to the last block draws and
+re-indexes that block, and a fold draws each block at most once and a fold
+back none. The text and row index stay what the blocks say through any mix
+of changes and trims."""
+
+from __future__ import annotations
+
+import random
+
+import pytest
+from prompt_toolkit.data_structures import Point
+from prompt_toolkit.layout import Window
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
+from prompt_toolkit.layout.screen import Screen, WritePosition
+
+from js import fset, screen_scrollback
+
+
+@pytest.fixture(autouse=True)
+def _no_cap():
+    fset.bind_settings({"SCROLLBACK_LINES_MAX": 0})
+    yield
+    fset.bind_settings(None)
+
+
+def _chat(rounds: int) -> screen_scrollback.Scrollback:
+    """``rounds`` tool rounds: reasoning, a folded exchange, an answer, printed rows."""
+    scrollback = screen_scrollback.Scrollback()
+    scrollback.toggle_key = "Ctrl-O"
+    for n in range(rounds):
+        block = scrollback.reasoning(1)
+        block.append(f"thinking about round {n}\nand what comes next\n")
+        block.answer_started()
+        block.finish(40)
+        span = scrollback.exchange_open(f"● read file{n}.py\n")
+        scrollback.exchange_close(span, f"● read file{n}.py (3 lines)\n",
+                                  f"● read file{n}.py\n  │ one\n  │ two\n  │ three\n")
+        scrollback.answer_update(f"the answer to round {n}\n")
+        scrollback.answer_commit(f"the answer to round {n}, done\n")
+        scrollback.append(f"row {n}\n")
+    scrollback.flush()
+    return scrollback
+
+
+class _Counted:
+    """Counts the characters drawn into forms and the rows read by line number."""
+
+    def __init__(self, monkeypatch, scrollback: screen_scrollback.Scrollback) -> None:
+        self.drawn = 0
+        self.read = 0
+        form_init = screen_scrollback._Form.__init__
+        line = scrollback.line
+
+        def counting_form(form, text, *args, **kwargs):
+            self.drawn += len(text)
+            form_init(form, text, *args, **kwargs)
+
+        def counting_line(number):
+            self.read += 1
+            return line(number)
+
+        monkeypatch.setattr(screen_scrollback._Form, "__init__", counting_form)
+        monkeypatch.setattr(scrollback, "line", counting_line)
+
+
+def _draw(scrollback: screen_scrollback.Scrollback, rows: int = 20, columns: int = 80) -> None:
+    window = Window(screen_scrollback.ScrollbackControl(scrollback), wrap_lines=True)
+    window.write_to_screen(Screen(), MouseHandlers(), WritePosition(xpos=0, ypos=0, width=columns, height=rows),
+                           parent_style="", erase_bg=False, z_index=None)
+
+
+def _frame_reads(monkeypatch, rounds: int) -> int:
+    scrollback = _chat(rounds)
+    counted = _Counted(monkeypatch, scrollback)
+    _draw(scrollback)
+    scrollback.scroll(-15)
+    _draw(scrollback)
+    monkeypatch.undo()
+    return counted.read
+
+
+def test_a_frame_reads_only_the_rows_it_shows(monkeypatch):
+    small, large = _frame_reads(monkeypatch, 20), _frame_reads(monkeypatch, 2000)
+
+    assert large == small
+    # Two frames of 20 rows; prompt_toolkit reads a row to measure and to draw it.
+    assert large <= 2 * 20 * 3
+
+
+def _tail_change_cost(monkeypatch, rounds: int) -> tuple[int, int]:
+    """Characters drawn and blocks to re-index for a streamed round at the tail."""
+    scrollback = _chat(rounds)
+    scrollback.line(0)  # the index is current
+    counted = _Counted(monkeypatch, scrollback)
+    reindexed = 0
+    block = scrollback.reasoning(1)
+    for word in ("weighing ", "the ", "options\n", "then ", "picking\n"):
+        block.append(word)
+        reindexed += len(scrollback._blocks) - scrollback._ends_from
+    block.answer_started()
+    block.finish(9)
+    span = scrollback.exchange_open("● shell ls\n")
+    for n in range(3):
+        scrollback.exchange_update(span, "● shell ls\n" + "  │ out\n" * n)
+        reindexed += len(scrollback._blocks) - scrollback._ends_from
+    scrollback.exchange_close(span, "● shell ls (2 lines)\n", "● shell ls\n  │ out\n  │ out\n")
+    for n in range(3):
+        scrollback.answer_update("an answer " * (n + 1) + "\n")
+        reindexed += len(scrollback._blocks) - scrollback._ends_from
+    scrollback.answer_commit("an answer, done\n")
+    for n in range(5):
+        scrollback.append(f"printed {n}\n")
+        reindexed += len(scrollback._blocks) - scrollback._ends_from
+    drawn = counted.drawn
+    monkeypatch.undo()
+    return drawn, reindexed
+
+
+def test_a_change_at_the_tail_costs_the_same_however_long_the_scrollback(monkeypatch):
+    small, large = _tail_change_cost(monkeypatch, 20), _tail_change_cost(monkeypatch, 2000)
+
+    assert large == small
+    assert small[1] <= 3 * 16  # 16 changes, each re-indexing the blocks at the tail
+
+
+def _fold_cost(monkeypatch, rounds: int) -> list[int]:
+    """Characters drawn by an unfold, the fold back, and a second unfold."""
+    scrollback = _chat(rounds)
+    counted = _Counted(monkeypatch, scrollback)
+    drawn = []
+    for _ in range(3):
+        counted.drawn = 0
+        assert scrollback.toggle_reasoning()
+        drawn.append(counted.drawn)
+    monkeypatch.undo()
+    return drawn
+
+
+def test_a_fold_draws_each_block_at_most_once_and_folding_again_draws_nothing(monkeypatch):
+    small, large = _fold_cost(monkeypatch, 20), _fold_cost(monkeypatch, 200)
+
+    # The first unfold draws each block's open form once: in step with the
+    # blocks, not with the blocks times the scrollback.
+    assert large[0] <= 11 * small[0]
+    assert small[1:] == large[1:] == [0, 0]
+
+
+def test_the_rows_and_text_stay_what_the_blocks_hold_through_changes_and_trims():
+    rng = random.Random(7)
+    for cap in (0, 25, 60):
+        fset.bind_settings({"SCROLLBACK_LINES_MAX": cap})
+        scrollback = screen_scrollback.Scrollback()
+        scrollback.toggle_key = "Ctrl-O"
+        open_spans: list = []
+        for step in range(600):
+            choice = rng.random()
+            if choice < 0.3:
+                scrollback.append("".join(rng.choice("ab \n") for _ in range(rng.randint(0, 30))))
+            elif choice < 0.45:
+                block = scrollback.reasoning(rng.choice((0, 1, 2)))
+                block.append("think " * rng.randint(1, 20) + "\n" * rng.randint(0, 3))
+                if rng.random() < 0.5:
+                    block.answer_started()
+                block.finish(rng.randint(1, 99))
+            elif choice < 0.6:
+                open_spans.append(scrollback.exchange_open(f"● call {step}\n"))
+            elif choice < 0.75 and open_spans:
+                span = open_spans.pop(rng.randrange(len(open_spans)))
+                whole = f"● call {step}\n" + "  │ x\n" * rng.randint(0, 6) if rng.random() < 0.7 else None
+                scrollback.exchange_close(span, f"● call {step} done\n" * rng.randint(1, 2), whole)
+            elif choice < 0.85:
+                scrollback.answer_update("partial\n" * rng.randint(1, 4))
+                if rng.random() < 0.5:
+                    scrollback.answer_commit("final\n" * rng.randint(1, 3))
+            elif choice < 0.9:
+                scrollback.toggle_reasoning()
+            else:
+                scrollback.scroll(rng.randint(-30, 30))
+            scrollback.flush()
+            text = scrollback.text
+            assert scrollback.line_count == text.count("\n") + 1
+            lines = text.split("\n")
+            for number in {0, len(lines) - 1, rng.randrange(len(lines)), rng.randrange(len(lines))}:
+                assert scrollback.line(number) == lines[number], (cap, step, number)
+            assert scrollback._extra == sum(block.extra for block in scrollback._blocks)
+            assert 0 <= scrollback.cursor_row() <= scrollback.line_count - 1
+    fset.bind_settings(None)
+
+
+def test_the_control_hands_the_window_the_cursor_it_follows():
+    scrollback = _chat(5)
+    control = screen_scrollback.ScrollbackControl(scrollback)
+
+    content = control.create_content(80, 20)
+    assert content.line_count == scrollback.line_count
+    assert content.cursor_position == Point(x=0, y=scrollback.line_count - 1)
+    scrollback.scroll(-3)
+    assert control.create_content(80, 20).cursor_position.y == scrollback.line_count - 4

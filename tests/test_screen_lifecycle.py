@@ -62,7 +62,7 @@ class _Screen:
         for _ in range(5):
             await asyncio.sleep(0)
         self.scrollback.flush()
-        return SGR.sub("", self.scrollback.buffer.text)
+        return SGR.sub("", self.scrollback.text)
 
 
 def _install_screen(monkeypatch, script, terminal: _Recorder) -> list[_Screen]:
@@ -183,7 +183,7 @@ def test_quitting_mid_turn_interrupts_it_and_writes_nothing_after_the_screen_clo
     # After the screen closes the terminal gets js's resume hint and nothing else.
     [hint] = SGR.sub("", terminal.after_close).splitlines()
     assert session_file.parent.name in hint
-    shown = SGR.sub("", screens[0].scrollback.buffer.text)
+    shown = SGR.sub("", screens[0].scrollback.text)
     assert "The answer so far" in shown
     assert "interrupted" in shown.lower()
 

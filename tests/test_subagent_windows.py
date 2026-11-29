@@ -23,7 +23,7 @@ SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 def _text(scrollback: screen_scrollback.Scrollback) -> str:
     scrollback.flush()
-    return SGR.sub("", scrollback.buffer.text)
+    return SGR.sub("", scrollback.text)
 
 
 async def _until(check, timeout: float = 5.0) -> None:

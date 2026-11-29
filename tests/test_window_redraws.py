@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.data_structures import Size
-from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
@@ -86,11 +85,10 @@ def test_a_window_shown_after_output_holds_all_of_it_and_follows_its_tail():
 
     _write_everything(hidden.scrollback)
     windows.switch(hidden.number)
-    document = hidden.scrollback.buffer.document
 
-    shown = SGR.sub("", document.text)
+    shown = SGR.sub("", hidden.scrollback.text)
     assert "row 19\n" in shown and "an answer\n" in shown and "read a.py (1 line)" in shown
-    assert document.is_cursor_at_the_end
+    assert hidden.scrollback.following()
 
 
 def test_a_window_scrolled_back_stays_on_its_row_while_output_arrives():
@@ -100,8 +98,8 @@ def test_a_window_scrolled_back_stays_on_its_row_while_output_arrives():
         windows.switch(view.number)
         for n in range(50):
             view.scrollback.append(f"row {n}\n")
-        view.scrollback.buffer.cursor_up(count=10)
-        row = view.scrollback.buffer.document.current_line
+        view.scrollback.scroll(-10)
+        row = view.scrollback.line(view.scrollback.cursor_row())
         if hidden:
             windows.switch(1)
 
@@ -109,8 +107,8 @@ def test_a_window_scrolled_back_stays_on_its_row_while_output_arrives():
             view.scrollback.append(f"row {n}\n")
         windows.switch(view.number)
 
-        assert view.scrollback.buffer.document.current_line == row, hidden
-        assert "row 59" in view.scrollback.buffer.text
+        assert view.scrollback.line(view.scrollback.cursor_row()) == row, hidden
+        assert "row 59" in view.scrollback.text
 
 
 def test_the_scrollback_keeps_its_line_cap_as_blocks_change_size():
@@ -123,25 +121,27 @@ def test_the_scrollback_keeps_its_line_cap_as_blocks_change_size():
             span = scrollback.exchange_open("● call\n" + "  │ out\n" * (n % 4))
             scrollback.exchange_update(span, "● call\n" + "  │ out\n" * (n % 7))
             scrollback.exchange_close(span, "● call done\n")
-            assert scrollback.buffer.text.count("\n") + 1 <= 30
+            assert scrollback.line_count <= 30
         for n in range(40, 70):
             scrollback.append(f"row {n}\n")
 
-        assert scrollback.buffer.text == "".join(f"row {n}\n" for n in range(41, 70))
+        assert scrollback.text == "".join(f"row {n}\n" for n in range(41, 70))
     finally:
         fset.bind_settings(None)
 
 
-def test_the_lexer_draws_each_row_as_it_reads_now():
-    lexer = screen_scrollback.AnsiLexer()
+def test_the_control_draws_each_row_as_it_reads_now():
+    scrollback = screen_scrollback.Scrollback()
+    control = screen_scrollback.ScrollbackControl(scrollback)
     rows = ["\x1b[1mbold\x1b[0m plain", "\x1b[38;2;1;2;3mcolour\x1b[39m", "plain"]
+    span = scrollback.exchange_open(rows[1] + "\n")
+    scrollback.append(rows[2] + "\n")
+    assert control.create_content(80, 10).get_line(0) == to_formatted_text(ANSI(rows[1]))
+    scrollback.exchange_close(span, "\x1b[3mchanged\x1b[0m\n")
+    second = control.create_content(80, 10)
 
-    first = lexer.lex_document(Document("\n".join(rows)))
-    rows[1] = "\x1b[3mchanged\x1b[0m"
-    second = lexer.lex_document(Document("\n".join(rows)))
-
-    for get_line, n, row in ((first, 0, rows[0]), (second, 0, rows[0]), (second, 1, rows[1]), (second, 2, rows[2])):
-        assert get_line(n) == to_formatted_text(ANSI(row))
+    assert second.get_line(0) == to_formatted_text(ANSI("\x1b[3mchanged\x1b[0m"))
+    assert second.get_line(1) == to_formatted_text(ANSI(rows[2]))
 
 
 class _Live:

@@ -130,14 +130,12 @@ What it was:
   to show the activity mark.
 - **Each chunk rebuilt the scrollback's prompt_toolkit Document**: the
   whole text split into lines and joined again to trim it, then a new
-  Document, whose cache lookup hashes the whole text. The scrollback now
-  keeps its text and newline count itself and hands the text to its Buffer
-  once a frame, only for the windows on screen (`Scrollback.sync`, called
-  as `Windows.container` lays them out). Its control has no redraw events
-  of its own, so a frame's sync does not ask for another frame.
+  Document, whose cache lookup hashes the whole text. The scrollback is now
+  a list of blocks its own control reads row by row (see "Long chats"
+  below); its control has no redraw events of its own.
 - **Every frame re-parsed the colour escapes of every row it drew**, changed
-  or not; `AnsiLexer` keeps each row's fragments by its text. The scrollback
-  control also skips the search, selection and cursor highlighting an input
+  or not; `ScrollbackControl` keeps each row's fragments by its text. It
+  also skips the search, selection and cursor highlighting an input
   buffer has.
 - **A hidden window's live answer block was rendered as Markdown ten times a
   second.** `Display` holds it back while its surface is not shown and
@@ -158,6 +156,103 @@ Left alone: a render of an unchanged screen still costs about 4 ms on a
 60x200 terminal, most of it prompt_toolkit copying every cell of the
 scrollback window into its screen (`copy_line`); prompt_toolkit has no way
 to keep a window's cells between frames. Keys and the throbber pay it.
+
+## Long chats
+
+What each interactive action costs on a REPL screen holding a long chat,
+at one chat's worth of scrollback and at ten: `just harnessbench longchat`
+(see `bench/harness/README.md`). Window 1 and window 2 each hold the chat,
+drawn through the events a live turn emits; an action is timed from its key
+or write to the end of the frame that shows it. On yoda (Ryzen 9 9950X),
+2026-11-29, a 60x200 screen; "main" is 90b58261 (the js on PATH that day),
+"before" is 13ec5bc0 (the redraw work above), "after" is this change.
+
+The chat is a real REPL session of about an hour (119 lines typed, 226
+replies, 174 tool calls, 5.6 MB of session), replayed; ten times is the same
+session ten times over. At the stock SCROLLBACK_LINES_MAX (5000) the 1x chat
+fits under the cap (215 KB) and the 10x one fills it (408 KB). Milliseconds.
+
+| action | main 1x | main 10x | before 1x | before 10x | after 1x | after 10x |
+|---|---|---|---|---|---|---|
+| unfold (Ctrl-O) | 1316 | 4468 | 1019 | 3841 | 5.9 | 5.5 |
+| fold back (Ctrl-O) | 1247 | 4493 | 927 | 3713 | 4.6 | 4.4 |
+| a typed key | 3.4 | 3.5 | 2.6 | 2.9 | 2.9 | 2.8 |
+| page up | 7.6 | 8.2 | 5.7 | 5.6 | 5.6 | 5.6 |
+| page down | 6.9 | 8.0 | 5.6 | 5.4 | 5.3 | 5.4 |
+| a printed row | 4.8 | 5.2 | 4.1 | 4.2 | 3.8 | 3.7 |
+| a reasoning chunk | 5.8 | 6.6 | 4.4 | 5.0 | 4.1 | 4.0 |
+| an answer chunk, mean | 6.6 | 7.0 | 8.4 | 4.9 | 5.0 | 4.9 |
+| window switch | 6.9 | 7.2 | 8.2 | 6.8 | 6.3 | 6.4 |
+| resize | 12.6 | 12.0 | 17.6 | 9.9 | 10.1 | 10.0 |
+
+With SCROLLBACK_LINES_MAX 0, which keeps the whole chat (2.2 MB at 10x):
+
+| action | before 1x | before 10x | after 1x | after 10x |
+|---|---|---|---|---|
+| unfold | 112 | 25021 | 5.8 | 6.9 |
+| fold back | 57 | 14452 | 4.6 | 5.9 |
+| a typed key | 2.4 | 3.0 | 2.8 | 2.8 |
+| a reasoning chunk | 4.3 | 9.5 | 3.9 | 3.9 |
+| an answer chunk, mean | 4.5 | 5.5 | 4.8 | 3.9 |
+
+The stock made-up chat (`long_chat.synthetic`, the default) gives the same
+picture: unfold 737 and 5699 ms before at 1x and 10x, 6.9 and 6.6 after.
+The 1x and 10x rows after agree within the noise of a run, a few tenths of
+a millisecond; what is left of every action is the frame itself.
+
+What it was:
+
+- **A fold was quadratic in the blocks on screen.** Ctrl-O redraws every
+  reasoning block and folded tool exchange, and each redraw trimmed the
+  scrollback to its cap, which summed the rows every unfolded block adds,
+  and a reasoning block's count rendered it again (its heading through
+  `messages` and the theme files). One press in the real chat was 86,000
+  such counts and 25,000 renders. With no cap the trim was skipped, but
+  each block's redraw copied the whole text into a new string, 2.2 MB times
+  3,400 blocks at 10x.
+- **Each streamed chunk copied the whole scrollback**, a span's new text
+  spliced into one string, and **each frame after a change built a
+  prompt_toolkit Document of all of it**: split into lines, every line's
+  start offset walked in Python, the text hashed for its cache.
+
+What it is now (`js/screen_scrollback.py`):
+
+- The scrollback is a list of blocks: runs of printed text (a run takes
+  appended text until it holds 64 rows), reasoning blocks, tool exchanges
+  and the live answer block. For each block it keeps the newlines in it and
+  in all the blocks before it, so a row number finds its block by
+  bisection. A change to a block redraws that block and re-indexes the
+  blocks after it, which for streamed output is the last one or two.
+- Each foldable block keeps the forms it has been drawn in, folded and
+  open, with what each was drawn from; a fold shows the kept form when it
+  still stands. The rows unfolded blocks add to the cap are a running total.
+- `ScrollbackControl` is a prompt_toolkit control of its own: it hands its
+  window a row at a time, so a frame reads the rows it shows and no more,
+  and an unchanged scrollback gives the same content, whose row heights
+  prompt_toolkit has measured already.
+
+`tests/test_scrollback_scaling.py` pins it by counting, not timing: a frame
+reads the same rows of a scrollback of 20 rounds and of 2000; a streamed
+round at the tail draws the same characters and re-indexes the same blocks
+in either; a fold draws each block's open form at most once and a fold back
+or again draws nothing; and through 600 random changes and trims the text,
+the row index and the unfolded rows agree with the blocks.
+
+Still growing with the chat, and left alone:
+
+- **A fold touches every foldable block**, each a kept form looked up, about
+  0.4 microseconds a block: 3,400 blocks take 1.4 ms of the 6.9 at 10x with
+  no cap. The first unfold of an exchange also draws its open form once
+  (a pass over its whole output). With the stock cap the blocks are those
+  in the last 5000 rows, so it does not grow at all.
+- **Drawing the chat in the first place** (`fill_s`: 19 s for ten chats in
+  two windows) is Markdown and tool rendering, once per block as it
+  arrives; it is in step with what arrives, not with what is held.
+- **Memory.** With SCROLLBACK_LINES_MAX 0 every block and each form it has
+  been drawn in is kept; at 10x that is a few MB a window.
+- **The rest of a turn**, outside the screen: each model call estimates its
+  whole history, and the session file and history grow with the chat. Those
+  are per model call, not per key, and are not in this change.
 
 ## The models.dev catalog
 

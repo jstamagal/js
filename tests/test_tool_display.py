@@ -223,7 +223,7 @@ def _traced_on_screen(calls) -> list[str]:
         console.trace_result(telemetry, context, name, result, args=args, exchange=opened)
     console.settle_tool_trace(telemetry)
     scroll.flush()
-    return _headers(_plain(scroll.buffer.text))
+    return _headers(_plain(scroll.text))
 
 
 def test_a_shell_command_is_quiet_only_when_all_of_it_looks_around():
@@ -268,7 +268,7 @@ def test_ctrl_o_unfolds_a_folded_tool_row_and_folds_it_back():
     scroll.append("after\n")
 
     def rows() -> list[str]:
-        return [row for row in SGR.sub("", scroll.buffer.text).splitlines() if row.strip()]
+        return [row for row in SGR.sub("", scroll.text).splitlines() if row.strip()]
 
     shut = rows()
     assert "out 0" not in "".join(shut) and shut[-1] == "after"
@@ -423,7 +423,7 @@ def test_a_finished_quiet_call_unfolds_before_its_run_ends(monkeypatch):
         opened = console.trace_call(telemetry, context, "read", {"path": "/w/a.py"})
         console.trace_result(telemetry, context, "read", "1|alpha_line", args={"path": "/w/a.py"}, exchange=opened)
     assert scroll.toggle_reasoning()
-    assert "alpha_line" in SGR.sub("", scroll.buffer.text)
+    assert "alpha_line" in SGR.sub("", scroll.text)
 
 
 def test_the_transcript_keeps_every_call_whole_at_every_level():
@@ -477,7 +477,7 @@ def test_a_quiet_call_shown_only_when_it_returns_unfolds_at_once():
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     console.trace_result(telemetry, context, "read", "1|nested_line", args={"path": "/w/a.py"})
     assert scroll.toggle_reasoning()
-    assert "nested_line" in SGR.sub("", scroll.buffer.text)
+    assert "nested_line" in SGR.sub("", scroll.text)
 
 
 def test_plain_stdout_keeps_what_tools_display_hides_and_shows_a_subagent_start():

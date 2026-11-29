@@ -379,7 +379,7 @@ def test_text_streamed_before_a_turn_fails_stays_on_the_screen(tmp_path, monkeyp
     turn([{"role": "user", "content": "second"}])
     scrollback.flush()
 
-    text = scrollback.buffer.text
+    text = scrollback.text
     assert "Green" in text and "Next" in text
     assert text.index("Green") < text.index("Next")
 
