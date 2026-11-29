@@ -596,8 +596,9 @@ class Cleanup:
                     kept.append(path)
         return list(dict.fromkeys(kept))
 
-    def _keep_build(self, piece: Path, build: Path, record: dict) -> int:
-        kept = self._build_kept(build)
+    def _keep_build(self, piece: Path, build: Path, record: dict, kept: list[Path] | None = None) -> int:
+        if kept is None:
+            kept = self._build_kept(build)
         destination = piece / BUILD_KEPT / build.relative_to(piece)
         for path in kept:
             target = self._inside(destination / path.relative_to(build))
@@ -684,11 +685,18 @@ class Cleanup:
                     and (self._junk_tree(entry) or self._is_build(entry))
                     and entry.name not in tracked
                     and not any(name.startswith(entry.name + "/") for name in tracked)]
+            builds = {entry.name for entry in junk if not self._junk_tree(entry)}
+            build_stamp = {}
             discarded = []
             for entry in junk:
-                dependency = self._junk_tree(entry)
-                copied = 0 if dependency else self._keep_build(piece, entry, record)
-                reason = f"regenerable tree: {entry.name}" if dependency else "build directory"
+                if entry.name in builds:
+                    kept = self._build_kept(entry)
+                    build_stamp.update(self._worktree_stamp(checkout, {str(path.relative_to(checkout)) for path in kept}))
+                    copied = self._keep_build(piece, entry, record, kept)
+                    reason = "build directory"
+                else:
+                    copied = 0
+                    reason = f"regenerable tree: {entry.name}"
                 discarded.append((entry, reason, max(0, size(entry) - copied)))
             # Build copies can take time. Take the recovery snapshot after them.
             if git(checkout, "rev-parse", "HEAD").decode().strip() != head or (
@@ -717,7 +725,7 @@ class Cleanup:
                         or git(checkout, "ls-files", "--others", "-z") != untracked
                         or self._worktree_stamp(checkout, paths) != stamp):
                     raise OSError(f"git worktree changed while saving its recovery patch: {checkout}")
-                if self._retire_worktree(piece, checkout, paths, junk, stamp):
+                if self._retire_worktree(piece, checkout, paths, junk, stamp, builds, build_stamp):
                     discarded.clear()
             except OSError as exc:
                 self.report.failed.append((checkout, str(exc)))
@@ -736,7 +744,8 @@ class Cleanup:
         return True
 
     def _retire_worktree(self, piece: Path, checkout: Path, paths: set[str], junk: list[Path],
-                         stamp: dict[str, tuple[int, ...]]) -> bool:
+                         stamp: dict[str, tuple[int, ...]], builds: set[str],
+                         build_stamp: dict[str, tuple[int, ...]]) -> bool:
         """Claim the checkout before removing its registration. Return True if the files were retained."""
         git = self._git_checked
         staging = checkout.with_name(f".{checkout.name}.cleanup-worktree")
@@ -768,7 +777,9 @@ class Cleanup:
             links = [name for name in dirs if (here / name).is_symlink()]
             dirs[:] = [name for name in dirs if name not in links]
             present.update(str((here / name).relative_to(captured)) for name in files + links)
-        changed = present != stamp.keys() or self._worktree_stamp(captured, paths) != stamp
+        kept = {str(path.relative_to(captured)) for name in builds for path in self._build_kept(captured / name)}
+        changed = (present != stamp.keys() or self._worktree_stamp(captured, paths) != stamp
+                   or self._worktree_stamp(captured, kept) != build_stamp)
         if changed:
             recovery = self._recovery_path(f"{piece.name}-{checkout.name}-worktree-recovery")
             self._save_record(recovery.name, {"from": str(checkout), "archived": _date(self.now)})
@@ -789,15 +800,18 @@ class Cleanup:
         return target
 
     @staticmethod
-    def _worktree_stamp(checkout: Path, paths: set[str]) -> dict[str, tuple[int, ...]]:
+    def _file_stamp(path: Path) -> tuple[int, ...]:
+        info = path.lstat()
+        return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    def _worktree_stamp(self, checkout: Path, paths: set[str]) -> dict[str, tuple[int, ...]]:
         stamps = {}
         for name in paths:
             path = checkout / name
             if path.parent.resolve() != path.parent:
                 continue
             with contextlib.suppress(FileNotFoundError, NotADirectoryError):
-                info = path.lstat()
-                stamps[name] = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                stamps[name] = self._file_stamp(path)
         return stamps
 
     def _patches(self, piece: Path, checkout: Path, head: str, base: str, index: bytes,
@@ -1022,11 +1036,28 @@ class Cleanup:
         except (OSError, EOFError, zlib.error):
             return False
 
+    def _tree_stamp(self, path: Path) -> dict[Path, tuple[int, ...]]:
+        stamps = {Path("."): self._file_stamp(path)}
+        for root, dirs, files in os.walk(path, onerror=_walk_error):
+            for name in dirs + files:
+                entry = Path(root) / name
+                stamps[entry.relative_to(path)] = self._file_stamp(entry)
+        return stamps
+
+    def _verified_gzip(self, old: Path, packed: Path) -> bool:
+        # A write to a file already compared can invalidate an otherwise matching mirror.
+        try:
+            original, mirror = self._tree_stamp(old), self._tree_stamp(packed)
+            return (self._gzip_matches(old, packed) and self._tree_stamp(packed) == mirror
+                    and self._tree_stamp(old) == original)
+        except OSError:
+            return False
+
     def _finish_gzip(self, piece: Path, old: Path) -> None:
         record = self._record(piece.name)
         record.setdefault("gzipped", _date(self.now))
         self._save_record(piece.name, record)
-        if not self._gzip_matches(old, piece):
+        if not self._verified_gzip(old, piece):
             recovery = self._recovery_path(f"{piece.name}-gzip-recovery")
             self._save_record(recovery.name, {"from": str(piece), "gzipped": _date(self.now)})
             self._move(piece, recovery, "gzip copy differs from the original")
@@ -1074,7 +1105,7 @@ class Cleanup:
                     if record.pop("gzipped", None):
                         self._save_record(piece.name, record)
                     os.rename(entry, piece)
-                elif not piece.exists() and not self._gzip_matches(entry, new):
+                elif not piece.exists() and not self._verified_gzip(entry, new):
                     os.rename(entry, piece)
                     shutil.rmtree(new)
                     self.report.failed.append((piece, "staged gzip copy differs from the original; restored the original"))

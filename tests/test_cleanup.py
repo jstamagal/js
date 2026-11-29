@@ -296,6 +296,43 @@ def test_an_interruption_between_gzip_renames_keeps_a_late_save(spaces, monkeypa
     assert (piece / "notes").read_bytes() == b"saved after compression"
 
 
+@pytest.mark.parametrize("published", [False, True])
+def test_gzip_restart_preserves_an_edit_to_a_file_already_compared(spaces, monkeypatch, published):
+    workspace, area = spaces
+    old = area / ".piece.cleanup-old"
+    old.mkdir(parents=True)
+    packed = area / ("piece" if published else ".piece.cleanup-new")
+    packed.mkdir()
+    for name in ("first", "second"):
+        (old / name).write_bytes(b"original")
+        (packed / f"{name}.gz").write_bytes(gzip.compress(b"original"))
+    opened = []
+    gzip_open = gzip.open
+    edit = b"late save while another file is checked"
+
+    def open_with_save(path, *args, **kwargs):
+        if path.parent == packed:
+            if opened:
+                (old / opened[0]).write_bytes(edit)
+            opened.append(path.stem)
+        return gzip_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(gzip, "open", open_with_save)
+        report = run(workspace, area)
+
+    assert len(opened) == 2
+    assert (area / "piece" / opened[0]).read_bytes() == edit
+    assert (area / "piece" / opened[1]).read_bytes() == b"original"
+    assert report.failed and not old.exists()
+    if published:
+        recovery = area / "piece-gzip-recovery"
+        for name in opened:
+            assert gzip.decompress((recovery / f"{name}.gz").read_bytes()) == b"original"
+    else:
+        assert not packed.exists()
+
+
 def test_an_interrupted_gzip_build_is_undone(spaces):
     workspace, area = spaces
     (area / "piece").mkdir(parents=True)
@@ -698,6 +735,44 @@ def test_a_save_at_git_retirement_preserves_the_original_worktree(spaces, tmp_pa
     _git("clone", "-q", str(owner), str(recovery))
     _git("-C", str(recovery), "apply", "--whitespace=nowarn", str(patch))
     assert (recovery / "main.c").read_text() == "before\n"
+
+
+def test_a_kept_build_save_at_git_retirement_is_recoverable(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=True)
+    source = checkout / "build" / "notes.txt"
+    source.write_text("old note\n")
+    tracked = checkout / "main.c"
+    tracked.write_text("staged version\n")
+    _git("-C", str(checkout), "add", "main.c")
+    tracked.write_text("working version\n")
+    git = cleanup.Cleanup._git_checked
+
+    def git_with_save(run_, cwd, *args, **kwargs):
+        if args[:3] == ("worktree", "remove", "--force"):
+            (cwd / "build" / "notes.txt").write_text("late build note\n")
+            (cwd / "build" / "new.txt").write_text("new build note\n")
+        return git(run_, cwd, *args, **kwargs)
+
+    monkeypatch.setattr(cleanup.Cleanup, "_git_checked", git_with_save)
+    report = run(workspace, area, days=40)
+
+    assert not report.failed and report.retired == [str(checkout)]
+    piece = area / "sd-bench"
+    assert (piece / "build-kept" / "sd" / "build" / "notes.txt").read_text() == "old note\n"
+    recovery = area / "sd-bench-sd-worktree-recovery"
+    assert (recovery / "build" / "notes.txt").read_text() == "late build note\n"
+    assert (recovery / "build" / "new.txt").read_text() == "new build note\n"
+    for patch_name, cached, expected in (("sd-worktree.patch", False, "working version\n"),
+                                          ("sd-worktree-staged.patch", True, "staged version\n")):
+        patch = piece / patch_name
+        base = patch.read_text().splitlines()[0].split()[1]
+        restored = tmp_path / patch_name
+        _git("clone", "-q", str(owner), str(restored))
+        _git("-C", str(restored), "checkout", "-q", "--detach", base)
+        _git("-C", str(restored), "apply", "--whitespace=nowarn", "--cached" if cached else "--allow-empty", str(patch))
+        contents = _git("-C", str(restored), "show", ":main.c") if cached else (restored / "main.c").read_text()
+        assert contents == expected
 
 
 def test_retry_after_partial_patch_publication_keeps_the_earlier_patch(spaces, tmp_path, monkeypatch):

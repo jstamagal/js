@@ -1040,9 +1040,9 @@ What archiving removes and keeps:
   changes before retry, cleanup saves the newer snapshot with a numbered
   suffix and keeps the earlier patch.
   Cleanup verifies the recovered file bytes before retiring the worktree.
-  It moves the worktree aside before removing its Git registration. If files
-  change during retirement, cleanup keeps the original directory in a
-  separate `*-worktree-recovery` archive. Branches are kept. Clones, worktrees with submodules or sparse exclusions,
+  It moves the worktree aside before removing its Git registration. If source
+  files or retained build files change during retirement, cleanup keeps the
+  original directory in a separate `*-worktree-recovery` archive. Branches are kept. Clones, worktrees with submodules or sparse exclusions,
   detached worktrees with unique commits, and checkouts that cleanup cannot
   compare or patch stay live for review.
 - Files the workspace's own git repository tracks never move or go.
