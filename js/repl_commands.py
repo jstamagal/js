@@ -94,6 +94,8 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
     stack.append(path)
     try:
         for lineno, raw in enumerate(lines, 1):
+            if not state.running:
+                break
             error = _run_script_line(raw, state, cfg)
             if error:
                 return msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error)
@@ -309,6 +311,8 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
             state.rc_baseline = copy.deepcopy(state.settings)
             try:
                 for lineno, raw in enumerate(lines, 1):
+                    if not state.running:
+                        break
                     with contextlib.redirect_stdout(io.StringIO()):
                         error = _run_script_line(raw, state, cfg)
                     if error:
