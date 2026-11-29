@@ -1031,8 +1031,9 @@ What archiving removes and keeps:
   To recover, check out the revision on the patch's `Base-commit` line in a
   disposable checkout and run
   `git apply --allow-empty --whitespace=nowarn <name>-worktree.patch`.
-  If there is a matching `-staged.patch`, apply it with `git apply --cached`
-  at that patch's own base revision to recover the staged version. If a
+  If there is a matching `-staged.patch`, apply it with
+  `git apply --cached --whitespace=nowarn` at that patch's own base revision
+  to recover the staged version. If a
   retirement fails and the worktree changes before retry, cleanup saves the
   newer snapshot with a numbered suffix and keeps the earlier patch.
   Cleanup verifies the recovered file bytes before retiring the worktree. Branches are kept. Clones, worktrees with submodules,

@@ -407,7 +407,7 @@ def test_a_recovery_patch_reconstructs_the_worktree_and_staged_bytes(spaces, tmp
     assert (recovery / "script").stat().st_mode & 0o111
 
     _git("-C", str(recovery), "checkout", "-q", "--force", "origin/agent")
-    _git("-C", str(recovery), "apply", "--cached", str(patch.with_name("sd-worktree-staged.patch")))
+    _git("-C", str(recovery), "apply", "--cached", "--whitespace=nowarn", str(patch.with_name("sd-worktree-staged.patch")))
     assert subprocess.check_output(["git", "-C", str(recovery), "show", ":tracked.bin"]) == b"staged\0bytes"
 
 
@@ -417,12 +417,14 @@ def test_recovery_patch_restores_utf16_with_git_apply(spaces, tmp_path):
     (checkout / ".gitattributes").write_text("*.utf16 working-tree-encoding=UTF-16LE\n")
     encoded = checkout / "tracked.utf16"
     encoded.write_bytes("old € text\n".encode("utf-16le"))
-    _git("-C", str(checkout), "add", ".gitattributes", encoded.name)
+    (checkout / "no-nul.utf16").write_bytes("世界".encode("utf-16le"))
+    _git("-C", str(checkout), "add", ".gitattributes", encoded.name, "no-nul.utf16")
     _git("-C", str(checkout), "commit", "-qm", "Add encoded file")
     _git("-C", str(owner), "merge", "--ff-only", "agent")
     expected = {
         encoded.name: "new € text\n".encode("utf-16le"),
         "new.utf16": "untracked Æ text\n".encode("utf-16le"),
+        "no-nul.utf16": "地球".encode("utf-16le"),
     }
     for name, data in expected.items():
         (checkout / name).write_bytes(data)
