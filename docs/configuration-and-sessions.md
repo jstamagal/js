@@ -522,8 +522,9 @@ the new ones, through the same table, except that `~/.js/agents/...` and
 - a symlink whose target is an old path, and a relative one a move would
   break;
 - text files of the configuration (`jsrc`, `JS.md`, `tools.yaml`, everything
-  under `etc/`, `lib/` and `bin/`) that name an old path of the home or the
-  layer, as `~/.js/X`, `$HOME/.js/X`, `$JS_HOME/X`, `{{JS_HOME}}/X`,
+  under `etc/`, `lib/` and `bin/` but records: a `*.log` file and anything
+  under a `memory/` directory, which keep the paths they were written with)
+  that name an old path of the home or the layer, as `~/.js/X`, `$HOME/.js/X`, `$JS_HOME/X`, `{{JS_HOME}}/X`,
   `%%JS_HOME%%/X` or the absolute path; each changed file keeps its mode,
   times and hard links, and its bytes as they were go into the journal;
 - each chat's `workspace` record, `work/<agent>/<chat>` to

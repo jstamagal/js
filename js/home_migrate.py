@@ -129,6 +129,23 @@ PROJECT_KEEP = frozenset({"jsrc", "jsrc.local", "JS.md", "JS.local.md", "tools.y
 _TOP_TEXT = ("jsrc", "jsrc.local", "JS.md", "JS.local.md", "tools.yaml")
 # A layer's trees whose text files may name old paths: its configuration.
 _CONFIG_TREES = ("etc", "lib", "bin")
+# In those trees, what is a record of what happened, not configuration: a
+# `.log` file, and anything under a `memory/` directory (an agent's memory).
+# A record keeps the paths it was written with.
+_RECORD_SUFFIX = ".log"
+_RECORD_DIR = "memory"
+
+
+def is_record(layer_root: Path, path: Path) -> bool:
+    """Whether ``path`` under ``layer_root`` is a record (`_RECORD_SUFFIX`,
+    `_RECORD_DIR`), which the migration leaves as it was written."""
+    if path.name.endswith(_RECORD_SUFFIX):
+        return True
+    try:
+        parts = path.relative_to(layer_root).parts[:-1]
+    except ValueError:
+        parts = path.parts[:-1]
+    return _RECORD_DIR in parts
 # The skeleton a migrated home gets, as `paths.layout_dirs` names it.
 _HOME_SKELETON = ("bin", "etc", "etc/agents", "lib", "lib/skills", "var", "var/sessions", "var/log", "var/cache",
                   "var/lib", "tmp", "home")
@@ -737,7 +754,7 @@ class _Planner:
             self.git_dir(now)
         elif now.name == "pyvenv.cfg" and now != later:
             self.plan.left.append((later.parent, msgs.MIGRATE_WHY_VENV.text()))
-        elif text and now.is_file():
+        elif text and now.is_file() and not is_record(self.layer.root, now):
             self.text_file(now, later)
 
     def _index(self) -> None:

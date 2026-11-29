@@ -249,6 +249,23 @@ def test_the_dry_run_of_a_migration_that_stopped_lists_each_step_once(layer, mon
     assert any("worktrees" in line for line in steps)
 
 
+def test_records_in_the_configuration_trees_keep_the_paths_they_were_written_with(layer):
+    old = "worked in ~/.js/work/mine, logs in ~/.js/logs/\n"
+    memory = _write(layer.root / "agents" / "mine" / "memory" / "2026-01-01.md", old)
+    log = _write(layer.root / "agents" / "mine" / "runs.log", old)
+    staying = _write(layer.root / "etc" / "agents" / "kept" / "memory" / "notes.md", old)
+
+    assert home_migrate.run(layer) == 0
+
+    agent = paths.global_agents_dir() / "mine"
+    assert (agent / "memory" / "2026-01-01.md").read_text() == old
+    assert (agent / "runs.log").read_text() == old
+    assert staying.read_text() == old
+    assert memory.resolve() == (agent / "memory" / "2026-01-01.md").resolve() and log.resolve() == (agent / "runs.log").resolve()
+    # Its prompt beside them is configuration, and names the new paths.
+    assert "~/.js/home/mine" in (agent / "01-prompt.md").read_text()
+
+
 def test_a_held_chat_refuses_the_migration_and_nothing_moves(layer):
     before = manifest(layer.root)
     with oslock.hold_chat(layer.root.joinpath("sessions", *CHAT)):
