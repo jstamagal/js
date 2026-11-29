@@ -88,7 +88,7 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
         exchange = numbered.setdefault(number, {})
         if role in exchange:
             raise ValueError(msgs.AGENT_MANIFEST_DUPLICATE_FILE_FOR_EXCHANGE.format(role=role, number=number, path=path))
-        with path.open(encoding="utf-8", newline="") as stream:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
             exchange[role] = stream.read()
     return tuple(AgentExchange(number, **numbered[number]) for number in sorted(numbered))
 
@@ -103,7 +103,7 @@ def _find_yaml_zero_file(prompts_dir: Path) -> Path | None:
 
 
 def _load_yaml_manifest(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8-sig")
     try:
         data = yaml.safe_load(text) if text.strip() else {}
     except yaml.YAMLError as exc:
@@ -121,7 +121,7 @@ def _refuse_legacy_manifest(md_files: list[Path]) -> None:
             agent_files.is_zero_file(path)
             and not agent_files.is_message_file(path)
             and not agent_files.is_benchmark_file(path)  # load_benchmarks reads its frontmatter
-            and path.read_text(encoding="utf-8").startswith("---")
+            and path.read_text(encoding="utf-8-sig").startswith("---")
         ):
             raise ValueError(msgs.AGENT_MANIFEST_FRONTMATTER_IN_IS_NO_LONGER_READ.format(path=path, _MIGRATE_HINT=_MIGRATE_HINT))
 
@@ -205,7 +205,7 @@ def _existing_text_parts(paths: list[Path]) -> list[str]:
     parts: list[str] = []
     for path in paths:
         if path.is_file():
-            text = path.read_text(encoding="utf-8").rstrip()
+            text = path.read_text(encoding="utf-8-sig").rstrip()
             if text:
                 parts.append(text)
     return parts
@@ -312,7 +312,7 @@ def load_prompt_spec(
             continue
         if kind is None:
             continue
-        body = path.read_text(encoding="utf-8").rstrip()
+        body = path.read_text(encoding="utf-8-sig").rstrip()
         if body:
             parts.append(body)
     if prompt is not None and not prompt_placed and prompt.rstrip():
@@ -453,7 +453,7 @@ def load_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> list[Benchmark]:
     for path in _prompt_files(prompts_dir):
         if path.suffix != ".md" or not agent_files.is_benchmark_file(path):
             continue
-        frontmatter, body = split_frontmatter(path, path.read_text(encoding="utf-8"))
+        frontmatter, body = split_frontmatter(path, path.read_text(encoding="utf-8-sig"))
         body = body.strip()
         if not body:
             continue

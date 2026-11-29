@@ -521,7 +521,7 @@ def package_settings() -> dict:
     if _package_cache is not None and _package_cache[0] == path:
         return _package_cache[1]
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         raise _defaults_error(msgs.DEFAULTS_MISSING, path=path) from None
     from . import setcmd  # lazy: setcmd imports this module

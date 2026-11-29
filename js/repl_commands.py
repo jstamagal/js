@@ -88,7 +88,7 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
     if not path.is_file():
         return msgs.LOAD_NOT_FOUND.said(path=path)
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeError) as e:
         return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(e).__name__}: {e}")
     stack.append(path)
@@ -300,7 +300,7 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
             if not path.exists():
                 continue
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                lines = path.read_text(encoding="utf-8-sig").splitlines()
             except (OSError, UnicodeError):
                 continue
             stack.append(path.resolve(strict=False))

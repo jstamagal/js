@@ -160,14 +160,15 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
     `set -KEY` takes the ``baseline`` value (default: the stock settings),
     the layers below this file. A
     loaded file stops at its first bad setting, as `/load` stops it, and so
-    does every loaded file containing it; the top-level jsrc goes on. Every
+    does every loaded file containing it; the top-level jsrc warns once, with
+    the chain of files, and goes on. Every
     other line is the REPL's, which runs the whole file again in one pass
     (`repl_commands.run_rc_commands`); ``commands`` collects those lines.
     Returns why a loaded file stopped, or None."""
 
     if lines is None:
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = path.read_text(encoding="utf-8-sig").splitlines()
         except (OSError, UnicodeError) as exc:
             return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(exc).__name__}: {exc}")
     loaded = bool(stack)
@@ -196,16 +197,21 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
                     error = msgs.LOAD_NOT_FOUND.said(path=target)
                 if error is None:
                     error = apply_jsrc(target, settings, stack, warnings, commands=commands, baseline=baseline)
+                if error is not None:
+                    error = msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error)
             else:
                 result = setcmd.apply_config_line(
                     settings, raw, baseline=package_settings() if baseline is None else baseline)
                 if result.handled and result.error:
                     error = msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=result.error)
-                    warnings.append(error)
                 elif not result.handled and commands is not None:
                     commands.append((path, lineno, raw))
-            if loaded and error is not None:
-                return error
+            # A loaded file's failure goes up to the top-level jsrc, which
+            # warns once, naming each file on the way, and goes on.
+            if error is not None:
+                if loaded:
+                    return error
+                warnings.append(error)
     finally:
         stack.pop()
     return None
