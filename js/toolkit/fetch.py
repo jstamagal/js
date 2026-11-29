@@ -23,6 +23,7 @@ from ..tool_binaries import (
     ARIA2_EXECUTABLE,
     DownloadError,
     download_with_aria2,
+    preserve_download_mode,
     resolve_binary,
     warn_urllib_fallback,
 )
@@ -138,6 +139,9 @@ def _stream_download(
                     out.write(chunk)
                 if expected_size is not None and written != expected_size:
                     raise DownloadError(f"incomplete download: expected {expected_size} bytes, received {written}")
+                out.flush()
+                # Replacing a file keeps its permissions; a new one gets 0666 less the umask.
+                preserve_download_mode(out.fileno(), target)
         except DownloadError as exc:
             return f"ERROR: {exc}"
         except OSError as exc:

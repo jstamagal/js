@@ -868,5 +868,5 @@ def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ..
         model = modelsdotdev.get_model_by_id(name)
         tiers = getattr(model, "cost", None) if model is not None else None
         if tiers:
-            return tuple(sorted(tiers, key=lambda tier: tier.min_context))
+            return tuple(sorted(tiers, key=lambda tier: tier.min_context or 0))
     return None

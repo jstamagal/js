@@ -11,7 +11,7 @@ import contextlib
 import csv
 import json
 import os
-import tempfile
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -72,9 +72,9 @@ def summarize_calls(call_stats: list[dict], *, wall_s: float | None = None) -> d
 def _staging(path: str | Path):
     target = Path(path).resolve(strict=False)
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=target.parent, prefix=".stats-", suffix=".tmp")
-    os.close(fd)
-    temporary = Path(name)
+    # Created as an ordinary new file (0666 less the umask), unlike mkstemp's 0600.
+    temporary = target.parent / f".stats-{secrets.token_hex(16)}.tmp"
+    os.close(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
     try:
         yield temporary
         if target.exists():

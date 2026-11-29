@@ -238,8 +238,10 @@ class ModelCaller:
                     self._escalated = True
                     telemetry.event("max_output_escalated", model=model,
                                     max_output_tokens=call_max_out, escalated_to=escalated)
-                    stream_transport.say_or_print_for_caller(
-                        1, msgs.MAX_OUTPUT_ESCALATED.said(before=call_max_out or "default", after=escalated))
+                    notice = (msgs.MAX_OUTPUT_DEFAULT_ESCALATED.said(after=escalated)
+                              if call_max_out is None else
+                              msgs.MAX_OUTPUT_ESCALATED.said(before=call_max_out, after=escalated))
+                    stream_transport.say_or_print_for_caller(1, notice)
                     call_max_out = escalated
                     continue
                 return reply

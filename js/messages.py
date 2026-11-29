@@ -1058,6 +1058,7 @@ RETRY_BUDGET_EXHAUSTED = Message("Tool-loop retry budget exhausted.")
 MAX_ITERATIONS = Message("Tool loop hit max iterations: {limit}")
 RESPONSE_INCOMPLETE = Message("Response incomplete: {reason}")
 MAX_OUTPUT_ESCALATED = Message("Reply hit its output cap of {before}; sending again with {after}.")
+MAX_OUTPUT_DEFAULT_ESCALATED = Message("Reply hit the provider's default output cap; sending again with {after}.")
 SIGNED_REASONING_DROPPED = Message(
     "The provider refused replayed reasoning; dropped it from {messages} messages and sending again.")
 IMAGES_REFUSED = Message(

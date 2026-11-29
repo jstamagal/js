@@ -284,6 +284,17 @@ def _wait_for_aria2(
             pass
 
 
+def preserve_download_mode(partial_fd: int, destination: Path) -> None:
+    """Give the file at ``partial_fd`` the permissions of the regular file
+    ``destination`` names (through a symlink too), when there is one."""
+    try:
+        info = destination.stat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISREG(info.st_mode):
+        os.fchmod(partial_fd, stat.S_IMODE(info.st_mode))
+
+
 def download_with_aria2(
     binary: str,
     url: str,
@@ -389,6 +400,17 @@ def _download_with_aria2(
         control.unlink(missing_ok=True)
         metadata.unlink(missing_ok=True)
         raise DownloadError(f"response exceeds {max_bytes} byte download limit")
+    try:
+        fd = os.open(partial, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            preserve_download_mode(fd, destination)
+        finally:
+            os.close(fd)
+    except OSError:
+        partial.unlink(missing_ok=True)
+        control.unlink(missing_ok=True)
+        metadata.unlink(missing_ok=True)
+        raise
     if before_publish is not None:
         before_publish()
     os.replace(partial, destination)

@@ -18,6 +18,8 @@ reasoning can no longer be replayed.
 from __future__ import annotations
 
 import json
+import re
+from pathlib import PurePath
 from typing import Any
 
 import ai
@@ -25,7 +27,7 @@ import ai.types.messages
 
 # reasoning imports only after settings, which tool_args loads.
 from . import media, message_times, reasoning, routing, snippets, tool_args
-from .text_bytes import byte_prefix, cap_text
+from .text_bytes import byte_prefix, byte_size, byte_suffix
 
 # Where js keeps an assistant message's `reasoning_blocks` on the SDK message.
 JS_METADATA_KEY = "js"
@@ -283,11 +285,37 @@ MEDIA_LABEL_ID_MAX = 64
 MEDIA_LABEL_HEAD_MAX = 120
 
 
+def _middle_cap(text: str, budget: int) -> str:
+    """``text`` in at most ``budget`` bytes, its middle elided."""
+    if byte_size(text) <= budget:
+        return text
+    remaining = budget - byte_size("…")
+    front = remaining // 2
+    return byte_prefix(text, front) + "…" + byte_suffix(text, remaining - front)
+
+
+def _media_label_head(text: str) -> str:
+    """The first line of ``text`` in MEDIA_LABEL_HEAD_MAX bytes. A long
+    VISUAL_FILE line keeps its file's name, which tells one result's media
+    from another's, before its directory and then its mime and size."""
+    head = text.split("\n", 1)[0]
+    if byte_size(head) <= MEDIA_LABEL_HEAD_MAX:
+        return head
+    if head.startswith("VISUAL_FILE "):
+        path, separator, metadata = head[len("VISUAL_FILE "):].rpartition(" mime=")
+        if separator and re.fullmatch(r"[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+(?: size=\d+ bytes)?", metadata):
+            prefix = "VISUAL_FILE …/"
+            head = prefix + _middle_cap(PurePath(path).name, MEDIA_LABEL_HEAD_MAX - byte_size(prefix))
+            trailer = " mime=" + metadata
+            return head + trailer if byte_size(head + trailer) <= MEDIA_LABEL_HEAD_MAX else head
+    return _middle_cap(head, MEDIA_LABEL_HEAD_MAX)
+
+
 def media_label(tool_call_id: str, text: str) -> str:
     """The text of the user message that carries a tool result's media. A
     batch's media messages all follow its tool messages, so the label names
     the call and the first line of the result's text."""
-    head = cap_text(text.split("\n", 1)[0], MEDIA_LABEL_HEAD_MAX, "…")
+    head = _media_label_head(text)
     return f'[media of tool result {byte_prefix(tool_call_id, MEDIA_LABEL_ID_MAX)}: {head}]'
 
 

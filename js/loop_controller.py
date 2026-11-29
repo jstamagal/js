@@ -156,6 +156,9 @@ def run(argv: list[str], limit: str, *, bench: str | None, prompt: str | None,
                         relay(child.stdout)
                     child.wait()
                 code = child.returncode
+                if code is not None and code < 0:
+                    # Killed by a signal: the shell's 128 + N, so ^C is 130.
+                    code = 128 - code
             except BaseException:
                 _stop_child(child)
                 raise

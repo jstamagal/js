@@ -95,7 +95,7 @@ def _dies(pid: int, timeout: float = 5.0) -> bool:
     while time.monotonic() < deadline:
         try:
             stat = Path(f"/proc/{pid}/stat").read_text()
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):  # ESRCH: it went between open and read
             return True
         if stat.rsplit(")", 1)[1].split()[0] in ("Z", "X"):
             return True

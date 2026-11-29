@@ -15,7 +15,8 @@ def format_dollars(value: float) -> str:
 
 
 def format_tokens(n: int) -> str:
-    if n >= 1_000_000:
+    # 999_500 and up would round to "1000k".
+    if n >= 999_500:
         return f"{n / 1_000_000:.1f}M"
     if n >= 10_000:
         return f"{n / 1000:.0f}k"
