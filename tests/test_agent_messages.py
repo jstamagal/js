@@ -466,11 +466,23 @@ def test_benchmarks_never_write_to_a_session_selected_by_environment(tmp_path, m
     memory.append_message(cfg.session_file, {"role": "user", "content": "valuable question"})
     memory.append_message(cfg.session_file, {"role": "assistant", "content": "valuable reply"})
     before = cfg.session_file.read_bytes()
+    restore = session_store.restore_rotated
+
+    def restore_other(session_file):
+        assert session_file != cfg.session_file
+        return restore(session_file)
+
+    monkeypatch.setattr(session_store, "restore_rotated", restore_other)
     monkeypatch.setenv("JS_SESSION", "valuable")
     requests = _model(monkeypatch, ["opening reply", "benchmark reply"])
     assert cli.main(["--bench", "voice", "-q"]) == 0
     assert cfg.session_file.read_bytes() == before
-    assert requests[0][-1] == ("user", "opening /dev/null")
+    role, text = requests[0][-1]
+    assert role == "user"
+    setup_session = Path(text.removeprefix("opening "))
+    assert setup_session != cfg.session_file
+    assert setup_session.is_file()
+    assert memory.load_replay_messages(setup_session)[0]["content"] == text
 
 
 def test_startup_reply_records_effective_reasoning_when_the_following_turn_fails(tmp_path, monkeypatch):

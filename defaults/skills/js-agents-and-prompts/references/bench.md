@@ -34,6 +34,7 @@ js --bench benchmarks:web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
 - Implicit bench wins even over `-p`; `--chat`, `--system-prompt`,
   `--system-prompt-file` or `--you-are` turn it off. `-p`, `-f` and stdin are
   not benchmark input. Selecting a session uses the normal prompt or REPL path.
+  An explicit `--bench AGENT` starts a suite even when `JS_SESSION` is set.
 - Used with it: `-m`, `-r`, `--max-out`, sampling flags, `-C DIR`, `--loop`
   (one suite is one count), `--json`/`--json-stream`, `-q`, `--stats-json`,
   `--stats-csv`, `--no-save`.
@@ -47,7 +48,9 @@ js --bench benchmarks:web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
    once, exactly as at the start of any conversation (pairs fabricated,
    unpaired user files are live turns, `%%PROMPT%%` empty, control words
    end the setup early). When the agent has exchanges, the setup is saved
-   as its own chat by default.
+   as its own chat by default. In a saved setup chat, each exchange is
+   recorded as it runs, so subsequent setup directives can read it through
+   `%%CURRENT_SESSION_FULLPATH%%`.
 3. For each case: a copy of the setup history, plus the case body expanded
    **now** (so `!{sh ...}` in a case runs per case, after setup), sent as one
    user message. The model runs a full turn with the agent's tools. Setup and
@@ -78,7 +81,8 @@ separates files between cases; it is not a sandbox.
   exchanges) and one chat per case, each claiming the next free
   `bench-YYYY-MM-DD-HH-MM[-N]` name.
   Each case chat holds the setup messages, then its own turn; metadata
-  records `"mode": "bench"`, the agent, model and command line.
+  records `"mode": "bench"`, the agent, model, command line and each chat's
+  working directory. The session picker uses that directory when resuming.
   With `--no-save` the setup and cases stay in memory and `session` is null
   in the stats.
 - `--stats-json PATH`: `{agent, model, provider, benchmarks: [...], setup: {...}}`.

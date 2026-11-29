@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import (
     agent_messages,
+    config,
     debug_trace,
     headless,
     memory,
@@ -167,8 +168,7 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             msgs.warn(msgs.BAD_REASONING, value=reasoning, error=effort_error)
             return 2
     try:
-        cfg = run_assembly.from_env(None, save_session=False, sources=sources, agent_id=agent_id)
-        cfg = replace(cfg, session_file=Path(os.devnull))
+        cfg = config.from_env(save_session=False, inherit_session=False, sources=sources, agent_id=agent_id)
     except ValueError as e:
         msgs.warn(msgs.FAILED, error=e)
         return 2
@@ -230,7 +230,7 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                 self.cfg = replace(turn_cfg, session_file=session)
                 self.lease = session_catalog.acquire_session(session)
                 start = getattr(session_catalog.session_leases, "start", None) or {}
-                session_catalog.record_session_start(session, cwd=place.start, agent=agent_id, model=cfg.model,
+                session_catalog.record_session_start(session, cwd=self.context.cwd, agent=agent_id, model=cfg.model,
                                                      provider=cfg.provider_id, mode="bench",
                                                      command=start.get("command"))
                 autolog = debug_trace.debug_autolog_path(self.cfg, live)
@@ -255,10 +255,10 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                 memory.append_system_prompt(self.cfg.session_file, spec.system)
             return spec
 
-        def finish(self, messages: list[dict]) -> None:
+        def finish(self, pending: list[dict] | None = None) -> None:
             try:
-                if save_session:
-                    memory.persist_messages(self.cfg.session_file, messages, stamp=memory.config_stamp(self.cfg))
+                if save_session and pending is not None:
+                    memory.persist_messages(self.cfg.session_file, pending, stamp=memory.config_stamp(self.cfg))
             finally:
                 try:
                     close_child_tools(self.context)
@@ -309,7 +309,7 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             with redirect(setup_chat, telemetry):
                 setup_spec = setup_chat.expand()
                 owning_loop.run_owning_loop(agent_messages.initialize(
-                    setup_chat.cfg, setup_spec, setup_messages, telemetry, save=False, trace_override=True,
+                    setup_chat.cfg, setup_spec, setup_messages, telemetry, save=save_session, trace_override=True,
                     **turn_options(setup_chat, maxout if maxout is not None else agent_default_max, setup_stats),
                 ))
         except (KeyboardInterrupt, Exception) as e:
@@ -320,7 +320,7 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             msgs.warn(msgs.FAILED, error=f"{type(e).__name__}: {e}")
             return 1
         finally:
-            setup_chat.finish(setup_messages)
+            setup_chat.finish()
 
     setup_row = None
     if setup_chat is not None:
