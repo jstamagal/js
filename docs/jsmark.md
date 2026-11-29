@@ -342,8 +342,24 @@ and the cursor for movement. Each sample of a turn waits for a token of its own
 (`tag=uNNNN`, which the scripted model puts in its answer), so a later sample
 never finds an earlier one's text. Each timed command line is preceded by an
 untimed marker line, so an output that fills the screen the way the previous
-sample's did still reads as new. After a wrong case the prompt is brought back,
-or the session is restarted, so one case cannot spoil the next.
+sample's did still reads as new. A timed command line must start at the
+prompt: one typed into a picker left open is wrong. After a wrong case the
+prompt is brought back, or the session is restarted, so one case cannot spoil
+the next.
+
+A turn is over when the prompt is drawn and the status bar's spinner has
+stopped. Under the hammered condition the workers keep the spinner going, so
+that wait is short and each case syncs on its own check; each hammered case
+also needs a hammer worker's request to have reached the scripted model during
+it, or it is wrong.
+
+A case runs from a state its key or command changes: enough windows for
+`Ctrl-W N`, a hidden window with a worker still streaming for `Ctrl-W +`, two
+windows with rows of output for the split ops, and scrollback for paging. A
+`/window` op that draws nothing (`name`) is timed to the prompt back and then
+checked in `/window list`. Every window case ends with the main conversation
+alone on screen, and `/window agent` runs in a window of its own, since it sets
+the current window's agent.
 
 ### Scoring and the reference
 
