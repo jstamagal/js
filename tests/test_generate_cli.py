@@ -107,6 +107,18 @@ def test_native_image_download_validated_before_replacing_output(monkeypatch, tm
         (1, original, "") if malformed else (0, generated, str(output)))
 
 
+@pytest.mark.parametrize(("fmt", "trim"), [("PNG", 4), ("GIF", 1)])
+def test_decodable_image_with_missing_trailer_preserves_output(monkeypatch, tmp_path, fmt, trim):
+    original = encoded(fmt)
+    output = tmp_path / ("out." + fmt.lower())
+    output.write_bytes(original)
+    payload = encoded(fmt, "orange")[:-trim]
+    mock_http(monkeypatch, lambda req: httpx.Response(200, json={
+        "data": [{"b64_json": base64.b64encode(payload).decode()}]}))
+    assert run("--t2i", "-u", "https://m@paint.test/v1", "-p", "go", "-o", str(output)) == 1
+    assert output.read_bytes() == original
+
+
 def test_nested_agent_precedence_and_verbatim_tts(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     from js import paths

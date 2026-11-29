@@ -94,12 +94,21 @@ def image_bytes(data, fmt):
     from PIL import Image, ImageSequence
 
     # Verify the container, then decode its frames before publishing the bytes.
-    with Image.open(io.BytesIO(data)) as img:
+    source = io.BytesIO(data)
+    with Image.open(source) as img:
         img.verify()
+        if img.format == "PNG":
+            # Pillow stops at the IEND header, before its checksum.
+            end = source.tell()
+            if data[end - 8:end + 4] != bytes.fromhex("00000000 49454e44 ae426082"):
+                raise ValueError("invalid PNG end chunk")
+    source.seek(0)
     out = io.BytesIO()
-    with Image.open(io.BytesIO(data)) as img:
+    with Image.open(source) as img:
         for frame in ImageSequence.Iterator(img):
             frame.load()
+        if img.format == "GIF" and data[source.tell() - 1:source.tell()] != b";":
+            raise ValueError("missing GIF trailer")
         if img.format == fmt:
             return data
         img.seek(0)
