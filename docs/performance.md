@@ -1,11 +1,11 @@
-# Harness performance
+# js performance
 
 What js itself costs for the things it does regularly: starting, reading its
 setup, running each tool, saving, the work around a model call, a whole turn,
-and sitting idle. Measured with `bench/harness` (`just harnessbench`; see
-`bench/harness/README.md`) against a fake model in its own process, so the
-times are js's. Numbers are from a 4-core cloud VM on 2026-11-26. "Before" is
-bf7771a, which already has the swarm work in `docs/swarm-performance.md`.
+and sitting idle. Measured against a fake model in its own process
+(`bench/swarm/fake_llm.py`), so the times are js's. Numbers are from a
+4-core cloud VM on 2026-11-26. "Before" is bf7771a, which already has the
+swarm work in `docs/swarm-performance.md`.
 
 ## Numbers
 
@@ -90,8 +90,8 @@ With 8 task workers and their helpers streaming, a live REPL's main thread
 was 30-50% busy (py-spy, 6 s at 50 Hz): two thirds of the busy samples were
 prompt_toolkit's renderer, almost all of the streaming went into windows
 that were not on screen, and everything shares the one event loop, so that
-time came out of typing and every agent's stream. `just harnessbench redraw`
-reproduces it: eight subagent windows on a 60x200 screen, each fed
+time came out of typing and every agent's stream. Measured with eight
+subagent windows on a 60x200 screen, each fed
 reasoning, a Markdown answer, tool exchanges and printed rows every 10 ms
 through the screen's own writers, a key typed at the prompt every 100 ms,
 for 6 s; window 1 idle, then streaming too. On yoda (Ryzen 9 9950X),
@@ -160,12 +160,12 @@ to keep a window's cells between frames. Keys and the throbber pay it.
 ## Long chats
 
 What each interactive action costs on a REPL screen holding a long chat,
-at one chat's worth of scrollback and at ten: `just harnessbench longchat`
-(see `bench/harness/README.md`). Window 1 and window 2 each hold the chat,
-drawn through the events a live turn emits; an action is timed from its key
-or write to the end of the frame that shows it. On yoda (Ryzen 9 9950X),
-2026-11-29, a 60x200 screen; "main" is 90b58261 (the js on PATH that day),
-"before" is 13ec5bc0 (the redraw work above), "after" is this change.
+at one chat's worth of scrollback and at ten. Window 1 and window 2 each
+hold the chat, drawn through the events a live turn emits; an action is
+timed from its key or write to the end of the frame that shows it. On yoda
+(Ryzen 9 9950X), 2026-11-29, a 60x200 screen; "main" is 90b58261 (the js
+on PATH that day), "before" is 13ec5bc0 (the redraw work above), "after" is
+the scrollback rewrite described below.
 
 The chat is a real REPL session of about an hour (119 lines typed, 226
 replies, 174 tool calls, 5.6 MB of session), replayed; ten times is the same
@@ -195,7 +195,7 @@ With SCROLLBACK_LINES_MAX 0, which keeps the whole chat (2.2 MB at 10x):
 | a reasoning chunk | 4.3 | 9.5 | 3.9 | 3.9 |
 | an answer chunk, mean | 4.5 | 5.5 | 4.8 | 3.9 |
 
-The stock made-up chat (`long_chat.synthetic`, the default) gives the same
+A made-up chat with the mix of a real hour-long one gives the same
 picture: unfold 737 and 5699 ms before at 1x and 10x, 6.9 and 6.6 after.
 The 1x and 10x rows after agree within the noise of a run, a few tenths of
 a millisecond; what is left of every action is the frame itself.
@@ -245,7 +245,7 @@ Still growing with the chat, and left alone:
   no cap. The first unfold of an exchange also draws its open form once
   (a pass over its whole output). With the stock cap the blocks are those
   in the last 5000 rows, so it does not grow at all.
-- **Drawing the chat in the first place** (`fill_s`: 19 s for ten chats in
+- **Drawing the chat in the first place** (19 s for ten chats in
   two windows) is Markdown and tool rendering, once per block as it
   arrives; it is in step with what arrives, not with what is held.
 - **Memory.** With SCROLLBACK_LINES_MAX 0 every block and each form it has
@@ -303,7 +303,7 @@ bodies across `js/`. What had two or more copies now has one:
   modules use it at import, the session history among them, so every mode
   that runs a model or reads a session pays it. The other 0.4 s is 190 js
   modules, none over 12 ms, with prompt_toolkit, rich and markdown-it at
-  about 70 ms between them. See "Imports" below for what did move.
+  about 70 ms between them. See "Imports" above for what did move.
 - The first model call imports the provider SDK (openai: 0.3 s). The REPL now
   starts that import on a thread while it sits at its prompt; `-p` still pays
   it, since there is no idle moment to hide it in.
