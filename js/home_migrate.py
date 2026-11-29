@@ -327,7 +327,7 @@ class _Planner:
         self.plan = Plan(layer, journal)
         self.moves: list[tuple[Path, Path]] = []
         self._move_identities: dict[Path, dict[str, int | str]] = {}
-        self._relocations: list[tuple[Path, Path | None]] = []
+        self._relocations: dict[tuple[str, ...], list[tuple[int, Path | None]]] = {}
         self._made: set[Path] = set()     # made by a mkdir or a link, or the journal's
         self._links: set[Path] = set()    # made by a link
         self._gone: set[Path] = set()     # moved away, set aside or removed
@@ -450,7 +450,7 @@ class _Planner:
         self._move_identities[target] = identity
         self._add(Step("move", str(source), str(target), before="empty" if empty else "", **identity))
         self.moves.append((source, target))
-        self._relocations.append((source, target))
+        self._relocations.setdefault(source.parts, []).append((len(self.plan.steps), target))
         self._gone.add(source)
         self._gone.discard(target)
 
@@ -471,7 +471,7 @@ class _Planner:
             displaced = self.plan.journal / "displaced" / each.relative_to(self.layer.root)
             self._add(Step("aside", str(each), str(displaced), **identity))
             self._asides.append(each)
-            self._relocations.append((each, None))
+            self._relocations.setdefault(each.parts, []).append((len(self.plan.steps), None))
             self._gone.add(each)
             self._made.discard(each)
 
@@ -597,12 +597,22 @@ class _Planner:
 
     def after(self, path: Path) -> Path | None:
         """Where ``path`` is once the moves are done; None when it is set aside."""
-        for source, target in self._relocations:
-            if path.is_relative_to(source):
-                if target is None:
-                    return None
-                path = target / path.relative_to(source)
-        return path
+        last_step = 0
+        while True:
+            parts = path.parts
+            # Only the path and its ancestors can carry it. Among them the
+            # earliest remaining journal step applies first, even on a chain.
+            match = min(
+                ((step, depth, target) for depth in range(1, len(parts) + 1)
+                 for step, target in self._relocations.get(parts[:depth], ()) if step > last_step),
+                default=None,
+            )
+            if match is None:
+                return path
+            last_step, depth, target = match
+            if target is None:
+                return None
+            path = target.joinpath(*parts[depth:])
 
     # The fixes.
 
