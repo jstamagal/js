@@ -247,7 +247,11 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
             model=resumed.model,
         )
     telemetry = runtime.Telemetry(debug_log=cfg.debug_log)
-    transcript_mod.sync_transcript_sink(cfg, getattr(cfg, "settings", {}) or {}, telemetry)
+    log_cfg = cfg if inputs.save else replace(cfg, session_file=Path(os.devnull))
+    transcript_mod.sync_transcript_sink(log_cfg, getattr(cfg, "settings", {}) or {}, telemetry)
+    with transcript_mod.transcript_stdio(telemetry):
+        for warning in cfg.jsrc_warnings:
+            msgs.warn(msgs.FAILED_WARN, error=warning)
     prepared = _PreparedRun(inputs, prompt, attachments, effort, resumed, cfg, telemetry)
     if inputs.save and inputs.show_continue:
         hint = session_store.session_hint_arg(cfg)

@@ -168,6 +168,7 @@ class Config(_turn_settings.ConfigSettings):
     invocation_model: bool = False  # MODEL was set by a JS_* env var or --extra, not a jsrc file
     vision_enabled: bool = False
     settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
+    jsrc_warnings: tuple[str, ...] = field(default=(), compare=False)
     prompt_roots: tuple[Path, ...] = field(default_factory=tuple, compare=False)
     agents_files: tuple[Path, ...] = field(default_factory=tuple, compare=False)
     project_dir: Path = field(default_factory=Path.cwd, compare=False)
@@ -561,9 +562,11 @@ def from_env(
         env={},
         extras=None,
     )
+    jsrc_warnings: list[str] = []
     js_root_settings = collect(
         config_paths=config_paths,
         extras=sources.extras,
+        warnings=jsrc_warnings,
     )
     agent_id = agent_from_settings(js_root_settings, agent_id)
     set_banner(str(_settings.knob(js_root_settings, "BANNER")))
@@ -650,7 +653,8 @@ def from_env(
         session_file = _reserve_session(state_dir, sessions_dir, chat_kind)
     else:
         session_file = Path(os.devnull)
-    debug = events_log(session_file, agent_id) if runtime_debug else None
+    log_session = session_file if save_session else Path(os.devnull)
+    debug = events_log(log_session, agent_id) if runtime_debug else None
 
     instruction_files = (() if options.skips_agents_md else instruction_files_for(
         project_dir,
@@ -670,6 +674,7 @@ def from_env(
         provider_headers=provider_headers,
         reasoning_effort=_norm_effort(reasoning_effort),
         debug_log=debug,
+        jsrc_warnings=tuple(jsrc_warnings),
         sessions_dir=sessions_dir,
         session_file=session_file,
         history_file=history_file,

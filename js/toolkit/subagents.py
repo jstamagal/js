@@ -182,12 +182,15 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_lat
         sessions_dir = parent_chat / paths.AGENTS_DIR
         session_file = (_session_file_for_id(agent_dir, sessions_dir, session_id, write_latest=write_latest) if session_id
                         else _reserve_worker_session(agent_dir, parent_chat, agent, write_latest=write_latest))
+    debug_enabled = _settings.live_bool_setting(
+        parent_cfg.settings, ("DEBUG_LOG",), parent_cfg.debug_log is not None)
     return replace(
         parent_cfg,
         agent_id=agent,
         agent_dir=agent_dir,
         sessions_dir=sessions_dir,
         session_file=session_file,
+        debug_log=config.events_log(session_file, agent) if debug_enabled else None,
         prompts_dir=paths.agent_dirs(agent, P.config_roots(parent_cfg)),
         mcp=resolve_mcp(parent_cfg.settings, agent),
     )
