@@ -197,6 +197,12 @@ class Config(_turn_settings.ConfigSettings):
             raise ValueError(msgs.UNKNOWN_SETTING.said(key=", ".join(unknown)))
 
 
+    @property
+    def unscoped_api_key(self) -> str | None:
+        """The generic API_KEY available to an explicit model choice."""
+        return self.settings.get("API_KEY") if self.has_unscoped_api_key else None
+
+
 # A settings store holds each setting under its name. A flat name's value is
 # what the setting takes (a map setting's contents are free); a dotted display
 # setting sits in its section's dict, which holds nothing else.

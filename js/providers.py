@@ -694,6 +694,11 @@ def is_custom_base_url(provider: ProviderDef | None, base_url: str | None) -> bo
     return base_url.rstrip("/") != (default or "").rstrip("/")
 
 
+def openai_key_is_scoped(provider: ProviderDef | None) -> bool:
+    """Whether OPENAI_API_KEY belongs to this route."""
+    return provider is not None and "OPENAI_API_KEY" in provider.api_key_env
+
+
 def provider_api_key(provider: ProviderDef, explicit: str | None, env: Mapping[str, str] | None = None) -> str | None:
     if explicit:
         return explicit

@@ -27,6 +27,7 @@ import ai.types.tools
 import ai.types.usage
 from ai.models.core import params as ai_params
 from ai.providers.openai.protocol import OpenAIChatCompletionsProtocol
+from ai.providers.openai.provider import OpenAICompatibleProvider
 
 from . import (
     debug_trace,
@@ -179,13 +180,18 @@ def resolve_model(
             if wire.reasoning_content
             else OpenAIChatCompletionsProtocol()
         )
+    api_key = provider_api_key
+    # An empty SDK key preserves a keyless proxy route. OPENAI_API_KEY is
+    # available only to routes that declare it as their credential source.
+    if provider_id is None or (
+        wire.sdk == "openai" and not providers.openai_key_is_scoped(wire.provider)
+    ):
+        api_key = api_key or ""
     provider = ai.get_provider(
         wire.sdk,
         client=_shared_http_client(wire.sdk),
         base_url=provider_base_url,
-        # With no provider a missing key goes out as "" (a keyless local
-        # server), never as the SDK's env key.
-        api_key=provider_api_key if provider_id is not None else provider_api_key or "",
+        api_key=api_key,
         headers=_without_framing(headers) or None,
         protocol=protocol,
     )
@@ -291,7 +297,6 @@ def _sdk_client(model: ai.Model) -> Any:
     first use; None for any other provider. Building the first one in a
     process imports the provider SDK, about a second of blocking work."""
     from ai.providers.anthropic.provider import AnthropicCompatibleProvider
-    from ai.providers.openai.provider import OpenAICompatibleProvider
 
     if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)):
         return model.provider.sdk_client
@@ -334,6 +339,14 @@ async def _open_stream(
         sdk_client = _sdk_client(model)
         if sdk_client is not None:
             sdk_client.max_retries = 0
+        if isinstance(model.provider, OpenAICompatibleProvider) and model.provider.api_key == "":
+            from openai import omit
+
+            params = params or ai_params.InferenceRequestParams()
+            extra_headers = params.extra_headers or {}
+            if not any(name.lower() == "authorization" for name in (*model.provider.headers, *extra_headers)):
+                # The SDK requires an explicit omission for a request without auth.
+                params = replace(params, extra_headers={**extra_headers, "Authorization": omit})
         http_client = _http_client(model)
         if http_client is not None:
             headers = dict(getattr(model.provider, "headers", None) or {})

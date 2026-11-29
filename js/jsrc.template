@@ -114,8 +114,8 @@
 #set -BASE_URL
 
 # API_KEY (also JS_API_KEY or --extra API_KEY=...) is generic when PROVIDER
-# and BASE_URL are unset. It follows explicit model choices such as -m and
-# JS_MODEL. With a configured provider or URL it belongs to that route,
+# and BASE_URL are unset. It follows model choices from -m, JS_MODEL,
+# agent.yaml and /model. With a configured provider or URL it belongs to that route,
 # including model changes served by the same proxy. When API_KEY is unset,
 # js uses the selected provider's saved login or provider-specific variable.
 # This file is plain text, so prefer `js login` for provider credentials.

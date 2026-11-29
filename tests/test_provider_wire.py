@@ -184,3 +184,64 @@ def test_responses_failure_retains_the_provider_error(monkeypatch):
     assert caught.value.code == "server_error"
     assert caught.value.body["response"]["error"] == error
     assert not caught.value.is_retryable          # server_error stands for a 500
+
+
+@pytest.mark.parametrize("saved_key", [None, "proxy-only-key"])
+def test_saved_proxy_auth_is_scoped_to_its_login(monkeypatch, saved_key):
+    from js import logins, routing
+
+    monkeypatch.setenv("OPENAI_API_KEY", "direct-openai-only-key")
+    logins.save_login(logins.Login(provider_id="test-proxy", sdk_provider_id="openai",
+                                   provider_base_url="https://offline-proxy.test/v1",
+                                   provider_api_key=saved_key))
+    route = routing.resolve_model_route("test-proxy/test")
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        body = ('data: {"id":"offline","object":"chat.completion.chunk","created":1,"model":"test",'
+                '"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+                'data: [DONE]\n\n')
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    async def drive():
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+            monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
+            return await model_client.stream_model_async(
+                model_id=route.model, provider_id=route.provider_id, provider_base_url=route.base_url,
+                provider_api_key=route.api_key, messages=[ai.user_message("ping")], tools=None,
+                max_output_tokens=None, reasoning_effort=None, on_text=lambda _chunk: None,
+            )
+
+    assert asyncio.run(drive()).text == "ok"
+    [request] = requests
+    assert request.url.host == "offline-proxy.test"
+    assert request.headers.get("authorization") == (f"Bearer {saved_key}" if saved_key else None)
+
+
+def test_keyless_saved_proxy_model_listing_omits_openai_key(monkeypatch):
+    from js import logins
+
+    monkeypatch.setenv("OPENAI_API_KEY", "direct-openai-only-key")
+    login = logins.Login(provider_id="test-proxy", sdk_provider_id="openai",
+                         provider_base_url="https://offline-proxy.test/v1")
+    logins.save_login(login)
+    sdk_factory = ai.get_provider
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx2.Response(200, json={"object": "list", "data": [
+            {"id": "local-model", "object": "model", "owned_by": "proxy", "created": 0},
+        ]})
+
+    async def drive():
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+            monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: sdk_factory(
+                *args, **kwargs, client=client))
+            return await logins.fetch_models(login)
+
+    assert asyncio.run(drive()) == ["local-model"]
+    [request] = requests
+    assert request.url.host == "offline-proxy.test"
+    assert "authorization" not in request.headers

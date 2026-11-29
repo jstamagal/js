@@ -837,14 +837,25 @@ async def _fetch_model_ids(login: Login) -> list[str]:
     endpoint_provider_def = provider_def or shape_provider_def
     if endpoint_provider_def is not None:
         providers.assert_endpoint_configured(endpoint_provider_def, login.provider_base_url)
+    sdk = login.effective_provider_id
+    keyless_proxy = (
+        sdk == "openai" and login.provider_base_url and not login.provider_api_key
+        and not providers.openai_key_is_scoped(endpoint_provider_def)
+    )
     provider = ai.get_provider(
-        login.effective_provider_id,
+        sdk,
         base_url=login.provider_base_url,
-        api_key=login.provider_api_key,
+        api_key="" if keyless_proxy else login.provider_api_key,
         headers=login.provider_headers or None,
     )
     try:
-        model_ids = await provider.list_models()
+        if keyless_proxy and not any(name.lower() == "authorization" for name in login.provider_headers):
+            from openai import omit
+
+            page = await provider.sdk_client.models.list(extra_headers={"Authorization": omit})
+            model_ids = sorted(model.id for model in page.data)
+        else:
+            model_ids = await provider.list_models()
     finally:
         aclose = getattr(provider, "aclose", None)
         if callable(aclose):

@@ -174,15 +174,12 @@ def route(cfg: Any, model: str | None, *, from_stamp: bool = False) -> Any:
     """Route to a model named by this run or its session stamp."""
     if model is None:
         return cfg
-    unscoped_key = None
-    if getattr(cfg, "has_unscoped_api_key", False) and not from_stamp:
-        unscoped_key = cfg.settings.get("API_KEY")
     return config.apply_route(cfg, routing.resolve_model_route(
         model,
         configured_provider_id=cfg.provider_id,
         configured_base_url=cfg.provider_base_url,
         configured_api_key=cfg.provider_api_key,
-        unscoped_api_key=unscoped_key,
+        unscoped_api_key=None if from_stamp else getattr(cfg, "unscoped_api_key", None),
         configured_headers=getattr(cfg, "provider_headers", {}),
         env=os.environ,
         explicit_model=True,
