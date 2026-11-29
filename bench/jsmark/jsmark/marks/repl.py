@@ -284,6 +284,24 @@ def _rows(path: Path) -> list[dict]:
         return []
 
 
+def _tail_rows(path: Path, size: int = 1 << 16) -> list[dict]:
+    """The last lines of a JSON Lines file (the model log grows long)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - size))
+            lines = f.read().decode("utf-8", "replace").splitlines()[1:]
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
 class Snapshot:
     def __init__(self, screen: Screen) -> None:
         self.lines = list(screen.lines)
@@ -959,9 +977,12 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("pickers", "session-move", lambda s: (s.line("/session", None), s.key("\x1b[B", c))[1], reset=_escape),
         ReplCase("pickers", "session-close", lambda s: (s.line("/session", None), s.key("\x1b", c))[1]),
         ReplCase("pickers", "model-open", lambda s: s.line("/pick-model", c), reset=_escape),
-        ReplCase("pickers", "model-move", lambda s: (s.line("/pick-model", None), s.key("\x1b[B", c))[1], reset=_escape),
-        ReplCase("pickers", "skill-open", lambda s: s.line("/skill", c), reset=_escape),
-        ReplCase("pickers", "skill-move", lambda s: (s.line("/skill", None), s.key("\x1b[B", c))[1], reset=_escape),
+        # with no login the model list is empty: Tab moves between the picker's panes
+        ReplCase("pickers", "model-move", lambda s: (s.line("/pick-model", None), s.key("\t", changed()))[1],
+                 reset=_escape),
+        ReplCase("pickers", "skill-open", lambda s: s.line("/skills", c), reset=_escape),
+        ReplCase("pickers", "skill-move", lambda s: (s.line("/skills", None), s.key("\x1b[B", changed()))[1],
+                 reset=_escape),
         ReplCase("agents-view", "open", lambda s: (_close_agents(s), s.key("\x17a", lambda sc, b: agents_open(sc)))[1], covers={"action": ["agents"]},
                  reset=_close_agents),
         ReplCase("agents-view", "with-32", lambda s: (_agents(s, 32), _close_agents(s), s.key("\x17a", lambda sc, b: agents_open(sc)))[2],
@@ -970,7 +991,7 @@ def screen_cases(sf: dict) -> list[ReplCase]:
                  reset=_close_agents),
         ReplCase("agents-view", "close", lambda s: (_close_agents(s), _open_agents(s),
                                                      s.key("q", lambda sc, b: not agents_open(sc)))[2]),
-        ReplCase("agents-view", "complete-key", lambda s: (s.clear(), s.type("/hel"), s.key("\t", c))[2],
+        ReplCase("agents-view", "complete-key", lambda s: (s.clear(), s.type("/hel"), s.key("\t", input_changed()))[2],
                  covers={"action": ["complete"]}, reset=lambda s: (s.term.send("\x1b"), s.clear())),
     ]
     return out
@@ -1205,6 +1226,19 @@ def _session(bench, setup: dict, condition: str, run_index: int) -> Session:
     return Session(bench, {**setup, "home": home, "env": env}, condition, cell)
 
 
+def hammer_running(s: Session, since: int, wait_s: float = 3.0) -> bool:
+    """A hammer worker's request ended after ``since`` (the log has a
+    request when it ends, so this waits a little for one)."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        for row in _tail_rows(s.log):
+            if str(row.get("agent", "")).startswith("hw") and row.get("t1", 0) >= since:
+                return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
+
+
 def _start(session: Session, condition: str) -> None:
     session.start(*(["-s", "jsmark-deep"] if condition == "deep" else []))
     if condition == "hammered":
@@ -1260,7 +1294,10 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
                             session.close()
                         session = _session(bench, setup, condition, run_index)
                         _start(session, condition)
+                    started = time.monotonic_ns()
                     samples, wrong = _sample(session, case)
+                    if condition == "hammered" and not wrong and not hammer_running(session, started):
+                        wrong = "the hammer stopped: no worker request reached the model during the case"
                 out.append(score.CaseRun(case.id, f"repl.{case.test}", samples, wrong, condition))
                 bench.log.event("result", cell=f"repl-{condition}", action=case.id, run=run_index, n=len(samples),
                                 time_ms=score.case_time(samples) if samples else None, wrong=wrong)
