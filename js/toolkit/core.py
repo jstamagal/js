@@ -347,6 +347,9 @@ class ToolContext(_turn_settings.ContextSettings):
     tool_ceiling: frozenset[str] | None = None
     agent_id: str = ""
     task_depth: int = 0                   # subagent nesting: 0 on the main turn, parent's + 1 on a child
+    # A subagent's place in its tree (js.toolkit.subagent_budget.Place): the
+    # tree's starts and its own; None on the main turn.
+    subagent_place: Any = field(default=None, repr=False)
     # The context size the turn last measured, in tokens, and whether that
     # number came from the provider's usage rather than an estimate.
     context_tokens: int = 0

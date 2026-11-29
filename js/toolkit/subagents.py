@@ -30,7 +30,7 @@ from ..session_catalog import record_session_start
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
-from . import task_jobs
+from . import subagent_budget, task_jobs
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
@@ -76,12 +76,20 @@ def _tool_count(registry: Any) -> int:
         return 0
 
 
-def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any) -> dict[str, Any]:
-    """What the subagent_start event says of a child about to run: its own
-    model, the effort its requests send, its tools and its session."""
+def _sent_effort(cfg: Any, reasoning: str = "") -> str | None:
+    """The effort a child's requests send: the task call's ``reasoning``,
+    which each turn is told, else what its layers resolve to."""
     from ..runtime import with_login_defaults
 
-    effort = with_login_defaults(cfg, None, None, None).reasoning_effort
+    return reasoning or with_login_defaults(cfg, None, None, None).reasoning_effort
+
+
+def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any,
+                   why: dict[str, Any] | None = None, reasoning: str = "") -> dict[str, Any]:
+    """What the subagent_start event says of a child about to run: its own
+    model, the effort its requests send, its tools and its session, and
+    ``why``: its depth and where its model and effort came from."""
+    effort = _sent_effort(cfg, reasoning)
     session = Path(cfg.session_file)
     saved = session != Path(os.devnull)
     return {
@@ -96,14 +104,98 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, registry: Any) ->
         "tools": _tool_count(registry),
         "session": session_store.chat_label(session) if saved else "",
         "session_file": str(session) if saved else "",
+        **(why or {}),
     }
+
+
+def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "") -> tuple[str, str]:
+    """The model a subagent runs on and where it came from, the first of:
+
+    1. ``model``, the main agent's task call ("task");
+    2. its agent.yaml `model:` ("agent.yaml"), unless SUBAGENT_INHERIT_MODEL;
+    3. the model the parent's turn runs on ("parent"): its /model switch or
+       the model its own start chose included.
+
+    Only the main agent's call names a model (`_prepare_fan_out` refuses one
+    elsewhere), so a tree under one call runs on the model that call chose
+    unless an agent.yaml names its own."""
+    if model:
+        return model, "task"
+    agent_model = getattr(prompt_spec, "model", "") or ""
+    if agent_model and not getattr(parent_cfg, "prefer_inherit", False):
+        return agent_model, "agent.yaml"
+    return parent_cfg.model, "parent"
+
+
+# Where a resolved EFFORT came from, by `login_defaults` layer.
+_EFFORT_LAYER_SOURCE = {"agent default": "agent.yaml", "server": "login", "model": "login"}
+
+
+def _effort_from(cfg: Any, prompt_spec: Any, reasoning: str) -> str:
+    """Where a subagent's effort came from: "task", "env", "flag", "set",
+    "agent.yaml", "parent", or below those "jsrc", "login" or "default"."""
+    if reasoning:
+        return "task"
+    own = getattr(prompt_spec, "reasoning_effort", None) is not None
+    if getattr(cfg, "layer_jsrc", None) is None:
+        return "agent.yaml" if own else "parent"
+    source = login_defaults.sources_of(cfg).get("EFFORT")
+    if source == "agent":
+        return "agent.yaml" if own else "parent"
+    return _EFFORT_LAYER_SOURCE.get(source, source or "default")
+
+
+def _depth_cap(context: Any) -> int:
+    """SUBAGENT_DEPTH_MAX as ``context`` has it."""
+    return int_or_default(getattr(context, "task_max_depth", None),
+                          _settings.default_value("SUBAGENT_DEPTH_MAX"), minimum=1)
+
+
+def _without_fan_out(registry: Any) -> Any:
+    """``registry`` without the tools that start subagents: the surface of a
+    subagent at the deepest level."""
+    keep = frozenset(tool.name for tool in registry.tools if not is_fan_out_handler(tool.handler))
+    return registry if len(keep) == len(registry.tools) else registry.within(keep)
+
+
+def _starts_subagents(registry: Any) -> bool:
+    return any(is_fan_out_handler(tool.handler) for tool in getattr(registry, "tools", ()))
+
+
+def _place_note(total: int, parent: ToolContext, place: subagent_budget.Place, delegates: bool) -> str:
+    """The note a subagent's system prompt opens with: who started it and
+    how many with it, at what depth, and, when it can start subagents, how
+    many it may."""
+    parent_agent = f"`{parent.agent_id}`" if parent.agent_id else ""
+    if parent.task_depth == 0:
+        who = f"the main agent ({parent_agent})" if parent_agent else "the main agent"
+    else:
+        who = f"{parent_agent} at depth {parent.task_depth}" if parent_agent else f"the subagent at depth {parent.task_depth}"
+    budget = ""
+    if delegates:
+        children_max = subagent_budget.children_cap(parent)
+        left = subagent_budget.can_start(place, children_max)
+        limits = []
+        if children_max > 0:
+            limits.append(f"your own cap is {children_max}, SUBAGENT_CHILDREN_MAX")
+        tree_left = place.tree.left()
+        if tree_left is not None:
+            limits.append(f"your tree has {tree_left} of {place.tree.limit} starts left, "
+                          "shared with every agent in it, SUBAGENT_TREE_MAX")
+        budget = " " + snippets.render(
+            "subagent-budget", LEFT="any number of" if left is None else ("no" if left == 0 else f"up to {left}"),
+            LIMITS="; ".join(limits) or "no cap is set").strip()
+    siblings = "" if total <= 1 else f" with {total - 1} other{'s' if total > 2 else ''} in one call"
+    return snippets.render("subagent-place", PARENT=who, SIBLINGS=siblings, DEPTH=place.depth,
+                           DEPTH_MAX=_depth_cap(parent), BUDGET=budget).strip()
 
 
 def _task_text(item: Any) -> str:
     return str(item).strip()
 
 
-def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContext:
+def _child_context(parent: ToolContext, registry: Any, agent: str,
+                   place: subagent_budget.Place | None = None) -> ToolContext:
     # A subagent gets its own kernel (kernel_session stays None) but the
     # parent's per-turn settings, kernel verbosity among them.
     child = ToolContext(cwd=parent.cwd, model=parent.model, **_turn_settings.inherit(parent))
@@ -112,6 +204,7 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
     child.tool_ceiling = parent.tool_ceiling
     child.agent_id = agent
     child.task_depth = parent.task_depth + 1
+    child.subagent_place = place
     return child
 
 
@@ -216,50 +309,38 @@ async def _run_one_task_async(
 
     agent = agent_id
     task_session_id = global_session_id
-    # Validate before reserving a session or changing its latest pointer.
+    # Settle the agent and its model before reserving a session or changing
+    # its latest pointer: an agent that does not load, or a model that does
+    # not route, starts nothing and leaves no chat behind.
+    prompts_dir = paths.agent_dirs(agent, P.config_roots(parent_cfg))
     try:
-        prompt_spec = run_assembly.load_spec(replace(
-            parent_cfg, agent_id=agent,
-            prompts_dir=paths.agent_dirs(agent, P.config_roots(parent_cfg)),
-        ))
+        prompt_spec = run_assembly.load_spec(replace(parent_cfg, agent_id=agent, prompts_dir=prompts_dir))
     except run_assembly.RunNotSettled as exc:
         return f"ERROR could not load agent {agent!r}: {exc}"
-
-    cfg = _agent_cfg(parent_cfg, agent, task_session_id, write_latest=assembly.write_latest)
-
-    # Subagent model precedence:
-    #   tool-call model (main agent wins, unless lock_subagent_model) >
-    #   inherit parent (if prefer_inherit) > agent.yaml primary (`model:`) >
-    #   parent model as fallback.
-    locked = bool(getattr(parent_cfg, "lock_subagent_model", False))
-    if model and not locked:
-        chosen = model
-    elif getattr(parent_cfg, "prefer_inherit", False):
-        chosen = parent_cfg.model
-    elif getattr(prompt_spec, "model", ""):
-        chosen = prompt_spec.model
-    else:
-        chosen = parent_cfg.model
-    if chosen and chosen != cfg.model:
-        cfg = run_assembly.route(cfg, chosen)
+    chosen, model_from = choose_model(parent_cfg, prompt_spec, model)
+    routed = parent_cfg
+    if chosen and chosen != parent_cfg.model:
+        try:
+            routed = run_assembly.route(parent_cfg, chosen)
+        except Exception as exc:  # noqa: BLE001 - a model that does not route is this subagent's error
+            return f"ERROR could not run agent {agent!r} on {chosen!r} (model from {model_from}): {exc}"
     try:
         # The child's tools and persona follow its own model, not the parent's.
-        prompt_spec = run_assembly.for_model(prompt_spec, cfg)
+        prompt_spec = run_assembly.for_model(prompt_spec, replace(routed, agent_id=agent, prompts_dir=prompts_dir))
     except run_assembly.RunNotSettled as exc:
         return f"ERROR could not load agent {agent!r}: {exc}"
-    # The child's own model and agent.yaml settle its login-default settings;
-    # what its agent.yaml leaves out it takes from the parent's agent. An
-    # effort the parent's turn ran with that its layers do not give (a resumed
-    # session's) is the child's agent effort unless its agent.yaml sets one.
-    # Effort precedence for a child, lowest first: its model's login
-    # defaults < the agent layer (the parent agent's or inherited effort, a
-    # resumed one included, replaced by the child's agent.yaml reasoning) <
-    # env < flag < /set. So the operator's env, flag and /set effort beat a
-    # child's agent.yaml.
+
+    cfg = _agent_cfg(routed, agent, task_session_id, write_latest=assembly.write_latest)
+    # Effort, the first of: the main agent's task call `reasoning` (the turn
+    # is told it below); EFFORT from env, a flag or /set (layers above the
+    # agent layer); the child's agent.yaml `reasoning:`; the effort the
+    # parent's turn runs with. The parent's effort is the child's agent-layer
+    # EFFORT, which its agent.yaml replaces; `for_child` moves a resumed
+    # parent's stamp out of the resume layer so it cannot beat agent.yaml.
     cfg = login_defaults.for_child(cfg)
-    ran = getattr(parent_cfg, "reasoning_effort", None)
-    if ran is not None and ran != login_defaults.for_turn(parent_cfg).reasoning_effort:
-        cfg = replace(cfg, layer_agent={**(getattr(cfg, "layer_agent", None) or {}), "EFFORT": ran})
+    parent_effort = getattr(parent_cfg, "reasoning_effort", None)
+    if parent_effort is not None:
+        cfg = replace(cfg, layer_agent={**(getattr(cfg, "layer_agent", None) or {}), "EFFORT": parent_effort})
     cfg = login_defaults.for_turn(login_defaults.with_agent(cfg, prompt_spec, inherit=True))
     if getattr(cfg, "layer_jsrc", None) is None:
         # A Config with no layers resolves nothing: agent.yaml's reasoning is
@@ -271,23 +352,39 @@ async def _run_one_task_async(
     if reasoning:
         # The tool call's reasoning wins, as its model does.
         cfg = replace(cfg, reasoning_effort=reasoning)
+    effort_from = _effort_from(cfg, prompt_spec, reasoning)
+    depth = parent_context.task_depth + 1
+    place = subagent_budget.PLACE.get() or subagent_budget.Place(
+        subagent_budget.Tree(limit=subagent_budget.tree_cap(parent_context), started=1), depth=depth)
     with worker_session(Path(cfg.session_file)):
         prompt_spec = run_assembly.expand(prompt_spec, cfg)
 
         registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
                                         tool_aliases=prompt_spec.tool_aliases)
+        if depth >= _depth_cap(parent_context):
+            registry = _without_fan_out(registry)
+        # Its system prompt opens with where it stands, so the agent's own
+        # prompt stays the last word on its delivery and the task stays the
+        # user message as given. Siblings of one call get the same note.
+        note = _place_note(total, parent_context, place, _starts_subagents(registry))
+        prompt_spec = replace(prompt_spec, system=f"{note}\n\n{prompt_spec.system}")
         system = prompt_spec.system
         sampling = login_defaults.sampling(cfg)
 
-        child_context = _child_context(parent_context, registry, agent)
+        child_context = _child_context(parent_context, registry, agent, place)
         child_context.config = cfg
 
         child_context.usage_chain = (session_key(Path(parent_cfg.session_file), parent_context),
                                      *parent_context.usage_chain)
         child_context.net_label = f"Subagent {idx}"
+        # Why it runs as it does, on its chat's first record and its start event.
+        why = {"depth": depth, "model_from": model_from, "effort_from": effort_from,
+               "tree_started": place.tree.started, "tree_max": place.tree.limit}
         if Path(cfg.session_file) != Path(os.devnull):
             record_session_start(cfg.session_file, cwd=child_context.cwd, agent=agent, model=cfg.model,
-                                 mode="subagent", parent=parent_cfg.session_file)
+                                 provider=cfg.provider_id, mode="subagent", parent=parent_cfg.session_file,
+                                 subagent={**why, "parent_agent": parent_context.agent_id,
+                                           "effort": _sent_effort(cfg, reasoning)})
         telemetry = Telemetry(debug_log=cfg.debug_log)
         chat = Conversation(cfg, system, registry=registry, context=child_context, telemetry=telemetry,
                             run_turn=assembly.turn)
@@ -300,7 +397,7 @@ async def _run_one_task_async(
                 job_worker.session_file = Path(cfg.session_file)
         parent_hooks = parent_context.tool_call_hooks
         parent_approval = parent_context.tool_approval
-        launch = _launch_fields(idx, total, agent, cfg, registry)
+        launch = _launch_fields(idx, total, agent, cfg, registry, why, reasoning)
         opener = window_opener.get()
         window = opener(launch) if opener is not None else None
         # The window it shows in: None with no windows, 0 when none was free.
@@ -538,15 +635,21 @@ def _prepare_fan_out(
 ) -> tuple[str, None] | tuple[None, tuple[list[tuple[int, Any]], Any]]:
     """Validate a task/named-agent call and build (indexed_items, coro_factory).
 
-    Returns ``(error_message, None)`` on a validation/depth failure, else
-    ``(None, (indexed_items, coro_factory))``. Shared verbatim by the sync
-    ``task`` (``-p``/bench) and async ``task_async`` (REPL) paths so
-    the two rails can never drift. Each coroutine takes a slot of the
-    process-wide gate, so subagents at every depth and from every call together
-    never run more than SUBAGENT_WORKERS_MAX at once; a subagent waiting on its
-    own subagents lends them its slot."""
+    Returns ``(error_message, None)`` on a validation, depth or budget
+    failure, else ``(None, (indexed_items, coro_factory))``. Shared verbatim
+    by the sync ``task`` (``-p``/bench) and async ``task_async`` (REPL) paths
+    so the two rails can never drift. ``agent_id`` empty is SUBAGENT_AGENT.
+    The call's starts are reserved in the caller's tree (`subagent_budget`)
+    once it is valid. Each coroutine takes a slot of the process-wide gate,
+    so subagents at every depth and from every call together never run more
+    than SUBAGENT_WORKERS_MAX at once; a subagent waiting on its own
+    subagents lends them its slot. ``coro_factory.places`` holds each new
+    subagent's `subagent_budget.Place` by index."""
+    agent_id = agent_id or default_agent(context)
     if not agent_id:
-        return "ERROR: task requires agent_id", None
+        return "ERROR: task requires agent_id (SUBAGENT_AGENT is empty)", None
+    if (model or reasoning) and not offers_model(context):
+        return _model_refusal(context), None
     if not isinstance(tasks, list):
         return "ERROR: task tasks must be a list of strings", None
     if any(not isinstance(item, str) for item in tasks):
@@ -561,8 +664,7 @@ def _prepare_fan_out(
             None,
         )
 
-    default_depth = _settings.default_value("SUBAGENT_DEPTH_MAX")
-    max_depth = int_or_default(context.task_max_depth, default_depth, minimum=1)
+    max_depth = _depth_cap(context)
     if context.task_depth >= max_depth:
         return f"ERROR: task recursion depth limit reached ({max_depth})", None
 
@@ -579,18 +681,21 @@ def _prepare_fan_out(
     worker = _run_one_task_async if assembly.worker is None else assembly.worker
     # With no chat to file it under, the run is a chat of its own, kind `task`.
     parent_cfg = context.config or config_factory(save_session=True, chat_kind="task")
-    # Honor the subagent-model lock at every depth: when locked, rebuild the
-    # nested registry without the `model_override` flag so the task tool's
-    # `model` param is gone from the schema/description, not just ignored
-    # (mirrors run_assembly.registry_for).
-    reg_flags = () if getattr(parent_cfg, "lock_subagent_model", False) else ("model_override",)
-    full_registry = registry_factory(getattr(parent_cfg, "prompt_roots", None), flags=reg_flags)
+    # The registry the new subagents select from. Their task and agent tools
+    # offer no model or reasoning: only the main agent's do (`offers_model`).
+    full_registry = registry_factory(getattr(parent_cfg, "prompt_roots", None), flags=())
     total = len(normalized_items)
     limit = _subagent_worker_cap(context)
+    tree, parent_place, refused = subagent_budget.reserve(context, total)
+    if refused is not None:
+        return refused, None
+    places = {idx: subagent_budget.Place(tree, depth=context.task_depth + 1, parent=parent_place)
+              for idx in range(1, total + 1)}
 
     def _coro(idx: int, item: Any):
         async def _gated() -> str:
             _LAUNCH_KIND.set(kind)
+            subagent_budget.PLACE.set(places[idx])
             await subagent_gate.GATE.acquire(limit)
             slot = subagent_gate.Slot(limit)
             subagent_gate.SLOT.set(slot)
@@ -607,14 +712,40 @@ def _prepare_fan_out(
 
         return _gated()
 
+    _coro.places = places  # type: ignore[attr-defined]
     indexed_items = [(idx, item) for idx, item in enumerate(normalized_items, 1)]
     return None, (indexed_items, _coro)
 
 
-def _assemble_task_results(results: list[str | None], agent_id: str, session_id: str | None) -> str:
+def default_agent(context: ToolContext) -> str:
+    """SUBAGENT_AGENT as ``context`` has it: the agent a task call runs when it
+    names none."""
+    raw = getattr(context, "subagent_agent", None)
+    if not isinstance(raw, str):
+        raw = _settings.default_value("SUBAGENT_AGENT")
+    return str(raw or "").strip()
+
+
+def offers_model(context: ToolContext) -> bool:
+    """Whether ``context``'s task calls may name a model and effort: the main
+    agent's (depth 0), unless SUBAGENT_MODEL_LOCK."""
+    return context.task_depth == 0 and not getattr(context.config, "lock_subagent_model", False)
+
+
+def _model_refusal(context: ToolContext) -> str:
+    why = ("SUBAGENT_MODEL_LOCK is on" if context.task_depth == 0
+           else "only the main agent picks a subagent's model and effort")
+    return (f"ERROR: model and reasoning cannot be set here: {why}. Call again without them; "
+            "the subagents run on the model and effort of the agent that starts them, "
+            "unless their agent.yaml names its own.")
+
+
+def _assemble_task_results(results: list[str | None], agent_id: str, session_id: str | None,
+                           places: dict[int, subagent_budget.Place] | None = None) -> str:
     """One task returns the worker's text verbatim, so an agent whose contract is
     "reply with exactly X" round-trips. A fan-out is numbered in task order under
-    one header."""
+    one header, with a line naming the workers that started subagents of
+    their own (``places``)."""
     filled = [result if result is not None else "ERROR worker did not return" for result in results]
     if len(filled) == 1:
         return filled[0]
@@ -622,7 +753,9 @@ def _assemble_task_results(results: list[str | None], agent_id: str, session_id:
     header = f"TASK_RESULTS agent={agent_id}"
     if session_id:
         header += f" session_id={session_id}"
-    return "\n\n".join([header, *numbered])
+    below = task_jobs.fan_out_line({f"worker {idx}": place.below for idx, place in (places or {}).items()},
+                                   next(iter(places.values())).tree if places else None)
+    return "\n\n".join([header, *([below] if below else []), *numbered])
 
 
 def _flag(raw: Any) -> bool:
@@ -663,6 +796,7 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
         indexed_items, coro_factory,
         lambda results: _assemble_task_results(results, agent_id, session_id),
         agent_id=agent_id,
+        places=getattr(coro_factory, "places", None),
         depth=context.task_depth,
         owner=context.task_owner,
         results_dir=context.tool_results_dir,
@@ -671,7 +805,18 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
         on_done=context.invalidate_search_cache,
         on_loop=on_loop,
     )
-    return task_jobs.started_text(job, pollable=_pollable(context), comes_back=_when_idle(context) if _results_come_back(context) else None)
+    return task_jobs.started_text(job, pollable=_pollable(context),
+                                  comes_back=_when_idle(context) if _results_come_back(context) else None,
+                                  left=_left(context))
+
+
+def _left(context: ToolContext) -> int | None:
+    """How many more subagents a subagent's context may start; None for the
+    main agent, or when nothing caps it."""
+    place = context.subagent_place
+    if context.task_depth == 0 or place is None:
+        return None
+    return subagent_budget.can_start(place, subagent_budget.children_cap(context))
 
 
 def _results_come_back(context: ToolContext) -> bool:
@@ -801,7 +946,7 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
         elif action == "wait":
             task_jobs.wait(job, _wait_limit(timeout))
         return task_jobs.report(job, action, was_running=was_running)
-    agent_id = str(agent_id).strip()
+    agent_id = str(agent_id or "").strip() or default_agent(context)
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
     error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind)
@@ -814,7 +959,7 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
     # A subagent runs with its own ToolContext and can write anything under any
     # root, so the parent's memoized fs_search results are no longer trustworthy.
     context.invalidate_search_cache()
-    return _assemble_task_results(results, agent_id, session_id)
+    return _assemble_task_results(results, agent_id, session_id, getattr(coro_factory, "places", None))
 
 
 task._js_fan_out = True  # type: ignore[attr-defined]
@@ -860,7 +1005,7 @@ async def task_async(
             async with subagent_gate.lend_slot() if limit is None else nullcontext():
                 await task_jobs.wait_async(job, limit)
         return task_jobs.report(job, action, was_running=was_running)
-    agent_id = str(agent_id).strip()
+    agent_id = str(agent_id or "").strip() or default_agent(context)
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
     error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind)
@@ -872,7 +1017,7 @@ async def task_async(
     async with subagent_gate.lend_slot():
         results = await _fan_out_async(indexed_items, coro_factory)
     context.invalidate_search_cache()
-    return _assemble_task_results(results, agent_id, session_id)
+    return _assemble_task_results(results, agent_id, session_id, getattr(coro_factory, "places", None))
 
 
 def is_fan_out_handler(handler: Any) -> bool:
@@ -907,7 +1052,8 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
     )
 
 
-def named_agent_tool(agent_id: str, description: str | None = None) -> Tool:
+def named_agent_tool(agent_id: str, description: str | None = None,
+                     flags: tuple[str, ...] = ("model_override",)) -> Tool:
     def run_named_agent(tasks: list[Any], model: str = "", reasoning: str = "",
                         background: bool | None = None, context: ToolContext | None = None) -> str:
         return _run_task(tasks, agent_id, None, model, background, "run", None, None, context, reasoning,
@@ -919,18 +1065,15 @@ def named_agent_tool(agent_id: str, description: str | None = None) -> Tool:
     run_named_agent._js_agent_id = agent_id  # type: ignore[attr-defined]
 
     text = description or (
-        snippets.substitute(load_description("named_agent"), {"AGENT_ID": agent_id})
+        snippets.substitute(load_description("named_agent", flags=flags), {"AGENT_ID": agent_id})
     )
-    return Tool(
-        agent_id,
-        text,
-        run_named_agent,
-        {"tasks": {"type": "array", "items": {"type": "string"}, "description": load_parameter_description('named_agent', 'tasks')},
-         "model": {"type": "string", "description": load_parameter_description('named_agent', 'model')},
-         "reasoning": {"type": "string", "description": load_parameter_description('named_agent', 'reasoning')},
-         "background": {"type": "boolean", "description": load_parameter_description('named_agent', 'background')}},
-        required=("tasks",),
-    )
+    params: dict[str, Any] = {
+        "tasks": {"type": "array", "items": {"type": "string"}, "description": load_parameter_description('named_agent', 'tasks')}}
+    if "model_override" in flags:
+        params["model"] = {"type": "string", "description": load_parameter_description('named_agent', 'model')}
+        params["reasoning"] = {"type": "string", "description": load_parameter_description('named_agent', 'reasoning')}
+    params["background"] = {"type": "boolean", "description": load_parameter_description('named_agent', 'background')}
+    return Tool(agent_id, text, run_named_agent, params, required=("tasks",))
 
 
 def _task_params(flags: tuple[str, ...]) -> dict:
@@ -950,11 +1093,23 @@ def _task_params(flags: tuple[str, ...]) -> dict:
     return params
 
 
-def tools(flags: tuple[str, ...] = ("model_override",)) -> tuple[Tool, ...]:
+def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
+    """The task description's list of the agents for delegated work."""
+    if not agents:
+        return "No agent has a description; leave `agent_id` unset."
+    return "\n".join(f"- `{agent_id}`: {text}" for agent_id, text in agents)
+
+
+def tools(flags: tuple[str, ...] = ("model_override",),
+          agents: tuple[tuple[str, str], ...] = ()) -> tuple[Tool, ...]:
+    """The task tool. ``agents`` is (agent id, description) of each agent
+    whose agent.yaml describes it (`registry.agent_catalog`), listed in its
+    description as the agents for delegated work."""
+    text = snippets.substitute(load_description("task", flags=flags), {"AGENT_LIST": _agent_list(agents)})
     return (
         Tool(
             "task",
-            load_description("task", flags=flags),
+            text,
             task,
             _task_params(flags),
             presentation=Presentation(key=("agent_id",)),

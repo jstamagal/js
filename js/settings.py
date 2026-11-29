@@ -299,6 +299,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("PARALLEL_RESULTS_MAX", "int", group="limits"),
     SettingSpec("SUBAGENT_DEPTH_MAX", "int", group="limits"),
     SettingSpec("SUBAGENT_WORKERS_MAX", "int", group="limits"),
+    SettingSpec("SUBAGENT_TREE_MAX", "int", group="limits"),
+    SettingSpec("SUBAGENT_CHILDREN_MAX", "int", group="limits"),
     # --- swarm ---
     SettingSpec("SWARM_ACTIVE_MAX", "int", group="shell"),
     SettingSpec("SWARM_PROCESSES", "int", group="shell"),
@@ -371,6 +373,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("COMPACTION_HINT_COMMAND", "str",
                 empty=EMPTY_NONE, group="compaction"),
     # --- subagents ---
+    SettingSpec("SUBAGENT_AGENT", "str", group="subagents"),
     SettingSpec("SUBAGENT_INHERIT_MODEL", "bool",
                 empty=EMPTY_OFF, group="subagents"),
     SettingSpec("SUBAGENT_MODEL_LOCK", "bool",

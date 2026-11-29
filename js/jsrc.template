@@ -333,16 +333,26 @@
 # A subagent waiting on its own subagents does not count.
 #set SUBAGENT_WORKERS_MAX 8
 
+# Most subagents one task call of the main agent leads to in all: its own
+# workers plus everything they start. 0: no limit.
+#set SUBAGENT_TREE_MAX 12
+
+# Most subagents one subagent may start over its run. 0: no limit.
+#set SUBAGENT_CHILDREN_MAX 2
+
 # When background subagents finish while the main agent sits idle, start a
 # turn that hands it their result, instead of waiting for your next line.
 # In js -p the run keeps going until every background result is in.
 #set SUBAGENT_WAKE on
 
-# Subagents run on your current model instead of the one their own agent
-# names.
+# The agent a task call runs when the model names none.
+#set SUBAGENT_AGENT worker
+
+# Subagents run on the model of the agent that started them even when
+# their own agent names a model.
 #set SUBAGENT_INHERIT_MODEL off
 
-# Stop the model from choosing which model a subagent runs on.
+# Stop the model from choosing which model and effort a subagent runs on.
 #set SUBAGENT_MODEL_LOCK off
 
 # In a swarm, how many agents may be in the middle of a turn at the same

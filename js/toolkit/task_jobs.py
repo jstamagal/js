@@ -59,6 +59,8 @@ class Worker:
         # Set by the subagent's turn once it has them.
         self.session_file: Path | None = None
         self.messages: list[dict] | None = None
+        # Its place in its tree (subagent_budget.Place): what it has started.
+        self.place: Any = None
         # Lines sent to it while it runs, read at its next tool boundary, or
         # as a turn of their own when it makes no more tool calls.
         self.inbox: list[str] = []
@@ -127,6 +129,9 @@ class Worker:
             if len(tail) > POLL_TEXT_CHARS:
                 tail = "..." + tail[-POLL_TEXT_CHARS:]
             lines.append("  latest text: " + tail.replace("\n", "\n  "))
+        below = getattr(self.place, "below", 0)
+        if below:
+            lines.append(f"  started {below} subagent(s) of its own")
         if self.inbox:
             lines.append(f"  {len(self.inbox)} message(s) waiting for its next model call")
         if self.session_file is not None:
@@ -152,10 +157,27 @@ def claim_worker() -> Worker | None:
     return worker
 
 
+def fan_out_line(below: dict[str, int], tree: Any) -> str:
+    """What a parent hears of the subagents its workers started: ``below``
+    is how many each worker (by label) started under it, ``tree`` its
+    `subagent_budget.Tree`. "" when none started any."""
+    started = {label: n for label, n in below.items() if n}
+    if not started:
+        return ""
+    each = ", ".join(f"{label} {n}" for label, n in started.items())
+    held = ""
+    if tree is not None:
+        cap = f" of {tree.limit} (SUBAGENT_TREE_MAX)" if tree.limit > 0 else ""
+        held = f"; the tree holds {tree.started}{cap}"
+    return f"Its workers started {sum(started.values())} subagent(s) of their own ({each}){held}."
+
+
 class TaskJob:
     def __init__(self, job_id: str, agent_id: str, count: int, depth: int, result_path: Path,
-                 owner: str = "") -> None:
+                 owner: str = "", places: dict[int, Any] | None = None) -> None:
         self.id = job_id
+        # Each worker's subagent_budget.Place by index, when the fan-out has them.
+        self.places = dict(places or {})
         self.owner = owner
         self.agent_id = agent_id
         self.count = count
@@ -181,6 +203,13 @@ class TaskJob:
 
     def cancelled(self) -> bool:
         return self.future.cancelled()
+
+    def fan_out(self) -> str:
+        """`fan_out_line` for this job's workers."""
+        if not self.places:
+            return ""
+        return fan_out_line({f"{self.id}.{idx}": place.below for idx, place in sorted(self.places.items())},
+                            next(iter(self.places.values())).tree)
 
     def result(self) -> str:
         return self.future.result()
@@ -316,6 +345,7 @@ def start(
     on_loop: bool = False,
     schedule: Callable | None = None,
     label: str = "",
+    places: dict[int, Any] | None = None,
 ) -> TaskJob:
     """Start the fan-out in the background and return its job at once.
 
@@ -326,8 +356,10 @@ def start(
     """
     job_id = _next_id()
     result_path = (paths.tool_results_dir() if results_dir is None else results_dir) / f"task-{job_id}-{secrets.token_hex(4)}.txt"
-    job = TaskJob(job_id, agent_id, len(indexed_items), depth, result_path, owner)
+    job = TaskJob(job_id, agent_id, len(indexed_items), depth, result_path, owner, places)
     job.workers = [Worker(job, idx, str(item)) for idx, item in indexed_items]
+    for worker in job.workers:
+        worker.place = job.places.get(worker.index)
 
     async def run_all() -> str:
         results: list[str | None] = [None] * len(indexed_items)
@@ -408,11 +440,13 @@ def start(
     return job
 
 
-def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None = None) -> str:
+def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None = None,
+                 left: int | None = None) -> str:
     """What a call that starts ``job`` returns. ``pollable`` says the caller
     has the `task` tool to watch and talk to it with. ``comes_back``, when
     the result is handed to the caller on its own so it does not wait on it,
-    says how it reaches an idle caller ("starts a new turn when you are idle")."""
+    says how it reaches an idle caller ("starts a new turn when you are idle").
+    ``left`` is how many more subagents the caller may start, when capped."""
     plural = 'subagent' if job.count == 1 else 'subagents'
     handles = ", ".join(w.handle for w in job.workers)
     lines = [f'task {job.id} started: {job.count} {plural} of agent `{job.agent_id}` ({handles}), running while you work.']
@@ -423,6 +457,8 @@ def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None 
         lines.append(f'When it finishes its result comes to you in a <js-reminder>: it reaches you at your next tool call, or {comes_back}. Do not wait for it; if you have nothing else to do, end your turn. It is also written to {job.result_path}.')
     else:
         lines.append(f'When it finishes its result is written to {job.result_path}; poll or wait on it to read it.')
+    if left is not None:
+        lines.append(f'You may start {left} more subagent(s).')
     lines.append(f'HANDLE {job.id} RUNNING')
     return "\n".join(lines)
 
@@ -455,6 +491,7 @@ def report(job: TaskJob, action: str, *, was_running: bool = False) -> str:
         return "\n".join([
             f'task {job.id} still running after {job.elapsed():.0f}s ({job.workers_done} of {job.count} done).',
             *(w.report() for w in job.workers),
+            *([job.fan_out()] if job.fan_out() else []),
             f'HANDLE {job.id} RUNNING',
         ])
     job.delivered = True
@@ -462,7 +499,8 @@ def report(job: TaskJob, action: str, *, was_running: bool = False) -> str:
         return f'task {job.id} was cancelled after {job.elapsed():.0f}s; it has no result'
     where = f'; the result is also at {job.result_path}' if job.saved else ""
     prefix = f'task {job.id} had already finished' if action == 'kill' else f'task {job.id} finished'
-    return f'{prefix} after {job.elapsed():.0f}s{where}\n{job.result()}'
+    fan_out = f'\n{job.fan_out()}' if job.fan_out() else ''
+    return f'{prefix} after {job.elapsed():.0f}s{where}{fan_out}\n{job.result()}'
 
 
 def wait(job: TaskJob, timeout: float | None) -> None:
@@ -551,7 +589,8 @@ def completion_notes(
             results_left -= 1
         job.delivered = True
         notes.append(
-            snippets.render('background-task-finished', ID=job.id, AGENT=job.agent_id, COUNT=job.count, TASK_LABEL='task' if job.count == 1 else 'tasks', SECONDS=format(job.elapsed(), '.0f'), LOCATION=where, HANDLE=job.id, RESULT=result)
+            snippets.render('background-task-finished', ID=job.id, AGENT=job.agent_id, COUNT=job.count, TASK_LABEL='task' if job.count == 1 else 'tasks', SECONDS=format(job.elapsed(), '.0f'), LOCATION=where, HANDLE=job.id, RESULT=result,
+                            FAN_OUT=f' {job.fan_out()}' if job.fan_out() else '')
         )
     _prune()
     return notes

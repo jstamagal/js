@@ -567,9 +567,13 @@ Runs one or more subagent tasks.
 Parameters:
 
 - `tasks`: list of strings; required to start workers
-- `agent_id`: worker agent id; required to start workers
+- `agent_id`: worker agent id; without it the call runs `SUBAGENT_AGENT`
+  (stock `worker`). The description lists the agents whose `agent.yaml` has a
+  `description:`
 - `session_id`: optional child session id
-- `model`: optional model override (absent when `SUBAGENT_MODEL_LOCK` is on)
+- `model`, `reasoning`: optional model and effort for the workers and what
+  they start; only on the main agent's tool, and absent when
+  `SUBAGENT_MODEL_LOCK` is on
 - `background`: return a handle at once while the workers keep running
 - `action`: `run` (default), `poll`, `wait` or `kill`
 - `handle`: the background task for `poll`/`wait`/`kill`; defaults to the

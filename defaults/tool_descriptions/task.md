@@ -8,8 +8,7 @@ directly to the operator; you must synthesize it in your final response.
 When to use:
 - Open-ended searches that may require multiple search/read rounds.
 - Independent investigations that can happen concurrently.
-- Specialized work where `agent_id` should load another persona and tool
-  surface.
+- Specialized work one of the agents below is described for.
 - Verification, research, or codebase exploration that is separable from your
   main editing path.
 
@@ -34,25 +33,49 @@ When not to use:
 {{/unless}}
 - Simple tasks that you can complete with one or two direct tool calls.
 
+Which agent:
+- Leave `agent_id` unset for ordinary delegated work: the worker is then the
+  agent the SUBAGENT_AGENT setting names, stock `worker`, a lean agent built
+  for one delegated job that reports back to you.
+- Name another agent only when its description below fits the job better.
+  Do not pass your own agent id: an agent written for a chat with the
+  operator is the wrong persona for a worker.
+- The agents described for delegated work:
+
+{{AGENT_LIST}}
+
 Inputs:
 - `tasks` is required to start workers and should contain clear, detailed,
   self-contained prompts.
 - Each task is a string prompt.
-- `agent_id` is required to start workers and selects the worker persona and
-  selected tools.
+- `agent_id` is optional and selects the worker persona and its tools.
 - Workers inherit the parent turn's effective configuration and shared instruction
   files; worker persona and model-selection rules still apply.
 - `session_id` resumes a worker session. When resumed, the worker keeps previous
   context. When omitted, a fresh worker session is created.
 - `tasks` is what the worker reads. The worker's routing — model, reasoning,
   agent_id, session_id — rides the fields, never the prose.
+
+Model and effort:
+- A worker runs on its agent.yaml `model:` when it names one, else on the model
+  your turn runs on; its effort is its agent.yaml `reasoning:` when it names
+  one, else yours. EFFORT the operator set by env, flag or /set beats its
+  agent.yaml.
 <!--if:model_override-->
-- `model` overrides the model the worker runs on. Leave it unset by default — the
-  worker uses its configured model. ONLY set it when the operator explicitly asks
-  for behavior the agent isn't configured for; do not pick a model on your own.
-- `reasoning` sets the worker's reasoning effort, like `-r`. Same rule: set it
-  only when the operator names an effort.
+- `model` and `reasoning` override both for the workers this call starts and,
+  through them, for every subagent they start. Leave them unset by default.
+  ONLY set them when the operator explicitly names a model or effort; do not
+  pick one on your own.
 <!--endif-->
+
+Nesting and budget:
+- A worker that has the task tool may start subagents of its own, within
+  SUBAGENT_DEPTH_MAX levels. Everything one call of the main agent starts is
+  one tree, held to SUBAGENT_TREE_MAX subagents in all; each subagent may
+  start at most SUBAGENT_CHILDREN_MAX. A call past either is refused with
+  what is left.
+- A worker is told at its start where it stands and how many it may start.
+  When its workers started subagents, the result says how many.
 
 Parallelism:
 - Multiple tasks inside one `task` call run concurrently with a bounded worker
@@ -114,7 +137,7 @@ Failure behavior:
   creating/resuming its session.
 - One worker failure returns that worker's error without discarding sibling
   results.
-- A task recursion limit prevents unbounded worker spawning.
+- The depth limit and the tree budget prevent unbounded worker spawning.
 - A call that waits for its workers is not a controllable
   task; its progress is visible only through streamed child tool activity and
   the final result.
@@ -127,8 +150,7 @@ run starts workers; list, poll, kill and send act on your tasks by handle; wait 
 
 ### agent_id
 
-Worker agent ID. Use the full name for a nested agent, e.g. `meta:workflow-creator`.
-Loads that agent's persona and selected tools.
+Worker agent ID; leave unset for the stock worker (SUBAGENT_AGENT). Name one of the agents described above only when it fits the job better. Use the full name for a nested agent, e.g. `meta:workflow-creator`.
 
 ### background
 
@@ -144,11 +166,11 @@ What send says to the worker.
 
 ### model
 
-Model for the subagent(s), same string as --model. Set it when the operator names one; omit otherwise.
+Model for the subagent(s) and everything they start, same string as --model. Set it only when the operator names one; omit otherwise.
 
 ### reasoning
 
-Reasoning effort for the subagent(s): minimal, low, medium, high, xhigh or max. Set it when the operator names one; omit otherwise.
+Reasoning effort for the subagent(s) and everything they start: minimal, low, medium, high, xhigh or max. Set it only when the operator names one; omit otherwise.
 
 ### session_id
 

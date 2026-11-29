@@ -10,8 +10,13 @@ while they run.
 Agents are created using prompt directories under `defaults/agents/` (for bundled agents)
 or `.js/etc/agents/` (for project/global agents), with an `agent.yaml` manifest
 declaring `tools:` (`noun:modifier` entries, see
-[tool-system.md](tool-system.md)) and optional `model:`, `reasoning:` and
-`max_tokens:` overrides.
+[tool-system.md](tool-system.md)) and optional `description:`, `model:`,
+`reasoning:` and `max_tokens:`.
+
+`description:` is one line on what job the agent suits. The `task` tool's
+description lists every agent that has one (`registry.agent_catalog`), and
+`js --list-agents` prints it beside the name; an agent without one is not
+offered for delegated work.
 
 ## Generic `task`
 
@@ -20,14 +25,17 @@ Schema:
 ```json
 {
   "tasks": ["inspect the runtime loop", "inspect the registry"],
-  "agent_id": "slim",
+  "agent_id": "worker",
   "session_id": "optional-session"
 }
 ```
 
 Rules:
 
-- `agent_id` is required to start workers.
+- `agent_id` is optional: a call without one runs the agent `SUBAGENT_AGENT`
+  names, stock `worker` (`defaults/agents/worker/`), a lean agent for one
+  delegated job that answers the agent that started it and has no tool to
+  start subagents. With `SUBAGENT_AGENT` empty the call is refused.
 - Each directory name in an agent ID uses letters, digits, underscores and
   hyphens. Join nested names with a colon, e.g. `"agent_id": "meta:workflow-creator"`.
 - `tasks` must be a list of strings.
@@ -35,9 +43,11 @@ Rules:
 - `session_id` is optional, takes a single task, and resumes that worker agent
   session.
 - A session with an active worker refuses another concurrent run.
-- Recursive task depth defaults to `2` and is set by `SUBAGENT_DEPTH_MAX` in
-  config or `--extra SUBAGENT_DEPTH_MAX=N`. (There is no `JS_TASK_MAX_DEPTH`
-  env var.)
+- Depth: the main agent is depth 0 and the workers it starts depth 1. A
+  context at depth N may start subagents while N is below
+  `SUBAGENT_DEPTH_MAX` (stock 2), so stock lets the main agent's workers start
+  subagents once. A subagent at the deepest level gets no `task` or agent
+  tools (`subagents._without_fan_out`).
 
 ## Direct Agent Tools
 
@@ -53,8 +63,9 @@ The `slim` agent can be called directly as a tool.
 ```
 
 Direct tools call the same task implementation with the agent id fixed. They
-expose `tasks`, `model` and `reasoning`; they do not expose `agent_id` or
-`session_id`.
+expose `tasks` and `background`, and `model` and `reasoning` where the `task`
+tool does (the main agent, `SUBAGENT_MODEL_LOCK` off); they do not expose
+`agent_id` or `session_id`.
 
 For nested agents, use a double underscore between directory names in the
 tool name. An `agent.yaml` entry of `meta__workflow-creator:eager` exposes
@@ -77,9 +88,41 @@ There are two layers of parallelism:
 process: every depth, every `task` call, foreground and background together.
 Past the cap a subagent waits for a slot. A subagent blocked on its own
 foreground `task` call (or on `action="wait"`) lends its slot to its children
-and takes one back when they are done, so with `SUBAGENT_DEPTH_MAX 4` and
-`SUBAGENT_WORKERS_MAX 4` the tree can grow to 4 + 16 + 64 + 256 subagents but
-no more than 4 of them work at the same time.
+and takes one back when they are done. It caps how many run at once, not how
+many start.
+
+## Fan-out Budget
+
+How many start is held per tree (`js/toolkit/subagent_budget.py`). A tree is
+one `task` call of the main agent and everything below it: its workers and
+every subagent they start, at any depth.
+
+- `SUBAGENT_TREE_MAX` (stock 12): the most subagents one tree holds, its own
+  workers included. The main agent's call is never refused by it; its
+  workers count, and what they leave is what all of them may start between
+  them.
+- `SUBAGENT_CHILDREN_MAX` (stock 2): the most subagents one subagent starts
+  over its run, all its calls together.
+
+0 is no cap for either. A start is reserved in `_prepare_fan_out` before the
+subagents run, under the tree's lock; a call that asks for more than is left
+is refused with what is left. Each subagent's context carries its
+`subagent_budget.Place` (tree, depth, parent's place, how many it started,
+how many run below it).
+
+What a subagent is told: its system prompt opens with the `subagent-place`
+snippet (who started it and with how many others, its depth, that its answer
+goes back to its parent) and, when it has a tool that starts subagents, the
+`subagent-budget` snippet (how many it may start and why). It opens the prompt
+so the agent's own prompt stays the last word on its delivery, and siblings
+of one call get the same text. A subagent's background start says how many it
+may still start.
+
+What the parent hears: a poll lists, per worker, how many subagents it
+started of its own; a poll, wait or completion note of a job, and the
+`TASK_RESULTS` header of a fan-out that waited, carry one line naming the
+workers that started subagents and what the tree holds
+(`task_jobs.fan_out_line`).
 
 Result order is stable. Output is returned in the order of the input task list.
 
@@ -106,6 +149,9 @@ typed in it (user guide, "Windows").
 The kind is `task`, `named agent` or `background task`. Model, effort, tool
 count and session are the child's own, after its `agent.yaml` and the tool
 call's `model`/`reasoning` are applied; the effort is what its requests send.
+The event also carries `depth`, `model_from` and `effort_from` (below) and the
+tree's `tree_started` and `tree_max`; the child chat's first record holds the
+same under `subagent`, with its provider, effort and the parent's agent.
 The end line says `ok`, `error` or `cancelled`. The lines are the output
 events `subagent_start` and `subagent_end` (`js/output.py`), formatted through
 the `SUBAGENT_STARTED` and `SUBAGENT_FINISHED` entries. Swarm agents run on
@@ -170,8 +216,9 @@ What exists today:
 - prompt-directory agents under stock `defaults/agents/`, global
   `~/.js/etc/agents/` and project `.js/etc/agents/`.
 - generated direct tools for prompt directories.
-- bundled prompt dirs in `defaults/agents/`: `cleanup`, `commit`,
-  `defaultagent`, `slim`, and the media prompt writers used by `js generate`.
+- bundled prompt dirs in `defaults/agents/`: `worker` (the stock
+  `SUBAGENT_AGENT`), `cleanup`, `commit`, `defaultagent`, `slim`, and the
+  media prompt writers used by `js generate`.
 - built-in CLI mode: commit, exposed as a prompt-directory agent and a
   `js --commit` wrapper.
 - `js cleanup` runs its rules as code, then the `cleanup` agent only to describe
@@ -278,13 +325,27 @@ Not implemented:
 
 ## Endpoint And Model Overrides
 
-Subagents choose a model in this order:
+A subagent's model is the first of (`subagents.choose_model`):
 
-1. the `task` tool's `model` argument, if the operator has not set
-   `SUBAGENT_MODEL_LOCK`;
-2. the parent turn's current model, when `SUBAGENT_INHERIT_MODEL` is true;
-3. the child agent's `agent.yaml` `model:`;
-4. the parent model as the fallback, also when `model: inherit`.
+1. the `task` call's `model` (`model_from` "task");
+2. its `agent.yaml` `model:` ("agent.yaml"), unless `SUBAGENT_INHERIT_MODEL`
+   is on;
+3. the model the parent's turn runs on ("parent"), also when `model:
+   inherit`: the main agent's live model after a `/model` switch, or a
+   subagent's own, whatever chose it.
+
+Its effort is the first of: the task call's `reasoning` ("task"); `EFFORT`
+from env, a flag or `/set` ("env", "flag", "set"); its `agent.yaml`
+`reasoning:` or its matching model profile's ("agent.yaml"); the effort the
+parent's turn runs with ("parent"). The parent's effort is the child's
+agent-layer `EFFORT`, which its `agent.yaml` replaces.
+
+Only the main agent's `task` and agent tools offer `model` and `reasoning`,
+and only with `SUBAGENT_MODEL_LOCK` off; elsewhere a call that passes one is
+refused. So a tree under one call runs on the model and effort that call
+chose, or the main agent's own, except where an `agent.yaml` names its own.
+The model is routed before the child's chat is claimed: a model that does not
+route starts nothing.
 
 Put agent defaults in the prompt directory's `agent.yaml`:
 
@@ -300,7 +361,7 @@ tools:
 ```
 
 `reasoning:` sets the child default independently of the model. `off`
-explicitly disables reasoning; omitting it inherits the parent/provider setting.
+explicitly disables reasoning; omitting it inherits the parent's effort.
 `model: inherit` and `reasoning: inherit` say the inheriting out loud: each
 means the same as leaving the key out.
 A child's `reasoning:` beats the effort it would inherit (the parent agent's,
@@ -316,10 +377,11 @@ and `--bench` apply `model:` and `reasoning:`; `--commit` applies `model:`
 only. In those three a configured non-default `MODEL` also leaves the
 manifest model unused.
 
-`SUBAGENT_MODEL_LOCK = true` (`Config.lock_subagent_model`) removes the `task`
-tool's `model` parameter from both the model-facing description and the JSON
-schema. The child can still use its own manifest `model:`; the parent model
-just cannot override it through a tool call.
+`SUBAGENT_MODEL_LOCK = true` (`Config.lock_subagent_model`) removes the
+`model` and `reasoning` parameters of the `task` and agent tools from both the
+model-facing description and the JSON schema. The child can still use its own
+manifest `model:`; the parent model just cannot override it through a tool
+call.
 
 Do not expose raw endpoint URLs as normal model tool arguments unless the goal
 is explicitly to let the model route traffic.

@@ -254,6 +254,7 @@ def test_reset_drops_the_reminder_for_tasks_of_the_old_conversation(workers, ctx
 def test_finished_subagent_tasks_do_not_pile_up(workers, ctx):
     workers.release.set()
     child = _subagent_ctx()
+    child.subagent_tree_max = child.subagent_children_max = 0  # no cap on how many it starts
     for _ in range(task_jobs.KEEP_FINISHED_JOBS + 4):
         handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=child))
         _job(handle, child).future.result(timeout=5)

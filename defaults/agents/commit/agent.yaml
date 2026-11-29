@@ -1,3 +1,4 @@
+description: Commits all the uncommitted work in one directory as a clean, well-split git history; give it the target directory. Runs on its own model.
 model: deepseek/deepseek-v4-flash   # commitbot floor — a weak local default once reverted files mid-split and lost work
 tools:
   - read:eager

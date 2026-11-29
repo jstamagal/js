@@ -118,6 +118,7 @@ def record_session_start(
     branched_from: dict[str, Any] | None = None,
     ts: float | None = None,
     chat: bool = False,
+    subagent: dict[str, Any] | None = None,
 ) -> None:
     """Append non-message session start metadata to a conversation JSONL file.
 
@@ -127,7 +128,10 @@ def record_session_start(
     is the session file a subagent run belongs to, recorded as `parent_session`
     by its path under the sessions directory (`session_store.link_name`);
     *branched_from* is `{"session": <parent link name>, "message": <message id>}`.
-    *chat* records `"chat": true` for a --chat run."""
+    *chat* records `"chat": true` for a --chat run. *subagent* is a subagent
+    run's place and why it runs as it does: its depth, the agent that started
+    it, its effort, where its model and effort came from (`model_from`,
+    `effort_from`) and its tree's starts so far and cap."""
     record = {
         "kind": _METADATA_KIND,
         "version": _METADATA_VERSION,
@@ -151,6 +155,8 @@ def record_session_start(
         record["parent_session"] = session_store.link_name(Path(parent))
     if branched_from is not None:
         record["branched_from"] = branched_from
+    if subagent is not None:
+        record["subagent"] = dict(subagent)
     _append_record(session_file, record)
 
 
