@@ -90,7 +90,7 @@ Rules:
 | ollama | `js -u http://qwen3:27b@host:11434/v1` | `js --login ollama` (default key `ollama`) |
 | vLLM / SGLang / LM Studio / TabbyAPI / TGI / ... | `-u ...` | `js --login vllm` etc. (builtins with default local ports) |
 | Any OpenAI-compatible server | `-u http://m@host/v1` | `js --login` → `<add custom provider>` → shape `openai-completions` |
-| Anthropic-compatible proxy (CLIProxyAPI, DeepSeek `/anthropic`) | `-u anthropic+http://m:key@host:8317` | custom provider, shape `anthropic-custom` |
+| Anthropic-compatible proxy (CLIProxyAPI, DeepSeek `/anthropic`) | `JS_API_KEY=x js -u anthropic+http://m@host:8317` | custom provider, shape `anthropic-custom` |
 | CLIProxyAPI on the OpenAI wire | — | custom provider, shape `cliproxyapi` (adds the optional headers prompt, `include_reasoning`, `reasoning_blocks`, `prompt_cache_key`) |
 
 Context window on a local server comes from `model_metadata.probe_local_context_window` (3 s cap, `MODEL_CONTEXT_PROBE on`):

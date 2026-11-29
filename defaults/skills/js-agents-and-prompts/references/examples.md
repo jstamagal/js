@@ -4,8 +4,7 @@ Every example here is a project-layer agent that was built and run as
 shown: the agent directories live under `.js/etc/agents/` of a scratch git
 repository whose `data/rivers/` holds six one-paragraph notes (amazon,
 danube, ganges, mekong, nile, volga) and `data/mixed/` holds `stations.csv`,
-`notes.md` and `convert.py`. File contents below are the files exactly as
-they ran. Models are `cpa/gpt-5.6-luna` (cheap worker) and
+`notes.md` and `convert.py`. Run the commands from the scratch repository root. Models are `cpa/gpt-5.6-luna` (cheap worker) and
 `cpa/gpt-6.1-terra` (lead); substitute any two models you have, and keep
 the shape.
 
@@ -56,7 +55,7 @@ Answer in at most three sentences.
 ## Corpus facts (computed by js)
 
 ```!bash
-cd "%%CURRENT_PROJECT_ROOT%%/data/rivers" 2>/dev/null || { echo "NO_CORPUS"; exit 0; }
+cd "$PWD/data/rivers" 2>/dev/null || { echo "NO_CORPUS"; exit 0; }
 printf 'FILES %s\n' "$(ls *.txt | wc -l)"
 wc -w *.txt | sed '$d' | sort -n | awk '{ printf "WORDS %s %s\n", $2, $1 }'
 ```
@@ -221,18 +220,25 @@ Run note: %%PROMPT%%
 
 ```!bash
 # Take one item off the queue; stop the loop when the queue is empty.
-R="%%CURRENT_PROJECT_ROOT%%/work"
+R="$PWD/work"
 mkdir -p "$R/doing" "$R/out" "$R/done"
-item=$(ls "$R/queue" 2>/dev/null | head -1)
+item=$(ls "$R/doing" | head -1)
+if [ -n "$item" ] && [ "$(grep -c '^- ' "$R/out/${item%.txt}.md" 2>/dev/null)" = 3 ]; then
+  mv "$R/doing/$item" "$R/done/$item" || exit 1
+  item=
+fi
+if [ -z "$item" ]; then
+  item=$(ls "$R/queue" 2>/dev/null | head -1)
+  if [ -n "$item" ]; then mv "$R/queue/$item" "$R/doing/$item" || exit 1; fi
+fi
 if [ -z "$item" ]; then
   echo "%%HALT%%"
   exit 0
 fi
-mv "$R/queue/$item" "$R/doing/$item"
 echo "ITEM ${item%.txt}"
 echo "LEFT $(ls "$R/queue" | wc -l)"
 echo
-cat "%%CURRENT_PROJECT_ROOT%%/data/rivers/$item"
+cat "$PWD/data/rivers/$item"
 ```
 ````
 
@@ -241,7 +247,7 @@ cat "%%CURRENT_PROJECT_ROOT%%/data/rivers/$item"
 ````markdown
 ```!bash
 # Gate: costs a model turn only when the fact sheet is missing or malformed.
-R="%%CURRENT_PROJECT_ROOT%%/work"
+R="$PWD/work"
 item=$(ls "$R/doing" | head -1)
 name=${item%.txt}
 sheet="$R/out/$name.md"
@@ -252,7 +258,6 @@ if [ "${bullets:-0}" -eq 3 ]; then
 else
   echo "FAILED $sheet has ${bullets:-0} bullet lines, not 3."
   echo "Rewrite it with exactly three '- ' bullets, then reply DONE $name."
-  mv "$R/doing/$item" "$R/done/$item"
 fi
 ```
 ````
@@ -326,8 +331,8 @@ Operator: %%PROMPT%%
 
 ```!bash
 # Not ready: ask for a fresh run (LOOP). Ready: hand the model the payload.
-F="%%CURRENT_PROJECT_ROOT%%/work/ready.flag"
-N="%%CURRENT_PROJECT_ROOT%%/work/ready.tries"
+F="$PWD/work/ready.flag"
+N="$PWD/work/ready.tries"
 tries=$(( $(cat "$N" 2>/dev/null || echo 0) + 1 )); echo "$tries" > "$N"
 if [ ! -e "$F" ]; then
   [ "$tries" -ge 20 ] && { echo "%%HALT%%"; exit 0; }   # our own bound
@@ -351,6 +356,7 @@ tools: []
 Run:
 
 ```sh
+mkdir -p work
 (sleep 5; echo "the tide is in" > work/ready.flag) &
 js -a ready -p go
 ```
@@ -419,8 +425,8 @@ Operator: %%PROMPT%%
 # Fan out one writer per river, judge every summary, retry only the failures.
 # Each writer and judge is a separate js process; all writers of a round run
 # in parallel. State lives in the chat's workspace, so reruns never collide.
-ROOT="%%CURRENT_PROJECT_ROOT%%"
-OUT="%%JS_WORK%%/fanout"
+ROOT="$PWD"
+OUT="$JS_WORK/fanout"
 ROUNDS=3
 rm -rf "$OUT"; mkdir -p "$OUT"
 
@@ -613,8 +619,8 @@ Operator: %%PROMPT%%
 ## Dispatch plan (computed by js)
 
 ```!bash
-ROOT="%%CURRENT_PROJECT_ROOT%%"
-OUT="%%JS_WORK%%/route"
+ROOT="$PWD"
+OUT="$JS_WORK/route"
 rm -rf "$OUT"; mkdir -p "$OUT"
 for f in "$ROOT"/data/mixed/*; do
   case "$f" in
@@ -645,9 +651,9 @@ Each DISPATCH line reads: DISPATCH AGENT FILE NOTE.
 ````markdown
 ```!bash
 # Gate: silent when every note and the report exist; otherwise a repair turn.
-OUT="%%JS_WORK%%/route"
+OUT="$JS_WORK/route"
 missing=""
-for f in "%%CURRENT_PROJECT_ROOT%%"/data/mixed/*; do
+for f in "$PWD"/data/mixed/*; do
   [ -s "$OUT/$(basename "$f").md" ] || missing="$missing $OUT/$(basename "$f").md"
 done
 [ -s "$OUT/report.md" ] || missing="$missing $OUT/report.md"
@@ -787,8 +793,8 @@ Never do a worker's job yourself.
 ## Map stage (planned by js)
 
 ```!bash
-ROOT="%%CURRENT_PROJECT_ROOT%%"
-MR="%%JS_WORK%%/mr"
+ROOT="$PWD"
+MR="$JS_WORK/mr"
 rm -rf "$MR"; mkdir -p "$MR/map"
 echo "MAP_DIR $MR/map"
 for f in "$ROOT"/data/rivers/*.txt; do
@@ -811,11 +817,12 @@ with NAME, SOURCE and MAP_DIR filled in. When it returns, reply "mapped".
 
 ```!python
 import json
+import os
 from pathlib import Path
 
-MR = Path("%%JS_WORK%%/mr")
+MR = Path(os.environ["JS_WORK"]) / "mr"
 ok, bad = [], []
-for src in sorted(Path("%%CURRENT_PROJECT_ROOT%%/data/rivers").glob("*.txt")):
+for src in sorted(Path("data/rivers").glob("*.txt")):
     out = MR / "map" / (src.stem + ".json")
     try:
         row = json.loads(out.read_text())
@@ -842,8 +849,8 @@ print("\nWhen it returns, reply \"merged\".")
 ````markdown
 ```!bash
 # Gate: one table row per river, or a repair turn.
-T="%%JS_WORK%%/mr/table.md"
-want=$(ls "%%CURRENT_PROJECT_ROOT%%"/data/rivers/*.txt | wc -l)
+T="$JS_WORK/mr/table.md"
+want=$(ls "$PWD"/data/rivers/*.txt | wc -l)
 rows=$(grep -c '^| *[A-Za-z]' "$T" 2>/dev/null)
 rows=$(( ${rows:-0} - 1 ))   # minus the header row
 if [ "$rows" -eq "$want" ]; then
@@ -961,7 +968,7 @@ Operator: %%PROMPT%%
 ## Setup (by js)
 
 ```!bash
-W="%%JS_WORK%%/crew"
+W="$JS_WORK/crew"
 rm -rf "$W"; mkdir -p "$W"
 printf 'sleep 20\necho warmed up\n' > "$W/slow.sh"
 printf 'sleep 900\n' > "$W/stall.sh"
@@ -995,7 +1002,7 @@ Use the paths from the setup lines in place of SLOW, STALL and OUT.
 ````markdown
 ```!bash
 # Gate: all three sentences exist, and the steered one names a city.
-W="%%JS_WORK%%/crew"
+W="$JS_WORK/crew"
 for r in nile danube volga; do
   [ -s "$W/$r.txt" ] || { echo "MISSING $W/$r.txt"; exit 0; }
 done

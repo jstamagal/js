@@ -241,7 +241,7 @@ from different threads):
 `read_only_when=lambda args: ...`, only if it writes nothing. A wrong
 `read_only` lets it run beside a later read of the file it changes.
 
-**Run every call strictly in order.** Use `set PARALLEL_TOOLS_MAX 1`
+**Serialize synchronous tools.** Fan-out calls can still run concurrently. Use `set PARALLEL_TOOLS_MAX 1`
 (`at_least_one` reader: 0 becomes 1).
 
 **Change the grouping rule.** Edit `_read_write_groups` and keep it pure. There

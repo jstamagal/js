@@ -177,7 +177,7 @@ job handle `tN` with workers `tN.1`, `tN.2`, ... Actions take `handle`
 |---|---|
 | `poll` | per worker: state (`waiting`, `running`, `done`, `error`, `stopped`), elapsed time, tool-call count and the latest names, the last text it wrote, its session file; the whole result once done (reading it stops the reminder; a progress poll does not) |
 | `wait` | block on the whole job (even given a worker handle) up to `timeout` seconds, then report; refused where results are delivered automatically |
-| `send` | queue `message` for a worker: a running one gets it as a user message after its next tool result; one that already answered runs it as a further turn; a finished one is resumed as a new job |
+| `send` | queue `message` for a worker: a running one gets it as a user message after its next tool result; one that already answered runs it as a further turn; for a finished worker, use `run` with its chat directory name as `session_id` |
 | `kill` | `tN` cancels the job; `tN.K` cancels one worker, siblings continue, its slot reads `STOPPED tN.K was stopped before it finished` |
 | `list` | your jobs and their workers' states |
 

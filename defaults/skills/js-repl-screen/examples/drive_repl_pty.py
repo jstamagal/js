@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import itertools
+import json
 import os
 import pty
 import re
@@ -38,20 +40,27 @@ from pathlib import Path
 
 REPO = Path.cwd()
 FIXTURE = REPO / "tests/fixtures/cpa_sonnet_stream.sse"
-# The last words of the recorded answer: seeing them means the turn drew.
-LAST_WORDS = "Idle connection silently dropped by a middlebox"
 ESCAPES = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|\x1b[=>]")
 
 
 def serve(stream: bytes) -> ThreadingHTTPServer:
+    before, stop, after = stream.rpartition(b"event: content_block_stop")
+    if not stop:
+        raise ValueError("fixture has no final content block")
+    turns = itertools.count(1)
+
     class Replay(BaseHTTPRequestHandler):
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            marker = f"JSREPLAY{next(turns)}END"
+            event = {"type": "content_block_delta", "index": 1,
+                     "delta": {"type": "text_delta", "text": "\n\n" + marker}}
+            body = before + b"event: content_block_delta\ndata: " + json.dumps(event).encode() + b"\n\n" + stop + after
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Content-Length", str(len(stream)))
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(stream)
+            self.wfile.write(body)
 
         def log_message(self, *args):
             pass
@@ -102,13 +111,16 @@ def main() -> int:
 
     try:
         print("prompt up:", pump(until="Model:", timeout=30))
+        turns = itertools.count(1)
         for line in args.lines:
             time.sleep(0.3)
             os.write(master, line.encode() + b"\r")
             if line.startswith("/"):
                 pump(timeout=1.0)
             else:
-                print(f"answer to {line!r} on screen:", pump(until=LAST_WORDS, timeout=60))
+                if not pump(until=f"JSREPLAY{next(turns)}END", timeout=60):
+                    raise TimeoutError(f"No complete fixture reply for {line!r}")
+                print(f"answer to {line!r} on screen:", True)
         time.sleep(0.3)
         os.write(master, b"exit\r")
         pump(timeout=10)

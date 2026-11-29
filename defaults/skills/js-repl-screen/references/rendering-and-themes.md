@@ -259,13 +259,13 @@ A project `.js/` cannot replace the `fset` file or the themes. A project jsrc ca
 ## Recipes
 
 ```
-/fset COLOR_DIM 15                 # brighter grey for line numbers, metrics, args
-/fset PALETTE_14 #b0b0b0           # or repaint the slot itself
-/fset THEME paper                  # a stock theme
-/fset CALL_STATS                   # show one format
-/fset -CALL_STATS                  # back to its default
-/set TOOLS_DISPLAY 2               # fuller tool output
-/set REASONING_DISPLAY 0           # hide reasoning
-/set NET_DISPLAY 3                 # show per-call stats in the REPL
-/save                              # write the session's changes to ~/.js/jsrc (the border layer's jsrc under .isolate)
+/fset COLOR_DIM 15
+/fset PALETTE_14 #b0b0b0
+/fset THEME paper
+/fset CALL_STATS
+/fset -CALL_STATS
+/set TOOLS_DISPLAY 2
+/set REASONING_DISPLAY 0
+/set NET_DISPLAY 3
+/save
 ```

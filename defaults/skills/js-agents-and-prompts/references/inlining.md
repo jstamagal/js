@@ -188,17 +188,14 @@ In Python, wrap `main()` in `try/except Exception` and print
 output (with a warning), but an explicit tag is clearer to the model and to
 the next block.
 
-### Quote substitutions once
+### Pass values to inline code as data
 
-`%%VAR%%` and `%%PROMPT%%` are pasted into the body unquoted, before the
-shell sees it. Assign once, in double quotes, at the top, and use the shell
-variable after: `K="%%CURRENT_SESSION%%"`. Built-in values are paths and
-names; `%%PROMPT%%` is arbitrary text and can contain quotes, so never paste
-it into code. Use it in the prose of a user file, or where a simple word is
-expected (`!{file .../%%PROMPT%%.txt}`, as in labeler). Arbitrary input for
-code goes through an environment variable (`URL="https://..." js -a clip2text`)
-or a file. Inside code, `$JS_WORK` and `$JS_HOME` from the environment are
-safer than pasted `%%JS_WORK%%`.
+js substitutes built-ins before the interpreter parses the block. Paths,
+chat names and prompt text can all contain shell or Python syntax. Use
+`"$JS_WORK"` and `"$JS_HOME"` in shell and `os.environ` in Python. For
+project-relative files, run from the project root and use relative paths.
+Keep `%%PROMPT%%` in user-file prose. To pass arbitrary input into code,
+use an environment variable or read a file.
 
 ### Make blocks idempotent
 

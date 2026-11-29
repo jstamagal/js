@@ -41,7 +41,7 @@ A known prefix **routes only when it is authorized** (`routing.resolve_model_rou
 2. or it equals the pinned `PROVIDER` / `JS_PROVIDER`;
 3. or it is `openrouter` and `OPENROUTER_API_KEY` is set (the only provider with `env_key_routes_prefix`).
 
-Otherwise: `Provider 'anthropic' is not logged in. Run `js --login anthropic`.`
+An unauthorized known prefix gives a login error when no provider is pinned or the invocation explicitly overrides the provider by prefix. Otherwise the pinned gateway receives the whole model ID, including the prefix.
 An API key in the environment alone does **not** make `anthropic/...` or
 `deepseek/...` route. Log in, or pin the provider.
 

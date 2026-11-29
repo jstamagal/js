@@ -142,7 +142,7 @@ new `start`).
 | `end` | the `--json` object |
 | `approval`, `steered` | ACP worker streams only (`call`; `count`) |
 
-A failure before the turn is still `start` → `error` → `end`. A non-zero
+Argument parsing and early startup errors can exit with only stderr. Inside the JSON wrapper, a failure before the turn is still `start` → `error` → `end`. A non-zero
 exit with no error event gets one built from the last stderr line.
 
 ```bash
@@ -221,8 +221,8 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   only choice. No modes.
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
-  argument per row: `--acp`, optionally `--agent slim`, `--model prov/model`,
-  `--home /abs/dir`. The `~/.local/bin/js` launcher runs `uv sync` first, so
+  argument per row: `--acp`, optionally `--agent=slim`, `--model=prov/model`,
+  `--home=/abs/dir`. The `~/.local/bin/js` launcher runs `uv sync` first, so
   `uv` must be on the client's PATH.
 
 ## Telling which mode a running js is in

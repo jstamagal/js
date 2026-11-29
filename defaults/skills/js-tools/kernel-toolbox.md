@@ -168,6 +168,7 @@ kernel  code="print(count_acme_words('Beta beta GAMMA', limit=2))"
 → [('beta', 2), ('gamma', 1)]
 
 # refine, inspect, roll back
+kernel  code="import re\nfrom collections import Counter as C\ndef count_acme_words(text, limit=3):\n    return C(re.findall(r'[a-z]+', text.lower())).most_common(limit)"
 toolbox action=save name=count_acme_words note="ignore digits"     → refined count_acme_words r2 [shelf] …
 toolbox action=history name=count_acme_words                       → r1 …: first cut… / r2 …: ignore digits / restorable: r1
 toolbox action=restore name=count_acme_words revision=1            → refined count_acme_words r3 [shelf] …

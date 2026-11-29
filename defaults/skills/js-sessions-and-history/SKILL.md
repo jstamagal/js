@@ -56,9 +56,18 @@ var/sessions/<project-slug>/<chat>/
 1. Find the chat directory:
    ```bash
    H="${JS_HOME:-$HOME/.js}"
-   ROOTS=$(ls -d "$H/var/sessions" "$H/sessions" 2>/dev/null)   # sessions/ only on a previous-layout home
-   ls -td $(for r in $ROOTS; do echo "$r"/-home-me-js/*/; done) | head   # newest chats of one project
-   rg -l -i --glob session.txt 'words they used' $ROOTS          # by text, subagent runs and swarm members included
+   roots=()
+   for r in "$H/var/sessions" "$H/sessions"; do
+     [[ -d "$r" ]] && roots+=("$r")
+   done
+   if (( ${#roots[@]} )); then
+     chats=()
+     for r in "${roots[@]}"; do
+       for chat in "$r"/-home-me-js/*/; do [[ -d "$chat" ]] && chats+=("$chat"); done
+     done
+     (( ${#chats[@]} )) && ls -td -- "${chats[@]}" 2>/dev/null | head
+     rg -l -i --glob session.txt 'words they used' "${roots[@]}"
+   fi
    head -5 "$H"/var/sessions/-home-me-js/*/session.txt           # header: agent, dir, mode, models, times
    js --list-sessions --json | jq -r '.[] | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
    for db in "$H/var/cache/sessions.sqlite" "$H/cache/sessions.sqlite"; do [ -f "$db" ] &&
