@@ -12,6 +12,7 @@ import secrets
 import shutil
 import stat
 from pathlib import Path
+from typing import BinaryIO
 
 from .. import held, imagefit, jail, settings as _settings, tool_args as _tool_args
 from ..media import IMAGE_RESULT_PREFIX
@@ -274,16 +275,12 @@ def format_numbered_lines(lines: list[str], start_line: int) -> str:
     return "\n".join(out)
 
 
-def _encode_preserving_existing_newlines(path: Path, content: str) -> bytes:
-    line_ending = "\n"
-    if path.exists():
-        try:
-            existing = path.read_bytes().decode("utf-8")
-            line_ending = file_bytes.detect_line_ending(existing)
-        except UnicodeDecodeError:
-            line_ending = "\n"
-    normalized = file_bytes.normalize_line_endings(content, line_ending)
-    return normalized.encode("utf-8")
+def _encode_preserving_existing_newlines(current: bytes, content: str) -> bytes:
+    try:
+        line_ending = file_bytes.detect_line_ending(current.decode("utf-8"))
+    except UnicodeDecodeError:
+        line_ending = "\n"
+    return file_bytes.normalize_line_endings(content, line_ending).encode("utf-8")
 
 
 def _utf8_char_start(buf: bytes, index: int) -> int:
@@ -727,16 +724,33 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     if not raw_path:
         return "ERROR: file_path is required"
     target = context.resolve_path(raw_path, write=True)
-    if target.exists() and context.write_require_overwrite and not overwrite and not append:
+    if append and expected_hash:
+        try:
+            flags = os.O_RDWR | os.O_APPEND | os.O_NONBLOCK
+            with os.fdopen(os.open(target, flags), "r+b") as stream:
+                return _write_target(context, raw_path, target, content, overwrite=overwrite,
+                                     expected_hash=expected_hash, append=append, guarded_stream=stream)
+        except OSError as exc:
+            return f"ERROR: {exc}"
+    return _write_target(context, raw_path, target, content, overwrite=overwrite,
+                         expected_hash=expected_hash, append=append)
+
+
+def _write_target(context: ToolContext, raw_path: str, target: Path, content: str, *,
+                  overwrite: bool, expected_hash: str | None, append: bool,
+                  guarded_stream: BinaryIO | None = None) -> str:
+    replacing = guarded_stream is not None or target.exists()
+    if replacing and context.write_require_overwrite and not overwrite and not append:
         return (
             f'ERROR: {raw_path} already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.'
         )
-    replacing = target.exists()
-    if append and expected_hash and not replacing:
-        return f"ERROR: {target} is missing; could not verify the expected hash. Nothing was written."
+    current = b""
     if replacing:
         try:
-            current = file_bytes.read_regular_bytes(target)
+            if guarded_stream is None:
+                current = file_bytes.read_regular_bytes(target)
+            else:
+                current = file_bytes.read_regular_fd(guarded_stream.fileno(), target)
         except OSError as exc:
             return f"ERROR: {exc}"
         current_hash = file_bytes.hash_bytes(current)
@@ -752,28 +766,37 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
             if guard:
                 return guard
     try:
-        data = _encode_preserving_existing_newlines(target, content)
-    except (OSError, UnicodeEncodeError) as exc:
+        data = _encode_preserving_existing_newlines(current, content)
+    except UnicodeEncodeError as exc:
         return f"ERROR: {exc}"
     try:
         context.snapshot(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if append:
-            flags = os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK
-            if not expected_hash:
-                flags |= os.O_CREAT
+        if guarded_stream is not None:
+            if not os.path.samestat(os.fstat(guarded_stream.fileno()), target.stat()):
+                return f"ERROR: {target} was replaced before append. Nothing was written. Read it, then retry."
+            guarded_stream.write(data)
+            guarded_stream.flush()
+        elif append:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            flags = os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK | os.O_CREAT
             with os.fdopen(os.open(target, flags, 0o666), "ab") as stream:
                 if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                     raise OSError(f"not a regular file: {target}")
                 stream.write(data)
         else:
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
     except OSError as exc:
         return f"ERROR: {exc}"
     written = data
     if append:
         try:
-            written = file_bytes.read_regular_bytes(target, observed_size=True)
+            if guarded_stream is None:
+                written = file_bytes.read_regular_bytes(target, observed_size=True)
+            else:
+                fd = guarded_stream.fileno()
+                os.lseek(fd, 0, os.SEEK_SET)
+                written = file_bytes.read_regular_fd(fd, target, observed_size=True)
         except OSError as exc:
             # The append already succeeded. A retry would add the data again.
             return f"appended {len(data)} bytes to {target} (hash unavailable: {exc})"

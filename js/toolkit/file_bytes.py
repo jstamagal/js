@@ -24,23 +24,29 @@ def read_regular_bytes(path: Path, limit: int | None = None, *, observed_size: b
     exactly as they do for a plain OSError."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"not a regular file: {path}")
-        if observed_size:
-            limit = info.st_size if limit is None else min(limit, info.st_size)
-        chunks: list[bytes] = []
-        read_so_far = 0
-        while limit is None or read_so_far < limit:
-            want = 65536 if limit is None else min(65536, limit - read_so_far)
-            chunk = os.read(fd, want)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            read_so_far += len(chunk)
-        return b"".join(chunks)
+        return read_regular_fd(fd, path, limit, observed_size=observed_size)
     finally:
         os.close(fd)
+
+
+def read_regular_fd(fd: int, path: Path, limit: int | None = None, *, observed_size: bool = False) -> bytes:
+    """Read a regular file from the open descriptor's current offset."""
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError(f"not a regular file: {path}")
+    if observed_size:
+        remaining = max(0, info.st_size - os.lseek(fd, 0, os.SEEK_CUR))
+        limit = remaining if limit is None else min(limit, remaining)
+    chunks: list[bytes] = []
+    read_so_far = 0
+    while limit is None or read_so_far < limit:
+        want = 65536 if limit is None else min(65536, limit - read_so_far)
+        chunk = os.read(fd, want)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        read_so_far += len(chunk)
+    return b"".join(chunks)
 
 
 def detect_line_ending(text: str) -> str:

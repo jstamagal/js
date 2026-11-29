@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import tracemalloc
 
 import pytest
 
@@ -138,6 +139,36 @@ def test_pi_edit_counts_only_fuzzy_matches_with_complete_source_spans(tmp_path, 
 
     assert not result.startswith("ERROR"), result
     assert target.read_bytes() == "changedﬁ".encode()
+
+
+def test_pi_edit_rejects_distinct_exact_and_fuzzy_source_ranges(tmp_path):
+    target = tmp_path / "sample"
+    original = "f\u0307 ｆ ﬁ".encode()
+    target.write_bytes(original)
+
+    result = pi_edit("sample", [{"oldText": "f", "newText": "changed"}],
+                     context=ToolContext(cwd=tmp_path))
+
+    assert result.startswith("ERROR")
+    assert target.read_bytes() == original
+
+
+def test_pi_edit_keeps_memory_bounded_on_large_mostly_ascii_line(tmp_path):
+    target = tmp_path / "sample"
+    prefix = b"x" * (2 * 1024 * 1024)
+    target.write_bytes(prefix + " cafe\u0301 TARGET".encode())
+    context = ToolContext(cwd=tmp_path)
+
+    tracemalloc.start()
+    try:
+        result = pi_edit("sample", [{"oldText": "TARGET", "newText": "changed"}], context=context)
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert not result.startswith("ERROR"), result
+    assert target.read_bytes() == prefix + " cafe\u0301 changed".encode()
+    assert peak_bytes < 16 * len(prefix)
 
 
 def test_pi_edit_maps_a_line_once_for_a_batch_of_fuzzy_edits(tmp_path, monkeypatch):

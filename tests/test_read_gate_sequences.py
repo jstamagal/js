@@ -264,6 +264,27 @@ def test_guarded_append_does_not_recreate_a_removed_file(tmp_path, monkeypatch, 
     assert not target.exists()
 
 
+def test_guarded_append_refuses_replacement_during_snapshot(tmp_path, monkeypatch):
+    target = tmp_path / "f.txt"
+    original = b"before\n"
+    target.write_bytes(original)
+    context = ToolContext(cwd=tmp_path)
+    _read(context, target)
+    expected_hash = context.reads.coverage(target).content_hash
+    moved = tmp_path / "moved.txt"
+
+    def replace_during_snapshot(path):
+        path.rename(moved)
+        path.write_bytes(original)
+
+    monkeypatch.setattr(context, "snapshot", replace_during_snapshot)
+    result = fs.write(file_path=str(target), content="added\n", append=True,
+                      expected_hash=expected_hash, context=context)
+
+    assert result.startswith("ERROR")
+    assert target.read_bytes() == moved.read_bytes() == original
+
+
 def test_append_readback_stops_at_the_observed_size(tmp_path, monkeypatch):
     target = tmp_path / "f.txt"
     target.write_bytes(b"before\n")
