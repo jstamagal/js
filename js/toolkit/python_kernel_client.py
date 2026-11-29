@@ -14,34 +14,84 @@ and the reply is one JSON document. js runs the tool and answers.
 from __future__ import annotations
 
 import ast
+import dis
 import hashlib
 import json
 import linecache
 import socket
-import symtable
 import sys
+import types
 import weakref
+
+_NAMESPACE_LOADS = {"LOAD_NAME", "LOAD_GLOBAL", "LOAD_FROM_DICT_OR_GLOBALS"}
+_NAMESPACE_STORES = {"STORE_NAME", "STORE_GLOBAL"}
+_NAMESPACE_DELETES = {"DELETE_NAME", "DELETE_GLOBAL"}
+_JUMPS = frozenset(dis.hasjump if hasattr(dis, "hasjump") else (*dis.hasjrel, *dis.hasjabs))
+
+
+def _namespace_reads(bytecode, initial):
+    """Find name reads that may execute before a binding in this code block."""
+    instructions = list(bytecode)
+    next_offsets = {left.offset: right.offset for left, right in zip(instructions, instructions[1:])}
+    by_offset = {instruction.offset: instruction for instruction in instructions}
+    entry = instructions[0].offset
+    bindings = {entry: initial}
+    pending = [entry]
+    names = {}
+
+    def visit(offset, bound):
+        previous = bindings.get(offset)
+        merged = bound if previous is None else previous & bound
+        if merged != previous:
+            bindings[offset] = merged
+            pending.append(offset)
+
+    while pending:
+        offset = pending.pop()
+        instruction = by_offset[offset]
+        bound = bindings[offset]
+        op, name = instruction.opname, instruction.argval
+
+        # A handler can run before an instruction has completed its write.
+        for handler in bytecode.exception_entries:
+            if handler.start <= offset < handler.end:
+                visit(handler.target, bound)
+
+        if op in _NAMESPACE_LOADS and name not in bound:
+            names[name] = None
+        elif op in _NAMESPACE_STORES:
+            bound = bound | {name}
+        elif op == "SETUP_ANNOTATIONS":
+            bound = bound | {"__annotations__"}
+        elif op in _NAMESPACE_DELETES:
+            bound = bound - {name}
+
+        if instruction.opcode in _JUMPS:
+            visit(name, bound)
+        if (offset in next_offsets
+                and not op.startswith(("JUMP", "RETURN_VALUE", "RETURN_CONST"))
+                and op not in {"RAISE_VARARGS", "RERAISE"}):
+            visit(next_offsets[offset], bound)
+    return names
 
 
 def external_names(source):
-    """Collect reads that resolve outside the file using Python's scope rules."""
+    """Collect names whose reads depend on bindings outside the file."""
     try:
-        module = symtable.symtable(source, "<toolbox>", "exec")
+        module = compile(source, "<toolbox>", "exec", dont_inherit=True)
     except SyntaxError:
         return []
-    bound = {symbol.get_name() for symbol in module.get_symbols()
-             if symbol.is_assigned() or symbol.is_imported()}
-    names = {}
+    bytecode = dis.Bytecode(module)
+    names = _namespace_reads(bytecode, frozenset())
+    module_bindings = frozenset(i.argval for i in bytecode if i.opname in _NAMESPACE_STORES)
 
-    def collect(scope):
-        for symbol in scope.get_symbols():
-            name = symbol.get_name()
-            if symbol.is_referenced() and symbol.is_global() and name not in bound:
-                names[name] = None
-        for child in scope.get_children():
-            collect(child)
+    def collect_children(code):
+        for child in code.co_consts:
+            if isinstance(child, types.CodeType):
+                names.update(_namespace_reads(dis.Bytecode(child), module_bindings))
+                collect_children(child)
 
-    collect(module)
+    collect_children(module)
     return list(names)
 
 

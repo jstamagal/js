@@ -1382,3 +1382,53 @@ def test_nested_match_capture_does_not_satisfy_outer_reference(ctx):
     assert refused.startswith("ERROR") and "detail" in refused
     record = tbmod.discover(Path(ctx.cwd))["entry"]
     assert record.revision == 1 and archived_revisions(record) == []
+
+
+
+@needs_kernel
+def test_saved_tool_can_bind_a_global_before_reading_it(ctx):
+    python_kernel.kernel(code=(
+        "def set_count(increment):\n"
+        "    global counter\n"
+        "    counter = 41\n"
+        "    if increment:\n"
+        "        counter += 1\n"
+        "    return counter"
+    ), context=ctx)
+    assert not tbmod.toolbox(action="save", name="set_count", context=ctx).startswith("ERROR")
+    python_kernel.kernel(restart=True, context=ctx)
+
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    result = python_kernel.kernel(code="print('count', set_count(True), set_count(False))", context=ctx)
+    assert "count 42 41" in result
+
+
+@needs_kernel
+def test_same_name_wrap_needing_the_previous_binding_keeps_the_loadable_revision(ctx):
+    python_kernel.kernel(code="def current(): return 1", context=ctx)
+    assert not tbmod.toolbox(action="save", name="current", context=ctx).startswith("ERROR")
+    python_kernel.kernel(code=(
+        "from functools import wraps\n"
+        "@wraps(current)\n"
+        "def current(): return 2"
+    ), context=ctx)
+    assert "live 2" in python_kernel.kernel(code="print('live', current())", context=ctx)
+
+    refused = tbmod.toolbox(action="save", name="current", context=ctx)
+
+    assert refused.startswith("ERROR") and "current" in refused
+    record = tbmod.discover(Path(ctx.cwd))["current"]
+    assert record.revision == 1 and archived_revisions(record) == []
+    python_kernel.kernel(restart=True, context=ctx)
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert "saved 1" in python_kernel.kernel(code="print('saved', current())", context=ctx)
+
+
+def test_conditional_global_assignment_does_not_satisfy_every_read():
+    source = """def get_count(initialize):
+    global counter
+    if initialize:
+        counter = 42
+    return counter
+"""
+    assert tbmod.unbound_names(source) == ["counter"]
