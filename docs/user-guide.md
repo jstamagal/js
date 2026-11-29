@@ -927,9 +927,13 @@ During cleanup, the verified recovery archive stays named in the private
 directory. If the public tarball disappears, js restores it and reports both
 paths. If the public file changed or restoration fails, js reports the private
 recovery path and exits 1. Healthy completion removes the private copy after
-the final public check. Cleanup uses a Linux read lease where available and
-checks open descriptors through procfs otherwise. It keeps regular files when
-those checks find a writer or cannot rule one out.
+the final public check. Allow room for both compressed copies while the moved
+home still exists.
+
+Cleanup uses a Linux read lease where available. Otherwise it checks open
+descriptors visible through procfs. It keeps the file if it finds a writer
+or cannot inspect a process that may share your user ID. Writers under other
+accounts can be invisible to this check.
 
 `--full` is for a project and is refused in the home. `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your
