@@ -25,6 +25,18 @@ def _skill_spec(surface):
                  if spec["function"]["name"] == "skill"), None)
 
 
+def test_stock_skill_descriptions_fit_the_model_catalog(tmp_path):
+    project = tmp_path / "project"
+    catalog = skills.discover_skills(
+        project, global_dir=tmp_path / "global", user_dir=tmp_path / "user")
+    surface = build_default_registry().select(["skill:eager"]).lazy_surface(
+        project, skill_catalog=catalog)
+    description = _skill_spec(surface)["description"]
+    assert "<available_skills>" in description
+    for item in catalog.model_skills:
+        assert f"<name>{item.name}</name>" in description
+
+
 def test_skill_tool_lists_every_loadable_skill_with_its_description(tmp_path):
     _write(tmp_path / "global", "deploy", "---\nname: deploy\ndescription: Ship it <safely>\n---\nbody\n")
     _write(tmp_path / "global", "secret",

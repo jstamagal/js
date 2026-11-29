@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -eu
+
+usage() {
+    echo 'Usage: install-js-skills AGENT [AGENT ...]'
+    echo 'Install the js reference skills globally, e.g. install-js-skills claude-code codex opencode.'
+}
+
+if [[ ${1:-} == --help ]]; then usage; exit 0; fi
+if (( $# == 0 )); then usage >&2; exit 2; fi
+for agent do
+    if [[ ! $agent =~ ^[a-z0-9][a-z0-9-]*$ ]]; then usage >&2; exit 2; fi
+done
+
+stock=$(cd "$(dirname "$0")/../defaults/skills" && pwd)
+skills=()
+for file in "$stock"/js-*/SKILL.md; do
+    dir=${file%/SKILL.md}
+    skills+=("${dir##*/}")
+done
+exec npx --yes skills add "$stock" --skill "${skills[@]}" --global --agent "$@" --yes

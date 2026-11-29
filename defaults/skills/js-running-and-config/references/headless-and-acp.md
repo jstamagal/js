@@ -1,0 +1,240 @@
+# Headless js: `-p`, pipes, JSON, sessions, ACP
+
+Everything here was checked against `js/cli.py`, `js/prompt_run.py`,
+`js/headless.py`, `js/acp_agent.py`, `js/acp_turn.py` and live runs against an
+OpenAI-compatible endpoint given with `-u`.
+
+## How js picks its mode
+
+`entry.main` → `cli._main`. First match wins:
+
+1. `--home` stripped and the home selected.
+2. `--acp` (first word not a command) → ACP server.
+3. Startup: home skeleton made, old-layout warnings, `tmp/` sweep.
+4. First word a command (`generate init rotate cleanup schedule`) → that module.
+5. First word `login`/`logout`/`models-edit` → login code.
+6. argparse and the refusals (glued short options, JSON combinations).
+7. `--loop` → loop controller (re-runs js as children).
+8. `_setup`: `-u` desugared, setting flags → `--extra`, bare `-s` → picker,
+   `.env` loaded, `-C DIR` jail entered.
+9. `--verify`, `--list-sessions`, `--last`/`--session-key`, `--login`/
+   `--logout`, `--list-agents|providers|logins|models`,
+   `--refresh-model-catalog`.
+10. `--bench`, `--compact`, `--migrate-config`, `--commit`.
+11. **Agent auto-bench**: the agent has `NN-benchmark.md` files → bench.
+12. **Headless** when any of: `-p` given, `-f` given, **stdin is not a TTY**,
+    or (TTY, no `-p`) the agent has `NN-user.md`/`NN-agent.md` exchanges and
+    the session is fresh.
+13. `--json`/`--json-stream` with nothing to run → exit 2.
+14. REPL.
+
+**A non-TTY stdin is headless even without `-p`.** cron, CI, `subprocess`
+and agent shell tools (stdin `/dev/null`) never get a REPL; with nothing
+piped they get `Prompt is empty.` and exit 2.
+
+## The prompt
+
+| Invocation | The user message |
+|---|---|
+| `js -p "TEXT"` | `TEXT` |
+| `js -p` / `js -p -` | all of stdin |
+| `echo BODY \| js -p "TEXT"` | `TEXT\n\nBODY` (stdin appended when not blank) |
+| `echo BODY \| js` | `BODY` (chat kind `pipe-`) |
+| `js -f a.py -f b.png` | the files, attached (text in a fenced block, images as media) |
+| `cat x \| js -f - -p "look"` | `look` + stdin attached as `<stdin>` bytes |
+| `js -p "see @notes.md"` | `@path` words are cut out and attached, as in the REPL |
+
+- `-p TEXT` with a stdin pipe **reads stdin to EOF**. A parent that holds
+  stdin open (`Popen(stdin=PIPE)` and never closes it) hangs js. Give
+  `</dev/null`, or pass the prompt on stdin and close it.
+- `@word` in a prompt is an attachment when it names a file or looks like a
+  path (contains `/`, `.` or `~`). `@nick` stays text.
+- `-f -` needs a `-p TEXT`; with `-p -` it is `stdin cannot be both the
+  prompt and an attachment.` (exit 2).
+- `-f` is refused only with `--commit`/`--compact` (`-f/--file works only
+  with a prompt or a pipe`). `-f FILE` alone is a valid run.
+
+## Sessions from a script
+
+- **Name your own**: `js --session my-run-42 -p "…"` creates `my-run-42` the
+  first time and resumes it after. Lookup: an absolute chat path; this
+  project's `var/sessions/<project>/<NAME>/`; a pasted `<project>/<chat>`
+  tail; this project, the start dir's folder, then every folder (ambiguous →
+  refused). A typo silently starts a new empty chat.
+- **Generated**: `<kind>-YYYY-MM-DD-HH-MM[-N]`, kind `prompt`, `pipe`,
+  `repl`, `task`, `swarm`, `bench`. When js generated the name, stderr gets
+  one machine line, even with `-q`:
+  `{"js_session":{"agent":"defaultagent","session_id":"prompt-2026-11-29-11-53","path":"…/session.jsonl"}}`
+- `--session-key KEY` → `derived-<sha256(agent, cwd, KEY)>`: stable per
+  caller without picking names.
+- `--last` / `-lp` are per agent (`var/cache/agents/<agent>/latest.json`).
+- A resumed session keeps the model and effort it last ran with unless the
+  run names `-m`/`-r`: env, `--extra` and `-u` do not move it.
+- `JS_SESSION=NAME` in the environment acts like `--session NAME`.
+
+## What goes where
+
+- **stdout: only the final answer**, printed once at the end (Markdown
+  rendered per `MARKDOWN`). With `-d` the trace and the answer stream live
+  to stdout instead.
+- **stderr**: the `*** run host=… model=…` header, per-call timing lines,
+  tool lines, warnings, `js_session`, and the Continue line:
+  `*** Continue: js -u openai+http://fake@127.0.0.1:18791/v1 -r medium --home /tmp/jsh-s --session prompt-2026-11-29-11-53`
+  It holds `--agent` (when not the default), `--model`/`-u`, `-r`, the
+  prompt-shaping switches, `--home` (custom home), `--isolate`/
+  `--no-isolate` and `--session`. **It never holds `-C`**: a jailed run
+  resumed from it runs unjailed. Add `-C DIR` yourself.
+- `-q` removes the Continue line only. `-n` prints
+  `*** Session not saved. Resume unavailable.` instead.
+- Under `--json`/`--json-stream`, stdout is JSON only; everything else
+  (even a `-d` answer) goes to stderr.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Answered (also when `--max-turns` was hit). |
+| 1 | No answer, a provider/turn error, a stats file not written. |
+| 2 | Usage or config error: bad flag, empty prompt, unknown agent, bad `-C`, session not found, `--last` with none, bad `--extra`. Some of these (a bad `--extra`) are 1 under `--json`/`--json-stream`: trust the object's `exit_code`. |
+| 130 | ^C, **or SIGTERM** during a turn (so `timeout 60 js …` looks like ^C); the session is saved. A SIGTERM before the turn starts gives 143. |
+| 75 / 76 | `%%LOOP%%` / `%%HALT%%` control words (agent user files), returned raw only by a `--loop` child. |
+| 143 | `--acp` server ended by SIGTERM. |
+
+## `--json`: one object
+
+```json
+{"agent": "defaultagent", "model": "fake", "provider": "openai-completions",
+ "turns": [{"name": "prompt", "prompt": "hi", "max_tokens": null, "ok": true, "error": null,
+            "calls": 1, "ttft_s": 0.0176, "wall_s": 0.1422, "stream_s": 0.0185,
+            "output_tokens": 2, "prompt_tokens": 5, "cached_tokens": 0,
+            "tok_per_s": 108.2, "finish_reason": "stop"}],
+ "answer": "FAKE ANSWER", "session": "demo", "effort": "medium",
+ "usage": {"calls": 1, "input_tokens": 5, "output_tokens": 2, "cache_read_tokens": 0,
+           "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": 0.0, "unpriced_calls": 1,
+           "by_model": {"fake": {"calls": 1, "…": "same keys"}}},
+ "ok": true, "exit_code": 0}
+```
+
+- `ok` and `exit_code` are always present. `session` is null under `-n`.
+  `usage` is the whole session's totals.
+- `stop_reason` appears **only when set**: `max_tokens`,
+  `max_turn_requests`, `refusal`.
+- **The error message is not in the object**; it is on stderr only. A run
+  that fails before its result gives the short form
+  `{"answer": "", "session": …, "provider": …, "model": …, "effort": …, "usage": …, "ok": false, "exit_code": 2}`.
+  Use `--json-stream` when you need the reason.
+
+## `--json-stream`: JSON Lines
+
+One object per line, flushed per line, `type` written as the **last** key.
+`start` is first and `end` is last, exactly once (a `%%LOOP%%` repeat opens a
+new `start`).
+
+| type | keys |
+|---|---|
+| `start` | `version` (2), `id`, `file`, `resumed`, `agent`, `model`, `provider`, `effort`, `cwd`, `usage`. A run that fails before it opens has only `version`. |
+| `text` | `delta` |
+| `reasoning` | `delta` (always sent, whatever `REASONING_DISPLAY` says) |
+| `tool_call` | `id`, `name`, `arguments` (parsed JSON when valid, else the raw string) |
+| `tool_result` | `id`, `name`, `result`, `ok`, `bytes`, `lines`, `summary` |
+| `retry` | `attempt`, `attempts`, `delay`, `message` |
+| `error` | `message` (no colour, no `***`), `retryable` |
+| `end` | the `--json` object |
+| `approval`, `steered` | ACP worker streams only (`call`; `count`) |
+
+Argument parsing and early startup errors can exit with only stderr. Inside the JSON wrapper, a failure before the turn is still `start` → `error` → `end`. A non-zero
+exit with no error event gets one built from the last stderr line.
+
+```bash
+js -q --json-stream -p "list the TODOs in src/" </dev/null \
+  | jq -rc 'select(.type=="tool_call") | [.name, (.arguments|tostring)] | @tsv'
+```
+
+## Listings
+
+| Flag | Text | `--json` | `--json-stream` |
+|---|---|---|---|
+| `--list-agents` | one per line | optional: array of names | refused |
+| `--list-models [P]` | `provider/model` lines | optional: `{"models": [...]}` | refused |
+| `--list-sessions` | refused | **required**: array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
+| `--list-providers` | refused | **required**: `[{"id","name","source"}]` | refused |
+| `--list-logins` | refused | **required** (keys masked under `PARANOID_MODE`) | refused |
+| `--verify [AGENT]` | errors on stderr | optional: `{"ok", "errors"}` | refused |
+
+## `--loop` and `--lock`
+
+- `--loop 10` / `--loop 45M` / `--loop 3H` / `--loop`: each repeat is a fresh
+  `python -m js <argv minus --loop>` with `JS_LOOP_CHILD=1`; piped stdin is
+  read once and fed to every child. With no `-p`/stdin/`--bench`/`--commit`
+  it adds a fresh-session snippet as the prompt. Its `LOOP_ATTEMPT` lines go
+  to **stdout**, mixed with answers. Failure backoff:
+  `LOOP_FAILURES_MAX` (5), `LOOP_BACKOFF_MAX` (8 s),
+  `LOOP_ATTEMPTS_MULTIPLIER` (3).
+- `--lock`: flock on `<home>/var/cache/agents/<agent>/run.lock`; busy → exit 2.
+
+## Library use
+
+js has no public Python API for "run a prompt". The supported seam for
+another program is the command line with `--json`/`--json-stream`
+(`scripts/run_js.py` beside this file is a tested driver). In-process
+assembly exists (`js/run_assembly.py` turns config + agent + model into a
+settled run; `js/prompt_run.py` runs it), but it binds process-wide state
+(the home, the jail, live settings), so one process runs one js.
+
+## ACP (`js --acp`)
+
+- **Start**: `js --acp [--agent A] [--model P/M] [-u SPEC] [--home DIR] [-r WORD] [--extra K=V] [--preset P] [--tools L] [--isolate]`.
+  Refused beside it: `-C`, `-p`, `-lp`, `-f`, `--session`, `--session-key`,
+  `--last`, `-n`, `--json*`, `-q`, `-d`, `--debug-file`, `--stats-*`, every
+  mode flag, listings, `--login/--logout`, positionals. The kept options go
+  to every turn.
+- **Transport**: ACP v1 JSON-RPC over stdio, 4 MiB message limit; js's own
+  stdout is moved to stderr while serving.
+- **Methods**: `initialize`, `session/new`, `session/resume`,
+  `session/set_config_option` (model only), `session/prompt`,
+  `session/cancel`. Not implemented: `session/load`, `authenticate`,
+  `session/set_mode`, session listing.
+- **Sessions**: `session/new` makes a uuid4 hex id and the chat
+  `var/sessions/<project of cwd>/<id>/`. No shared or constant session name:
+  each ACP session is its own chat. `cwd` must be an existing absolute dir.
+- **Each prompt is a fresh worker process**:
+  `python -I -m js.acp_turn <options> --session=<id> --json-stream -p -` in
+  the session's cwd. History carries over through the chat; in-memory shell
+  and kernel handles do not. One prompt at a time per session (flock on
+  `<chat>/model`); a second gets "already running".
+- **Content**: text, base64 images (saved to `<chat>/attachments/`),
+  embedded text resources, resource links. Client MCP servers (stdio, http)
+  join `MCP_SERVERS` for the turn.
+- **Updates**: `agent_message_chunk`, `agent_thought_chunk`, `tool_call`
+  (with `kind`, `locations`, `rawInput`), `tool_call_update`
+  (in_progress/completed/failed, preview ≤ 8192 chars).
+- **Permission**: every tool call goes through
+  `session/request_permission` with `allow` (allow_once) and `deny`
+  (reject_once); anything but `allow` refuses the call.
+- **Cancel vs steer**: `session/cancel` answers the open prompt with
+  `stopReason: "cancelled"` at once and starts an `ACP_STEER_TIMEOUT` window
+  (stock 2 s). A `session/prompt` inside the window **steers**: the turn keeps
+  running and the text joins at the next tool boundary. No prompt in time
+  (or `ACP_STEER_TIMEOUT 0`) → SIGTERM to the worker's group, SIGKILL after 1 s.
+- **Models**: one config option `model` (select): `configured` plus every
+  cached `provider/model`; with `--model X` on the command line X is the
+  only choice. No modes.
+- **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
+  command): executable = the absolute path of `command -v js`, then one
+  argument per row: `--acp`, optionally `--agent=slim`, `--model=prov/model`,
+  `--home=/abs/dir`. The `~/.local/bin/js` launcher runs `uv sync` first, so
+  `uv` must be on the client's PATH.
+
+## Telling which mode a running js is in
+
+| Signal | Value |
+|---|---|
+| `JS_MODE` env | `headless` for `-p`, pipes, `-f`, exchanges and every ACP turn; `repl` in the REPL. Unset for `--commit`, `--bench`, the ACP server process, listings. Inherited by tools. |
+| envctx line | ` mode=<JS_MODE>` in the `user=… shell=… pkg=…` line when set; ` confined=DIR` under `-C`. |
+| `JS_JAIL` | DIR under `-C`, in js's own env (the shell tool's env filter drops it). |
+| `JS_NOENV=1` | env context skipped (`--no-env`, `--chat`, `--you-are`, `--system-prompt-file`). |
+| `JS_LOOP_CHILD` | set for `--loop` children (js removes it at start). |
+| `JS_HOME`, `JS_WORK`, `JS_SHELL` | always set for prompts and tools. |
+| session record | `session_metadata.mode` (`-p`, `pipe`, `repl`, `commit`, `bench`, `subagent`, `swarm`); `--list-sessions --json` shows it as `mode`. |
+
+No `Config` field holds the mode.

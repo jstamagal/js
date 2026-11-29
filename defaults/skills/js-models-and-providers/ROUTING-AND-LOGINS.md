@@ -1,0 +1,289 @@
+# Routing, providers and logins
+
+## 1. How a route is resolved
+
+`routing.resolve_model_route(requested_model, configured_provider_id=..., configured_base_url=..., configured_api_key=..., configured_headers=..., explicit_model=..., prefix_overrides_provider=...)`
+is the one function that turns a model string and the configured `PROVIDER` /
+`BASE_URL` / `API_KEY` / headers into a `ModelRoute(model, provider_id, base_url, api_key, headers, transport)`.
+Config assembly, the REPL's per-turn route, agent.yaml `model:`, subagents,
+compaction and `js generate -m` all go through it.
+
+Steps:
+
+1. **Split the prefix.** `providers.parse_model_prefix(model)` splits on the first `/`.
+   - The first segment must match `[A-Za-z0-9_.-]+`, else `ValueError: Invalid provider name`.
+   - It splits only if the segment normalizes to a provider `get_provider` knows, and the rest is non-empty.
+   - `get_provider` looks in this order: builtins (`_BUILTINS` in `providers.py`, aliases folded case-insensitively), then models.dev providers the `ai` SDK supports (`_dynamic_login_providers`), then a saved login (`_saved_login_provider_def`).
+2. **Decide whether the prefix routes.** It routes when any of these holds:
+   - `prefix_login`: a saved login exists for it;
+   - it equals the configured (pinned) provider;
+   - the provider has `env_key_routes_prefix=True` (only `openrouter`), its key env var is set, and no pin outranks it (no pin, or `prefix_overrides_provider`).
+3. **When it does not route:**
+   - `prefix_overrides_provider` (set for `-m`, `JS_MODEL`, agent.yaml `model:` when no provider was pinned explicitly) and the prefix differs from the pin → `ProviderNotLoggedInError`.
+   - A prefix with nothing pinned → `ProviderNotLoggedInError`.
+   - Under a pin, the **whole** slashy string goes to the pinned provider as the model id (`anthropic/claude-x` on a pinned gateway like `omp`).
+4. **Switching providers drops configured credentials.** When the prefix routed to a different provider than the configured one, configured base/key/headers are discarded (`switched`), so the new provider's login, env or defaults fill them in.
+5. **Fill from the saved login** (when the caller supplied none): `base_url or login.provider_base_url`, `api_key or login.provider_api_key`, headers when empty.
+6. **Fill from the provider definition**: `provider_base_url` (explicit, else first set `base_url_env`, else `default_base_url`) and `provider_api_key` (explicit, else first set `api_key_env`, else `default_api_key`). When the model was not explicit and had no prefix, `provider_model` may substitute the provider's `*_MODEL` env var or `default_model`.
+
+Then `model_client.resolve_model` builds the SDK model:
+
+- No provider **and** no base URL → `ProviderNotLoggedInError` (`Model '...' has no provider and no login...`). js refuses to ride the SDK's own env keys (`AI_GATEWAY_API_KEY`, `OPENAI_API_KEY`).
+- No provider but a base URL → an anonymous OpenAI-compatible chat-completions endpoint, key `""` when none.
+- `providers.assert_endpoint_configured` refuses a borrowed-SDK provider with no base URL (`omp`, `cliproxyapi`, `openai-completions`, `anthropic-custom`, every saved custom login). Otherwise the SDK would send your prompt and `OPENAI_API_KEY` to api.openai.com.
+
+### The wire (`routing.resolve_wire`)
+
+| Wire | When | Protocol class |
+| --- | --- | --- |
+| Anthropic Messages | sdk `anthropic` (anthropic, anthropic-custom, minimax, opencode-go-anthropic, logins with shape `anthropic-custom`) | `stream_protocols.AnthropicThinkingProtocol(explicit_prompt_cache = provider != "anthropic")` |
+| OpenAI Responses | sdk `openai` + transport `custom_responses` (`openai-responses`, `responses+` URLs) | `stream_protocols.ResponsesProtocol` |
+| OpenAI chat completions + `reasoning_content` | sdk `openai` and the endpoint is operator-run (`local` or not `established`), transport `custom_openai`, or a non-default base URL | `stream_protocols.ReasoningContentProtocol` (`reasoning_blocks=True` only on transport `cliproxyapi`) |
+| OpenAI chat completions, plain | other sdk `openai` routes (openai direct, xai, openrouter, mimo...) | SDK `OpenAIChatCompletionsProtocol` |
+| SDK's own | `deepseek` and models.dev providers with their own SDK | the SDK default |
+
+`ai` ≥ 0.2.1 defaults the openai SDK to Responses. js pins chat completions
+for everything except the explicit Responses transport, because llama.cpp,
+ollama, mimo and opencode-go 404 on `/responses`.
+
+`tests/test_provider_routes.py` with `tests/fixtures/provider_routes.json`
+pins every builtin's wire. Regenerate it after a registry change with
+`UPDATE_SNAPSHOTS=1 uv run --extra test pytest -q tests/test_provider_routes.py`.
+
+## 2. Endpoint URLs: `-u` and `JS_BASE_URL` (`js/endpoint_uri.py`)
+
+```
+[wire+]scheme://model[:key]@host[:port]/path
+wire:   openai+  (-> provider openai-completions)
+        responses+ (-> openai-responses)
+        anthropic+ (-> anthropic-custom)
+none:   path ends in /v1 -> openai-completions, else -> anthropic-custom
+```
+
+Verified with `endpoint_uri.parse`:
+
+| Input | model | key | base | provider |
+| --- | --- | --- | --- | --- |
+| `http://qwen27b@foo:8080/v1` | qwen27b | sk-dummy-key | http://foo:8080/v1 | openai-completions |
+| `http://qwen27b@foo:8080` | qwen27b | sk-dummy-key | http://foo:8080 | **anthropic-custom** |
+| `http://qwen27b:sk-no-key@foo/v1` | qwen27b | sk-no-key | http://foo/v1 | openai-completions |
+| `http://qwen3:27b@box:11434/v1` | qwen3:27b | sk-dummy-key | http://box:11434/v1 | openai-completions |
+| `http://m:Q4_K_M@h/v1` | m:Q4_K_M | sk-dummy-key | http://h/v1 | openai-completions |
+| `http://m:x@h/v1` | **m:x** | sk-dummy-key | http://h/v1 | openai-completions |
+| `anthropic+http://claude-sonnet-5:sk-foo-bar-baz@localhost:8317` | claude-sonnet-5 | sk-foo-bar-baz | http://localhost:8317 | anthropic-custom |
+
+Rules:
+
+- **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy.
+- **Defaults.** No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
+- **Errors.** `[` in the scheme or userinfo is refused (no bracket syntax); use the `wire+` prefix. An empty text after `:` (`model:@host`) is an error. Only `http` and `https` schemes are allowed.
+- **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=… API_KEY=…` (`EndpointSpec.as_settings`), so it beats jsrc and env.
+- **`JS_BASE_URL` in this form** (detected by a `+` in the scheme or an `@`) sets the same four. A `JS_MODEL`, `JS_API_KEY` or `JS_PROVIDER` that contradicts the URL is an error naming both. The jsrc `BASE_URL` setting is a plain base URL only.
+- **Errors print safely.** `shown()` masks the key as `***`.
+- **Continue lines.** A run's Continue line records the `-u` with its resolved wire (`js -u openai+http://...`).
+
+## 3. Pointing js at a local server
+
+| Server | Easiest | Saved |
+| --- | --- | --- |
+| llama-server (llama.cpp) | `js -u http://<model>@host:8080/v1` | `js --login llama.cpp`: the base URL prompt is seeded with `http://127.0.0.1:8080/v1` (`local=True`, so it is never routed on unasked); key placeholder `x` |
+| ollama | `js -u http://qwen3:27b@host:11434/v1` | `js --login ollama` (default key `ollama`) |
+| vLLM / SGLang / LM Studio / TabbyAPI / TGI / ... | `-u ...` | `js --login vllm` etc. (builtins with default local ports) |
+| Any OpenAI-compatible server | `-u http://m@host/v1` | `js --login` → `<add custom provider>` → shape `openai-completions` |
+| Anthropic-compatible proxy (CLIProxyAPI, DeepSeek `/anthropic`) | `JS_API_KEY=x js -u anthropic+http://m@host:8317` | custom provider, shape `anthropic-custom` |
+| CLIProxyAPI on the OpenAI wire | — | custom provider, shape `cliproxyapi` (adds the optional headers prompt, `include_reasoning`, `reasoning_blocks`, `prompt_cache_key`) |
+
+Context window on a local server comes from `model_metadata.probe_local_context_window` (3 s cap, `MODEL_CONTEXT_PROBE on`):
+
+- llama.cpp transport: `GET <root>/props?model=<id>`;
+- ollama transport: `POST <root>/api/show`;
+- OpenAI-ish transports (`-u`, custom logins, vllm...): `GET <base>/models`, then `GET <base>/models/<id>`, read for any of the `served_limits.SERVED_CONTEXT_KEYS`.
+
+So a llama-server reached through `-u` (an OpenAI-ish transport) gets its
+window only if `/v1/models` reports one of those keys. Logging in as the
+`llama.cpp` provider uses `/props`. When the banner shows `ctx=1000000`, set
+`CONTEXT_SIZE` (or `CONTEXT_SIZE_PER_MODEL {"mybox/qwen": 131072}`).
+
+## 4. Builtin providers (`providers._BUILTINS`)
+
+`transport` column: `oa-compat` is `openai_compatible`. "local" means
+`local=True`: the default URL only seeds the login prompt. "op" means
+`established=False`: operator-run, keyless allowed, and the `reasoning_content` adapter applies.
+
+| id (aliases) | transport / sdk | default base | key env | base env / model env | notes |
+| --- | --- | --- | --- | --- | --- |
+| `deepseek` | deepseek / deepseek | https://api.deepseek.com | DEEPSEEK_API_KEY | DEEPSEEK_BASE_URL / DEEPSEEK_MODEL | default model deepseek-flash; append-only |
+| `ollama` (ollama-local) | ollama / openai | http://127.0.0.1:11434/v1 | OLLAMA_API_KEY, OLLAMA_LOCAL_API_KEY | OLLAMA_BASE_URL, OLLAMA_LOCAL_BASE_URL / OLLAMA_MODEL, OLLAMA_LOCAL_MODEL | local, key `ollama`, no key required |
+| `ollama-cloud` | ollama / openai | https://ollama.com/v1 | OLLAMA_CLOUD_API_KEY | OLLAMA_CLOUD_BASE_URL / OLLAMA_CLOUD_MODEL | |
+| `llama.cpp` (llamacpp, llama-cpp) | llama.cpp / openai | http://127.0.0.1:8080/v1 | LLAMACPP_API_KEY, LLAMA_CPP_API_KEY | LLAMACPP_BASE_URL, LLAMA_CPP_BASE_URL / LLAMACPP_MODEL, LLAMA_CPP_MODEL | local, key `x` |
+| `vllm` (vllm-openai) | oa-compat | :8000/v1 | VLLM_API_KEY | VLLM_BASE_URL / VLLM_MODEL | op |
+| `lmstudio` (lm-studio) | oa-compat | :1234/v1 | LMSTUDIO_API_KEY, LM_STUDIO_API_KEY | LMSTUDIO_* / LM_STUDIO_* | op |
+| `koboldcpp` (kobold-cpp) | oa-compat | :5001/v1 | KOBOLDCPP_API_KEY, KOBOLD_API_KEY | KOBOLDCPP_*, KOBOLD_* | op |
+| `text-generation-webui` (oobabooga, textgen-webui, text-generation-ui) | oa-compat | :5000/v1 | TEXT_GENERATION_WEBUI_API_KEY, OOBABOOGA_API_KEY | same pattern | op |
+| `localai` (local-ai) | oa-compat | :8080/v1 | LOCALAI_API_KEY, LOCAL_AI_API_KEY | same pattern | op |
+| `tabbyapi` (tabby-api) | oa-compat | :5000/v1 | TABBYAPI_API_KEY, TABBY_API_KEY | same pattern | op |
+| `tgi` (text-generation-inference) | oa-compat | :8080/v1 | TGI_API_KEY, TEXT_GENERATION_INFERENCE_API_KEY | same pattern | op |
+| `sglang` (sgl) | oa-compat | :30000/v1 | SGLANG_API_KEY | SGLANG_BASE_URL / SGLANG_MODEL | op |
+| `llamafile` | oa-compat | :8080/v1 | LLAMAFILE_API_KEY | LLAMAFILE_* | op |
+| `jan` | oa-compat | :1337/v1 | JAN_API_KEY | JAN_* | op |
+| `xinference` (xinference-local) | oa-compat | :9997/v1 | XINFERENCE_API_KEY | XINFERENCE_* | op |
+| `openrouter` | oa-compat | https://openrouter.ai/api/v1 | OPENROUTER_API_KEY | OPENROUTER_BASE_URL / OPENROUTER_MODEL | **env key alone routes the prefix** |
+| `opencode-go` | oa-compat | https://opencode.ai/zen/go/v1 | OPENCODE_GO_API_KEY | OPENCODE_GO_BASE_URL / OPENCODE_GO_MODEL | `/models` doesn't validate auth; `x-opencode-session` header |
+| `opencode-go-anthropic` | anthropic | https://opencode.ai/zen/go | OPENCODE_GO_API_KEY | OPENCODE_GO_ANTHROPIC_BASE_URL / _MODEL | default model qwen3.7-plus |
+| `mimo` (xiaomi, xiaomi-api) | oa-compat | https://api.xiaomimimo.com/v1 | XIAOMI_API_KEY, MIMO_API_KEY | XIAOMI_API_BASE_URL, MIMO_API_BASE_URL / XIAOMI_API_MODEL, MIMO_API_MODEL | default mimo-v2.5-pro |
+| `mimo-token-plan` (mimo-tp, xiaomi-token-plan) | oa-compat | https://token-plan-sgp.xiaomimimo.com/v1 | XIAOMI_TP_KEY, MIMO_TP_KEY | XIAOMI_TP_* , MIMO_TP_* | default mimo-v2.5 |
+| `minimax` | anthropic | https://api.minimax.io/anthropic/v1 | MINIMAX_API_KEY | MINIMAX_BASE_URL / MINIMAX_MODEL | `minimax_thinking` rules |
+| `xai` (grok) | openai | https://api.x.ai/v1 | XAI_API_KEY | XAI_BASE_URL / XAI_MODEL | API key only; OAuth is gone |
+| `openai` | openai | (SDK default api.openai.com) | OPENAI_API_KEY | OPENAI_BASE_URL, OPENAI_API_BASE / OPENAI_MODEL | |
+| `openai-completions` | custom_openai | — | OPENAI_API_KEY | OPENAI_BASE_URL / OPENAI_MODEL | custom shape; base URL required |
+| `openai-responses` | custom_responses | — | OPENAI_API_KEY | OPENAI_BASE_URL / OPENAI_MODEL | custom shape; base URL required |
+| `anthropic` | anthropic | (SDK default) | ANTHROPIC_API_KEY | ANTHROPIC_BASE_URL / ANTHROPIC_MODEL | automatic prompt caching |
+| `anthropic-custom` | custom_anthropic | — | ANTHROPIC_API_KEY | ANTHROPIC_BASE_URL / ANTHROPIC_MODEL | custom shape; base URL required |
+| `omp` | oa-compat | — | OMP_API_KEY, OMP_GATEWAY_API_KEY | OMP_BASE_URL, OMP_GATEWAY_BASE_URL / OMP_MODEL, OMP_GATEWAY_MODEL | base URL required |
+| `cliproxyapi` | cliproxyapi / openai | — | CLIPROXYAPI_API_KEY, CLIPROXY_API_KEY | CLIPROXYAPI_BASE_URL, CLIPROXY_BASE_URL / CLIPROXYAPI_MODEL, CLIPROXY_MODEL | local; base URL required |
+
+models.dev adds about 160 more ids at run time (`llama`, `opencode`,
+`google`, `groq`, `mistral`...). Each is taken from the catalog when the `ai`
+SDK registers its id or npm package, and uses the catalog's env names. A fresh
+home lists 187 providers. `js --list-providers --json` shows them all.
+
+### Every env var js reads for model access
+
+- **Provider keys:** the `key env` column above, plus the env names of models.dev providers.
+- **Run-wide:** `JS_MODEL`, `JS_PROVIDER`, `JS_BASE_URL` (plain, or the `-u` form), `JS_API_KEY`, `JS_EFFORT`/`JS_REASONING`, `JS_OUTPUT_TOKENS_MAX`/`JS_MAX_OUTPUT_TOKENS`, `JS_CONTEXT_SIZE`/`JS_CONTEXT_WINDOW`, `JS_VISION`, `JS_THINKING_BUDGET`, `JS_TEMPERATURE` and the other `JS_<SAMPLING_FIELD>`. Every setting `NAME` is env `JS_NAME`; `settings.env_names_for` lists the extra alias, if any.
+- **Media (`js generate`):** `ELEVENLABS_API_KEY`, `HF_TOKEN`, `JS_IMAGE_MODEL`, `JS_VIDEO_MODEL`, `JS_TTS_MODEL`, `JS_STT_MODEL`, `JS_MUSIC_MODEL`, `JS_SFX_MODEL`.
+- **Tool keys** (`install.KEYS`, which `just install` asks for when unset): `TYPESAFE_API_KEY` (jev), `TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`.
+
+Which builtin keys are set, right now:
+
+```sh
+uv run python - <<'EOF'
+import os
+from js import providers
+for p in providers.login_providers():
+    hit = next((k for k in p.api_key_env if os.environ.get(k)), None)
+    print(f"{p.id:28} {'SET ' + hit if hit else 'unset':34} {' '.join(p.api_key_env)}")
+EOF
+```
+
+A set key is used only once the provider is routed (by login, pin, or for
+`openrouter` the key itself). At `js --login`, js offers an env key
+(`Found ENV:<NAME> ... Use it? [y/N]`) and never takes it on its own.
+
+## 5. Logins (`js/logins.py`, `js/login_cli.py`, `js/login_defaults.py`)
+
+### On disk
+
+- **Logins.** `$JS_HOME/etc/auth/logins.toml` (`paths.auth_dir()` / `login_store_dir()`). One TOML table per id. Written atomically (mkstemp, chmod 600, `os.replace`) under an `flock` on the directory, with a 30 s timeout (`LoginStoreBusyError`).
+- **Damaged store.** A store that is not valid TOML reads as empty, and writes are refused (`LoginsCorruptError`) so it is never overwritten. A table with bad value types is quarantined and written back untouched.
+- **Model cache.** `$JS_HOME/var/cache/models-cache.json`: `{"<id>": ["m1", ...]}` or `{"<id>": {"models": [...], "metadata": {"m1": {"context_window", "max_output_tokens", "max_input_tokens", "training_context_window"}}}}`. Logout and remove delete the cache entry too.
+- **Dotenv.** `$JS_HOME/etc/auth/.env` (see § 7).
+
+```toml
+[cpa]
+provider_id = "cpa"
+sdk_provider_id = "anthropic"
+shape_provider_id = "anthropic-custom"
+provider_base_url = "http://127.0.0.1:8317"
+provider_api_key = "..."
+# optional: provider_headers = {...}, defaults = {...}, model_defaults = {"<model>" = {...}}
+```
+
+`Login` fields: `provider_id`, `sdk_provider_id`, `shape_provider_id`
+(`openai-completions` | `openai-responses` | `anthropic-custom` | `cliproxyapi`),
+`provider_base_url`, `provider_api_key`, `provider_headers`, `defaults`,
+`model_defaults`. A saved custom login becomes a `ProviderDef` with sdk
+`sdk_provider_id or "openai"`. Its transport comes from the shape
+(`custom_openai`, `custom_responses`, `custom_anthropic`, `cliproxyapi`). It
+has `established=False` and `requires_api_key=False`.
+
+### Commands
+
+| Command | Effect |
+| --- | --- |
+| `js --login` / `js login` | "Manage providers" menu: `<add custom provider>`, saved rows (`r` rename, `d` delete, Enter → Update URL / API key / headers · Models · Defaults · Remove), `<add registry provider>` |
+| `js --login <id>` | Log in to that id directly (registry id or a new custom id) |
+| `js --logout <id>` | Delete the login **and** its model cache |
+| `js --models-edit <id>` | Curses keep-list over cached models. Must be the first argv word |
+| `js --list-models [id]` | Cached list, else live fetch. Text, or `--json` → `{"models": [...]}` |
+| `js --refresh-model-catalog` | Download the models.dev catalog now |
+| REPL `/login <name>` | Activate a saved login for this session |
+| REPL `/login <name> <apikey> <baseurl> <provider>` | **Save** a minimal login (no shape, no model cache) and activate it. Prefer `js --login` |
+| REPL `/logout` | Clear this session's provider, URL, key and headers. The saved login stays |
+| REPL `/provider`, `/baseurl`, `/apikey` | Session-only values; bare clears |
+| REPL `/model [name]`, `/pick-model`, `/models [limit]` | Switch model (a logged-in prefix also switches provider, URL, key and headers); picker; live list |
+| REPL `/save server` | Write this session's `KEYS` values into the login's `model_defaults[<model>]` |
+
+`--login`, `--logout`, `--models-edit` run before argparse, need an
+interactive TTY (`Login failed: needs an interactive terminal`, exit 2), and
+refuse `--json`.
+
+### The `--login` flow for a custom provider
+
+1. `Custom provider id` (`[A-Za-z0-9_.-]+`, kept as typed; rename refuses a case-only collision).
+2. `Select API shape`: openai-completions · openai-responses · anthropic-custom · cliproxyapi.
+3. `Base URL [default]`, from env, then the saved login, then the provider default.
+4. The env key offer (`[y/N]`, default no), then `Enter API key. Enter for none`. An empty key on a keyless-allowed provider stores `LOCAL_API_KEY_PLACEHOLDER` (`x`).
+5. For cliproxyapi only: `Headers k=v,k=v, optional`.
+6. `Fetching models.`, which calls `list_models()`. **If that fails, the login is still saved** with 0 cached models ("Saving the server anyway"). Fix it later with Models → Re-fetch.
+7. A keep-list of the models (`e` edits per-model defaults), then `Model ids the list missed, comma-separated`.
+
+The key prompt echoes unless `PARANOID_MODE` is not `off`, in which case it uses `getpass` and masks keys.
+
+### Per-server and per-model defaults
+
+A login can carry `defaults` (server) and `model_defaults[model]` for
+`login_defaults.KEYS`: `CONTEXT_SIZE`, `OUTPUT_TOKENS_MAX`, `VISION`, `EFFORT`,
+`THINKING_BUDGET` and every sampling field in upper case. Set them in
+`js --login` → saved row → Defaults (`NAME=value,NAME=value`, `-` clears), or
+with `/save server`.
+
+`login_for(provider_id, base_url)` picks the login: the one whose base URL
+matches the route, preferring the provider's own, else the provider's own
+login when it names no URL. The values apply as the `server` and `model`
+layers: above jsrc, below agent.yaml, env and flags.
+
+## 6. Agents and subagents choosing models
+
+- **agent.yaml keys** (`persona._MANIFEST_KEYS`): `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `skills`, `models`, `aliases`.
+  - `model: cpa/claude-opus-5-5` routes with `prefix_overrides_provider` (unless a provider was pinned explicitly).
+  - It applies only when no model was given for this run and the operator pinned none: `-m`, a `JS_*` env var and `--extra` always pin; a jsrc `MODEL` pins for the main agent.
+  - `model: inherit` or `reasoning: inherit` is the same as leaving the key out.
+  - An unquoted `reasoning: off` (YAML false) is read as `off`.
+  - Any word valid for `EFFORT` works, so **yes, an agent can set reasoning**.
+- **`models:` profiles** (`model_profiles.py`, also the `TOOL_PROFILES` setting) match the run's model by whole word (`match: [sol, qwen]`). A profile can set `tools`, `prompt`, `sampling` and `reasoning` for that model family. The first match wins.
+- **Subagents.** The `task` tool takes `model` and `reasoning` per launch. A child takes its parent's resume-layer effort as agent-level effort, so the child's agent.yaml beats it.
+
+## 7. dotenv (`js/dotenv.py`)
+
+**Files read, nearest wins:**
+1. `./.env`, or `DIR/.env` under `-C DIR`;
+2. every parent directory **up to `/`** while `DOTENV_WALK_UP on` (the default);
+3. `$JS_HOME/etc/auth/.env`, last.
+
+**Precedence.** `os.environ.setdefault`, so the real environment always wins.
+
+**What it accepts.** Any `NAME=value`; there is no allow-list.
+- `export ` prefix allowed. Double quotes take JSON escapes; single quotes are literal. An unquoted value ends at ` #`.
+- Malformed lines are skipped silently.
+
+**When it loads.** Before commands, before login/logout, and before normal runs (after `-C`, before the jail). `just install` appends keys it asks for to `etc/auth/.env` (mode 600).
+
+## 8. Adding a provider
+
+**No code** (almost always enough): `js --login` → `<add custom provider>`
+with the right shape, or a `-u` URL, or `PROVIDER`/`BASE_URL`/`API_KEY` in jsrc.
+
+**A builtin** (a vendor that deserves a first-class id):
+
+1. Add a `_p(...)` row to `_BUILTINS` in `js/providers.py`:
+   - `id` and `display_name`;
+   - `transport`: `openai` / `openai_compatible` / `anthropic` / `custom_*` / `ollama` / `llama.cpp` / `cliproxyapi` / an SDK id;
+   - `sdk` (`openai` or `anthropic` for borrowed shapes), `base`, `key_env`, `base_env`, `model_env`, `aliases`;
+   - `local=True` for a self-hosted server whose address varies by box;
+   - `established=False` for operator-run endpoints;
+   - `requires_api_key=False` when keyless; `models_list_validates_auth=False` if `/models` answers without auth; `append_only=True` if history must never be rewritten;
+   - `env_key_routes_prefix=True` only for a gateway whose env key alone should route its prefix.
+2. If the vendor needs request quirks, add them in `js/request_params.py` (gate on `wire.provider_name`, never the model name alone; see `Wire.deepseek`). Effort families go in `reasoning._FAMILY_EFFORTS`.
+3. Regenerate `tests/fixtures/provider_routes.json` (`UPDATE_SNAPSHOTS=1 ... tests/test_provider_routes.py`) and run `just test-file tests/test_provider_routes.py`, `tests/test_custom_login_routing.py`, `tests/test_provider_params.py`.
+4. If it is a models.dev provider the `ai` SDK already supports, nothing is needed: it appears in `--list-providers` on its own.

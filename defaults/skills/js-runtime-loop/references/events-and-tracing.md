@@ -1,0 +1,188 @@
+# Events, hooks and tracing a turn
+
+js has three separate streams. Keep them apart.
+
+| Stream | What | Consumers |
+|---|---|---|
+| **Turn events** | `events.CANONICAL_EVENT_NAMES`, raised by `turn_stream.TurnEvents.emit` | `on` hooks (`EventHooks`), the `event_sink` callback (`--json-stream`, swarm, bench) |
+| **Output events** | `output.event(name, ...)` to `output.sink_of(telemetry)`: answer chunks, reasoning, notices, the run line, tool exchanges, `call_stats` | the console / screen, transcript, `--json-stream` (reasoning, retry) |
+| **Telemetry (flight) records** | `Telemetry.event(kind, **fields)`, JSON with `ts` and `kind` | `<chat>/debug.log` as `FLIGHT {json}` lines; `<chat>/events.jsonl` when `DEBUG_LOG on`; `Telemetry.event_observer` |
+
+## Contents
+
+- [Turn events](#turn-events)
+- [on hooks](#on-hooks)
+- [event_sink and --json-stream](#event_sink-and---json-stream)
+- [Telemetry flight records](#telemetry-flight-records)
+- [Where the logs are](#where-the-logs-are)
+- [Flags and settings](#flags-and-settings)
+- [How to trace a turn](#how-to-trace-a-turn)
+
+## Turn events
+
+Order for one turn with one tool batch (captured by `scripts/offline_turn.py`):
+
+```text
+turn_start  prompt  usage  tool_call×N  tool_result×N  prompt  usage  response  turn_end
+```
+
+`stream` fires for each text chunk while the model streams. (The scripted
+model in the example returns whole results, so it has none.) `response` comes
+before the batch when the reply has text and tool calls.
+
+| Event | Emitted by | Payload |
+|---|---|---|
+| `turn_start` | `TurnEvents.start` | model, provider_id, message_count |
+| `prompt` | `ModelCaller._stream`, each request | model, provider_id, message_count, tool_count, tool_names |
+| `stream` | `StreamSink.text`, each chunk | text |
+| `response` | `_record_assistant`, only when there is text | text, finish_reason[, incomplete_reason] |
+| `tool_call` | `_record_tool_results` | id, name (canonical), arguments (JSON text) |
+| `tool_result` | `_record_tool_results` `finally` | id, name, result |
+| `error` | `ModelCaller._fail`, `_record_tool_error_limit` | error, retryable |
+| `turn_end` | `TurnEvents.end` | reason, model, provider_id, + extras (`finish_reason`, `incomplete_reason`, `error`); the sink also gets `usage` |
+| `pre_compact` / `post_compact` | `compaction` via `TurnBudget` (`emit=events.emit`) | phase, forced, focus, model, messages, keep_from / summarized |
+| `mcp_log`, `mcp_progress`, `mcp_resource_updated`, `mcp_server_error`, `mcp_catalog_collision` | `mcp/host.py` (`mcp_host.event_sink = events.emit`) | notification params + server |
+| `input` | REPL `_supervised_turn` and `take_steer`, `-p` | text, attachments |
+| `cancel` | REPL `_do_turn`, `-p` | reason="cancelled" |
+| `session_start` / `session_end` | REPL, `-p` (`repl_state.emit_session_event`) | session, agent, model, cwd, messages |
+
+The last three go through `repl_state.emit_repl_event` / `emit_session_event`:
+they reach **hooks only**, not `event_sink`. `usage` is not a canonical event.
+It reaches only `event_sink`, once per model call (`TurnEvents.on_usage`).
+
+`turn_end` reasons: `stop`, `incomplete`, `max_iterations`,
+`retry_budget_exhausted`, `tool_error_limit`, `error`, `cancelled`.
+
+To add an event, add the name to `CANONICAL_EVENT_NAMES` and emit it through
+the turn's `TurnEvents` (`events.emit(...)`). Then it reaches both hooks and
+sink. `EventHooks.emit` raises ValueError for an unknown name. `TurnEvents.emit`
+calls the sink *before* the hooks, so a misspelled name reaches `event_sink`
+first and only then raises.
+
+## on hooks
+
+- `on <event> <handler>` (jsrc or REPL): `setcmd.on_command` →
+  `EventHooks.add`. The event name is normalized (lower case, `-`→`_`). A `^`
+  prefix is parsed into `EventHook.suppress`, which is only shown in listings.
+  The same hook twice is stored once.
+- Dispatcher: in the REPL (`repl.py` `_event_dispatcher`), a handler is a REPL
+  command line, expanded with `setcmd.expand_line`. Outside the REPL
+  (`standalone_hooks.table`), only `stands_alone` commands are admitted, `/exec` among them.
+- `emit` runs the handlers in order, each under `events.current_call()`
+  (`HandlerCall`). A handler exception becomes `EventHandlerResult.error`
+  (flight `event_handler_error`) and never aborts the turn. A nested emit
+  during dispatch is skipped (`dispatch_skipped=True`), so a hook cannot loop.
+- Only `tool_call` (`REFUSABLE_EVENTS`) carries a refusal or a rewrite back
+  (see tool-dispatch.md §3).
+- Subagent turns get `events.RefusableOnly(parent_hooks)`, which forwards
+  `tool_call` and drops everything else.
+
+## event_sink and --json-stream
+
+`run_turn_async(event_sink=fn)` calls `fn(event, payload)` for every
+`TurnEvents.emit`, plus `usage`. Subagent turns never reach it.
+
+`--json-stream` wires `headless.JsonEvents.runtime_event` as the sink and
+writes one JSON object per line, `{..., "type": kind}`:
+
+| Line `type` | From |
+|---|---|
+| `start` | the run (`version: 2`) |
+| `text` `{delta}` | `stream` (deltas coalesced, `DELTA_FLUSH_S` 0.05) |
+| `reasoning` `{delta}` | the output bus |
+| `retry` `{attempt, attempts, delay, message}` | the output bus |
+| `tool_call` `{id, name, arguments}` | `tool_call` (arguments parsed when JSON) |
+| `tool_result` `{id, name, result, ok, bytes, lines, summary}` | `tool_result` |
+| `error` `{message, retryable}` | `error` |
+| `end` `{answer, session, provider, model, effort, usage, ok, exit_code[, stop_reason]}` | `json_run` at exit |
+
+`stop_reason`: `max_iterations` → `max_turn_requests`; `incomplete` from a cap →
+`max_tokens`; content filter / refusal → `refusal`. A run that ends on
+`%%LOOP%%` and its repeats report as one run.
+
+## Telemetry flight records
+
+`Telemetry.event(kind, **fields)` calls `event_observer` if one is set. When a
+`trace_sink` or `debug_log` exists, it builds `{"ts", "kind", ...}` and, under
+`output.LOCK`, writes `FLIGHT <json>` to `trace_sink` and the bare JSON line to
+`debug_log`. Write errors are swallowed, because telemetry never breaks the loop.
+
+Kinds the loop files write:
+
+- model call: `turn_complete` (per call: latency_ms, finish_reason, n_tool_calls, incomplete_reason, prompt_tokens, cached_tokens), `retriable_error`, `retry_after_too_long`, `fatal_error`, `context_overflow_error`, `context_overflow_silent`, `max_output_escalated`, `max_output_escalation_rejected`, `signed_reasoning_dropped`, `thinking_turn_restarted`, `images_refused`, `prompt_cache_break`
+- budget: `context_budget` (phase, context_tokens, context_window, effective_input_limit, tokens_until_compaction, used_provider_usage), `context_clearing_deferred`, `context_results_cleared`, `context_compacted`, `context_compaction_skipped`, `context_compaction_failed`, `context_clear_failed`
+- recording: `tool_call_dropped`, `tool_call_batch_normalized`, `tool_name_repaired`, `max_output_resume`
+- tools: `tool_unpublished`, `tool_scheduled`, `tool_call_refused`, `tool_call_rewritten`, `tool_invalid`, `tool_unknown`, `tool_error`, `tool_ok`, `tool_exception` (`via: "kernel"` for kernel-cell calls)
+- loop: `tool_error_steered`, `steered`
+- events: `event_handler_error`, `event_sink_error`
+
+Real records from an offline run:
+
+```json
+{"ts": 1795971089.158, "kind": "context_budget", "phase": "preflight", "context_tokens": 31672, "context_window": 1000000, "effective_input_limit": 995904, ...}
+{"ts": 1795971089.158, "kind": "turn_complete", "model": "offline-test", "latency_ms": 9, "finish_reason": "tool_calls", "n_tool_calls": 1, ...}
+{"ts": 1795971089.173, "kind": "tool_call_batch_normalized", "received": 1, "retained": 1, "duplicate": 0, "invalid": 0, "capped": 0}
+{"ts": 1795971089.174, "kind": "tool_scheduled", "tool": "read", "call_id": "c1"}
+{"ts": 1795971089.175, "kind": "tool_ok", "tool": "read", "call_id": "c1", "latency_ms": 0}
+```
+
+## Where the logs are
+
+A chat is `~/.js/var/sessions/<project>/<chat>/` (see `js/paths.py`).
+
+| File | Written when | Holds |
+|---|---|---|
+| `debug.log` | `REQUEST_LOG on` (default) | request dumps (`emit_request_trace`): `━━ REQUEST (model_client) ━━` header JSON (model_id, provider_id, base_url, message_count, tool_count, tool_names, params), then on the first request of a turn `── SYSTEM PROMPT (unclipped) ──` and `── TOOL SCHEMAS (N) ──`, then `── MESSAGES (+N) ──` with only the messages new since the last dump; every flight record as `FLIGHT {json}`; under `-p`, the captured stdout (answer, trace lines) |
+| `events.jsonl` | `DEBUG_LOG on` (default off; read at config load, `config.events_log`, and re-read live by the REPL) | the flight records as bare JSON lines |
+| `session.jsonl` | always for a saved chat | the history, checkpointed after each batch |
+| `screen.log`, `session.txt` | REPL / transcript | what was shown |
+| `agents/<name>-NN/` | each subagent | the child's session files. A subagent turn gets `Telemetry(debug_log=cfg.debug_log)` and **no trace sink**, so it writes no request dumps or `FLIGHT` lines. Its records exist only in its `events.jsonl`, and only with `DEBUG_LOG on` |
+
+A run that saves no chat (session `os.devnull`) logs to
+`~/.js/var/log/<agent>/<agent>-<pid>.log` (`debug_trace.chat_log_path`), and
+events go to `~/.js/var/log/<agent>/events.jsonl`. `REQUEST_LOG_DIR DIR` puts
+`<chat>.log` files in DIR instead.
+
+The request dump shows what js hands the SDK. The provider's own reshaping
+to its wire format happens later and is not in it. The cursor that dumps
+only new messages is `TurnConvo.sent`/`schemas`. Any history rewrite
+(compaction, reasoning drop, vision drop) calls `rebuild()` and re-dumps
+everything.
+
+## Flags and settings
+
+| Flag / setting | Effect |
+|---|---|
+| `TRACE` (default on) | run line + tool exchanges on the console; `trace_override=` per turn |
+| `-d`, `--debug` | `-p` shows each user line, the trace and the streamed answer on the terminal, teed into the trace sink (`debug_trace.StdoutTee`); the answer is not printed again at the end |
+| `--debug-file PATH` | an extra trace file next to the autolog; can't be combined with `-d` |
+| `REQUEST_LOG` (on) / `REQUEST_LOG_DIR` | the `debug.log` autolog and where it goes; the REPL re-syncs it live (`repl._sync_trace_sink`) |
+| `DEBUG_LOG` (off) | `events.jsonl` |
+| `REASONING_DISPLAY` 0-3 (1) | how much reasoning the console shows |
+| `--json`, `--json-stream` | one final object / JSON Lines on stdout |
+| `--stats-json`, `--stats-csv` | per-call stats from `call_stats` |
+
+Plain `-p` with TRACE on: stdout gets only the final answer, and the trace
+goes to stderr (`prompt_run._turns_captured`).
+
+## How to trace a turn
+
+1. Find the chat directory. The newest chat is
+   `ls -td ~/.js/var/sessions/*/*/ | head -1`. The `JS_HOME` an agent's shell
+   receives is the home in use; the run's `--home` or `JS_HOME` can move it.
+2. List what happened:
+   ```bash
+   rg '^FLIGHT ' debug.log | cut -c8- | jq -c '{kind, tool, call_id, reason, finish_reason, phase}'
+   ```
+3. See exactly what a model call received: open debug.log at the matching
+   `━━ REQUEST` block. The schemas and system prompt are in the first block of
+   that turn.
+4. Why tools did not run together: compare `tool_scheduled` timestamps with
+   each `tool_ok` and its `latency_ms`. Serial calls finish one after another.
+5. Why a turn stopped: look for the `turn_end` reason (`--json-stream`, or
+   `event_sink`). In flight records, look for the last `turn_complete`
+   `finish_reason`/`incomplete_reason`, `tool_error_steered`, or a
+   `retriable_error` run ending in `retry_after_too_long`.
+6. Reproduce offline: copy `scripts/offline_turn.py`, script the replies the
+   provider gave, and add `runtime.Telemetry(debug_log=Path("events.jsonl"))`
+   to capture flight records.

@@ -1,0 +1,94 @@
+# The REPL: commands, input, steering
+
+`js` with a TTY and nothing to run headless opens the REPL
+(`js/repl.py` `start_repl`, which sets `JS_MODE=repl`). It always keeps the
+input line live: lines typed during a turn are queued or steered, never
+blocked (the old `--blocking` REPL is gone).
+
+## How a line is handled
+
+1. Empty → ignored. A subagent window on screen takes non-command lines.
+2. `/flush` or `/cancel queued` → drop queued and steering lines.
+3. A turn-state command (`reset wipe session compact cd drop`) during a turn
+   → `Turn running. … ^C to cancel, or wait.`
+4. `exit`, `quit`, `:q` (no slash) quit.
+5. `/verb …` → the command table: exact verb, case-insensitive, no prefix
+   matching (Tab completion does prefixes). Built-in > alias > markdown
+   command. An unknown `/word` → `Invalid command`; `/usr/bin/x …`,
+   `/README.md`, `//text` go to the model as prose.
+6. Prose during a turn with `STEER_MODE now` (stock) → steer inbox: it
+   reaches the model at the next tool boundary. `batch` joins everything
+   queued into one message after the turn; `one` runs each line as its own
+   turn.
+7. Otherwise queued (`Queued. N ahead.`).
+
+## Built-in commands
+
+| Command | Effect |
+|---|---|
+| `/help [set NAME \| fset NAME]` | Commands, aliases, markdown commands; or one setting's / fset entry's help. |
+| `/set …`, `/show [KEY]` | Settings (settings-and-config.md). |
+| `/fset [NAME [VALUE]] \| -NAME \| PAT` | Look entries. |
+| `/save [server]` | Write this session's changes to the jsrc / into the saved login. |
+| `/load FILE`, `/source FILE` | Run a file of commands. |
+| `/on [[^]EVENT COMMAND]` | List or add hooks. |
+| `/alias [name [body]] \| -name` | Aliases; `$*` takes the arguments. |
+| `/exec CMD` | Run a shell command (host, not jail); stdout reaches the model with your next message. There is no `!cmd` escape. |
+| `/model [name]`, `/pick-model` | Picker, or switch (a `vendor/model` prefix switches endpoint only for a saved login). |
+| `/provider [id]`, `/baseurl [url]`, `/apikey [key]` | Session endpoint parts. |
+| `/login NAME [apikey] [baseurl] [provider]`, `/logout` | Load or save a login / clear the session's. |
+| `/models [limit]`, `/refresh-model-catalog` | List the provider's models / refresh models.dev. |
+| `/reset` | Clear in-memory messages (writes a reset mark). |
+| `/wipe` | Keep this chat, start a new one of the same kind, re-exec into it. |
+| `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
+| `/name [title]` | Session title. |
+| `/compact [-m model] [focus]` | Compact now; focus `up to here` forces it. |
+| `/compact-auto on\|off` | `set COMPACTION_AUTO`. |
+| `/turns`, `/cost` | Message count; calls, tokens, cost by model. |
+| `/copy [N]` | Nth-last answer to the clipboard (`COPY_COMMAND`, wl-copy, xclip). |
+| `/persona`, `/tools` | First 2048 chars of the system prompt; the resolved tool table. |
+| `/skill [name [request]]`, `/skills` | List / run a skill as a turn; skill picker (`SKILLS_DISABLED`). |
+| `/jobs`, `/cancel [id]`, `/flush` | Background jobs and task handles; cancel the turn or a job; drop queued lines. |
+| `/window …` | ircII window ops (`new kill hide show swap goto next previous name size …`, prefix-matched). |
+| `/cd [dir]`, `/add PATH[:rw]`, `/drop PATH` | Working dir; jail binds (`-C` only). |
+| `/quit [note]` | Quit; the note joins the last user message. |
+
+Commands that run without the REPL (so they work as `on` handlers in `-p`,
+pipes and swarm agents): `exec`, `cost`, `name`, `flush`,
+`refresh-model-catalog`.
+
+## Markdown commands
+
+`etc/commands/NAME.md` in the home (unless isolated) and in each chain
+`.js/etc/commands/` is `/NAME`; nearest wins. Optional frontmatter
+`description:`. Placeholders filled once from shell-split arguments: `$1`…,
+`$@`/`$ARGUMENTS` (raw text), `${N:-default}`, `${@:N}`, `${@:N:L}`, `$$`.
+The expanded body is sent as a normal turn.
+
+## Input
+
+- `@path` / `@"path with spaces"` attaches a file; `[image #N]` placeholders
+  attach pasted images; a missing file becomes a note.
+- Ctrl-C: cancel the running turn (partial work kept) and drop queued lines;
+  idle, two presses within `EXIT_ARM_TIMEOUT` (2 s) quit. Esc cancels a turn.
+  Ctrl-D on an empty line quits.
+- `EDITING_MODE emacs` (stock): Enter sends, one line. `vi`: multi-line,
+  Esc then `:` for the ex line — `:x` send, `:w [file]`, `:wq`, `:q [note]`,
+  `:e [file]` edit in `$VISUAL`/`$EDITOR`, `:r file`, `:n text` (note).
+- Pastes over `PASTE_COLLAPSE_LINES`/`PASTE_COLLAPSE_CHARS` show as
+  `[paste #N …]`; `PASTE_IMAGE_KEY` (c-v) pastes a clipboard image.
+- Keys: `KEYBINDS_FILE`, stock `<home>/etc/keybindings` (`bind KEY… ACTION`,
+  `unbind KEY…`). History: `var/sessions/history.jsonl`, Ctrl-R searches.
+- `SUBAGENT_WAKE on`: a background task finishing while idle starts a turn
+  with its result.
+
+## Startup
+
+Config is built, the session resumed with its stamped model and effort, the
+jsrc files replayed through the command table (output swallowed, errors to
+the banner), the `/save` baseline snapshotted, then `session_start` fires.
+The banner shows MOTD, `Agent:`, `Model:`, `Prompt:` (agent dirs),
+`Memory:` (session file), `Config: isolated at …` when isolated, and
+startup notices. The prompt mark (`MARK_USER`, `❯`) and the status bar
+(clock, windows, provider/model, context tokens, spinner, agent, short
+session id, cache %, cost) show no mode; `JS_MODE=repl` does.

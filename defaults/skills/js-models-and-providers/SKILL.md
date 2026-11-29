@@ -1,0 +1,193 @@
+---
+name: js-models-and-providers
+description: Configure and debug js model routing, provider logins, endpoint URLs, reasoning, sampling, context limits, retries and media generation.
+---
+
+# js models, providers and logins
+
+js talks to models through the Vercel AI Python SDK (`ai`). A **route** is
+five things: model id, js provider id, base URL, API key, headers. Everything
+in this skill is about how js builds that route and what it sends on it.
+
+The code is the authority. `docs/models-and-providers.md` and
+`docs/generate-media.md` lag behind it in places; see `SOURCE-MAP.md` for the
+known contradictions.
+
+Reference files beside this one:
+
+| File | What it holds |
+| --- | --- |
+| `ROUTING-AND-LOGINS.md` | Model strings, prefix rules, `-u` grammar, logins on disk, the `--login` flow, `--list-*` JSON shapes, every API-key env var, dotenv, adding a provider |
+| `REQUESTS.md` | Effort/reasoning per wire, sampling precedence and wire names, output cap, context window, models.dev matching and fallbacks, vision, prompt caching, parallel tool calls, headers |
+| `ERRORS.md` | Retry budget, error classes and what js does for each, the "no answer" paths, the full troubleshooting table |
+| `GENERATE.md` | `js generate` in brief: operations, `*_MODEL` settings, endpoints, `--enhance` |
+| `SOURCE-MAP.md` | Which file holds what, old file names and where that code lives now, docs that contradict code |
+
+## The model string, in one screen
+
+```
+cpa/claude-opus-5-5          prefix "cpa" + model "claude-opus-5-5"
+openrouter/google/gemma-4    prefix "openrouter" + model "google/gemma-4"  (split on the FIRST slash)
+meta-llama/Llama-4-70B       unknown first segment: the whole string is the model id
+claude-sonnet-5              bare id: goes to the pinned PROVIDER (or BASE_URL); else an error
+```
+
+`providers.parse_model_prefix` splits only when the first segment is a known
+provider: a builtin id or alias, a models.dev provider, or a saved login id.
+
+A known prefix **routes only when it is authorized** (`routing.resolve_model_route`):
+
+1. a saved login exists for it (`js --login <id>`). This beats a pinned `PROVIDER`;
+2. or it equals the pinned `PROVIDER` / `JS_PROVIDER`;
+3. or it is `openrouter` and `OPENROUTER_API_KEY` is set (the only provider with `env_key_routes_prefix`).
+
+An unauthorized known prefix gives a login error when no provider is pinned or the invocation explicitly overrides the provider by prefix. Otherwise the pinned gateway receives the whole model ID, including the prefix.
+An API key in the environment alone does **not** make `anthropic/...` or
+`deepseek/...` route. Log in, or pin the provider.
+
+The stock default is `set MODEL cpa/claude-opus-5-5` (`defaults/jsrc`).
+`cpa` is not a builtin. It is a saved login for a CLIProxyAPI endpoint, present only in a home where one was added. On a fresh
+home with no `cpa` login, a run fails with
+`Model 'cpa/claude-opus-5-5' has no provider and no login.`
+
+## Point js at an endpoint: pick one
+
+```sh
+# 1. One-off, nothing saved. -u sets MODEL, PROVIDER, BASE_URL and API_KEY.
+js -u http://qwen3.8-27b@gpubox:8080/v1 -p "hi"             # path ends /v1 -> OpenAI chat completions
+js -u anthropic+http://claude-sonnet-5:sk-xxxx@localhost:8317 -p "hi"
+js -u responses+https://gpt-6:sk-proj-xxxx@api.openai.com/v1 -p "hi"
+
+# 2. Saved login (prefix routing, cached model list, per-server defaults).
+js --login                      # menu -> <add custom provider> -> id, API shape, base URL, key
+js -m mybox/qwen3.8-27b -p "hi"
+
+# 3. Pin a builtin provider through settings or env.
+JS_PROVIDER=llama.cpp JS_BASE_URL=http://gpubox:8080/v1 JS_MODEL=qwen3.8-27b js -p "hi"
+```
+
+`-u` grammar: `[wire+]scheme://model[:key]@host[:port]/path`. **With no wire
+prefix, a path ending in `/v1` is OpenAI chat completions and anything else is
+the Anthropic wire.** So `http://m@box:8080` (no `/v1`) is sent as Anthropic
+Messages. Text after the last `:` counts as a key only when the secret
+detector calls it a secret: `qwen3:27b`, `:free` and `:Q4_K_M` stay in the
+model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
+(`sk-dummy-key`). `JS_BASE_URL` accepts the same form. Details are in `ROUTING-AND-LOGINS.md`.
+
+## Logins: where and what
+
+- Store: `$JS_HOME/etc/auth/logins.toml` (TOML, one table per id, mode 600,
+  key in plain text). Model list cache: `$JS_HOME/var/cache/models-cache.json`.
+- `js --login [id]` and `js --logout <id>` work only on an interactive TTY. `js --models-edit <id>` must be the first word.
+- Custom API shapes: `openai-completions`, `openai-responses`, `anthropic-custom`, `cliproxyapi`.
+- **There is no OAuth login of any kind.** `openai-codex`, `xai-oauth`,
+  `codex_provider.py`, `codex_auth.py`, `xai_auth.py` and `oauth_loopback.py`
+  were removed on 2026-11-16 (commit 74d43ddd). Plain `xai` with `XAI_API_KEY` remains.
+- **`js rotate` does not rotate keys.** It archives old chats and logs into
+  `var/archive/`. To change a key, run `js --login <id>` and pick "Update URL / API key / headers".
+- REPL `/logout` clears only this session's provider, URL and key. Deleting a saved login takes `js --logout <id>`.
+
+## Listing
+
+```sh
+js --list-models                 # text: one provider/model per line (cache first, live fetch if no cache)
+js --list-models mybox --json    # {"models": ["mybox/...", ...]}
+js --list-providers --json       # [{"id","name","source": login|env|registry|custom}]  (--json required)
+js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provider_id, provider_base_url,
+                                 #   provider_api_key, provider_headers, defaults, model_defaults, has_api_key}]
+```
+
+`--list-logins --json` prints **raw API keys** unless `PARANOID_MODE` is not
+`off` (the default is `off`). Never paste that output into a file or chat.
+
+## Effort (`-r`)
+
+`EFFORT` (default `medium`; `-r`, `JS_EFFORT`/`JS_REASONING`, `/set EFFORT`,
+agent.yaml `reasoning:`) is **one free word**. The ladder is
+`none < minimal < low < medium < high < xhigh < max`, and `off` means `none`.
+js snaps a ladder word to the nearest stop the model serves (ties go lower)
+only where it knows the family:
+
+| Family (substring of model id) | Served stops | Applies on |
+| --- | --- | --- |
+| Claude / fable / mythos | low medium high xhigh max (Claude 4.6: no xhigh) | Anthropic wire, always |
+| `mimo` | low medium high | non-Anthropic wires, when a provider is set |
+| `kimi` | minimal low medium high | same |
+| `glm` | none low medium high xhigh max | same |
+| `deepseek` | low medium high xhigh max | same |
+| `minimax-m3.1-flash` | low medium high xhigh max | same, and the minimax provider |
+
+Any other model gets the word **as typed**. A 400 for `max` on an unknown
+model is the endpoint's answer. Pick a level it serves. `off` on Claude ≥ 5.5,
+fable or mythos sends effort `low` (`ANTHROPIC_REQUIRED_EFFORT`), because
+`disabled` is a 400 there. The run banner shows what was sent (`effort=...`).
+
+## Precedence of per-run values
+
+For `EFFORT`, `OUTPUT_TOKENS_MAX`, `CONTEXT_SIZE`, `VISION`, `THINKING_BUDGET`
+and every sampling field (`login_defaults.LAYERS`):
+
+```
+agent default (agent.yaml max_tokens) < jsrc < server (login defaults) < model (login per-model)
+  < agent (agent.yaml reasoning:/sampling:) < env (JS_*) < flag (--extra, then -r/--temperature/...) < resume < /set
+```
+
+A sampling flag beats an `--extra` naming the same setting, because flags are
+appended after the `--extra` entries. Settings in general:
+`defaults/jsrc < ~/.js/jsrc < .js/jsrc < .js/jsrc.local < presets < env < --extra`.
+
+## The run banner tells you the route
+
+```
+*** run  host=gpubox  model=qwen  key=none  wire=anthropic
+         provider=anthropic-custom  base=http://127.0.0.1:9  ctx=1000000
+         max_out=64000  effort=xhigh  connect_timeout=15s
+         first_byte_timeout=off  vision=off  tools=13
+```
+
+- `key=none`: no key, or the `ENDPOINT_DEFAULT_KEY` stand-in (`runtime.py`); `key=set` means a real key goes out.
+- `wire=anthropic` on something you meant as OpenAI: the `-u` URL lacked `/v1`.
+- `ctx=1000000`: no context window was found. That is `CONTEXT_SIZE_UNKNOWN`, so compaction fires far too late. Set `CONTEXT_SIZE`.
+- `max_out=provider-default`: no cap is sent (non-Anthropic wire with `OUTPUT_TOKENS_MAX` unset).
+
+## Mistakes agents make
+
+| Wrong | Right |
+| --- | --- |
+| Expecting `ANTHROPIC_API_KEY` in env to make `anthropic/claude-...` work | `js --login anthropic`, or `JS_PROVIDER=anthropic` with a bare id |
+| `-u http://model@box:8080` for llama-server | `-u http://model@box:8080/v1`, or `openai+http://...` |
+| `-u http://model:x@box/v1` expecting key `x` | `x` is not a secret, so it stays in the model (`model:x`). Use a real-looking key, or `JS_API_KEY=x` |
+| Looking for `codex_provider.py` / OAuth refresh | Removed. Codex-style models come through CLIProxyAPI (`cpa` login, `cliproxyapi` shape) |
+| `js rotate` to rotate a key | `js --login <id>` → Update URL / API key / headers |
+| `js --list-logins` / `--list-providers` without `--json` | Both require `--json` |
+| Setting `parallel_tool_calls` somewhere in js | js never sends it. Add `EXTRA_PARAMS {"parallel_tool_calls": false}`. `PARALLEL_TOOLS_MAX` (8) is how many js *runs* at once |
+| `MAX_OUTPUT_TOKENS` | The setting is `OUTPUT_TOKENS_MAX` (`--max-out`, env `JS_OUTPUT_TOKENS_MAX` or `JS_MAX_OUTPUT_TOKENS`) |
+| Assuming a model with no models.dev row is broken | It runs. Context falls back to the probe/cache/`CONTEXT_SIZE_UNKNOWN`, vision to name hints |
+| Editing `~/.js/auth/...` | The code reads only `~/.js/etc/auth/`. A home still in the layout before `etc/` and `var/` gets a `HOME_PREVIOUS_LAYOUT` warning, and its logins are invisible until moved |
+
+## Quick troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `Provider 'x' is not logged in` | Known prefix with no login and no pin | `js --login x`, or pin `PROVIDER x` |
+| `Model '...' has no provider and no login` | Bare or unknown-prefix id with no `PROVIDER` and no `BASE_URL` | Prefix a logged-in provider, use `-u`, or set `PROVIDER` |
+| 404 on `/v1/messages` from an OpenAI server | `-u` path lacked `/v1` → Anthropic wire | Add `/v1` or `openai+` |
+| `The model returned no answer.` (exit 1) | Last assistant text empty: reasoning ate the cap, content filter, an empty `stop`, or the round/retry limit | Read `ERRORS.md` § No answer; raise `--max-out` or lower `-r` |
+| `Retry n/3 in 8.0s: ... RemoteProtocolError` then give-up | Mid-stream drop. Retried from scratch, never resumed | Check the server or proxy; raise `RETRY_COUNT_MAX` |
+| 400 naming effort/`reasoning_effort` | Endpoint does not serve that word | `-r` with a level it serves |
+| Images silently not sent | `vision=off`: catalog says text-only, or the name gives no hint | `set VISION on` (or `JS_VISION=1`) |
+| Compaction never fires, then overflow errors | `ctx=1000000` (unknown window) | `set CONTEXT_SIZE 131072` or `CONTEXT_SIZE_PER_MODEL` |
+
+The full table is in `ERRORS.md`.
+
+## Check things yourself
+
+```sh
+js --home "$(mktemp -d)" --list-providers --json      # clean home: registry + models.dev only
+uv run python -c "from js import model_metadata as m; print(m.lookup_limits('qwen3.8-27b', None))"
+uv run python -c "from js import endpoint_uri as e; print(e.parse('http://qwen3:27b@box:11434/v1'))"
+uv run python -c "from js import config; print(config.vision_enabled_for_model('qwen3-vl-32b'))"
+```
+
+`lookup_limits` returning `None` means models.dev has no definition. See
+`REQUESTS.md` § No definition for what js does then.

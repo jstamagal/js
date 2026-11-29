@@ -144,6 +144,16 @@ compaction commands.
 
 ## Setup Layers And Profiles
 
+js includes eight reference skills for working with the harness. To make them
+available globally in other agents, run this from the checkout with Node.js
+and npx on PATH. Pass the agent IDs you use. Rerun after updating js to
+refresh the exported copies. js also discovers the copies in `~/.agents/skills`
+and gives them precedence over its stock guides.
+
+```bash
+scripts/install-js-skills claude-code codex opencode
+```
+
 Stock files live under `defaults/`. A file such as `~/.js/etc/themes/paper`
 shadows the stock file `defaults/themes/paper`, even when empty: a file in the
 home's `etc/` replaces the stock file of the same relative path.
