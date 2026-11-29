@@ -928,10 +928,13 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("fold-results", "tools-display", lambda s: (_tooled(s), s.line("/set TOOLS_DISPLAY 3", c))[1]),
         ReplCase("fold-results", "tools-quiet", lambda s: (_tooled(s), s.line("/set TOOLS_DISPLAY 1", c))[1]),
         ReplCase("fold-results", "long-result-fold", lambda s: (_tooled(s), s.key("\x0f", c))[1]),
-        ReplCase("paging", "page-up", lambda s: (_scrollback(s), s.key("\x1b[5~", c))[1], covers={"action": ["scroll_up"]},
+        # a page key moves js's scrollback cursor a page; the view moves once the cursor leaves it, so
+        # the first key from the bottom (or after turning around) is pressed untimed
+        ReplCase("paging", "page-up", lambda s: (_scrollback(s), s.term.send("\x1b[5~"), s.settle(40, 2),
+                                                 s.key("\x1b[5~", c))[3], covers={"action": ["scroll_up"]},
           reset=lambda s: (s.term.send("\x1b[6~" * 3), s.settle(40, 2))),
-        ReplCase("paging", "page-down", lambda s: (_scrollback(s), s.term.send("\x1b[5~\x1b[5~"), s.settle(40, 2),
-                                                   s.key("\x1b[6~", c))[3],
+        ReplCase("paging", "page-down", lambda s: (_scrollback(s), s.term.send("\x1b[5~" * 4 + "\x1b[6~"),
+                                                   s.settle(40, 2), s.key("\x1b[6~", c))[3],
                  covers={"action": ["scroll_down"]}, reset=lambda s: (s.term.send("\x1b[6~" * 4), s.settle(40, 2))),
         # a redraw draws what was there: timed to the end of its output (the frame it commits)
         K("scrolling", "redraw", "\x0c", None, covers={"action": ["redraw"]}),
