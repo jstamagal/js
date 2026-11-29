@@ -754,9 +754,10 @@ def append_message(memory_file: Path, message: dict, stamp: dict | None = None) 
     _append(memory_file, _message_record(message, stamp))
 
 
-def _replace_suffix(memory_file: Path, common: int, messages: list[dict], stamp: dict | None = None) -> None:
+def _save_suffix(memory_file: Path, messages: list[dict], stamp: dict | None, rollback_to: int | None) -> None:
     def records():
-        yield Record(kind="mark", ts=time.time(), marker=_rollback_marker(common)).as_dict()
+        if rollback_to is not None:
+            yield Record(kind="mark", ts=time.time(), marker=_rollback_marker(rollback_to)).as_dict()
         for message in messages:
             yield _stored_record(memory_file, _message_record(message, stamp))
 
@@ -781,7 +782,7 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
         # What is not yet known to replay as it is: all of it, or what a
         # remembered save does not cover.
         unchecked = 0
-        replace_suffix = False
+        rollback_to = None
         if common is not None:
             changed = bool(messages[common:])
             unchecked = common
@@ -794,12 +795,10 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
                     break
                 common += 1
             changed = common < len(persisted) or bool(messages[common:])
-            replace_suffix = common < len(persisted)
-        if replace_suffix:
-            _replace_suffix(memory_file, common, messages[common:], stamp)
-        else:
-            for message in messages[common:]:
-                _append_owned(memory_file, _message_record(message, stamp))
+            if common < len(persisted):
+                rollback_to = common
+        if changed:
+            _save_suffix(memory_file, messages[common:], stamp, rollback_to)
         revision = _stat_revision(memory_file)
         if revision is not None and memory_file != Path(os.devnull) and _replays_as_is(messages[unchecked:]):
             _remember_saved(key, revision, messages)

@@ -942,7 +942,8 @@ class Repl:
         def queue_idle_compaction() -> None:
             compact = functools.partial(conversation.idle_compact_async, cfg, state)
             compact.job_label = "idle compaction"
-            queue.put_nowait(compact)
+            if state.running:
+                queue.put_nowait(compact)
 
         def live_cache_route():
             active = _live_cfg_snapshot(cfg, state)
@@ -983,7 +984,8 @@ class Repl:
                     if not state.running:
                         await close()
                     return
-                shown.send(line)
+                if state.running:
+                    shown.send(line)
                 return
             if line in repl_state.repl_assembly(state).flush_lines:
                 # Drop pending input without touching the active turn. Handled
@@ -1000,6 +1002,8 @@ class Repl:
                 _sync_telemetry_from_live_settings(cfg, state, telemetry)
                 if not state.running:
                     await close()
+                return
+            if not state.running:
                 return
             if sup.turn_active() and _steer_mode(state) == "now":
                 # The turn writes it to the transcript where the model receives it.

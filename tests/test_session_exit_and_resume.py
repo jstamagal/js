@@ -166,3 +166,67 @@ def test_quit_note_reports_an_external_session_change(monkeypatch, tmp_path, cap
     assert state.messages == [original]
     captured = capsys.readouterr()
     assert "reload before saving" in captured.out + captured.err
+
+
+def test_prompt_in_flight_at_quit_cannot_start_a_turn(monkeypatch, tmp_path):
+    import asyncio
+    import threading
+
+    from js import repl_commands, runtime
+
+    pending = threading.Event()
+    release = threading.Event()
+    dispatch = repl_commands.handle_command
+    turns = []
+
+    def gated(line, state, cfg):
+        if line == "late prompt":
+            pending.set()
+            assert release.wait(5)
+        return dispatch(line, state, cfg)
+
+    async def type_lines(enter):
+        prompt = asyncio.create_task(enter("late prompt"))
+        try:
+            assert await asyncio.to_thread(pending.wait, 5)
+            await enter("/quit bye")
+        finally:
+            release.set()
+        await prompt
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(repl_commands, "handle_command", gated)
+    monkeypatch.setattr(runtime, "run_turn_async", turn_stub(lambda *a, **kw: turns.append(True)))
+    run_async(monkeypatch, from_env(), type_lines)
+    assert not turns
+
+
+def test_quit_after_reply_can_retry_failed_journal_sync(monkeypatch, tmp_path):
+    import errno
+    import os
+
+    from js import memory
+
+    monkeypatch.chdir(tmp_path)
+    cfg = from_env()
+    original = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]
+    memory.persist_messages(cfg.session_file, original)
+    inode = cfg.session_file.stat()
+    sync = os.fsync
+
+    def fail_sync(fd):
+        if os.path.samestat(os.fstat(fd), inode):
+            raise OSError(errno.ENOSPC, "disk full")
+        sync(fd)
+
+    async def type_lines(enter):
+        with monkeypatch.context() as faults:
+            faults.setattr(os, "fsync", fail_sync)
+            await enter("/quit bye")
+        assert memory.load_replay_messages(cfg.session_file) == original
+        await enter("/quit bye")
+
+    state = run_async(monkeypatch, cfg, type_lines)
+    assert state.messages == memory.load_replay_messages(cfg.session_file)
+    assert state.messages[:-1] == original
+    assert "bye" in state.messages[-1]["content"]
