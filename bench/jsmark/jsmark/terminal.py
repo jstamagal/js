@@ -97,7 +97,8 @@ class Timeline:
         self.file = None
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
-            self.file = open(path, "a", encoding="utf-8")  # noqa: SIM115 - closed by close()
+            # line-buffered: a run that is killed keeps its timeline
+            self.file = open(path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - closed by close()
         self.dumps = 0
 
     def record(self, ev: str, t: int | None = None, **fields) -> None:
