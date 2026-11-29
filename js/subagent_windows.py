@@ -417,13 +417,12 @@ class SubagentWindows:
         return None
 
     def set_agent(self, number: int, agent: str) -> str | None:
-        """The next line in window ``number`` starts a new conversation with
-        ``agent``; why not, or None once it will."""
+        """The next line in subagent window ``number`` starts a new
+        conversation with ``agent``; why not, or None once it will. Window
+        1's agent is set by a new chat (`repl_window_commands.set_window_agent`)."""
         view = self.windows.view(number)
-        if view is None:
+        if view is None or view.owner is None:
             return msgs.NO_SUCH_WINDOW.said(number=number)
-        if view.owner is None:
-            return msgs.WINDOW_AGENT_MAIN.said()
         if view.owner.busy():
             return msgs.WINDOW_AGENT_BUSY.said(number=number, agent=view.owner.agent)
         owner = view.owner

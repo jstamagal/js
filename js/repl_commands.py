@@ -179,7 +179,7 @@ _ROWS: dict[str, Command] = {
 COMMANDS: dict[str, Command] = {verb: _ROWS[verb] for verb in (
     "help", "set", "fset", "show", "save", *setcmd.LOAD_VERBS, "on", "alias",
     "model", "pick-model", "provider", "baseurl", "apikey", "login", "logout", "models",
-    "reset", "wipe", "persona", "tools", "skill", "skills",
+    "reset", "wipe", "agent", "persona", "tools", "skill", "skills",
     "turns", "cost", "copy", "session", "name",
     "jobs", "cancel", "window", "flush",
     "compact", "compact-auto", "refresh-model-catalog", "quit",

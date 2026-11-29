@@ -373,14 +373,26 @@ agents it started. Each row has its window number, `*` the current one and
 does now (its tool, or the tokens it has written) and its label, the same
 path and label its launch and end lines give; a window drawn away from the
 agent that started it, because that agent's window has closed, names that
-agent. `/window keys`, `/help window`
-and Ctrl-W `?` list every window key as the keymap binds it and every op.
+agent. `/window help` lists every op, one line each, and `/window help OP`
+(any prefix that names one) shows that op with its argument and an example.
+`/window keys`, `/help window` and Ctrl-W `?` list every window key as the
+keymap binds it and every op.
+
+The agent of a window is set the same way in every window: `/agent NAME`
+(or `/window agent NAME`) leaves the conversation there as it is and the
+window goes on with a new one with agent NAME. In a subagent's window the
+next line typed there starts it. In window 1 it is a new chat, as `/wipe`
+starts one, on agent NAME: js starts again in it, the chat left resumable
+with `/session`. Since that start stops everything running, window 1's
+`/agent` is refused while a turn or any subagent still runs. A chat's agent does
+not change in the middle of the chat: the chat keeps the system prompt it
+was born with. `/agent` alone names the agent of the window you are in.
 
 | Op | What it does |
 |---|---|
 | `list` | Show the windows as the tree of who started whom |
 | `new` | Open a window under the current one, split; the first line typed there launches the current agent in it as a subagent |
-| `agent NAME` | The next line in this window starts a new conversation with agent NAME |
+| `agent NAME` | Go on in a new conversation with agent NAME, as `/agent NAME`; in window 1, a new chat |
 | `kill` | Stop what runs in the window and close it; window 1 stays |
 | `kill_others` | Kill every window but this one and window 1 |
 | `kill_finished` | Close every window whose agent has ended |
@@ -388,6 +400,7 @@ and Ctrl-W `?` list every window key as the keymap binds it and every op.
 | `reopen N` | Open closed window N from `/window closed` again |
 | `up` | Make the window of the agent that started this one current |
 | `keys` | List every window key and op |
+| `help [OP]` | List every op, one line each; with OP, that op, its argument and an example |
 | `hide` | Take the window off a split screen; it keeps running |
 | `hide_others` | Leave only this window on screen |
 | `show N` | Put window N on screen under this one |

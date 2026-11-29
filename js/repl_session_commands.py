@@ -150,17 +150,25 @@ def _cmd_wipe(arg: str, state: ReplState, cfg: Config) -> str | None:
     if cfg.session_file == Path(os.devnull):
         msgs.say(msgs.WIPE_NOTHING)
         return None
+    left, fresh = start_new_chat(state, cfg, cfg.agent_id)
+    session_store.write_latest(cfg.agent_dir, fresh)
+    msgs.say(msgs.WIPE_DONE, left=session_store.display_name(left), fresh=session_store.display_name(fresh))
+    return None
+
+
+def start_new_chat(state: ReplState, cfg: Config, agent: str) -> tuple[Path, Path]:
+    """Leave this saved chat as it is and end the REPL, js starting again in
+    a new chat of its kind in the same project, on ``agent``; the chat left
+    and the new one."""
     left = Path(cfg.session_file)
     kind = session_store.chat_kind(session_store.chat_label(left)) if not session_store.is_subagent(left) else None
     fresh = session_store.claim(session_store.folder_for_chat(left), kind or "repl")
-    session_store.write_latest(cfg.agent_dir, fresh)
     active = jail.active()
     state.switch_session = session_picker.SessionTarget(
-        path=fresh, cwd=str(active.root) if active is not None else os.getcwd(), agent=cfg.agent_id,
+        path=fresh, cwd=str(active.root) if active is not None else os.getcwd(), agent=agent,
         jailed=active is not None)
     state.running = False
-    msgs.say(msgs.WIPE_DONE, left=session_store.display_name(left), fresh=session_store.display_name(fresh))
-    return None
+    return left, fresh
 
 
 def _split_compact_model(arg: str) -> tuple[str | None, str, bool]:
