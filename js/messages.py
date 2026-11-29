@@ -810,8 +810,8 @@ OPT_NO_MCP = Message("Disable MCP servers.")
 OPT_BARE = Message("Use slim without envctx, skills, or MCP.")
 OPT_VERIFY = Message("Validate configuration, agents, and reachable skills without executing prompts.")
 OPT_BENCH = Message(
-    "Benchmark mode: run AGENT's NN-benchmark.md turns each on a clean slate without a session, "
-    "measuring TTFT, tok/s and turn time. Pair with --stats-json or --stats-csv.")
+    "Benchmark mode: run AGENT's NN-benchmark.md turns each on a clean slate and saved as a chat "
+    "of its own, measuring TTFT, tok/s and turn time. Pair with --stats-json or --stats-csv.")
 OPT_LOCK = Message("Refuse to start while another --lock run of the same agent is running. Works with --bench, --agent, or a bare run.")
 OPT_LOOP = Message(
     "Repeat fresh invocations: a count, minutes as 45M, hours as 3H, or bare until Ctrl-C. "

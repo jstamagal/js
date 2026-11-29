@@ -18,19 +18,24 @@ from . import (
     agent_messages,
     debug_trace,
     headless,
+    memory,
     messages as msgs,
     output,
     owning_loop,
     persona as P,
     run_assembly,
     runtime,
+    session_catalog,
+    session_store,
     setting_values,
     settings,
     snippets,
     stats,
+    transcript as transcript_mod,
 )
 from .config import (
     InvocationSources,
+    events_log,
     validate_agent_id,
 )
 
@@ -129,9 +134,11 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                stats_json: str | None, stats_csv: str | None,
                debug: bool = False) -> int:
     """Run an agent's NN-benchmark.md turns, each on a clean slate (fresh
-    context, no session), measuring TTFT / tok-s / turn time. The persona
-    (NN-prompt.md + agent.yaml) is rebuilt into each benchmark's head;
-    benchmarks never see each other.
+    context), measuring TTFT / tok-s / turn time. The persona (NN-prompt.md +
+    agent.yaml) is rebuilt into each benchmark's head; benchmarks never see
+    each other. The setup exchange and each benchmark are saved as chats of
+    their own, kind `bench`, filed in the start directory's project: each
+    one's session, screen log and request trace are in its directory.
 
     `BENCH_FRESH_DIR run` works in a new directory under the run's directory,
     `benchmark` gives every benchmark a new directory of its own inside that
@@ -215,19 +222,49 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
         if not quiet:
             msgs.warn(msgs.BENCH_DIRECTORY, name="run", directory=run_dir)
 
-    # The request trace (system prompt, tools, messages, FLIGHT lines) goes to
-    # logs/<agent>/<agent>-<pid>.log like every other run. A bench keeps no session,
-    # so without this nothing records what the model was sent.
-    autolog = debug_trace.debug_autolog_path(cfg, getattr(cfg, "settings", {}) or {})
-    trace_sink = debug_trace.open_debug_trace_sink([autolog] if autolog is not None else [])
+    live = getattr(cfg, "settings", {}) or {}
 
-    def telemetry_for(tools: _BenchTools):
-        telemetry = runtime.Telemetry(debug_log=cfg.debug_log)
-        telemetry.trace_sink = trace_sink
-        telemetry.event_observer = tools.event
-        if events is not None:
-            telemetry.sink = output.Fanout(output.sink_of(telemetry), headless.OutputEvents(events))
-        return telemetry
+    class _Chat:
+        """One saved chat of the bench: its config, and the request trace
+        (system prompt, tools, messages, FLIGHT lines) and screen log in its
+        directory, like every other run's."""
+
+        def __init__(self) -> None:
+            session = session_store.claim(cfg.sessions_dir, "bench")
+            self.cfg = replace(cfg, session_file=session)
+            self.lease = session_catalog.acquire_session(session)
+            start = getattr(session_catalog.session_leases, "start", None) or {}
+            session_catalog.record_session_start(session, cwd=place.start, agent=agent_id, model=cfg.model,
+                                                 provider=cfg.provider_id, mode="bench",
+                                                 command=start.get("command"))
+            autolog = debug_trace.debug_autolog_path(self.cfg, live)
+            self.trace = debug_trace.open_debug_trace_sink([autolog] if autolog is not None else [])
+            self.screen = None
+
+        def telemetry(self, tools: _BenchTools):
+            telemetry = runtime.Telemetry(
+                debug_log=events_log(self.cfg.session_file, agent_id) if cfg.debug_log else None)
+            telemetry.trace_sink = self.trace
+            telemetry.event_observer = tools.event
+            transcript_mod.sync_transcript_sink(self.cfg, live, telemetry)
+            self.screen = transcript_mod.transcript_sink(telemetry)
+            if events is not None:
+                telemetry.sink = output.Fanout(output.sink_of(telemetry), headless.OutputEvents(events))
+            return telemetry
+
+        def save(self, messages: list[dict]) -> None:
+            memory.persist_messages(self.cfg.session_file, messages, stamp=memory.config_stamp(self.cfg))
+
+        def close(self) -> None:
+            if self.screen is not None:
+                self.screen.close()
+            if self.trace is not None:
+                self.trace.close()
+            self.lease.release()
+
+        @property
+        def name(self) -> str:
+            return session_store.display_name(self.cfg.session_file)
 
     def turn_options(cap, calls):
         options = settled.turn_kwargs(max_output_override=cap, call_stats=calls)
@@ -235,39 +272,55 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             options["event_sink"] = events.runtime_event
         return options
 
-    def redirect():
+    @contextlib.contextmanager
+    def redirect(chat: _Chat, telemetry):
+        """stdout for one chat's turn: muted under -q, else on the terminal and
+        teed into the chat's request trace and screen log."""
         if quiet:
-            return contextlib.redirect_stdout(io.StringIO())
-        if trace_sink is not None:
-            return contextlib.redirect_stdout(debug_trace.StdoutTee(sys.stdout, trace_sink))
-        return contextlib.nullcontext()
+            with contextlib.redirect_stdout(io.StringIO()):
+                yield
+            return
+        with transcript_mod.transcript_stdio(telemetry):
+            if chat.trace is not None:
+                with contextlib.redirect_stdout(debug_trace.StdoutTee(sys.stdout, chat.trace)):
+                    yield
+            else:
+                yield
 
     rows: list[dict] = []
     setup_messages: list[dict] = []
     setup_stats: list[dict] = []
     setup_tools = _BenchTools()
     started = time.time()
-    try:
-        with redirect():
-            owning_loop.run_owning_loop(agent_messages.initialize(
-                cfg, prompt_spec, setup_messages, telemetry_for(setup_tools), save=False,
-                trace_override=True, **turn_options(maxout if maxout is not None else agent_default_max, setup_stats),
-            ))
-    except (KeyboardInterrupt, Exception) as e:
-        if trace_sink is not None:
-            trace_sink.close()
-        if isinstance(e, KeyboardInterrupt):
-            return 130
-        if isinstance(e, snippets.SnippetError):
-            raise
-        msgs.warn(msgs.FAILED, error=f"{type(e).__name__}: {e}")
-        return 1
+    setup_chat = None
+    if prompt_spec.exchanges:
+        setup_chat = _Chat()
+        try:
+            telemetry = setup_chat.telemetry(setup_tools)
+            # Run as without a session, so what each benchmark starts from does
+            # not depend on the chat's name; the exchange is saved after.
+            with redirect(setup_chat, telemetry):
+                owning_loop.run_owning_loop(agent_messages.initialize(
+                    cfg, prompt_spec, setup_messages, telemetry, save=False, trace_override=True,
+                    **turn_options(maxout if maxout is not None else agent_default_max, setup_stats),
+                ))
+        except (KeyboardInterrupt, Exception) as e:
+            if isinstance(e, KeyboardInterrupt):
+                return 130
+            if isinstance(e, snippets.SnippetError):
+                raise
+            msgs.warn(msgs.FAILED, error=f"{type(e).__name__}: {e}")
+            return 1
+        finally:
+            setup_chat.save(setup_messages)
+            setup_chat.close()
 
     setup_row = None
-    if setup_stats:
+    if setup_chat is not None:
         setup_row = {"name": "setup", "ok": True, "tools": setup_tools.names,
-                     **stats.summarize_calls(setup_stats, wall_s=time.time() - started)}
-        msgs.say_said(_bench_row_line(setup_row), file=sys.stderr)
+                     **stats.summarize_calls(setup_stats, wall_s=time.time() - started), "session": setup_chat.name}
+        if setup_stats:
+            msgs.say_said(_bench_row_line(setup_row), file=sys.stderr)
 
     interrupted = False
     for bench in benchmarks:
@@ -287,21 +340,28 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
         turn_kwargs = turn_options(eff_max, call_stats)
         ok, err = True, None
         t_wall = time.time()
+        chat = _Chat()
         try:
-            with redirect():
+            telemetry = chat.telemetry(tool_names)
+            with redirect(chat, telemetry):
                 if fresh == "benchmark":
                     directory = place.enter(run_dir / bench.name)
                     bench_cfg = replace(cfg, project_dir=directory)
                     bench_system = run_assembly.expand(raw_spec, bench_cfg).system
+                # The prompt is expanded as for a run without a session, so
+                # what the model is sent does not depend on the chat's name.
+                expand_cfg, bench_cfg = bench_cfg, replace(bench_cfg, session_file=chat.cfg.session_file)
 
                 async def run_benchmark():
                     nonlocal prompt_text
-                    telemetry = telemetry_for(tool_names)
-                    prompt_text = P.expand_agent_text(bench.prompt, bench_cfg)
+                    prompt_text = P.expand_agent_text(bench.prompt, expand_cfg)
                     if not quiet:
                         first = (prompt_text.splitlines() or [""])[0][:80]
                         msgs.warn(msgs.BENCH_START, name=bench.name, prompt=first)
                     messages.append({"role": "user", "content": prompt_text})
+                    sink = transcript_mod.transcript_sink(telemetry)
+                    if sink is not None:
+                        sink.write_user(prompt_text)
                     await runtime.run_turn_async(
                         bench_cfg, bench_system, messages, telemetry, trace_override=True, **turn_kwargs,
                     )
@@ -313,9 +373,12 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             raise
         except Exception as e:  # noqa: BLE001
             ok, err = False, f"{type(e).__name__}: {e}"
+        finally:
+            chat.save(messages)
+            chat.close()
         row = {
             "name": bench.name, "prompt": prompt_text, "max_tokens": eff_max,
-            "ok": ok, "error": err, "tools": tool_names.names,
+            "ok": ok, "error": err, "tools": tool_names.names, "session": chat.name,
             **stats.summarize_calls(call_stats, wall_s=time.time() - t_wall),
         }
         if directory is not None:
@@ -324,9 +387,6 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
         msgs.say_said(_bench_row_line(row), file=sys.stderr)
         if interrupted:
             break
-
-    if trace_sink is not None:
-        trace_sink.close()
 
     payload = {"agent": agent_id, "model": cfg.model, "provider": cfg.provider_id, "benchmarks": rows}
     if setup_row is not None:

@@ -220,7 +220,7 @@ def _unknown_setting_keys(store: dict) -> list[str]:
 
 
 # The chat kind of each start mode a run records (`session_catalog.session_leases`).
-_MODE_KINDS = {"-p": "prompt", "pipe": "pipe", "repl": "repl", "commit": "prompt"}
+_MODE_KINDS = {"-p": "prompt", "pipe": "pipe", "repl": "repl", "commit": "prompt", "bench": "bench"}
 
 
 def chat_kind_for(mode: str | None) -> str:

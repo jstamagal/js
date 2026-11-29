@@ -878,8 +878,9 @@ AGENTS_DIR = "agents"
 WORKSPACE_FILE = "workspace"
 
 # The kinds a chat's name starts with: `js -p`, the REPL, piped stdin, a
-# subagent run with no parent chat, and a swarm run.
-CHAT_KINDS = ("prompt", "repl", "pipe", "task", "swarm")
+# subagent run with no parent chat, a swarm run, and the setup exchange or
+# one benchmark of `js --bench`.
+CHAT_KINDS = ("prompt", "repl", "pipe", "task", "swarm", "bench")
 
 
 def project_slug(directory: Path | str) -> str:

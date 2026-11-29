@@ -24,7 +24,7 @@ variables and of any filename convention:
 | Variable | Value |
 | --- | --- |
 | `CURRENT_SESSION` | The chat's name under its project, e.g. `repl-2026-10-04-19-47`, or `repl-2026-10-04-19-47/agents/explore-01` for a subagent run. Empty when no session file is selected. |
-| `CURRENT_SESSION_FULLPATH` | Absolute session JSONL path. `/dev/null` for runs without a session, including benchmarks. |
+| `CURRENT_SESSION_FULLPATH` | Absolute session JSONL path. `/dev/null` for runs without a session, and in a benchmark's system prompt and prompt, which are expanded as for a run without one. |
 | `CURRENT_SESSION_AGENT` | Active agent id. |
 | `CURRENT_SESSION_MODEL` | Effective model id, after agent and command-line model selection. |
 | `JS_HOME` | Absolute home selected by `--home`, `JS_HOME` or `~/.js`; always set. |

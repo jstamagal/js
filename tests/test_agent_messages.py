@@ -297,7 +297,9 @@ def test_benchmarks_use_examples_in_each_fresh_context(tmp_path, monkeypatch):
         [("system", "SYSTEM\n"), ("user", "example"), ("assistant", "example reply"), ("user", "benchmark one")],
         [("system", "SYSTEM\n"), ("user", "example"), ("assistant", "example reply"), ("user", "benchmark two")],
     ]
-    assert not list(session_store.folder_for(tmp_path).glob("*/session.jsonl"))
+    # The setup exchange and each benchmark are saved as bench chats.
+    chats = [path.parent.name for path in session_store.folder_for(tmp_path).glob("*/session.jsonl")]
+    assert len(chats) == 3 and all(session_store.chat_kind(name) == "bench" for name in chats)
 
 
 @pytest.mark.parametrize("args", [[], ["--agent", "voice"]])
@@ -307,7 +309,8 @@ def test_benchmark_files_select_bench_mode_without_a_flag_or_prompt(tmp_path, mo
     requests = _model(monkeypatch, ["measured"])
     assert cli.main([*args, "-q"]) == 0
     assert requests[0][-1] == ("user", "measure me")
-    assert not list(session_store.folder_for(tmp_path).glob("*/session.jsonl"))
+    chats = [path.parent.name for path in session_store.folder_for(tmp_path).glob("*/session.jsonl")]
+    assert len(chats) == 1 and session_store.chat_kind(chats[0]) == "bench"
 
 
 def test_even_an_empty_benchmark_file_prevents_entering_repl(tmp_path, monkeypatch):

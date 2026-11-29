@@ -8,7 +8,7 @@ from pathlib import Path
 import ai
 import ai.types.usage
 
-from js import bench, cli, persona, run_assembly
+from js import bench, cli, memory, paths, persona, run_assembly, session_store
 from js.config import InvocationSources
 from js.model_client import ModelStreamResult
 
@@ -124,8 +124,19 @@ def test_run_bench_writes_stats_and_resolves_max_tokens(tmp_path, monkeypatch):
     assert rows["02-benchmark"]["tok_per_s"] == 40.0
     assert rows["02-benchmark"]["ttft_s"] == 0.05
     assert rows["02-benchmark"]["ok"] is True
-    # Bench is throwaway — no session JSONL persisted anywhere.
-    assert list((tmp_path / ".js" / "var" / "sessions").rglob("*.jsonl")) == []
+    # Each benchmark is a chat of its own, kind bench, in the start
+    # directory's project, holding only its own prompt: none sees another.
+    chats = {row["session"]: session_store.project_folder(tmp_path) / row["session"] for row in rows.values()}
+    assert len(chats) == 4
+    for row in rows.values():
+        chat = chats[row["session"]]
+        assert chat.parent == session_store.project_folder(tmp_path)
+        assert session_store.chat_kind(chat.name) == "bench"
+        assert {"session.jsonl", "screen.log", "debug.log"} <= {entry.name for entry in chat.iterdir()}
+        users = [message["content"] for message in memory.load_replay_messages(chat / "session.jsonl")
+                 if message["role"] == "user"]
+        assert users == [row["prompt"]]
+    assert not list(paths.logs_root().rglob("*"))
 
 
 def test_run_bench_csv_has_one_row_per_benchmark(tmp_path, monkeypatch):
@@ -195,7 +206,8 @@ def test_bench_tools_keep_telemetry_order_and_unknown_marker(tmp_path, monkeypat
     assert row["tools"] == ["read", "write", "write", "?shell", "invalid", "refused"]
     assert {"agent", "model", "provider", "benchmarks"} == payload.keys()
     assert {"name", "prompt", "max_tokens", "ok", "error", "calls", "prompt_tokens", "output_tokens",
-            "cached_tokens", "ttft_s", "stream_s", "tok_per_s", "wall_s", "finish_reason", "tools"} == row.keys()
+            "cached_tokens", "ttft_s", "stream_s", "tok_per_s", "wall_s", "finish_reason", "tools",
+            "session"} == row.keys()
 
 
 def test_plain_bench_json_and_json_stream_share_payload(tmp_path, monkeypatch, capsys):
@@ -215,6 +227,8 @@ def test_plain_bench_json_and_json_stream_share_payload(tmp_path, monkeypatch, c
     for payload in (plain, final, end):
         for row in payload["benchmarks"]:
             row.pop("wall_s")
+            # Each run saves its benchmarks as chats of its own.
+            row.pop("session")
     assert plain == final == end
 
 
@@ -347,3 +361,20 @@ def test_bench_fresh_dir_refuses_an_unknown_value(tmp_path, monkeypatch):
     rc, work, rows, systems, expansions = _fresh_dir_bench(tmp_path, monkeypatch, "sometimes")
     assert rc == 2
     assert list(work.iterdir()) == [] and systems == []
+
+
+def test_a_setup_exchange_without_a_model_call_is_a_saved_setup_row(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    monkeypatch.chdir(tmp_path)
+    agent = _write_agent(tmp_path)
+    (agent / "01-user.md").write_text("example", encoding="utf-8")
+    (agent / "01-agent.md").write_text("example reply", encoding="utf-8")
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub([]))
+    out = tmp_path / "stats.json"
+    assert _bench("jokertest", stats_json=str(out)) == 0
+    setup = json.loads(out.read_text(encoding="utf-8"))["setup"]
+    assert setup["calls"] == 0
+    chat = session_store.project_folder(tmp_path) / setup["session"]
+    assert [m["content"] for m in memory.load_replay_messages(chat / "session.jsonl")] == ["example", "example reply"]
