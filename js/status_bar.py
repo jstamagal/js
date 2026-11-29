@@ -37,12 +37,14 @@ def screen_style() -> str:
 
 
 def accent_clock(line: str) -> str:
-    """The bar's `[HH:MM]` lead in COLOR_STATUS_ACCENT, as ANSI text."""
+    """The bar's `[HH:MM]` lead in COLOR_STATUS_ACCENT, as ANSI text. A
+    reset ends it: on the bar a reset is the bar's own style again, its
+    text in COLOR_STATUS_TEXT."""
     end = line.find("]") + 1 if line.startswith("[") else 0
     if not end:
         return line
     code = fset.fg("COLOR_STATUS_ACCENT")
-    return f"{code}{line[:end]}{fset.FG_DEFAULT}{line[end:]}" if code else line
+    return f"{code}{line[:end]}{fset.RESET}{line[end:]}" if code else line
 
 
 @functools.lru_cache(maxsize=8)
