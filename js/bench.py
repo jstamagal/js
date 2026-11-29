@@ -18,6 +18,7 @@ from . import (
     agent_messages,
     debug_trace,
     headless,
+    jail,
     memory,
     messages as msgs,
     output,
@@ -35,6 +36,7 @@ from . import (
     transcript as transcript_mod,
 )
 from .config import (
+    Config,
     InvocationSources,
     events_log,
     validate_agent_id,
@@ -107,16 +109,18 @@ class _Place:
         self.start = Path.cwd()
         self.context_start = runtime.T.STOCK_CONTEXT.cwd
 
-    def enter(self, directory: Path) -> Path:
+    def enter(self, directory: Path, cfg: Config) -> Path:
         candidate, n = directory, 1
+        active = jail.active()
         while True:
+            target = active.confine(candidate, write=True, setting=cfg.jail_bind, hide=cfg.jail_hide) if active else candidate
             try:
-                candidate.mkdir(parents=True)
+                target.mkdir(parents=True)
                 break
             except FileExistsError:
                 n += 1
                 candidate = directory.with_name(f"{directory.name}-{n}")
-        os.chdir(candidate)
+        os.chdir(target)
         runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
         return Path.cwd()
 
@@ -133,7 +137,7 @@ def _run_dir_name(agent_id: str, model: str) -> str:
 def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                maxout: int | None, quiet: bool, sources: InvocationSources,
                stats_json: str | None, stats_csv: str | None,
-               debug: bool = False) -> int:
+               debug: bool = False, prepared: Config | None = None) -> int:
     """Run an agent's NN-benchmark.md turns, each on a clean slate (fresh
     context), measuring TTFT / tok-s / turn time. The persona (NN-prompt.md +
     agent.yaml) is rebuilt into each benchmark's head; benchmarks never see
@@ -149,7 +153,7 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     try:
         return _run_bench(bench_agent, model=model, reasoning=reasoning, maxout=maxout, quiet=quiet,
                           sources=sources, stats_json=stats_json, stats_csv=stats_csv, debug=debug,
-                          place=place)
+                          place=place, prepared=prepared)
     finally:
         place.restore()
 
@@ -157,7 +161,7 @@ def run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
 def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
                maxout: int | None, quiet: bool, sources: InvocationSources,
                stats_json: str | None, stats_csv: str | None,
-               debug: bool, place: _Place) -> int:
+               debug: bool, place: _Place, prepared: Config | None) -> int:
     try:
         agent_id = validate_agent_id(bench_agent)
     except (ValueError, OSError) as e:
@@ -170,8 +174,12 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             msgs.warn(msgs.BAD_REASONING, value=reasoning, error=effort_error)
             return 2
     try:
-        cfg = run_assembly.from_env(None, save_session=False, sources=sources, agent_id=agent_id)
+        cfg = prepared if prepared is not None else run_assembly.from_env(
+            None, save_session=False, sources=sources, agent_id=agent_id,
+        )
         cfg = replace(cfg, session_file=Path(os.devnull))
+        if prepared is not None:
+            cfg = replace(cfg, project_dir=place.start)
     except ValueError as e:
         msgs.warn(msgs.FAILED, error=e)
         return 2
@@ -213,10 +221,10 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     if fresh != "off":
         try:
             raw_spec = settled.prompt_spec
-            run_dir = place.enter(place.start / _run_dir_name(agent_id, cfg.model))
+            run_dir = place.enter(place.start / _run_dir_name(agent_id, cfg.model), cfg)
             cfg = replace(cfg, project_dir=run_dir)
             prompt_spec = run_assembly.expand(raw_spec, cfg)
-        except (run_assembly.RunNotSettled, OSError, ValueError) as e:
+        except (run_assembly.RunNotSettled, OSError, ValueError, jail.JailError) as e:
             msgs.warn(msgs.FAILED, error=getattr(e, "cause", e))
             return 2
         system = prompt_spec.system
@@ -235,12 +243,23 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             self.cfg = replace(cfg, session_file=session)
             self.lease = session_catalog.acquire_session(session)
             start = getattr(session_catalog.session_leases, "start", None) or {}
-            session_catalog.record_session_start(session, cwd=place.start, agent=agent_id, model=cfg.model,
+            active = jail.active() if prepared is not None else None
+            session_catalog.record_session_start(session, cwd=active.root if active else place.start,
+                                                 agent=agent_id, model=cfg.model,
                                                  provider=cfg.provider_id, mode="bench",
                                                  command=start.get("command"))
             autolog = debug_trace.debug_autolog_path(self.cfg, live)
             self.trace = debug_trace.open_debug_trace_sink([autolog] if autolog is not None else [])
             self.screen = None
+
+        def record_workspace(self) -> None:
+            if prepared is None:
+                return
+            active = jail.active()
+            memory.append_workspace_mark(
+                self.cfg.session_file, root=str(active.root) if active else None,
+                cwd=str(Path.cwd()), binds=[bind.spec() for bind in active.added] if active else [],
+            )
 
         def telemetry(self, tools: _BenchTools):
             telemetry = runtime.Telemetry(
@@ -297,6 +316,7 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
     if prompt_spec.exchanges:
         setup_chat = _Chat()
         try:
+            setup_chat.record_workspace()
             telemetry = setup_chat.telemetry(setup_tools)
             # Run as without a session, so what each benchmark starts from does
             # not depend on the chat's name; the exchange is saved after.
@@ -346,9 +366,10 @@ def _run_bench(bench_agent: str, *, model: str | None, reasoning: str | None,
             telemetry = chat.telemetry(tool_names)
             with redirect(chat, telemetry):
                 if fresh == "benchmark":
-                    directory = place.enter(run_dir / bench.name)
+                    directory = place.enter(run_dir / bench.name, cfg)
                     bench_cfg = replace(cfg, project_dir=directory)
                     bench_system = run_assembly.expand(raw_spec, bench_cfg).system
+                chat.record_workspace()
                 # The prompt is expanded as for a run without a session, so
                 # what the model is sent does not depend on the chat's name.
                 expand_cfg, bench_cfg = bench_cfg, replace(bench_cfg, session_file=chat.cfg.session_file)

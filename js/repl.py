@@ -861,6 +861,7 @@ class Repl:
     history: prompt_history.PromptHistory | None = None
     banner: str = ""
     sources: InvocationSources = field(default_factory=InvocationSources)
+    benchmark_overrides: repl_benchmark.Overrides = field(default_factory=repl_benchmark.Overrides)
     telemetry: runtime.Telemetry = field(init=False)
     completer: replcomplete.JsCompleter = field(init=False)
     _sup: supervisor.Supervisor | None = field(init=False, default=None)
@@ -919,7 +920,10 @@ class Repl:
         options = cli_options.current()
 
         def run_benchmark(owner):
-            return repl_benchmark.run(owner.agent, self.sources, options, state.settings, Path.cwd(), owner.scrollback)
+            return repl_benchmark.run(
+                owner.agent, cfg, owner.benchmark_dirs, self.sources, options, self.benchmark_overrides,
+                state.settings, Path.cwd(), owner.scrollback,
+            )
 
         child_windows = subagent_windows.SubagentWindows(windows, sup, run_benchmark=run_benchmark)
         state.windows = child_windows
@@ -1320,7 +1324,8 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources))
     repl_settings_commands.mark_saved(state)
     session = Repl(cfg, state, prompt_spec, history,
-                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]), sources=sources)
+                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]), sources=sources,
+                   benchmark_overrides=repl_benchmark.Overrides(args.model, args.reasoning, args.max_out))
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
     transcript_stack = contextlib.ExitStack()
     # prompt_toolkit creates its output from sys.stdout on first use. The

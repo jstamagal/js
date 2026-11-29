@@ -384,8 +384,10 @@ history and any work in progress. `/agent` alone shows the selected agent.
 
 Selecting an agent with benchmark files starts its suite immediately.
 Progress and results appear in that window while other windows stay
-usable. Ctrl-C in the benchmark window cancels the suite. Select the
-benchmark agent again to rerun it.
+usable. The suite uses the REPL's agent search roots, explicit model and
+output cap, and its current working directory and jail binds. Ctrl-C in
+the benchmark window cancels the suite. Select the benchmark agent again
+to rerun it.
 
 | Op | What it does |
 |---|---|

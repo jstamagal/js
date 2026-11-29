@@ -233,3 +233,14 @@ def test_session_switch_command(monkeypatch, target, argv):
     monkeypatch.setattr(cli.os, "execv", lambda program, words: ran.append(words))
     repl.exec_session(target)
     assert [words[3:] for words in ran] == [argv]
+
+
+
+def test_session_metadata_omits_endpoint_credentials():
+    recorded = cli._recorded_command([
+        "--extra", "apikey=synthetic-key", "--extra=EXTRA_HEADERS=Authorization: synthetic-header",
+        "--extra=EXTRA_PARAMS.auth=synthetic-param", "--extra", "MODEL=fixture",
+        "-u", "http://fixture:sk-synthetic-url@127.0.0.1/v1",
+    ])
+    assert "synthetic" not in " ".join(recorded)
+    assert _parse(recorded[1:]).extras == ["MODEL=fixture"]

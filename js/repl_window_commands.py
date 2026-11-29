@@ -513,33 +513,21 @@ def help_lines(name: str | None = None) -> list[Line]:
     return lines
 
 
-def _agent_refused(cfg: Config, agent: str) -> msgs.Said | None:
-    """Why ``agent`` cannot run under ``cfg``'s agent roots: a bad name, or
-    no agent directory of that name."""
-    try:
-        config_mod.validate_agent_id(agent)
-        found = any(directory.is_dir() for directory in paths.agent_dirs(agent, persona.config_roots(cfg)))
-    except ValueError as exc:
-        return msgs.COMMAND_REFUSED.said(error=str(exc))
-    if found:
-        return None
-    agents_dir = paths.global_agents_dir()
-    return msgs.NO_SUCH_AGENT.said(agent=agent, agents_dir=agents_dir, new_dir=agents_dir / paths.agent_path(agent))
-
-
 def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> msgs.Said | None:
     """Select an agent in the window, starting its suite if it has one."""
     if state.windows is None:
         return msgs.REPL_ONLY.said(command="/agent")
-    turn_cfg = state.config_for_turn(cfg)
-    refused = _agent_refused(turn_cfg, agent)
-    if refused is not None:
-        return refused
     try:
-        benchmark = persona.has_benchmarks(paths.agent_dirs(agent, persona.config_roots(turn_cfg)))
+        config_mod.validate_agent_id(agent)
+        roots = persona.config_roots(cfg)
+        directories = paths.agent_dirs(agent, roots)
+        if any(directory.is_dir() for directory in directories):
+            benchmark_dirs = directories if persona.has_benchmarks(directories) else ()
+            return _on_loop(lambda: state.windows.set_agent(number, agent, benchmark_dirs=benchmark_dirs))
     except ValueError as exc:
         return msgs.COMMAND_REFUSED.said(error=str(exc))
-    return _on_loop(lambda: state.windows.set_agent(number, agent, benchmark=benchmark))
+    agents_dir = paths.global_agents_dir()
+    return msgs.NO_SUCH_AGENT.said(agent=agent, agents_dir=agents_dir, new_dir=agents_dir / paths.agent_path(agent))
 
 
 def _current(state: ReplState) -> int:

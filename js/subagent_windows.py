@@ -41,6 +41,7 @@ import time
 import weakref
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+from pathlib import Path
 from typing import Any
 
 from . import fset, messages as msgs, runtime, screen, screen_scrollback, status_bar
@@ -101,7 +102,7 @@ class SubagentWindow(_Launched):
         self._resume: Callable[[str], Awaitable[None]] | None = None
         # The task it was given, and when what runs here started and ended
         # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
-        self.benchmark = False
+        self.benchmark_dirs: tuple[Path, ...] = ()
         self.task_text = ""
         self.started: float | None = None
         self.ended: float | None = None
@@ -131,6 +132,10 @@ class SubagentWindow(_Launched):
     def fresh(self) -> bool:
         """No conversation here yet: the next line starts one."""
         return self._resume is None and self.ended is None and not self.busy()
+
+    @property
+    def benchmark(self) -> bool:
+        return bool(self.benchmark_dirs)
 
     def is_open(self) -> bool:
         return self.view.owner is self and self._owner.windows.view(self.number) is self.view
@@ -425,7 +430,7 @@ class SubagentWindows:
         self.windows.show(view.number)
         return None
 
-    def set_agent(self, number: int, agent: str, *, benchmark: bool = False) -> msgs.Said | None:
+    def set_agent(self, number: int, agent: str, *, benchmark_dirs: tuple[Path, ...] = ()) -> msgs.Said | None:
         """Select an agent in a slot, moving the main conversation if needed."""
         view = self.windows.view(number)
         if view is None:
@@ -442,10 +447,10 @@ class SubagentWindows:
         if owner is not None and owner.busy():
             return msgs.WINDOW_AGENT_BUSY.said(number=number, agent=owner.agent)
         owner = view.owner = SubagentWindow(self, view, None, agent=agent)
-        owner.benchmark = benchmark
+        owner.benchmark_dirs = benchmark_dirs
         with owner.writing():
-            msgs.say(msgs.WINDOW_BENCH_START if benchmark else msgs.WINDOW_AGENT_SET, number=number, agent=agent)
-        if benchmark:
+            msgs.say(msgs.WINDOW_BENCH_START if owner.benchmark else msgs.WINDOW_AGENT_SET, number=number, agent=agent)
+        if owner.benchmark:
             owner.started = time.monotonic()
             owner.task_text = msgs.WINDOW_BENCH_LABEL.words()
             owner.task = self.supervisor.spawn(
