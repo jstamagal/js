@@ -737,6 +737,8 @@ CMD_AGENT = Message("Bare, the agent of the window you are in; with NAME, the wi
 CMD_WINDOW = Message("ircII's /window: bare, the windows and who started each. /window help lists every op, "
                      "/window keys every key.")
 CMD_FLUSH = Message("Drop all prompts queued behind the active turn.")
+CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold them all when none is folded; "
+                   "open unfolds them all, close folds them all.")
 CMD_COMPACT = Message("Summarize older messages now to free context; -m picks the summary model, words after it give the summary a focus. The session log keeps every message.")
 CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
 CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now.")
@@ -1797,7 +1799,16 @@ STATUS_ACTIVITY_MORE = Message("{numbers} +{more}", banner=False)
 
 REASONING_HEADING = Message("reasoning", banner=False)
 REASONING_COUNT = Message("{tokens} tok", banner=False)
-REASONING_EXPAND = Message("  {key} to expand", banner=False)
+
+# --- Folds -------------------------------------------------------------------
+
+# The hint on the first row of a block that folds (reasoning, a folded tool
+# row, a long result). The marked block, the one the fold_toggle key acts on,
+# names that key; every other names the keys that move the mark.
+FOLD_HINT_EXPAND = Message("▸ {key} to expand", banner=False)
+FOLD_HINT_FOLD = Message("▸ {key} to fold", banner=False)
+FOLD_HINT_CHOOSE = Message("{keys} to choose", banner=False)
+FOLD_NONE = Message("Nothing in this window folds.")
 
 # --- Tool exchanges ----------------------------------------------------------
 
@@ -1808,8 +1819,6 @@ TOOL_NO_OUTPUT = Message("no output")
 TOOL_RUNNING = Message("running {elapsed}")
 # Before a call's last word on the row under its header.
 TOOL_RESULT_LEAD = Message("⎿")
-# After a folded tool row on the screen: the key that unfolds it.
-TOOL_EXPAND = Message("{key} to expand", banner=False)
 
 # --- The kernel panel --------------------------------------------------------
 
@@ -2143,7 +2152,14 @@ KEY_ACTION_EOF = Message("Delete the next character; on an empty line, quit; at 
 
 KEY_ACTION_SUSPEND = Message("Suspend js to the shell.", banner=False)
 
-KEY_ACTION_REASONING_TOGGLE = Message("Collapse or expand reasoning blocks.", banner=False)
+KEY_ACTION_FOLD_TOGGLE = Message("Unfold or fold the marked block: reasoning, a folded tool row or a long result.",
+                                 banner=False)
+
+KEY_ACTION_FOLD_PREVIOUS = Message("Move the fold mark to the block above it on screen.", banner=False)
+
+KEY_ACTION_FOLD_NEXT = Message("Move the fold mark to the block below it on screen.", banner=False)
+
+KEY_ACTION_FOLD_ALL = Message("Unfold every block in the window, or fold them all when none is folded.", banner=False)
 
 KEY_ACTION_REDRAW = Message("Redraw the screen.", banner=False)
 
@@ -2180,14 +2196,21 @@ KEY_CONTROL_PREFIX = Message("Ctrl-", banner=False)
 
 KEY_ESCAPE = Message("Esc", banner=False)
 
+KEY_ALT_PREFIX = Message("Alt-", banner=False)
+
 
 def describe_keys(sequence: tuple[str, ...]) -> str:
-    """A key sequence as the screen names it: `c-o` is Ctrl-O."""
+    """A key sequence as the screen names it: `c-o` is Ctrl-O, and Esc then
+    one key, which is what a terminal sends for Alt with that key, is Alt-Up
+    for `escape up`."""
     def one(key: str) -> str:
         if key.startswith("c-") and len(key) == 3:
             return KEY_CONTROL_PREFIX.words() + key[2:].upper()
         return {"escape": KEY_ESCAPE.words()}.get(key, key)
 
+    if len(sequence) == 2 and sequence[0] == "escape" and sequence[1] != "escape":
+        key = sequence[1]
+        return KEY_ALT_PREFIX.words() + (key.upper() if len(key) == 1 else key.capitalize())
     return " ".join(one(key) for key in sequence)
 
 PASTE_MARKER_LINES = "[paste #{n} +{lines} lines]"

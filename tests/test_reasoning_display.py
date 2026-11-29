@@ -131,15 +131,15 @@ def test_scrollback_collapse_restores_reasoning_without_losing_other_output(leve
     visible = transcript.strip_ansi(scroll.text)
     assert (THOUGHT in visible) is (level != 1)
     assert "before\n" in visible and "queued input\nanswer\n" in visible
-    scroll.toggle_reasoning()
+    scroll.toggle_all()
     assert (THOUGHT in transcript.strip_ansi(scroll.text)) is (level == 1)
-    scroll.toggle_reasoning()
+    scroll.toggle_all()
     assert transcript.strip_ansi(scroll.text) == visible
     assert block.text == THOUGHT
 
 
-def test_the_reasoning_toggle_key_keeps_input_intact_and_restores_reasoning():
-    # reasoning_toggle is Ctrl-O by default; Ctrl-R is history_search.
+def test_the_fold_toggle_key_keeps_input_intact_and_restores_reasoning():
+    # fold_toggle is Ctrl-O by default; Ctrl-R is history_search.
     from prompt_toolkit.application import create_app_session
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output import DummyOutput
@@ -154,14 +154,13 @@ def test_the_reasoning_toggle_key_keeps_input_intact_and_restores_reasoning():
                 on_interrupt=lambda: None, on_eof=lambda: None,
             )
             ready, toggled = asyncio.Event(), asyncio.Event()
-            original = scroll.toggle_reasoning
+            original = scroll.toggle
 
-            def toggle():
-                result = original()
+            def toggle(block):
+                original(block)
                 toggled.set()
-                return result
 
-            scroll.toggle_reasoning = toggle
+            scroll.toggle = toggle
             task = asyncio.create_task(app.run_async(pre_run=ready.set))
             try:
                 await asyncio.wait_for(ready.wait(), 2)
@@ -200,11 +199,11 @@ def test_screen_reasoning_shares_stdout_ordering_without_losing_queued_input():
         visible = transcript.strip_ansi(scroll.text)
         assert visible.startswith("before\n")
         assert "first\nsecond\nqueued input\nanswer\n" in visible
-        scroll.toggle_reasoning()
+        scroll.toggle_all()
         hidden = transcript.strip_ansi(scroll.text)
         assert "first\nsecond\n" not in hidden
         assert "queued input\nanswer\n" in hidden
-        scroll.toggle_reasoning()
+        scroll.toggle_all()
         assert transcript.strip_ansi(scroll.text) == visible
     asyncio.run(drive())
 
@@ -221,14 +220,14 @@ def test_scrollback_eviction_discards_fold_handles_not_recent_output(monkeypatch
     before = scroll.text
     block.finish(17)
     assert scroll.text == before
-    assert scroll.toggle_reasoning() is False
+    assert scroll.toggle_all() is False
     assert scroll.text == before
     assert scroll.line_count <= 8
     latest = scroll.reasoning(2)
     latest.append("latest thought\n")
     scroll.append("latest answer\n")
-    scroll.toggle_reasoning()
-    scroll.toggle_reasoning()
+    scroll.toggle_all()
+    scroll.toggle_all()
     visible = transcript.strip_ansi(scroll.text)
     assert "latest thought\nlatest answer\n" in visible
     assert scroll.line_count <= 8
@@ -325,7 +324,7 @@ def test_http_reasoning_streams_on_screen_before_answer_and_survives_collapse(mo
             assert "answer" in transcript.strip_ansi(scroll.text)
             memory.persist_messages(cfg.session_file, messages)
             assert memory.load_messages(cfg.session_file, preserve_reasoning=True)[-1]["reasoning_content"] == THOUGHT
-            scroll.toggle_reasoning()
+            scroll.toggle_all()
             assert THOUGHT in transcript.strip_ansi(scroll.text)
     asyncio.run(drive())
 
@@ -421,10 +420,10 @@ def test_unfolding_long_reasoning_and_folding_it_back_loses_no_scrollback(monkey
     block.finish(42)
     assert "early 0" in scroll.text
 
-    assert scroll.toggle_reasoning()
+    assert scroll.toggle_all()
     unfolded = transcript.strip_ansi(scroll.text)
     assert "early 0" in unfolded and all(f"thought {n}\n" in unfolded for n in range(30))
-    assert scroll.toggle_reasoning()
+    assert scroll.toggle_all()
     assert "early 0" in scroll.text
 
 

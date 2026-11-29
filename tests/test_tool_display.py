@@ -273,10 +273,10 @@ def test_ctrl_o_unfolds_a_folded_tool_row_and_folds_it_back():
     shut = rows()
     assert "out 0" not in "".join(shut) and shut[-1] == "after"
     assert len(shut[0]) > len(SGR.sub("", folded).strip().splitlines()[0])  # the hint rides on the row
-    assert scroll.toggle_reasoning()
+    assert scroll.toggle_all()
     opened = rows()
     assert all(f"out {n}" in "".join(opened) for n in range(8)) and opened[-1] == "after"
-    scroll.toggle_reasoning()
+    scroll.toggle_all()
     assert rows() == shut
 
 
@@ -422,7 +422,7 @@ def test_a_finished_quiet_call_unfolds_before_its_run_ends(monkeypatch):
     for _ in range(2):
         opened = console.trace_call(telemetry, context, "read", {"path": "/w/a.py"})
         console.trace_result(telemetry, context, "read", "1|alpha_line", args={"path": "/w/a.py"}, exchange=opened)
-    assert scroll.toggle_reasoning()
+    assert scroll.toggle_all()
     assert "alpha_line" in SGR.sub("", scroll.text)
 
 
@@ -476,7 +476,7 @@ def test_a_quiet_call_shown_only_when_it_returns_unfolds_at_once():
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
     console.trace_result(telemetry, context, "read", "1|nested_line", args={"path": "/w/a.py"})
-    assert scroll.toggle_reasoning()
+    assert scroll.toggle_all()
     assert "nested_line" in SGR.sub("", scroll.text)
 
 

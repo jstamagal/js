@@ -131,7 +131,7 @@ def _fold_cost(monkeypatch, rounds: int) -> list[int]:
     drawn = []
     for _ in range(3):
         counted.drawn = 0
-        assert scrollback.toggle_reasoning()
+        assert scrollback.toggle_all()
         drawn.append(counted.drawn)
     monkeypatch.undo()
     return drawn
@@ -174,7 +174,7 @@ def test_the_rows_and_text_stay_what_the_blocks_hold_through_changes_and_trims()
                 if rng.random() < 0.5:
                     scrollback.answer_commit("final\n" * rng.randint(1, 3))
             elif choice < 0.9:
-                scrollback.toggle_reasoning()
+                scrollback.toggle_all()
             else:
                 scrollback.scroll(rng.randint(-30, 30))
             scrollback.flush()

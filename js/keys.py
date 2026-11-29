@@ -52,7 +52,11 @@ ACTIONS: tuple[Action, ...] = (
     Action("cancel_turn", INPUT, (("escape",),), msgs.KEY_ACTION_CANCEL_TURN.words()),
     Action("eof", SCREEN, (("c-d",),), msgs.KEY_ACTION_EOF.words()),
     Action("suspend", SCREEN, (("c-z",),), msgs.KEY_ACTION_SUSPEND.words()),
-    Action("reasoning_toggle", SCREEN, (("c-o",),), msgs.KEY_ACTION_REASONING_TOGGLE.words()),
+    # The fold keys: one block, the mark moved up or down, every block.
+    Action("fold_toggle", SCREEN, (("c-o",),), msgs.KEY_ACTION_FOLD_TOGGLE.words()),
+    Action("fold_previous", SCREEN, (("escape", "up"),), msgs.KEY_ACTION_FOLD_PREVIOUS.words()),
+    Action("fold_next", SCREEN, (("escape", "down"),), msgs.KEY_ACTION_FOLD_NEXT.words()),
+    Action("fold_all", SCREEN, (("escape", "o"),), msgs.KEY_ACTION_FOLD_ALL.words()),
     Action("redraw", SCREEN, (("c-l",),), msgs.KEY_ACTION_REDRAW.words()),
     Action("scroll_up", SCREEN, (("pageup",),), msgs.KEY_ACTION_SCROLL_UP.words()),
     Action("scroll_down", SCREEN, (("pagedown",),), msgs.KEY_ACTION_SCROLL_DOWN.words()),
@@ -80,6 +84,7 @@ ACTION_BY_NAME: dict[str, Action] = {action.name: action for action in ACTIONS}
 WINDOW_KEYS: tuple[str, ...] = (
     *(action.name for action in ACTIONS if action.name.startswith("window_")),
     "agents", "interrupt", "scroll_up", "scroll_down",
+    "fold_toggle", "fold_previous", "fold_next", "fold_all",
 )
 
 # prompt_toolkit's pseudo-keys (`<any>`, `<sigint>`, `<bracketed-paste>`, ...) are

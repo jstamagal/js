@@ -311,7 +311,7 @@ same project; the old one resumes like any chat.
 
 Reasoning streams in and folds to one line, `N tok reasoning`, when the answer
 starts: `REASONING_DISPLAY` 1, the default. `0` hides it, `2` leaves it visible,
-and `3` also puts the provider's token count on the open block. Off the screen (`js -p`) nothing can unfold a block, so reasoning never folds there: levels 1 to 3 print its text, and the count line after it when the provider gives one. In the screen, **Ctrl-O** toggles retained reasoning and folded tool rows
+and `3` also puts the provider's token count on the open block. Off the screen (`js -p`) nothing can unfold a block, so reasoning never folds there: levels 1 to 3 print its text, and the count line after it when the provider gives one. In the screen, **Ctrl-O** unfolds or folds one block, reasoning or a folded tool row (see [Folds](#folds)),
 without changing the input line. `/save` persists the setting. Hiding or folding
 reasoning never removes it from session history or provider replay.
 
@@ -510,7 +510,7 @@ first line of a command, a URL). Exchanges stack with no blank row between.
   output while it runs, once it has run for a second, and becomes one row with
   its last line when it ends. A `patch` shows its diff, a `send` the message
   sent, any other tool its result, each cut at `TOOLS_PREVIEW_LINES` lines on
-  the screen, where Ctrl-O shows the rest.
+  the screen, where Ctrl-O shows the rest of the marked one.
   A failed call shows its error, on its own row out of its fold; a quiet call
   that answered no stays in its fold, its name there in amber.
 - `2` shows every call on its own with its program and the first
@@ -518,9 +518,39 @@ first line of a command, a URL). Exchanges stack with no blank row between.
 - `3` shows every call with its whole result.
 
 On the REPL screen an exchange is redrawn in place as it changes, and Ctrl-O
-unfolds a folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
+unfolds the marked folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
 a row, so every call is printed whole when it finishes, at every level but 0.
-A saved transcript keeps every call whole too. The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default. In
+A saved transcript keeps every call whole too.
+
+### Folds
+
+On the screen a block that folds (reasoning, a folded tool row, a result cut
+at `TOOLS_PREVIEW_LINES`, a long kernel cell) carries a hint on its first row.
+One block in the window is marked: its hint is `▸ Ctrl-O to expand` (`▸ Ctrl-O
+to fold` once open), in `COLOR_ACCENT`; every other says `Alt-Up/Alt-Down to
+choose`. **Ctrl-O** (`fold_toggle`) unfolds or folds the marked block and only
+that one.
+
+- The mark sits on the block that folds whose first row is lowest among the
+  blocks with a row on screen. At the tail that is the last tool result or
+  reasoning; after PageUp it is the lowest one on the page you scrolled to.
+- **Alt-Up** and **Alt-Down** (`fold_previous`, `fold_next`) move the mark to
+  the block above or below it on screen, stopping at the first and last;
+  nothing scrolls.
+- A block Ctrl-O toggled, or the mark was moved to, keeps the mark while a
+  row of it is on screen, so Ctrl-O again folds the block it just opened.
+  PageUp or PageDown, or sending a line, gives the mark back to the rule above.
+- An opened block's first row stays on the screen row its fold row was on;
+  the rest of it runs on below. At the tail this stops the window following
+  new output until you send a line or press PageDown to the end.
+- **Alt-O** (`fold_all`) unfolds every block in the window, or folds them all
+  back when none is folded; `/fold open` unfolds them all, `/fold close` folds
+  them all, and bare `/fold` is Alt-O.
+
+In vi insert mode Esc leaves the mode, so the Alt keys work in normal mode.
+`/window keys` lists the fold keys as they are bound now.
+
+The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default. In
 a saved transcript every call is recorded on its own and its header starts
 with `>`, so `grep '] > shell'` finds every shell call made at `TOOLS_DISPLAY` 1 or
 higher (the `]` keeps `<USER>` lines out). Tool output, tool arguments and
@@ -631,7 +661,8 @@ place. Key names are prompt_toolkit's (`c-r`, `escape`, `enter`, `tab`,
 `submit` Enter, `history_search` Ctrl-R, `ex_open` `:` (vi normal mode),
 `ex_run` Enter and `ex_cancel` Esc (in the ex line), `interrupt` Ctrl-C,
 `cancel_turn` Esc (in the input line, while a turn runs), `eof`
-Ctrl-D, `suspend` Ctrl-Z, `reasoning_toggle` Ctrl-O, `redraw` Ctrl-L,
+Ctrl-D, `suspend` Ctrl-Z, `fold_toggle` Ctrl-O, `fold_previous` Alt-Up,
+`fold_next` Alt-Down, `fold_all` Alt-O (see [Folds](#folds)), `redraw` Ctrl-L,
 `scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to
 `window_9` Ctrl-W then the digit (`bind escape 2 window_2` adds ircII's
 Meta-2), and the other window keys, Ctrl-W then a letter: `window_next` n,

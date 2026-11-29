@@ -117,8 +117,9 @@ KEYBINDS_FILE
     Key bindings file: `bind KEY... ACTION` and `unbind KEY...` lines over
     the defaults; a bad line is one error at startup and is skipped. Unset =
     ~/.js/etc/keybindings. Actions: submit, history_search, ex_open, ex_run, ex_cancel,
-    interrupt, eof, suspend, reasoning_toggle, redraw, scroll_up,
-    scroll_down, complete. Read when the REPL starts.
+    interrupt, eof, suspend, fold_toggle, fold_previous, fold_next,
+    fold_all, redraw, scroll_up, scroll_down, complete, the window_* keys,
+    agents. Read when the REPL starts.
 
 PROVIDER
     Explicit js provider id, e.g. deepseek, openai, openrouter, ollama.
@@ -1063,8 +1064,8 @@ REASONING_DISPLAY
     Reasoning display: 0 hidden; 1, the default, streams, then folds to
     `N tok reasoning` when the answer starts; 2 leave visible; 3 leave
     visible with the provider's token count. The count is the provider's or none.
-    The reasoning_toggle key, Ctrl-O unless KEYBINDS_FILE moves it, folds
-    and unfolds it in the screen. Folding is the screen's: in js -p, 1 to 3
+    The fold_toggle key, Ctrl-O unless KEYBINDS_FILE moves it, folds
+    and unfolds the marked block in the screen; fold_all, Alt-O, every block. Folding is the screen's: in js -p, 1 to 3
     print the text and then the count line.
     Display only; session reasoning is always retained.
 
@@ -1081,8 +1082,9 @@ TOOLS_DISPLAY
     one row per tool, a command shows its output while it runs and one row
     after, a patch shows its diff, a failure its error; 2 every call with
     the first TOOLS_PREVIEW_LINES result lines; 3 every call whole. At 1 and
-    2 in the async screen, the reasoning_toggle key, Ctrl-O, unfolds every
-    folded row and preview to its whole form and folds it back. Under js -p
+    2 in the async screen, the fold_toggle key, Ctrl-O, unfolds the marked
+    folded row or preview to its whole form and folds it back; fold_all,
+    Alt-O, every one. Under js -p
     nothing unfolds: quiet calls are a row each, hidden lines stay hidden,
     and a subagent run also gets a row when it starts. The
     session transcript keeps every call whole.
@@ -1097,8 +1099,8 @@ SHELL_QUIET
 
 TOOLS_PREVIEW_LINES
     Lines of a result, a diff or a program shown before the rest is hidden
-    at TOOLS_DISPLAY 1 and 2. On the screen the reasoning_toggle key, Ctrl-O,
-    unfolds them; under js -p they stay hidden.
+    at TOOLS_DISPLAY 1 and 2. On the screen the fold_toggle key, Ctrl-O,
+    unfolds the marked one; under js -p they stay hidden.
 
 MARKDOWN
     Render assistant Markdown on a terminal: finished blocks are highlighted
@@ -1122,6 +1124,6 @@ KERNEL_VERBOSITY
 KERNEL_LINES_MAX
     Line cap per section of the kernel's terminal render, so a 4000-line
     cell cannot scroll the screen away. Only the screen caps it, as a fold
-    the reasoning_toggle key, Ctrl-O, unfolds to the whole render; anywhere
+    the fold_toggle key, Ctrl-O, unfolds to the whole render; anywhere
     else nothing can unfold it, so it prints whole. The hidden count is
     shown, and the model still gets the untrimmed output.
