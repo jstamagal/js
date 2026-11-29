@@ -4,7 +4,8 @@ Four forms are resolved before trusted prompt text reaches the model:
 
   {{NAME}}            -> value of environment variable NAME (unset -> "")
   %%NAME%%            -> value of a js built-in variable
-  !{subsystem args}   -> inline: run a subsystem, inject its output
+  !{subsystem args}   -> inline: run a subsystem, inject its output; braces
+                         that balance inside args (``${HOME}``) belong to args
   ```!subsystem       -> block: the fenced body is fed to the subsystem and the
   <body>                 whole fence is replaced by the subsystem's output
   ```
@@ -78,13 +79,21 @@ _CODE_ENV: ContextVar[dict | None] = ContextVar("js_expansion_code_env", default
 
 
 def session_variables(cfg) -> dict[str, str]:
-    """Built-in values for the session, effective model and project in ``cfg``.
-    The project is `paths.project_namespace` of the run's directory: its name
-    is the last component of its root."""
+    """Built-in values for the session, effective model, directories and project
+    in ``cfg``. The run's directory is DIR under ``-C``, else the directory js
+    started in. The project is `paths.project_namespace` of it: its name is the
+    last component of its root. The agent's directory is the prompt directory
+    the run loaded: the one that exists, else the first place it was looked for."""
     path = Path(getattr(cfg, "session_file", os.devnull)).expanduser().absolute()
-    project = paths.project_namespace(Path(getattr(cfg, "project_dir", None) or Path.cwd()))
+    directory = Path(getattr(cfg, "project_dir", None) or Path.cwd()).absolute()
+    project = paths.project_namespace(directory)
+    prompts = getattr(cfg, "prompts_dir", None)
+    candidates = tuple(prompts) if isinstance(prompts, (tuple, list)) else ((prompts,) if prompts else ())
+    agent_dir = next((p for p in candidates if Path(p).is_dir()), candidates[0] if candidates else None)
     return {
         "JS_HOME": str(paths.home()),
+        "CURRENT_DIR": str(directory),
+        "CURRENT_AGENT_DIR": str(Path(agent_dir).absolute()) if agent_dir is not None else "",
         "CURRENT_PROJECT": project.name or str(project),
         "CURRENT_PROJECT_ROOT": str(project),
         "CURRENT_SESSION": path.stem if path != Path(os.devnull) else "",
@@ -110,11 +119,15 @@ def session_variables(cfg) -> dict[str, str]:
 # mentions the syntax -- AGENTS.md documents `` ```!sub `` mid-sentence -- matched, and
 # since the body is .*? under DOTALL it swallowed the following paragraph as a script
 # and reported `unknown inline subsystem 'sub'` on every single run.
+#
+# Inline arguments run to the first `}` that closes no brace opened inside them, so
+# `${HOME}`, `${A:-${B}}` and `awk '{print $1}'` stay whole (braces nest two deep).
+# Arguments whose braces do not balance end at the first `}`.
 _DIRECTIVE = re.compile(
     r"(?:"
     r"(?<![^\n])(?P<find>[ ]{0,3})(?P<bs>\\)?```!(?P<fsub>[A-Za-z0-9_+-]+)[^\n]*\n(?:(?P<fbody>.*?)\n)??[ ]{0,3}```[ \t]*(?=\r?\n|\Z)"
     r"|(?P<literal_span>(?<![\\`])(?:\\\\)*(?P<span_ticks>`+)(?!`)[^\n]*?(?<!`)(?P=span_ticks)(?!`))"
-    r"|(?P<ibs>\\)?(?P<itick>`)?!\{(?P<isub>[A-Za-z0-9_+-]+)(?:[ \t]+(?P<iargs>[^}]*))?\}(?(itick)`)"
+    r"|(?P<ibs>\\)?(?P<itick>`)?!\{(?P<isub>[A-Za-z0-9_+-]+)(?:[ \t]+(?P<iargs>(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*|[^}]*))?\}(?(itick)`)"
     r"|(?P<ebs>\\)?(?P<etick>`)?\{\{(?P<env>[^{}]*?)\}\}(?(etick)`)"
     r"|" + _VARIABLE.pattern +
     r")",

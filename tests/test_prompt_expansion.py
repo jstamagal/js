@@ -473,3 +473,25 @@ def test_expansion_accepts_subsystems_and_warning_sink(capsys):
     assert result == "!{custom again} "
     assert len(warnings) == 1
     assert capsys.readouterr().err == ""
+
+
+# ---- braces inside inline arguments ----
+
+def test_inline_arguments_keep_balanced_braces():
+    assert expand_prompt(
+        'dir: !{sh printf %s "${JS_TEST_UNSET_NAME:-fallback}"} end', allow_code=True,
+    ) == "dir: fallback end"
+    assert expand_prompt(
+        "!{sh printf 'a b\\n' | awk '{print $2}'}", allow_code=True,
+    ) == "b"
+    assert expand_prompt(
+        '!{sh printf %s "${JS_TEST_UNSET_A:-${JS_TEST_UNSET_B:-deep}}"}', allow_code=True,
+    ) == "deep"
+
+
+def test_inline_arguments_with_an_unbalanced_brace_end_at_the_first_closing_brace():
+    assert expand_prompt('!{sh printf %s "{"} tail', allow_code=True) == "{ tail"
+
+
+def test_inline_directive_stops_before_later_braces_in_the_prompt():
+    assert expand_prompt("!{env A} then {x} and {{B}}", env={"A": "1", "B": "2"}) == "1 then {x} and 2"

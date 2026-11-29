@@ -94,7 +94,8 @@ toolbox, tools.yaml and jsrc use the project chain. Missing named setup is a har
 `--home DIR` beats `JS_HOME`, then `~/.js`; the selected absolute directory holds
 all configuration, sessions, logs, state, cache and tmp. Prompts and shell commands
 receive `JS_HOME`; inline prompts also support `{{JS_HOME}}` and `%%JS_HOME%%`, and
-`%%CURRENT_PROJECT%%`/`%%CURRENT_PROJECT_ROOT%%` for the project.
+`%%CURRENT_PROJECT%%`/`%%CURRENT_PROJECT_ROOT%%` for the project,
+`%%CURRENT_DIR%%` for the run's directory (DIR under `-C`) and `%%CURRENT_AGENT_DIR%%` for the agent's prompt directory.
 
 `--json` prints one final object; `--json-stream` streams typed JSON Lines.
 Use `--list-models` or `--list-agents` for text or JSON; `--list-sessions`,
