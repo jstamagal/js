@@ -444,6 +444,15 @@ clean:
 swarmbench *args:
     uv run python bench/swarm/run.py "$@"
 
+# ── JS Mark (bench/jsmark, docs/jsmark.md) ──────────────────────────────────
+
+# the js benchmark: every mark, or one (--mark tool), one test (--test tool.read
+# --target 400), another commit (--commit REV --against REV), a profile
+# (--profile lowend). `just jsmark --help` for the rest.
+[positional-arguments]
+jsmark *args:
+    uv run {{ extras }} python bench/jsmark/run.py "$@"
+
 # ── harness bench (bench/harness) ───────────────────────────────────────────
 
 # what startup, config, each tool, saves and a turn cost: just harnessbench tools turn

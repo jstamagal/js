@@ -245,6 +245,8 @@ __marimo__/
 # tool bench
 bench/toolbench/wheel/
 bench/toolbench/results/
+# JS Mark runs, baselines and exported commit trees (reference.json is tracked)
+bench/jsmark/results/
 
 # graphify output (17MB of generated graph/cache artifacts)
 graphify-out/
