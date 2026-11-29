@@ -261,6 +261,46 @@ def _safe_tail_start(messages: list[dict], tail_tokens: int, chars_per_token: fl
     return max(0, start)
 
 
+@dataclass(frozen=True)
+class _SummarySelection:
+    """What a summary of ``messages`` would keep, and why it would be
+    skipped (``skipped`` None when it would run)."""
+    chars_per_token: float
+    tail_tokens: int
+    min_savings: int
+    keep_from: int
+    original_est: int
+    tail_est: int
+    skipped: msgs.Said | None = None
+
+
+def _summary_selection(cfg: Config, system: str, messages: list[dict], *, context: Any = None,
+                       forced: bool = False, tail_tokens: int | None = None,
+                       preserve_from: int | None = None) -> _SummarySelection:
+    chars_per_token = context_window.calibrated_chars_per_token(cfg, system, messages, context)
+    if tail_tokens is None:
+        tail_tokens = compaction_settings.get_int(cfg, "COMPACTION_KEEP_RECENT_TOKENS")
+    min_savings = compaction_settings.get_int(cfg, "COMPACTION_MIN_SAVINGS_TOKENS")
+    keep_from = _safe_tail_start(messages, tail_tokens, chars_per_token)
+    if preserve_from is not None:
+        keep_from = min(keep_from, max(0, int(preserve_from)))
+    original_est = context_window.estimate_tokens(messages, chars_per_token)
+    tail_est = context_window.estimate_tokens(messages[keep_from:], chars_per_token)
+    skipped = None
+    if keep_from <= 0 or not microcompact.prefix_worth_summarizing(messages, keep_from):
+        skipped = msgs.COMPACT_SKIPPED_NO_PREFIX.said()
+    elif not forced and original_est - tail_est < min_savings:
+        skipped = msgs.COMPACT_SKIPPED_SAVINGS.said(savings=original_est - tail_est, required=min_savings)
+    return _SummarySelection(chars_per_token, tail_tokens, min_savings, keep_from,
+                             original_est, tail_est, skipped)
+
+
+# Phases js starts on its own. A summary one of them would skip is returned
+# without a flight log or notice; a manual /compact and an overflow recovery
+# still report theirs.
+_AUTOMATIC_PHASES = frozenset({"between-turn", "preflight", "midturn"})
+
+
 async def compact_now(
     cfg: Config,
     system: str,
@@ -281,34 +321,30 @@ async def compact_now(
     **payload)`` hears pre_compact when the summary is about to be written,
     post_compact once it replaced the history, and each flight notice as a
     ``compaction_notice`` event. The flight log goes to ``log_dir``; None
-    writes none."""
+    writes none. A skip in an automatic phase returns at once, with no
+    flight log or notice."""
+    selection = _summary_selection(cfg, system, messages, context=context, forced=forced,
+                                   tail_tokens=tail_tokens, preserve_from=preserve_from)
+    automatic = (trigger or {}).get("phase") in _AUTOMATIC_PHASES
+    if automatic and not (trigger or {}).get("forced_recovery") and selection.skipped is not None:
+        return selection.skipped
     flight = CompactionFlight(
         cfg, system, messages, trigger=trigger or {"phase": "manual"},
         forced=forced, focus=focus, preserve_from=preserve_from, details=flight_data,
         directory=log_dir, emit=emit,
     )
     with microcompact.flight_recording(flight, system, messages):
-        chars_per_token = context_window.calibrated_chars_per_token(cfg, system, messages, context)
-        if tail_tokens is None:
-            tail_tokens = compaction_settings.get_int(cfg, "COMPACTION_KEEP_RECENT_TOKENS")
-        min_savings = compaction_settings.get_int(cfg, "COMPACTION_MIN_SAVINGS_TOKENS")
+        chars_per_token = selection.chars_per_token
+        min_savings = selection.min_savings
         original_len = len(messages)
-        keep_from = _safe_tail_start(messages, tail_tokens, chars_per_token)
-        if preserve_from is not None:
-            keep_from = min(keep_from, max(0, int(preserve_from)))
-        original_est = context_window.estimate_tokens(messages, chars_per_token)
-        tail_est = context_window.estimate_tokens(messages[keep_from:], chars_per_token)
-        flight.record("decision", chars_per_token=chars_per_token, tail_tokens=tail_tokens,
+        keep_from = selection.keep_from
+        original_est = selection.original_est
+        flight.record("decision", chars_per_token=chars_per_token, tail_tokens=selection.tail_tokens,
                       min_savings=min_savings, keep_from=keep_from,
-                      original_estimate=original_est, tail_estimate=tail_est)
-        if keep_from <= 0 or not microcompact.prefix_worth_summarizing(messages, keep_from):
-            result = msgs.COMPACT_SKIPPED_NO_PREFIX.said()
-            flight.finish("skipped", system, messages, result=result)
-            return result
-        if not forced and original_est - tail_est < min_savings:
-            result = msgs.COMPACT_SKIPPED_SAVINGS.said(savings=original_est - tail_est, required=min_savings)
-            flight.finish("skipped", system, messages, result=result)
-            return result
+                      original_estimate=original_est, tail_estimate=selection.tail_est)
+        if selection.skipped is not None:
+            flight.finish("skipped", system, messages, result=selection.skipped)
+            return selection.skipped
         compact_model = model or compaction_settings.get_model(cfg)
         flight.notice("start", msgs.COMPACTION_FLIGHT_START.words(compact_model=compact_model, value=trigger or 'manual', original_len=original_len))
         phase = (trigger or {}).get("phase", "manual")
@@ -444,24 +480,37 @@ async def maybe_auto_compact_async(
         if prompt_tokens <= 0:
             prompt_tokens = context_window.estimated_prompt_tokens(cfg, system, messages)
     if prompt_tokens <= 0:
+        ac.consecutive = 0
+        ac.paused = False
+        ac.notified = False
         return out
     window = context_window.configured_context_window(cfg, resolve_window)
     effective_window = context_window.effective_context_window(cfg, window)
+    # The triggers measure against the input budget; the notice says how full
+    # the model's window is.
     fullness = (prompt_tokens / effective_window) if effective_window > 0 else 0.0
+    window_fullness = (prompt_tokens / window) if window > 0 else 0.0
     notify_at, trigger_at, force_at = context_window.thresholds(cfg)
+    # A history with nothing to summarize stays as it is, silently, until it has.
+    if _summary_selection(cfg, system, messages, context=context, forced=fullness >= force_at).skipped is not None:
+        ac.notified = False
+        if fullness < trigger_at:
+            ac.consecutive = 0
+            ac.paused = False
+        return out
     if fullness < trigger_at:
         ac.consecutive = 0
         ac.paused = False
         if fullness < notify_at:
             ac.notified = False
         elif not ac.notified:
-            out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=fullness))
+            out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness))
             ac.notified = True
         return out
     if ac.paused or auto_paused(cfg, context):
         return out
     if fullness >= notify_at and not ac.notified:
-        out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=fullness))
+        out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness))
         ac.notified = True
     out.forced = fullness >= force_at
     try:

@@ -283,17 +283,25 @@ class TurnBudget:
         overflowed: clear old tool results, else summarize. ``tools`` are the
         registry's specs for the flight record, ``specs`` the specs the
         request sends. True when the history changed and the request is worth
-        sending again."""
-        action, _cleared, _reclaimed = microcompact.recover_overflow(
-            self._convo.messages, overflow_round, cfg=self._cfg,
-            system=self._convo.system, error=error,
-            flight_data={"context_window": self.context_window(),
-                         "max_output_tokens": self._max_out,
-                         "usage_anchor": self._tokens.anchor,
-                         "tools": tools,
-                         "ai_messages": self._convo.ai},
-            log_dir=compaction.flight_log_dir(self._cfg), emit=compaction.printing(warn=self._warn),
-        )
+        sending again. A clearing the session file cannot take leaves the
+        history as it was and returns False, so the turn fails with the
+        provider's error."""
+        try:
+            action, _cleared, _reclaimed = microcompact.recover_overflow(
+                self._convo.messages, overflow_round, cfg=self._cfg,
+                system=self._convo.system, error=error,
+                flight_data={"context_window": self.context_window(),
+                             "max_output_tokens": self._max_out,
+                             "usage_anchor": self._tokens.anchor,
+                             "tools": tools,
+                             "ai_messages": self._convo.ai},
+                log_dir=compaction.flight_log_dir(self._cfg), emit=compaction.printing(warn=self._warn),
+            )
+        except OSError as exc:
+            self._warn(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+            self._telemetry.event("context_clear_failed", phase="overflow_recovery",
+                                  error=f"{type(exc).__name__}: {exc}")
+            return False
         if action == "cleared":
             self._rewritten()
             return True

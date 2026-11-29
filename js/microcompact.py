@@ -37,6 +37,22 @@ SKILL_CONTENT_PREFIX = '<skill_content name="'
 _MICROCOMPACT_MIN_CHARS = 400
 
 
+def _candidates(messages: list[dict], keep_recent: int, min_chars: int) -> list[int]:
+    """Indexes of the tool results :func:`microcompact` would clear."""
+    indexes = [
+        i for i, m in enumerate(messages)
+        if isinstance(m, dict)
+        and m.get("role") == "tool"
+        and isinstance(m.get("content"), str)
+        and m["content"] != MICROCOMPACT_CLEARED_MESSAGE
+        # A loaded skill's instructions stay: the model is following them.
+        and not m["content"].startswith(SKILL_CONTENT_PREFIX)
+    ]
+    if keep_recent > 0:
+        indexes = indexes[:-keep_recent] if keep_recent < len(indexes) else []
+    return [i for i in indexes if len(messages[i]["content"]) >= min_chars or messages[i].get(media.MEDIA_KEY)]
+
+
 # Tool results are the bulk of a long session and the cheapest thing to drop:
 # the assistant's own reasoning about them survives in its messages, and the
 # file can always be read again. Clearing them needs no model call, so unlike a
@@ -57,25 +73,11 @@ def microcompact(
     first cleared result is dropped (`history_record.drop_signed_reasoning`). Returns
     (results_cleared, chars_reclaimed).
     """
-    indexes = [
-        i for i, m in enumerate(messages)
-        if isinstance(m, dict)
-        and m.get("role") == "tool"
-        and isinstance(m.get("content"), str)
-        and m["content"] != MICROCOMPACT_CLEARED_MESSAGE
-        # A loaded skill's instructions stay: the model is following them.
-        and not m["content"].startswith(SKILL_CONTENT_PREFIX)
-    ]
-    if keep_recent > 0:
-        indexes = indexes[:-keep_recent] if keep_recent < len(indexes) else []
     cleared = 0
     reclaimed = 0
     first: int | None = None
-    for i in indexes:
+    for i in _candidates(messages, keep_recent, min_chars):
         body = messages[i]["content"]
-        has_media = bool(messages[i].get(media.MEDIA_KEY))
-        if len(body) < min_chars and not has_media:
-            continue
         cleared_record = {**messages[i], "content": MICROCOMPACT_CLEARED_MESSAGE}
         cleared_record.pop(media.MEDIA_KEY, None)
         messages[i] = cleared_record
@@ -140,8 +142,13 @@ def _record_cleared(flight: CompactionFlight, messages: list[dict], *, keep_rece
                   reclaimed_chars=reclaimed, keep_recent=keep_recent, min_chars=_MICROCOMPACT_MIN_CHARS)
     if cleared:
         stamp = M.config_stamp(flight.cfg)
-        M.persist_messages(flight.cfg.session_file, before, stamp=stamp)
-        M.persist_messages(flight.cfg.session_file, messages, stamp=stamp)
+        try:
+            M.persist_messages(flight.cfg.session_file, before, stamp=stamp)
+            M.persist_messages(flight.cfg.session_file, messages, stamp=stamp)
+        except BaseException:
+            # The session on disk did not take the clearing; neither does the live history.
+            messages[:] = before
+            raise
     return cleared, reclaimed
 
 
@@ -179,8 +186,11 @@ def clear_for_budget(
     Starts with ``COMPACTION_KEEP_TOOL_RESULTS`` intact results and halves that
     each round down to one. An explicit zero clears all eligible results.
     Returns (results_cleared, chars_reclaimed). ``log_dir`` and ``emit`` are
-    as for :func:`recover_overflow`."""
+    as for :func:`recover_overflow`. With nothing to clear even at the last
+    round it returns (0, 0) at once, with no flight log or notice."""
     keep_recent = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_KEEP_TOOL_RESULTS")
+    if not _candidates(messages, min(keep_recent, 1), _MICROCOMPACT_MIN_CHARS):
+        return 0, 0
     flight = _clearing_flight(messages, cfg=cfg, system=system, trigger=trigger, flight_data=flight_data,
                               log_dir=log_dir, emit=emit)
     with flight_recording(flight, system, messages):

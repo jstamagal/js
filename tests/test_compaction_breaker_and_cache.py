@@ -147,7 +147,8 @@ def test_a_successful_summary_resumes_paused_compaction(monkeypatch, tmp_path):
 
 
 def test_between_turn_compaction_pauses_after_three_failures(monkeypatch, tmp_path):
-    cfg = _config(tmp_path, {"CONTEXT_SIZE": 100, "COMPACTION_HEADROOM_TOKENS": 0})
+    cfg = _config(tmp_path, {"CONTEXT_SIZE": 100, "COMPACTION_HEADROOM_TOKENS": 0,
+                             "COMPACTION_KEEP_RECENT_TOKENS": 1})
     context = ToolContext(cwd=tmp_path)
     context.last_prompt_tokens = 95
     failing = AsyncMock(side_effect=RuntimeError("summarizer down"))
@@ -156,7 +157,8 @@ def test_between_turn_compaction_pauses_after_three_failures(monkeypatch, tmp_pa
     monkeypatch.setattr(compaction, "compact_now", failing)
     for _ in range(5):
         out = asyncio.run(compaction.maybe_auto_compact_async(
-            cfg, ac, context, "system", [{"role": "user", "content": "hi"}], lambda: 100))
+            cfg, ac, context, "system", [{"role": "user", "content": "old " * 100},
+                                        {"role": "user", "content": "new"}], lambda: 100))
         notices.extend(out.notices)
     assert failing.await_count == 3
     assert [n for n in notices if n.message is msgs.AUTO_COMPACT_BREAKER] == [

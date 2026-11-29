@@ -758,6 +758,7 @@ def test_prompt_mode_auto_compact_uses_model_override_for_same(monkeypatch, tmp_
 
     def run_turn_stub(cfg, system, messages, telemetry, **kwargs):
         monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 120_000, raising=False)
+        messages.insert(0, {"role": "user", "content": "previous history " * 200})
         messages.append({"role": "assistant", "content": "PROMPT_COMPACT_OK"})
 
     def compact_stub(cfg, system, messages, *, forced=False, **kwargs):
@@ -768,7 +769,7 @@ def test_prompt_mode_auto_compact_uses_model_override_for_same(monkeypatch, tmp_
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=compact_stub))
     monkeypatch.setattr(context_window, "resolve_context_window", lambda _model, _provider, _base_url=None: 150_000)
 
-    actual = js(monkeypatch, "--model", "flag-model", "-p", "hi")
+    actual = js(monkeypatch, "--model", "flag-model", "--extra", "COMPACTION_KEEP_RECENT_TOKENS=1", "-p", "hi")
 
     assert actual == 0
     assert "PROMPT_COMPACT_OK" in capsys.readouterr().out
@@ -1050,7 +1051,7 @@ def _auto_compact_cfg(tmp_path, *, compact: dict | None = None) -> Config:
         # buffer_tokens 0 keeps these threshold tests on raw-window math, so the
         # synthetic 100-token window still means "80 tokens == 80% full"; the
         # reserve/buffer subtraction itself is covered separately below.
-        settings={"COMPACTION_HEADROOM_TOKENS": 0, **({"CONTEXT_SIZE": 100} if not (compact or {}).get("CONTEXT_SIZE_UNKNOWN") else {}), **(compact or {})},
+        settings={"COMPACTION_HEADROOM_TOKENS": 0, "COMPACTION_KEEP_RECENT_TOKENS": 1, **({"CONTEXT_SIZE": 100} if not (compact or {}).get("CONTEXT_SIZE_UNKNOWN") else {}), **(compact or {})},
     )
 
 
@@ -1060,7 +1061,24 @@ def _auto_compact(cfg: Config, state: ReplState) -> None:
 
 
 def _auto_state(cfg: Config) -> ReplState:
-    return ReplState(system="SYSTEM", messages=[{"role": "user", "content": "hi"}], settings=cfg.settings)
+    """A history with an earlier exchange before the current message, so there is something to summarize."""
+    return ReplState(system="SYSTEM", messages=[
+        {"role": "user", "content": "previous history " * 200},
+        {"role": "assistant", "content": "previous answer"},
+        {"role": "user", "content": "hi"},
+    ], settings=cfg.settings)
+
+
+def test_auto_compact_ineligible_history_remains_silent(monkeypatch, tmp_path, capsys):
+    compact = AsyncMock(side_effect=AssertionError("a history with nothing to summarize is left alone"))
+    monkeypatch.setattr(cli.compaction, "compact_now", compact)
+    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_prompt_tokens", 95, raising=False)
+    cfg = _auto_compact_cfg(tmp_path)
+    state = _auto_state(cfg)
+    state.messages[:] = [{"role": "user", "content": "hi"}]
+    _auto_compact(cfg, state)
+    assert compact.await_count == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_auto_compact_noops_when_disabled_or_paused(monkeypatch, tmp_path, capsys):
@@ -1235,7 +1253,8 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
     # addressable input. 79k is 79% of the raw window (under the 0.80 trigger)
     # but ~90% of what can actually be filled, so compaction must fire. Before
     # this, the between-turn trigger measured against the raw window and
-    # disagreed with the in-turn budget check.
+    # disagreed with the in-turn budget check. The notice's percentage is of
+    # the raw model window.
     calls: list[dict] = []
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
     cfg = _auto_compact_cfg(
@@ -1249,7 +1268,7 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
 
     assert len(calls) == 1
     assert calls[0]["forced"] is False
-    assert msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.90) in capsys.readouterr().out
+    assert msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.79) in capsys.readouterr().out
 
 
 def test_reply_reserve_cap_is_configurable(monkeypatch, tmp_path, capsys):

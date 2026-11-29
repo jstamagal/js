@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Automatic compaction stays quiet when there is nothing to compact.** A turn over budget with no old tool results to clear and no earlier history to summarize no longer prints a start and a skip notice and writes a flight log on every turn. The "Context N% full" notice measures against the model's window, not the smaller input budget the triggers use. A tool-result clearing the session file cannot take after a provider overflow leaves the history as it was and the turn fails with the provider's error.
 - **The jail can be handed a weaker credential under the usual name.** `JAIL_ENV` maps a variable in the jail to another variable of js's environment: `{"HF_TOKEN": "HF_READ_ONLY_TOKEN"}` gives jailed commands a read-only Hub token as `HF_TOKEN` and keeps your own out. `JAIL_HIDE` lists `~/.cache/huggingface/token`.
 - **A bench can work in a new directory each time.** `BENCH_FRESH_DIR run` makes `<time>-<agent>-<model>/` inside the run's directory for each `js --bench`; `benchmark` also gives every benchmark its own directory inside it. Under `-C` the jail stays DIR, so browsers, caches and tools in DIR are shared while each benchmark's files stay apart.
 - **Prompts know where the run works and where the agent lives.** `%%CURRENT_DIR%%` is the run's directory (DIR under `-C`, else the start directory) and `%%CURRENT_AGENT_DIR%%` is the directory the agent's prompt files were loaded from, so a prompt can run a script kept beside it.
