@@ -244,6 +244,58 @@ def test_an_interrupted_gzip_swap_is_finished(spaces, already_swapped):
     assert not old.exists() and not new.exists()
 
 
+@pytest.mark.parametrize("published", [False, True])
+def test_gzip_recovery_preserves_a_newer_original(spaces, published):
+    workspace, area = spaces
+    area.mkdir(parents=True)
+    old = area / ".piece.cleanup-old"
+    old.mkdir()
+    (old / "notes").write_bytes(b"later original bytes")
+    packed = area / ("piece" if published else ".piece.cleanup-new")
+    packed.mkdir()
+    (packed / "notes.gz").write_bytes(gzip.compress(b"earlier draft"))
+    cleanup_run = cleanup.Cleanup(workspace, AGES, archive=area, now=NOW)
+    if published:
+        cleanup_run._save_record("piece", {"gzipped": "2026-11-29"})
+
+    report = run(workspace, area)
+
+    assert report.failed and not old.exists()
+    assert (area / "piece" / "notes").read_bytes() == b"later original bytes"
+    assert not cleanup_run._record("piece").get("gzipped")
+    if published:
+        assert gzip.decompress((area / "piece-gzip-recovery" / "notes.gz").read_bytes()) == b"earlier draft"
+    else:
+        assert not packed.exists()
+
+
+def test_an_interruption_between_gzip_renames_keeps_a_late_save(spaces, monkeypatch):
+    workspace, area = spaces
+    piece = area / "piece"
+    piece.mkdir(parents=True)
+    (piece / "notes").write_bytes(b"earlier draft")
+    age(piece, 70)
+    old = area / ".piece.cleanup-old"
+    new = area / ".piece.cleanup-new"
+    rename = os.rename
+
+    def interrupt(source, destination, *args, **kwargs):
+        if source == piece and destination == old:
+            (piece / "notes").write_bytes(b"saved after compression")
+        if source == new and destination == piece:
+            raise OSError("interrupted before publication")
+        return rename(source, destination, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(os, "rename", interrupt)
+        assert run(workspace, area).failed
+    assert (old / "notes").read_bytes() == b"saved after compression"
+
+    assert run(workspace, area).failed
+    assert not old.exists() and not new.exists()
+    assert (piece / "notes").read_bytes() == b"saved after compression"
+
+
 def test_an_interrupted_gzip_build_is_undone(spaces):
     workspace, area = spaces
     (area / "piece").mkdir(parents=True)
@@ -616,6 +668,36 @@ def test_a_save_after_patch_publication_prevents_retirement(spaces, tmp_path, mo
     assert applied and report.failed and not report.retired
     assert (checkout / "main.c").read_text() == "edited during verification"
     assert len(report.patches) == 1 and Path(report.patches[0]).is_file()
+
+
+def test_a_save_at_git_retirement_preserves_the_original_worktree(spaces, tmp_path, monkeypatch):
+    workspace, area = spaces
+    owner, checkout = _worktree_piece(tmp_path, workspace, work=False)
+    (checkout / "main.c").write_text("before\n")
+    git = cleanup.Cleanup._git_checked
+    claims = []
+
+    def git_with_save(run_, cwd, *args, **kwargs):
+        if args[:3] == ("worktree", "remove", "--force"):
+            claims.append(not checkout.exists() and not Path(args[3]).exists())
+            (cwd / "main.c").write_text("late edit\n")
+            (cwd / "added-at-retirement").write_bytes(b"\0binary")
+        return git(run_, cwd, *args, **kwargs)
+
+    monkeypatch.setattr(cleanup.Cleanup, "_git_checked", git_with_save)
+    report = run(workspace, area, days=40)
+
+    assert not report.failed
+    assert not checkout.exists() and str(checkout) not in _git("-C", str(owner), "worktree", "list")
+    saved = area / "sd-bench-sd-worktree-recovery"
+    assert (saved / "main.c").read_text() == "late edit\n"
+    assert (saved / "added-at-retirement").read_bytes() == b"\0binary"
+    assert claims == [True]
+    patch = area / "sd-bench" / "sd-worktree.patch"
+    recovery = tmp_path / "recovery"
+    _git("clone", "-q", str(owner), str(recovery))
+    _git("-C", str(recovery), "apply", "--whitespace=nowarn", str(patch))
+    assert (recovery / "main.c").read_text() == "before\n"
 
 
 def test_retry_after_partial_patch_publication_keeps_the_earlier_patch(spaces, tmp_path, monkeypatch):

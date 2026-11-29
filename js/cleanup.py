@@ -45,6 +45,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -502,7 +503,10 @@ class Cleanup:
             if entry.is_dir():
                 if entry.name == ".git":
                     continue
-                if self._is_checkout(entry):
+                if entry.name.startswith(".") and entry.name.endswith(".cleanup-worktree"):
+                    self.report.left.append((entry, "interrupted worktree retirement holds original files"))
+                    settled = False
+                elif self._is_checkout(entry):
                     settled = self._clean_tree(piece, entry, record) and settled
                 elif self._junk_tree(entry):
                     self._remove_tree(entry, record, f"regenerable tree: {entry.name}")
@@ -713,7 +717,8 @@ class Cleanup:
                         or git(checkout, "ls-files", "--others", "-z") != untracked
                         or self._worktree_stamp(checkout, paths) != stamp):
                     raise OSError(f"git worktree changed while saving its recovery patch: {checkout}")
-                git(checkout, "worktree", "remove", "--force", str(checkout))
+                if self._retire_worktree(piece, checkout, paths, junk, stamp):
+                    discarded.clear()
             except OSError as exc:
                 self.report.failed.append((checkout, str(exc)))
                 return False
@@ -729,6 +734,59 @@ class Cleanup:
         self._log("retired", checkout, f"linked worktree of {owner}" + (f", branch {short_branch} kept"
                   if short_branch else "") + (", patch written" if patches else ", its repository has its work"))
         return True
+
+    def _retire_worktree(self, piece: Path, checkout: Path, paths: set[str], junk: list[Path],
+                         stamp: dict[str, tuple[int, ...]]) -> bool:
+        """Claim the checkout before removing its registration. Return True if the files were retained."""
+        git = self._git_checked
+        staging = checkout.with_name(f".{checkout.name}.cleanup-worktree")
+        staging.mkdir(mode=0o700)
+        registered = staging / "registered"
+        captured = staging / "contents"
+        try:
+            git(checkout, "worktree", "move", str(checkout), str(registered))
+            registered.rename(captured)
+            # Git removes a vacant private path. The original files remain available
+            # even if a process writes through its old working directory during removal.
+            git(captured, "worktree", "remove", "--force", str(registered))
+        except OSError:
+            if captured.exists():
+                captured.rename(registered)
+            if registered.exists() and not os.path.lexists(checkout):
+                git(registered, "worktree", "move", str(registered), str(checkout))
+            if not any(staging.iterdir()):
+                staging.rmdir()
+            raise
+
+        excluded = {item.name for item in junk}
+        present = set()
+        for root, dirs, files in os.walk(captured, onerror=_walk_error):
+            here = Path(root)
+            if here == captured:
+                dirs[:] = [name for name in dirs if name not in excluded]
+                files = [name for name in files if name != ".git"]
+            links = [name for name in dirs if (here / name).is_symlink()]
+            dirs[:] = [name for name in dirs if name not in links]
+            present.update(str((here / name).relative_to(captured)) for name in files + links)
+        changed = present != stamp.keys() or self._worktree_stamp(captured, paths) != stamp
+        if changed:
+            recovery = self._recovery_path(f"{piece.name}-{checkout.name}-worktree-recovery")
+            self._save_record(recovery.name, {"from": str(checkout), "archived": _date(self.now)})
+            os.rename(captured, self._inside(recovery))
+            self.report.moved += 1
+            self._log("moved", captured, "worktree changed during retirement, original files retained", recovery)
+        else:
+            shutil.rmtree(captured)
+        staging.rmdir()
+        return changed
+
+    def _recovery_path(self, name: str) -> Path:
+        target = self.area / name
+        version = 2
+        while os.path.lexists(target) or os.path.lexists(target.with_name(f"{target.name}.tar")):
+            target = self.area / f"{name}-{version}"
+            version += 1
+        return target
 
     @staticmethod
     def _worktree_stamp(checkout: Path, paths: set[str]) -> dict[str, tuple[int, ...]]:
@@ -860,6 +918,9 @@ class Cleanup:
             return
         if not entry.is_dir() or entry.is_symlink():
             return
+        if os.path.lexists(entry.with_name(f".{entry.name}.cleanup-old")):
+            self.report.left.append((entry, "gzip swap is unfinished"))
+            return
         age = self.now - newest(entry)
         record = self._record(entry.name)
         if age >= self.ages.gzip and not record.get("gzipped"):
@@ -897,11 +958,7 @@ class Cleanup:
                 # Every name gains `.gz`: one name per file, whatever it was.
                 target = mirror / f"{name}.gz"
                 if source.is_symlink():
-                    link = os.readlink(source)
-                    pointed = here / link
-                    if not os.path.isabs(link) and pointed.is_file():
-                        link += ".gz"
-                    target.symlink_to(link)
+                    target.symlink_to(self._gzip_link(source))
                     info = source.lstat()
                     os.utime(target, (info.st_atime, info.st_mtime), follow_symlinks=False)
                     continue
@@ -918,10 +975,65 @@ class Cleanup:
         os.rename(new, piece)
         self._finish_gzip(piece, old)
 
+    @staticmethod
+    def _gzip_link(source: Path) -> str:
+        link = os.readlink(source)
+        if not os.path.isabs(link) and (source.parent / link).is_file():
+            return link + ".gz"
+        return link
+
+    def _gzip_matches(self, old: Path, packed: Path) -> bool:
+        """Verify a complete gzip mirror against the original tree."""
+        if not (old.is_dir() and packed.is_dir()) or old.is_symlink() or packed.is_symlink():
+            return False
+        expected = set()
+        try:
+            for root, dirs, files in os.walk(old, onerror=_walk_error):
+                here = Path(root)
+                links = [name for name in dirs if (here / name).is_symlink()]
+                dirs[:] = [name for name in dirs if name not in links]
+                relative = here.relative_to(old)
+                for name in dirs:
+                    directory = packed / relative / name
+                    if directory.is_symlink() or not directory.is_dir():
+                        return False
+                    expected.add(relative / name)
+                for name in files + links:
+                    source = here / name
+                    target = packed / relative / f"{name}.gz"
+                    expected.add(target.relative_to(packed))
+                    if source.is_symlink():
+                        if not target.is_symlink() or os.readlink(target) != self._gzip_link(source):
+                            return False
+                    else:
+                        info = source.lstat()
+                        if (not stat.S_ISREG(info.st_mode) or target.is_symlink() or not target.is_file()
+                                or stat.S_IMODE(target.stat().st_mode) != stat.S_IMODE(info.st_mode)):
+                            return False
+                        with source.open("rb") as plain, gzip.open(target, "rb") as compressed:
+                            while chunk := plain.read(1 << 20):
+                                if compressed.read(len(chunk)) != chunk:
+                                    return False
+                            if compressed.read(1):
+                                return False
+            actual = {Path(root).relative_to(packed) / name
+                      for root, dirs, files in os.walk(packed, onerror=_walk_error) for name in dirs + files}
+            return expected == actual
+        except (OSError, EOFError, zlib.error):
+            return False
+
     def _finish_gzip(self, piece: Path, old: Path) -> None:
         record = self._record(piece.name)
         record.setdefault("gzipped", _date(self.now))
         self._save_record(piece.name, record)
+        if not self._gzip_matches(old, piece):
+            recovery = self._recovery_path(f"{piece.name}-gzip-recovery")
+            self._save_record(recovery.name, {"from": str(piece), "gzipped": _date(self.now)})
+            self._move(piece, recovery, "gzip copy differs from the original")
+            record.pop("gzipped", None)
+            self._save_record(piece.name, record)
+            os.rename(old, piece)
+            raise OSError(f"gzip copy differs from {piece}; restored the original and kept the copy at {recovery}")
         shutil.rmtree(old)
 
     def _tar(self, piece: Path) -> None:
@@ -958,11 +1070,18 @@ class Cleanup:
                 piece = self.area / name[1:-len(".cleanup-old")]
                 new = piece.with_name(f".{piece.name}.cleanup-new")
                 if not piece.exists() and not new.exists():
+                    record = self._record(piece.name)
+                    if record.pop("gzipped", None):
+                        self._save_record(piece.name, record)
                     os.rename(entry, piece)
+                elif not piece.exists() and not self._gzip_matches(entry, new):
+                    os.rename(entry, piece)
+                    shutil.rmtree(new)
+                    self.report.failed.append((piece, "staged gzip copy differs from the original; restored the original"))
                 else:
                     if not piece.exists():
                         os.rename(new, piece)
-                    self._finish_gzip(piece, entry)
+                    self._attempt(piece, lambda path: self._finish_gzip(path, entry))
             elif name.startswith(".") and name.endswith(".tar.tmp"):
                 entry.unlink()
             elif name.endswith(".tar") and (piece := self.area / name[:-4]).is_dir():

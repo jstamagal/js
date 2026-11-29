@@ -1008,6 +1008,9 @@ is live, arrived: a tree copied in with old times counts from the copy):
 The archive area is outside the workspace, so old work stays out of agents'
 context: `~/.js/var/archive/home/<agent>/` for an agent's work directory, beside the session
 archive, and `~/.js/var/archive/<path with dashes>/` for any other workspace.
+Cleanup verifies gzip copies against the source before removing the original.
+If a published copy differs, cleanup restores the original directory and
+keeps the published copy in a separate `*-gzip-recovery` archive.
 
 What archiving removes and keeps:
 
@@ -1037,7 +1040,9 @@ What archiving removes and keeps:
   changes before retry, cleanup saves the newer snapshot with a numbered
   suffix and keeps the earlier patch.
   Cleanup verifies the recovered file bytes before retiring the worktree.
-  Branches are kept. Clones, worktrees with submodules or sparse exclusions,
+  It moves the worktree aside before removing its Git registration. If files
+  change during retirement, cleanup keeps the original directory in a
+  separate `*-worktree-recovery` archive. Branches are kept. Clones, worktrees with submodules or sparse exclusions,
   detached worktrees with unique commits, and checkouts that cleanup cannot
   compare or patch stay live for review.
 - Files the workspace's own git repository tracks never move or go.
