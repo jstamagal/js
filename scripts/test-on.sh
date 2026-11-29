@@ -16,6 +16,8 @@ copy=$(ssh "$host" '
     if test -d .js/var; then parent=.js/home; else parent=.js/work; fi
     mkdir -p "$parent" && mktemp -d "$parent/js-test-run.XXXXXXXXXX"
 ')
+# Login shells may print a banner before mktemp's path.
+copy=${copy##*$'\n'}
 if [[ ! $copy =~ ^\.js/(home|work)/js-test-run\.[[:alnum:]]{10}$ ]]; then
     echo "Unexpected remote workspace path from $host" >&2
     exit 1
@@ -26,9 +28,17 @@ rsync -a --exclude=.venv --exclude=__pycache__ "$stage/" "$host:$copy/" || {
     exit "$status"
 }
 
-args=$(printf ' %q' "$@")
+args=''
+if (( $# )); then args=$(printf ' %q' "$@"); fi
 # Most of the host's cores are the suite's: nobody sits at it.
-ssh "$host" "workspace=\$PWD/$copy
+# The remote command takes ownership by rename. On SSH failure the caller
+# can remove an unclaimed upload even if the command's status is unknown.
+ssh "$host" "workspace=\$PWD/$copy.running
+    mv -T -- $copy \"\$workspace\" || exit 1
     trap 'rm -rf -- \"\$workspace\"' EXIT
     cd \"\$workspace\" && PATH=\$HOME/.local/bin:\$PATH JS_TEST_WORKERS=\${JS_TEST_WORKERS:-\$((\$(nproc) - 2))} \
-        uv run --extra test --extra browser pytest -q -p no:cacheprovider$args"
+        uv run --extra test --extra browser pytest -q -p no:cacheprovider$args" || {
+    status=$?
+    ssh "$host" "if test -d $copy && mv -T -- $copy $copy.discard; then rm -rf -- $copy.discard; fi" || :
+    exit "$status"
+}
