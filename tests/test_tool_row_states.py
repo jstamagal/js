@@ -123,7 +123,7 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
 
 
 @pytest.mark.parametrize("command, state", [
-    ("printf 'a\\n' | rg zzz | head -3", outcome.NO),
+    ("printf 'a\\n' | rg zzz | head -3", outcome.ERROR),
     ("grep absent /dev/null # nothing to find", outcome.NO),
     ("grep absent /dev/null\n# trailing comment", outcome.NO),
     ("printf 'a\\n' | grep a | awk 'BEGIN { exit 1 }'", outcome.ERROR),
@@ -131,12 +131,21 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
     ("false | grep absent", outcome.ERROR),
     ("false | # upstream failure\n grep absent", outcome.ERROR),
     ("false | grep absent | head -3", outcome.ERROR),
-    ("cd . && grep absent /dev/null | wc -l", outcome.NO),
-    ("printf 'a\\n' | grep -c absent | sort | uniq # counts", outcome.NO),
+    ("cd . && grep absent /dev/null | wc -l", outcome.ERROR),
+    ("printf 'a\\n' | grep -c absent | sort | uniq # counts", outcome.ERROR),
     ("false && grep absent /dev/null | head -3", outcome.ERROR),
     ("false 2>/dev/null | grep absent /dev/null", outcome.ERROR),
-    ("diff <(echo a) <(echo b)", outcome.NO),
+    ("diff <(echo a) <(echo b)", outcome.ERROR),
     ("test -f /no/such/file", outcome.NO),
+    ("true && grep absent /dev/null", outcome.NO),
+    (": && # unconditional guard\n grep absent /dev/null", outcome.NO),
+    ("grep '|' /dev/null", outcome.NO),
+    ("grep '&&' /dev/null", outcome.NO),
+    ("grep ';' /dev/null", outcome.NO),
+    (r"grep \| /dev/null", outcome.NO),
+    ("awk 'BEGIN { exit 1 }' ';' grep absent", outcome.ERROR),
+    ("diff a b && grep absent /dev/null", outcome.ERROR),
+    ("true >/dev/null && grep absent /dev/null", outcome.ERROR),
     ("ls /no/such/directory", outcome.ERROR),
     ("rg zzz /no/such/directory", outcome.ERROR),
     ("exit 3", outcome.ERROR),
@@ -154,20 +163,29 @@ def test_a_shell_result_carries_its_outcome_for_the_model(tmp_path, command, sta
     assert ("\nanswer=" in str(result)) == (state == outcome.NO)
 
 
-def test_a_pipeline_answer_survives_returning_a_handle(tmp_path):
-    context = ToolContext(cwd=tmp_path, shell_program="bash", shell_wait_seconds=1)
-    started = shell.shell("sleep 1.2; printf 'x' | grep absent", context=context)
-    handle = re.search(r"handle (\d+)", started).group(1)
-    for action in ("wait", "poll"):
-        result = shell.shell(action=action, handle=handle, context=context)
-        assert outcome_of("shell", result).state == outcome.NO
-
-
-@pytest.mark.parametrize("program, state", [("bash", outcome.NO), ("/bin/sh", outcome.ERROR)])
-def test_pipeline_answer_with_pipefail_disabled(tmp_path, program, state):
+@pytest.mark.parametrize("program", ["bash", "/bin/sh"])
+def test_pipeline_answer_with_pipefail_disabled(tmp_path, program):
     context = ToolContext(cwd=tmp_path, shell_program=program, shell_pipefail=False)
     result = shell.shell("printf 'x' | grep absent", context=context)
-    assert outcome_of("shell", result).state == state
+    assert outcome_of("shell", result).state == outcome.ERROR
+
+
+@pytest.mark.parametrize("command", [
+    "set -C; printf x | grep absent",
+    """trap 'printf "ERR:%s\\n" "$BASH_COMMAND" >&2' ERR; printf x | grep absent""",
+    """trap 'printf "EXIT:%s\\n" "$BASH_COMMAND" >&2' EXIT; printf x | grep absent""",
+    "printf x | grep absent # trailing comment ending in \\",
+])
+def test_shell_tool_preserves_pipeline_execution(tmp_path, command):
+    context = ToolContext(cwd=tmp_path, shell_program="bash")
+    _, env = shell.shell_environment(context)
+    expected = subprocess.run(["bash", "-o", "pipefail", "-c", command], stdin=subprocess.DEVNULL,
+                              capture_output=True, check=False, cwd=tmp_path, env=env, text=True)
+    result = str(shell.shell(command, context=context)).splitlines()
+    assert int(result[1].removeprefix("exit=")) == expected.returncode
+    expected_output = ["--- stderr ---", *expected.stderr.splitlines()] if expected.stderr else ["(no output)"]
+    assert result[2:] == expected_output
+    assert expected.stdout == ""
 
 
 def test_a_command_named_with_its_subcommand_answers(tmp_path):

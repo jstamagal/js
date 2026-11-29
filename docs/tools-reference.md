@@ -316,14 +316,13 @@ never reads the keystrokes meant for js's input line.
 
 `shell` runs `SHELL_PROGRAM` (default `bash`) with `-c`. bash and zsh also get
 `-o pipefail` while `SHELL_PIPEFAIL` is on (the default), so a pipeline reports
-the failure of any stage. An exit `SHELL_ANSWER_EXITS` lists for the command
-that set it (rg's 1 in `rg x | head`) is an answer: the result carries an
-`answer=` line saying what it means, and the call counts as an answer of no,
-not an error (`js/toolkit/outcome.py` has the rule for every tool).
-For a pipeline with a nonzero exit, the shell tool uses stage statuses from
-Bash or Zsh. It marks an answer only when the statuses identify one stage
-that returned the configured exit and every other stage succeeded. An
-unattributed nonzero pipeline exit is an error.
+the failure of any stage. When a simple command returns an exit listed in
+`SHELL_ANSWER_EXITS` (for example, grep exits 1 when nothing matches), the
+result carries an `answer=` line and the call counts as an answer of no.
+This also covers an unconditional guard such as `true && grep pattern file`.
+A pipeline exit by itself cannot identify the stage that set it, so
+`SHELL_ANSWER_EXITS` does not classify pipelines. Shell commands run as
+written, with classification applied afterward.
 
 The command's environment always includes the resolved `JS_HOME`, plus the names in `SHELL_ENV_KEEP` and
 the `env` parameter. When the command text references (`$NAME`, `${NAME}`) a
