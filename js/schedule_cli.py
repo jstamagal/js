@@ -248,6 +248,7 @@ def systemd_schedule(job: Job, js: Path, at: str) -> None:
     service.write_text(service_body, encoding="utf-8")
     timer.write_text(timer_body, encoding="utf-8")
     _systemctl("daemon-reload")
+    timer.with_suffix(".reload-pending").unlink(missing_ok=True)
     _systemctl("enable", timer.name)
     # restart, so a changed --at takes on a timer that was already running
     _systemctl("restart", timer.name)
@@ -255,15 +256,19 @@ def systemd_schedule(job: Job, js: Path, at: str) -> None:
 
 def systemd_remove(job: Job) -> bool:
     service, timer = _units(job)
-    if not timer.exists() and not service.exists():
+    pending = timer.with_suffix(".reload-pending")
+    if timer.exists() or service.exists():
+        if executable("systemctl") is not None:
+            if timer.exists():
+                _systemctl("disable", "--now", timer.name)
+            pending.touch()
+        for each in (timer, service):
+            each.unlink(missing_ok=True)
+    elif not pending.exists():
         return False
-    has_systemctl = executable("systemctl") is not None
-    if has_systemctl:
-        _systemctl("disable", "--now", timer.name)
-    for each in (timer, service):
-        each.unlink(missing_ok=True)
-    if has_systemctl:
+    if pending.exists():
         _systemctl("daemon-reload")
+        pending.unlink()
     return True
 
 

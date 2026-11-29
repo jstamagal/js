@@ -135,12 +135,17 @@ def test_systemd_remove_reports_manager_failure(machine, monkeypatch, capsys, co
     capsys.readouterr()
     assert _js("--remove", "rotate") == 1
     assert "manager refused the operation" in capsys.readouterr().err
-    remaining = {unit.name: unit.read_bytes() for unit in _units().iterdir()}
-    assert remaining == (before if command == "disable" else {})
     if command == "disable":
-        monkeypatch.setattr(schedule_cli, "_run", original)
-        assert _js("--remove", "rotate") == 0
-        assert not list(_units().iterdir())
+        assert {unit.name: unit.read_bytes() for unit in _units().iterdir()} == before
+    else:
+        assert not (_units() / "js-rotate.timer").exists()
+        assert not (_units() / "js-rotate.service").exists()
+        assert _js("--remove", "rotate") == 1
+    calls = len(_calls(machine))
+    monkeypatch.setattr(schedule_cli, "_run", original)
+    assert _js("--remove", "rotate") == 0
+    assert "--user daemon-reload" in _calls(machine)[calls:]
+    assert not list(_units().iterdir())
 
 
 def test_a_hand_made_pair_is_adopted(machine):
