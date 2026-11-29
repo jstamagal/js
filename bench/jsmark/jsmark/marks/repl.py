@@ -264,8 +264,12 @@ class Session:
         return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
 
     def idle_prompt(self, timeout: float = 60) -> None:
-        """Wait for the REPL's turn to end: the prompt back, the status bar idle."""
+        """Wait for the REPL's turn to end: the prompt back and no spinner
+        in the status bar. Hammered, the workers keep a spinner going, so
+        only the prompt is waited for and the spinner briefly."""
         self.term.wait(at_prompt, since=0, timeout=timeout)
+        quiet = HAMMERED_SETTLE_S * 10 if self.condition == "hammered" else timeout
+        self.term.wait(lambda sc: at_prompt(sc) and not busy(sc), since=0, timeout=quiet)
         self.settle(60, 5)
 
 
@@ -324,6 +328,17 @@ def at_prompt(screen: Screen) -> bool:
     row = min(screen.cursor[1], len(screen.lines) - 1)
     return screen.lines[row].lstrip().startswith(PROMPT) or any(line.lstrip().startswith(PROMPT)
                                                                  for line in screen.lines[-4:])
+
+
+SPINNER = set("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+
+
+def busy(screen: Screen) -> bool:
+    """The status bar's spinner is going: a turn or a worker is running."""
+    for row in range(len(screen.lines) - 1, -1, -1):
+        if screen.lines[row].lstrip().startswith(PROMPT):
+            return row > 0 and any(ch in SPINNER for ch in screen.lines[row - 1])
+    return False
 
 
 def input_text(screen: Screen) -> str:
@@ -753,7 +768,7 @@ def window_cases(sf: dict) -> list[ReplCase]:
         out.append(ReplCase("window-switching", f"key-{name}", lambda s, k=keys_: (with_two(s), s.key(k, c))[1],
                             covers={"action": [f"window_{name}"]}))
     out.append(ReplCase("window-switching", "key-active", lambda s: (_active_two(s), s.key(W + "+", on_window(2)))[1],
-                        covers={"action": ["window_active"]}))
+                        covers={"action": ["window_active"]}, reset=_worker_done))
     for n in range(1, 10):
         out.append(ReplCase("window-switching", f"key-window-{n}", lambda s, n=n: (
             _windows(s, 10), s.line(f"/window {2 if n == 1 else 1}", None), s.key(W + str(n), on_window(n)))[2],
@@ -859,12 +874,22 @@ def _active_two(s: Session) -> None:
     window (a finished worker's window has nothing new)."""
     _one_window(s)
     tag = s.token()
+    s.active_worker = f"act{tag}"
     s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {
-        "tasks": [f"jsmark:worker id=act{tag} rounds=40 chunks=5 rate=10"]}}) + f" tag={tag}",
+        "tasks": [f"jsmark:worker id={s.active_worker} rounds=8 chunks=5 rate=10"]}}) + f" tag={tag}",
         shows(f"{tag}-done"))
-    s.idle_prompt()
+    s.idle_prompt(10)
     time.sleep(1.0)
     s.term.drain()
+
+
+def _worker_done(s: Session) -> None:
+    """The worker _active_two started finished, and the turn its result
+    starts in the main conversation ended."""
+    _one_window(s)
+    name = getattr(s, "active_worker", "")
+    s.term.wait(lambda sc: any(name in line and " ok:" in line for line in sc.lines), since=0, timeout=30)
+    s.idle_prompt(30)
 
 
 def _silent(s: Session, line: str, verify: Callable) -> float | None:
