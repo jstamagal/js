@@ -729,9 +729,10 @@ Both trigger paths use current provider-anchored input plus generated output;
 output-only usage falls back to estimation. Small windows share the same capped
 reserve and buffer calculation.
 
-The summary request is plain text, not JSON: one `[User]`, `[Assistant]`,
+When the summarizer reuses the cached request, it sends the original messages.
+The fallback builds a plain-text transcript with one `[User]`, `[Assistant]`,
 `[Assistant tool calls]` or `[Tool result name]` paragraph per message inside
-`<conversation>`. Tool results, tool-call arguments and reasoning longer than
+`<conversation>`. In this transcript, tool results, tool-call arguments and reasoning longer than
 `COMPACTION_SUMMARY_RESULT_CHARS_MAX` (default 2000, 0 = whole) keep their head
 and tail. When the prefix starts with an earlier `<compaction-summary>`, that
 summary goes in `<previous-summary>` and the model is asked to update it with
