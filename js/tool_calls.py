@@ -123,6 +123,7 @@ def pending_with_name(pc: PendingToolCall, name: str) -> PendingToolCall:
         unavailable=pc.unavailable,
         refused=pc.refused,
         called_name=pc.called_name,
+        source_index=pc.source_index,
     )
 
 
@@ -136,6 +137,9 @@ class PendingToolCall:
     # A tools.yaml argument ban matched; validation_error is the ERROR line.
     refused: bool = False
     called_name: str = ""
+    # Position of the call in the model's batch, set by normalization: the
+    # model can give two calls one id, and the position still tells them apart.
+    source_index: int | None = None
 
     def arguments(self) -> str:
         return "".join(self.arg_chunks)
@@ -165,6 +169,8 @@ def normalize_tool_call_batch(
     duplicate = invalid = capped = 0
     repaired: list[tuple[str, str]] = []
     scheduled_loads = set()
+    reserved_ids = {call.id for call in calls}
+    assigned_ids: set[str] = set()
     for call in calls:
         if canonical_tool_call_name(call.name, registry) == "tool_discovery":
             try:
@@ -174,7 +180,7 @@ def normalize_tool_call_batch(
             if isinstance(args, dict) and isinstance(args.get("load"), str):
                 scheduled_loads.add(args["load"])
 
-    for call in calls:
+    for source_index, call in enumerate(calls):
         tool = registry.resolve(call.name)
         if tool is None and (repaired_name := registry.repaired_name(call.name)):
             tool = registry.resolve(repaired_name)
@@ -204,7 +210,8 @@ def normalize_tool_call_batch(
         # The sorted form is only the duplicate key. History keeps the model's
         # own text: a server's prompt cache holds the tokens the model wrote,
         # and a replay with its keys reordered re-renders a different prefix.
-        identity = (canonical_name, json.dumps(
+        # Unparseable arguments are their own key: they all replay as {}.
+        identity = (canonical_name, raw_args if validation_error is not None else json.dumps(
             arguments,
             ensure_ascii=False,
             separators=(",", ":"),
@@ -219,7 +226,7 @@ def normalize_tool_call_batch(
             continue
         seen.add(identity)
 
-        if tool is None:
+        if tool is None and validation_error is None:
             validation_error = registry.unavailable_error(canonical_name)
             if scheduled_loads & {f"native:{canonical_name}", f"mcp:{canonical_name}"}:
                 validation_error += ' A load in this same response cannot authorize a sibling call.'
@@ -238,15 +245,27 @@ def normalize_tool_call_batch(
         if len(retained) >= limit:
             capped += 1
             continue
+        # A second call under an id already given out gets the id with a
+        # suffix no call in the batch has, so each result answers one call.
+        identifier = call.id
+        suffix = 2
+        while identifier in assigned_ids:
+            identifier = f"{call.id}_{suffix}"
+            suffix += 1
+            while identifier in reserved_ids:
+                identifier = f"{call.id}_{suffix}"
+                suffix += 1
+        assigned_ids.add(identifier)
         retained.append(
             PendingToolCall(
-                id=call.id,
+                id=identifier,
                 name=canonical_name,
                 called_name=call.called_name or call.name,
                 arg_chunks=[replay_args],
                 validation_error=validation_error,
                 unavailable=tool is None,
                 refused=refused,
+                source_index=source_index,
             )
         )
 
@@ -269,10 +288,13 @@ def assistant_message_with_tool_calls(
     """Replace raw SDK tool-call parts with the normalized batch.
 
     Parts keep their order and the diagnostic text goes before the first call.
-    A signed reasoning part that follows a call the batch dropped is left out:
-    its signature covers the parts before it.
+    A call normalization numbered is matched to its part by position, others
+    by id. A signed reasoning part after a call the batch dropped or gave a
+    new id is left out: its signature covers the parts before it.
     """
-    kept = {call.id: call for call in calls}
+    by_source = {call.source_index: call for call in calls if call.source_index is not None}
+    kept = {call.id: call for call in calls if call.source_index is None}
+    source_index = 0
     parts: list[Any] = []
     placed: set[str] = set()
     dropped_call = False
@@ -290,12 +312,17 @@ def assistant_message_with_tool_calls(
     for part in message.parts:
         if isinstance(part, ai.types.messages.ToolCallPart):
             _place_suffix()
-            call = kept.get(part.tool_call_id)
+            call = by_source.get(source_index) or kept.get(part.tool_call_id)
+            source_index += 1
             if call is None or call.id in placed:
                 dropped_call = True
                 continue
             placed.add(call.id)
-            parts.append(part.model_copy(update={"tool_name": call.name, "tool_args": call.arguments()}))
+            parts.append(part.model_copy(update={
+                "tool_call_id": call.id, "tool_name": call.name, "tool_args": call.arguments(),
+            }))
+            if call.id != part.tool_call_id:
+                dropped_call = True
         elif isinstance(part, ai.types.messages.ReasoningPart) and part.provider_metadata and dropped_call:
             continue
         else:
