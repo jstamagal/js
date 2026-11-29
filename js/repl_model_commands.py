@@ -54,6 +54,8 @@ def _set_model_via_route(state: ReplState, cfg: Config, model_value: str) -> Non
         prefix_overrides_provider=parsed_provider_id is not None,
         use_saved_login=parsed_provider_id is not None,
     )
+    if (state.provider_id, state.provider_base_url) != (route.provider_id, route.base_url):
+        state.route_overrides.clear()
     state.model = route.model
     state.provider_id = route.provider_id
     state.provider_base_url = route.base_url
@@ -71,6 +73,9 @@ def _pick_model_into_state(state: ReplState, cfg: Config) -> None:
     )
     if not selected:
         return
+    if state.provider_id != selected["provider_id"]:
+        state.route_overrides = {"PROVIDER"}
+        state.has_unscoped_api_key = False
     state.provider_id = selected["provider_id"]
     state.provider_base_url = selected.get("provider_base_url")
     state.provider_api_key = selected.get("provider_api_key")
@@ -121,6 +126,10 @@ def _cmd_provider(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 def _cmd_baseurl(arg: str, state: ReplState, cfg: Config) -> str | None:
     state.has_unscoped_api_key = False
+    if arg:
+        state.route_overrides.add("BASE_URL")
+    else:
+        state.route_overrides.discard("BASE_URL")
     state.provider_base_url = arg.split()[0] if arg else None
     msgs.say(msgs.BASE_URL_SET if arg else msgs.BASE_URL_CLEARED)
     return None
@@ -166,6 +175,7 @@ def _cmd_login(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _cmd_logout(arg: str, state: ReplState, cfg: Config) -> str | None:
+    state.route_overrides.clear()
     state.has_unscoped_api_key = False
     state.provider_id = None
     state.provider_base_url = None

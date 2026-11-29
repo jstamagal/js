@@ -713,10 +713,10 @@ def sdk_keyless_headers(sdk: str, configured_names: Iterable[str]) -> dict[str, 
         from openai import omit
 
         return {"Authorization": omit}
-    if sdk == "anthropic" and "x-api-key" not in names:
+    if sdk == "anthropic":
         from anthropic import omit
 
-        return {"X-Api-Key": omit}
+        return {name: omit for name in ("X-Api-Key", "Authorization") if name.lower() not in names}
     return {}
 
 

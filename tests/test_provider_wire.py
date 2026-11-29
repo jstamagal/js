@@ -233,6 +233,8 @@ def test_model_listing_uses_only_the_route_key(monkeypatch, sdk, provider, shape
     monkeypatch.setenv("OPENAI_API_KEY", "direct-openai-only-key")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "direct-anthropic-only-key")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "direct-anthropic-only-token")
+    if provider == "test-proxy" and key is None:
+        monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Bearer direct-header")
     login = logins.Login(provider_id=provider, sdk_provider_id=sdk, shape_provider_id=shape,
                          provider_base_url="https://offline-proxy.test/v1", provider_api_key=key)
     if saved:
@@ -273,6 +275,8 @@ def test_anthropic_inference_uses_only_its_route_key(monkeypatch, provider, key,
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "direct-anthropic-only-key")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "direct-anthropic-only-token")
+    if provider == "test-proxy" and key is None:
+        monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Bearer direct-header")
     logins.save_login(logins.Login(provider_id="test-proxy", sdk_provider_id="anthropic",
                                    provider_base_url="https://offline.test/v1", provider_api_key=key))
     requests = []

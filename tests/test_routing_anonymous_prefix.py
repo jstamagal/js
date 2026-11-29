@@ -246,3 +246,41 @@ def test_repl_prefixed_model_change_keeps_configured_proxy_credentials(monkeypat
     selected = state.config_for_turn(cfg)
     assert (selected.provider_id, selected.model, selected.provider_base_url, selected.provider_api_key) == (
         "cliproxyapi", "model-two", "https://chosen-proxy.test/v1", "generic-key")
+
+
+@pytest.mark.parametrize("live_endpoint", [False, True])
+def test_set_key_after_route_selection(monkeypatch, tmp_path, live_endpoint):
+    from js import persona, repl, repl_model_commands, repl_settings_commands
+
+    save_login(LOGIN)
+    save_login(Login(provider_id="anthropic", sdk_provider_id="anthropic",
+                     provider_base_url="https://anthropic.test", provider_api_key="saved-anthropic"))
+    monkeypatch.setenv("JS_MODEL", "anthropic/claude-default")
+    cfg = from_env(save_session=False, cwd=tmp_path)
+    state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
+    if live_endpoint:
+        repl_model_commands.COMMANDS["baseurl"].run("https://proxy.test", state, cfg)
+    repl_settings_commands.COMMANDS["set"].run("API_KEY synthetic-client-key", state, cfg)
+    assert state.config_for_turn(cfg).provider_api_key == "synthetic-client-key"
+    repl_model_commands.COMMANDS["model"].run("openai/gpt-5", state, cfg)
+    assert state.config_for_turn(cfg).provider_api_key == ("saved-key" if live_endpoint else "synthetic-client-key")
+
+
+@pytest.mark.parametrize("switch_provider", [False, True])
+def test_model_picker_preserves_credential_scope(monkeypatch, tmp_path, switch_provider):
+    from js import persona, repl, repl_model_commands
+
+    save_login(LOGIN)
+    monkeypatch.setenv("JS_MODEL", "anthropic/claude-default")
+    monkeypatch.setenv("JS_API_KEY", "synthetic-shared")
+    cfg = from_env(save_session=False, cwd=tmp_path)
+    state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
+    selected = {"provider_id": "openai" if switch_provider else state.provider_id,
+                "provider_base_url": LOGIN.provider_base_url if switch_provider else state.provider_base_url,
+                "provider_api_key": LOGIN.provider_api_key if switch_provider else state.provider_api_key,
+                "model": "pick"}
+    monkeypatch.setattr(repl_model_commands.picker, "pick_model", lambda **kwargs: selected)
+    repl_model_commands.COMMANDS["pick-model"].run("", state, cfg)
+    repl_model_commands.COMMANDS["model"].run("next", state, cfg)
+    assert state.config_for_turn(cfg).provider_api_key == selected["provider_api_key"]
+    assert state.has_unscoped_api_key is (not switch_provider)
