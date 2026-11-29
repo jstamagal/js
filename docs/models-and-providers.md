@@ -322,8 +322,9 @@ independently of `EFFORT`:
 
 Use `/set REASONING_DISPLAY <0-3>` and `/save`; `JS_REASONING_DISPLAY` is its canonical
 environment variable. Setting changes apply to subsequent turns. In the standard async screen,
-**Ctrl-O** collapses or expands retained reasoning blocks without changing the
-input line; a manual toggle overrides auto-collapse for those blocks.
+**Ctrl-O** collapses or expands the marked block. **Alt-O** toggles all
+foldable blocks in the window. Manually toggled reasoning keeps its chosen
+state when the answer starts.
 
 One-shot mode streams reasoning on **stderr**, separately from
 answer stdout. It leaves it visible rather than trying to rewrite terminal

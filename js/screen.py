@@ -24,6 +24,7 @@ from prompt_toolkit.filters import (
     FilterOrBool,
     has_focus,
     is_searching,
+    to_filter,
     vi_insert_mode,
     vi_mode,
     vi_navigation_mode,
@@ -415,7 +416,45 @@ class Windows:
     def scroll(self, rows: int) -> None:
         """Move the current window's view ``rows`` lines down (up when negative)."""
         view = self._views[self.current]
-        view.scrollback.scroll(rows, *(self.shown_lines(view) or (None, None)))
+        window = view.window
+        if window is None or window.render_info is None:
+            view.scrollback.scroll(rows)
+            return
+        last = view.scrollback.line_count - 1
+        top = min(window.vertical_scroll, last)
+        if rows < 0:
+            # Set the viewport now so the next key can move it before a paint.
+            view.scrollback.scroll(rows, top, top)
+            window.vertical_scroll = view.scrollback.cursor_row()
+        else:
+            height = window.render_info.window_height
+            line_height = self._line_height(window)
+            bottom = top
+            used = line_height(bottom)
+            while bottom < last and used < height:
+                bottom += 1
+                used += line_height(bottom)
+            view.scrollback.scroll(rows, bottom, bottom)
+            bottom = view.scrollback.cursor_row()
+            top = self._top_fitting(window, bottom, height)
+            window.vertical_scroll = min(top, self._top_fitting(window, last, height))
+        window.vertical_scroll_2 = 0
+
+    @staticmethod
+    def _line_height(window: Window) -> Callable[[int], int]:
+        info = window.render_info
+        width = info.window_width
+        content = window.content.create_content(width, info.window_height)
+        return lambda line: content.get_height_for_line(line, width, window.get_line_prefix)
+
+    def _top_fitting(self, window: Window, bottom: int, height: int) -> int:
+        """The first line that fits above and including ``bottom``."""
+        line_height = self._line_height(window)
+        used = line_height(bottom)
+        while bottom > 0 and used + line_height(bottom - 1) <= height:
+            bottom -= 1
+            used += line_height(bottom)
+        return bottom
 
     def mark_folds(self) -> None:
         """Place the fold mark of each window on screen for the lines it
@@ -447,14 +486,20 @@ class Windows:
 
     def fold_all(self, collapse: bool | None = None) -> bool:
         """`Scrollback.toggle_all` on the current window, the marked block's
-        first row kept on the screen row it was on. False when nothing folds."""
+        first row kept on the screen row it was on, or the top line kept
+        when the scrolled view shows no fold. False when nothing folds."""
         view = self._views[self.current]
         block = view.scrollback.marked
         row = self._row_of(view, block) if block is not None else None
+        shown = self.shown_lines(view)
+        anchor = (view.scrollback.line_anchor(shown[0])
+                  if row is None and shown is not None and not view.scrollback.following() else None)
         if not view.scrollback.toggle_all(collapse):
             return False
         if row is not None:
             self._keep(view, block, row)
+        elif anchor is not None:
+            self._show_from(view, view.scrollback.anchored_line(anchor))
         return True
 
     def _row_of(self, view: View, block) -> int | None:
@@ -465,7 +510,7 @@ class Windows:
         if shown is None or start is None or start > shown[1]:
             return None
         if start < shown[0]:
-            return 0
+            return 0 if block in view.scrollback.folds_on_screen(*shown) else None
         return view.window.render_info.input_line_to_visible_line.get(start)
 
     def _keep(self, view: View, block, row: int | None) -> None:
@@ -474,22 +519,19 @@ class Windows:
         the tail when that is the last line. Nothing when ``row`` is None."""
         if row is None:
             return
-        window, info = view.window, view.window.render_info
         start = view.scrollback.first_line(block)
         if start is None:
             return
-        width, height = info.window_width, info.window_height
-        content = window.content.create_content(width, height)
+        top = self._top_fitting(view.window, start, row + self._line_height(view.window)(start))
+        self._show_from(view, top)
 
-        def rows(line: int) -> int:
-            return content.get_height_for_line(line, width, window.get_line_prefix)
-
-        top, above = start, 0
-        while top > 0 and above + rows(top - 1) <= row:
-            above += rows(top - 1)
-            top -= 1
+    def _show_from(self, view: View, top: int) -> None:
+        """Show a page from ``top``, with the cursor on its last full line."""
+        window = view.window
+        height = window.render_info.window_height
+        rows = self._line_height(window)
         window.vertical_scroll, window.vertical_scroll_2 = top, 0
-        line, used, last = top, 0, content.line_count - 1
+        line, used, last = top, 0, view.scrollback.line_count - 1
         while line <= last and used + rows(line) <= height:
             used += rows(line)
             line += 1
@@ -716,7 +758,11 @@ def bind_actions(kb: KeyBindings, keymap: keys.Keymap, handlers: dict[str, Handl
     for name, sequences in keymap.items():
         handler = handlers[name]
         for sequence in sequences:
-            kb.add(*sequence, filter=handler.filter, eager=handler.eager)(handler.fn)
+            active = handler.filter
+            # Escape leaves vi insert mode before an Alt sequence can complete.
+            if name.startswith("fold_") and len(sequence) > 1 and sequence[0] == "escape":
+                active = to_filter(active) & ~vi_insert_mode
+            kb.add(*sequence, filter=active, eager=handler.eager)(handler.fn)
 
 
 def build_app(
@@ -942,11 +988,9 @@ def build_app(
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
         "fold_toggle": Handler(_fold(windows.fold_toggle)),
-        # Esc then a key is how the terminal sends Alt with it; in vi insert
-        # mode Esc leaves the mode, so these wait for no second key there.
-        "fold_previous": Handler(_fold(lambda: windows.fold_step(-1)), ~vi_insert_mode),
-        "fold_next": Handler(_fold(lambda: windows.fold_step(1)), ~vi_insert_mode),
-        "fold_all": Handler(_fold(windows.fold_all), ~vi_insert_mode),
+        "fold_previous": Handler(_fold(lambda: windows.fold_step(-1))),
+        "fold_next": Handler(_fold(lambda: windows.fold_step(1))),
+        "fold_all": Handler(_fold(windows.fold_all)),
         "redraw": Handler(lambda event: event.app.renderer.clear()),
         "scroll_up": Handler(lambda event: windows.scroll(-windows.page())),
         "scroll_down": Handler(lambda event: windows.scroll(windows.page())),

@@ -545,9 +545,11 @@ that one.
   new output until you send a line or press PageDown to the end.
 - **Alt-O** (`fold_all`) unfolds every block in the window, or folds them all
   back when none is folded; `/fold open` unfolds them all, `/fold close` folds
-  them all, and bare `/fold` is Alt-O.
+  them all, and bare `/fold` is Alt-O. If you scrolled to a page with no
+  fold on screen, bulk folding keeps the page anchored to its top line.
 
-In vi insert mode Esc leaves the mode, so the Alt keys work in normal mode.
+In vi insert mode Esc leaves the mode, so Esc-prefixed fold bindings work in
+normal mode. Fold actions bound to a key such as F5 also work in insert mode.
 `/window keys` lists the fold keys as they are bound now.
 
 The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default. In

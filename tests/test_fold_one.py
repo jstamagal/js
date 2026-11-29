@@ -8,9 +8,11 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+from prompt_toolkit.key_binding.vi_state import InputMode
 from repl_driver import live_screen
 
-from js import repl_window_commands
+from js import fset, keys, repl_window_commands, screen_scrollback
 
 FILLER = 30  # lines of text between two folds: more than a page between them
 
@@ -200,3 +202,107 @@ def test_the_mark_moving_leaves_every_block_its_rows():
             assert screen.scrollback.line_count == lines
             assert [screen.scrollback.first_line(span) for span in spans] == starts
     _run(test)
+
+
+@pytest.mark.parametrize("level", [None, 1, 2, 3])
+def test_fold_round_trip_preserves_retained_scrollback(monkeypatch, level):
+    monkeypatch.setattr(screen_scrollback.text_layout, "block_width", lambda: 40)
+    fset.bind_settings({"SCROLLBACK_LINES_MAX": 100})
+    try:
+        scrollback = screen_scrollback.Scrollback()
+        _text(scrollback, 120, "prior")
+        if level is None:
+            folded = "read x\n"
+            span = scrollback.exchange_open(folded)
+            scrollback.exchange_close(span, folded, "x" * 40 + "\n" + "body\n" * 60)
+        else:
+            span = scrollback.reasoning(level)
+            span.append("body\n" * 60)
+            span.finish(1234567)
+            if not span.collapsed:
+                scrollback.toggle(span)
+        scrollback.mark_on_screen(0, scrollback.line_count - 1)
+        before = scrollback.text
+        retained_lines = scrollback.line_count
+        folded_rows = span.rows
+        scrollback.toggle(span)
+        assert scrollback.line_count == retained_lines + span.rows - folded_rows
+        assert scrollback.text.startswith(before.splitlines()[0] + "\n")
+        scrollback.toggle(span)
+        assert scrollback.text == before
+    finally:
+        fset.bind_settings(None)
+
+
+def test_page_keys_reach_the_same_lines_with_or_without_intermediate_paints():
+    async def test():
+        async with live_screen() as screen:
+            _text(screen.scrollback, 300, "line")
+            screen.paint()
+            tail = screen.shown()
+            for _ in range(3):
+                screen.press("scroll_up")
+            expected = screen.shown()
+            for _ in range(3):
+                screen.press("scroll_down", paint=False)
+            screen.paint()
+            assert screen.shown() == tail
+            for _ in range(3):
+                screen.press("scroll_up", paint=False)
+            screen.paint()
+            assert screen.shown() == expected
+    _run(test)
+
+
+def test_bulk_fold_keeps_plain_text_page_between_offscreen_folds():
+    async def test():
+        async with live_screen() as screen:
+            _fold(screen.scrollback, "above")
+            _text(screen.scrollback, 160, "middle")
+            _fold(screen.scrollback, "below")
+            screen.paint()
+            screen.press("scroll_up")
+            assert screen.scrollback.marked is None
+
+            def page():
+                top, bottom = screen.shown()
+                return [screen.scrollback.line(row) for row in range(top, bottom + 1)]
+
+            before = page()
+            for _ in range(2):
+                screen.press("fold_all")
+                assert page() == before
+    _run(test)
+
+
+def test_non_escape_fold_bindings_work_in_vi_insert_mode():
+    async def test():
+        keymap = keys.default_keymap()
+        for action, key in (("fold_previous", "f5"), ("fold_next", "f6"), ("fold_all", "f7")):
+            keymap = keys.bind(keymap, (key,), action)
+            keymap[action] = tuple(reversed(keymap[action]))
+        async with live_screen(editing_mode=lambda: "vi", keymap=keymap) as screen:
+            first, second = _chat(screen.scrollback, 2, filler=3)
+            screen.paint()
+            assert screen.app.vi_state.input_mode == InputMode.INSERT
+            screen.press("fold_previous")
+            assert screen.scrollback.marked is first
+            screen.press("fold_next")
+            assert screen.scrollback.marked is second
+            screen.press("fold_all")
+            assert _opened(first) and _opened(second)
+            assert screen.app.vi_state.input_mode == InputMode.INSERT
+    _run(test)
+
+
+def test_trim_counts_only_folded_rows_when_dropping_an_expanded_block():
+    fset.bind_settings({"SCROLLBACK_LINES_MAX": 10})
+    try:
+        scrollback = screen_scrollback.Scrollback()
+        span = _fold(scrollback, "old")
+        scrollback.toggle(span)
+        _text(scrollback, 12, "tail")
+        assert scrollback.first_line(span) is None
+        assert scrollback.text.splitlines() == [f"tail {row}" for row in range(3, 12)]
+    finally:
+        fset.bind_settings(None)
