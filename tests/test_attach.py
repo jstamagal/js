@@ -5,6 +5,7 @@ import io
 import json
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import ai
 from repl_driver import run_async, turn_stub
@@ -13,6 +14,7 @@ from turn_driver import js
 from js import (
     attach,
     cli,
+    compaction_summary,
     history_record,
     media,
     prompt_run,
@@ -251,6 +253,43 @@ def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
     assert load_messages(cfg.session_file)[0] == {"role": "user", "content": seen[0]}
 
 
+def test_repl_repeated_large_file_mentions_stay_small_across_compaction(monkeypatch, tmp_path, capsys):
+    large = tmp_path / "large.txt"
+    marker = "synthetic attachment contents"
+    large.write_text(f"{marker}\n" + "synthetic text\n" * 733_334)
+    small = tmp_path / "small.txt"
+    small.write_text("small attachment contents")
+    cfg = replace(_cfg(tmp_path), settings={
+        "CONTEXT_SIZE": 1_000_000,
+        "COMPACTION_AUTO": False,
+        "COMPACTION_KEEP_RECENT_TOKENS": 1,
+    })
+    summarize = AsyncMock(return_value="synthetic summary")
+    monkeypatch.setattr(compaction_summary, "summarize", summarize)
+    seen = []
+
+    def run_turn_stub(_cfg, _system, messages, _telemetry, **kwargs):
+        assert not kwargs["tool_registry"].openai_specs()
+        seen.append([message["content"] for message in messages])
+        messages.append({"role": "assistant", "content": "synthetic reply " * 100})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
+    mention = f"inspect @{large} @{small}"
+    run_async(monkeypatch, cfg, [mention, "another turn", "/compact", mention, mention, "exit"], wait=True)
+
+    summarize.assert_awaited_once()
+    assert len(seen) == 4
+    assert any("synthetic summary" in content for content in seen[2])
+    for index in (0, 2, 3):
+        request = "\n".join(seen[index])
+        assert len(request) < 10_000
+        assert marker not in request
+        assert str(large) in seen[index][-1]
+        assert str(large.stat().st_size) in seen[index][-1]
+        assert "small attachment contents" in seen[index][-1]
+    assert str(large) in capsys.readouterr().out
+
+
 def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, capsys):
     binary = tmp_path / "blob.bin"
     binary.write_bytes(b"\x00\x01\x02\x03")
@@ -405,7 +444,9 @@ def test_image_suffix_without_image_bytes_is_text(tmp_path):
 def test_real_png_still_attaches_as_image(tmp_path):
     png = tmp_path / "shot.png"
     png.write_bytes(_TINY_PNG)
-    message = attach.build_user_message("look", [str(png)], _cfg(tmp_path, vision=True))
+    message = attach.build_user_message(
+        "look", [str(png)], _cfg(tmp_path, vision=True), room_bytes=0, reference_oversized=True,
+    )
     [part] = message["media"]
     assert part["mime"] == "image/png"
     assert media.load(part) == _TINY_PNG
@@ -481,6 +522,16 @@ def test_the_files_of_one_message_share_its_room(tmp_path):
     assert "A" * 60 in content
     assert "B" * 40 in content
     assert "B" * 41 not in content
+
+
+def test_repl_oversized_reference_leaves_inline_room_for_later_files(tmp_path):
+    (tmp_path / "a.txt").write_text("A" * 101)
+    (tmp_path / "b.txt").write_text("B" * 100)
+    content = attach.build_user_message(
+        "", ["a.txt", "b.txt"], _cfg(tmp_path), cwd=tmp_path, room_bytes=100, reference_oversized=True,
+    )["content"]
+    assert "A" * 100 not in content
+    assert "B" * 100 in content
 
 
 def test_the_room_is_a_share_of_the_context_left_before_compaction(tmp_path):

@@ -48,7 +48,7 @@ the rest is left for the turn's tool calls.
 
 1. **Between turns** (after each REPL turn, after a saved `-p` run, in
    `Conversation`), gated by `COMPACTION_AUTO`. `fullness = prompt / effective`:
-   - ≥ `COMPACTION_WARN_AT` (0.5): one "Context N% full. Auto-compaction armed." notice;
+   - ≥ `COMPACTION_WARN_AT` (0.5): one "Context N% full. Auto-compaction armed." notice when the check leaves history in place;
    - ≥ `COMPACTION_START_AT` (0.8): compact;
    - ≥ `COMPACTION_FORCE_AT` (0.9): forced (skips the minimum-savings check).
    Paused after `COMPACTION_CONSECUTIVE_MAX` (2) in a row until fullness drops below

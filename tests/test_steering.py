@@ -235,6 +235,28 @@ def test_steer_now_without_a_boundary_left_arrives_after_the_turn(monkeypatch, t
     assert [m["role"] for m in h.session()] == ["user", "assistant", "user", "assistant"]
 
 
+def test_steer_now_references_oversized_file_at_tool_boundary(monkeypatch, tmp_path):
+    h = _Harness(monkeypatch, tmp_path)
+    monkeypatch.setenv("JS_CONTEXT_SIZE", "10000")
+    large = tmp_path / "large.txt"
+    large.write_text("synthetic payload\n" * 10000)
+
+    async def script(on_line, h):
+        await on_line("first")
+        await h.wait_hold()
+        await on_line(f"inspect @{large}")
+        h.hold_release.set()
+
+    h.run(script)
+
+    assert len(h.calls) == 2
+    text = _user_texts(h.calls[1])[-1]
+    assert str(large) in text
+    assert str(large.stat().st_size) in text
+    assert "synthetic payload" not in text
+    assert h.session()[3]["steered"] is True
+
+
 def test_flush_drops_lines_waiting_to_steer(monkeypatch, tmp_path):
     h = _Harness(monkeypatch, tmp_path)
 
