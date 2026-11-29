@@ -149,8 +149,9 @@ Running, watching, stopping and talking to workers:
   at their next tool call, giving up their slots, until `action="resume"`.
   A message sent meanwhile is read on resume.
 - `action="wait", handle="t1", timeout=N` (only where results do not come to
-  you on their own): block up to N seconds, or until it ends without
-  `timeout`.
+  you on their own): wait up to N seconds for the target, or until it ends
+  if you omit `timeout`. Use 0 for an immediate check. After a positive
+  wait, a subagent may spend longer waiting to reacquire its worker slot.
 - `handle` defaults to your most recent running task. You reach the tasks
   you started and everything beneath them; `tasks` and `agent_id` are
   needed only to start one.
