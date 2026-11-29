@@ -559,7 +559,7 @@ def test_malformed_wal_index_is_quarantined_byte_for_byte(layer):
     assert home_migrate.run(layer) == 0
     journal = home_migrate.journals(layer)[0].directory
     (backup,) = (journal / "invalid-index").iterdir()
-    assert {file.name: file.read_bytes() for file in backup.iterdir()} == original
+    assert {name: (backup / name).read_bytes() for name in original} == original
     assert home_migrate.revert(layer) == 0
     assert {name: index.with_name(name).read_bytes() for name in original} == original
 
@@ -741,7 +741,7 @@ def test_legacy_unmarked_move_resume_refuses_a_replacement(layer, monkeypatch):
     def legacy_plan(plan):
         for step in plan.steps:
             if step.kind == "move" and step.path == str(source):
-                step.source_inode = step.source_device = None
+                step.source_inode = step.source_device = step.source_handle = None
         write_plan(plan)
 
     def stop_after_move(step, index, journal):
@@ -988,7 +988,7 @@ def test_resume_refuses_a_pending_rewrite_through_an_untracked_completed_move(la
     def legacy_plan(plan):
         for step in plan.steps:
             if step.kind == "move" and step.path == str(layer.root / "agents"):
-                step.source_inode = step.source_device = None
+                step.source_inode = step.source_device = step.source_handle = None
         write_plan(plan)
 
     def stop_before_rewrite(step, index, journal):
@@ -1028,7 +1028,7 @@ def test_older_index_step_requires_evidence_for_the_database(tmp_path, monkeypat
     def old_plan(plan):
         for step in plan.steps:
             if step.kind == "index":
-                step.source_inode = step.source_device = None
+                step.source_inode = step.source_device = step.source_handle = None
         write_plan(plan)
 
     def stop_at_index(step, index, journal):
@@ -1102,6 +1102,7 @@ def test_revert_older_aside_uses_only_exact_earlier_move_identity(layer, individ
     aside = next(row for row in rows if row["kind"] == "aside" and row["path"] == str(dest))
     aside.pop("source_inode")
     aside.pop("source_device")
+    aside.pop("source_handle")
     plan_file.write_text(lines[0] + "\n" + "".join(json.dumps(row) + "\n" for row in rows))
 
     assert home_migrate.revert(layer) == int(not individual)
@@ -1112,3 +1113,173 @@ def test_revert_older_aside_uses_only_exact_earlier_move_identity(layer, individ
         backup.rename(dest)
         assert home_migrate.revert(layer) == 0
     assert original.read_text() == "first"
+
+
+def _reuse_device_inode(monkeypatch, path, original):
+    """Use actual handle evidence even on a filesystem whose allocator picks a new inode."""
+    identity = home_migrate._identity
+    observed = identity(path)
+    assert observed[2] != original[2]
+    if observed[:2] == original[:2]:
+        return
+
+    def same_inode(candidate):
+        observed = identity(candidate)
+        return original[:2] + observed[2:] if candidate == path else observed
+
+    monkeypatch.setattr(home_migrate, "_identity", same_inode)
+
+
+@pytest.mark.parametrize("phase", ["apply", "resume", "revert"])
+def test_displaced_file_rejects_reused_inode_with_different_contents(layer, monkeypatch, phase):
+    _write(layer.root / "auth/shared", "original")
+    _write(layer.root / "config/auth/shared", "winner")
+    live = layer.root / "etc/auth/shared"
+    apply = home_migrate.apply
+
+    def stop_at_aside(step, index, journal):
+        if step.kind == "aside" and step.path == str(live):
+            if phase == "resume":
+                apply(step, index, journal)
+            raise OSError("interrupted at displacement")
+        return apply(step, index, journal)
+
+    if phase == "revert":
+        assert home_migrate.run(layer) == 0
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(home_migrate, "apply", stop_at_aside)
+            assert home_migrate.run(layer) == 1
+
+    journal = home_migrate.journals(layer)[0]
+    aside = next(step for step in journal.steps if step.kind == "aside" and step.path == str(live))
+    replaced = live if phase == "apply" else Path(aside.target)
+    original = home_migrate._identity(replaced)
+    replaced.unlink()
+    _write(replaced, "replacement contents")
+    _reuse_device_inode(monkeypatch, replaced, original)
+
+    operation = home_migrate.revert if phase == "revert" else home_migrate.run
+    assert operation(layer) == 1
+    assert replaced.read_text() == "replacement contents"
+    after = home_migrate.journals(layer)[0]
+    assert after.done == journal.done
+    assert not after.reverted
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_index_resume_rejects_reused_inode_without_opening_sqlite(tmp_path, monkeypatch, committed):
+    root = paths.configure_home(tmp_path / "profile")
+    layer = Layer(root, True)
+    chat = _write(root / "sessions/project/chat/session.jsonl")
+    old_db = root / "cache/sessions.sqlite"
+    new_db = root / "var/cache/sessions.sqlite"
+
+    def seed(path, row):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE sessions (path TEXT UNIQUE)")
+            db.execute("INSERT INTO sessions VALUES (?)", (str(row),))
+
+    seed(old_db, chat)
+    apply = home_migrate.apply
+
+    def stop_at_index(step, index, journal):
+        if step.kind == "index":
+            if committed:
+                apply(step, index, journal)
+            raise OSError("interrupted at index")
+        return apply(step, index, journal)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(home_migrate, "apply", stop_at_index)
+        assert home_migrate.run(layer) == 1
+    original = home_migrate._identity(new_db)
+    new_db.unlink()
+    seed(new_db, root / "sessions/unrelated/session.jsonl")
+    replacement = new_db.read_bytes()
+    _reuse_device_inode(monkeypatch, new_db, original)
+
+    def must_not_open(*args, **kwargs):
+        pytest.fail("SQLite opened a replacement database")
+
+    monkeypatch.setattr(sqlite3, "connect", must_not_open)
+    assert home_migrate.run(layer) == 1
+    assert new_db.read_bytes() == replacement
+
+
+@pytest.mark.parametrize("reuse_inode", [False, True])
+def test_revert_checks_every_quarantined_sidecar_before_restoring(layer, monkeypatch, reuse_inode):
+    index = layer.root / "cache/sessions.sqlite"
+    index.write_bytes(b"invalid database")
+    wal = index.with_suffix(".sqlite-wal")
+    _write(wal, "original WAL")
+    assert home_migrate.run(layer) == 0
+    journal = home_migrate.journals(layer)[0]
+    (backup_wal,) = (journal.directory / "invalid-index").glob("*/sessions.sqlite-wal")
+    original = home_migrate._identity(backup_wal)
+    saved = backup_wal.rename(layer.root / "saved-wal")
+    _write(backup_wal, "replacement WAL")
+
+    with monkeypatch.context() as patch:
+        if reuse_inode:
+            _reuse_device_inode(patch, backup_wal, original)
+        assert home_migrate.revert(layer) == 1
+    assert backup_wal.read_text() == "replacement WAL"
+    assert backup_wal.with_name(index.name).read_bytes() == b"invalid database"
+    assert not (paths.cache_root() / index.name).exists()
+    assert not (paths.cache_root() / wal.name).exists()
+    backup_wal.rename(layer.root / "saved-replacement")
+    saved.rename(backup_wal)
+    assert home_migrate.revert(layer) == 0
+    assert wal.read_text() == "original WAL"
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_live_sqlite_checkpoint_can_consume_original_sidecars(layer, tmp_path, monkeypatch, interrupt):
+    old = layer.root / "cache/sessions.sqlite"
+    new = paths.cache_root() / old.name
+    old_path = str(layer.root.joinpath("sessions", *CHAT, "session.jsonl"))
+    with closing(sqlite3.connect(tmp_path / "wal-source.sqlite")) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE sessions (path TEXT UNIQUE)")
+        db.execute("INSERT INTO sessions VALUES (?)", (old_path,))
+        db.commit()
+        for suffix in ("", "-wal", "-shm"):
+            shutil.copyfile(tmp_path / ("wal-source.sqlite" + suffix), old.with_name(old.name + suffix))
+
+    apply = home_migrate.apply
+
+    def interrupt_after_checkpoint(step, index, journal):
+        apply(step, index, journal)
+        if step.kind == "index":
+            raise OSError("stopped after committing the index")
+
+    if interrupt:
+        with monkeypatch.context() as patch:
+            patch.setattr(home_migrate, "apply", interrupt_after_checkpoint)
+            assert home_migrate.run(layer) == 1
+    assert home_migrate.run(layer) == 0
+    assert not new.with_suffix(".sqlite-wal").exists()
+    with closing(sqlite3.connect(new)) as db:
+        assert db.execute("SELECT path FROM sessions").fetchall() == [(str(paths.sessions_root().joinpath(*CHAT, "session.jsonl")),)]
+    assert home_migrate.revert(layer) == 0
+    with closing(sqlite3.connect(old)) as db:
+        assert db.execute("SELECT path FROM sessions").fetchall() == [(old_path,)]
+
+
+def test_legacy_index_transaction_with_only_device_and_inode_is_not_replayed(layer, monkeypatch):
+    assert home_migrate.run(layer) == 0
+    journal = home_migrate.journals(layer)[0]
+    (changes,) = journal.directory.glob("index-[0-9]*.json")
+    record = json.loads(changes.read_bytes())
+    record["database"] = record["database"][:2]
+    changes.write_text(json.dumps(record))
+    before = (paths.cache_root() / "sessions.sqlite").read_bytes()
+
+    def must_not_open(*args, **kwargs):
+        pytest.fail("rollback opened a database from an unverified legacy transaction")
+
+    monkeypatch.setattr(sqlite3, "connect", must_not_open)
+    assert home_migrate.revert(layer) == 0
+    assert (layer.root / "cache/sessions.sqlite").read_bytes() == before

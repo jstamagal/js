@@ -37,6 +37,8 @@ process with a file under it open, or another process working in it.
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -166,7 +168,8 @@ class Step:
     ``edits`` each [start, end, old, new] of it, the bytes as surrogate-escaped
     text, with ``lines`` the line of each. For a move, ``before`` is `empty`
     when it takes the place of an empty directory. The source device and
-    inode identify moved entries, displaced entries, and the session index. For a relink, ``before`` is
+    inode and filesystem handle identify moved entries, displaced entries,
+    and the session index across renames and writes. For a relink, ``before`` is
     the link's target before and ``target`` after. For the index, ``before``
     and ``target`` are the path prefixes."""
 
@@ -179,6 +182,7 @@ class Step:
     lines: list = field(default_factory=list)
     source_inode: int | None = None
     source_device: int | None = None
+    source_handle: str | None = None
     index_tracked: bool = False
 
 
@@ -291,7 +295,7 @@ class _Planner:
         self.layer = layer
         self.plan = Plan(layer, journal)
         self.moves: list[tuple[Path, Path]] = []
-        self._move_identities: dict[Path, dict[str, int]] = {}
+        self._move_identities: dict[Path, dict[str, int | str]] = {}
         self._relocations: list[tuple[Path, Path | None]] = []
         self._made: set[Path] = set()     # made by a mkdir or a link, or the journal's
         self._links: set[Path] = set()    # made by a link
@@ -386,9 +390,21 @@ class _Planner:
         self._add(Step("mkdir", str(path)))
         self._made.add(path)
 
+    def _planned_identity(self, path: Path) -> dict[str, int | str] | None:
+        try:
+            device, inode, handle = _identity(path)
+        except OSError as exc:
+            self.plan.blocked.append((path, str(exc)))
+            return None
+        if handle is None:
+            self.plan.blocked.append((path, msgs.MIGRATE_HANDLE_UNAVAILABLE.text(path=path)))
+            return None
+        return {"source_device": device, "source_inode": inode, "source_handle": handle}
+
     def _move(self, source: Path, target: Path, *, empty: bool = False) -> None:
-        info = source.lstat()
-        identity = {"source_inode": info.st_ino, "source_device": info.st_dev}
+        identity = self._planned_identity(source)
+        if identity is None:
+            return
         self._move_identities[target] = identity
         self._add(Step("move", str(source), str(target), before="empty" if empty else "", **identity))
         self.moves.append((source, target))
@@ -407,14 +423,11 @@ class _Planner:
             if disk is None:
                 self.plan.blocked.append((each, msgs.MIGRATE_ASIDE_SOURCE.text()))
                 continue
-            try:
-                info = disk.lstat()
-            except OSError as exc:
-                self.plan.blocked.append((disk, str(exc)))
+            identity = self._planned_identity(disk)
+            if identity is None:
                 continue
             displaced = self.plan.journal / "displaced" / each.relative_to(self.layer.root)
-            self._add(Step("aside", str(each), str(displaced),
-                           source_inode=info.st_ino, source_device=info.st_dev))
+            self._add(Step("aside", str(each), str(displaced), **identity))
             self._asides.append(each)
             self._relocations.append((each, None))
             self._gone.add(each)
@@ -818,9 +831,9 @@ class _Planner:
                     return
         root = os.path.realpath(self.layer.root)
         before, after = os.path.join(root, "sessions") + "/", os.path.join(root, "var", "sessions") + "/"
-        info = old.lstat()
-        self._add(Step("index", str(later), after, before=before, index_tracked=True,
-                       source_inode=info.st_ino, source_device=info.st_dev))
+        identity = self._planned_identity(old)
+        if identity is not None:
+            self._add(Step("index", str(later), after, before=before, index_tracked=True, **identity))
 
     def _theme(self) -> None:
         """Say so when the home's jsrc picks a theme the migrated home will not have."""
@@ -1105,21 +1118,58 @@ def _index_changes(journal: Path, index: int) -> Path:
     return journal / f"index-{index:05d}.json"
 
 
-def _identity(path: Path) -> list[int]:
+class _FileHandle(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint), ("kind", ctypes.c_int), ("data", ctypes.c_ubyte * 128)]
+
+
+_name_to_handle_at = getattr(ctypes.CDLL(None, use_errno=True), "name_to_handle_at", None)
+if _name_to_handle_at is not None:
+    _name_to_handle_at.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.POINTER(_FileHandle),
+                                   ctypes.POINTER(ctypes.c_int), ctypes.c_int]
+    _name_to_handle_at.restype = ctypes.c_int
+
+
+def _file_handle(path: Path) -> str | None:
+    """Ask Linux for the filesystem's opaque identity, including its inode generation."""
+    if _name_to_handle_at is None:
+        return None
+    handle = _FileHandle(128)
+    mount = ctypes.c_int()
+    # AT_FDCWD and no AT_SYMLINK_FOLLOW, so a link has its own handle.
+    result = _name_to_handle_at(-100, os.fsencode(path), ctypes.byref(handle), ctypes.byref(mount), 0)
+    if result == 0:
+        return f"{handle.kind}:{bytes(handle.data[:handle.size]).hex()}"
+    error = ctypes.get_errno()
+    if error in (errno.EOPNOTSUPP, errno.ENOSYS, errno.EOVERFLOW):
+        return None
+    raise OSError(error, os.strerror(error), path)
+
+
+def _identity(path: Path) -> list[int | str | None]:
     info = path.lstat()
-    return [info.st_dev, info.st_ino]
+    return [info.st_dev, info.st_ino, _file_handle(path)]
+
+
+def _durable_identity(path: Path) -> list[int | str | None]:
+    identity = _identity(path)
+    if identity[2] is None:
+        raise StepFailed(msgs.MIGRATE_HANDLE_UNAVAILABLE.text(path=path))
+    return identity
 
 
 def _replay_index(database: Path, step: Step, changes: Path, *, undoing: bool) -> None:
     """Replay only rows changed by the original transaction, in either direction."""
     record = json.loads(changes.read_bytes())
+    if len(record["database"]) != 3 or record["database"][2] is None:
+        msgs.warn(msgs.MIGRATE_INDEX_IDENTITY, path=database)
+        return
     if not record["rows"]:
         return
     identity = _identity(database)
     if identity != record["database"] or not _matches_source(step, identity):
         if undoing:
             return  # js rebuilt this cache after migration.
-        raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+        raise Changed(msgs.MIGRATE_MOVE_CHANGED.text(path=database))
     _check_index_paths(database, changes)
     with _open_index(database) as connection:
         rows = ((before, row, after) if undoing else (after, row, before)
@@ -1166,20 +1216,81 @@ def _probe_index(path: Path, before: str, after: str, journal: Path) -> None:
 def _skip_index(step: Step, index: int, journal: Path) -> bool:
     """Leave a legacy cache in place when its identity or prior update is unknown."""
     return (not _index_changes(journal, index).is_file() and not _index_backup(journal, index).is_dir()
-            and (not step.index_tracked or step.source_inode is None))
+            and (not step.index_tracked or step.source_handle is None))
 
 
 def _warn_index_untracked(step: Step, path: Path) -> None:
-    message = (msgs.MIGRATE_INDEX_IDENTITY if step.index_tracked and step.source_inode is None
+    message = (msgs.MIGRATE_INDEX_IDENTITY if step.index_tracked and step.source_handle is None
                else msgs.MIGRATE_INDEX_UNTRACKED)
     msgs.warn(message, path=path)
 
 
-def _check_quarantined_index(path: Path, step: Step, journal: Path, backup: Path) -> None:
-    if step.source_inode is None and backup.is_dir() and any(backup.iterdir()):
-        raise StepFailed(msgs.MIGRATE_INDEX_BACKUP_UNVERIFIED.text(backup=backup, path=path))
-    database = backup / path.name
-    _check_move_source(step, database if database.is_file() else path, journal, path)
+def _quarantine_members(path: Path, backup: Path) -> list[tuple[Path, Path]] | None:
+    """Verify both namespaces before moving any member of the index bundle."""
+    manifest = backup / "identity.json"
+    if not manifest.is_file():
+        if any(backup.iterdir()):
+            raise StepFailed(msgs.MIGRATE_INDEX_BACKUP_UNVERIFIED.text(backup=backup, path=path))
+        return None
+
+    saved_identities = json.loads(manifest.read_bytes())
+    members = []
+    for member in _index_files(path):
+        saved = backup / member.name
+        live_exists, saved_exists = os.path.lexists(member), os.path.lexists(saved)
+        if live_exists and saved_exists:
+            raise StepFailed(msgs.MIGRATE_FAIL_TAKEN.text(path=member))
+        expected = saved_identities.get(member.name)
+        if expected is None and not (live_exists or saved_exists):
+            continue
+        where = saved if saved_exists else member
+        if not (live_exists or saved_exists):
+            raise StepFailed(msgs.MIGRATE_FAIL_GONE.text(path=where))
+        if expected is None or _identity(where) != expected:
+            raise Changed(msgs.MIGRATE_MOVE_CHANGED.text(path=where))
+        members.append((member, saved))
+    return members
+
+
+def _prepare_quarantine(path: Path, backup: Path) -> None:
+    identities = {member.name: _durable_identity(member) for member in _index_files(path) if os.path.lexists(member)}
+    backup.mkdir(parents=True, exist_ok=True)
+    _stage_bytes(backup / "identity.json", json.dumps(identities).encode("ascii"), 0o600)
+    archive._fsync_dir(backup)
+    archive._fsync_dir(backup.parent)
+    archive._fsync_dir(backup.parent.parent)
+
+
+def _index_open_record(journal: Path, index: int) -> Path:
+    return journal / f"index-open-{index:05d}.json"
+
+
+def _record_live_index_open(path: Path, journal: Path, index: int) -> None:
+    """SQLite can checkpoint and remove sidecars even before the row update commits."""
+    record = _index_open_record(journal, index)
+    if record.is_file():
+        return
+    sidecars = {str(member): _durable_identity(member)
+                for member in _index_files(path) if member != path and os.path.lexists(member)}
+    if sidecars:
+        _stage_bytes(record, json.dumps(sidecars).encode("ascii"), 0o600)
+        archive._fsync_dir(record.parent)
+
+
+def _recorded_index_sidecars(steps: list[Step], journal: Path) -> dict[str, list[int | str | None]]:
+    sidecars = {}
+    for index, step in enumerate(steps):
+        if step.kind == "index":
+            record = _index_open_record(journal, index)
+            if record.is_file():
+                sidecars.update(json.loads(record.read_bytes()))
+    return sidecars
+
+
+def _consumed_index_sidecar(step: Step, target: Path, sidecars: dict[str, list[int | str | None]]) -> bool:
+    identity = sidecars.get(str(target))
+    return (step.kind == "move" and step.source_handle is not None and identity is not None
+            and _matches_source(step, identity) and not os.path.lexists(step.path) and not os.path.lexists(target))
 
 
 def _apply_index(path: Path, step: Step, index: int, journal: Path) -> None:
@@ -1193,11 +1304,12 @@ def _apply_index(path: Path, step: Step, index: int, journal: Path) -> None:
         archive._fsync_dir(changes.parent)
         _replay_index(path, step, changes, undoing=False)
         return
-    _check_quarantined_index(path, step, journal, backup)
-    if step.source_inode is None:
-        _warn_index_untracked(step, path)
-        return
-    if not backup.is_dir():
+    members = _quarantine_members(path, backup) if backup.is_dir() else None
+    if members is None:
+        if step.source_handle is None:
+            _warn_index_untracked(step, path)
+            return
+        _check_move_source(step, path, journal, path)
         try:
             _probe_index(path, step.before, step.target, backup.parent.parent)
         except (InvalidIndex, sqlite3.DatabaseError) as exc:
@@ -1205,21 +1317,23 @@ def _apply_index(path: Path, step: Step, index: int, journal: Path) -> None:
                 raise
             _check_index_paths(path, backup, changes)
             _check_move_source(step, path, journal, path)
-            backup.mkdir(parents=True)
+            _prepare_quarantine(path, backup)
+            members = _quarantine_members(path, backup)
             msgs.warn(msgs.MIGRATE_INDEX_ASIDE, path=path, backup=backup, why=exc)
         else:
             _check_index_paths(path, backup, changes)
             _check_move_source(step, path, journal, path)
+            _record_live_index_open(path, journal, index)
             with _open_index(path) as connection:
                 rows = _reroot(connection, step.before, step.target)
-                record = {"database": _identity(path), "rows": rows}
+                record = {"database": _durable_identity(path), "rows": rows}
                 # A retry sees this before it can observe a committed SQLite update.
                 _stage_bytes(changes, json.dumps(record).encode("ascii"), 0o600)
                 archive._fsync_dir(changes.parent)
             return
-    for member in _index_files(path):
+    for member, saved in members or ():
         if os.path.lexists(member):
-            _rename(member, backup / member.name)
+            _rename(member, saved)
 
 
 def _undo_index(path: Path, step: Step, index: int, journal: Path, *, applied: bool) -> None:
@@ -1231,19 +1345,16 @@ def _undo_index(path: Path, step: Step, index: int, journal: Path, *, applied: b
             _replay_index(path, step, changes, undoing=True)
     elif backup.is_dir():
         _check_index_paths(path, backup)
-        _check_quarantined_index(path, step, journal, backup)
-        if step.source_inode is None:
-            _warn_index_untracked(step, path)
+        members = _quarantine_members(path, backup)
+        if members is None:
+            if not step.source_handle:
+                _warn_index_untracked(step, path)
             return
-        members = [(backup / member.name, member) for member in reversed(list(_index_files(path)))
-                   if os.path.lexists(backup / member.name)]
-        for _saved, member in members:
-            if os.path.lexists(member):
-                raise StepFailed(msgs.MIGRATE_FAIL_TAKEN.text(path=member))
         # Publish the restored database after its sidecars are back.
-        for saved, member in members:
-            _rename(saved, member)
-    elif applied or not step.index_tracked or step.source_inode is None:
+        for member, saved in reversed(members):
+            if os.path.lexists(saved):
+                _rename(saved, member)
+    elif applied or not step.index_tracked or step.source_handle is None:
         _warn_index_untracked(step, path)
 
 
@@ -1251,15 +1362,18 @@ def _replacement_record(step: Step, journal: Path, target: Path) -> Path:
     return journal / f"inode-{step.source_device}-{step.source_inode}-{_sha(os.fsencode(target))}.json"
 
 
-def _matches_source(step: Step, identity: list[int]) -> bool:
-    device, inode = identity
-    return (step.source_inode is None
-            or (inode == step.source_inode and (step.source_device is None or device == step.source_device)))
+def _matches_source(step: Step, identity: list[int | str | None]) -> bool:
+    device, inode, handle = identity
+    return ((step.source_inode is None or inode == step.source_inode)
+            and (step.source_device is None or device == step.source_device)
+            and (step.source_handle is None or handle == step.source_handle))
 
 
 def _check_move_source(step: Step, path: Path, journal: Path, target: Path) -> None:
     if step.source_inode is None:
         return
+    if step.source_handle is None and not (step.kind == "move" and _real_dir(path)):
+        raise StepFailed(msgs.MIGRATE_MOVE_UNTRACKED.text(source=step.path, target=target))
     identity = _identity(path)
     if _matches_source(step, identity):
         return
@@ -1275,7 +1389,7 @@ def _record_replacement(step: Step, path: Path, journal: Path) -> Callable[[Path
 
     def save(staged: Path) -> None:
         _check_move_source(step, path, journal, path)
-        data = json.dumps([_identity(path), _identity(staged)]).encode("ascii")
+        data = json.dumps([_durable_identity(path), _durable_identity(staged)]).encode("ascii")
         _stage_bytes(record, data, 0o600)
         archive._fsync_dir(record.parent)
 
@@ -1288,9 +1402,11 @@ def apply(step: Step, index: int, journal: Path) -> None:
     kind = step.kind
     if kind in ("move", "aside"):
         target = Path(step.target)
-        if kind == "aside" and step.source_inode is None:
+        if kind == "aside" and step.source_handle is None:
             raise StepFailed(msgs.MIGRATE_ASIDE_UNTRACKED.text(path=path))
         if os.path.lexists(path):
+            if kind == "move" and step.source_handle is None and not _real_dir(path):
+                raise StepFailed(msgs.MIGRATE_MOVE_UNTRACKED.text(source=path, target=target))
             _check_move_source(step, path, journal, target)
             _rename(path, target, onto_empty=step.before == "empty")
         elif os.path.lexists(target):
@@ -1367,7 +1483,7 @@ def undo(step: Step, index: int, journal: Path, *, applied: bool) -> str | None:
             if applied or step.source_inode is not None:
                 return msgs.MIGRATE_FAIL_GONE.text(path=path)
             return None
-        else:
+        elif step.source_handle is not None or restore_empty:
             _check_move_source(step, path, journal, target)
         if restore_empty:
             target.mkdir()
@@ -1584,11 +1700,14 @@ def _verify_resume(steps: list[Step], journal: Path, done: set[int]) -> None:
         if step.kind in ("move", "aside"):
             pending_paths.append(Path(step.target))
 
+    sidecars = _recorded_index_sidecars(steps, journal)
     for index, placed in _resume_placements(steps, journal, done).items():
         move = steps[index]
         if not os.path.lexists(placed):
+            if _consumed_index_sidecar(move, placed, sidecars):
+                continue
             raise StepFailed(msgs.MIGRATE_FAIL_GONE.text(path=placed))
-        if move.source_inode is not None:
+        if move.source_handle is not None or (move.source_inode is not None and move.kind == "move" and _real_dir(placed)):
             _check_move_source(move, placed, journal, Path(move.target))
         elif move.kind == "aside":
             raise StepFailed(msgs.MIGRATE_ASIDE_UNTRACKED.text(path=placed))
@@ -1600,13 +1719,17 @@ def _with_prior_identities(steps: list[Step]) -> list[Step]:
     """Recover an older step's identity from an exact earlier move of the same entry."""
     resolved: list[Step] = []
     for step in steps:
-        if step.source_inode is None and step.kind in ("aside", "index"):
+        if step.source_handle is None and step.kind in ("aside", "index"):
             path = Path(step.path)
             for earlier in reversed(resolved):
                 if earlier.kind in ("move", "aside"):
                     source, target = Path(earlier.path), Path(earlier.target)
                     if path == target:
-                        step = replace(step, source_inode=earlier.source_inode, source_device=earlier.source_device)
+                        if earlier.source_handle is not None and _matches_source(
+                            step, [earlier.source_device, earlier.source_inode, earlier.source_handle]
+                        ):
+                            step = replace(step, source_inode=earlier.source_inode, source_device=earlier.source_device,
+                                           source_handle=earlier.source_handle)
                         break
                     if path.is_relative_to(target):
                         path = source / path.relative_to(target)
@@ -1757,11 +1880,14 @@ def revert(layer: Layer, *, dry_run: bool = False) -> int:
             if not journal.reverting:
                 _mark(journal.directory, "reverting")
             steps = _with_prior_identities(journal.steps)
+            sidecars = _recorded_index_sidecars(steps, journal.directory)
             for index in indices:
                 step = steps[index]
                 _show(layer, step, undoing=True)
                 try:
-                    why = undo(step, index, journal.directory, applied=index in journal.done)
+                    why = None
+                    if not _consumed_index_sidecar(step, Path(step.target), sidecars):
+                        why = undo(step, index, journal.directory, applied=index in journal.done)
                 except (OSError, sqlite3.Error, InvalidIndex) as exc:
                     why = str(exc)
                 if why is not None:

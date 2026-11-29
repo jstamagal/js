@@ -1442,6 +1442,7 @@ MIGRATE_MOVE_CHANGED = Message("The file identity at {path} changed. Set the rep
 MIGRATE_MOVE_UNTRACKED = Message(
     "The journal cannot verify what moved from {source} to {target}. Set any replacement aside, restore the verified original "
     "to {source}, and retry")
+MIGRATE_HANDLE_UNAVAILABLE = Message("The filesystem cannot provide a stable file handle for {path}")
 MIGRATE_ASIDE_SOURCE = Message("the displaced entry has no on-disk source to verify")
 MIGRATE_ASIDE_UNTRACKED = Message(
     "The journal cannot verify displaced data at {path}. Run js migrate --revert and restore verified originals where requested")
