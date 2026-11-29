@@ -39,6 +39,7 @@ GAP_MS = 25            # an output burst ends after this long without a byte
 WAIT_S = 10.0
 HAMMER_WORKERS = 16
 HAMMER_ROUNDS = 100_000
+HAMMERED_SETTLE_S = 0.3
 PROMPT = "❯"
 
 # Tests of the spec this build cannot be blasted with, and why.
@@ -145,7 +146,10 @@ class Session:
         return (until - since - self.model_ns(since, until)) / 1e6
 
     def settle(self, gap_ms: float = 60, timeout: float = 5) -> None:
-        self.term.quiet(gap_ms, timeout)
+        """Let output stop. Hammered, js never stops drawing (its workers
+        and spinner), so the wait is short and the cases sync on what
+        their checks look for."""
+        self.term.quiet(gap_ms, min(timeout, HAMMERED_SETTLE_S) if self.condition == "hammered" else timeout)
 
     def clear(self) -> None:
         """An empty input line, the screen quiet."""
@@ -180,7 +184,7 @@ class Session:
         """ms from ``sent`` to the last byte of the output burst it caused
         (no byte for GAP_MS ends it)."""
         last = None
-        deadline = time.monotonic() + WAIT_S
+        deadline = time.monotonic() + (HAMMERED_SETTLE_S if self.condition == "hammered" else WAIT_S)
         while time.monotonic() < deadline:
             chunk = self.term._next(time.monotonic() + (GAP_MS / 1000 if last else WAIT_S))
             if chunk is None:
@@ -190,10 +194,24 @@ class Session:
         return None if last is None else self.js_ms(sent, last)
 
     def line(self, text: str, holds: Callable[[Screen], bool] | None = None) -> float | None:
-        """``text`` typed (untimed), then Enter timed."""
+        """``text`` typed (untimed), then Enter timed. A timed line is
+        preceded by a marker line of its own (untimed), so an output that
+        fills the screen the way the last sample's did still reads as new."""
+        if holds is not None and at_prompt(self.screen):
+            self.marker()
         self.clear()
         self.type(text)
         return self.key("\r", holds, label=text[:40])
+
+    def marker(self) -> None:
+        """A line on the screen no sample drew: js's notice for an unknown
+        command, which does nothing else."""
+        tag = self.token()
+        self.clear()
+        self.type(f"/zz-jsmark-{tag}")
+        self.term.send("\r", "marker")
+        self.term.wait(lambda sc: sc.contains(f"zz-jsmark-{tag}") and input_text(sc) == "", since=0, timeout=WAIT_S)
+        self.settle(30, 2)
 
     def stream(self, prompt: str) -> list[float]:
         """Each tagged chunk of a streamed answer: ms from the model sending
@@ -279,7 +297,7 @@ def holds_after(holds, before: Snapshot, screen: Screen) -> bool:
 # ------------------------------------------------------------------ predicates
 
 def at_prompt(screen: Screen) -> bool:
-    row = screen.cursor[1]
+    row = min(screen.cursor[1], len(screen.lines) - 1)
     return screen.lines[row].lstrip().startswith(PROMPT) or any(line.lstrip().startswith(PROMPT)
                                                                  for line in screen.lines[-4:])
 
@@ -388,7 +406,7 @@ def edit_cases(sf: dict) -> list[ReplCase]:
                         samples=1))
     out += [
         K("typing-burst", "burst-60", "x" * 60, input_is("x" * 60)),
-        K("typing-burst", "burst-500", "y" * 500, lambda s, b: len(input_text(s)) >= 200 or "y" * 50 in s.text()),
+        K("typing-burst", "burst-500", "y" * 500, lambda s, b: s.text().count("y") >= "\n".join(b.lines).count("y") + 500),
         ReplCase("typing-burst", "held-key", lambda s: _held(s), samples=2),
     ]
     for name, data in (("left", "\x1b[D"), ("right", "\x1b[C"), ("char-back", "\x02"), ("char-forward", "\x06"),
@@ -588,8 +606,9 @@ def _interrupted(s: Session) -> None:
 def help_cases(sf: dict) -> list[ReplCase]:
     out = [L("help", "commands", "/help", shows("/" + list(sf["commands"].values())[-1].split()[0])),
            L("help", "window", "/help window", output_changed(), covers={"command": ["help"]})]
+    # /help VERB prints the command list (help has no page per command): the verb's line is in it
     for verb, usage in sf["commands"].items():
-        out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", output_changed(),
+        out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", shows("/" + usage.split()[0]),
                      samples=HELP_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
         needle = info["doc"][:40] if info["doc"] else key
@@ -628,7 +647,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
         out.append(L("fset-and-themes", f"code-style-{slug(style)}", f"/set CODE_STYLE {style}", c))
     out += [
         L("session-commands", "session", "/session", c, covers={"command": ["session"]},
-          reset=lambda s: (s.term.send("\x1b"), s.settle(50, 2))),
+          reset=_escape),
         L("session-commands", "name", "/name jsmark-named-chat", c, covers={"command": ["name"]}),
         L("session-commands", "turns", "/turns", c, covers={"command": ["turns"]}),
         L("session-commands", "cost", "/cost", c, covers={"command": ["cost"]}),
@@ -644,7 +663,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("model-commands", "model-set", "/model fake", c),
         L("model-commands", "models", "/models", c, covers={"command": ["models"]}, reset=_escape),
         L("model-commands", "pick-model", "/pick-model", c, covers={"command": ["pick-model"]},
-          reset=lambda s: (s.term.send("\x1b"), s.settle(50, 2))),
+          reset=_escape),
         L("model-commands", "provider", "/provider", c, covers={"command": ["provider"]}),
         # with no argument these clear the endpoint and key: set them to what they are
         L("model-commands", "baseurl", f"/baseurl {sf['base_url']}", c, covers={"command": ["baseurl"]}),
@@ -656,13 +675,13 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("agent-commands", "persona", "/persona", c, covers={"command": ["persona"]}),
         L("agent-commands", "tools", "/tools", c, covers={"command": ["tools"]}),
         L("agent-commands", "skill", "/skill", c, covers={"command": ["skill"]},
-          reset=lambda s: (s.term.send("\x1b"), s.settle(50, 2))),
+          reset=_escape),
         L("agent-commands", "skills", "/skills", c, covers={"command": ["skills"]}),
         L("job-commands", "jobs", "/jobs", c, covers={"command": ["jobs"]}),
         L("job-commands", "cancel", "/cancel", c, covers={"command": ["cancel"]}),
         L("job-commands", "flush", "/flush", c, covers={"command": ["flush"]}),
-        L("job-commands", "agents", "/agents", c, covers={"command": ["agents"]},
-          reset=lambda s: (s.term.send("\x17a"), s.settle(50, 2))),
+        L("job-commands", "agents", "/agents", lambda sc, b: agents_open(sc), covers={"command": ["agents"]},
+          reset=_close_agents),
         L("shell-commands", "cd", f"/cd {sf['files']}", c, covers={"command": ["cd"]}),
         L("shell-commands", "add", f"/add {sf['files']}/text-1k.txt", c, covers={"command": ["add"]}),
         L("shell-commands", "drop", f"/drop {sf['files']}/text-1k.txt", c, covers={"command": ["drop"]}),
@@ -697,63 +716,138 @@ def window_cases(sf: dict) -> list[ReplCase]:
         ReplCase("window-open-and-close", "key-kill", lambda s: (s.line("/window new", None), s.key(W + "k", c))[1],
                  covers={"action": ["window_kill"]}),
     ]
-    with_two = lambda s: (s.line("/window kill_others", None), s.line("/window new name jsmark-two", None))  # noqa: E731
-    for name, keys_ in (("next", W + "n"), ("previous", W + "p"), ("back", W + "b"), ("up", W + "u"),
-                        ("active", W + "+")):
+    with_two = _with_two
+    for name, keys_ in (("next", W + "n"), ("previous", W + "p"), ("back", W + "b"), ("up", W + "u")):
         out.append(ReplCase("window-switching", f"key-{name}", lambda s, k=keys_: (with_two(s), s.key(k, c))[1],
                             covers={"action": [f"window_{name}"]}))
+    out.append(ReplCase("window-switching", "key-active", lambda s: (_active_two(s), s.key(W + "+", on_window(2)))[1],
+                        covers={"action": ["window_active"]}))
     for n in range(1, 10):
-        out.append(ReplCase("window-switching", f"key-window-{n}", lambda s, n=n: (with_two(s), s.key(W + str(n), c))[1],
-                            covers={"action": [f"window_{n}"]}, samples=HELP_SAMPLES))
+        out.append(ReplCase("window-switching", f"key-window-{n}", lambda s, n=n: (
+            _windows(s, 10), s.line(f"/window {2 if n == 1 else 1}", None), s.key(W + str(n), on_window(n)))[2],
+            covers={"action": [f"window_{n}"]}, samples=HELP_SAMPLES))
     for op in ("next", "previous", "back", "up"):
         out.append(ReplCase("window-switching", f"op-{op}", lambda s, op=op: (with_two(s), s.line(f"/window {op}", c))[1],
                             covers={"op": [op]}))
     out += [
         ReplCase("window-switching", "goto", lambda s: (with_two(s), s.line("/window goto 1", c))[1], covers={"op": ["goto"]}),
-        ReplCase("window-switching", "key-goto", lambda s: (with_two(s), s.key(W + "g", c))[1],
-                 covers={"action": ["window_goto"]}, reset=lambda s: s.clear()),
-        ReplCase("window-switching", "by-number", lambda s: (with_two(s), s.line("/window refnum 1", c))[1],
+        ReplCase("window-switching", "key-goto", lambda s: (with_two(s), s.key(W + "g", changed()))[1],
+                 covers={"action": ["window_goto"]}, reset=_escape),
+        ReplCase("window-switching", "by-number", lambda s: (with_two(s), s.line("/window refnum 1", on_window(1)))[1],
                  covers={"op": ["refnum"]}),
-        ReplCase("window-switching", "by-name", lambda s: (with_two(s), s.line("/window refnum jsmark-two", c))[1]),
+        ReplCase("window-switching", "by-name", lambda s: (with_two(s), s.line("/window 1", None),
+                                                            s.line("/window refnum jsmark-two", on_window(2)))[2]),
     ]
-    for op in ("show", "hide", "hide_others", "swap", "grow", "shrink", "size", "balance"):
-        arg = {"show": " 2", "swap": " 2", "grow": " 3", "shrink": " 3", "size": " 10"}.get(op, "")
-        out.append(ReplCase("window-splits", op, lambda s, op=op, arg=arg: _split(s, with_two, op, arg, c),
-                            covers={"op": [op]}))
-    out.append(ReplCase("window-splits", "key-hide", lambda s: (with_two(s), s.line("/window show 2", None),
-                                                                s.key(W + "h", c))[2], covers={"action": ["window_hide"]}))
+    # each split op from a state it changes: two windows with rows of their own
+    splits = {
+        "show": lambda s: (_two_filled(s), s.line("/window 2", None), s.line("/window hide", None),
+                           s.line("/window show 2", c))[3],
+        "hide": lambda s: (_two_filled(s), s.line("/window hide", c))[1],
+        "hide_others": lambda s: (_two_filled(s), s.line("/window hide_others", c))[1],
+        "swap": lambda s: (_two_filled(s), s.line("/window 2", None), s.line("/window hide", None),
+                           s.line("/window swap 2", c))[3],
+        "grow": lambda s: (_two_filled(s), s.line("/window grow 3", c))[1],
+        "shrink": lambda s: (_two_filled(s), s.line("/window shrink 3", c))[1],
+        "size": lambda s: (_two_filled(s), s.line("/window size 8", c))[1],
+        "balance": lambda s: (_two_filled(s), s.line("/window grow 6", None), s.line("/window balance", c))[2],
+    }
+    for op, run in splits.items():
+        out.append(ReplCase("window-splits", op, run, covers={"op": [op]}))
+    out.append(ReplCase("window-splits", "key-hide", lambda s: (_two_filled(s), s.key(W + "h", c))[1],
+                        covers={"action": ["window_hide"]}))
     out += [
         ReplCase("window-list", "list", lambda s: (with_two(s), s.line("/window list", c))[1], covers={"op": ["list"]}),
-        ReplCase("window-list", "key-list", lambda s: (with_two(s), s.key(W + "l", c))[1], covers={"action": ["window_list"]}),
+        ReplCase("window-list", "key-list", lambda s: (with_two(s), s.marker(), s.key(W + "l", c))[2],
+                 covers={"action": ["window_list"]}),
         ReplCase("window-list", "keys", lambda s: s.line("/window keys", c), covers={"op": ["keys"]}),
-        ReplCase("window-list", "key-keys", lambda s: s.key(W + "?", c), covers={"action": ["window_keys"]}),
-        ReplCase("window-list", "name", lambda s: (with_two(s), s.line("/window name jsmark-renamed", c))[1],
+        ReplCase("window-list", "key-keys", lambda s: (s.marker(), s.key(W + "?", c))[1], covers={"action": ["window_keys"]}),
+        ReplCase("window-list", "name", lambda s: (with_two(s), _silent(s, f"/window name jsmark-renamed-{s.token()}",
+                                                                         lambda sc, line: line.split()[-1] in sc.text()))[1],
                  covers={"op": ["name"]}),
-        ReplCase("window-list", "number", lambda s: (with_two(s), s.line("/window number 5", c))[1],
+        ReplCase("window-list", "number", lambda s: (with_two(s), s.line("/window number 5", on_window(5)))[1],
                  covers={"op": ["number"]}),
-        ReplCase("window-list", "move", lambda s: (with_two(s), s.line("/window show 2", None),
-                                                   s.line("/window move 1", c))[2], covers={"op": ["move"]}),
+        ReplCase("window-list", "move", lambda s: (_two_filled(s), s.line("/window move 1", c))[1], covers={"op": ["move"]}),
         ReplCase("window-list", "help", lambda s: s.line("/window help", c), covers={"op": ["help"]}),
         ReplCase("window-list", "overview-32", lambda s: (_windows(s, 32), s.line("/window list", c))[1], samples=2),
         ReplCase("many-windows", "list-100", lambda s: (_windows(s, 100), s.line("/window list", c))[1], samples=2),
-        ReplCase("many-windows", "switch-100", lambda s: (_windows(s, 100), s.line("/window refnum 99", c))[1], samples=2),
-        ReplCase("many-windows", "next-100", lambda s: (_windows(s, 100), s.key(W + "n", c))[1], samples=2),
+        ReplCase("many-windows", "switch-100", lambda s: (_windows(s, 100), s.line("/window refnum 99", on_window(99)))[1],
+                 samples=2),
+        ReplCase("many-windows", "next-100", lambda s: (_windows(s, 100), s.key(W + "n", on_window(2)))[1], samples=2),
     ]
     return out
 
 
-def _split(s: Session, with_two, op: str, arg: str, holds) -> float | None:
-    """Two windows, both on screen unless the op is the one that shows, then the op."""
-    with_two(s)
+STATUS_WINDOW = re.compile(r"^\[\d\d:\d\d\] \[(\d+)\]")
+
+
+def current_window(screen: Screen) -> int | None:
+    """The window the status bar says is current."""
+    for line in reversed(screen.lines):
+        found = STATUS_WINDOW.match(line.strip())
+        if found:
+            return int(found[1])
+    return None
+
+
+def on_window(n: int) -> Callable:
+    return lambda screen, before: current_window(screen) == n
+
+
+def _one_window(s: Session) -> None:
+    """Back to the main conversation alone on screen: every later case
+    draws in the whole screen."""
     s.line("/window 1", None)
-    if op != "show":
-        s.line("/window show 2", None)
-    return s.line(f"/window {op}{arg}", holds)
+    s.line("/window kill_others", None)
+    s.windows_open, s.windows_known = 1, True
+
+
+def _with_two(s: Session) -> None:
+    """Window 1 and a new window 2 (current), nothing else open."""
+    s.line("/window kill_others", None)
+    s.line("/window new name jsmark-two", None)
+    s.windows_open, s.windows_known = 2, True
+
+
+def _two_filled(s: Session) -> None:
+    """Two windows on screen, each with rows of output, window 1 current."""
+    _with_two(s)
+    tag = s.token()
+    s.turn(f"jsmark:answer n=12 tag={tag}", shows(f"{tag}-end"))
+    s.idle_prompt()
+    s.line("/window 1", None)
+    s.line("/help", None)
+
+
+def _active_two(s: Session) -> None:
+    """Window 2 with output since it was last current, window 1 current."""
+    _with_two(s)
+    tag = s.token()
+    s.term.send(f"jsmark:answer n=3 rate=5 tag={tag}\r", "start")
+    s.settle(100, 2)
+    s.line("/window 1", None)
+    s.term.wait(lambda sc: sc.contains(f"{tag}-end"), since=0, timeout=WAIT_S)
+    s.settle(60, 2)
+
+
+def _silent(s: Session, line: str, verify: Callable) -> float | None:
+    """An op that draws nothing: timed from Enter to the prompt back and
+    empty, then checked untimed in /window list."""
+    s.clear()
+    s.type(line)
+    ms = s.key("\r", lambda sc, b: input_text(sc) == "")
+    s.line("/window list", None)
+    if not verify(s.screen, line):
+        raise WrongResult(f"{line!r} left no trace in /window list")
+    return ms
 
 
 def _windows(s: Session, count: int) -> None:
-    """``count`` windows open (made once a session, untimed)."""
+    """Exactly ``count`` windows open, window 1 current (untimed)."""
     have = getattr(s, "windows_open", 1)
+    if have > count or not getattr(s, "windows_known", False):
+        s.line("/window kill_others", None)
+        have = 1
+    s.windows_known = True
     for _ in range(have, count):
         s.term.send("/window new\r", "new window")
         s.settle(20, 2)
@@ -852,13 +946,13 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("pickers", "model-move", lambda s: (s.line("/pick-model", None), s.key("\x1b[B", c))[1], reset=_escape),
         ReplCase("pickers", "skill-open", lambda s: s.line("/skill", c), reset=_escape),
         ReplCase("pickers", "skill-move", lambda s: (s.line("/skill", None), s.key("\x1b[B", c))[1], reset=_escape),
-        ReplCase("agents-view", "open", lambda s: s.key("\x17a", c), covers={"action": ["agents"]},
-                 reset=lambda s: (s.term.send("\x17a"), s.settle(50, 2))),
-        ReplCase("agents-view", "with-32", lambda s: (_agents(s, 32), s.key("\x17a", c))[1],
-                 reset=lambda s: (s.term.send("\x17a"), s.settle(50, 2)), samples=2),
-        ReplCase("agents-view", "move", lambda s: (s.term.send("\x17a"), s.settle(50, 2), s.key("\x1b[B", c))[2],
-                 reset=lambda s: (s.term.send("\x17a"), s.settle(50, 2))),
-        ReplCase("agents-view", "close", lambda s: (s.term.send("\x17a"), s.settle(50, 2), s.key("\x17a", c))[2]),
+        ReplCase("agents-view", "open", lambda s: (_close_agents(s), s.key("\x17a", lambda sc, b: agents_open(sc)))[1], covers={"action": ["agents"]},
+                 reset=_close_agents),
+        ReplCase("agents-view", "with-32", lambda s: (_agents(s, 32), _close_agents(s), s.key("\x17a", lambda sc, b: agents_open(sc)))[2],
+                 reset=_close_agents, samples=2),
+        ReplCase("agents-view", "move", lambda s: (_agents(s, 32), _open_agents(s), s.key("\x1b[B", c))[2],
+                 reset=_close_agents),
+        ReplCase("agents-view", "close", lambda s: (_open_agents(s), s.key("\x17a", lambda sc, b: not agents_open(sc)))[1]),
         ReplCase("agents-view", "complete-key", lambda s: (s.clear(), s.type("/hel"), s.key("\t", c))[2],
                  covers={"action": ["complete"]}, reset=lambda s: (s.term.send("\x1b"), s.clear())),
     ]
@@ -908,6 +1002,28 @@ def _escape(s: Session) -> None:
     s.term.wait(at_prompt, since=0, timeout=5)
     s.settle(50, 2)
     s.clear()
+
+
+AGENTS_VIEW = "enter open/fold"      # the agents view's key line
+
+
+def agents_open(screen: Screen) -> bool:
+    return screen.contains(AGENTS_VIEW)
+
+
+def _open_agents(s: Session) -> None:
+    if not agents_open(s.screen):
+        s.term.send("\x17a", "agents")
+        s.term.wait(agents_open, since=0, timeout=5)
+    s.settle(50, 2)
+
+
+def _close_agents(s: Session) -> None:
+    """Close the agents view (its key toggles it): the prompt back."""
+    if agents_open(s.screen):
+        s.term.send("\x17a", "agents")
+        s.term.wait(lambda sc: not agents_open(sc), since=0, timeout=5)
+    s.settle(50, 2)
 
 
 def _chatted(s: Session, turns: int = 4) -> None:
@@ -1121,6 +1237,14 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
 
 
 def _sample(session: Session, case: ReplCase) -> tuple[list[float], str]:
+    try:
+        return _samples(session, case)
+    finally:
+        if case.test.startswith(("window-", "many-windows")) and session.term.alive():
+            _one_window(session)
+
+
+def _samples(session: Session, case: ReplCase) -> tuple[list[float], str]:
     samples: list[float] = []
     session.term.mark(case.id)
     for _ in range(case.samples):
@@ -1135,6 +1259,8 @@ def _sample(session: Session, case: ReplCase) -> tuple[list[float], str]:
                 recover(session)
             return samples, f"raised {type(exc).__name__}: {exc}"[:300]
         finally:
+            if case.test == "window-open-and-close":
+                session.windows_known = False      # how many windows it left is not tracked
             if case.reset is not None and session.term.alive():
                 try:
                     case.reset(session)
