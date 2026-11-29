@@ -484,7 +484,8 @@ def _still_archived(path: Path, archived: ArchivedPath) -> bool:
         # Unlinking another name for the symlink changes its ctime.
         return os.readlink(path) == archived.content and _stamp(path.lstat()) == stamp
     if archived.content is None:
-        return info.st_ctime_ns == archived.info.st_ctime_ns
+        # Claiming a FIFO changes ctime but leaves its identity and mode intact.
+        return stat.S_ISFIFO(info.st_mode)
     # Unlinking one hard link changes the others' ctime too. Compare the
     # bytes with the tar member and use ctime to detect edits during the read.
     with _open_for_check(path) as stream:
@@ -496,6 +497,34 @@ def _still_archived(path: Path, archived: ArchivedPath) -> bool:
     current = path.lstat()
     return (digest.digest() == archived.content
             and (_stamp(current), current.st_ctime_ns) == (stamp, info.st_ctime_ns))
+
+
+def _claim_and_remove(path: Path, archived: ArchivedPath) -> Path | None:
+    """Verify and unlink the entry moved to a private directory on the same filesystem."""
+    staging = Path(tempfile.mkdtemp(prefix=".js-archive-", dir=path.parent))
+    claimed = staging / path.name
+    try:
+        try:
+            path.rename(claimed)
+        except FileNotFoundError:
+            return None
+        if _still_archived(claimed, archived):
+            claimed.unlink()
+            return None
+        if not stat.S_ISDIR(claimed.lstat().st_mode):
+            try:
+                os.link(claimed, path, follow_symlinks=False)
+            except FileExistsError:
+                pass
+            else:
+                claimed.unlink()
+                return path
+        return claimed
+    finally:
+        if os.path.lexists(claimed):
+            msgs.warn(msgs.INIT_HOME_CLAIM_KEPT, path=path, claimed=claimed)
+        else:
+            staging.rmdir()
 
 
 def remove_archived(moved: Path, held: dict[str, ArchivedPath]) -> list[Path]:
@@ -513,10 +542,9 @@ def remove_archived(moved: Path, held: dict[str, ArchivedPath]) -> list[Path]:
         for name in files + [d for d in dirs if Path(top, d).is_symlink()]:
             path = Path(top, name)
             archived = held.get(_member(moved, path))
-            if archived is not None and _still_archived(path, archived):
-                path.unlink()
-            else:
-                left.append(path)
+            remaining = path if archived is None else _claim_and_remove(path, archived)
+            if remaining is not None:
+                left.append(remaining)
         directory = Path(top)
         member = _member(moved, directory)
         if member not in removable_dirs:

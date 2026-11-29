@@ -577,7 +577,7 @@ def test_archive_remains_recoverable_if_public_path_changes(where, monkeypatch, 
 
     def change_archive_after_first_removal(path, *args, **kwargs):
         unlink(path, *args, **kwargs)
-        if path == moved / "etc" / "other":
+        if path.name == "other" and path.parent.parent == moved / "etc":
             change_archive()
 
     def change_archive_after_final_read(path, **kwargs):
@@ -684,3 +684,99 @@ def test_directory_mtime_changed_before_cleanup_is_preserved(where, monkeypatch)
     assert _init(home, "-a") == 1
     assert (moved / directory.name).stat().st_mtime_ns == timestamp + 1
     assert not (moved / "jsrc").exists()
+
+
+@pytest.mark.parametrize("kind", ["file", "symlink"])
+def test_replacement_after_archive_check_survives_cleanup(where, monkeypatch, kind):
+    work, home = where
+    assert _init(home) == 0
+    (home / "victim").write_bytes(b"archived")
+    victim = _moved(home) / "victim"
+    replacement = work / "replacement"
+    if kind == "symlink":
+        replacement.symlink_to("new target")
+    else:
+        replacement.write_bytes(b"unarchived")
+    check = init_home._still_archived
+    _answer(monkeypatch, "yes\n")
+
+    def replace_after_check(path, archived):
+        result = check(path, archived)
+        if path.name == victim.name:
+            assert result
+            replacement.replace(victim)
+        return result
+
+    monkeypatch.setattr(init_home, "_still_archived", replace_after_check)
+
+    result = _init(home, "-a")
+
+    if kind == "symlink":
+        assert os.readlink(victim) == "new target"
+    else:
+        assert victim.read_bytes() == b"unarchived"
+    assert result == 1
+
+
+@pytest.mark.parametrize("outcome", ["restore", "conflict", "check error", "restore error"])
+def test_entry_replaced_before_claim_is_restored_or_retained(where, monkeypatch, outcome):
+    work, home = where
+    assert _init(home) == 0
+    (home / "victim").write_bytes(b"archived")
+    moved = _moved(home)
+    victim = moved / "victim"
+    replacement = work / "replacement"
+    replacement.write_bytes(b"unarchived")
+    rename = Path.rename
+    check = init_home._still_archived
+    link = os.link
+    _answer(monkeypatch, "yes\n")
+
+    def replace_at_claim(path, destination):
+        if path == victim:
+            replacement.replace(victim)
+        return rename(path, destination)
+
+    def check_claimed(path, archived):
+        if path.name == victim.name:
+            if outcome == "conflict":
+                victim.symlink_to("new occupant")
+            if outcome == "check error":
+                raise OSError("claim read failed")
+        return check(path, archived)
+
+    def restore_claimed(src, dst, *args, **kwargs):
+        if dst == victim and outcome == "restore error":
+            raise PermissionError("claim restore failed")
+        return link(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "rename", replace_at_claim)
+    monkeypatch.setattr(init_home, "_still_archived", check_claimed)
+    monkeypatch.setattr(os, "link", restore_claimed)
+
+    assert _init(home, "-a") == 1
+
+    claims = list(moved.glob(".js-archive-*/victim"))
+    if outcome == "restore":
+        assert claims == []
+        assert victim.read_bytes() == b"unarchived"
+    else:
+        claimed, = claims
+        assert claimed.read_bytes() == b"unarchived"
+        if outcome == "conflict":
+            assert os.readlink(victim) == "new occupant"
+        else:
+            assert not victim.exists()
+
+
+def test_archive_removes_unchanged_fifo_after_claim(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    os.mkfifo(home / "pipe")
+    moved = _moved(home)
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 0
+    assert not moved.exists()
+    with tarfile.open(init_home.tarball_name(moved, home.parent), "r:gz") as tar:
+        assert tar.getmember(f"{moved.name}/pipe").isfifo()
