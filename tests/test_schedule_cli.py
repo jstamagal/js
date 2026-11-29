@@ -153,6 +153,42 @@ def test_systemd_removal_clears_enablement_even_without_the_timer_file(machine, 
     ]
 
 
+@pytest.mark.parametrize("enabled_at_start", [True, False])
+@pytest.mark.parametrize("stop_status", [0, 5, 1])
+def test_service_only_removal_retries_after_enablement_disappears(
+        machine, monkeypatch, enabled_at_start, stop_status):
+    _systemd(machine)
+    assert _js("rotate") == 0
+    timer = _units() / "js-rotate.timer"
+    service = timer.with_suffix(".service")
+    timer.unlink()
+    enabled = _units() / "timers.target.wants" / timer.name
+    if enabled_at_start:
+        enabled.parent.mkdir()
+        enabled.symlink_to(timer)
+
+    original = schedule_cli._run
+
+    def manager(argv, **kwargs):
+        if argv[2] == "disable":
+            if enabled.is_symlink():
+                enabled.unlink()
+                return subprocess.CompletedProcess(argv, 1, b"", b"implicit reload failed")
+            return subprocess.CompletedProcess(argv, 1, b"", b"unit file does not exist")
+        if argv[2] == "stop":
+            return subprocess.CompletedProcess(argv, stop_status, b"", b"stop result")
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(schedule_cli, "_run", manager)
+    if enabled_at_start:
+        assert _js("--remove", "rotate") == 1
+        assert service.exists() and not enabled.is_symlink()
+    assert _js("--remove", "rotate") == (1 if stop_status == 1 else 0)
+    assert service.exists() == (stop_status == 1)
+    if stop_status != 1:
+        assert _calls(machine)[-1] == "--user daemon-reload"
+
+
 @pytest.mark.parametrize("command", ["disable", "daemon-reload"])
 def test_systemd_remove_reports_manager_failure(machine, monkeypatch, capsys, command):
     _systemd(machine)

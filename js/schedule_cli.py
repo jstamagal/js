@@ -233,8 +233,11 @@ def systemd_has(job: Job) -> bool:
     return _units(job)[1].is_file()
 
 
-def _systemctl(*args: str) -> None:
+def _systemctl(*args: str, missing_unit_ok: bool = False) -> None:
     done = _run(["systemctl", "--user", *args])
+    # systemctl maps the manager's NoSuchUnit response to EXIT_NOTINSTALLED (5).
+    if missing_unit_ok and done.returncode == 5:
+        return
     if done.returncode != 0:
         raise ScheduleError(msgs.SCHEDULE_COMMAND_FAILED.text(
             command="systemctl --user " + " ".join(args),
@@ -259,7 +262,12 @@ def systemd_remove(job: Job) -> bool:
     pending = timer.with_suffix(".reload-pending")
     if timer.exists() or service.exists():
         if executable("systemctl") is not None:
-            _systemctl("disable", "--now", timer.name)
+            enabled = timer.parent / "timers.target.wants" / timer.name
+            if timer.exists() or enabled.is_symlink():
+                _systemctl("disable", "--now", timer.name)
+            else:
+                # A previous disable may have unlinked the timer before its reload failed.
+                _systemctl("stop", timer.name, missing_unit_ok=True)
             pending.touch()
         for each in (timer, service):
             each.unlink(missing_ok=True)
