@@ -193,27 +193,58 @@ def test_undo_keeps_every_snapshot(tmp_path):
     assert again.count(target) == 150
 
 
-@pytest.mark.parametrize("operation", ["pread", "fsync"])
-def test_failed_undo_index_update_removes_its_copy_and_keeps_local_snapshot(tmp_path, monkeypatch, operation):
+@pytest.mark.parametrize("operation", ["pread", "write", "fsync"])
+@pytest.mark.parametrize("rollback_fails", [False, True])
+def test_failed_undo_index_update_keeps_the_snapshot_without_an_orphan(tmp_path, monkeypatch,
+                                                                     operation, rollback_fails):
     chat = _chat()
     target = tmp_path / "file"
     store = undo.UndoStore()
     store.attach(chat.parent)
     index = chat.parent / paths.UNDO_INDEX
-    index.write_bytes(b"{}\n")
+    store.record(target, b"older")
+    before = index.read_bytes()
     original = getattr(os, operation)
+    partial_written = False
 
     def fail_index_operation(fd, *args):
-        if os.path.samestat(os.fstat(fd), index.stat()):
-            raise OSError("injected index failure")
-        return original(fd, *args)
+        nonlocal partial_written
+        if not os.path.samestat(os.fstat(fd), index.stat()):
+            return original(fd, *args)
+        if operation == "write" and not partial_written:
+            partial_written = True
+            return original(fd, args[0][:5])
+        raise OSError("injected index failure")
 
-    monkeypatch.setattr(os, operation, fail_index_operation)
-    store.record(target, b"original")
-    assert index.read_bytes() == b"{}\n"
-    assert not any(p.is_file() for p in (chat.parent / paths.UNDO_DIR).rglob("*"))
+    def fail_truncate(fd, size):
+        raise OSError("injected truncate failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, operation, fail_index_operation)
+        if rollback_fails:
+            patch.setattr(os, "ftruncate", fail_truncate)
+        store.record(target, b"original")
+
+    assert any("injected index failure" in notice for notice in store.consume_notices())
+    copies = [p.read_bytes() for p in (chat.parent / paths.UNDO_DIR).rglob("*") if p.is_file()]
+    if operation == "fsync" and rollback_fails:
+        # The complete record survived. Its bytes can be recovered after reopening.
+        assert sorted(copies) == [b"older", b"original"]
+        assert store.count(target) == 2
+        store.attach(chat.parent)
+    else:
+        assert copies == [b"older"]
+        if operation != "write" or not rollback_fails:
+            assert index.read_bytes() == before
+
     with store.restoring(target) as entry:
         assert entry == (True, b"original")
+    assert store.record(target, b"latest") == ("3" if len(copies) == 2 else "2")
+    with store.restoring(target) as entry:
+        assert entry == (True, b"latest")
+    with store.restoring(target) as entry:
+        assert entry == (True, b"older")
+    assert store.count(target) == 0
 
 
 def test_an_append_after_a_torn_undo_index_line_survives_reopen(tmp_path):
@@ -356,12 +387,19 @@ def test_hash_guard_does_not_recreate_a_file_removed_by_undo(tmp_path, append):
     assert context.undo.count(target) == 0
 
 
-def test_guarded_write_in_a_different_process_waits_for_undo(tmp_path, monkeypatch):
-    target = tmp_path / "file"
+@pytest.mark.parametrize("directory", [False, True])
+def test_guarded_write_in_a_different_process_waits_for_undo(tmp_path, monkeypatch, directory):
+    lock_base = tmp_path / "lock-base"
+    lock_base.mkdir()
+    monkeypatch.setattr(oslock, "_EDIT_LOCK_BASE", lock_base)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    target = tree / "file"
+    restored = tree if directory else target
     context = ToolContext(cwd=tmp_path)
     context.configure_snapshot_store(_chat())
     target.write_text("before")
-    context.snapshot(target)
+    context.snapshot(restored)
     target.write_text("after")
     expected = fs.file_bytes.hash_bytes(b"after")
     restoring, proceed = threading.Event(), threading.Event()
@@ -370,17 +408,24 @@ def test_guarded_write_in_a_different_process_waits_for_undo(tmp_path, monkeypat
     def pause_restore(*args):
         restoring.set()
         assert proceed.wait(5)
+        if directory:
+            # Exercise publication without requiring filesystem rename exchange.
+            tree.rename(tmp_path / "displaced")
         return put_in_place(*args)
 
     monkeypatch.setattr(fs, "_put_in_place", pause_restore)
-    with ThreadPoolExecutor(1) as pool:
-        undoing = pool.submit(fs.undo, str(target), context=context)
+    with ThreadPoolExecutor(2) as pool:
+        undoing = pool.submit(fs.undo, str(restored), context=context)
         try:
             assert restoring.wait(5)
             child = _child(f"""
+                import os
                 from pathlib import Path
-                from js import paths, session_store
+                from js import oslock, paths, session_store
                 from js.toolkit import ToolContext, fs
+                os.environ.pop("XDG_RUNTIME_DIR", None)
+                os.environ["TMPDIR"] = {str(tree)!r}
+                oslock._EDIT_LOCK_BASE = Path({str(lock_base)!r})
                 target = Path({str(target)!r})
                 writer = ToolContext(cwd=target.parent)
                 writer.configure_snapshot_store(session_store.claim(paths.sessions_root() / "-other", "repl"))
@@ -388,6 +433,10 @@ def test_guarded_write_in_a_different_process_waits_for_undo(tmp_path, monkeypat
                 print(fs.write(str(target), "stale", overwrite=True, expected_hash={expected!r}, context=writer))
             """)
             assert not select.select([child.stdout], [], [], 0.1)[0]
+            unrelated = tmp_path / "other" / "file"
+            independent = pool.submit(fs.write, str(unrelated), "independent", context=ToolContext(cwd=tmp_path))
+            independent.result(timeout=2)
+            assert unrelated.read_text() == "independent"
         finally:
             proceed.set()
         undoing.result(timeout=5)
@@ -506,6 +555,7 @@ def test_a_directory_restore_that_fails_leaves_the_current_tree_whole(tmp_path, 
     assert {p.name: p.read_text() for p in tree.iterdir()} == {"a.txt": "new a", "b.txt": "new b"}
     assert context.undo.count(tree) == 1
     monkeypatch.undo()
+    tree.rename(tree.with_name("changed-tree"))
     assert fs.undo(str(tree), context=context).startswith("restored directory")
     assert {p.name: p.read_text() for p in tree.iterdir()} == {"a.txt": "old a"}
     assert not [p for p in tree.parent.iterdir() if ".undo" in p.name]
@@ -534,7 +584,7 @@ def test_an_open_chat_reads_its_images_with_the_cache_gone(tmp_path):
 
 
 @pytest.mark.parametrize("rotated", [False, True])
-def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path, rotated):
+def test_a_branch_carries_its_referenced_artifacts_and_leaves_control_files(tmp_path, rotated):
     data = b"\x89PNG" + os.urandom(16)
     part = media.store(data, "image/png")
     parent = _chat()
@@ -543,12 +593,20 @@ def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path, rotate
     spilled = parent.parent / paths.TOOL_RESULTS_DIR / "result-1.txt"
     spilled.parent.mkdir()
     spilled.write_text("the whole result")
+    plan = paths.plans_dir(parent.parent) / "fix-v1.md"
+    plan.parent.mkdir()
+    plan.write_text("parent plan")
+    index = parent.parent / paths.UNDO_INDEX
+    index.write_text("parent undo history")
+    alias = plan.parent / "alias"
+    alias.symlink_to(index)
     memory.append_message(parent, {"role": "user", "content": "look", "media": [part]})
     memory.append_message(parent, {"role": "assistant", "content": "",
                                    "tool_calls": [{"id": "c1", "type": "function",
                                                    "function": {"name": "shell", "arguments": "{}"}}]})
     memory.append_message(parent, {"role": "tool", "tool_call_id": "c1", "name": "shell",
-                                   "content": f"spilled to {spilled}\nworkspace record: {workspace_record}"})
+                                   "content": (f"spilled to {spilled}\nplan: `{plan}`\nworkspace: {workspace_record}"
+                                               f"\nundo: {index}\nalias: {alias}")})
     assert str(parent.parent) not in parent.read_text()
     memory.append_message(parent, {"role": "user", "content": "go on"})
     assert f"{paths.CHAT_TOKEN}/{paths.WORKSPACE_FILE}" in parent.read_text()
@@ -557,11 +615,15 @@ def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path, rotate
         for path in rotate.chat_files(parent):
             archive.archive_file(path, "xz")
         assert archive.is_archived(spilled)
+        assert archive.is_archived(plan)
 
     branch = session_catalog.branch_session(parent, last, cwd=tmp_path)
 
     assert archive.is_archived(spilled) == rotated
     assert not (branch.parent / paths.WORKSPACE_FILE).exists()
+    assert not (branch.parent / paths.UNDO_INDEX).exists()
+    assert not (paths.plans_dir(branch.parent) / alias.name).is_symlink()
+    assert not (paths.plans_dir(branch.parent) / alias.name).exists()
     assert session_store.work_dir("agent", branch) != workspace
     image = paths.image_path(branch.parent, part["sha256"])
     assert image.stat().st_ino == paths.image_path(parent.parent, part["sha256"]).stat().st_ino
@@ -570,6 +632,12 @@ def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path, rotate
     replayed = memory.load_replay_messages(branch)
     tool = next(message for message in replayed if message["role"] == "tool")
     assert tool["content"].splitlines()[0] == f"spilled to {copied}"
+    branch_plan = paths.plans_dir(branch.parent) / plan.name
+    assert f"plan: `{branch_plan}`" in tool["content"]
+    assert branch_plan.read_text() == "parent plan"
+    branch_plan.write_text("branch plan")
+    with archive.open_read(plan) as original:
+        assert original.read() == "parent plan"
 
 
 # --- /wipe, workspaces, names --------------------------------------------------------

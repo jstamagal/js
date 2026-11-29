@@ -253,9 +253,14 @@ class UndoStore:
                 view = view[written:]
             os.fsync(fd)
         except OSError:
+            may_be_indexed = False
             if rollback_size is not None:
-                os.ftruncate(fd, rollback_size)
-            if new_copy is not None:
+                try:
+                    os.ftruncate(fd, rollback_size)
+                except OSError:
+                    # A complete JSON record may parse even without its newline.
+                    may_be_indexed = len(view) <= 1
+            if new_copy is not None and not may_be_indexed:
                 with suppress(OSError):
                     _remove_copy(new_copy)
             raise
@@ -371,7 +376,16 @@ class UndoStore:
                     line.update(kind="unavailable", reason=str(snapshot["reason"]))
                 else:
                     raise ValueError("unsupported snapshot kind")
-                self._write_line(index, line, new_copy=copy)
+                try:
+                    self._write_line(index, line, new_copy=copy)
+                except OSError as exc:
+                    # If the complete record survived rollback, use that entry
+                    # once instead of also adding an in-memory duplicate.
+                    with suppress(OSError):
+                        if line in self._lines():
+                            self._notice(f'could not sync undo snapshot for {path}: {exc}')
+                            return entry_id
+                    raise
         except OSError as exc:
             self._notice(f'could not persist undo snapshot for {path}: {exc}')
             return _LocalEntry(snapshot, taken.timestamp(), preceding_id)

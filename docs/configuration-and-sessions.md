@@ -448,9 +448,11 @@ its `undo.jsonl`, held through snapshot and edit or through selection, restore
 and consumption; its `workspace` record, held while an opener claims and publishes
 a workspace; and the home's `var/sessions/`, held shared by every process
 that starts a chat, for as long as it runs.
-File edits and undo also lock their paths through validation and mutation.
-Those locks use directories in the user's runtime area, shared across chats
-and independent of the undo index.
+File edits and undo lock each edited path exclusively and its ancestors
+shared through validation and mutation. This lets a directory restore wait
+for an edit inside it while edits in unrelated trees can proceed. The locks
+use a private per-user directory under `/tmp`, shared across chats and
+independent of the undo index.
 If js cannot open or lock `undo.jsonl`, it can record and restore a snapshot
 in memory. Only the process holding that snapshot can use it, and the index
 does not serialize those operations across processes.
@@ -726,8 +728,8 @@ and the `.txt` shows the message's number. The start record is not
 conversation context and the message loader ignores it. A record names a
 path inside its own chat (a spilled tool result) as `$JS_CHAT/...`, read back
 as the chat's directory, so a moved or branched chat still names its own
-copy; a branch links the images and spilled results its copied records name
-into its own directory before it writes them.
+copy. A branch carries referenced images, spilled results, plans and captures
+into its own directory before writing the records that name them.
 
 Every assistant message record carries a `stamp`: the model, provider and
 reasoning level it was written under. `/model` appends a `model_switch` record
