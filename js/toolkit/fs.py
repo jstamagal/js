@@ -753,8 +753,6 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
         data = _encode_preserving_existing_newlines(target, content)
     except (OSError, UnicodeEncodeError) as exc:
         return f"ERROR: {exc}"
-    appending = append and replacing
-    written = current + data if appending else data
     try:
         context.snapshot(target)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -762,19 +760,27 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
             with target.open("ab") as stream:
                 stream.write(data)
         else:
-            target.write_bytes(written)
+            target.write_bytes(data)
     except OSError as exc:
         return f"ERROR: {exc}"
+    written = data
+    if append:
+        try:
+            written = file_bytes.read_regular_bytes(target)
+        except OSError as exc:
+            # The append already succeeded. A retry would add the data again.
+            return f"appended {len(data)} bytes to {target} (hash unavailable: {exc})"
     _view(path=str(target), before=current.decode("utf-8", errors="replace") if replacing else None,
          after=written.decode("utf-8", errors="replace"), bytes=len(written))
     content_hash = file_bytes.hash_bytes(written)
-    if appending:
-        # Carry coverage forward when it describes the bytes we appended to.
+    if append and (replacing or written != data):
+        # Carry coverage forward only when readback confirms the old bytes
+        # and this append account for the entire observed file.
         coverage = context.reads.coverage(target)
-        if coverage.content_hash == current_hash:
+        if replacing and written == current + data and coverage.content_hash == current_hash:
             total = len(written.decode("utf-8", errors="replace").splitlines())
             old_total = len(current.decode("utf-8", errors="replace").splitlines())
-            if data and old_total < total:
+            if old_total < total:
                 coverage.ranges.append((old_total + 1, total))
             context.reads.replace(target, content_hash, coverage.ranges, total, whole_file=coverage.whole)
             context.reads.remember_content(target, content_hash, written)

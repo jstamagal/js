@@ -169,6 +169,79 @@ def test_append_keeps_changes_made_since_the_read(tmp_path):
     assert target.read_text() == "changed\nadded\n"
 
 
+def test_append_reports_observed_hash_without_granting_concurrent_coverage(tmp_path, monkeypatch):
+    target = tmp_path / "f.txt"
+    target.write_bytes("before é\r\n".encode())
+    context = ToolContext(cwd=tmp_path)
+    _read(context, target)
+    prior = context.reads.coverage(target)
+    snapshot = context.snapshot
+
+    def concurrent_append(path):
+        with path.open("ab") as stream:
+            stream.write("external Ω\r\n".encode())
+        snapshot(path)
+
+    monkeypatch.setattr(context, "snapshot", concurrent_append)
+    result = fs.write(file_path=str(target), content="added 😀\n", append=True,
+                      expected_hash=prior.content_hash, context=context)
+
+    actual = "before é\r\nexternal Ω\r\nadded 😀\r\n".encode()
+    assert target.read_bytes() == actual
+    assert fs.file_bytes.hash_bytes(actual) in result
+    assert context.reads.coverage(target) == prior
+    assert _patch(context, target, "external Ω", "changed") == "changed since read"
+
+
+def test_append_to_concurrently_created_file_does_not_grant_whole_coverage(tmp_path, monkeypatch):
+    target = tmp_path / "f.txt"
+    context = ToolContext(cwd=tmp_path)
+    monkeypatch.setattr(context, "snapshot", lambda path: path.write_bytes(b"external\n"))
+
+    result = fs.write(file_path=str(target), content="added\n", append=True, context=context)
+
+    assert target.read_bytes() == b"external\nadded\n"
+    assert fs.file_bytes.hash_bytes(target.read_bytes()) in result
+    assert _patch(context, target, "external", "changed") == "unread"
+
+
+def test_append_extends_a_partially_read_file_without_marking_unseen_tail(tmp_path):
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"seen\nunseen")
+    context = ToolContext(cwd=tmp_path)
+    _read(context, target, 1, 1)
+
+    result = fs.write(file_path=str(target), content=" joined\nnew\n", append=True, context=context)
+
+    assert target.read_bytes() == b"seen\nunseen joined\nnew\n"
+    assert fs.file_bytes.hash_bytes(target.read_bytes()) in result
+    assert _patch(context, target, "new\n", "updated\n") == "accepted"
+    assert _patch(context, target, "unseen joined\n", "changed\n") == "unseen lines"
+
+
+def test_append_readback_error_preserves_success_and_prior_coverage(tmp_path, monkeypatch):
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"before\n")
+    context = ToolContext(cwd=tmp_path)
+    _read(context, target)
+    prior = context.reads.coverage(target)
+    read_bytes = fs.file_bytes.read_regular_bytes
+
+    def cannot_read_after_append(path):
+        data = read_bytes(path)
+        if data.endswith(b"added\n"):
+            raise OSError("readback failed")
+        return data
+
+    monkeypatch.setattr(fs.file_bytes, "read_regular_bytes", cannot_read_after_append)
+    result = fs.write(file_path=str(target), content="added\n", append=True, context=context)
+
+    assert _outcome(result) == "accepted"
+    assert prior.content_hash not in result
+    assert context.reads.coverage(target) == prior
+    assert target.read_bytes() == b"before\nadded\n"
+
+
 def test_coverage_and_undo_survive_a_restart_on_the_same_session(tmp_path):
     target = tmp_path / "f.txt"
     target.write_text(_lines(10))
