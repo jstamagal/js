@@ -10,7 +10,7 @@ from js import cli
 def test_acp_forwards_run_options_with_absolute_home(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "stdin", object())
-    monkeypatch.setattr(cli._home, "note_old_layout", lambda: print("startup diagnostic"))
+    monkeypatch.setattr(cli._home, "note_old_layout", lambda strays=None: print("startup diagnostic"))
 
     def run(options):
         assert options == ["--agent", "example", "-m", "provider/model", "-r", "high",

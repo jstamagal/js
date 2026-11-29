@@ -439,7 +439,16 @@ nothing else in a home. A home in the layout before `etc/` and `var/`
 (top-level `sessions/`, `auth/`, `cache/`, `state/`, `work/` and the rest, or
 real `agents/` and `skills/` directories) is neither laid out nor read: js
 names those directories, points at `js migrate`, and stops; only `js init -b`
-and `-a`, which start a new home, and `js migrate` run in it. A home whose
+and `-a`, which start a new home, and `js migrate` run in it. A home has the
+current layout once its newest migration is complete, or, never migrated,
+once `var/` holds a record (a file outside `var/cache/` and
+`var/lib/migrate/`); a migration that stopped part way leaves it in the
+layout before until `js migrate` finishes it (`home.current_layout`). In a
+home of the current layout an old-layout directory that comes back (other
+programs still write to `~/.js/work` and `~/.js/logs`) does not stop js: one
+that holds no file is removed at start, by `rmdir` alone, and the ones that
+hold files are named in one warning and left for `js migrate`, which files
+them by the same table (`home.settle_strays`). A home whose
 `var/sessions/` holds session files of the layout before one directory per
 chat (`<project>/<id>.jsonl`) is noted on stderr.
 

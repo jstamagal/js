@@ -114,7 +114,10 @@ same names for what it has (`jsrc`, `jsrc.local`, `JS.md`, `tools.yaml`,
 `etc/agents/`, `etc/commands/`, `lib/skills/`, `bin/`, the two links). Only the
 skeleton is made at start (`paths.layout_dirs`); anything else is made by the
 code that first writes into it. A home of the layout before (`sessions/`,
-`state/`, `work/`, ... at the top) stops js at start; `js migrate`
+`state/`, `work/`, ... at the top) stops js at start; once a home has the
+current layout (`home.current_layout`), an old-layout directory that comes
+back is removed when empty and named in a warning when it holds files, and
+js starts (`home.settle_strays`); `js migrate`
 (`js/home_migrate.py`, one table of old path to new) moves it, or a project
 `.js/` of that shape, by renames, with a dry run, a journal and `--revert`.
 

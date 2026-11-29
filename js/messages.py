@@ -1411,6 +1411,9 @@ HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, wh
                                "js migrate --dry-run lists what moving it does, js migrate moves it, "
                                "and js init -b starts a new home instead.")
 HOME_PREVIOUS_LAYOUT_STOP = Message("Not starting: js reads {home} once it is migrated.")
+# Old-layout directories with files in them, in a home of the current layout.
+HOME_STRAY_DIRS = Message("js starts, but does not read the files in {dirs}: {what} of the layout before etc/ and "
+                          "var/, in a home of the current one. js migrate files them where they go now.")
 PROJECT_OLD_SHAPE = Message("{layer} is in the shape before etc/ and lib/; js does not read its agents, skills, "
                             "commands or toolbox there. js migrate {project} moves them.")
 INIT_HOME_PREVIOUS_LAYOUT = Message("Not laying out {home}: it is in the layout before etc/ and var/. js migrate "

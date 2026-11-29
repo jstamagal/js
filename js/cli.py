@@ -450,10 +450,15 @@ def _startup(command: str | None = None) -> int | None:
             return None
         msgs.warn(msgs.HOME_PREVIOUS_LAYOUT_STOP, home=_paths.home())
         return 2
+    # An old-layout directory back in a home of the current layout: gone when
+    # empty, named when it holds files.
+    strays: list[str] = []
+    with contextlib.suppress(OSError):
+        strays = _home.settle_strays()
     # Before anything reads or writes ~/.js: the skeleton of the layout is there.
     with contextlib.suppress(OSError):
         _paths.ensure_home()
-    _home.note_old_layout()
+    _home.note_old_layout(strays)
     try:
         _home.sweep_tmp()
     except (OSError, ValueError) as exc:
