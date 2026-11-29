@@ -254,7 +254,8 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
         # The config and effort are read when the line prints: the settled ones by then.
         opened["say"] = lambda: say_continue(telemetry, hint, resume_prefix=inputs.resume_prefix,
                                              agent=inputs.agent, model=resumed.model, cfg=prepared.cfg,
-                                             reasoning=prepared.effort)
+                                             reasoning=prepared.effort,
+                                             explicit_endpoint=inputs.sources.explicit_endpoint)
     return prepared
 
 
@@ -652,7 +653,7 @@ def _turn_answer(messages: list[dict]) -> str:
 
 def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str | None,
                   agent: str | None, model: str | None, cfg: Config | None = None,
-                  reasoning: str | None = None) -> None:
+                  reasoning: str | None = None, explicit_endpoint: bool = False) -> None:
     words = shlex.split(resume_prefix) if resume_prefix else ["js"]
     selected_agent = cfg.agent_id if cfg is not None else agent
     if resume_prefix is None and selected_agent and selected_agent != settings.default_value("DEFAULT_AGENT"):
@@ -660,7 +661,9 @@ def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str 
     if cfg is not None:
         saved_login = login_defaults.login_for(cfg.provider_id, cfg.provider_base_url)
         provider = providers.get_provider(cfg.provider_id)
-        if (routing.has_prefix_env_key(provider, os.environ)
+        if explicit_endpoint and cfg.provider_base_url:
+            words += ["-u", run_assembly.endpoint_resume_url(cfg)]
+        elif (routing.has_prefix_env_key(provider, os.environ)
                 and providers.provider_base_url(provider, None, os.environ) == cfg.provider_base_url):
             # The session stamp retains this provider's identity and dedicated key route.
             pass

@@ -135,6 +135,36 @@ _DIRECTIVE = re.compile(
     re.DOTALL,
 )
 
+# A literal printf template identifies the exact stdout range of its argument.
+# Arbitrary shell code can read a built-in without putting it on stdout.
+_SHELL_PRINTF = re.compile(
+    r"""printf[ \t]+(?P<format_quote>['"])(?P<format>(?:(?!(?P=format_quote))[^\n])*)(?P=format_quote)"""
+    r"""[ \t]+(?P<arg_quote>['"])%%(?P<name>[A-Z][A-Z0-9_]*)%%(?P=arg_quote)"""
+)
+_PRINTF_LITERAL = r"(?:[^\\%]|%%|\\[nrt\\])*"
+_PRINTF_FORMAT = re.compile(rf"({_PRINTF_LITERAL})%s({_PRINTF_LITERAL})")
+_PRINTF_ESCAPES = {r"\n": "\n", r"\r": "\r", r"\t": "\t", r"\\": "\\", "%%": "%"}
+_PRINTF_ESCAPE = re.compile(r"\\[nrt\\]|%%")
+
+
+def _shell_forwarded_span(body: str, stdout: str, variables: Mapping[str, str]) -> tuple[str, int, int] | None:
+    command = _SHELL_PRINTF.fullmatch(body.strip())
+    if command is None or command["name"] not in variables:
+        return None
+    if command["format_quote"] == '"' and ("$" in command["format"] or "`" in command["format"]):
+        return None
+    fmt = _PRINTF_FORMAT.fullmatch(command["format"])
+    if fmt is None:
+        return None
+    before, after = (_PRINTF_ESCAPE.sub(lambda m: _PRINTF_ESCAPES[m[0]], part) for part in fmt.groups())
+    value = variables[command["name"]]
+    if value and stdout == (before + value + after).rstrip("\n"):
+        start = len(before)
+        end = min(start + len(value), len(stdout))
+        if end > start:
+            return command["name"], start, end
+    return None
+
 
 def expand_prompt(
     text: str,
@@ -171,8 +201,8 @@ def expand_prompt(
 
     ``variables`` supplies the independent js built-ins, including substitutions
     in subsystem bodies. Unknown built-ins stay literal.
-    ``variable_spans`` collects direct built-in replacements and values forwarded
-    verbatim by a subsystem that used the built-in.
+    ``variable_spans`` collects direct built-in replacements and arguments
+    forwarded by literal shell printf templates.
 
     ``timeout_s`` and ``max_output_bytes`` left None take the js/jsrc values of
     INLINE_CODE_TIMEOUT and SHELL_OUTPUT_MAX.
@@ -187,7 +217,7 @@ def expand_prompt(
     environ = os.environ if env is None else env
     builtins = variables or {}
     warning = msgs.warn if warn is None else warn
-    substituted: dict[str, str] = {}
+    forwarded_span: tuple[str, int, int] | None = None
 
     def dispatch(*args):
         if subsystems is None:
@@ -199,13 +229,14 @@ def expand_prompt(
             return m.group(0)[1:]
         if m.group("vtick") is not None:
             return m.group(0)
-        name = m.group("variable")
-        if name in builtins:
-            value = builtins[name]
-            if variable_spans is not None:
-                substituted[name] = value
-            return value
-        return m.group(0)
+        return builtins.get(m.group("variable"), m.group(0))
+
+    def _expand_body(name: str, body: str) -> str:
+        nonlocal forwarded_span
+        result = dispatch(name, _VARIABLE.sub(_variable, body), allow_code, environ, timeout_s, max_output_bytes)
+        if variable_spans is not None and name.lower() in {"sh", "bash"}:
+            forwarded_span = _shell_forwarded_span(body, result, builtins)
+        return result
 
     def _resolve(m: re.Match) -> str:
         if m.group("literal_span") is not None:
@@ -241,27 +272,13 @@ def expand_prompt(
                 # spaces in because it is nested in a list; dropping the indent
                 # pulls the expansion out of that list and changes the structure
                 # of the prompt the model reads.
-                return m.group("find") + dispatch(
-                    m.group("fsub"),
-                    _VARIABLE.sub(_variable, fbody),
-                    allow_code,
-                    environ,
-                    timeout_s,
-                    max_output_bytes,
-                )
+                return m.group("find") + _expand_body(m.group("fsub"), fbody)
             # A directive wrapped in a backtick code span is documentation, not a
             # request to run -- hand it back verbatim (backticks included).
             if m.group("itick") is not None or m.group("etick") is not None:
                 return m.group(0)
             if m.group("isub") is not None:
-                return dispatch(
-                    m.group("isub"),
-                    _VARIABLE.sub(_variable, (m.group("iargs") or "").strip()),
-                    allow_code,
-                    environ,
-                    timeout_s,
-                    max_output_bytes,
-                )
+                return _expand_body(m.group("isub"), (m.group("iargs") or "").strip())
             if m.group("variable") is not None:
                 return _variable(m)
             # {{...}} env shorthand
@@ -278,18 +295,17 @@ def expand_prompt(
     offset = 0
 
     def _resolve_with_spans(m: re.Match) -> str:
-        nonlocal offset
-        substituted.clear()
+        nonlocal offset, forwarded_span
+        forwarded_span = None
         result = _resolve(m)
         start = m.start() + offset
-        if m.group("variable") in substituted:
-            variable_spans.setdefault(m.group("variable"), []).append((start, start + len(result)))
-        elif m.group("fsub") is not None or m.group("isub") is not None:
-            for name, value in substituted.items():
-                value = value.rstrip("\n")
-                if value:
-                    for match in re.finditer(re.escape(value), result):
-                        variable_spans.setdefault(name, []).append((start + match.start(), start + match.end()))
+        name = m.group("variable")
+        if name in builtins and m.group("vbs") is None and m.group("vtick") is None:
+            variable_spans.setdefault(name, []).append((start, start + len(result)))
+        elif forwarded_span is not None:
+            name, left, right = forwarded_span
+            start += len(m.group("find") or "")
+            variable_spans.setdefault(name, []).append((start + left, start + right))
         offset += len(result) - (m.end() - m.start())
         return result
 

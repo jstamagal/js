@@ -197,8 +197,11 @@ turns before it left: the saved session at `%%CURRENT_SESSION_FULLPATH%%`,
 files the model wrote. When the last line of the expanded text is a control
 word, the file is a control step: nothing of it is sent, and its agent file is
 not recorded. The word is written in the file or printed by its inline code.
-The final-line check treats text inserted from `%%PROMPT%%` as data, including
-when a directive forwards the prompt verbatim.
+The final-line check treats text inserted from `%%PROMPT%%` as data. A shell
+directive can also forward the prompt with a literal format and one quoted
+argument, as in `!{sh printf 'Seed: %s' '%%PROMPT%%'}`. The format's own text
+can still supply a control line. For other shell scripts, stdout is treated
+as script output. A separate `-p` turn carries the prompt if no exchange took it.
 
 | Word | Effect |
 |---|---|

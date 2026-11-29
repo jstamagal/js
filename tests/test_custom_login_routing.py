@@ -261,6 +261,35 @@ def test_plain_resume_keeps_the_gateway_for_a_downstream_id(monkeypatch, tmp_pat
     assert calls == [("gateway-test", "testes/downstream", "generic-client-key")] * 2
 
 
+def test_continue_keeps_the_explicit_url_even_when_it_matches_a_login(monkeypatch, tmp_path, capsys):
+    _isolate_config(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(model_metadata, "probe_local_context_window", lambda *args, **kwargs: None)
+    default_url = "https://default.invalid/v1"
+    explicit_url = "https://explicit.invalid/v1"
+    logins.save_login(Login(provider_id="openai-completions", sdk_provider_id="openai",
+                            provider_base_url=explicit_url, provider_api_key="login-key"))
+    monkeypatch.setenv("JS_PROVIDER", "openai-completions")
+    monkeypatch.setenv("JS_BASE_URL", default_url)
+    monkeypatch.setenv("JS_API_KEY", "generic-client-key")
+    calls = []
+
+    def turn(cfg, system, messages, *_args, **kwargs):
+        calls.append(kwargs["provider_base_url_override"])
+        messages.append({"role": "assistant", "content": "ok"})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
+    assert js(monkeypatch, "--session", "kept", "-p", "first") == 0
+    capsys.readouterr()
+    assert js(monkeypatch, "--session", "kept", "-u", "openai+https://model@explicit.invalid/v1",
+              "-p", "override") == 0
+    [command] = [line.split("Continue: ", 1)[1] for line in capsys.readouterr().err.splitlines()
+                 if "Continue: " in line]
+    assert "generic-client-key" not in command and "login-key" not in command
+    assert js(monkeypatch, *shlex.split(command)[1:], "-p", "replay") == 0
+    assert calls == [default_url, explicit_url, explicit_url]
+
+
 def test_openrouter_without_credentials_requires_login():
     with pytest.raises(ProviderNotLoggedInError):
         resolve_model_route("openrouter/google/gemini-4-neon", env={})
