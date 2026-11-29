@@ -327,3 +327,27 @@ def test_trim_counts_only_folded_rows_when_dropping_an_expanded_block():
         assert scrollback.text.splitlines() == [f"tail {row}" for row in range(3, 12)]
     finally:
         fset.bind_settings(None)
+
+
+@pytest.mark.parametrize("starts_open", [False, True], ids=["opening", "closing"])
+def test_bulk_fold_then_page_up_at_tail_matches_painted_inputs(starts_open):
+    async def page(*, paint_between):
+        async with live_screen() as screen:
+            span = _fold(screen.scrollback, "offscreen")
+            if starts_open:
+                screen.scrollback.toggle(span)
+            _text(screen.scrollback, 160, "tail")
+            screen.paint()
+            assert screen.scrollback.following()
+            assert screen.scrollback.marked is None
+
+            screen.press("fold_all", paint=paint_between)
+            assert _opened(span) != starts_open
+            assert screen.scrollback.following()
+            screen.press("scroll_up")
+            top, bottom = screen.shown()
+            return [screen.scrollback.line(row) for row in range(top, bottom + 1)]
+
+    async def test():
+        assert await page(paint_between=False) == await page(paint_between=True)
+    _run(test)

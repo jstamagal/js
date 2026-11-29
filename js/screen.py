@@ -458,6 +458,7 @@ class Windows:
         row = self._row_of(view, block)
         view.scrollback.toggle(block)
         self._keep(view, block, row)
+        view.layout_pending = True
         return True
 
     def fold_step(self, step: int) -> bool:
@@ -482,6 +483,7 @@ class Windows:
             self._keep(view, block, row)
         elif anchor is not None:
             self._show_from(view, view.scrollback.anchored_line(anchor))
+        view.layout_pending = True
         return True
 
     def _row_of(self, view: View, block) -> int | None:
@@ -529,7 +531,6 @@ class Windows:
             used += rows(line)
             line += 1
         view.scrollback.hold(max(top, line - 1))
-        view.layout_pending = True
 
     def container(self, make: Callable[[screen_scrollback.Scrollback], Window]) -> DynamicContainer:
         """The scrollback region: the windows on screen stacked top to bottom,
