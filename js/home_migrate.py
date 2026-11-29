@@ -247,12 +247,31 @@ def _new_rel(rule: Rule, rel: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(next(taken) if part == "*" else part for part in rule.new)
 
 
+def _target_prefix(base: Path, parts: tuple[str, ...]) -> tuple[Path, tuple[str, ...]]:
+    """Fold parent lookups through real directories and keep the rest of the traversal."""
+    parents = parts.count("..")
+    for index, part in enumerate(parts):
+        if part == "..":
+            base = base.parent
+            parents -= 1
+        elif part != ".":
+            base /= part
+            if parents and not _real_dir(base):
+                return base, parts[index + 1:]
+    return base, parts[-1:] if parts[-1:] == (".",) else ()
+
+
 def map_rel(layer: Layer, rel: tuple[str, ...], *, named: bool) -> tuple[str, ...] | None:
     """Where the old path ``rel`` (components under the layer) is in the
     current layout, by the longest leading part of it a rule names; None when
     no rule names it. With ``named``, a path the layout's links still reach
     maps to itself."""
     parts = tuple(part for part in rel[:-1] if part != ".") + rel[-1:]
+    if ".." in parts:
+        prefix, tail = _target_prefix(layer.root, parts)
+        if not prefix.is_relative_to(layer.root):
+            return None
+        parts = prefix.relative_to(layer.root).parts + tail
     for length in range(len(parts), 0, -1):
         head = parts[:length]
         if length < len(parts):
@@ -741,10 +760,17 @@ class _Planner:
         if os.path.isabs(target):
             new = self._map_reference(target) or target
         else:
-            old_target = Path(os.path.normpath(now.parent / target))
+            parts = tuple(part for part in target.split("/") if part)
+            old_target, tail = _target_prefix(now.parent, parts)
             moved = self.after(old_target) or old_target
-            still = Path(os.path.normpath(later.parent / target)) == moved
-            new = target if still else os.path.relpath(moved, later.parent)
+            still = (now.parent == later.parent and old_target == moved) or (
+                not tail and Path(os.path.normpath(later.parent / target)) == moved)
+            if still:
+                new = target
+            else:
+                new = "/".join((os.path.relpath(moved, later.parent), *tail))
+                if target.endswith("/"):
+                    new += "/"
         if new != target:
             self._add(Step("relink", str(later), new, before=target, **self._move_identities.get(later, {})))
 
@@ -1576,6 +1602,10 @@ def _rewrite_linked(step: Step, path: Path, index: int, journal: Path, info: os.
         fd = stream.fileno()
         if stream.read() != current or _rewrite_stamp(os.fstat(fd)) != _rewrite_stamp(info):
             raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
+        if current == data:
+            os.utime(fd, ns=times)
+            os.fsync(fd)
+            return
         if step.source_handle and step.source_handle.startswith("data:"):
             identities = [[info.st_dev, info.st_ino, "data:" + digest] for digest in (step.before, step.after)]
             _stage_bytes(_replacement_record(step, journal, path), json.dumps(identities).encode("ascii"), 0o600)
@@ -1626,7 +1656,7 @@ def _rewrite_state(step: Step, path: Path, index: int, journal: Path
         raise Changed(msgs.MIGRATE_FAIL_CHANGED.text())
     data = path.read_bytes()
     digest = _sha(data)
-    times = _partial_times(info, index, journal, data) if digest not in (step.before, step.after) else None
+    times = _partial_times(info, index, journal, data)
     if times is None:
         _check_move_source(step, path, journal, path)
     return info, data, digest, times
@@ -1678,6 +1708,8 @@ def apply(step: Step, index: int, journal: Path) -> None:
     elif kind == "rewrite":
         info, data, digest, times = _rewrite_state(step, path, index, journal)
         if digest == step.after:
+            if times is not None:
+                _rewrite_bytes(step, path, index, journal, info, data, data, times)
             return
         kept = _kept(journal, index, path)
         if times is not None:
@@ -1749,6 +1781,8 @@ def undo(step: Step, index: int, journal: Path, *, applied: bool) -> str | None:
     elif kind == "rewrite":
         info, data, digest, times = _rewrite_state(step, path, index, journal)
         if digest == step.before:
+            if times is not None:
+                _rewrite_bytes(step, path, index, journal, info, data, data, times)
             return None
         kept = _kept(journal, index, path)
         if digest != step.after and times is None:

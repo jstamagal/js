@@ -352,17 +352,26 @@ def test_dot_components_select_the_notes_rule(layer, tmp_path):
     (outside / "nested").mkdir(parents=True)
     external_note = _write(outside / "notes/n.md", "outside")
     (layer.root / "work/link").symlink_to(outside / "nested")
+    internal = _write(layer.root / "work/mine/n.md", "internal")
+    _write(layer.root / "work/notes/n.md", "notes")
     prompt = _write(layer.root / "agents/mine/paths.md",
-                    '"$JS_HOME/work/./notes/n.md"\n$JS_HOME/work/link/../notes/n.md\n')
+                    '"$JS_HOME/work/./notes/n.md"\n$JS_HOME/work/link/../notes/n.md\n'
+                    '$JS_HOME/work/./notes/../mine/n.md\n')
     link = prompt.with_name("dots")
     link.symlink_to(f"{layer.root}/work/./notes/n.md")
+    command_link = layer.root / "commands/external-note"
+    command_link.symlink_to("../work/./link/../notes/n.md")
+    assert command_link.resolve(strict=True) == external_note
 
     assert home_migrate.run(layer) == 0
 
     moved = paths.global_agents_dir() / "mine"
     assert (moved / prompt.name).read_text() == (
-        '"$JS_HOME/var/lib/notes/n.md"\n$JS_HOME/home/link/../notes/n.md\n')
+        '"$JS_HOME/var/lib/notes/n.md"\n$JS_HOME/home/link/../notes/n.md\n$JS_HOME/home/mine/n.md\n')
     assert (moved / link.name).resolve() == layer.root / "var/lib/notes/n.md"
+    assert (layer.root / "etc/commands/external-note").resolve(strict=True) == external_note
+    assert (layer.root / "home/mine/n.md").read_text() == "internal"
+    assert not internal.exists()
     assert (layer.root / "home/link/../notes/n.md").read_bytes() == external_note.read_bytes()
 
 
@@ -765,6 +774,39 @@ def test_recovering_a_recorded_partial_hard_link_rewrite(layer, tmp_path, monkey
     assert os.path.samefile(prompt, alias)
     assert alias.read_bytes() == before
     assert alias.stat().st_mtime_ns == info.st_mtime_ns
+
+
+@pytest.mark.parametrize("reverting", [False, True])
+def test_short_write_of_already_matching_suffix_restores_mtime(layer, tmp_path, monkeypatch, reverting):
+    prompt = _write(layer.root / "agents/mine/01-prompt.md", "$JS_HOME/work/mine with an unchanged suffix\n")
+    alias = tmp_path / "alias.md"
+    os.link(prompt, alias)
+    os.utime(alias, ns=(1_700_000_000_123_456_789, 1_700_000_000_234_567_890))
+    info = alias.stat()
+    old = b"$JS_HOME/work/mine with an unchanged suffix\n"
+    new = old.replace(b"/work/", b"/home/")
+    if reverting:
+        assert home_migrate.run(layer) == 0
+    migrate, expected = (home_migrate.revert, old) if reverting else (home_migrate.run, new)
+    write = os.write
+
+    def short_write(fd, data):
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino) == (info.st_dev, info.st_ino):
+            data = data[:20]
+        return write(fd, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", short_write)
+        assert migrate(layer) == 1
+    assert alias.read_bytes() == expected
+    assert alias.stat().st_mtime_ns != info.st_mtime_ns
+
+    assert migrate(layer) == 0
+    assert alias.stat().st_mtime_ns == info.st_mtime_ns
+    assert alias.read_bytes() == expected
+    moved = prompt if reverting else paths.global_agents_dir() / "mine" / prompt.name
+    assert os.path.samefile(moved, alias)
 
 
 @pytest.mark.parametrize("resume_first", [False, True])
