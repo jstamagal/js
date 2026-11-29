@@ -37,8 +37,11 @@ def test_flood_finishes_between_tool_calls(tmp_path):
     )
     try:
         terminal.terminal_session("start", command=command, wait_ms=0, context=context)
-        # No terminal observation is in flight during this interval.
-        time.sleep(.8)
+        # No terminal observation is in flight while it runs: only the reader
+        # drains the pty, and without it the flood blocks and never finishes.
+        deadline = time.monotonic() + 15
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(.05)
         assert marker.read_text() == "done"
         result = json.loads(terminal.terminal_session("look", wait_ms=0, context=context))
         assert any("line of terminal output" in line for line in result["lines"])
