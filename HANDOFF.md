@@ -36,9 +36,10 @@ stays, and JS Mark doesn't use it (it has its own `jsmark/model.py`).
   limit refused `gh pr create`. Open a draft PR against `integration`.
 - Code: `bench/jsmark/` (runner `run.py`, package `jsmark/`, marks in
   `jsmark/marks/{tool,prompt,cli,agent,repl}.py`). Entry: `just jsmark ...`.
-- Results: `bench/jsmark/results/<run>/` (gitignored). It now holds about 25 GB
-  of debug runs (one 19 GB run kept every per-case home copy). It's safe to
-  delete the whole `bench/jsmark/results/` directory; nothing in it is needed.
+- Results: `bench/jsmark/results/<run>/` (gitignored). Currently empty: the
+  debug runs were deleted. `--keep-work` keeps a run's work directory, which
+  can reach many GB for CLI Mark (a home copy per case), so use it only to
+  debug.
 - `/tmp/jm/` holds throwaway probe scripts from this session. They're disposable.
 - The worktree's `tools/bin` was filled by running
   `JS_HOME=/tmp/jm/installhome .venv/bin/python -m js.tool_binaries`. `just sync`
