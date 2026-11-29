@@ -193,15 +193,12 @@ notification on completion, with native background subagents
 ([plugin README](https://github.com/kdcokenny/opencode-background-agents)).
 js keeps one `task` tool with actions, as its shell and kernel handles do.
 
-**Launch.** A `task` call (or a named-agent call) of the main agent starts its
-workers as a task job and returns at once. Where something hands the context
-a result it left running (`subagents._results_come_back`: depth 0 with
-`ToolContext.delivers_task_results`, the REPL's main agent and a `-p` run with
-`SUBAGENT_WAKE` on), every call runs in the background, whatever
-`background` says, and `action="wait"` is refused: a main agent parked in a
-wait could not hear the operator, whose lines reach it only at a tool
-boundary. Elsewhere (a swarm agent, a program on `Conversation`, a subagent)
-a call waits unless it passes `background=true`:
+**Launch.** The REPL's main agent and `-p` runs with `SUBAGENT_WAKE` on
+start every `task` or named-agent call in the background and get a handle at
+once. They receive results automatically and the tool rejects
+`action="wait"` so the caller can keep working. Other callers, including
+`-p` runs with wake off, wait for the result unless they pass
+`background=true`:
 
 ```text
 task t1 started: 2 subagents of agent `explore` (t1.1, t1.2), running while you work.
@@ -209,11 +206,9 @@ task t1 started: 2 subagents of agent `explore` (t1.1, t1.2), running while you 
 HANDLE t1 RUNNING
 ```
 
-`t1` is the job, `t1.K` its K-th worker. Where results do not come back on
-their own, `background=false` waits and returns the result: one task returns the worker's text verbatim, a fan-out one
-`TASK_RESULTS` string numbered in task order. A subagent's own calls wait
-unless they pass `background=true`, since a subagent's turn ends with its
-answer and nobody would hand it a later result.
+`t1` is the job, `t1.K` its K-th worker. When a call waits for its result,
+one task returns the worker's text verbatim. A fan-out returns a
+`TASK_RESULTS` string numbered in task order.
 
 **Watch.** `action="list"` lists the caller's jobs and each worker's state.
 `action="poll", handle="t1"` returns, while it runs, each worker's
@@ -221,9 +216,9 @@ answer and nobody would hand it a later result.
 seconds, its tool calls so far and the latest few, the tail of the text it last
 wrote and its session file; once the job is done, the result.
 `handle="t1.2"` polls one worker. `action="wait", handle="t1", timeout=N`
-blocks up to N seconds, or until it ends; only where results do not come
-back on their own. In the REPL every worker also has a
-window (`subagent_windows`), and `/jobs` lists the handles with progress.
+is available when the start line offers it. It blocks up to N seconds, or
+until the task ends if you omit `timeout`. In the REPL every worker also
+has a window (`subagent_windows`), and `/jobs` lists the handles with progress.
 
 **Stop.** `action="kill", handle="t1"` cancels the job. `handle="t1.2"`
 cancels that worker alone (`Worker.stop`): its slot in the result reads
@@ -253,21 +248,23 @@ Under the REPL a job is one `subagent` job on the REPL's loop
 (`js/toolkit/task_jobs.py`), so it outlives the turn that started it. Without
 a supervisor (`-p`) it runs on a private loop in a daemon thread.
 
-**Results.** The REPL's main agent and a `-p` run with `SUBAGENT_WAKE` on
-receive unread job results in a `<js-reminder>`. Each result is capped at
-`TOOL_RESULT_MAX`, and the results in one delivery share the model's
-remaining attachment budget. The file
-holds the full result. Delivery happens at whichever comes first:
+**Results.** The REPL's main agent and `-p` runs can receive unread job
+results in a `<js-reminder>`. Each result is capped at `TOOL_RESULT_MAX`,
+and the results in one delivery share the model's remaining attachment
+budget. The file holds the full result. Delivery happens at whichever
+comes first:
 
-- the main agent's next tool boundary, if a turn is running (the REPL's and
-  `-p`'s `steer`);
+- the main agent's next tool boundary during a turn (the REPL's and
+  `-p`'s `steer`), including when a `-p` run explicitly starts work with
+  `background=true` and `SUBAGENT_WAKE` is off;
 - the next user message (`repl._take_pending_notes`);
 - with `SUBAGENT_WAKE` on (default), a turn of its own: in the REPL, when the
   main agent is idle and nothing is queued (`task_jobs.listener`, the
   consumer's `_WAKE`); in `-p`, the run waits for every outstanding job after
   the prompt's turn and runs one turn per batch of results
   (`prompt_run._background_turns`), so the run's answer is the last of them.
-  With it off, `-p` ends with jobs still running and they end with the process.
+  With wake off, a `-p` run ends after its prompt's turn. Poll or wait during
+  the turn if you need a result that has yet to arrive.
 
 Callers without automatic delivery, including subagents and swarm agents,
 poll or wait for jobs they start in the background.
