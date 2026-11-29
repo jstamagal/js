@@ -52,9 +52,29 @@ def case_time(samples: Iterable[float]) -> float:
 
 
 def case_score(reference_ms: float, measured_ms: float) -> float:
-    """100 * reference / measured. A measured time of 0 counts as a
-    microsecond, so a case too fast for the clock still has a score."""
-    return 100 * reference_ms / max(measured_ms, 0.001)
+    """100 * reference / measured. Both are positive: `sample_fault` makes a
+    case with a time that is not wrong, and `usable_reference` drops a
+    reference that is not positive."""
+    return 100 * reference_ms / measured_ms
+
+
+def sample_fault(samples: list[float]) -> str:
+    """Why a case's samples cannot be scored ("" when they can): none at
+    all, or one that is not a positive time (a check that held before the
+    key went, or model time larger than the wait it was taken from)."""
+    if not samples:
+        return "no samples"
+    bad = [v for v in samples if not (isinstance(v, (int, float)) and math.isfinite(v) and v > 0)]
+    if bad:
+        return f"a sample is not a positive time: {bad[0]!r} ms"
+    return ""
+
+
+def usable_reference(value) -> float | None:
+    """A reference time that can be scored against: positive and finite."""
+    if isinstance(value, (int, float)) and math.isfinite(value) and value > 0:
+        return float(value)
+    return None
 
 
 def geomean(values: Iterable[float], weights: Iterable[float] | None = None) -> float:
@@ -98,10 +118,11 @@ class CaseScore:
 
 def score_case(case: CaseRun, reference: Mapping[str, float]) -> CaseScore:
     key = reference_key(case.id, case.condition)
-    ref = reference.get(key)
-    if case.wrong:
-        return CaseScore(case.id, case.test, case.condition, case.time, ref, 0.0, case.wrong)
-    if ref is None or not case.samples:
+    ref = usable_reference(reference.get(key))
+    wrong = case.wrong or sample_fault(case.samples)
+    if wrong:
+        return CaseScore(case.id, case.test, case.condition, case.time, ref, 0.0, wrong)
+    if ref is None:
         return CaseScore(case.id, case.test, case.condition, case.time, ref, None)
     return CaseScore(case.id, case.test, case.condition, case.time, ref, case_score(ref, case.time))
 
@@ -128,8 +149,14 @@ class TestRun:
 
     @staticmethod
     def _of(cases: list[CaseScore]) -> float:
-        scored = [c.score for c in cases if c.score is not None]
-        return geomean(scored)
+        """The geometric mean of the cases; 0 when one is wrong, nan (not
+        scored) when one has no reference: a score over some of a test's
+        cases is not that test's score."""
+        if any(c.wrong for c in cases):
+            return 0.0
+        if not cases or any(c.score is None for c in cases):
+            return math.nan
+        return geomean(c.score for c in cases)
 
     def condition_scores(self) -> dict[str, float]:
         return {cond: self._of(cases) for cond, cases in self.by_condition().items() if cond}
@@ -138,6 +165,8 @@ class TestRun:
     def score(self) -> float:
         conditions = self.condition_scores()
         if conditions:
+            if any(math.isnan(v) for v in conditions.values()):
+                return math.nan
             return geomean(conditions.values())
         return self._of(self.cases)
 
@@ -154,18 +183,18 @@ class MarkRun:
     tests: dict[str, TestRun]
 
     @property
-    def scored_tests(self) -> list[TestRun]:
-        return [t for t in self.tests.values() if not math.isnan(t.score)]
-
-    @property
     def void(self) -> list[CaseScore]:
         return [c for t in self.tests.values() for c in t.wrong]
 
     @property
     def score(self) -> float:
+        """0 when void; nan (not scored) when a test is not scored."""
         if self.void:
             return 0.0
-        return geomean(t.score for t in self.scored_tests)
+        scores = [t.score for t in self.tests.values()]
+        if not scores or any(math.isnan(v) for v in scores):
+            return math.nan
+        return geomean(scores)
 
 
 def mark_run(mark: str, cases: Iterable[CaseRun], reference: Mapping[str, float]) -> MarkRun:
@@ -211,12 +240,17 @@ class MarkResult:
         return bool(self.void_reasons) or not self.runs
 
     @property
+    def scored(self) -> bool:
+        """Every run has a score: no case is without a reference."""
+        return not self.void and all(not math.isnan(r.score) for r in self.runs)
+
+    @property
     def mean(self) -> float:
-        return math.nan if self.void else mean_sd([r.score for r in self.runs])[0]
+        return mean_sd([r.score for r in self.runs])[0] if self.scored else math.nan
 
     @property
     def spread(self) -> float:
-        return math.nan if self.void else mean_sd([r.score for r in self.runs])[1]
+        return mean_sd([r.score for r in self.runs])[1] if self.scored else math.nan
 
     def test_ids(self) -> list[str]:
         seen: dict[str, None] = {}
@@ -226,8 +260,12 @@ class MarkResult:
         return list(seen)
 
     def test(self, test_id: str) -> tuple[float, float]:
-        """A test's mean and spread over the runs."""
-        return mean_sd([r.tests[test_id].score for r in self.runs if test_id in r.tests])
+        """A test's mean and spread over the runs; nan when a run did not
+        score it."""
+        values = [r.tests[test_id].score for r in self.runs if test_id in r.tests]
+        if not values or any(math.isnan(v) for v in values):
+            return math.nan, math.nan
+        return mean_sd(values)
 
     def test_conditions(self, test_id: str) -> dict[str, tuple[float, float]]:
         per: dict[str, list[float]] = {}
@@ -262,9 +300,9 @@ class MarkResult:
 
 def js_mark(results: Mapping[str, MarkResult]) -> tuple[float, float] | None:
     """JS Mark's mean and spread over the runs, or None when a mark is
-    missing or void. Run i's JS Mark is the weighted geometric mean of each
-    mark's run i."""
-    if any(key not in results or results[key].void for key in MARKS):
+    missing, void or not scored. Run i's JS Mark is the weighted geometric
+    mean of each mark's run i."""
+    if any(key not in results or not results[key].scored for key in MARKS):
         return None
     count = min(len(results[key].runs) for key in MARKS)
     values = []

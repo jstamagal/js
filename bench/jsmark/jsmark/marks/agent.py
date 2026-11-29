@@ -18,7 +18,6 @@ js's own, and the refusal cases hit them.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import time
@@ -515,8 +514,8 @@ def cases(work: Path) -> list[Case]:
 
 
 def enumerate_surface(built: list[Case]) -> dict:
-    from js.toolkit import registry as R
     from js import paths
+    from js.toolkit import registry as R
 
     reg = R.build_default_registry(paths.agent_roots())
     task_tool = reg.resolve("task")

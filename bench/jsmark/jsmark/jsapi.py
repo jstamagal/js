@@ -15,8 +15,17 @@ from typing import Any
 
 
 def load() -> SimpleNamespace:
-    from js import (paths, result_caps, run_assembly, runtime, settings, tool_calls, tool_errors, turn_dispatch,
-                    turn_settings)
+    from js import (
+        paths,
+        result_caps,
+        run_assembly,
+        runtime,
+        settings,
+        tool_calls,
+        tool_errors,
+        turn_dispatch,
+        turn_settings,
+    )
     from js.config import InvocationSources, from_env
     from js.tool_calls import PendingToolCall
     from js.toolkit import STOCK_CONTEXT, ToolContext, call_tool, registry, tool_screen

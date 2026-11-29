@@ -33,8 +33,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from jsmark import cases as case_mod  # noqa: E402
-from jsmark import data, homes, profiles, report, results, score  # noqa: E402
+from jsmark import (  # noqa: E402
+    cases as case_mod,  # noqa: E402
+    data,
+    homes,
+    profiles,
+    report,
+    results,
+    score,
+)
 
 REPO = HERE.parent.parent
 IN_PROCESS = ("tool", "prompt", "agent")
@@ -55,8 +62,14 @@ class Bench:
     services: dict = field(default_factory=dict)
     conditions: tuple[str, ...] = score.CONDITIONS
 
+    @property
+    def work_root(self) -> Path:
+        """Where js runs: outside this checkout (results.work_root), so the
+        js under test finds no project above the bench's own directories."""
+        return results.work_root(self.run_dir)
+
     def work(self, mark: str, run: int) -> Path:
-        path = self.run_dir / "work" / mark / str(run)
+        path = self.work_root / mark / str(run)
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -112,14 +125,16 @@ def start_services(bench: Bench, marks: list[str]) -> list[subprocess.Popen]:
     pin = ["taskset", "-c", ",".join(map(str, profiles.bench_cores(bench.profile)))] if bench.profile.cores else []
     env = {**os.environ, "PYTHONPATH": str(HERE)}
     if "tool" in marks:
-        ws = data.workspace(bench.run_dir / "work" / "tool" / "ws")
+        ws = data.workspace(bench.work_root / "tool" / "ws")
         proc = subprocess.Popen([*pin, sys.executable, "-m", "jsmark.standins", "http", str(ws)],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
         bench.services["http_port"] = int(proc.stdout.readline())
         procs.append(proc)
     if any(m in marks for m in ("cli", "agent", "repl")):
         log = bench.run_dir / "model.jsonl"
-        proc = subprocess.Popen([*pin, sys.executable, "-m", "jsmark.model", "--log", str(log)],
+        events = ["--events", str(bench.run_dir / "model-events.jsonl")] if "repl" in marks else []
+        bench.services["model_events"] = bench.run_dir / "model-events.jsonl"
+        proc = subprocess.Popen([*pin, sys.executable, "-m", "jsmark.model", "--log", str(log), *events],
                                 stdout=subprocess.PIPE, stderr=open(bench.run_dir / "model.err", "w"),  # noqa: SIM115
                                 text=True, env=env)
         bench.services["model_port"] = int(proc.stdout.readline())
@@ -266,9 +281,13 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     log.close()
     if args.record_reference:
         results.write_reference(out, {"commit": commit, "machine": meta["machine"], "profile": meta["profile"],
-                                      "recorded": _dt.date.today().isoformat(), "runs": args.runs})
-    if not args.keep_work:
-        shutil.rmtree(run_dir / "work", ignore_errors=True)
+                                      "recorded": _dt.date.today().isoformat(), "runs": args.runs},
+                                whole=set(marks) == set(score.MARKS) and not args.test)
+        print(f"reference written: {results.REFERENCE}", file=sys.stderr)
+    if args.keep_work:
+        print(f"work kept: {bench.work_root}", file=sys.stderr)
+    else:
+        shutil.rmtree(bench.work_root, ignore_errors=True)
     return full, run_dir
 
 
@@ -288,6 +307,28 @@ def target_met(card: dict, args: argparse.Namespace) -> bool:
     return total is not None and total["score"] >= args.target
 
 
+def against_argv(args: argparse.Namespace) -> list[str]:
+    """The command line that measures ``--against``'s commit the way this
+    run measures its own: the same marks, tests, profile, runs, backend and
+    conditions, and nothing that writes (no reference, no baseline)."""
+    argv = [sys.executable, str(HERE / "run.py"), "--commit", args.against, "--json",
+            "--profile", args.profile, "--runs", str(args.runs), "--backend", args.backend]
+    argv += [f"--mark={m}" for m in args.mark] + [f"--test={t}" for t in args.test]
+    argv += [f"--condition={c}" for c in args.condition]
+    return argv + (["--keep-work"] if args.keep_work else [])
+
+
+def run_against(args: argparse.Namespace) -> dict:
+    """``--against``'s scorecard, measured in a process of its own: CLI and
+    REPL Mark read what js can do from the js this process imported, so the
+    other commit's js has to be imported by another process."""
+    print(f"measuring {args.against} first", file=sys.stderr, flush=True)
+    done = subprocess.run(against_argv(args), stdout=subprocess.PIPE, text=True, check=False, cwd=str(REPO))
+    if done.returncode not in (0, 1) or not done.stdout.strip():
+        raise SystemExit(f"jsmark: measuring {args.against} failed (exit {done.returncode})")
+    return json.loads(done.stdout)
+
+
 def import_js_under_test(root: Path) -> None:
     """Make ``import js`` in this process the js under test, on a home of
     the benchmark's own: CLI and REPL Mark read what that js can do (its
@@ -301,6 +342,28 @@ def import_js_under_test(root: Path) -> None:
     paths.configure_home(home)
 
 
+def reference_refusal(args: argparse.Namespace, root: Path) -> str:
+    """Why this run may not record the reference ("" when it may): the spec
+    records it under ``full``, from a mean of RUNS runs, at one commit with
+    nothing uncommitted, with REPL Mark under all three conditions."""
+    if args.profile != "full":
+        return f"the reference is recorded under profile full, not {args.profile}"
+    if args.runs < score.RUNS:
+        return f"the reference is a mean of {score.RUNS} runs, not {args.runs}"
+    if args.condition and set(args.condition) != set(score.CONDITIONS):
+        return "the reference has REPL Mark under all three conditions"
+    commit = commit_info(root)
+    if commit.get("dirty"):
+        return f"{root} has uncommitted changes; record from a commit (--commit REV)"
+    old = results.load_reference()
+    old_sha = (old.get("commit") or {}).get("sha")
+    whole = set(selected_marks(args)) == set(score.MARKS) and not args.test
+    if old.get("cases") and old_sha and old_sha != commit["sha"] and not whole:
+        return (f"reference.json holds commit {old_sha[:10]}; a reference is one commit, so recording "
+                f"{commit['short']} needs every mark (no --mark or --test)")
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
     if args.probe:
@@ -308,6 +371,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{dial:<14} {state}")
         return 0
     root = resolve_root(args.commit, args.js_root)
+    if args.record_reference and (why := reference_refusal(args, root)):
+        print(f"jsmark: not recording the reference: {why}", file=sys.stderr)
+        return 2
     import_js_under_test(root)
     if args.list:
         run_dir = results.RESULTS / "list"
@@ -326,13 +392,10 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             for proc in procs:
                 proc.terminate()
+            shutil.rmtree(bench.work_root, ignore_errors=True)
             shutil.rmtree(run_dir, ignore_errors=True)
         return 0
-    before = None
-    if args.against:
-        before_args = parse([a for a in (argv if argv is not None else sys.argv[1:])])
-        before_args.commit, before_args.against, before_args.record_reference = args.against, None, False
-        before, _dir = measure(before_args, resolve_root(args.against, None))
+    before = run_against(args) if args.against else None
     card, run_dir = measure(args, root)
     if args.json:
         print(json.dumps(card, indent=1))

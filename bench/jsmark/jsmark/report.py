@@ -19,6 +19,8 @@ def _ms(value) -> str:
 def mark_line(name: str, mark: dict) -> str:
     if mark.get("void"):
         return f"{name:<14} VOID"
+    if mark.get("score") is None:
+        return f"{name:<14} -  (not scored: {len(mark.get('unreferenced') or [])} cases have no reference time)"
     return f"{name:<14} {_n(mark['score'])} ±{_n(mark['spread'])}"
 
 
@@ -47,7 +49,10 @@ def scorecard(card: dict, *, cases: int = 3) -> str:
     else:
         missing = [score.MARKS[k][0] for k in score.MARKS if k not in marks]
         void = [m["name"] for m in marks.values() if m.get("void")]
-        why = (f"void: {', '.join(void)}" if void else f"not every mark ran (missing {', '.join(missing)})")
+        unscored = [m["name"] for m in marks.values() if not m.get("void") and m.get("score") is None]
+        why = (f"void: {', '.join(void)}" if void else
+               f"not every mark ran (missing {', '.join(missing)})" if missing else
+               f"not scored: {', '.join(unscored)}")
         out.append(f"{'JS Mark':<14} {'VOID' if void else '-'}  ({why})")
     for key in score.MARKS:
         if key not in marks:

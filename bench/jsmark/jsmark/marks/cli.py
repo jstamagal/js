@@ -702,7 +702,7 @@ def selected(bench) -> list[CliCase]:
 
 
 def run(bench, run_index: int) -> list[score.CaseRun]:
-    root = bench.run_dir / "work" / "cli"
+    root = bench.work_root / "cli"
     setup = prepare(bench, root / "prepared") if "cli_setup" not in bench.services else bench.services["cli_setup"]
     bench.services["cli_setup"] = setup
     width = 1 if profiles.limits(bench.profile) else CLI_SLOTS
@@ -742,8 +742,9 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
 
 def listing(bench) -> dict:
     """The options js has and the words each case's command line names."""
-    from js import command_line, commands, generate_cli
     import importlib
+
+    from js import command_line, commands, generate_cli
 
     options: dict[str, list[str]] = {"js": [s for a in command_line.parser()._actions for s in a.option_strings]}
     options["js"] += ["TARGET"]

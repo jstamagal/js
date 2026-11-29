@@ -31,6 +31,20 @@ RESULTS = HERE / "results"
 BASELINES = RESULTS / "baselines"
 REFERENCE = HERE / "reference.json"
 FORMAT = 1
+# js runs in directories outside any repository: under this checkout, the
+# js under test would take the checkout as its project and read its
+# AGENTS.md and .js/ into every run. JSMARK_WORK names another place.
+WORK = Path(os.environ.get("JSMARK_WORK") or Path.home() / ".cache" / "jsmark" / "work")
+
+
+def work_root(run_dir: Path) -> Path:
+    """A run's work directory, linked from ``<run_dir>/work``."""
+    path = WORK / run_dir.name
+    path.mkdir(parents=True, exist_ok=True)
+    link = run_dir / "work"
+    if not link.exists() and not link.is_symlink():
+        link.symlink_to(path)
+    return path
 
 
 def machine() -> dict:
@@ -96,16 +110,27 @@ def load_reference(path: Path = REFERENCE) -> dict:
 
 
 def write_reference(results: dict[str, score.MarkResult], meta: dict, path: Path = REFERENCE,
-                    merge: bool = True) -> dict:
+                    whole: bool = False) -> dict:
     """Each case's reference time: the mean of its time over the runs.
-    ``merge`` keeps the times already recorded for cases not in this run."""
-    old = load_reference(path) if merge else {"cases": {}}
-    cases = dict(old.get("cases", {}))
+
+    A reference is one commit: a ``whole`` run (every mark, every test)
+    replaces the file; any other run adds its cases to a file of the same
+    commit and refuses one of another. A void mark records nothing."""
+    void = [r.name for r in results.values() if r.void]
+    if void:
+        raise ValueError(f"not recording the reference: {', '.join(void)} void")
+    old = load_reference(path)
+    old_sha = (old.get("commit") or {}).get("sha")
+    sha = (meta.get("commit") or {}).get("sha")
+    if not whole and old.get("cases") and old_sha and old_sha != sha:
+        raise ValueError(f"reference.json holds commit {old_sha[:10]}, this run is {str(sha)[:10]}: "
+                         "a partial run cannot add to another commit's reference")
+    cases = {} if whole else dict(old.get("cases", {}))
     for result in results.values():
         for test in result.test_ids():
             for case in result.cases(test):
-                if not case.wrong and not math.isnan(case.time):
-                    cases[score.reference_key(case.id, case.condition)] = round(case.time, 4)
+                if not case.wrong and math.isfinite(case.time) and case.time > 0:
+                    cases[score.reference_key(case.id, case.condition)] = float(f"{case.time:.6g}")
     out = {"format": FORMAT, **meta, "cases": dict(sorted(cases.items()))}
     path.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
     return out

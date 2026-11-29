@@ -33,9 +33,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import re
 import base64
 import json
+import re
 import sys
 import time
 
@@ -281,8 +281,10 @@ async def main(argv: list[str] | None = None) -> None:
         await server.serve_forever()
 
 
-def model_intervals(log_path, since: int, until: int) -> list[tuple[int, int]]:
-    """The requests of ``log_path`` that overlap [since, until], clipped to it."""
+def model_intervals(log_path, since: int, until: int, agent: str | None = None) -> list[tuple[int, int]]:
+    """The requests of ``log_path`` that overlap [since, until], clipped to
+    it; only ``agent``'s (``main`` is the conversation itself, a worker is
+    its ``id``) when given."""
     out = []
     try:
         lines = open(log_path, encoding="utf-8").read().splitlines()
@@ -292,6 +294,8 @@ def model_intervals(log_path, since: int, until: int) -> list[tuple[int, int]]:
         try:
             row = json.loads(line)
         except ValueError:
+            continue
+        if agent is not None and row.get("agent") != agent:
             continue
         a, b = max(row["t0"], since), min(row["t1"], until)
         if b > a:

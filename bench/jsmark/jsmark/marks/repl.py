@@ -38,6 +38,7 @@ HELP_SAMPLES = 1
 GAP_MS = 25            # an output burst ends after this long without a byte
 WAIT_S = 10.0
 HAMMER_WORKERS = 16
+HAMMER_ROUNDS = 100_000
 PROMPT = "❯"
 
 # Tests of the spec this build cannot be blasted with, and why.
@@ -127,9 +128,18 @@ class Session:
     def close(self) -> None:
         self.term.close(3.0)
 
+    def token(self) -> str:
+        """A tag no earlier sample of this session used, so a check waits
+        for this sample's text and never finds an earlier one's."""
+        self.tokens = getattr(self, "tokens", 0) + 1
+        return f"u{self.tokens:04d}"
+
     # timing
     def model_ns(self, since: int, until: int) -> int:
-        return model_mod.union_ns(model_mod.model_intervals(self.log, since, until))
+        """The conversation's own model time in [since, until]: the hammered
+        condition's workers and a case's subagents are what js is doing
+        meanwhile, not the model's time."""
+        return model_mod.union_ns(model_mod.model_intervals(self.log, since, until, agent="main"))
 
     def js_ms(self, since: int, until: int) -> float:
         return (until - since - self.model_ns(since, until)) / 1e6
@@ -152,7 +162,10 @@ class Session:
     def key(self, data: str, holds: Callable[[Screen], bool] | None = None, label: str = "") -> float | None:
         """``data`` sent; ms to the output after which ``holds`` (else to the
         end of the burst of output it causes)."""
+        self.term.drain()
         before = Snapshot(self.screen)
+        if holds is not None:
+            stale(holds, before, self.screen)
         sent = self.term.send(data, label)
         if holds is None:
             if self.term.renders:      # the eval terminal: to the first frame that changed
@@ -181,9 +194,14 @@ class Session:
         self.type(text)
         return self.key("\r", holds, label=text[:40])
 
-    def stream(self, prompt: str, end: str) -> list[float]:
+    def stream(self, prompt: str) -> list[float]:
         """Each tagged chunk of a streamed answer: ms from the model sending
-        it to the screen showing it."""
+        it to the screen showing it. ``prompt`` is a directive; it gets a
+        tag of its own, so only this sample's chunks are timed."""
+        tag = self.token()
+        prompt = f"{prompt} tag={tag}"
+        end = f"{tag}-end"
+        mine = re.compile(rf"\b{tag}r?-\d{{4}}\b")
         self.clear()
         self.type(prompt)
         sent = self.term.send("\r", "submit")
@@ -196,21 +214,26 @@ class Session:
                     break
                 continue
             self.term._take(chunk)
-            for tag in TAG.findall(self.screen.text()):
-                seen_at.setdefault(tag, chunk[0])
+            for found in mine.findall(self.screen.text()):
+                seen_at.setdefault(found, chunk[0])
             if end in self.screen.text() and at_prompt(self.screen):
                 break
         sends = {}
         for row in _rows(self.events):
-            if row["t"] >= sent:
+            if row["t"] >= sent and mine.fullmatch(row["tag"]):
                 sends.setdefault(row["tag"], row["t"])
-        return [(seen_at[tag] - t) / 1e6 for tag, t in sends.items() if tag in seen_at and seen_at[tag] >= t]
+        if end not in self.screen.text():
+            raise WrongResult(f"the answer's end {end} never drew")
+        # a chunk the screen shows before the model sent it is a clock fault, not a fast frame
+        return [max((seen_at[found] - t) / 1e6, 0.0) for found, t in sends.items() if found in seen_at]
 
     def turn(self, prompt: str, holds: Callable[[Screen], bool], timeout: float = 60) -> float | None:
         """A turn from Enter to ``holds``, less the model's time."""
         self.clear()
         self.type(prompt)
+        self.term.drain()
         before = Snapshot(self.screen)
+        stale(holds, before, self.screen)
         sent = self.term.send("\r", "submit")
         seen = self.term.wait(lambda s: holds_after(holds, before, s), since=sent, timeout=timeout)
         return None if seen.effect is None else self.js_ms(sent, seen.effect)
@@ -221,7 +244,14 @@ class Session:
         self.settle(60, 5)
 
 
-TAG = re.compile(r"\b(?:jsmark|rq\d+|tq\d+)-\d{4}\b")
+class WrongResult(Exception):
+    """A sample whose result is wrong: the case scores 0 and names why."""
+
+
+def stale(holds, before: Snapshot, screen: Screen) -> None:
+    """A check that holds before the key is sent cannot time the key."""
+    if holds_after(holds, before, screen):
+        raise WrongResult("the check held before the key was sent")
 
 
 def _rows(path: Path) -> list[dict]:
@@ -314,6 +344,17 @@ def L(test: str, name: str, line: str, holds: Callable | None = None, **kw) -> R
     return ReplCase(test, name, lambda s: s.line(line, holds), **kw)
 
 
+def A(test: str, name: str, text: str, **kw) -> ReplCase:
+    """A prompt typed, then Enter timed to its one-line answer drawn: the
+    answer carries this sample's token."""
+    def run(s: Session):
+        tag = s.token()
+        ms = s.turn(f"{text} jsmark:answer n=1 tag={tag}", shows(f"{tag}-end"))
+        s.idle_prompt()
+        return ms
+    return ReplCase(test, name, run, **kw)
+
+
 def K(test: str, name: str, data: str, holds: Callable | None = None, *, before: str = "", **kw) -> ReplCase:
     """``before`` typed (untimed), then ``data`` timed to its effect."""
     def run(s: Session):
@@ -352,8 +393,8 @@ def edit_cases(sf: dict) -> list[ReplCase]:
         K("paste", "page", paste("\n".join(f"pasted line {n}" for n in range(60))), changed()),
         K("paste", "large-block", paste("jsmark large paste line of text\n" * 6000), changed(), samples=2),
         K("image-paste", "clipboard-image", "\x16", changed(), covers={"setting": ["PASTE_IMAGE_COMMAND"]}),
-        L("attach", "at-path", f"look at @{sf['files']}/text-1k.txt", shows("jsmark-answer")),
-        L("attach", "at-image", f"see @{sf['files']}/image.png", shows("jsmark-answer")),
+        A("attach", "at-path", f"look at @{sf['files']}/text-1k.txt"),
+        A("attach", "at-image", f"see @{sf['files']}/image.png"),
         L("attach", "at-missing", "read @/no/such/jsmark/file.txt", changed()),
     ]
     return out
@@ -486,8 +527,7 @@ def turn_cases(sf: dict) -> list[ReplCase]:
     slow = "jsmark:answer n=200 rate=40"
     stopped = sf["interrupted"]
     return [
-        ReplCase("submit", "prompt", lambda s: s.turn("jsmark submit this", shows("jsmark-answer")),
-                 covers={"action": ["submit"]}, reset=lambda s: s.idle_prompt()),
+        A("submit", "prompt", "jsmark submit this", covers={"action": ["submit"]}),
         ReplCase("submit", "accepted", lambda s: s.turn("jsmark submit again", lambda sc, b: input_text(sc) == ""),
                  reset=lambda s: s.idle_prompt()),
         ReplCase("steering", "queued-line", lambda s: (s.clear(), s.type(slow), s.term.send("\r"), s.settle(200, 2),
@@ -726,16 +766,16 @@ def screen_cases(sf: dict) -> list[ReplCase]:
     for name, size in (("smaller", (120, 40)), ("larger", (240, 70)), ("narrow", (40, 60)), ("short", (200, 10))):
         out.append(ReplCase("resize", name, lambda s, size=size: _resize(s, size)))
     for rate in (20, 100):
-        out.append(ReplCase("answer-text", f"plain-{rate}", lambda s, r=rate: s.stream(f"jsmark:answer n=60 rate={r}",
-                                                                                     "jsmark-end"), samples=2))
+        out.append(ReplCase("answer-text", f"plain-{rate}", lambda s, r=rate: s.stream(f"jsmark:answer n=60 rate={r}"),
+                            samples=2))
     for kind, test in (("structure", "answer-structure"), ("table", "answer-tables"), ("wide-table", "answer-tables"),
                        ("code", "answer-code"), ("code-plain", "answer-code")):
-        out.append(ReplCase(test, kind, lambda s, k=kind: s.stream(f"jsmark:answer n=40 rate=50 kind={k}",
-                                                                  "jsmark-end"), samples=2))
+        out.append(ReplCase(test, kind, lambda s, k=kind: s.stream(f"jsmark:answer n=40 rate=50 kind={k}"),
+                            samples=2))
     for level in range(0, 4):
         out.append(ReplCase("reasoning", f"display-{level}", lambda s, lv=level: (
             s.line(f"/set REASONING_DISPLAY {lv}", None),
-            s.stream("jsmark:reason n=40 rate=50 tag=rq" + str(lv), "rq" + str(lv) + "-end"))[1], samples=2,
+            s.stream("jsmark:reason n=40 rate=50"))[1], samples=2,
             covers={"setting": ["REASONING_DISPLAY"]}))
     for level in range(0, 4):
         for tool, args in (("read", {"file_path": f"{files}/text-100k.txt", "start_line": 1, "end_line": 300}),
@@ -768,7 +808,7 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("diffs", "large", lambda s: _row(s, _call("write", file_path=f"{files}/big-diff.txt",
                                                             content="changed line\n" * 3000, overwrite=True))),
         ReplCase("images", "image-result", lambda s: _row(s, _call("read", file_path=f"{files}/image.png"))),
-        L("images", "attached-image", f"see @{files}/image.png", shows("jsmark-answer")),
+        A("images", "attached-image", f"see @{files}/image.png"),
         L("notices", "unknown-command", "/zzunknown", c),
         L("notices", "setting-error", "/set TOOLS_DISPLAY notanumber", c),
         L("notices", "message-line", "/exec echo jsmark-message", c),
@@ -784,8 +824,7 @@ def screen_cases(sf: dict) -> list[ReplCase]:
                  reset=_interrupted),
         ReplCase("status-bar", "tool-running", lambda s: s.turn(_call("shell", command="sleep 1"), c),
                  reset=lambda s: s.idle_prompt()),
-        ReplCase("status-bar", "idle-again", lambda s: s.turn("jsmark quick", lambda sc, b: at_prompt(sc)
-                                                              and "jsmark-answer" in sc.text())),
+        ReplCase("status-bar", "idle-again", _idle_again),
         ReplCase("pickers", "session-open", lambda s: s.line("/session", c), reset=_escape),
         ReplCase("pickers", "session-move", lambda s: (s.line("/session", None), s.key("\x1b[B", c))[1], reset=_escape),
         ReplCase("pickers", "session-close", lambda s: (s.line("/session", None), s.key("\x1b", c))[1]),
@@ -851,30 +890,44 @@ def _escape(s: Session) -> None:
 
 def _row(s: Session, prompt: str) -> float | None:
     """A turn whose one tool call's row is drawn: Enter to the turn's end
-    (its answer drawn), less the model's time."""
-    ms = s.turn(prompt, lambda sc, b: "jsmark-done" in sc.text() and at_prompt(sc), timeout=60)
+    (this sample's closing answer drawn), less the model's time."""
+    tag = s.token()
+    ms = s.turn(f"{prompt} tag={tag}", lambda sc, b: sc.contains(f"{tag}-done") and at_prompt(sc), timeout=60)
+    s.idle_prompt()
+    return ms
+
+
+def _idle_again(s: Session) -> float | None:
+    """A turn's answer drawn and the status bar back at the prompt."""
+    tag = s.token()
+    ms = s.turn(f"jsmark:answer n=1 tag={tag}", lambda sc, b: at_prompt(sc) and sc.contains(f"{tag}-end"))
     s.idle_prompt()
     return ms
 
 
 def _reasoned(s: Session) -> None:
     if not getattr(s, "reasoned", False):
-        s.turn("jsmark:reason n=30 tag=rf", lambda sc, b: at_prompt(sc))
+        tag = s.token()
+        s.turn(f"jsmark:reason n=30 tag={tag}", lambda sc, b: sc.contains(f"{tag}-end"))
         s.idle_prompt()
         s.reasoned = True
 
 
 def _tooled(s: Session) -> None:
     if not getattr(s, "tooled", False):
-        s.turn(_call("shell", command=f"cat {s.setup['files']}/text-100k.txt"), lambda sc, b: "jsmark-done" in sc.text())
+        tag = s.token()
+        s.turn(_call("shell", command=f"cat {s.setup['files']}/text-100k.txt") + f" tag={tag}",
+               lambda sc, b: sc.contains(f"{tag}-done"))
         s.idle_prompt()
         s.tooled = True
 
 
 def _agents(s: Session, count: int) -> None:
     if getattr(s, "agents_started", 0) < count:
+        tag = s.token()
         s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {
-            "tasks": [f"jsmark:worker id=av{k} sleep=30" for k in range(count)]}}), lambda sc, b: at_prompt(sc))
+            "tasks": [f"jsmark:worker id=av{k} sleep=600" for k in range(count)]}}) + f" tag={tag}",
+            lambda sc, b: sc.contains(f"{tag}-done"))
         s.idle_prompt()
         s.agents_started = count
 
@@ -907,7 +960,7 @@ def all_cases(sf: dict) -> list[ReplCase]:
 
 def prepare(bench) -> dict:
     """The homes, files and the scripted model a REPL run uses."""
-    root = bench.run_dir / "work" / "repl"
+    root = bench.work_root / "repl"
     if "repl_setup" in bench.services:
         return bench.services["repl_setup"]
     from .. import data
@@ -931,7 +984,7 @@ def prepare(bench) -> dict:
     for which in ("standard", "deep"):
         chat.install(bench.python, env, home, project, f"jsmark-{which}", which)
     shutil.copytree(home, root / "home-pristine", symlinks=True)
-    events = root / "events.jsonl"
+    events = bench.services.get("model_events") or root / "events.jsonl"
     setup = {"root": root, "files": files, "user": user, "project": project, "pristine": root / "home-pristine",
              "model_log": bench.services.get("model_log"), "events": events}
     bench.services["repl_setup"] = setup
@@ -956,9 +1009,11 @@ def _session(bench, setup: dict, condition: str, run_index: int) -> Session:
 def _start(session: Session, condition: str) -> None:
     session.start(*(["-s", "jsmark-deep"] if condition == "deep" else []))
     if condition == "hammered":
-        tasks = [f"jsmark:worker id=hw{k} rounds=500 chunks=20 rate=20" for k in range(HAMMER_WORKERS)]
-        session.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"tasks": tasks}}),
-                     lambda sc, b: at_prompt(sc), timeout=60)
+        # the workers outlast the session (it ends them when js exits)
+        tasks = [f"jsmark:worker id=hw{k} rounds={HAMMER_ROUNDS} chunks=20 rate=20" for k in range(HAMMER_WORKERS)]
+        tag = session.token()
+        session.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"tasks": tasks}})
+                     + f" tag={tag}", lambda sc, b: sc.contains(f"{tag}-done"), timeout=60)
         session.idle_prompt()
 
 
@@ -1022,6 +1077,8 @@ def _sample(session: Session, case: ReplCase) -> tuple[list[float], str]:
     for _ in range(case.samples):
         try:
             got = case.run(session)
+        except WrongResult as exc:
+            return samples, str(exc)[:300]
         except Exception as exc:  # noqa: BLE001 - a case that raises is wrong, named
             return samples, f"raised {type(exc).__name__}: {exc}"[:300]
         finally:
