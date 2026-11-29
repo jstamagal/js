@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import os
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from js import cli, paths, schedule_cli
+from js import cli, entry, paths, schedule_cli
 
 MARKER = schedule_cli.LAUNCHER_MARKER.decode()
 
@@ -308,3 +309,37 @@ def test_a_cron_template_of_another_shape_is_listed_and_removed(machine, capsys)
 def test_the_line_to_add_by_hand_has_its_log_directory(machine):
     assert _js("rotate") == 1
     assert (paths.default_home() / "var" / "log" / "schedule").is_dir()
+
+
+@pytest.mark.parametrize("prefix", [b"#", b"  \t# "])
+def test_commented_cron_job_is_disabled(machine, prefix):
+    stored = _cron(machine)
+    assert _js("rotate") == 0
+    active = stored.read_bytes()
+    stored.write_bytes(prefix + active)
+    job = schedule_cli.Job("rotate", paths.default_home())
+
+    assert schedule_cli.cron_jobs() == []
+    assert not schedule_cli.cron_has(job)
+    assert _js() == 0
+    assert stored.read_bytes() == prefix + active
+
+
+@pytest.mark.parametrize("flag", ["-b", "-a"])
+def test_existing_cron_command_can_write_its_log_after_home_replacement(machine, tmp_path, monkeypatch, flag):
+    monkeypatch.chdir(tmp_path)
+    stored = _cron(machine)
+    _script(machine["bin"] / "nice", 'shift 2; exec "$@"')
+    _script(machine["js"], f'# {MARKER}\nprintf "%s\\n" "$*"')
+    home = paths.default_home()
+    assert _js("rotate") == 0
+    line = stored.read_bytes()
+    job = schedule_cli.Job("rotate", home)
+    job.log().write_text("old log")
+
+    assert entry.main(["--home", str(home), "init", flag]) == 0
+
+    assert stored.read_bytes() == line
+    command = line.decode().split(None, 5)[5]
+    subprocess.run(["/bin/sh", "-c", command], check=True, capture_output=True)
+    assert job.log().read_text() == "rotate\n"

@@ -37,6 +37,7 @@ import re
 import shlex
 import shutil
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
@@ -154,7 +155,7 @@ class Job:
         return _cron_escape(f"{CRON_TAG} {self.name} {self.home}")
 
     def log(self) -> Path:
-        return self.home / "var" / "log" / "schedule" / f"{self.name}.log"
+        return paths.schedule_logs_dir(self.home) / f"{self.name}.log"
 
 
 def parse_at(at: str) -> tuple[int, int]:
@@ -332,7 +333,7 @@ def _without(table: bytes, job: Job) -> bytes:
 
 
 def cron_has(job: Job) -> bool:
-    return any(_is_line_of(line, job) for line in read_crontab().splitlines())
+    return any(_is_line_of(line, job) for line in _active_cron_lines())
 
 
 def cron_schedule(job: Job, js: Path, at: str) -> None:
@@ -359,11 +360,15 @@ _CRON_TAGGED = re.compile(rb".* " + re.escape(CRON_TAG.encode()) + rb" (\w+) (.+
 _CRON_DAILY = re.compile(rb"\s*(\d+)\s+(\d+)\s+\*\s+\*\s+\*\s")
 
 
+def _active_cron_lines() -> Iterator[bytes]:
+    return (line for line in read_crontab().splitlines() if not line.lstrip().startswith(b"#"))
+
+
 def cron_jobs() -> list[tuple[Job, str]]:
     """Each js line in the crontab, found by its tag: its job and when it next
     runs, which is known for a plain `M H * * *` line."""
     found = []
-    for line in read_crontab().splitlines():
+    for line in _active_cron_lines():
         match = _CRON_TAGGED.fullmatch(line)
         if match is None or match[1].decode() not in JOBS:
             continue

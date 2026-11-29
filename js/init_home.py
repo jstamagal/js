@@ -192,9 +192,14 @@ def _walk(moved: Path) -> dict[str, Path]:
     return found
 
 
-def _stamp(path: Path) -> tuple[int, int, int]:
-    info = path.lstat()
-    return info.st_mode, info.st_size, info.st_mtime_ns
+def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
+
+
+@dataclass(frozen=True)
+class ArchivedPath:
+    info: os.stat_result
+    digest: bytes | None
 
 
 def _on_disk(path: Path) -> Entry | None:
@@ -210,18 +215,20 @@ def _on_disk(path: Path) -> Entry | None:
     return None
 
 
-def _feed(stream, hasher) -> None:
+def _feed(stream, *hashers) -> None:
     while chunk := stream.read(_CHUNK):
-        hasher.update(chunk)
+        for hasher in hashers:
+            hasher.update(chunk)
 
 
-def _read_tarball(tarball: Path, by_member: dict[str, Path], hasher) -> tuple[list[str], set[str]]:
+def _read_tarball(tarball: Path, by_member: dict[str, Path], hasher) -> tuple[list[str], set[str], dict[str, bytes]]:
     """Read ``tarball`` from start to end: each member's kind, size and link
     target checked against the path it was written from, and every regular
     file's bytes, in member order, fed to ``hasher``. The regular files in
-    that order, and every member."""
+    that order, every member, and the per-file SHA-256 digests."""
     files: list[str] = []
     seen: set[str] = set()
+    digests: dict[str, bytes] = {}
     try:
         with gzip.open(tarball, "rb") as stream:
             with tarfile.open(fileobj=stream, mode="r|") as tar:
@@ -239,12 +246,16 @@ def _read_tarball(tarball: Path, by_member: dict[str, Path], hasher) -> tuple[li
                         # A hard link has no body of its own: it is the file
                         # it names, whose bytes are already in the stream.
                         linked = by_member.get(member.linkname)
-                        if linked is None or not os.path.samefile(linked, path):
+                        if (linked is None or member.linkname not in digests
+                                or not os.path.samefile(linked, path)):
                             raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=member.name))
                         held = ("file", path.lstat().st_size)
+                        digests[member.name] = digests[member.linkname]
                     elif member.isfile():
                         held = ("file", member.size)
-                        _feed(tar.extractfile(member), hasher)
+                        digest = hashlib.sha256()
+                        _feed(tar.extractfile(member), hasher, digest)
+                        digests[member.name] = digest.digest()
                         files.append(member.name)
                     else:
                         raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=member.name))
@@ -255,7 +266,7 @@ def _read_tarball(tarball: Path, by_member: dict[str, Path], hasher) -> tuple[li
                 pass
     except (EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error) as exc:
         raise Incomplete(msgs.INIT_HOME_ARCHIVE_UNREADABLE.text(error=exc)) from exc
-    return files, seen
+    return files, seen, digests
 
 
 def _first_differing(tarball: Path, by_member: dict[str, Path]) -> str | None:
@@ -273,12 +284,12 @@ def _first_differing(tarball: Path, by_member: dict[str, Path]) -> str | None:
     return None
 
 
-def _compare(tarball: Path, moved: Path, make_hasher) -> tuple[str, dict[str, tuple[int, int, int]]]:
+def _compare(tarball: Path, moved: Path, make_hasher) -> tuple[str, dict[str, ArchivedPath]]:
     by_member = _walk(moved)
-    stamps = {name: _stamp(path) for name, path in by_member.items()}
+    starts = {name: path.lstat() for name, path in by_member.items()}
     packed = make_hasher()
     try:
-        files, seen = _read_tarball(tarball, by_member, packed)
+        files, seen, digests = _read_tarball(tarball, by_member, packed)
         packed_digest = packed.hexdigest()
     finally:
         packed.close()
@@ -293,17 +304,17 @@ def _compare(tarball: Path, moved: Path, make_hasher) -> tuple[str, dict[str, tu
     if here_digest != packed_digest:
         differs = _first_differing(tarball, by_member) or files[0]
         raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=differs))
-    return packed.name, {name: stamps[name] for name in seen}
+    return packed.name, {name: ArchivedPath(starts[name], digests.get(name)) for name in seen}
 
 
-def verify(tarball: Path, moved: Path) -> tuple[str, dict[str, tuple[int, int, int]]]:
+def verify(tarball: Path, moved: Path) -> tuple[str, dict[str, ArchivedPath]]:
     """The equivalent of `gzip -t` and `tar --compare`: read ``tarball``
     from start to end and compare every member with the path in ``moved``
     it was written from, for kind, size, symlink target and bytes. Every
     path in ``moved`` is in the tarball and nothing else is. Raises
     Incomplete when any of that fails; else returns the name of the hash
-    the bytes were compared with, and each path's mode, size and mtime as
-    they were when checked, by member name.
+    the bytes were compared with, and the verified members' metadata and
+    file digests for the deletion check.
 
     A listing of the members is not enough: tar's own checksums cover each
     header only, so a corrupt or short file body lists cleanly. Reading
@@ -335,17 +346,17 @@ def _written(staged: Path) -> None:
     read back."""
 
 
-def write_tarball(moved: Path, directory: Path) -> tuple[Path, str, dict[str, tuple[int, int, int]]]:
+def write_tarball(moved: Path, directory: Path) -> tuple[Path, str, dict[str, ArchivedPath]]:
     """`<moved>.tar.gz` holding the directory ``moved``, the hash its bytes
     were compared with, and the stamps of the paths it was checked to hold
-    (`verify`). Written in ``directory`` under a temporary name, so the
-    rename into place stays on one filesystem, fsynced, read back and
-    checked, then linked into place; on any failure the temporary file is
+    (`verify`). Written in ``directory`` under a private temporary name, fsynced, read back and checked, then
+    linked into place; on any failure the temporary file is
     removed and nothing else is touched."""
     target = tarball_name(moved, directory)
     staged = target.with_name(f".{target.name}.partial")
+    stream = open(staged, "xb", opener=lambda path, flags: os.open(path, flags, 0o600))
     try:
-        with open(staged, "xb") as stream:
+        with stream:
             with tarfile.open(fileobj=stream, mode="w:gz") as tar:
                 tar.add(moved, arcname=moved.name)
             stream.flush()
@@ -369,20 +380,47 @@ def _sync_dir(directory: Path) -> None:
         os.close(fd)
 
 
-def remove_archived(moved: Path, held: dict[str, tuple[int, int, int]]) -> list[Path]:
+def _still_archived(path: Path, archived: ArchivedPath) -> bool:
+    info = path.lstat()
+    stamp = _stamp(info)
+    if stamp != _stamp(archived.info):
+        return False
+    if archived.digest is None:
+        return info.st_ctime_ns == archived.info.st_ctime_ns
+    # Unlinking one hard link changes the others' ctime too. Compare the
+    # bytes with the tar member and use ctime to detect edits during the read.
+    with open(path, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+        opened = os.fstat(stream.fileno())
+        if (_stamp(opened), opened.st_ctime_ns) != (stamp, info.st_ctime_ns):
+            return False
+        digest = hashlib.sha256()
+        _feed(stream, digest)
+    current = path.lstat()
+    return (digest.digest() == archived.digest
+            and (_stamp(current), current.st_ctime_ns) == (stamp, info.st_ctime_ns))
+
+
+def remove_archived(moved: Path, held: dict[str, ArchivedPath]) -> list[Path]:
     """Remove from ``moved`` each file and symlink a checked tarball holds,
-    when its mode, size and mtime are still those it was checked with, then
-    each directory left empty. The paths left behind: anything else."""
+    when its metadata and contents still match, then the archived directories
+    left empty. Return the paths left behind."""
     left: list[Path] = []
     for top, dirs, files in os.walk(moved, topdown=False):
         for name in files + [d for d in dirs if Path(top, d).is_symlink()]:
             path = Path(top, name)
-            if held.get(_member(moved, path)) == _stamp(path):
+            archived = held.get(_member(moved, path))
+            if archived is not None and _still_archived(path, archived):
                 path.unlink()
             else:
                 left.append(path)
+        directory = Path(top)
+        archived = held.get(_member(moved, directory))
+        info = directory.lstat()
+        if archived is None or not os.path.samestat(info, archived.info) or info.st_mode != archived.info.st_mode:
+            left.append(directory)
+            continue
         try:
-            os.rmdir(top)
+            directory.rmdir()
         except OSError:
             if not any(path.is_relative_to(top) for path in left):
                 left.append(Path(top))

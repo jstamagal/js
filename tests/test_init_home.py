@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import io
 import os
+import stat
 import sys
 import tarfile
 from pathlib import Path
@@ -184,6 +185,61 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     assert ("BLAKE3" if kind == "b3sum" else "sha256") in out
     # One process for the tarball's bytes, one for the moved home's.
     assert (log.read_text().count("run") if log.exists() else 0) == (2 if kind == "b3sum" else 0)
+
+
+def test_archive_is_private_before_tar_writes_and_after_publication(where, monkeypatch):
+    work, home = where
+    assert _init(home) == 0
+    target = init_home.tarball_name(_moved(home), work)
+    staged = work / f".{target.name}.partial"
+    add = tarfile.TarFile.add
+    staged_modes = []
+
+    def check_mode(tar, *args, **kwargs):
+        staged_modes.append(stat.S_IMODE(staged.stat().st_mode))
+        return add(tar, *args, **kwargs)
+
+    monkeypatch.setattr(tarfile.TarFile, "add", check_mode)
+    umask = os.umask(0o022)
+    try:
+        assert _init(home, "-a", str(work)) == 0
+    finally:
+        os.umask(umask)
+
+    assert staged_modes and set(staged_modes) == {0o600}
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_confirmation_preserves_changed_bytes_with_the_same_mode_size_and_mtime(where, monkeypatch, replace):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"old")
+    (home / "etc" / "unchanged").write_bytes(b"kept in archive")
+    moved = _moved(home)
+
+    class Confirm(_Terminal):
+        def readline(self, *args, **kwargs):
+            path = moved / "jsrc"
+            before = path.stat()
+            destination = moved / "replacement" if replace else path
+            destination.write_bytes(b"new")
+            destination.chmod(stat.S_IMODE(before.st_mode))
+            os.utime(destination, ns=(before.st_atime_ns, before.st_mtime_ns))
+            if replace:
+                destination.replace(path)
+            after = path.stat()
+            assert (after.st_mode, after.st_size, after.st_mtime_ns) == (
+                before.st_mode, before.st_size, before.st_mtime_ns
+            )
+            return "yes\n"
+
+    monkeypatch.setattr(sys, "stdin", Confirm())
+    assert _init(home, "-a") == 1
+    assert (moved / "jsrc").read_bytes() == b"new"
+    assert not (moved / "etc" / "unchanged").exists()
+    tarball = init_home.tarball_name(moved, home.parent)
+    assert _members(tarball)[f"{moved.name}/jsrc"] == b"old"
 
 
 @pytest.mark.parametrize("mode", ["fail", "garbage"])
