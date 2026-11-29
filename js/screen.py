@@ -44,7 +44,9 @@ from prompt_toolkit.layout import (
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import MultiColumnCompletionsMenu
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.layout.processors import HighlightIncrementalSearchProcessor
+from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import DynamicStyle
 from prompt_toolkit.widgets import SearchToolbar
@@ -93,6 +95,7 @@ class View:
         self.height: int | None = None
         self.window: Window | None = None
         self.label_window: Window | None = None
+        self.layout_pending = False
 
     def rows(self) -> int | None:
         """The rows it filled at the last paint; None before its first."""
@@ -405,63 +408,42 @@ class Windows:
     # --- the screen's view of a scrollback: scrolling and folds ---------
 
     def shown_lines(self, view: View) -> tuple[int, int] | None:
-        """The first and last line of ``view``'s scrollback on screen at the
-        last paint; None when it is not on screen or not painted yet."""
-        info = view.window.render_info if view.window is not None else None
+        """The first and last visible scrollback line, if the view has been painted."""
+        window = view.window
+        info = window.render_info if window is not None else None
         if info is None or not self._on_screen(view):
             return None
+        pending = view.layout_pending
+        if pending:
+            # A second key may arrive before the redraw. Lay out just this
+            # window in memory using the same wrapping as the terminal paint.
+            position = WritePosition(0, 0, info.window_width, info.window_height)
+            window.write_to_screen(Screen(), MouseHandlers(), position, "", False, None)
+            info = window.render_info
+            view.layout_pending = False
         lines = info.displayed_lines
-        return (lines[0], lines[-1]) if lines else None
+        if not lines:
+            return None
+        top, bottom = lines[0], lines[-1]
+        if pending:
+            view.scrollback.mark_on_screen(top, bottom)
+        return top, bottom
 
     def scroll(self, rows: int) -> None:
         """Move the current window's view ``rows`` lines down (up when negative)."""
         view = self._views[self.current]
-        window = view.window
-        if window is None or window.render_info is None:
-            view.scrollback.scroll(rows)
-            return
-        last = view.scrollback.line_count - 1
-        top = min(window.vertical_scroll, last)
-        if rows < 0:
-            # Set the viewport now so the next key can move it before a paint.
-            view.scrollback.scroll(rows, top, top)
-            window.vertical_scroll = view.scrollback.cursor_row()
-        else:
-            height = window.render_info.window_height
-            line_height = self._line_height(window)
-            bottom = top
-            used = line_height(bottom)
-            while bottom < last and used < height:
-                bottom += 1
-                used += line_height(bottom)
-            view.scrollback.scroll(rows, bottom, bottom)
-            bottom = view.scrollback.cursor_row()
-            top = self._top_fitting(window, bottom, height)
-            window.vertical_scroll = min(top, self._top_fitting(window, last, height))
-        window.vertical_scroll_2 = 0
-
-    @staticmethod
-    def _line_height(window: Window) -> Callable[[int], int]:
-        info = window.render_info
-        width = info.window_width
-        content = window.content.create_content(width, info.window_height)
-        return lambda line: content.get_height_for_line(line, width, window.get_line_prefix)
-
-    def _top_fitting(self, window: Window, bottom: int, height: int) -> int:
-        """The first line that fits above and including ``bottom``."""
-        line_height = self._line_height(window)
-        used = line_height(bottom)
-        while bottom > 0 and used + line_height(bottom - 1) <= height:
-            bottom -= 1
-            used += line_height(bottom)
-        return bottom
+        view.scrollback.scroll(rows, *(self.shown_lines(view) or (None, None)))
+        view.layout_pending = True
 
     def mark_folds(self) -> None:
         """Place the fold mark of each window on screen for the lines it
         shows (`Scrollback.mark_on_screen`)."""
         for number in self.visible:
             view = self._views.get(number)
-            shown = self.shown_lines(view) if view is not None else None
+            if view is None:
+                continue
+            view.layout_pending = False
+            shown = self.shown_lines(view)
             if shown is not None:
                 view.scrollback.mark_on_screen(*shown)
 
@@ -489,9 +471,9 @@ class Windows:
         first row kept on the screen row it was on, or the top line kept
         when the scrolled view shows no fold. False when nothing folds."""
         view = self._views[self.current]
+        shown = self.shown_lines(view)
         block = view.scrollback.marked
         row = self._row_of(view, block) if block is not None else None
-        shown = self.shown_lines(view)
         anchor = (view.scrollback.line_anchor(shown[0])
                   if row is None and shown is not None and not view.scrollback.following() else None)
         if not view.scrollback.toggle_all(collapse):
@@ -522,8 +504,19 @@ class Windows:
         start = view.scrollback.first_line(block)
         if start is None:
             return
-        top = self._top_fitting(view.window, start, row + self._line_height(view.window)(start))
+        rows = self._line_height(view.window)
+        top, above = start, 0
+        while top > 0 and above + rows(top - 1) <= row:
+            above += rows(top - 1)
+            top -= 1
         self._show_from(view, top)
+
+    @staticmethod
+    def _line_height(window: Window) -> Callable[[int], int]:
+        info = window.render_info
+        width = info.window_width
+        content = window.content.create_content(width, info.window_height)
+        return lambda line: content.get_height_for_line(line, width, window.get_line_prefix)
 
     def _show_from(self, view: View, top: int) -> None:
         """Show a page from ``top``, with the cursor on its last full line."""
@@ -536,6 +529,7 @@ class Windows:
             used += rows(line)
             line += 1
         view.scrollback.hold(max(top, line - 1))
+        view.layout_pending = True
 
     def container(self, make: Callable[[screen_scrollback.Scrollback], Window]) -> DynamicContainer:
         """The scrollback region: the windows on screen stacked top to bottom,

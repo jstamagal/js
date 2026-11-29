@@ -9,6 +9,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.key_binding.vi_state import InputMode
 from repl_driver import live_screen
 
@@ -221,6 +222,7 @@ def test_fold_round_trip_preserves_retained_scrollback(monkeypatch, level):
             span.finish(1234567)
             if not span.collapsed:
                 scrollback.toggle(span)
+        _text(scrollback, 70, "recent")
         scrollback.mark_on_screen(0, scrollback.line_count - 1)
         before = scrollback.text
         retained_lines = scrollback.line_count
@@ -230,25 +232,41 @@ def test_fold_round_trip_preserves_retained_scrollback(monkeypatch, level):
         assert scrollback.text.startswith(before.splitlines()[0] + "\n")
         scrollback.toggle(span)
         assert scrollback.text == before
+
+        scrollback.toggle(span)
+        _text(scrollback, 1, "new")
+        assert scrollback.line_count == retained_lines + span.rows - folded_rows
+        assert scrollback.line(0) == before.splitlines()[1]
     finally:
         fset.bind_settings(None)
 
 
-def test_page_keys_reach_the_same_lines_with_or_without_intermediate_paints():
+@pytest.mark.parametrize(("columns", "tag"), [(80, "line"), (39, "界" * 39)])
+def test_page_keys_reach_the_same_lines_with_or_without_intermediate_paints(monkeypatch, columns, tag):
+    monkeypatch.setattr("repl_driver.DummyOutput.get_size", lambda _: Size(rows=40, columns=columns))
     async def test():
         async with live_screen() as screen:
-            _text(screen.scrollback, 300, "line")
+            _text(screen.scrollback, 300, tag)
             screen.paint()
-            tail = screen.shown()
+            screen.press("scroll_up")
+            screen.press("scroll_up")
+            expected_cursor = screen.shown()[1] + screen.windows.page()
+            screen.press("scroll_down")
+            assert screen.scrollback.cursor_row() == expected_cursor
             for _ in range(3):
-                screen.press("scroll_up")
+                screen.press("scroll_down")
+            assert screen.scrollback.following()
+
+            actions = ["scroll_up"] * 7 + ["scroll_down"] * 2 + ["scroll_up", "scroll_down"]
+            for action in actions:
+                screen.press(action)
             expected = screen.shown()
-            for _ in range(3):
+            for _ in range(30):
                 screen.press("scroll_down", paint=False)
             screen.paint()
-            assert screen.shown() == tail
-            for _ in range(3):
-                screen.press("scroll_up", paint=False)
+            assert screen.scrollback.following()
+            for action in actions:
+                screen.press(action, paint=False)
             screen.paint()
             assert screen.shown() == expected
     _run(test)
@@ -272,6 +290,9 @@ def test_bulk_fold_keeps_plain_text_page_between_offscreen_folds():
             for _ in range(2):
                 screen.press("fold_all")
                 assert page() == before
+            screen.press("fold_all", paint=False)
+            screen.press("fold_all")
+            assert page() == before
     _run(test)
 
 
