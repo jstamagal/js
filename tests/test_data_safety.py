@@ -223,7 +223,8 @@ def test_failed_undo_index_update_keeps_the_snapshot_without_an_orphan(tmp_path,
         patch.setattr(os, operation, fail_index_operation)
         if rollback_fails:
             patch.setattr(os, "ftruncate", fail_truncate)
-        store.record(target, b"original")
+        store.record(target, {"kind": "file", "data": b"original", "mode": 0o600,
+                              "read_coverage": {"hash": "abc", "ranges": [(1, 2)], "whole": False}})
 
     assert any("injected index failure" in notice for notice in store.consume_notices())
     copies = [p.read_bytes() for p in (chat.parent / paths.UNDO_DIR).rglob("*") if p.is_file()]
@@ -238,7 +239,9 @@ def test_failed_undo_index_update_keeps_the_snapshot_without_an_orphan(tmp_path,
             assert index.read_bytes() == before
 
     with store.restoring(target) as entry:
-        assert entry == (True, b"original")
+        found, snapshot = entry
+        assert found and snapshot["data"] == b"original"
+        assert [tuple(span) for span in snapshot["read_coverage"]["ranges"]] == [(1, 2)]
     assert store.record(target, b"latest") == ("3" if len(copies) == 2 else "2")
     with store.restoring(target) as entry:
         assert entry == (True, b"latest")

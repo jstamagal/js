@@ -382,7 +382,8 @@ class UndoStore:
                     # If the complete record survived rollback, use that entry
                     # once instead of also adding an in-memory duplicate.
                     with suppress(OSError):
-                        if line in self._lines():
+                        # Compare the JSON forms, including read ranges stored as arrays.
+                        if json.loads(json.dumps(line)) in self._lines():
                             self._notice(f'could not sync undo snapshot for {path}: {exc}')
                             return entry_id
                     raise
