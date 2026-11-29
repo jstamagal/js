@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import shlex
 
+import pytest
 from repl_driver import run_async, stub_screen, turn_stub
 
 from js import cli
@@ -168,11 +169,12 @@ def test_quit_note_reports_an_external_session_change(monkeypatch, tmp_path, cap
     assert "reload before saving" in captured.out + captured.err
 
 
-def test_prompt_in_flight_at_quit_cannot_start_a_turn(monkeypatch, tmp_path):
+@pytest.mark.parametrize("late_line", ["late prompt", "/wipe"])
+def test_input_pending_at_quit_preserves_the_closing_session(monkeypatch, tmp_path, late_line):
     import asyncio
     import threading
 
-    from js import repl_commands, runtime
+    from js import memory, repl_commands, runtime
 
     pending = threading.Event()
     release = threading.Event()
@@ -181,7 +183,7 @@ def test_prompt_in_flight_at_quit_cannot_start_a_turn(monkeypatch, tmp_path):
     turns = []
 
     def gated(line, state, cfg):
-        if line == "late prompt":
+        if line == late_line:
             pending.set()
             assert release.wait(5)
         handled = dispatch(line, state, cfg)
@@ -190,7 +192,7 @@ def test_prompt_in_flight_at_quit_cannot_start_a_turn(monkeypatch, tmp_path):
         return handled
 
     async def type_lines(enter):
-        prompt = asyncio.create_task(enter("late prompt"))
+        prompt = asyncio.create_task(enter(late_line))
         try:
             assert await asyncio.to_thread(pending.wait, 5)
             quit_task = asyncio.create_task(enter("/quit bye"))
@@ -202,7 +204,12 @@ def test_prompt_in_flight_at_quit_cannot_start_a_turn(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(repl_commands, "handle_command", gated)
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(lambda *a, **kw: turns.append(True)))
-    run_async(monkeypatch, from_env(), type_lines)
+    cfg = from_env()
+    original = [{"role": "user", "content": "saved request"}, {"role": "assistant", "content": "saved reply"}]
+    memory.persist_messages(cfg.session_file, original)
+    state = run_async(monkeypatch, cfg, type_lines)
+    assert state.switch_session is None
+    assert memory.load_replay_messages(cfg.session_file)[:-1] == original
     assert not turns
 
 

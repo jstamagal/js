@@ -245,6 +245,8 @@ def handle_command(line: str, state: ReplState, cfg: Config) -> bool:
     if not line.startswith("/") or is_skill_invocation(line, state):
         return False
     with repl_state.LIVE_STATE_LOCK:
+        if not state.running:
+            return True
         handled, error = run_command(line, state, cfg)
     if not handled and repl_state.repl_assembly(state).refuse_unknown and is_unknown_command(line):
         handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said()
