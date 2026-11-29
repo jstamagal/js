@@ -846,12 +846,16 @@ def active() -> Jail | None:
     return ACTIVE if state is None else state.jail
 
 
-def mapped_environment(setting: object) -> dict[str, str]:
-    """`JAIL_ENV` as the variables a jailed command is given: each name in the
-    jail with the value of the host variable it is mapped from. A host
-    variable that is unset or empty gives nothing."""
+def apply_environment_map(env: dict[str, str], setting: object) -> None:
+    """Give each JAIL_ENV destination its host source's value in the child.
+    An unset or empty source removes the destination from the child."""
     pairs = setting.items() if isinstance(setting, dict) else (setting or ())
-    return {name: os.environ[source] for name, source in pairs if os.environ.get(source)}
+    for name, source in pairs:
+        value = os.environ.get(source)
+        if value:
+            env[name] = value
+        else:
+            env.pop(name, None)
 
 
 def shape(source: object) -> tuple:
@@ -928,17 +932,19 @@ def scratch_dir() -> Path:
 
 def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
          env: dict[str, str] | None = None, extra_ro: tuple[Path, ...] = (),
-         extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False) -> list[str]:
+         extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
+         map_env: bool = True) -> list[str]:
     """``argv`` to run in the jail when there is one, else ``argv`` itself.
     ``env`` is the environment the command gets; its PATH decides which PATH
     directories are bound back, and under a jail it is given the context's
     `JAIL_ENV` variables. ``context`` is the ToolContext whose `JAIL_BIND`,
-    `JAIL_HIDE` and `JAIL_ENV` apply."""
+    `JAIL_HIDE` and `JAIL_ENV` apply. Callers with a resolved environment
+    snapshot pass ``map_env=False``."""
     jail = active()
     if jail is None:
         return list(argv)
-    if env is not None:
-        env.update(mapped_environment(getattr(context, "jail_env", ())))
+    if env is not None and map_env:
+        apply_environment_map(env, getattr(context, "jail_env", ()))
     path_value = (env if env is not None else os.environ).get("PATH", "")
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),

@@ -175,8 +175,10 @@ def resolve_model_route(
 
     - ``prefix_login``: a saved ``js --login`` exists for the prefixed provider.
       This is authoritative: it overrides a pinned ``PROVIDER`` and carries the
-      login's base/key.
+      login's endpoint and supplies any missing credentials.
     - the prefix names the explicitly pinned ``configured_provider_id``.
+    - an explicit model prefix identifies the provider for a supplied API key
+      when neither a provider nor a base URL is configured.
     - a provider that opts into env-key routing has its dedicated key set and
       no explicit provider pin takes precedence.
     - ``prefix_overrides_provider`` (invocation-explicit ``-m``/``JS_MODEL`` and
@@ -202,9 +204,12 @@ def resolve_model_route(
     parsed_provider_id, parsed_model = providers.parse_model_prefix(str(requested_model))
     prefix_login = lookup_login(parsed_provider_id) if parsed_provider_id is not None else None
     prefix_provider = providers.get_provider(parsed_provider_id)
+    key_only = (explicit_model and configured_provider_id is None
+                and not configured_base_url and bool(configured_api_key))
     routes_by_prefix = parsed_provider_id is not None and (
         prefix_login is not None
         or parsed_provider_id == configured_provider_id
+        or key_only
         or (
             (configured_provider_id is None or prefix_overrides_provider)
             and prefix_provider is not None
@@ -233,13 +238,11 @@ def resolve_model_route(
         model = str(requested_model)
         provider_id = configured_provider_id
 
-    # When a prefix routed to a provider other than the configured one (or to
-    # one when none is configured), the configured base/key/headers belong to
-    # the old provider or an anonymous endpoint — start fresh so the new
-    # provider's saved login / env / defaults fill them in.
+    # Endpoint settings belong to the configured route. A key supplied on its
+    # own belongs to the explicitly named provider.
     switched = routes_by_prefix and parsed_provider_id != configured_provider_id
     base_url = None if switched else configured_base_url
-    api_key = None if switched else configured_api_key
+    api_key = None if switched and not key_only else configured_api_key
     headers: dict[str, str] = {} if switched else dict(configured_headers or {})
 
     # Fill missing base/key/headers from a saved login. Normally gated by
