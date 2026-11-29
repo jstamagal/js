@@ -1,8 +1,8 @@
 """`js init`, `js init --full` and `js init agent NAME`: scaffolding.
 
 Run in the js home, in the directory holding it as `.js`, or with --home
-naming it, `js init` lays the stock setup into the home (`js.init_home`),
-with `-f` replacing, `-b` starting over and `-a` starting over with a
+naming it, `js init` makes the home's directories and an empty jsrc
+(`js.init_home`), with `-b` starting over and `-a` starting over with a
 tarball of the old home. Anywhere else it makes the
 current directory a js project: a git repository when it
 is not inside one, and a `.js/` holding an empty `jsrc` and the `agents/`,
@@ -36,12 +36,11 @@ _KEEP = ".gitkeep"
 
 
 def parser() -> argparse.ArgumentParser:
-    """`js init [--full | -f | -b | -a [DIR]]`."""
+    """`js init [--full | -b | -a [DIR]]`."""
     p = msgs.ArgumentParser(prog="js init", allow_abbrev=False, description=msgs.INIT_DESCRIPTION.words(),
                             epilog=msgs.INIT_EPILOG.words())
     p.add_argument("--full", action="store_true", help=msgs.INIT_OPT_FULL.words())
     home = p.add_mutually_exclusive_group()
-    home.add_argument("-f", "--force", action="store_true", help=msgs.INIT_OPT_FORCE.words())
     home.add_argument("-b", "--backup", action="store_true", help=msgs.INIT_OPT_BACKUP.words())
     home.add_argument("-a", "--archive", nargs="?", const="", metavar="DIR", help=msgs.INIT_OPT_ARCHIVE.words())
     return p
@@ -66,8 +65,8 @@ def main(argv: list[str]) -> int:
             p.error(msgs.INIT_FULL_IN_HOME.text())
         archive = None if args.archive is None else (
             Path(args.archive).expanduser() if args.archive else paths.home().parent)
-        return init_home.run(paths.home(), force=args.force, backup=args.backup, archive=archive)
-    for flag in ("force", "backup", "archive"):
+        return init_home.run(paths.home(), backup=args.backup, archive=archive)
+    for flag in ("backup", "archive"):
         if getattr(args, flag) not in (None, False):
             p.error(msgs.INIT_HOME_ONLY.text(flag="--" + flag))
     return run_init(full=args.full)

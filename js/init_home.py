@@ -1,21 +1,15 @@
-"""`js init` in a js home: the stock setup, `defaults/` whole, laid into the
-home at the same relative paths, as `/etc/skel` is laid into a new user's
-home, with every directory of the layout (`paths.layout_dirs`).
+"""`js init` in a js home: the directories of the layout
+(`paths.layout_dirs`) and an empty `jsrc`, each only where nothing is there.
 
-A copy in the home replaces the shipped file of the same relative path, so
-the home's copies are read instead of the shipped ones until `js init -f`
-refreshes them.
+The stock setup is read from the shipped `defaults/` and is not copied into
+the home: a file the operator puts in the home replaces the shipped file of
+the same relative path.
 
 Three forms:
-- plain: copies what is missing and replaces nothing, like
-  `rsync -a --ignore-existing`; it then names the home's files that differ
-  from the stock ones.
-- `force`: like `cp -a`: a stock file replaces the home's file of the same
-  relative path when their bytes differ. A file the stock setup does not
-  have is left alone; nothing is deleted.
+- plain: makes what is missing and replaces nothing.
 - `backup`: renames the home to `<home>-YYYY-MM-DD` (`-2`, `-3`, ... for a
-  second the same day), then makes a new home from the stock setup alone.
-  Sessions, logs, logins and the rest stay in the renamed home.
+  second the same day), then makes a new home as plain does. Sessions, logs,
+  logins and the rest stay in the renamed home.
 - `archive`: `backup`, then `<home>-YYYY-MM-DD.tar.gz` of the renamed home
   beside the home or in a directory named, and the renamed home removed
   when the person at the terminal answers yes, so the old home is the one
@@ -26,15 +20,13 @@ Three forms:
   A tarball that fails any of that is removed and the renamed home is left
   whole.
 
-A symlink at a stock path, and a file where the stock setup has a directory
-or the other way round, are left alone in every form. No form runs git.
+Something other than a directory where the layout has one, and anything at
+`jsrc`, is left alone in every form. No form runs git.
 """
 
 from __future__ import annotations
 
-import contextlib
 import datetime
-import filecmp
 import gzip
 import hashlib
 import os
@@ -54,126 +46,35 @@ from . import messages as msgs, oslock, paths, session_store
 
 @dataclass
 class Laid:
-    """What laying the stock setup into a home did, by path relative to it."""
+    """What `lay` made in a home and what it found there, by path relative to it."""
 
     made_files: list[str] = field(default_factory=list)
     made_dirs: list[str] = field(default_factory=list)
-    replaced: list[str] = field(default_factory=list)
     kept: list[str] = field(default_factory=list)
 
 
-def _stock() -> tuple[list[str], list[str]]:
-    """The stock setup's directories and files, relative to `defaults/`, in
-    walk order: a directory before what it holds."""
-    root = paths.defaults_dir()
-    dirs: list[str] = []
-    files: list[str] = []
-    for top, subdirs, names in os.walk(root):
-        subdirs.sort()
-        rel = Path(top).relative_to(root)
-        if rel != Path("."):
-            dirs.append(str(rel))
-        files.extend(str(rel / name) for name in sorted(names))
-    return dirs, files
-
-
-def _staged(source: Path, target: Path) -> Path:
-    """A whole copy of ``source``, mode and times included, beside
-    ``target`` under a temporary name, so a copy cut short is never at
-    ``target``."""
-    staged = target.with_name(f".{target.name}.js-init")
-    staged.unlink(missing_ok=True)
-    try:
-        shutil.copy2(source, staged)
-    except BaseException:
-        staged.unlink(missing_ok=True)
-        raise
-    return staged
-
-
-def _copy_new(source: Path, target: Path) -> bool:
-    """Copy ``source`` to ``target`` with its mode and times; False when
-    something is already at ``target``."""
-    if target.exists() or target.is_symlink():
-        return False
-    staged = _staged(source, target)
-    try:
-        os.link(staged, target)
-    except FileExistsError:
-        return False
-    finally:
-        staged.unlink()
-    return True
-
-
-def _replace(source: Path, target: Path) -> None:
-    """``target`` becomes a copy of ``source``, renamed into place."""
-    os.replace(_staged(source, target), target)
-
-
-def _under_kept(rel: str, kept_dirs: set[str]) -> bool:
-    return any(rel == kept or rel.startswith(kept + os.sep) for kept in kept_dirs)
-
-
-def lay(home: Path, *, force: bool = False) -> Laid:
-    """Lay the stock setup and the layout directories into ``home``."""
-    stock = paths.defaults_dir()
+def lay(home: Path) -> Laid:
+    """Make the layout's directories and an empty `jsrc` in ``home`` where
+    nothing is there yet."""
     laid = Laid()
-    blocked: set[str] = set()
-    stock_dirs, stock_files = _stock()
-    # A skill the user already keeps in the cross-client directory is the one
-    # js loads; a stock copy of the same name in the home would only make js
-    # announce the clash on every start.
-    shared = paths.shared_skills_dir()
-    blocked.update(rel for rel in stock_dirs
-                   if Path(rel).parent == Path("skills") and (shared / Path(rel).name).is_dir())
-    laid.kept.extend(sorted(rel + "/" for rel in blocked))
-    for rel in stock_dirs:
-        if _under_kept(rel, blocked):
-            continue
-        target = home / rel
-        if target.is_symlink() or (target.exists() and not target.is_dir()):
-            laid.kept.append(rel + "/")
-            blocked.add(rel)
-            continue
-        with contextlib.suppress(FileExistsError):
-            target.mkdir()
-            laid.made_dirs.append(rel + "/")
-    for rel in stock_files:
-        if _under_kept(rel, blocked):
-            continue
-        source, target = stock / rel, home / rel
-        if _copy_new(source, target):
-            laid.made_files.append(rel)
-        elif force and target.is_file() and not target.is_symlink() and not filecmp.cmp(source, target, shallow=False):
-            _replace(source, target)
-            laid.replaced.append(rel)
-        else:
-            laid.kept.append(rel)
     for directory in paths.layout_dirs():
         if not directory.is_relative_to(home):
             continue
         rel = str(directory.relative_to(home)) + "/"
-        if rel in laid.made_dirs or rel in laid.kept:
-            continue
         try:
             directory.mkdir(parents=True)
         except FileExistsError:
+            laid.kept.append(rel)
             continue
         laid.made_dirs.append(rel)
+    try:
+        with open(home / "jsrc", "x", encoding="utf-8"):
+            pass
+    except FileExistsError:
+        laid.kept.append("jsrc")
+    else:
+        laid.made_files.append("jsrc")
     return laid
-
-
-def differing(home: Path) -> list[str]:
-    """The home's files at a stock path whose bytes differ from the stock
-    file's: what `js init -f` would replace."""
-    stock = paths.defaults_dir()
-    found = []
-    for rel in _stock()[1]:
-        target = home / rel
-        if target.is_file() and not target.is_symlink() and not filecmp.cmp(stock / rel, target, shallow=False):
-            found.append(rel)
-    return found
 
 
 def backup_name(home: Path, tarballs: Path | None = None, today: datetime.date | None = None) -> Path:
@@ -497,14 +398,22 @@ def in_use(home: Path) -> str | None:
     return msgs.INIT_HOME_OPEN_BY.text(pids=", ".join(str(pid) for pid in others)) if others else None
 
 
+def _made(laid: Laid) -> str:
+    """What `lay` made, by name for files and by count for directories."""
+    dirs = len(laid.made_dirs)
+    parts = [*laid.made_files, *([(msgs.COUNT_DIRECTORY if dirs == 1 else msgs.COUNT_DIRECTORIES).words(number=dirs)]
+                                 if dirs else [])]
+    return " and ".join(parts)
+
+
 def _say(home: Path, laid: Laid) -> None:
-    if laid.made_files or laid.made_dirs:
-        dirs = len(laid.made_dirs)
-        msgs.say(msgs.INIT_HOME_MADE, files=msgs.plural(len(laid.made_files), "file"),
-                 dirs=(msgs.COUNT_DIRECTORY if dirs == 1 else msgs.COUNT_DIRECTORIES).words(number=dirs), home=home,
-                 kept=msgs.plural(len(laid.kept), "path"))
-    else:
+    made = _made(laid)
+    if not made:
         msgs.say(msgs.INIT_HOME_NOTHING_MADE, home=home, kept=msgs.plural(len(laid.kept), "path"))
+    elif laid.kept:
+        msgs.say(msgs.INIT_HOME_MADE_REST_THERE, made=made, home=home, kept=msgs.plural(len(laid.kept), "path"))
+    else:
+        msgs.say(msgs.INIT_HOME_MADE, made=made, home=home)
 
 
 def _archive_dir_problem(directory: Path, home: Path) -> str | None:
@@ -531,9 +440,9 @@ def _delete_agreed(moved: Path) -> bool:
     return answer.strip().lower() in ("y", "yes")
 
 
-def run(home: Path, *, force: bool = False, backup: bool = False, archive: Path | None = None) -> int:
-    """`js init`, `js init -f`, `js init -b`, or with ``archive`` naming the
-    directory the tarball goes in, `js init -a [DIR]`, in the home ``home``."""
+def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int:
+    """`js init`, `js init -b`, or with ``archive`` naming the directory the
+    tarball goes in, `js init -a [DIR]`, in the home ``home``."""
     if archive is not None and (problem := _archive_dir_problem(archive, home)) is not None:
         msgs.warn(msgs.FAILED, error=problem)
         return 2
@@ -561,19 +470,11 @@ def run(home: Path, *, force: bool = False, backup: bool = False, archive: Path 
                 home.mkdir(exist_ok=True)
             finally:
                 os.close(hold)
-        laid = lay(home, force=force)
+        laid = lay(home)
     except OSError as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 1
-    for rel in laid.replaced:
-        msgs.say(msgs.INIT_HOME_REPLACED, path=home / rel)
     _say(home, laid)
-    if not force and not backup:
-        differ = differing(home)
-        if differ:
-            msgs.say(msgs.INIT_HOME_DIFFER, files=msgs.plural(len(differ), "file"))
-            for rel in differ:
-                msgs.say(msgs.INIT_HOME_DIFFER_PATH, path=home / rel)
     if archive is None or moved is None:
         return 0
     tarball = tarball_name(moved, archive)

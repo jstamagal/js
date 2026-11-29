@@ -869,17 +869,15 @@ INIT_DESCRIPTION = Message("Make the current directory a js project: git init ou
                            "with an empty jsrc and agents/, skills/, commands/ and toolbox/. Never overwrites. "
                            "js init agent NAME makes a new agent in the home instead.")
 INIT_EPILOG = Message("In the js home, in the directory holding it as .js, or with --home naming it, js init "
-                      "copies the stock setup, all of defaults/, into the home instead, and makes every "
-                      "directory of the layout; it never runs git there. The home's copies are read instead of "
-                      "the shipped ones until js init -f refreshes them.")
+                      "makes the home's directories and an empty jsrc instead; it never runs git there and "
+                      "copies no stock files: the shipped defaults/ are read where they are, and a file put "
+                      "in the home replaces the shipped one of the same name.")
 INIT_OPT_FULL = Message("For a project: also a README.md, an MIT LICENSE and a .gitignore, each only if missing.")
-INIT_OPT_FORCE = Message("For the home: stock files replace the home's files of the same name; "
-                         "files the stock setup does not have are left alone.")
 INIT_OPT_ARCHIVE = Message("For the home: what --backup does, then HOME-YYYY-MM-DD.tar.gz of the moved home, "
                            "beside the home or in DIR. Once the tarball is checked byte for byte, it asks before "
                            "deleting the moved home.")
-INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then make a new home from the stock "
-                          "setup. Sessions, logs, logins and everything else stay in the old one.")
+INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then make a new, empty home. "
+                          "Sessions, logs, logins and everything else stay in the old one.")
 INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory from the scaffold templates.")
 INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a.")
 INIT_MADE = Message("Made {made} in {directory}.")
@@ -887,11 +885,11 @@ INIT_MADE_LEFT_ALONE = Message("Made {made} in {directory}; left alone: {kept}."
 INIT_NOTHING_MADE = Message("Nothing to make in {directory}; already there: {kept}.")
 INIT_IN_USER_HOME = Message("Not here: {directory} is your home directory, and its .js is not the js home. "
                             "Run js init there with --home naming the js home to set that up.")
-INIT_FULL_IN_HOME = Message("--full is for a project; in the js home, js init lays down the stock setup.")
+INIT_FULL_IN_HOME = Message("--full is for a project; in the js home, js init makes the home's directories and an empty jsrc.")
 INIT_HOME_ONLY = Message("{flag} is for the js home; in a project, js init never replaces anything.")
-INIT_HOME_MADE = Message("Made {files} and {dirs} in {home}; left alone {kept} already there.")
+INIT_HOME_MADE = Message("Made {made} in {home}.")
+INIT_HOME_MADE_REST_THERE = Message("Made {made} in {home}; the other {kept} of the layout were already there.")
 INIT_HOME_NOTHING_MADE = Message("Nothing to make in {home}; left alone {kept} already there.")
-INIT_HOME_REPLACED = Message("Replaced {path}")
 INIT_HOME_MOVED = Message("Moved {home} to {moved}.")
 INIT_HOME_ARCHIVING = Message("Writing {path}; a big home takes minutes. The new home is ready now.")
 INIT_HOME_ARCHIVED = Message("Created {path}, checked byte for byte with {hash}.")
@@ -912,8 +910,6 @@ INIT_HOME_LIVE = Message("Not moving the home: {reason}.")
 INIT_HOME_HELD = Message("a js process holds it")
 INIT_HOME_CHAT_HELD = Message("chat {chat} is in use")
 INIT_HOME_OPEN_BY = Message("processes {pids} have files in it open")
-INIT_HOME_DIFFER = Message("Differ from the stock setup, and js init -f replaces them: {files}")
-INIT_HOME_DIFFER_PATH = Message("  {path}", banner=False)
 INIT_GIT_FAILED = Message("git init failed: {error}")
 INIT_TEMPLATE_MISSING = Message("Scaffold template missing: {path}")
 INIT_AGENT_EXISTS = Message("Agent {agent} already exists at {path}; nothing made.")

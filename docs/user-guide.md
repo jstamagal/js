@@ -891,24 +891,19 @@ js init agent NAME       # a new agent in the home
 ```
 
 In the js home, in the directory that holds it as `.js` (`~` for `~/.js`), or
-with `--home DIR` naming it, `js init` sets up the home instead, the way
-`/etc/skel` sets up a new user: it copies `defaults/`, all of it, to the same
-relative paths in the home and makes every directory of the layout. It never
-runs `git` there.
+with `--home DIR` naming it, `js init` sets up the home instead: it makes the
+directories of the layout and an empty `jsrc`, each only where nothing is
+there, and copies no stock files. The shipped `defaults/` are read where they
+are; a file you put in the home replaces the shipped file of the same relative
+path. It never runs `git` there.
 
 ```bash
-js init                  # copy what is missing, replace nothing: rsync -a --ignore-existing
-js init -f               # stock files replace the home's of the same name: cp -a
-js init -b               # move the home to ~/.js-YYYY-MM-DD, then a new home from defaults/
+js init                  # make what is missing, replace nothing
+js init -b               # move the home to ~/.js-YYYY-MM-DD, then a new, empty home
 js init -a [DIR]         # -b, then ~/.js-YYYY-MM-DD.tar.gz, beside the home or in DIR
 ```
 
-A home file replaces the shipped file at the same relative path, so the home's
-copies are read instead of the shipped ones until `js init -f` refreshes them.
-The plain form ends by listing the home's files that differ from the stock
-ones: what `-f` would replace. `-f` names each file it replaces and deletes
-nothing; a file `defaults/` does not have is left alone, and so is a symlink at
-a stock path. `-b` is a rename: sessions, logs, logins and everything else stay
+`-b` is a rename: sessions, logs, logins and everything else stay
 in the moved home, and a second one the same day gets `-2`, `-3`. `-a` writes
 the tarball, in DIR when one is named (it must be a writable directory outside
 the home, or nothing moves), under a temporary name, reads it back whole and

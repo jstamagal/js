@@ -1,5 +1,5 @@
-"""`js init` in a js home: `defaults/` whole laid into the home; `-f`
-replaces, `-b` moves the home aside first, `-a` also turns the moved home
+"""`js init` in a js home: the layout's directories and an empty jsrc, no
+stock files; `-b` moves the home aside first, `-a` also turns the moved home
 into one checked tarball."""
 
 from __future__ import annotations
@@ -91,57 +91,35 @@ def _files(root: Path) -> dict[str, bytes]:
             if path.is_file() and not path.is_symlink()}
 
 
-def _stock() -> dict[str, bytes]:
-    return _files(paths.defaults_dir())
-
-
-def test_a_missing_home_is_made_and_filled(where):
+def test_a_missing_home_gets_the_layout_and_an_empty_jsrc_and_no_stock_files(where):
     _work, home = where
     assert _init(home) == 0
-    got = _files(home)
-    assert {rel: got.get(rel) for rel in _stock()} == _stock()
+    assert _files(home) == {"jsrc": b""}
     for directory in paths.layout_dirs():
         assert directory.is_dir()
     assert not (home / ".git").exists() and not (home.parent / ".git").exists()
 
 
-def test_an_existing_home_gains_only_what_is_missing(where, capsys):
+def test_an_existing_home_is_left_as_it_is(where):
     _work, home = where
     (home / "agents" / "slim").mkdir(parents=True)
     (home / "jsrc").write_text("set BANNER mine\n")
     (home / "agents" / "slim" / "01-prompt.md").write_text("my slim\n")
-    (home / "agents" / "mine.md").write_text("mine\n")
-    (home / "config" / "themes").mkdir(parents=True)
-    (home / "config" / "themes" / "paper").symlink_to(home / "nowhere")
+    (home / "sessions").write_text("not a directory\n")
     before = _files(home)
 
     assert _init(home) == 0
 
-    after = _files(home)
-    assert {rel: after[rel] for rel in before} == before
-    assert (home / "config" / "themes" / "paper").is_symlink()
-    missing = set(_stock()) - set(before) - {"config/themes/paper"}
-    assert all(after[rel] == _stock()[rel] for rel in missing)
-    out = capsys.readouterr().out
-    assert str(home / "jsrc") in out and str(home / "agents/slim/01-prompt.md") in out
-    assert str(home / "agents/mine.md") not in out
+    assert _files(home) == before
+    assert (home / "sessions").is_file()
 
 
-def test_force_replaces_a_changed_stock_file_and_leaves_the_users_own(where, capsys):
+def test_force_is_gone(where):
     _work, home = where
-    assert _init(home) == 0
-    (home / "jsrc").write_text("set BANNER mine\n")
-    (home / "agents" / "mine.md").write_text("mine\n")
-    (home / "config" / "themes" / "paper").unlink()
-    (home / "config" / "themes" / "paper").symlink_to(home / "nowhere")
-    capsys.readouterr()
-
-    assert _init(home, "-f") == 0
-
-    assert (home / "jsrc").read_bytes() == (paths.defaults_dir() / "jsrc").read_bytes()
-    assert (home / "agents" / "mine.md").read_text() == "mine\n"
-    assert (home / "config" / "themes" / "paper").is_symlink()
-    assert str(home / "jsrc") in capsys.readouterr().out
+    with pytest.raises(SystemExit) as refused:
+        _init(home, "-f")
+    assert refused.value.code == 2
+    assert not home.exists() or _files(home) == {}
 
 
 def test_backup_moves_the_whole_home_aside_and_starts_over(where):
@@ -156,7 +134,7 @@ def test_backup_moves_the_whole_home_aside_and_starts_over(where):
 
     moved = home.with_name(f"{home.name}-{datetime.date.today().isoformat()}")
     assert _files(moved) == before
-    assert _files(home) == _stock()
+    assert _files(home) == {"jsrc": b""}
 
 
 def test_two_backups_in_one_day_do_not_collide(where):
@@ -169,7 +147,7 @@ def test_two_backups_in_one_day_do_not_collide(where):
     first, second = home.with_name(f"{home.name}-{stamp}"), home.with_name(f"{home.name}-{stamp}-2")
     assert first.is_dir() and second.is_dir()
     assert (second / "jsrc").read_text() == "second\n"
-    assert (first / "jsrc").read_bytes() == (paths.defaults_dir() / "jsrc").read_bytes()
+    assert (first / "jsrc").read_bytes() == b""
 
 
 def _members(tarball: Path) -> dict[str, bytes]:
@@ -183,6 +161,7 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     kind, log = hasher
     assert _init(home) == 0
     (home / "sessions" / "s.jsonl").write_text("{}\n")
+    (home / "agents" / "slim").mkdir()
     (home / "agents" / "link").symlink_to("slim")
     os.link(home / "jsrc", home / "work" / "jsrc-again")
     before = _files(home)
@@ -197,7 +176,7 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     assert {name.removeprefix(moved.name + "/"): body for name, body in held.items()} == before
     with tarfile.open(tarball, "r:gz") as tar:
         assert tar.getmember(f"{moved.name}/agents/link").linkname == "slim"
-    assert _files(home) == _stock()
+    assert _files(home) == {"jsrc": b""}
     assert [path.name for path in home.parent.iterdir() if path.name.startswith(".")] == []
     out = capsys.readouterr().out
     assert ("BLAKE3" if kind == "b3sum" else "sha256") in out
@@ -298,7 +277,7 @@ def test_a_second_archive_in_one_day_takes_the_next_name(where, tmp_path, monkey
     assert init_home.tarball_name(_moved(home, "-2"), drive).is_file()
 
 
-@pytest.mark.parametrize("argv", [["-a", "--full"], ["-a", "-f"], ["-a", "-b"]])
+@pytest.mark.parametrize("argv", [["-a", "--full"], ["-a", "-b"]])
 def test_archive_followed_by_another_flag_is_that_flag(where, argv):
     _work, home = where
     with pytest.raises(SystemExit) as refused:
@@ -353,6 +332,7 @@ def _fail_write(*_args, **_kwargs):
 def test_a_tarball_that_fails_leaves_the_moved_home_whole(where, hasher, monkeypatch, capsys, break_it):
     _work, home = where
     assert _init(home) == 0
+    (home / "jsrc").write_text("set BANNER mine\n")
     (home / "sessions" / "s.jsonl").write_text("{}\n")
     before = _files(home)
     if break_it == "write":
@@ -366,7 +346,7 @@ def test_a_tarball_that_fails_leaves_the_moved_home_whole(where, hasher, monkeyp
     assert _files(moved) == before
     assert not init_home.tarball_name(moved, home.parent).exists()
     assert [path.name for path in home.parent.iterdir() if path.name.startswith(".")] == []
-    assert _files(home) == _stock()
+    assert _files(home) == {"jsrc": b""}
     if break_it == "swap":
         assert "jsrc" in capsys.readouterr().err
 
@@ -408,7 +388,7 @@ def test_a_project_init_never_runs_in_the_users_home_directory(where, monkeypatc
     assert list(work.iterdir()) == []
 
 
-@pytest.mark.parametrize("flag", ["-f", "--force", "-b", "--backup", "-a", "--archive"])
+@pytest.mark.parametrize("flag", ["-b", "--backup", "-a", "--archive"])
 def test_the_home_forms_are_refused_for_a_project(where, monkeypatch, flag):
     work, _home = where
     monkeypatch.setenv("JS_HOME", str(work.parent / "elsewhere"))
@@ -426,11 +406,10 @@ def test_full_is_refused_in_the_home(where):
     assert not (home / "jsrc").exists()
 
 
-def test_a_stock_skill_the_user_keeps_in_the_shared_directory_is_not_laid(where):
+def test_after_a_start_init_makes_only_the_jsrc(where):
     _work, home = where
-    shared = home / ".agents" / "skills" / "grilling"
-    shared.mkdir(parents=True)
-    (shared / "SKILL.md").write_text("---\nname: grilling\ndescription: mine\n---\nmine\n")
-    assert _init(home) == 0
-    assert not (home / "skills" / "grilling").exists()
-    assert (home / "skills" / "handoff" / "SKILL.md").is_file()
+    paths.configure_home(home)
+    paths.ensure_home()
+    laid = init_home.lay(home)
+    assert laid.made_files == ["jsrc"] and laid.made_dirs == []
+    assert init_home._made(laid) == "jsrc"
