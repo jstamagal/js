@@ -4,14 +4,17 @@ import asyncio
 import base64
 import io
 import json
+import queue
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import ai
 import pytest
-from prompt_toolkit.application import get_app
-from repl_driver import record_turns, run_async, turn_stub
+from prompt_toolkit.application import create_app_session, get_app
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+from repl_driver import WAIT_TIMEOUT, record_turns, repl_state, run_async, turn_stub, within
 from turn_driver import js
 
 from js import (
@@ -21,8 +24,10 @@ from js import (
     history_record,
     media,
     messages as msgs,
+    owning_loop,
     paths,
     prompt_run,
+    repl,
     repl_commands,
     run_assembly,
     runtime,
@@ -569,37 +574,81 @@ def test_copy_puts_the_answer_n_back_on_the_clipboard(monkeypatch, tmp_path):
 
     assert clipboard.read_bytes() == b"a long line\nsecond\n<end>first answer\n<end>"
 
-def test_view_opens_the_answer_n_back_on_the_screen_without_sending(monkeypatch, tmp_path):
+
+def test_view_opens_the_answer_n_back_in_the_editor_with_the_screen_suspended(monkeypatch, tmp_path):
     cfg = _cfg(tmp_path)
     for role, content in (("assistant", "first answer"), ("user", "not an answer"),
                           ("assistant", [{"type": "text", "text": "\n# Last\nanswer\n\n"}]),
                           ("assistant", "  ")):
         append_message(cfg.session_file, {"role": role, "content": content})
     turns = record_turns(monkeypatch)
-    calls = asyncio.Queue()
+    apps = []
+    calls = queue.Queue()
 
-    async def run_editor(argv):
+    def build_screen(**kwargs):
+        app, scrollback = screen.build_app(**kwargs)
+        apps.append(app)
+        return app, scrollback
+
+    def editor(argv):
+        # The real screen's editor runs here, on the terminal it hands over.
         file = Path(argv[-1])
-        calls.put_nowait((argv[:-1], file, file.read_text(encoding="utf-8"), get_app()))
+        app = apps[0]
+        calls.put((argv[:-1], file, file.read_text(encoding="utf-8"), get_app() is app, app._running_in_terminal))
         file.write_text("not sent", encoding="utf-8")
         return 0
 
-    monkeypatch.setattr(screen.InputEditor, "run", run_editor)
+    monkeypatch.setattr(screen.subprocess, "call", editor)
+    suspending_loops = []
+    run_in_terminal = screen.run_in_terminal
 
-    async def typing(enter):
-        await enter('/set EDITOR_PROGRAM sh "two words"')
-        for line, expected in (("/view", "# Last\nanswer\n"), ("/view 2", "first answer\n")):
-            await enter(line)
-            argv, file, text, app = await asyncio.wait_for(calls.get(), timeout=2)
-            assert app._on_line is enter
-            assert argv == ["sh", "two words"]
-            assert file.parent == paths.tmp_dir() and file.suffix == ".md"
-            assert text == expected
-            assert not file.exists()
+    def suspending(func, **kwargs):
+        suspending_loops.append(asyncio.get_running_loop())
+        return run_in_terminal(func, **kwargs)
 
-    run_async(monkeypatch, cfg, typing)
+    monkeypatch.setattr(screen, "run_in_terminal", suspending)
+
+    async def until(holds, what):
+        async def polled():
+            while not holds():
+                await asyncio.sleep(0.01)
+
+        await within(polled(), what)
+
+    async def main():
+        with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+            state, prompt_spec = repl_state(cfg)
+            running = asyncio.ensure_future(repl.Repl(cfg, state, prompt_spec).run(build_screen))
+            await until(lambda: apps and apps[0].is_running, "the screen to start")
+            app = apps[0]
+
+            async def enter(line):
+                # Keys read together with Enter would join the line it sends.
+                pipe.send_text(line)
+                await until(lambda: app.current_buffer.text == line, f"{line!r} typed")
+                pipe.send_text("\r")
+                await until(lambda: app.current_buffer.text == "", f"{line!r} sent")
+
+            await enter('/set EDITOR_PROGRAM sh "two words"')
+            for line, expected in (("/view", "# Last\nanswer\n"), ("/view 2", "first answer\n")):
+                await enter(line)
+                argv, file, text, current, suspended = await asyncio.to_thread(calls.get, timeout=WAIT_TIMEOUT)
+                assert current and suspended
+                assert argv == ["sh", "two words"]
+                assert file.parent == paths.tmp_dir() and file.suffix == ".md"
+                assert text == expected
+                await until(lambda: not file.exists() and not app._running_in_terminal,
+                            "the screen back and the viewed file removed")
+            await enter("exit")
+            await within(running, "the screen to close")
+            assert suspending_loops == [asyncio.get_running_loop()] * 2
+            return state
+
+    state = owning_loop.run_owning_loop(main())
 
     assert turns == []
+    assert not any("not sent" in str(m.get("content")) for m in state.messages)
+    assert "not sent" not in cfg.session_file.read_text(encoding="utf-8")
 
 
 def test_view_requires_a_screen(monkeypatch, tmp_path):
