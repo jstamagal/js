@@ -53,6 +53,7 @@ from . import (
     status_bar,
     text_layout,
     tool_display,
+    transcript,
     turn_settings,
 )
 from .toolkit import policy, shell, task_jobs
@@ -786,6 +787,14 @@ class _Running:
         return False
 
 
+class _SampleWindows(screen.Windows):
+    """Allow all six sample windows regardless of the configured limit."""
+
+    @staticmethod
+    def limit() -> int:
+        return 6
+
+
 def _split(stage: Stage) -> tuple[Any, list[dict]]:
     """Windows for the split screen and /window: window 2 running a tool
     with a line queued for it, on screen and current; under it window 3,
@@ -793,7 +802,7 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
     finished; window 5 new; and one closed. Their /window list rows."""
     from .subagent_windows import ERROR, OK, SubagentWindow, SubagentWindows
 
-    windows = screen.Windows()
+    windows = _SampleWindows()
     windows.set_main(screen_scrollback.Scrollback())
     owner = SubagentWindows(windows, SimpleNamespace(loop=None))
     windows.view(1).scrollback.append(display.user_line(_USER_LINES[0]))
@@ -997,11 +1006,11 @@ def parse_groups(words: Iterable[str]) -> tuple[list[str], msgs.Said | None]:
     return [name for name in GROUPS if name in chosen] or list(GROUPS), None
 
 
-def draw(stage: Stage, groups: Iterable[str]) -> None:
-    """Draw ``groups`` on ``stage``, the hint first. Call it where
-    ``sys.stdout`` writes reach the stage's scrollback."""
-    defaults = keys.default_keymap()
-    stage.say(msgs.DEMO_HINT.with_keymap(stage.keymap or defaults, defaults))
+def draw(stage: Stage, groups: Iterable[str], *, interactive: bool) -> None:
+    """Draw ``groups`` where stdout writes reach the stage's scrollback."""
+    if interactive:
+        defaults = keys.default_keymap()
+        stage.say(msgs.DEMO_HINT.with_keymap(stage.keymap or defaults, defaults))
     for name in groups:
         group = GROUPS[name]
         stage.group(name, group.about)
@@ -1012,9 +1021,11 @@ def draw(stage: Stage, groups: Iterable[str]) -> None:
 def render(groups: Iterable[str], settings: dict, *, columns: int | None = None,
            keymap: keys.Keymap | None = None) -> tuple[str, Stage]:
     """``groups`` drawn into a scrollback no screen shows: its text, with
-    the colour escapes a terminal gets, and the stage it was drawn on."""
+    the colour escapes a terminal gets and all folded details expanded,
+    and the stage it was drawn on."""
     scrollback = screen_scrollback.Scrollback()
     scrollback.lines_max = 0
+    scrollback.toggle_key = ""
     app = Unseen(columns or text_layout.terminal_width())
     stage = Stage(scrollback, Now(), app, settings, keymap)
     installed = network_display.installed_sink
@@ -1022,10 +1033,11 @@ def render(groups: Iterable[str], settings: dict, *, columns: int | None = None,
         level=lambda: _settings.knob(settings, "NET_DISPLAY"), emit=lambda line: print(line, flush=True)))
     try:
         with screen.capture_stdio(stage.loop, scrollback):
-            draw(stage, groups)
+            draw(stage, groups, interactive=False)
     finally:
         network_display.install_sink(installed)
     scrollback.flush()
+    scrollback.toggle_all(False)
     return scrollback.text + "\n", stage
 
 
@@ -1115,8 +1127,8 @@ class DemoWindow:
 
             stage = Stage(self.scrollback, loop, app, self._state.settings, getattr(self._state, "keymap", None))
             loop.call_soon_threadsafe(start)
-            with screen.writing(self.scrollback):
-                draw(stage, self.groups)
+            with screen.writing(self.scrollback), transcript.unlogged_stdio():
+                draw(stage, self.groups, interactive=True)
             loop.call_soon_threadsafe(finish)
 
 

@@ -29,6 +29,7 @@ from js import (
     context_window,
     repl_session_commands,
     runtime,
+    session_store,
     supervisor,
 )
 from js.conversation import Conversation
@@ -255,12 +256,21 @@ def test_each_context_sees_only_its_own_tasks(workers, ctx):
     assert len(notes) == 1 and handle in notes[0]
 
 
-def test_reset_drops_the_reminder_for_tasks_of_the_old_conversation(workers, ctx, monkeypatch, tmp_path):
+@pytest.mark.parametrize("finished_before_reset", [False, True])
+def test_reset_drops_the_reminder_and_preserves_control(workers, ctx, monkeypatch, tmp_path, finished_before_reset):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
-    workers.release.set()
-    _job(handle, ctx).future.result(timeout=5)
+    job = _job(handle, ctx)
+    if finished_before_reset:
+        workers.release.set()
+        job.future.result(timeout=5)
     [sent] = _sent(monkeypatch, tmp_path, "/reset", "next")
     assert "<js-reminder>" not in sent
+    if not finished_before_reset:
+        assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", handle=handle, context=ctx)
+        workers.release.set()
+        job.future.result(timeout=5)
+    assert _notes(ctx) == []
+    assert "result of alpha" in subagents.task(action="poll", handle=handle, context=ctx)
 
 
 def test_finished_subagent_tasks_do_not_pile_up(workers, ctx):
@@ -767,7 +777,7 @@ class Chatty:
         if session_id:
             return f"resumed {session_id}: {item}"
         worker = task_jobs.CURRENT_WORKER.get()
-        worker.session_file = self.tmp_path / f"worker-{idx}.jsonl"
+        worker.session_file = session_store.session_file_of(self.tmp_path / f"worker-{idx}")
         worker.messages = [{"role": "user", "content": item},
                            {"role": "assistant", "content": f"working on {item}",
                             "tool_calls": [{"function": {"name": "read"}}]}]
@@ -860,7 +870,7 @@ def test_send_to_a_finished_subagent_continues_its_session(chatty, ctx):
     again = _job(_handle(subagents.task(action="send", handle=f"{job.id}.1", message="and the tests?",
                                         context=ctx)), ctx)
     assert again.id != job.id
-    assert again.future.result(timeout=5) == f"resumed {job.workers[0].session_file}: and the tests?"
+    assert again.future.result(timeout=5) == f"resumed {chatty.tmp_path / "worker-1"}: and the tests?"
 
 
 def test_kill_of_one_subagent_leaves_the_others_running(chatty, ctx):

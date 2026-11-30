@@ -11,7 +11,7 @@ from ..control_sequences import clean
 from . import outcome as _outcome
 from .core import for_model
 from .discovery import discovery_tool
-from .presentation import GENERIC, Presentation, listed_names
+from .presentation import GENERIC, BookkeepingText, Presentation, Row, listed_names, outcome
 from .registry import build_default_registry
 from .results import result_text
 
@@ -62,11 +62,13 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
     """What TOOLS_DISPLAY 1 shows of a call.
 
-    quiet    one row, and a run of them folds into one row per tool
-    command  its output while it runs, one row once it ends
-    diff     the change it made
-    agent    a subagent run: a row when it starts, its result when it ends
-    loud     its result
+    quiet        one row, and a run of them folds into one row per tool
+    bookkeeping  one row of its own (`Presentation.row`), its result folded
+    command      its output while it runs, one row once it ends
+    diff         the change it made
+    agent        a subagent run: a row when it starts, its result when it
+                 ends; one row when what it returns is the handles it started
+    loud         its result
     """
     args = args if isinstance(args, dict) else {}
     if name in listed_names(settings, "TOOLS_QUIET"):
@@ -76,7 +78,30 @@ def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
     shown = declared(name)
     if shown.quiet_when is not None and shown.quiet_when(args, settings):
         return "quiet"
+    if shown.row is not None and shown.row(args, None) is not None:
+        return "bookkeeping"
     return shown.kind
+
+
+def bookkeeping_row(name: str, args: dict | None, output: ScreenResult | None = None) -> Row | None:
+    """What the one row of a bookkeeping call says after the tool's name
+    (`Presentation.row`), running (``output`` None) or finished; a failed
+    call's outcome is its error. None when the call is not bookkeeping. A
+    named agent's tool starts subagents as the `task` tool does, and has its
+    row."""
+    args = args if isinstance(args, dict) else {}
+    if output is not None and output.bookkeeping is not None and output.bookkeeping.row is not None:
+        return output.bookkeeping.row
+    row = declared(name).row
+    if row is None:
+        return None
+    if output is None:
+        return row(args, None)
+    if output.failed:
+        running = row(args, None)
+        # Its mark and colour say it failed; the words say why.
+        return None if running is None else (running[0], outcome(output.text, drop="ERROR"))
+    return row(args, output.text)
 
 
 @dataclass
@@ -89,6 +114,8 @@ class ScreenResult:
     tries: tuple[int, int] | None = None  # (left, allowed) of a failed call
     # How the call came out; without one, an error when it says so or exits non-zero.
     outcome: _outcome.Outcome | None = None
+
+    bookkeeping: BookkeepingText | None = None
 
     read: tuple[list[tuple[str, str]], int | None] | None = None
     diff: tuple[list[tuple[str, str, str]], str] | None = None
@@ -153,7 +180,8 @@ def tool_output(name: str, result: Any) -> ScreenResult:
             return ScreenResult(lines, exit_code=exit_code or None, is_error=is_error, outcome=outcome)
     body = text.rstrip("\n")
     output = ScreenResult([(line, False) for line in body.split("\n")] if body else [],
-                        is_error=is_error, tries=tries, outcome=outcome)
+                        is_error=is_error, tries=tries, outcome=outcome,
+                        bookkeeping=result if isinstance(result, BookkeepingText) else None)
     if reads == "file":
         output.read = read_data(output)
     elif reads == "diff":

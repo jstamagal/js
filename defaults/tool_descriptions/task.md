@@ -134,12 +134,12 @@ Running, watching, stopping and talking to workers:
 - `action="poll", handle="t1"`: that task's whole tree unfolded while it
   runs; once it is done, a line saying what its tree did (how many, how
   each ended, tokens) and the result. `handle="t3.1"` shows one worker in
-  detail and the tree beneath it. A valid but unavailable poll handle does
-  not spend the failure retry budget. Malformed handles and unavailable
-  handles used with other actions return errors.
-- Each owner keeps its five most recently completed trees whose results
-  were read, noted or started by a subagent. Running trees and trees still
-  due a completion reminder are kept separately.
+  detail and the tree beneath it.
+  A well-formed handle that is unknown or has expired returns an unavailable
+  status without using the tool's failure retry budget. Each owner keeps its
+  five most recently completed trees by the last job to finish in each tree.
+  Trees with running workers or results still due for delivery are kept
+  separately. Completed trees with no live owner are reclaimed.
 - `action="send", handle="t3.1", message="..."`: talk to a worker. A running
   one reads it at its next tool call, or answers it in a further turn before
   it finishes when it makes none. A finished one answers it in a new turn
@@ -154,10 +154,11 @@ Running, watching, stopping and talking to workers:
   at their next tool call, giving up their slots, until `action="resume"`.
   A message sent meanwhile is read on resume.
 - `action="wait", handle="t1", timeout=N` (only where results do not come to
-  you on their own): block up to N seconds, or until it ends without
-  `timeout`.
-- Omit `handle` to use your most recent running task. A blank handle is
-  invalid. You reach the tasks
+  you on their own): wait up to N seconds for the target, or until it ends
+  if you omit `timeout`. Use 0 for an immediate check. After a positive
+  wait, a subagent may spend longer waiting to reacquire its worker slot.
+- Omit `handle` to use your most recent running task. Blank and malformed
+  handles are errors. You reach the tasks
   you started and everything beneath them; `tasks` and `agent_id` are
   needed only to start one.
 - When a task you have not polled finishes, its result comes to you in a
@@ -239,4 +240,7 @@ For list and poll: add each worker's task, tool calls, latest text and session u
 
 ### timeout
 
-Seconds a wait blocks; without it, wait blocks until the task ends.
+Seconds to wait for the task or named worker to end. A worker wait returns
+that worker's status even while its siblings are running. Omit it to wait until completion, or
+use 0 to check immediately. A waiting subagent lends its worker slot and
+reacquires a slot before continuing, which can take longer than the timeout.

@@ -36,7 +36,7 @@ from ..usage import session_key
 from . import subagent_budget, task_jobs, task_tree
 from .core import CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation
+from .presentation import Presentation, Row, outcome
 from .sanitize import int_or_default, text_or_default
 from .terminal import close_terminal_sessions
 
@@ -630,7 +630,7 @@ def close_child_tools(child_context: ToolContext) -> None:
 
 def _worker_runs(job: task_jobs.TaskJob, indexed_items: list[tuple[int, Any]], coro_factory):
     """(index, supervisor label, coroutine) of each of ``job``'s workers."""
-    return [(idx, f"{worker.handle} {job.agent_id}", worker.run(coro_factory(idx, item)))
+    return [(idx, f"{worker.handle} {job.agent_id}", worker.run(coro_factory, idx, item))
             for worker, (idx, item) in zip(job.workers, indexed_items)]
 
 
@@ -899,7 +899,7 @@ def _pollable(context: ToolContext) -> bool:
 
 
 def _start_background(indexed_items, coro_factory, agent_id: str, session_id: str | None,
-                      context: ToolContext, *, on_loop: bool, labels: list[str] = ()) -> str:
+                      context: ToolContext, *, on_loop: bool, labels: list[str] = (), resuming: str = "") -> str:
     try:
         job = task_jobs.start(
             indexed_items, coro_factory,
@@ -917,7 +917,7 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
         return str(refused)
     return task_jobs.started_text(job, pollable=_pollable(context),
                                   comes_back=_when_idle(context) if _results_come_back(context) else None,
-                                  left=_left(context))
+                                  left=_left(context), resuming=resuming)
 
 
 def _left(context: ToolContext) -> int | None:
@@ -975,9 +975,9 @@ class _Resume:
 
 @dataclass(frozen=True)
 class _Wait:
-    """A wait on a job, for the caller to block on."""
+    """A wait on one resolved tree target."""
 
-    job: task_jobs.TaskJob
+    target: task_jobs.TaskJob | task_jobs.Worker
 
 
 @dataclass(frozen=True)
@@ -994,7 +994,7 @@ def _kill_reply(killing: _Killing) -> str:
         if not kill.stopping and not target.running():
             # Nothing left to stop: the result is the answer.
             return task_jobs.report(target, "kill")
-        target.delivered = True
+        target.mark_delivered()
     return task_tree.kill_text(kill, task_jobs.KILL_GRACE_S)
 
 
@@ -1017,7 +1017,7 @@ def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, text: str) ->
         return f"ERROR: {worker.handle} is ending; send again once it has"
     if worker.session_file is None:
         return f"ERROR: {worker.handle} has no saved session to continue"
-    return _Resume(worker.agent, str(worker.session_file), text)
+    return _Resume(worker.agent, str(session_store.chat_of(worker.session_file)), text)
 
 
 def _handle_action(action: str, handle: Any, message: Any, context: ToolContext, *, detail: bool = False):
@@ -1032,13 +1032,13 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
         return ("ERROR: wait is for subagents. Your tasks' results come to you on their own: "
                 f"a finished task's result reaches you at your next tool call, or {_when_idle(context)}. "
                 "If you have nothing else to do, end your turn; the operator can talk to you meanwhile.")
-    wanted = str(text_or_default(handle) or "").strip()
-    if handle is not None and (not isinstance(handle, str) or not _TASK_HANDLE.fullmatch(wanted)):
+    wanted = handle.strip() if isinstance(handle, str) else ""
+    if handle is not None and not _TASK_HANDLE.fullmatch(wanted):
         return "ERROR: expected a task handle (t1) or worker handle (t1.2)"
     job, worker = task_jobs.find_worker(wanted or None, context.task_owner)
+    if action == "poll" and wanted and (job is None or ("." in wanted and worker is None)):
+        return f"no task status available for {wanted}"
     if job is None:
-        if action == "poll" and wanted:
-            return f"no task status available for {wanted}"
         return f"ERROR: no task{' ' + wanted if wanted else ''} to {action}"
     if "." in wanted and worker is None:
         if action == "poll":
@@ -1061,7 +1061,14 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
     if action in ("pause", "resume"):
         paused = action == "pause"
         return task_tree.pause_text(target, task_jobs.pause_tree(target, paused), paused)
-    return _Wait(job)
+    return _Wait(target)
+
+
+def _wait_reply(waiting: _Wait, *, detail: bool) -> str:
+    target = waiting.target
+    if isinstance(target, task_jobs.Worker):
+        return task_tree.worker_text(target)
+    return task_jobs.report(target, "wait", detail=detail)
 
 
 def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: list[str]) -> task_jobs.TaskJob:
@@ -1072,13 +1079,14 @@ def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: lis
                               **_budget(context, len(indexed_items)))
 
 
-def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool) -> str:
+def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool, handle: Any) -> str:
     error, prepared = _prepare_fan_out([resume.message], resume.agent_id, resume.session_id, model, context,
                                        reasoning, "background")
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory = prepared
-    return _start_background(indexed_items, coro_factory, resume.agent_id, None, context, on_loop=on_loop)
+    return _start_background(indexed_items, coro_factory, resume.agent_id, None, context, on_loop=on_loop,
+                             resuming=str(text_or_default(handle) or "").strip())
 
 
 def task(
@@ -1112,12 +1120,12 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
-            return _resumed(answer, model, reasoning, context, on_loop=False)
+            return _resumed(answer, model, reasoning, context, on_loop=False, handle=handle)
         if isinstance(answer, _Killing):
             task_jobs.wait_killed(answer.kill, task_jobs.KILL_GRACE_S)
             return _kill_reply(answer)
-        task_jobs.wait(answer.job, _wait_limit(timeout))
-        return task_jobs.report(answer.job, action, detail=_flag(detail))
+        task_jobs.wait(answer.target, _wait_limit(timeout))
+        return _wait_reply(answer, detail=_flag(detail))
     agent_id = str(agent_id or "").strip() or default_agent(context)
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
@@ -1178,7 +1186,7 @@ async def task_async(
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
-            return _resumed(answer, model, reasoning, context, on_loop=True)
+            return _resumed(answer, model, reasoning, context, on_loop=True, handle=handle)
         if isinstance(answer, _Killing):
             try:
                 await task_jobs.wait_killed_async(answer.kill, task_jobs.KILL_GRACE_S)
@@ -1188,11 +1196,12 @@ async def task_async(
                 raise CancelledWithResult(_kill_reply(answer)) from cancelled
             return _kill_reply(answer)
         limit = _wait_limit(timeout)
-        # A wait to the end lends this subagent's slot to the job; a timed
-        # wait keeps it, so it returns when its time is up.
-        async with subagent_gate.lend_slot() if limit is None else nullcontext():
-            await task_jobs.wait_async(answer.job, limit)
-        return task_jobs.report(answer.job, action, detail=_flag(detail))
+        if limit != 0:
+            # The deadline bounds the wait on the target. The caller then
+            # takes its turn at the gate before resuming.
+            async with nullcontext() if answer.target.future.done() else subagent_gate.lend_slot():
+                await task_jobs.wait_async(answer.target, limit)
+        return _wait_reply(answer, detail=_flag(detail))
     agent_id = str(agent_id or "").strip() or default_agent(context)
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
@@ -1306,6 +1315,19 @@ def _task_params(flags: tuple[str, ...]) -> dict:
     return params
 
 
+def task_row(args: dict, text: str | None) -> Row | None:
+    """The row for an action on the caller's task tree."""
+    action = _job_action(args.get("action"))
+    if action == "run":
+        return None
+    handle = str(text_or_default(args.get("handle")) or "").strip()
+    about = f"{action} {handle}".strip()
+    if text is None:
+        return about, ""
+    # A reply names its target first: `task t3 …` for a task, `t3.1 …` for a subagent.
+    return about, outcome(text, drop="" if not handle else handle if "." in handle else f"task {handle}")
+
+
 def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
     """The task description's list of the agents for delegated work."""
     if not agents:
@@ -1325,6 +1347,6 @@ def tools(flags: tuple[str, ...] = ("model_override",),
             text,
             task,
             _task_params(flags),
-            presentation=Presentation(key=("agent_id",)),
+            presentation=Presentation(key=("agent_id",), row=task_row),
         ),
     )

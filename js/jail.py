@@ -956,14 +956,15 @@ def private_root() -> Path:
     return paths.jail_private_root()
 
 
-def _clear_stale_private_dirs() -> None:
+def clear_stale_private_dirs(*, owner_pid: int | None = None) -> None:
     """Remove the private directories of js processes that are gone."""
     if not _settings.live_value("JAIL_CLEAN_PRIVATE_DIRS"):
         return
     root = private_root()
     if not root.is_dir():
         return
-    for entry in root.iterdir():
+    entries = root.iterdir() if owner_pid is None else root.glob(f"{owner_pid}-*")
+    for entry in entries:
         pid_text = entry.name.split("-", 1)[0]
         if not pid_text.isdigit():
             continue
@@ -975,11 +976,13 @@ def _clear_stale_private_dirs() -> None:
             continue
 
 
-def enter(directory: Path | str, *, setting: object = (), hide: object = None) -> Jail:
+def enter(directory: Path | str, *, setting: object = (), hide: object = None,
+          added: list[Bind] | None = None) -> Jail:
     """Put this process's tools in a jail at ``directory``. Raises JailError
     with one line when it cannot: no bwrap, a bad DIR, a failing self-test.
     The self-test builds the jail with the run's `JAIL_BIND` (``setting``) and
-    `JAIL_HIDE` (``hide``; None is the `defaults/jsrc` list)."""
+    `JAIL_HIDE` (``hide``; None is the `defaults/jsrc` list), and any
+    ``added`` binds restored from a live workspace."""
     global ACTIVE
     root = real_path(Path(directory).expanduser())
     if not root.is_dir():
@@ -989,10 +992,10 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None) -
     bwrap = shutil.which("bwrap")
     if bwrap is None:
         raise JailError(msgs.JAIL_SETTING_C_RUNS_TOOLS_UNDER_BUBBLEWRAP_AND_BWRAP.format())
-    _clear_stale_private_dirs()
+    clear_stale_private_dirs()
     private_root().mkdir(parents=True, exist_ok=True)
     private = Path(tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=private_root()))
-    jail = Jail(root=root, bwrap=bwrap, private=private)
+    jail = Jail(root=root, bwrap=bwrap, private=private, added=list(added or ()))
     inside = next((h for h in jail.hides(hide) if _under(root, h)), None)
     if inside is not None:
         jail.cleanup()

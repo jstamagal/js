@@ -26,6 +26,7 @@ from prompt_toolkit.filters import (
     FilterOrBool,
     has_focus,
     is_searching,
+    to_filter,
     vi_insert_mode,
     vi_mode,
     vi_navigation_mode,
@@ -67,7 +68,7 @@ from . import (
 # --- status bar ------------------------------------------------------------
 
 # The scrollback that ``sys.stdout`` writes made in this context land in; None
-# is the screen's own (window 1). A subagent's window sets it for that
+# is the original conversation's. A subagent's window sets it for that
 # subagent's task, so what it prints lands in its window.
 writing_to: ContextVar[screen_scrollback.Scrollback | None] = ContextVar("js_screen_writing_to", default=None)
 
@@ -84,7 +85,7 @@ def writing(scrollback: screen_scrollback.Scrollback):
 
 class View:
     """One window: its number, its name ("" for none), its scrollback, what it
-    shows (``owner``: None for window 1, else the object that opened it),
+    shows (``owner``: None for the original conversation, else the object that opened it),
     whether it has output not yet seen (``active``), and the rows it asks for
     on a split screen (``height``; None shares the rows left over)."""
 
@@ -97,6 +98,7 @@ class View:
         self.height: int | None = None
         self.window: Window | None = None
         self.label_window: Window | None = None
+        self.layout_pending = False
 
     def rows(self) -> int | None:
         """The rows it filled at the last paint; None before its first."""
@@ -112,9 +114,9 @@ def _pane_height(rows: int | None) -> Dimension:
 
 
 class Windows:
-    """ircII-style windows over the scrollback region. Window 1 is the main
-    conversation; ``open`` numbers the next one with the lowest free number
-    from 2. ``visible`` lists the windows on screen, top to bottom; the rest
+    """ircII-style windows over the scrollback region. The main conversation
+    starts in slot 1. ``open`` uses the lowest free positive number.
+    ``visible`` lists the windows on screen, top to bottom; the rest
     are hidden and keep running. ``current`` is the visible window that
     lines, scroll keys and the status bar act on. Output to a window on
     screen asks for a redraw (``invalidate``); output to a hidden one marks
@@ -130,6 +132,7 @@ class Windows:
 
     def __init__(self) -> None:
         self._views: dict[int, View] = {}
+        self.main: View | None = None
         self.visible: list[int] = []
         self.current = 1
         # The window that was current before this one, for `back`.
@@ -151,8 +154,8 @@ class Windows:
 
     def set_main(self, scrollback: screen_scrollback.Scrollback) -> None:
         """Window 1 shows ``scrollback``."""
-        if 1 not in self._views:
-            self._views[1] = View(1, scrollback)
+        if self.main is None:
+            self.main = self._views[1] = View(1, scrollback)
             self.visible = [1]
             scrollback.changed = functools.partial(self._changed, self._views[1])
             scrollback.on_screen = functools.partial(self._on_screen, self._views[1])
@@ -174,12 +177,14 @@ class Windows:
         return sorted(self._views)
 
     def open(self, owner=None) -> View | None:
-        """A new hidden window numbered with the lowest free number from 2,
+        """A new hidden window numbered with the lowest free positive number,
         its output marking it active; None when `WINDOW_MAX` are open."""
         if len(self._views) >= self.limit():
             return None
         view = View(self._free(), screen_scrollback.Scrollback(), owner)
-        view.scrollback.toggle_key = self._views[1].scrollback.toggle_key if 1 in self._views else ""
+        main = self.main
+        view.scrollback.toggle_key = main.scrollback.toggle_key if main is not None else ""
+        view.scrollback.choose_keys = main.scrollback.choose_keys if main is not None else ""
         view.scrollback.changed = functools.partial(self._changed, view)
         view.scrollback.on_screen = functools.partial(self._on_screen, view)
         self._views[view.number] = view
@@ -190,11 +195,11 @@ class Windows:
         return view.number in self.visible and self._views.get(view.number) is view
 
     def _free(self) -> int:
-        return next(n for n in range(2, len(self._views) + 3) if n not in self._views)
+        return next(n for n in range(1, len(self._views) + 2) if n not in self._views)
 
     def reopen(self, view: View) -> bool:
         """Open a closed window's ``view`` again, hidden, numbered with the
-        lowest free number from 2; False when `WINDOW_MAX` are open."""
+        lowest free positive number; False when `WINDOW_MAX` are open."""
         if len(self._views) >= self.limit():
             return False
         view.number, view.active = self._free(), False
@@ -267,7 +272,7 @@ class Windows:
         """Before window ``number`` leaves the screen, make another window
         current if it is the current one: the previous window when it is on
         screen, else the one above it, else the one below. When it is the
-        only window on screen, the previous window (else window 1) takes its
+        only window on screen, the previous window (else the main window) takes its
         place."""
         if number != self.current:
             return
@@ -277,7 +282,7 @@ class Windows:
         elif rest:
             self._make_current(rest[max(0, self.visible.index(number) - 1)])
         else:
-            heir = self.previous if self.previous in self._views and self.previous != number else 1
+            heir = self.previous if self.previous in self._views and self.previous != number else self.main.number
             self.visible = [heir, number]
             self._make_current(heir)
 
@@ -301,9 +306,9 @@ class Windows:
         self._leaving(before)
 
     def close(self, number: int) -> View | None:
-        """Close window ``number``; window 1 stays. The view closed, or None
+        """Close window ``number``; the main window stays. The view closed, or None
         when there was none to close."""
-        if number == 1 or number not in self._views:
+        if number not in self._views or self._views[number] is self.main:
             return None
         if number in self.visible:
             self._hand_over(number)
@@ -316,10 +321,10 @@ class Windows:
         return view
 
     def kill(self, number: int) -> View | None:
-        """Stop what runs in window ``number`` (`stop`) and close it; window 1
+        """Stop what runs in window ``number`` (`stop`) and close it; the main window
         stays. The view killed, or None when there was none to kill."""
         view = self._views.get(number)
-        if view is None or number == 1:
+        if view is None or view is self.main:
             return None
         self.stop(view)
         return self.close(number)
@@ -344,15 +349,14 @@ class Windows:
         """Make the window whose owner started the current one's current, as
         `switch` does. False when it has none open."""
         view = self._views.get(self.current)
-        parent = self.parent_of(view) if view is not None and view.number != 1 else None
+        parent = self.parent_of(view) if view is not None and view is not self.main else None
         return parent is not None and self.switch(parent)
 
     def renumber(self, number: int) -> bool:
         """Give the current window ``number``, trading numbers with the
-        window that has it. Window 1 keeps its number and no other window
-        takes it: False for either."""
+        window that has it. False for a nonpositive number."""
         old = self.current
-        if old == 1 or number < 2:
+        if number < 1:
             return False
         if number == old:
             return True
@@ -404,6 +408,133 @@ class Windows:
         rows = self._views[self.current].rows()
         return max(1, (rows or 3) - 2)
 
+    # --- the screen's view of a scrollback: scrolling and folds ---------
+
+    def shown_lines(self, view: View) -> tuple[int, int] | None:
+        """The first and last visible scrollback line, if the view has been painted."""
+        window = view.window
+        info = window.render_info if window is not None else None
+        if info is None or not self._on_screen(view):
+            return None
+        pending = view.layout_pending
+        if pending:
+            # A second key may arrive before the redraw. Lay out just this
+            # window in memory using the same wrapping as the terminal paint.
+            position = WritePosition(0, 0, info.window_width, info.window_height)
+            window.write_to_screen(Screen(), MouseHandlers(), position, "", False, None)
+            info = window.render_info
+            view.layout_pending = False
+        lines = info.displayed_lines
+        if not lines:
+            return None
+        top, bottom = lines[0], lines[-1]
+        if pending:
+            view.scrollback.mark_on_screen(top, bottom)
+        return top, bottom
+
+    def scroll(self, rows: int) -> None:
+        """Move the current window's view ``rows`` lines down (up when negative)."""
+        view = self._views[self.current]
+        view.scrollback.scroll(rows, *(self.shown_lines(view) or (None, None)))
+        view.layout_pending = True
+
+    def mark_folds(self) -> None:
+        """Place the fold mark of each window on screen for the lines it
+        shows (`Scrollback.mark_on_screen`)."""
+        for number in self.visible:
+            view = self._views.get(number)
+            if view is None:
+                continue
+            view.layout_pending = False
+            shown = self.shown_lines(view)
+            if shown is not None:
+                view.scrollback.mark_on_screen(*shown)
+
+    def fold_toggle(self) -> bool:
+        """Unfold or fold the marked block of the current window, its first
+        row kept on the screen row it was on. False when nothing there folds."""
+        view = self._views[self.current]
+        shown = self.shown_lines(view)
+        block = view.scrollback.fold_target(*(shown or (None, None)))
+        if block is None:
+            return False
+        row = self._row_of(view, block)
+        view.scrollback.toggle(block)
+        self._keep(view, block, row)
+        view.layout_pending = True
+        return True
+
+    def fold_step(self, step: int) -> bool:
+        """Move the current window's fold mark ``step`` blocks down (up when
+        negative) among those on screen. False when none there folds."""
+        view = self._views[self.current]
+        return view.scrollback.step_mark(step, *(self.shown_lines(view) or (None, None)))
+
+    def fold_all(self, collapse: bool | None = None) -> bool:
+        """`Scrollback.toggle_all` on the current window, the marked block's
+        first row kept on the screen row it was on, or the top line kept
+        when the scrolled view shows no fold. False when nothing folds."""
+        view = self._views[self.current]
+        shown = self.shown_lines(view)
+        block = view.scrollback.marked
+        row = self._row_of(view, block) if block is not None else None
+        anchor = (view.scrollback.line_anchor(shown[0])
+                  if row is None and shown is not None and not view.scrollback.following() else None)
+        if not view.scrollback.toggle_all(collapse):
+            return False
+        if row is not None:
+            self._keep(view, block, row)
+        elif anchor is not None:
+            self._show_from(view, view.scrollback.anchored_line(anchor))
+        view.layout_pending = True
+        return True
+
+    def _row_of(self, view: View, block) -> int | None:
+        """The screen row ``block``'s first line was on at the last paint: 0
+        when it starts above the screen, None when it is not on screen."""
+        shown = self.shown_lines(view)
+        start = view.scrollback.first_line(block)
+        if shown is None or start is None or start > shown[1]:
+            return None
+        if start < shown[0]:
+            return 0 if block in view.scrollback.folds_on_screen(*shown) else None
+        return view.window.render_info.input_line_to_visible_line.get(start)
+
+    def _keep(self, view: View, block, row: int | None) -> None:
+        """Scroll ``view`` so ``block``'s first line is on screen row ``row``,
+        the cursor on the last line that fits under it; the view follows
+        the tail when that is the last line. Nothing when ``row`` is None."""
+        if row is None:
+            return
+        start = view.scrollback.first_line(block)
+        if start is None:
+            return
+        rows = self._line_height(view.window)
+        top, above = start, 0
+        while top > 0 and above + rows(top - 1) <= row:
+            above += rows(top - 1)
+            top -= 1
+        self._show_from(view, top)
+
+    @staticmethod
+    def _line_height(window: Window) -> Callable[[int], int]:
+        info = window.render_info
+        width = info.window_width
+        content = window.content.create_content(width, info.window_height)
+        return lambda line: content.get_height_for_line(line, width, window.get_line_prefix)
+
+    def _show_from(self, view: View, top: int) -> None:
+        """Show a page from ``top``, with the cursor on its last full line."""
+        window = view.window
+        height = window.render_info.window_height
+        rows = self._line_height(window)
+        window.vertical_scroll, window.vertical_scroll_2 = top, 0
+        line, used, last = top, 0, view.scrollback.line_count - 1
+        while line <= last and used + rows(line) <= height:
+            used += rows(line)
+            line += 1
+        view.scrollback.hold(max(top, line - 1))
+
     def container(self, make: Callable[[screen_scrollback.Scrollback], Window]) -> DynamicContainer:
         """The scrollback region: the windows on screen stacked top to bottom,
         each over a line naming it when there is more than one, each view
@@ -426,7 +557,7 @@ class Windows:
             return view.label_window
 
         def current() -> HSplit | Window:
-            views = [self._views[n] for n in self.visible if n in self._views] or [self._views[1]]
+            views = [self._views[n] for n in self.visible if n in self._views] or [self.main]
             if len(views) == 1:
                 return pane(views[0], split=False)
             rows = get_app().output.get_size().rows
@@ -572,8 +703,8 @@ class _ScreenStdout:
         return self._real.fileno()
 
     def write_folded(self, folded: str, whole: str) -> None:
-        """A block shown as ``folded`` that the reasoning_toggle key unfolds
-        to ``whole``, as a folded tool row is."""
+        """A block shown as ``folded`` that the fold keys unfold to
+        ``whole``, as a folded tool row is."""
         self._loop.call_soon_threadsafe(self._fold, self._target(), folded, whole)
 
     def _fold(self, scrollback: screen_scrollback.Scrollback, folded: str, whole: str) -> None:
@@ -635,7 +766,11 @@ def bind_actions(kb: KeyBindings, keymap: keys.Keymap, handlers: dict[str, Handl
     for name, sequences in keymap.items():
         handler = handlers[name]
         for sequence in sequences:
-            kb.add(*sequence, filter=handler.filter, eager=handler.eager)(handler.fn)
+            active = handler.filter
+            # Escape leaves vi insert mode before an Alt sequence can complete.
+            if name.startswith("fold_") and len(sequence) > 1 and sequence[0] == "escape":
+                active = to_filter(active) & ~vi_insert_mode
+            kb.add(*sequence, filter=active, eager=handler.eager)(handler.fn)
 
 
 def build_app(
@@ -681,8 +816,9 @@ def build_app(
     sent line's paste markers (`js.pastes`) are expanded before ``on_line`` gets it; the
     scrollback echoes the line as typed when ``echo`` of the expanded line is true.
     ``windows`` holds the scrollback region's windows (`Windows`); the
-    returned scrollback is window 1's. The window_N keys show window N, and
-    the scroll, reasoning_toggle and echo act on the window on screen.
+    returned scrollback is the original conversation's. The window_N keys show window N, and
+    the scroll keys, the fold keys and echo act on the window on screen;
+    the mark of each window on screen follows each frame (`Windows.mark_folds`).
     window_list and window_keys send `/window` and `/window keys` to
     ``on_line``, so their output lands in the window on screen; window_goto
     starts `/window ` on the input line, a line typed there kept in the
@@ -708,6 +844,7 @@ def build_app(
         line = input_buffer.text
         input_buffer.append_to_history()
         input_buffer.reset()
+        windows.scrollback().line_sent()
         sent = pastes.expand(line).strip()
         if sent and echo(sent):
             windows.scrollback().append((display.user_line if user_line is None else user_line)(line))
@@ -794,9 +931,11 @@ def build_app(
         key = msgs.describe_keys(sequences[0]) if sequences else ""
         return ANSI(msgs.EXIT_ARMED.body(key=key))
 
-    def _toggle_reasoning(event) -> None:
-        if windows.scrollback().toggle_reasoning():
-            event.app.invalidate()
+    def _fold(act: Callable[[], bool]):
+        def handler(event) -> None:
+            if act():
+                event.app.invalidate()
+        return handler
 
     def _switch(number: int):
         def handler(event) -> None:
@@ -856,10 +995,13 @@ def build_app(
         ),
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
-        "reasoning_toggle": Handler(_toggle_reasoning),
+        "fold_toggle": Handler(_fold(windows.fold_toggle)),
+        "fold_previous": Handler(_fold(lambda: windows.fold_step(-1))),
+        "fold_next": Handler(_fold(lambda: windows.fold_step(1))),
+        "fold_all": Handler(_fold(windows.fold_all)),
         "redraw": Handler(lambda event: event.app.renderer.clear()),
-        "scroll_up": Handler(lambda event: windows.scrollback().scroll(-windows.page())),
-        "scroll_down": Handler(lambda event: windows.scrollback().scroll(windows.page())),
+        "scroll_up": Handler(lambda event: windows.scroll(-windows.page())),
+        "scroll_down": Handler(lambda event: windows.scroll(windows.page())),
         "complete": Handler(_tab),
         **{f"window_{n}": Handler(_switch(n)) for n in range(1, Windows.KEYED + 1)},
         "window_next": Handler(_window(lambda: windows.cycle(1))),
@@ -877,8 +1019,7 @@ def build_app(
     }
     agents_pane = _agents_pane(agents, input_buffer, handlers) if agents is not None else None
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
-    toggle = keymap.get("reasoning_toggle", ())
-    scrollback.toggle_key = msgs.describe_keys(toggle[0]) if toggle else ""
+    scrollback.toggle_key, scrollback.choose_keys = screen_scrollback.fold_key_names(keymap)
 
     def _status_text():
         try:
@@ -952,6 +1093,11 @@ def build_app(
         app.min_redraw_interval = _redraw_interval()
         _resolve_colours()
 
+    def _after_render(app: Application) -> None:
+        # The mark follows what the frame showed; moving it redraws two
+        # blocks and asks for the next frame.
+        windows.mark_folds()
+
     if layout_factory is not None:
         layout = layout_factory(layout)
     factory = Application if application_factory is None else application_factory
@@ -964,6 +1110,7 @@ def build_app(
         color_depth=ColorDepth.DEPTH_24_BIT,
         editing_mode=_editing_mode(),
         before_render=_before_render,
+        after_render=_after_render,
         full_screen=True,
         mouse_support=False,
         min_redraw_interval=_redraw_interval(),

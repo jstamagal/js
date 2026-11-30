@@ -563,7 +563,7 @@ WINDOW_VISIBLE = Message(", on screen", banner=False)
 WINDOW_KEYS_HEADING = Message("Window keys, as the keymap binds them now:", banner=False)
 WINDOW_KEY_ROW = Message("  {keys}  {doc}", banner=False)
 WINDOW_KEY_RANGE = Message("{first} to {last}", banner=False)
-WINDOW_KEY_DIGITS = Message("Show window N; window 1 is the main conversation.", banner=False)
+WINDOW_KEY_DIGITS = Message("Show window N.", banner=False)
 WINDOW_OPS_HEADING = Message("/window ops, run in order on the current window, as in /window new agent coder name rv:",
                              banner=False)
 WINDOW_OP_ROW = Message("  {usage}  {doc}", banner=False)
@@ -589,10 +589,10 @@ WINDOW_OP_LIST = Message("List every window: who started its agent, its state, w
                          banner=False)
 WINDOW_OP_NEW = Message("Open a window under this one; the first line typed there launches the current agent in it.",
                         banner=False)
-WINDOW_OP_AGENT = Message("Go on in a new conversation with AGENT, as /agent AGENT does; in window 1, a new chat.",
+WINDOW_OP_AGENT = Message("Go on in a new conversation with AGENT, as /agent AGENT does.",
                           banner=False)
-WINDOW_OP_KILL = Message("Stop what runs in this window and close it; window 1 stays.", banner=False)
-WINDOW_OP_KILL_OTHERS = Message("Kill every window but this one and window 1.", banner=False)
+WINDOW_OP_KILL = Message("Stop what runs in this window and close it; the original conversation stays.", banner=False)
+WINDOW_OP_KILL_OTHERS = Message("Kill every window but this one and the original conversation.", banner=False)
 WINDOW_OP_KILL_FINISHED = Message("Close every window whose agent has finished, failed or been cancelled, now.",
                                   banner=False)
 WINDOW_OP_CLOSED = Message("List the closed windows kept, newest first, and where each agent's session is.",
@@ -621,19 +621,19 @@ WINDOW_OP_KEYS = Message("List every window key and /window op.", banner=False)
 WINDOW_OP_HELP = Message("List every op, one line each; with OP, that op, its argument and an example.",
                          banner=False)
 WINDOW_QUEUED = Message("Queued for {agent}'s next model call.")
-WINDOW_NO_PARENT = Message("Window 1 is the main conversation; no window started it.")
+WINDOW_NO_PARENT = Message("No open window started this conversation.")
 WINDOW_CLEARED = Message("Closed {windows}; /window closed lists them.")
 WINDOW_NONE_CLOSED = Message("No closed windows are kept.")
 WINDOW_CLOSED_HEADING = Message("{windows}, newest first; /window reopen N opens one again:")
 WINDOW_CLOSED_SESSION = Message("     session {session}", banner=False)
 WINDOW_NOT_CLOSED = Message("No closed window {window}; /window closed lists them.")
 NO_SUCH_WINDOW = Message("No window {number}.")
-WINDOW_MAIN_STAYS = Message("Window 1 is the main conversation; it stays.")
+WINDOW_MAIN_STAYS = Message("The original conversation stays.")
 WINDOW_FULL = Message("WINDOW_MAX ({max}) windows are open; kill one first.")
 WINDOW_LAST_ON_SCREEN = Message("Window {number} is the only window on screen.")
 WINDOW_NOT_ON_SCREEN = Message("Window {number} is not on screen.")
 WINDOW_NO_BACK = Message("There is no window to go back to.")
-WINDOW_NUMBER_ONE = Message("Window 1 is the main conversation's number.")
+WINDOW_NUMBER_POSITIVE = Message("Use a positive window number.")
 WINDOW_NAME_TAKEN = Message("Window {number} is already named {name}.")
 WINDOW_NAME_DIGITS = Message("A window name cannot be all digits: {name}")
 WINDOW_UNKNOWN_OP = Message("No /window op {op}; /window help lists them.")
@@ -648,10 +648,11 @@ WINDOW_ARG_OP = Message("a /window op, or a prefix that names one", banner=False
 # `/agent` and `/window agent`: the agent of the window you are in.
 AGENT_OF_WINDOW = Message("Window {number} runs agent {agent}; /agent NAME goes on with a new conversation with NAME.")
 WINDOW_AGENT_SET = Message("Window {number}: the next line starts a new conversation with {agent}.")
-AGENT_NEW_CHAT = Message("Left chat {left} as it is; window 1 goes on in a new chat, {fresh}, with agent {agent}.")
-AGENT_SUBAGENTS_RUNNING = Message("{subagents} still running; window 1's new chat would stop them. "
-                                  "Wait for them or kill them first.")
-AGENT_UNSAVED = Message("This chat is not saved, so window 1 has no new chat to go to; start js -a {agent}.")
+WINDOW_BENCH_START = Message("Window {number}: running the benchmark suite for {agent}.")
+WINDOW_BENCH_LABEL = Message("Benchmark suite", banner=False)
+WINDOW_BENCH_INPUT = Message("{agent} is a benchmark agent. Use /agent to select an agent or run the suite again.")
+WINDOW_BENCH_EXIT = Message("{agent} benchmark suite exited with status {code}.")
+WINDOW_BENCH_CANCELLED = Message("{agent} benchmark suite cancelled.")
 WINDOW_AGENT_BUSY = Message("Window {number} still runs {agent}; kill it or wait.")
 NO_JOB_TO_CANCEL = Message("No job {id}. /jobs lists the running ones.")
 NO_TURN_TO_CANCEL = Message("No turn is running.")
@@ -724,7 +725,7 @@ _HINT_ACTIONS = {
     "SESSIONS_QUERY_KEYS": {"enter": ("choose",), "esc": ("back",)},
     "SESSIONS_MESSAGES_KEYS": {"enter": ("choose",), "r": ("resume",), "esc": ("back",)},
     "SESSIONS_INFO_KEYS": {"enter": ("choose",), "esc": ("back",)},
-    "DEMO_HINT": {"PgUp/PgDn": ("scroll_up", "scroll_down"), "^O": ("reasoning_toggle",)},
+    "DEMO_HINT": {"PgUp/PgDn": ("scroll_up", "scroll_down"), "^O": ("fold_toggle",)},
 }
 
 TURN_RUNNING = Message("Turn running. {command} would clobber its context. ^C to cancel, or wait.")
@@ -764,12 +765,14 @@ CMD_NAME = Message("Pin a title on this session, or print the one it has.")
 CMD_JOBS = Message("List running turns and subagents.")
 CMD_AGENTS = Message("The agents view: every subagent, live; stop, pause or message any of them by handle.")
 CMD_CANCEL = Message("Cancel a job by id, or the active turn.")
-CMD_AGENT = Message("Bare, the agent of the window you are in; with NAME, the window goes on with a new "
-                    "conversation with NAME (window 1: a new chat).")
+CMD_AGENT = Message("Show the current window's agent. With NAME, start a conversation with that agent "
+                    "or run its benchmark suite.")
 CMD_WINDOW = Message("ircII's /window: bare, the windows and who started each. /window help lists every op, "
                      "/window keys every key.")
 CMD_DEMO = Message("Open a window drawing one of everything js shows, in the theme in force; a group name shows one group.")
 CMD_FLUSH = Message("Drop all prompts queued behind the active turn.")
+CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold them all when none is folded; "
+                   "open unfolds them all, close folds them all.")
 CMD_COMPACT = Message("Summarize older messages now to free context; -m picks the summary model, words after it give the summary a focus. The session log keeps every message.")
 CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
 CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now.")
@@ -1907,7 +1910,16 @@ STATUS_ACTIVITY_MORE = Message("{numbers} +{more}", banner=False)
 
 REASONING_HEADING = Message("reasoning", banner=False)
 REASONING_COUNT = Message("{tokens} tok", banner=False)
-REASONING_EXPAND = Message("  {key} to expand", banner=False)
+
+# --- Folds -------------------------------------------------------------------
+
+# The hint on the first row of a block that folds (reasoning, a folded tool
+# row, a long result). The marked block, the one the fold_toggle key acts on,
+# names that key; every other names the keys that move the mark.
+FOLD_HINT_EXPAND = Message("▸ {key} to expand", banner=False)
+FOLD_HINT_FOLD = Message("▸ {key} to fold", banner=False)
+FOLD_HINT_CHOOSE = Message("{keys} to choose", banner=False)
+FOLD_NONE = Message("Nothing in this window folds.")
 
 # --- Tool exchanges ----------------------------------------------------------
 
@@ -1918,8 +1930,6 @@ TOOL_NO_OUTPUT = Message("no output")
 TOOL_RUNNING = Message("running {elapsed}")
 # Before a call's last word on the row under its header.
 TOOL_RESULT_LEAD = Message("⎿")
-# After a folded tool row on the screen: the key that unfolds it.
-TOOL_EXPAND = Message("{key} to expand", banner=False)
 
 # --- The kernel panel --------------------------------------------------------
 
@@ -2077,7 +2087,7 @@ DEMO_RETRIES = Message("retries, a repeated outage folded into one line, a recov
 DEMO_USAGE = Message("usage", banner=False)
 DEMO_CONTINUE = Message("the Continue and Resume lines", banner=False)
 DEMO_BACKGROUND = Message("a background task's result arriving", banner=False)
-DEMO_ENTRIES = Message("every message: {section}", banner=False)
+DEMO_ENTRIES = Message("message format samples: {section}", banner=False)
 DEMO_STATUS = Message("the status bar and the input line", banner=False)
 DEMO_BAR_IDLE = Message("idle", banner=False)
 DEMO_BAR_TURN = Message("a turn streaming", banner=False)
@@ -2346,7 +2356,14 @@ KEY_ACTION_EOF = Message("Delete the next character; on an empty line, quit; at 
 
 KEY_ACTION_SUSPEND = Message("Suspend js to the shell.", banner=False)
 
-KEY_ACTION_REASONING_TOGGLE = Message("Collapse or expand reasoning blocks.", banner=False)
+KEY_ACTION_FOLD_TOGGLE = Message("Unfold or fold the marked block: reasoning, a folded tool row or a long result.",
+                                 banner=False)
+
+KEY_ACTION_FOLD_PREVIOUS = Message("Move the fold mark to the block above it on screen.", banner=False)
+
+KEY_ACTION_FOLD_NEXT = Message("Move the fold mark to the block below it on screen.", banner=False)
+
+KEY_ACTION_FOLD_ALL = Message("Unfold every block in the window, or fold them all when none is folded.", banner=False)
 
 KEY_ACTION_REDRAW = Message("Redraw the screen.", banner=False)
 
@@ -2356,7 +2373,7 @@ KEY_ACTION_SCROLL_DOWN = Message("Scroll the output down a page.", banner=False)
 
 KEY_ACTION_COMPLETE = Message("Complete the word at the cursor, or cycle completions.", banner=False)
 
-KEY_ACTION_WINDOW = Message("Show window {n}; window 1 is the main conversation.", banner=False)
+KEY_ACTION_WINDOW = Message("Show window {n}.", banner=False)
 
 KEY_ACTION_WINDOW_NEXT = Message("Show the next window.", banner=False)
 
@@ -2383,14 +2400,21 @@ KEY_CONTROL_PREFIX = Message("Ctrl-", banner=False)
 
 KEY_ESCAPE = Message("Esc", banner=False)
 
+KEY_ALT_PREFIX = Message("Alt-", banner=False)
+
 
 def describe_keys(sequence: tuple[str, ...]) -> str:
-    """A key sequence as the screen names it: `c-o` is Ctrl-O."""
+    """A key sequence as the screen names it: `c-o` is Ctrl-O, and Esc then
+    one key, which is what a terminal sends for Alt with that key, is Alt-Up
+    for `escape up`."""
     def one(key: str) -> str:
         if key.startswith("c-") and len(key) == 3:
             return KEY_CONTROL_PREFIX.words() + key[2:].upper()
         return {"escape": KEY_ESCAPE.words()}.get(key, key)
 
+    if len(sequence) == 2 and sequence[0] == "escape" and sequence[1] != "escape":
+        key = sequence[1]
+        return KEY_ALT_PREFIX.words() + (key.upper() if len(key) == 1 else key.capitalize())
     return " ".join(one(key) for key in sequence)
 
 PASTE_MARKER_LINES = "[paste #{n} +{lines} lines]"

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>js · eval rig</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/dash.css">
+</head>
+<body>
+<div id="stage">
+  <header id="head">
+    <div class="brand">js<span>eval rig</span></div>
+    <div class="runmeta">
+      <div id="run-id" class="run-id">waiting for a run…</div>
+      <div id="run-sub" class="run-sub"></div>
+    </div>
+    <div id="badge" class="badge">CONNECTING</div>
+    <div class="clock"><span id="elapsed">00:00.0</span><small id="clock-sub"></small></div>
+    <div id="progress" class="progress"><div id="progress-bar"></div></div>
+    <div id="controls" class="controls">
+      <button id="btn-live" class="seg on" title="follow the run as it grows">Live</button>
+      <button id="btn-replay" class="seg" title="play the timeline back">Replay</button>
+      <button id="btn-play" class="ico" title="play / pause (space)">❚❚</button>
+      <select id="speed" title="replay speed">
+        <option>0.25</option><option>0.5</option><option selected>1</option><option>2</option>
+        <option>4</option><option>8</option><option>16</option>
+      </select>
+      <input id="scrub" type="range" min="0" max="1000" value="0" title="seek">
+      <a id="video-link" class="video" href="/video.mp4" hidden>▶ video</a>
+    </div>
+  </header>
+
+  <section id="p-term" class="panel">
+    <h2>Terminal <small id="term-meta"></small></h2>
+    <div id="screen-box" class="screen-box">
+      <pre id="screen" class="screen"></pre>
+      <img id="shot" class="shot" alt="" hidden>
+    </div>
+  </section>
+
+  <section id="p-gauges" class="panel">
+    <h2>Live <small>key-to-frame · frames · output · js main thread</small></h2>
+    <div class="gauges">
+      <div id="g-latency" class="gauge big"></div>
+      <div class="gauge-row">
+        <div id="g-fps" class="gauge"></div>
+        <div id="g-bps" class="gauge"></div>
+        <div id="g-cpu" class="gauge"></div>
+        <div id="g-lag" class="gauge"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="p-dials" class="panel">
+    <h2>Conditions <small id="cell-name"></small></h2>
+    <div id="dials" class="dials"></div>
+  </section>
+
+  <section id="p-keys" class="panel">
+    <h2>Keys <small id="key-count"></small></h2>
+    <div id="kbd" class="kbd"></div>
+    <div class="chord-row">
+      <div id="chord" class="chord"></div>
+      <div id="trail" class="trail"></div>
+    </div>
+  </section>
+
+  <section id="p-strip" class="panel">
+    <h2>Key-to-frame latency over time <small id="strip-meta"></small>
+      <span id="strip-window" class="win"><button data-w="30">30 s</button><button data-w="120" class="on">2 min</button><button data-w="0">all</button></span>
+    </h2>
+    <canvas id="strip"></canvas>
+  </section>
+
+  <section id="p-actions" class="panel">
+    <h2>Actions <small id="actions-meta"></small></h2>
+    <ol id="actions" class="actions"></ol>
+  </section>
+
+  <section id="p-results" class="panel">
+    <h2>Results <small>p95 ms per cell and action</small></h2>
+    <div class="results-wrap"><table id="results" class="results"></table></div>
+  </section>
+
+  <section id="p-score" class="panel">
+    <h2>Scorecard <small id="score-meta"></small></h2>
+    <div id="score" class="score"></div>
+  </section>
+
+  <div id="closing" class="closing" hidden></div>
+</div>
+<script src="/static/dash.js"></script>
+</body>
+</html>

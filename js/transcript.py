@@ -14,6 +14,7 @@ import sys
 import threading
 import weakref
 from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -260,6 +261,19 @@ class ToolRecordsOnly:
 READER_GONE = (BrokenPipeError, ValueError)
 
 
+_stdio_unlogged = ContextVar("js_transcript_stdio_unlogged", default=False)
+
+
+@contextlib.contextmanager
+def unlogged_stdio() -> Iterator[None]:
+    """Keep display-only stdout and stderr out of the transcript in this context."""
+    token = _stdio_unlogged.set(True)
+    try:
+        yield
+    finally:
+        _stdio_unlogged.reset(token)
+
+
 class TranscriptTee:
     """Write to a real stream and the current transcript sink. The screen's
     folded blocks and held notices (`write_folded`, `write_notice`) pass
@@ -275,7 +289,7 @@ class TranscriptTee:
             self.write_notice = self._write_notice
 
     def _log(self, text: str) -> None:
-        sink = self._sink_getter()
+        sink = None if _stdio_unlogged.get() else self._sink_getter()
         if sink is not None:
             sink.emit(output.event("transcript_plain", text=text, source=f"tee:{id(self)}"))
 
@@ -307,7 +321,7 @@ class TranscriptTee:
             self._primary.flush()
         except READER_GONE:
             pass
-        sink = self._sink_getter()
+        sink = None if _stdio_unlogged.get() else self._sink_getter()
         if sink is not None:
             sink.flush()
 

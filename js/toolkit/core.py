@@ -27,7 +27,7 @@ from .. import jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
 from ..oslock import hold_edit_paths
 from . import reads as _reads
-from .presentation import Presentation
+from .presentation import BookkeepingText, Presentation
 from .reads import ReadLedger
 from .undo import UndoEntry, UndoStore, session_directory
 
@@ -333,6 +333,10 @@ class TurnStatus:
             setattr(self, name, spec.default)
 
 
+class _TaskOwnerLifetime:
+    """Shared by shallow copies of a task owner's context."""
+
+
 @dataclass
 class ToolContext(_turn_settings.ContextSettings):
     """Mutable state shared across tool calls in a js process. The per-turn
@@ -407,6 +411,8 @@ class ToolContext(_turn_settings.ContextSettings):
     # Names this context as the owner of the background tasks it starts; only
     # the owner can poll, wait on or kill them.
     task_owner: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
+    task_owner_lifetime: _TaskOwnerLifetime = field(default_factory=_TaskOwnerLifetime, repr=False, compare=False,
+                                                    kw_only=True)
     # The subagent (`task_jobs.Worker`) whose turns run on this context; the
     # tasks they start hang under it in the tree. None on the main agent.
     task_worker: Any = field(default=None, repr=False)
@@ -571,7 +577,7 @@ def _with_notices(result: Any, notices: str) -> Any:
     if not isinstance(result, str):
         return result
     text = f"{result}\n{notices}"
-    return Output(text) if isinstance(result, Output) else text
+    return _replace_result_text(result, text)
 
 
 def _as_jail_shows(result: Any) -> Any:
@@ -587,7 +593,13 @@ def _as_jail_shows(result: Any) -> Any:
         shown = _jail.shown(result)
     if shown == result:
         return result
-    return Output(shown) if isinstance(result, Output) else shown
+    return _replace_result_text(result, shown)
+
+
+def _replace_result_text(result: str, text: str) -> str:
+    if isinstance(result, BookkeepingText):
+        return result.with_text(text)
+    return Output(text) if isinstance(result, Output) else text
 
 
 async def call_tool_async(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:

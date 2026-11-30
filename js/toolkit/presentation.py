@@ -11,6 +11,24 @@ from typing import Any
 from .. import settings as _settings
 
 PATH_ARGS = ("file_path", "path")
+
+# What a bookkeeping call's row says after the tool's name (`Presentation.row`):
+# what the call did (an action and its handle), and how it came out.
+Row = tuple[str, str]
+
+class BookkeepingText(str):
+    """Tool text with the row or result detail chosen by the tool that produced it."""
+
+    def __new__(cls, text: str, *, row: Row | None = None, show_details: bool = False):
+        result = super().__new__(cls, text)
+        result.row = row
+        result.show_details = show_details
+        return result
+
+    def with_text(self, text: str) -> BookkeepingText:
+        return BookkeepingText(text, row=self.row, show_details=self.show_details)
+
+
 _PYTHON_FIRST_LINE = re.compile(r"^\s*(?:\S*/)?python[0-9.]*\b")
 
 
@@ -45,6 +63,13 @@ class Presentation:
     # What TOOLS_DISPLAY 1 shows of a call (`call_kind`): "loud", "command"
     # or "diff".
     kind: str = "loud"
+    # The row of a call made only to look at or steer the caller's own work,
+    # its bookkeeping: TOOLS_DISPLAY 1 shows such a call as one row, the
+    # tool's name and then `row(args, text)`, what the call did and how it
+    # came out, its result folded behind the reasoning_toggle key. ``text``
+    # is None while the call runs, then its result's text. None for a call
+    # of the tool that is not bookkeeping.
+    row: Callable[[dict, str | None], Row | None] | None = None
     # True when a call with these arguments, under these settings, is quiet.
     quiet_when: Callable[[dict, Any], bool] | None = None
     # How the result reads: "text"; "command", a `shell=… exit=…` envelope
@@ -67,6 +92,24 @@ class Presentation:
 
 
 GENERIC = Presentation()
+
+
+def outcome(text: str, *, drop: str = "") -> str:
+    """How a result came out, in a few words: its first line up to the
+    first `; `, less a closing full stop and a leading ``drop``."""
+    line = next((line.strip() for line in text.split("\n") if line.strip()), "")
+    line = line.split("; ", 1)[0].rstrip(".")
+    if drop and line.startswith(drop):
+        line = line[len(drop):].lstrip(" :")
+    return line
+
+
+def said_row(about: str | Callable[[dict], str] = "") -> Callable[[dict, str | None], Row]:
+    """A row whose outcome is what the result says first (`outcome`), after
+    ``about``: fixed words, or words made from the call's arguments."""
+    def row(args: dict, text: str | None) -> Row:
+        return (about(args) if callable(about) else about), ("" if text is None else outcome(text))
+    return row
 
 
 def listed_names(settings: Any, key: str) -> frozenset[str]:

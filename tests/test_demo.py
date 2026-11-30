@@ -162,7 +162,7 @@ def test_a_demo_scrollback_keeps_every_line_and_clears():
     scrollback.clear()
 
     assert scrollback.text == ""
-    assert not scrollback.toggle_reasoning()
+    assert not scrollback.toggle_all()
 
 
 def test_js_demo_keeps_its_colours_in_a_file_and_drops_them_in_a_pipe(tmp_path, capsys):
@@ -174,6 +174,36 @@ def test_js_demo_keeps_its_colours_in_a_file_and_drops_them_in_a_pipe(tmp_path, 
     assert demo_cli.main(["colors"]) == 0
     printed = capsys.readouterr().out
     assert "COLOR_ERROR" in printed and "\x1b[" not in printed
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3])
+def test_split_sample_renders_at_low_window_limits(limit):
+    text, _stage = _render("chrome", WINDOW_MAX=limit)
+
+    assert all(agent in SGR.sub("", text) for agent in ("explore", "review", "theme"))
+
+
+def test_js_demo_prints_folded_details_without_interactive_controls(capsys):
+    assert demo_cli.main([]) == 0
+
+    printed = capsys.readouterr().out
+    demos, catalog, samples = printed.partition(msgs.DEMO_ENTRIES.words(section=""))
+    assert catalog and "a group name shows one group" in samples
+    assert "a group name shows one group" not in demos
+    assert "to expand" not in demos
+    assert demos.count("The operator wants every row") == 3
+    assert "test_demo.py::test_40 PASSED" in demos
+
+
+@pytest.mark.parametrize("destination", [".", "missing/demo.ansi", "~js-no-such-user/demo.ansi"])
+def test_js_demo_reports_invalid_output_paths(tmp_path, monkeypatch, capsys, destination):
+    monkeypatch.chdir(tmp_path)
+
+    assert demo_cli.main(["colors", "--output", destination]) == 2
+
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert destination in captured.err
 
 
 def test_js_demo_draws_in_the_theme_it_is_given(tmp_path):
@@ -207,6 +237,8 @@ async def _until(check, timeout: float = 20.0) -> None:
 
 def test_demo_opens_a_window_a_changed_fset_redraws_and_q_closes(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
+    log_dir = tmp_path / "transcripts"
+    monkeypatch.setenv("JS_TRANSCRIPT_LOG_DIR", str(log_dir))
     seen: dict = {}
 
     async def script(on_line):
@@ -242,8 +274,15 @@ def test_demo_opens_a_window_a_changed_fset_redraws_and_q_closes(monkeypatch, tm
         await on_line("q")
         await _until(lambda: view() is None)
         seen["closed"] = number not in windows.windows.numbers()
+        print("operator transcript marker", flush=True)
 
     run_async(monkeypatch, from_env(), script)
 
     assert seen["current"] and seen["top"] and seen["closed"] and seen["runs no agent"] and seen["listed"]
     assert seen["before"] != seen["after"]
+
+    log, = log_dir.glob("*.log")
+    transcript = log.read_text(encoding="utf-8")
+    assert "operator transcript marker" in transcript
+    assert "a group name shows one group" not in transcript
+    assert "███ COLOR_ERROR" not in transcript

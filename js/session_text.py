@@ -125,15 +125,18 @@ def _call_line(arguments: Any) -> str:
     return line if len(line) <= _ARG_WIDTH else line[:_ARG_WIDTH - 1] + "…"
 
 
-def _outcome(content: Any) -> str:
+def _outcome(name: str, content: Any) -> str:
+    from .toolkit.tool_screen import declared
+
     text = _content_text(content)
     size = f"{len(text.encode('utf-8', 'replace'))}B"
-    answered = _outcomes.of_text(text, False, command=True)
-    if answered.state == _outcomes.NO:
-        return f"{answered.words}, {size}"
-    code = _EXIT.search("\n".join(text.split("\n", 6)[:6]))
-    if code is not None:
-        return f"exit {code.group(1)}, {size}"
+    if declared(name).result == "command":
+        answered = _outcomes.of_text(text, False, command=True)
+        if answered.state == _outcomes.NO:
+            return f"{answered.words}, {size}"
+        code = _EXIT.search("\n".join(text.split("\n", 6)[:6]))
+        if code is not None:
+            return f"exit {code.group(1)}, {size}"
     if text.lstrip().startswith("ERROR"):
         return f"error, {size}"
     return size
@@ -370,7 +373,7 @@ class _Transcript:
             self.entries[number] = Row(
                 number, role, ts, f"tool:{name}", call.rest if call else [],
                 label=call.label if call else "", call=call.line if call else "",
-                outcome=_outcome(message.get("content")), model=call.model if call else None)
+                outcome=_outcome(name, message.get("content")), model=call.model if call else None)
         elif role == "system":
             lines = _lines(_content_text(message.get("content"))) or [""]
             self.entries[number] = Row(number, role, ts, "system", lines)

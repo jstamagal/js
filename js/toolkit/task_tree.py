@@ -131,10 +131,10 @@ def node_line(worker: Worker, now: float | None = None) -> str:
     parts.append("/".join(filter(None, [worker.model, worker.effort])))
     if worker.started is not None:
         parts.append(age(worker.elapsed()))
-    usage = worker.usage()
+    own, usage = worker.usage_breakdown()
     if usage.calls:
         below = worker.descendants()
-        parts.append(f"{tokens(worker.own_usage())}, with {len(below)} below {tokens(usage)}" if below
+        parts.append(f"{tokens(own)}, with {len(below)} below {tokens(usage)}" if below
                      else tokens(usage))
     if doing:
         parts.append(doing)
@@ -328,6 +328,6 @@ def pause_text(target: TaskJob | Worker, changed: list[Worker], paused: bool) ->
     if not changed:
         return f"{name}: nothing running to {'pause' if paused else 'resume'}"
     if paused:
-        return (f"pausing {name}: {len(changed)} subagent{'s' if len(changed) != 1 else ''} ({_named(changed)}) "
-                "hold at their next tool boundary, giving up their slots, until resumed")
+        return (f"pausing {name}: {len(changed)} subagent{'s' if len(changed) != 1 else ''} ({_named(changed)}); "
+                "they hold at their next tool boundary, giving up their slots, until resumed")
     return f"resumed {name}: {len(changed)} subagent{'s' if len(changed) != 1 else ''} ({_named(changed)}) carry on"

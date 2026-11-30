@@ -487,3 +487,36 @@ def test_the_bar_names_many_active_windows_in_runs_and_gives_way_when_narrow():
     assert shown in status_bar.status_line(
         200, clock="12:00", provider="p", model="m", context_tokens=None, phase="", output_tokens=None,
         throbber="", agent_id="a", session_short="chat", cache_pct=None, window=41, activity=active)
+
+
+def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(monkeypatch, tmp_path):
+    async def child(cfg, messages):
+        messages.append({"role": "assistant", "content": "done"})
+
+    async def script(on_line, owner):
+        windows = owner.windows
+        await on_line("/agent worker")
+        assert windows.main.number == 2
+        await on_line("first")
+        await _until(lambda: windows.view(1).owner.ended_here())
+        worker = windows.view(1).owner
+        handle = worker.launch["handle"]
+        await on_line("/window number 7")
+        await on_line("/window new")
+        replacement = windows.view(1)
+        assert windows.view() is replacement
+        await on_line(f"/agents open {handle}")
+        assert windows.view() is worker.view
+        await on_line("/window kill")
+        assert windows.view() is replacement
+        await on_line(f"/agents open {handle}")
+        assert windows.view() is replacement
+        await on_line(f"/window reopen {handle}")
+        assert windows.view() is worker.view
+        await on_line("/agent helper")
+        await on_line("/window 2")
+        await on_line(f"/agents open {handle}")
+        assert windows.view() is windows.main
+
+    monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
+    _repl(monkeypatch, tmp_path, script, child)

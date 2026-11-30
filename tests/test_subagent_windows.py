@@ -5,7 +5,9 @@ there reaches the subagent, and window 1 keeps the main conversation."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import re
+import weakref
 
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
@@ -16,7 +18,7 @@ from repl_driver import run_async
 from js import cli, screen, screen_scrollback, status_bar
 from js.config import from_env
 from js.memory import load_messages
-from js.toolkit import ToolContext, subagents
+from js.toolkit import ToolContext, subagents, task_jobs
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -44,6 +46,41 @@ def _worker(tmp_path) -> None:
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("WORKER\n", encoding="utf-8")
+
+
+def test_operator_window_result_outlives_its_launch_context(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+    _worker(tmp_path)
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        messages.append({"role": "assistant", "content": "window answered"})
+
+    async def script(on_line):
+        windows = subagents.window_opener.get().__self__
+        parent_context = windows.parent_context
+        launch_contexts = []
+
+        def capture_parent():
+            context = parent_context()
+            launch_contexts.append(weakref.ref(context))
+            return context
+
+        windows.parent_context = capture_parent
+        assert windows.new("worker") is None
+        await on_line("first prompt")
+        main = cli.runtime.T.STOCK_CONTEXT
+        await _until(lambda: any(not job.running() for job in task_jobs.jobs(main.task_owner)))
+        await _settle()
+        [job] = task_jobs.jobs(main.task_owner)
+        gc.collect()
+        assert launch_contexts and all(ref() is None for ref in launch_contexts)
+        task_jobs.completion_notes(main.task_owner)
+        result = await subagents.task_async(action="poll", handle=job.id, context=main)
+        assert "window answered" in result
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
+    run_async(monkeypatch, from_env(), script)
 
 
 def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(monkeypatch, tmp_path):

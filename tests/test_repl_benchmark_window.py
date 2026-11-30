@@ -1,0 +1,191 @@
+"""Drive a real REPL and benchmark process against a loopback model."""
+
+import contextlib
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from queue import Queue
+
+import pexpect
+import psutil
+import pytest
+from jail_probe import needs_bwrap
+
+from js import memory, session_catalog
+
+
+@pytest.mark.parametrize("jailed", [False, pytest.param(True, marks=needs_bwrap)])
+def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
+    seen = []
+    requests = Queue()
+    release = threading.Event()
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            messages = body["messages"]
+            prompt = messages[-1]["content"]
+            seen.append((body, self.headers.get("Authorization")))
+            requests.put(messages)
+            if "CASE-ONE" in prompt:
+                release.wait(timeout=20)
+            frames = [
+                {"index": 0, "delta": {"role": "assistant", "content": "offline reply"}, "finish_reason": None},
+                {"index": 0, "delta": {}, "finish_reason": "stop"},
+            ]
+            chunks = [
+                {"id": "offline", "object": "chat.completion.chunk", "created": 1,
+                 "model": "offline", "choices": [frame]}
+                for frame in frames
+            ]
+            payload = ("".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    home = tmp_path / "profile"
+    work = tmp_path / "work"
+    work.mkdir()
+    shadow = work / "js"
+    shadow.mkdir()
+    (shadow / "__init__.py").write_text("raise AssertionError('workspace shadowed the benchmark worker')")
+    for agent in ("defaultagent", "worker"):
+        directory = home / "etc" / "agents" / agent
+        directory.mkdir(parents=True)
+        (directory / "agent.yaml").write_text("tools: []\n")
+        (directory / "prompt.md").write_text(f"Fixture persona {agent}.")
+    start = tmp_path / "start"
+    start.mkdir()
+    for root in (start, work):
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        local = root / ".js" / "etc" / "agents" / "suite"
+        local.mkdir(parents=True)
+        (local / "agent.yaml").write_text("tools: []\nmodel: persona-default\n")
+        (local / "prompt.md").write_text(f"Persona from {root.name}.")
+    suite = start / ".js" / "etc" / "agents" / "suite"
+    (suite / "1-benchmark.md").write_text("---\nmax_tokens: 15\n---\nCASE-ONE !{sh pwd}")
+    (suite / "2-benchmark.md").write_text("CASE-TWO !{sh pwd}")
+
+    (work / ".js" / "etc" / "agents" / "suite" / "benchmark.md").write_text("WRONG SUITE")
+
+    def prompt():
+        return requests.get(timeout=15)[-1]["content"]
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        env = {key: value for key, value in os.environ.items() if not key.startswith("JS_")}
+        env.update(HOME=str(tmp_path), JS_HOME=str(home), TERM="xterm-256color", NO_PROXY="127.0.0.1",
+                   JS_PROVIDER="llama.cpp", JS_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
+                   JS_MODEL="offline", JS_MODEL_CATALOG_AUTO_REFRESH="off",
+                   JS_WINDOW_CLOSE="never", JS_BENCH_FRESH_DIR="benchmark")
+        key = "sk-synthetic-inline" if jailed else "synthetic-generic"
+        argv = ["-m", "js", "--session", "window-fixture", "-m", "explicit-model", "--max-out", "91"]
+        if jailed:
+            argv += ["-C", str(start), "-u", f"http://endpoint-model:{key}@127.0.0.1:{server.server_port}/v1"]
+        else:
+            env["JS_API_KEY"] = key
+        with pexpect.spawn(sys.executable, argv,
+                           cwd=start, env=env, encoding="utf-8", dimensions=(48, 120), timeout=15) as repl:
+            try:
+                repl.sendline("original-history")
+                assert "original-history" in prompt()
+                repl.expect_exact("offline reply")
+
+                if jailed:
+                    repl.sendline(f"/add {work}:rw")
+                    repl.expect_exact("is visible in the jail")
+                repl.sendline(f"/cd {work}")
+                repl.expect_exact("Working directory:")
+
+                # Selecting in slot 1 moves the original chat to slot 2.
+                repl.sendline("/agent worker")
+                repl.expect_exact("the next line starts a new conversation")
+                repl.sendline("worker-turn")
+                assert "worker-turn" in prompt()
+                repl.expect_exact("offline reply")
+                repl.sendline("/agent suite")
+                first = prompt()
+                assert "CASE-ONE" in first and str(work) in first
+                assert "1-benchmark" in first
+                body, authorization = seen[-1]
+                assert body["model"] == "explicit-model"
+                assert (body.get("max_completion_tokens") or body.get("max_tokens")) == 91
+                assert authorization == f"Bearer {key}"
+                assert "Persona from start." in body["messages"][0]["content"]
+                child = next(proc for proc in psutil.Process(repl.pid).children()
+                             if "js.repl_benchmark" in proc.cmdline())
+                assert key not in " ".join(child.cmdline())
+                assert key not in child.environ().values()
+
+                repl.sendline("/window new agent worker")
+                repl.expect_exact("the next line starts a new conversation")
+                repl.sendline("worker-during-suite")
+                assert "worker-during-suite" in prompt()
+                repl.expect_exact("offline reply")
+
+                # The original chat can make requests while case one is blocked.
+                repl.sendline("/window 2")
+                repl.sendline("during-suite")
+                main = requests.get(timeout=15)
+                assert "during-suite" in main[-1]["content"]
+                assert any("original-history" in str(message["content"]) for message in main[:-1])
+                repl.expect_exact("offline reply")
+                release.set()
+                second = prompt()
+                assert "CASE-TWO" in second and str(work) in second
+                assert "2-benchmark" in second
+                repl.sendline("/window 1")
+                repl.expect_exact("exited with status 0")
+
+                # Reuse the finished slot and interrupt a second run mid-case.
+                release.clear()
+                repl.sendline("/agent suite")
+                assert "CASE-ONE" in prompt()
+                if jailed:
+                    stopped = next(proc for proc in psutil.Process(repl.pid).children()
+                                   if "js.repl_benchmark" in proc.cmdline())
+                    jail_root = home / "var" / "cache" / "jail"
+                    private = list(jail_root.glob(f"{stopped.pid}-*"))
+                    assert private
+                    stopped.suspend()
+                repl.sendcontrol("c")
+                repl.expect_exact("benchmark suite cancelled")
+                if jailed:
+                    assert not any(directory.exists() for directory in private)
+                    assert list(jail_root.glob(f"{repl.pid}-*"))
+                assert psutil.Process(repl.pid).cwd() == str(work)
+                repl.sendline("/window 2")
+                repl.sendline("after-cancel")
+                after = requests.get(timeout=15)
+                assert "after-cancel" in after[-1]["content"]
+                assert any("original-history" in str(message["content"]) for message in after[:-1])
+                repl.expect_exact("offline reply")
+                repl.sendline("exit")
+                repl.expect(pexpect.EOF)
+                repl.close()
+                assert repl.exitstatus == 0
+                assert requests.empty()
+            finally:
+                release.set()
+                server.shutdown()
+    sessions = list(home.rglob("session.jsonl"))
+    assert sessions
+    assert all(key not in session.read_text() for session in sessions)
+    if jailed:
+        benchmark_sessions = [session for session in sessions
+                              if session_catalog.first_metadata(session).get("mode") == "bench"]
+        assert benchmark_sessions
+        for session in benchmark_sessions:
+            assert session_catalog.first_metadata(session)["cwd"] == str(start)
+            workspace = memory.last_workspace(session)
+            assert workspace["root"] == str(start)
+            assert workspace["binds"] == [f"{work}:rw"]

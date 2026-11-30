@@ -10,7 +10,7 @@ from ..skills import SkillMetadata, catalog_block, discover_skills, load_skill
 from ..text_bytes import byte_size
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation
+from .presentation import Presentation, Row, outcome
 
 _CATALOG_BYTES_MAX = 8_192
 
@@ -52,8 +52,16 @@ def with_catalog(tool: Tool, skills: Sequence[SkillMetadata]) -> Tool | None:
     return replace(tool, description=description, params={**tool.params, "name": name})
 
 
+def _row(args: dict, text: str | None) -> Row:
+    """`skill`'s row: the skill, and whether its instructions loaded."""
+    about = str(args.get("name") or "").strip()
+    if text is None:
+        return about, ""
+    return about, outcome(text) if text.startswith("ERROR") else "loaded"
+
+
 def tools() -> tuple[Tool, ...]:
     return (
         Tool("skill", load_description("skill"), skill, {"name": {"type": "string", "description": load_parameter_description('skill', 'name')}}, required=("name",), read_only=True,
-             presentation=Presentation(key=("name",))),
+             presentation=Presentation(key=("name",), row=_row)),
     )

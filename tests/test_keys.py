@@ -6,11 +6,11 @@ from __future__ import annotations
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.key_bindings import _parse_key
 
-from js import keys, messages as msgs, screen, screen_scrollback
+from js import keys, screen, screen_scrollback
 
 # The keys the screen answered to before the keys file existed, with
-# Ctrl-R moved to history_search, reasoning_toggle on Ctrl-O, and Ctrl-W then
-# a digit showing that window.
+# Ctrl-R moved to history_search, fold_toggle on Ctrl-O, and Ctrl-W then
+# a digit showing that window; the other fold keys are Alt with a key.
 DEFAULTS = {
     "submit": (("enter",),),
     "history_search": (("c-r",),),
@@ -21,7 +21,10 @@ DEFAULTS = {
     "cancel_turn": (("escape",),),
     "eof": (("c-d",),),
     "suspend": (("c-z",),),
-    "reasoning_toggle": (("c-o",),),
+    "fold_toggle": (("c-o",),),
+    "fold_previous": (("escape", "up"),),
+    "fold_next": (("escape", "down"),),
+    "fold_all": (("escape", "o"),),
     "redraw": (("c-l",),),
     "scroll_up": (("pageup",),),
     "scroll_down": (("pagedown",),),
@@ -68,10 +71,10 @@ def test_bind_adds_a_key_to_an_action():
 
 
 def test_bind_takes_the_key_off_another_action_in_the_same_place():
-    keymap, errors = _parse("bind c-r reasoning_toggle\n")
+    keymap, errors = _parse("bind c-r fold_toggle\n")
 
     assert errors == []
-    assert keymap["reasoning_toggle"] == (("c-o",), ("c-r",))
+    assert keymap["fold_toggle"] == (("c-o",), ("c-r",))
     assert keymap["history_search"] == ()
 
 
@@ -216,14 +219,18 @@ def test_the_screen_binds_the_history_search_keys():
         assert [binding.handler for binding in bound] == [keys.history_search], key
 
 
-def test_a_collapsed_reasoning_block_names_the_toggle_key():
+def test_the_marked_block_names_the_toggle_key_and_the_others_the_keys_that_move_the_mark():
     scroll = screen_scrollback.Scrollback()
-    scroll.toggle_key = msgs.describe_keys(("c-t",))
-    block = scroll.reasoning(1)
-    block.append("thinking")
-    block.finish()
+    scroll.toggle_key, scroll.choose_keys = screen_scrollback.fold_key_names(
+        keys.parse("bind c-t fold_toggle\nunbind c-o\nunbind escape up\nbind c-up fold_previous\n", "/k")[0])
+    first, second = scroll.reasoning(1), scroll.reasoning(1)
+    for block in (first, second):
+        block.append("thinking")
+        block.finish()
 
-    assert "Ctrl-T" in block.render()
+    assert scroll.step_mark(1)
+    assert "Ctrl-T" in first.render() and "Ctrl-T" not in second.render()
+    assert "c-up" in second.render()
 
 
 def test_pseudo_keys_are_not_bindable():

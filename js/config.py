@@ -527,6 +527,7 @@ class ConfigAssembly:
     bind_formats: Callable | None = None
     resolve_route: Callable | None = None
     missing_login: Callable | None = None
+    prompts_dir: tuple[Path, ...] | None = None
 
 
 def from_env(
@@ -698,6 +699,7 @@ def from_env(
         literal_model=sources.explicit_endpoint,
         settings=js_root_settings,
         prompt_roots=prompt_roots,
+        prompts_dir=assembly.prompts_dir,
         agents_files=instruction_files,
         project_dir=project_dir,
         mcp=mcp,

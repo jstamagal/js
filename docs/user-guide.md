@@ -312,7 +312,7 @@ same project; the old one resumes like any chat.
 
 Reasoning streams in and folds to one line, `N tok reasoning`, when the answer
 starts: `REASONING_DISPLAY` 1, the default. `0` hides it, `2` leaves it visible,
-and `3` also puts the provider's token count on the open block. Off the screen (`js -p`) nothing can unfold a block, so reasoning never folds there: levels 1 to 3 print its text, and the count line after it when the provider gives one. In the screen, **Ctrl-O** toggles retained reasoning and folded tool rows
+and `3` also puts the provider's token count on the open block. Off the screen (`js -p`) nothing can unfold a block, so reasoning never folds there: levels 1 to 3 print its text, and the count line after it when the provider gives one. In the screen, **Ctrl-O** unfolds or folds one block, reasoning or a folded tool row (see [Folds](#folds)),
 without changing the input line. `/save` persists the setting. Hiding or folding
 reasoning never removes it from session history or provider replay.
 
@@ -340,20 +340,20 @@ draw it.
 
 ### Windows
 
-The scrollback is window 1, the main conversation. Each subagent a turn
+The original conversation starts in window 1. Each subagent a turn
 launches from the REPL opens the next free window, hidden, nested subagents
 included. Its launch line goes to the window of the agent that started it
-(window 1 for the main conversation's subagents) and says which (`window 2`).
-`WINDOW_MAX` windows, 100 by default and window 1 included, may be open at
-once. With that many open, the window whose agent ended longest ago gives its
+and names the slot it opened (for example, `window 2`).
+`WINDOW_MAX` windows may be open at once, including the original
+conversation. The default is 100. With that many open, the window whose agent ended longest ago gives its
 place to the new one, unless it is on screen or named; when every window
 holds a running agent, the new subagent runs without one, as under `-p`: only
 its launch and end lines show, and the first subagent of a task call to find
 no window free says so. A subagent's window shows everything it streams: its
 launch and end lines, its answer, reasoning, tool exchanges and kernel cells,
-each at the levels window 1 uses. A launch or end line that arrives while a
+each at the same display levels as the original conversation. A launch or end line that arrives while a
 reply streams in its window waits until the reply has ended. The chat's
-`screen.log` records window 1. Output in a hidden window marks it on the
+`screen.log` records the original conversation. Output in a hidden window marks it on the
 bar's `[Act: ...]` list until you show it; runs of numbers show as one,
 `[Act: 2-9,12]`, and a long list is cut to its first runs and a count on a
 narrow bar.
@@ -374,9 +374,8 @@ on with its agent. As many closed windows are kept as `WINDOW_MAX`.
 one op works (`/window prev`), as does one where an op's name starts every
 other match, and `k`, `h` and `r` are kill, hide and refnum. A bare number
 or name makes that window current. With no ops it shows the windows as the
-tree of who started whom: window 1, under it the windows of the agents the
-main conversation started, and under each of those the windows of the
-agents it started. Each row has its window number, `*` the current one and
+tree of who started whom, with the original conversation at the root
+and each agent under the conversation that started it. Each row has its window number, `*` the current one and
 `+` one with unseen output, the agent by its run's path
 (`defaultagent-02/coder-01`), its state and how long it has run, what it
 does now (its tool, or the tokens it has written) and its label, the same
@@ -387,23 +386,25 @@ agent. `/window help` lists every op, one line each, and `/window help OP`
 `/window keys`, `/help window` and Ctrl-W `?` list every window key as the
 keymap binds it and every op.
 
-The agent of a window is set the same way in every window: `/agent NAME`
-(or `/window agent NAME`) leaves the conversation there as it is and the
-window goes on with a new one with agent NAME. In a subagent's window the
-next line typed there starts it. In window 1 it is a new chat, as `/wipe`
-starts one, on agent NAME: js starts again in it, the chat left resumable
-with `/session`. Since that start stops everything running, window 1's
-`/agent` is refused while a turn or any subagent still runs. A chat's agent does
-not change in the middle of the chat: the chat keeps the system prompt it
-was born with. `/agent` alone names the agent of the window you are in.
+Use `/agent NAME` or `/window agent NAME` to select an agent in the
+current slot. The next line starts a conversation with that agent. If the
+slot contains the original chat, the chat moves to a free slot with its
+history and any work in progress. `/agent` alone shows the selected agent.
+
+Selecting an agent with benchmark files starts its suite immediately.
+Progress and results appear in that window while other windows stay
+usable. The suite uses the REPL's agent search roots, explicit model and
+output cap, and its current working directory and jail binds. Ctrl-C in
+the benchmark window cancels the suite. Select the benchmark agent again
+to rerun it.
 
 | Op | What it does |
 |---|---|
 | `list` | Show the windows as the tree of who started whom |
 | `new` | Open a window under the current one, split; the first line typed there launches the current agent in it as a subagent |
-| `agent NAME` | Go on in a new conversation with agent NAME, as `/agent NAME`; in window 1, a new chat |
-| `kill` | Stop what runs in the window and close it; window 1 stays |
-| `kill_others` | Kill every window but this one and window 1 |
+| `agent NAME` | Go on in a new conversation with agent NAME, as `/agent NAME` |
+| `kill` | Stop what runs in the window and close it; the original conversation stays |
+| `kill_others` | Kill every window but this one and the original conversation |
 | `kill_finished` | Close every window whose agent has ended |
 | `closed` | List the closed windows kept, newest first |
 | `reopen N` | Open closed window N from `/window closed` again |
@@ -444,7 +445,7 @@ subagent's own session with its own agent, model, effort and tools, as
 resuming it would. That conversation stays in the subagent's session: the
 result its task returned to the parent stands, and the parent is not told.
 Ctrl-C in a subagent's window cancels what runs there and drops the lines
-queued for it; it leaves window 1's turn alone. The bar in a subagent's
+queued for it; it leaves the original conversation's turn alone. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
 `NET_DISPLAY` sets how much of the network shows, 0 to 3. Retries print at
@@ -515,21 +516,60 @@ first line of a command, a URL). Exchanges stack with no blank row between.
   them folds into one row per tool: `read 6 files`, with the file names beside
   it. The quiet tools are `TOOLS_QUIET`; a shell command is quiet when every
   command in it is in `SHELL_QUIET` and it redirects nothing (`ls -la`,
-  `git status | head`). Any other shell command shows the last lines of its
+  `git status | head`). A call an agent makes only to look at or steer its
+  own work is one row of its own, what it did and how it came out, its result
+  behind Ctrl-O: the `task` tool's actions (`task  list  2 tasks, 3 subagents:
+  1 running, 2 done`), a `task` call that started subagents (`task  run t3
+  2 × coder: t3.1, t3.2`), `tasks`, `who`, `tool_discovery`, `skill`,
+  `subscribe` and `wake_me`. Any other shell command shows the last lines of its
   output while it runs, once it has run for a second, and becomes one row with
   its last line when it ends. A `patch` shows its diff, a `send` the message
   sent, any other tool its result, each cut at `TOOLS_PREVIEW_LINES` lines on
-  the screen, where Ctrl-O shows the rest.
+  the screen, where Ctrl-O shows the rest of the marked one.
   A failed call shows its error, on its own row out of its fold; a quiet call
-  that answered no stays in its fold, its name there in amber.
+  that answered no stays in its fold, its name there in amber. In the
+  `js -p` trace, completed task replies and bookkeeping errors show their
+  details up to `TOOLS_PREVIEW_LINES`, with any retry count after the error.
 - `2` shows every call on its own with its program and the first
   `TOOLS_PREVIEW_LINES` lines of the result.
 - `3` shows every call with its whole result.
 
 On the REPL screen an exchange is redrawn in place as it changes, and Ctrl-O
-unfolds a folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
+unfolds the marked folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
 a row, so every call is printed whole when it finishes, at every level but 0.
-A saved transcript keeps every call whole too. The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default.
+A saved transcript keeps every call whole too.
+
+### Folds
+
+On the screen a block that folds (reasoning, a folded tool row, a result cut
+at `TOOLS_PREVIEW_LINES`, a long kernel cell) carries a hint on its first row.
+One block in the window is marked: its hint is `▸ Ctrl-O to expand` (`▸ Ctrl-O
+to fold` once open), in `COLOR_ACCENT`; every other says `Alt-Up/Alt-Down to
+choose`. **Ctrl-O** (`fold_toggle`) unfolds or folds the marked block and only
+that one.
+
+- The mark sits on the block that folds whose first row is lowest among the
+  blocks with a row on screen. At the tail that is the last tool result or
+  reasoning; after PageUp it is the lowest one on the page you scrolled to.
+- **Alt-Up** and **Alt-Down** (`fold_previous`, `fold_next`) move the mark to
+  the block above or below it on screen, stopping at the first and last;
+  nothing scrolls.
+- A block Ctrl-O toggled, or the mark was moved to, keeps the mark while a
+  row of it is on screen, so Ctrl-O again folds the block it just opened.
+  PageUp or PageDown, or sending a line, gives the mark back to the rule above.
+- An opened block's first row stays on the screen row its fold row was on;
+  the rest of it runs on below. At the tail this stops the window following
+  new output until you send a line or press PageDown to the end.
+- **Alt-O** (`fold_all`) unfolds every block in the window, or folds them all
+  back when none is folded; `/fold open` unfolds them all, `/fold close` folds
+  them all, and bare `/fold` is Alt-O. If you scrolled to a page with no
+  fold on screen, bulk folding keeps the page anchored to its top line.
+
+In vi insert mode Esc leaves the mode, so Esc-prefixed fold bindings work in
+normal mode. Fold actions bound to a key such as F5 also work in insert mode.
+`/window keys` lists the fold keys as they are bound now.
+
+The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default.
 
 `/demo` opens a window that draws one of everything js shows through the
 code a chat draws it with: the conversation, every tool at each
@@ -541,13 +581,13 @@ group (`conversation`, `tools`, `notices`, `chrome`, `colors`; `colours`
 finds `colors`). A `/set` or `/fset`
 while it is open draws it again where it stands; PgUp/PgDn page it, Ctrl-O
 unfolds its folded rows, a group name typed in it shows that group and `q`
-closes it. `js demo [group]...` prints the same thing; `--output FILE`
-keeps its colours in FILE (`less -R FILE`), `--theme NAME` and `--width N`
+closes it. Demo samples stay in the window and out of the session transcript.
+`js demo [group]...` prints the samples with folded details expanded.
+`--output FILE` keeps its colours in FILE (`less -R FILE`). `--theme NAME` and `--width N`
 draw it in another theme or width, and `--extra KEY=VALUE` under another
 setting. It calls no model.
 
-In
-a saved transcript every call is recorded on its own and its header starts
+In a saved transcript every call is recorded on its own and its header starts
 with `>`, so `grep '] > shell'` finds every shell call made at `TOOLS_DISPLAY` 1 or
 higher (the `]` keeps `<USER>` lines out). Tool output, tool arguments and
 model text are stripped of escape sequences and control bytes before the
@@ -657,7 +697,8 @@ place. Key names are prompt_toolkit's (`c-r`, `escape`, `enter`, `tab`,
 `submit` Enter, `history_search` Ctrl-R, `ex_open` `:` (vi normal mode),
 `ex_run` Enter and `ex_cancel` Esc (in the ex line), `interrupt` Ctrl-C,
 `cancel_turn` Esc (in the input line, while a turn runs), `eof`
-Ctrl-D, `suspend` Ctrl-Z, `reasoning_toggle` Ctrl-O, `redraw` Ctrl-L,
+Ctrl-D, `suspend` Ctrl-Z, `fold_toggle` Ctrl-O, `fold_previous` Alt-Up,
+`fold_next` Alt-Down, `fold_all` Alt-O (see [Folds](#folds)), `redraw` Ctrl-L,
 `scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to
 `window_9` Ctrl-W then the digit (`bind escape 2 window_2` adds ircII's
 Meta-2), and the other window keys, Ctrl-W then a letter: `window_next` n,

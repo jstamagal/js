@@ -53,8 +53,12 @@ def main(argv: list[str]) -> int:
     elif args.output == "-":
         sys.stdout.write(text)
     else:
-        path = Path(args.output).expanduser()
-        path.write_text(text, encoding="utf-8")
+        try:
+            path = Path(args.output).expanduser()
+            path.write_text(text, encoding="utf-8")
+        except (OSError, RuntimeError, ValueError) as exc:
+            msgs.warn(msgs.FAILED, error=f"{args.output}: {exc}")
+            return 2
         msgs.say(msgs.DEMO_WROTE, file=sys.stderr, path=path, lines=text.count("\n"))
     sys.stdout.flush()
     return 0

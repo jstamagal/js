@@ -212,7 +212,7 @@
 # Tools TOOLS_DISPLAY 1 counts as quick: each folds into one row instead of
 # showing its result. A JSON list of tool names.
 #   example:  set TOOLS_QUIET ["read", "fs_search"]
-#set TOOLS_QUIET ["read", "fs_search", "lsp", "fetch", "browse", "browser_probe", "exa_search", "serper_search", "tavily_search", "docs_search", "claim", "release", "subscribe", "wake_me", "who", "tasks", "take_task", "tool_discovery", "skill", "undo", "terminal_snapshot"]
+#set TOOLS_QUIET ["read", "fs_search", "lsp", "fetch", "browse", "browser_probe", "exa_search", "serper_search", "tavily_search", "docs_search", "claim", "release", "take_task", "undo", "terminal_snapshot"]
 
 # Shell commands TOOLS_DISPLAY 1 counts as quick, matched by the command's first
 # word or first two words. A JSON list.
@@ -307,10 +307,10 @@
 
 # A file of key changes: `bind KEY... ACTION` and `unbind KEY...`, one per
 # line. Actions: submit, history_search, ex_open, ex_run, ex_cancel,
-# interrupt, eof, suspend, reasoning_toggle, redraw, scroll_up,
-# scroll_down, complete.
+# interrupt, eof, suspend, fold_toggle, fold_previous, fold_next, fold_all,
+# redraw, scroll_up, scroll_down, complete, the window_* keys, agents.
 # Unset: ~/.js/etc/keybindings when it exists.
-#   example line in that file:  bind c-t reasoning_toggle
+#   example line in that file:  bind c-t fold_toggle
 #set -KEYBINDS_FILE
 
 

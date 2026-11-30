@@ -13,18 +13,15 @@ binds it and every op, from `keys.WINDOW_KEYS` and `OPS`; `/window help`
 lists every op from `OPS`, and `/window help OP` one op with its argument and
 example.
 
-The agent of a window is set the same way in every window, window 1
-included (`set_window_agent`, which `/agent NAME` and the `agent` op run):
-the conversation there is left as it is and the window goes on with a new
-one with that agent; window 1's is a new chat, js starting again in it."""
+The agent of a window is set by `/agent NAME` or the `agent` op.
+The original conversation keeps its own view and can move to another slot.
+"""
 
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from . import (
@@ -33,10 +30,6 @@ from . import (
     messages as msgs,
     paths,
     persona,
-    repl_session_commands,
-    repl_state,
-    session_store,
-    supervisor,
     text_layout,
 )
 from .config import Config
@@ -112,7 +105,7 @@ def _op_agent(run: _Run, agent: str):
 
 
 def _op_kill(run: _Run, arg):
-    if run.screen.current == 1:
+    if run.screen.view() is run.screen.main:
         return msgs.WINDOW_MAIN_STAYS.said()
     run.screen.kill(run.screen.current)
     return None
@@ -120,7 +113,7 @@ def _op_kill(run: _Run, arg):
 
 def _op_kill_others(run: _Run, arg) -> None:
     for number in run.screen.numbers():
-        if number not in (1, run.screen.current):
+        if number not in (run.screen.main.number, run.screen.current):
             run.screen.kill(number)
 
 
@@ -199,7 +192,7 @@ def _op_name(run: _Run, name: str):
 
 def _op_number(run: _Run, number: int):
     if not run.screen.renumber(number):
-        return msgs.WINDOW_NUMBER_ONE.said()
+        return msgs.WINDOW_NUMBER_POSITIVE.said()
     return None
 
 
@@ -526,48 +519,21 @@ def help_lines(name: str | None = None) -> list[Line]:
     return lines
 
 
-def _agent_refused(cfg: Config, agent: str) -> msgs.Said | None:
-    """Why ``agent`` cannot run under ``cfg``'s agent roots: a bad name, or
-    no agent directory of that name."""
+def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> msgs.Said | None:
+    """Select an agent in the window, starting its suite if it has one."""
+    if state.windows is None:
+        return msgs.REPL_ONLY.said(command="/agent")
     try:
         config_mod.validate_agent_id(agent)
-        found = any(directory.is_dir() for directory in paths.agent_dirs(agent, persona.config_roots(cfg)))
+        roots = persona.config_roots(cfg)
+        directories = paths.agent_dirs(agent, roots)
+        if any(directory.is_dir() for directory in directories):
+            benchmark_dirs = directories if persona.has_benchmarks(directories) else ()
+            return _on_loop(lambda: state.windows.set_agent(number, agent, benchmark_dirs=benchmark_dirs))
     except ValueError as exc:
         return msgs.COMMAND_REFUSED.said(error=str(exc))
-    if found:
-        return None
     agents_dir = paths.global_agents_dir()
     return msgs.NO_SUCH_AGENT.said(agent=agent, agents_dir=agents_dir, new_dir=agents_dir / paths.agent_path(agent))
-
-
-def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> msgs.Said | None:
-    """Window ``number`` goes on with a new conversation with ``agent``, the
-    one it had left as it is: a subagent's window at its next line; window 1
-    in a new chat, the REPL ending so that js starts again in it
-    (`repl_session_commands.start_new_chat`), which is refused while a turn
-    or a subagent runs, as the new start would stop it. Why not, or None
-    once it will."""
-    turn_cfg = state.config_for_turn(cfg)
-    refused = _agent_refused(turn_cfg, agent)
-    if refused is not None:
-        return refused
-    if number != 1:
-        refused = _on_loop(lambda: state.windows.set_agent(number, agent))
-        if refused is None:
-            msgs.say(msgs.WINDOW_AGENT_SET, number=number, agent=agent)
-        return refused
-    sup = supervisor.get_current()
-    if sup is not None and sup.turn_active():
-        return repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/agent")
-    running = [job for job in (sup.jobs("subagent") if sup is not None else []) if not job.task.done()]
-    if running:
-        return msgs.AGENT_SUBAGENTS_RUNNING.said(subagents=msgs.plural(len(running), "subagent"))
-    if Path(cfg.session_file) == Path(os.devnull):
-        return msgs.AGENT_UNSAVED.said(agent=agent)
-    left, fresh = repl_session_commands.start_new_chat(state, cfg, agent)
-    msgs.say(msgs.AGENT_NEW_CHAT, left=session_store.display_name(left), fresh=session_store.display_name(fresh),
-             agent=agent)
-    return None
 
 
 def _current(state: ReplState) -> int:
@@ -585,6 +551,10 @@ def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     agent = arg.strip()
     if not agent:
         owner = _on_loop(lambda: state.windows.on_screen()) if state.windows is not None else None
+        from .gallery import GalleryWindow
+
+        if isinstance(owner, GalleryWindow):
+            return msgs.WINDOW_RUNS_NO_AGENT.said(number=number, what=owner.state())
         shown = owner.agent if owner is not None else state.config_for_turn(cfg).agent_id
         msgs.say(msgs.AGENT_OF_WINDOW, number=number, agent=shown)
         return None
@@ -626,6 +596,26 @@ def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     return refused
 
 
+# What `/fold` does with its one word: unfold every block (False), fold
+# them all (True), or, bare, what the fold_all key does (None).
+_FOLD_WORDS = {"": None, "open": False, "close": True}
+
+
+def _cmd_fold(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+    """`/fold [open|close]`: every block that folds in the window on screen
+    (`screen.Windows.fold_all`)."""
+    word = arg.strip()
+    if word not in _FOLD_WORDS:
+        return msgs.USAGE.said(usage="/fold [open|close]")
+    windows = state.windows if state is not None else None
+    if windows is None:
+        msgs.say(msgs.REPL_ONLY, command="/fold")
+        return None
+    if not _on_loop(lambda: windows.windows.fold_all(_FOLD_WORDS[word])):
+        msgs.say(msgs.FOLD_NONE)
+    return None
+
+
 def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     """`/demo [group]...`: the demo in its window, made current; with
     no screen, printed."""
@@ -636,7 +626,8 @@ def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
         return refused
     if state.windows is None or state.windows.app is None:
         text, _stage = demo.render(groups, state.settings, keymap=state.keymap)
-        sys.stdout.write(msgs.for_stream(text))
+        write = getattr(sys.stdout, "write_unlogged", sys.stdout.write)
+        write(msgs.for_stream(text))
         sys.stdout.flush()
         return None
     return demo.open_window(state, groups, _on_loop)
@@ -645,5 +636,6 @@ def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
 COMMANDS: dict[str, Command] = {
     "agent": Command(_cmd_agent, "agent [NAME]", msgs.CMD_AGENT),
     "window": Command(_cmd_window, "window [op [arg]]...", msgs.CMD_WINDOW),
+    "fold": Command(_cmd_fold, "fold [open|close]", msgs.CMD_FOLD),
     "demo": Command(_cmd_demo, "demo [group]...", msgs.CMD_DEMO, complete="demo"),
 }

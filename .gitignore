@@ -1,6 +1,7 @@
 .commandcode/
 .reasonix/
 *.html
+!/bench/evaldash/static/index.html
 .env
 *.yaml1
 my_*
@@ -245,6 +246,8 @@ __marimo__/
 # tool bench
 bench/toolbench/wheel/
 bench/toolbench/results/
+# eval dashboard sample runs and their videos
+bench/evaldash/results/
 
 # graphify output (17MB of generated graph/cache artifacts)
 graphify-out/
