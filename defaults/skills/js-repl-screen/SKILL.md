@@ -74,7 +74,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Status-bar cost text | `js/usage_display.py` | `status_text` |
 | Kernel panel, network lines | `js/kernel_display.py`, `js/network_display.py` | |
 | Formats, palette, colour roles, themes | `js/fset.py` + `defaults/fset` + `defaults/themes/*` | `lookup`, `runs`, `hex_for`, `theme_path` |
-| Every printed string (format source) | `js/messages.py` | `Message`, `STATUS_*`, `CALL_STATS`, `TOOL_EXPAND` |
+| Every printed string (format source) | `js/messages.py` | `Message`, `STATUS_*`, `CALL_STATS`, `FOLD_HINT_EXPAND` |
 | Output sanitiser (NOT key parsing) | `js/control_sequences.py` | `StreamCleaner`, `clean` |
 | Cell widths, wrapping | `js/text_layout.py` | `cells`, `wrap_words`, `block_width` |
 | Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/curses_menu.py` (login screens only) | |
@@ -206,7 +206,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 | Tool header, key argument or other arguments wrong | `tool_display._Block.header`, `key_argument`, `_other_arguments`; the tool's `Presentation(...)` on its `Tool` row |
 | Tool shows a panel where a one-line row was expected (or the reverse) | `tool_screen.call_kind`, `tool_display._finished_brief`, `TOOLS_DISPLAY`, `TOOLS_QUIET`, `SHELL_QUIET` |
 | No line numbers, no diff, exit code missing | `tool_screen.tool_output`, `read_data`, `diff_data` |
-| A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `AnswerSpan.render`, `Scrollback.toggle_reasoning` |
+| A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `AnswerSpan.render`, `Scrollback.fold_target` / `toggle`, `Scrollback.foldable` |
 | Reasoning leaks, never folds, or folds too early | `console._on_reasoning`, `ReasoningBlock.render` / `answer_started`, `REASONING_DISPLAY` |
 | Grey too dim, a colour wrong | `defaults/fset` role → slot (`COLOR_DIM 14`, `COLOR_REASONING 94`, `COLOR_SEPARATOR 93`), the active theme's `PALETTE_nn`, `fset.hex_for`, `NO_COLOR` |
 | Status bar field missing or cut | `status_bar.status_line` (fields drop out in a fixed order), `repl._status_bar_line`, the `STATUS_*` formats |

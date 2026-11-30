@@ -99,7 +99,7 @@ Console writes run inside `_muted_tee`, so the transcript's stdout tee does not 
 - **When it folds:** only at level 1, only on the screen, and only for quiet calls with well-formed arguments.
 - **The fold row:** quiet calls to one tool share one row, `N files  a · b · +K` (`render_fold`). A failed quiet call leaves the fold and gets its own row; a quiet answer of no stays in it, its label in `COLOR_WARN`.
 - **When a fold ends:** `settle()` closes it before an answer, before reasoning, and before any call that is not quiet.
-- **Ctrl-O unfolds:** on the screen, every result below level 3 also renders its level-3 `whole` form and hands it to `exchange_close(span, rendered, expanded)`. The row then shows `TOOL_EXPAND` (`{key} to expand`), and Ctrl-O unfolds it.
+- **Ctrl-O unfolds:** on the screen, every result below level 3 also renders its level-3 `whole` form and hands it to `exchange_close(span, rendered, expanded)`. The row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`), and Ctrl-O unfolds it.
 - **Off the screen** (plain stdout), nothing folds: each call is printed once when it ends.
 
 ### Per-tool declaration (`js/toolkit/presentation.py`)
@@ -201,7 +201,7 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
 
   `defaults/help/fset.txt` says what each one paints.
 - **Palette:** `PALETTE_00` … `PALETTE_98`, the mIRC 99-colour palette, each one a `#rrggbb` sent as 24-bit colour.
-- **Formats:** one per `js/messages.py` entry, with the same name (`CALL_STATS`, `STATUS_CLOCK`, `TOOL_EXPAND`, …). `/fset` with no argument lists them all.
+- **Formats:** one per `js/messages.py` entry, with the same name (`CALL_STATS`, `STATUS_CLOCK`, `FOLD_HINT_EXPAND`, …). `/fset` with no argument lists them all.
 - **Names in either spelling.** `/fset COLOUR_ERROR 05`, an fset file or a theme finds `COLOR_ERROR` (`js/spelling.py`); js prints and saves `COLOR_*`.
 - **Seeing all of it at once.** `/demo` (or `js demo [GROUP…] -o FILE`) draws one of everything js shows through the code a chat draws with: the conversation, every tool at each `TOOLS_DISPLAY` level in each state, every message, the status bar, windows, the agents pane, the pickers, and every `COLOR_*` entry and palette slot in itself; a `/set` or `/fset` redraws the open window where it stands (`js/demo.py`).
 

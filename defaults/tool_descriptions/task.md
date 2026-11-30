@@ -161,13 +161,13 @@ Running, watching, stopping and talking to workers:
   handles are errors. You reach the tasks
   you started and everything beneath them; `tasks` and `agent_id` are
   needed only to start one.
-- When a task you have not polled finishes, its result comes to you in a
-  `<js-reminder>` with the line saying what its tree did: at your next tool
-  call, with the next user message, or, if you are idle, in a message of its
-  own. It is also written to the file the start line names. Do not poll in a
-  loop to wait for it: carry on, or end your turn if there is nothing else
-  to do; the result starts a new one. To answer "how many are running" or
-  "what is it doing", `list` is the answer: never guess from files.
+- The start line names the result file. The REPL's main agent can receive an
+  unread result in a `<js-reminder>`, with the line saying what its tree did,
+  at its next tool boundary or with the next user message. A `-p` run can
+  receive it at a tool boundary during the turn, including for explicit
+  background calls with `SUBAGENT_WAKE` off. With wake on, an unread result
+  can also start a separate turn. To answer "how many are running" or "what
+  is it doing", `list` is the answer: never guess from files.
 - Subagents and swarm agents retrieve background results with `poll` or
   `wait`. With `SUBAGENT_WAKE` off, a `-p` run can receive an explicit
   background result at a tool boundary during the turn. It can also use

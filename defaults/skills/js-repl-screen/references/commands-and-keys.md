@@ -129,7 +129,9 @@ Defaults:
 | `escape` | `cancel_turn` (input) | only while a turn runs, completion menu closed, not searching, not vi insert |
 | `c-d` | `eof` | empty line quits; mid-line deletes; at end of non-empty line arms then quits |
 | `c-z` | `suspend` | |
-| `c-o` | `reasoning_toggle` | fold/unfold every reasoning block and folded tool exchange in the window on screen |
+| `c-o` | `fold_toggle` | unfold or fold the one marked block (reasoning, a folded tool row or a long result) in the current window |
+| `escape up` / `escape down` | `fold_previous` / `fold_next` | move the fold mark to the block above / below it on screen |
+| `escape o` | `fold_all` | unfold every block that folds in the current window, or fold them all when none is folded |
 | `c-l` | `redraw` | `renderer.clear()` |
 | `pageup` / `pagedown` | `scroll_up` / `scroll_down` | the current window, by its height − 2 |
 | `tab` | `complete` | |

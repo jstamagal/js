@@ -63,11 +63,12 @@ Three adapters queue onto the loop in the same order as plain writes:
   - Variation selectors U+FE0E and U+FE0F are always dropped, and skin-tone modifiers are dropped on `TERM=linux`. prompt_toolkit and the terminal disagree on the width of these characters, which leaves ghost cells after a repaint.
 - **Spans** are blocks that are re-rendered in place; a redraw changes the row counts from that block on and nothing before it. There are two kinds:
   - **`AnswerSpan`**: the live answer, or one tool exchange.
-    - An exchange closed with `expanded` stays a span. It shows `text` plus the `TOOL_EXPAND` hint (`{key} to expand`): on the first row when it fits, otherwise on rows of its own.
+    - An exchange closed with `expanded` stays a span. It shows `text` plus the `FOLD_HINT_EXPAND` hint (`▸ {key} to expand`): on the first row when it fits, otherwise on rows of its own.
     - Ctrl-O swaps it to `expanded`.
   - **`ReasoningBlock`**: the original reasoning text, cleaned, word-wrapped to `block_width()` with a wrap cache.
     - At level 1 it collapses to its heading when the answer starts, unless it was toggled by hand (`manual`).
-- **`toggle_reasoning()`** (Ctrl-O) opens every reasoning block with text and every folded exchange, or folds them all again when none is folded. It acts on the window on screen only.
+- **The fold mark.** One block that folds is `marked`. `mark_on_screen` puts the mark on the block that folds whose first row is lowest among those on screen, unless the fold keys placed it and a row of that block is still there; `step_mark` (Alt-Up / Alt-Down) moves it.
+- **`toggle(block)`** (Ctrl-O, `fold_toggle`, on the block `fold_target` returns: the marked one) unfolds that one block, or folds it when it is open. **`toggle_all()`** (Alt-O, `fold_all`) unfolds every block that folds, or folds them all again when none is folded. The keys act on the current window only.
 - **Trimming.** `_trim` keeps the last `SCROLLBACK_LINES_MAX` lines (`lines_max` for one scrollback: 0 or less keeps every line, as the `/demo` window's does) plus the extra rows of the spans that are open, so unfolding a block never pushes its own top out. A span still replaceable is dropped whole or kept whole; other blocks are cut at a line.
 - **Following the tail.** The cursor is a block and a line of it (`_anchor`), or none while it follows the tail. After PageUp, new output does not yank you back down. Following resumes once PageDown brings the cursor back to the very end.
 - **Notices wait for a reply.** `notice(text)` appends at once, or, while a reply streams into this scrollback (`reply_open` / `reply_close`, from `screen.reply_display`), holds it until the reply ends, so a subagent line never splits an answer.

@@ -108,9 +108,12 @@ message with the facts already in it.
    prompt) and never reruns its exchanges.
 9. **`%%PROMPT%%` in any user file consumes the `-p` text.** Otherwise the
    `-p` text is sent as one more turn after the exchanges (an extra model
-   call, and an orchestrator may redo its work on it). The check is a raw
-   text match on the files, so even a mention inside a longer code span
-   counts; attachments (`-f`) always get a final turn.
+   call, and an orchestrator may redo its work on it). What counts is where
+   the text landed: the prompt is consumed only when it was substituted into
+   a user message and a model turn then ran with that message in its
+   history. A `%%PROMPT%%` left literal (`\%%PROMPT%%`, or inside a code
+   span of any length) or in an exchange a control word ended does not
+   consume it; attachments (`-f`) always get a final turn.
 10. **Control words are `%%PASS%%`, `%%LOOP%%`, `%%HALT%%`, as the last line
     of an expanded user file.** Inline code may print them. PASS skips the
     step; in a `-p` run LOOP reruns the command fresh (unbounded unless you

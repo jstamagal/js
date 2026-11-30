@@ -536,8 +536,11 @@ first line of a command, a URL). Exchanges stack with no blank row between.
 
 On the REPL screen an exchange is redrawn in place as it changes, and Ctrl-O
 unfolds the marked folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
-a row, so every call is printed whole when it finishes, at every level but 0.
-A saved transcript keeps every call whole too.
+a row, and each call is printed once, when it finishes, as its level draws it:
+at `1` a quiet call is a row of its own instead of joining a row per tool, and
+a result, diff or message is cut at `TOOLS_PREVIEW_LINES` as on the screen; at
+`2` every result is cut there; only `3` prints every call whole. A subagent run
+also gets a row when it starts. A saved transcript keeps every call whole.
 
 ### Folds
 
