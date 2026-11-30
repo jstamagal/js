@@ -1237,7 +1237,8 @@ def test_auto_compact_invalid_numeric_config_falls_back_to_defaults(monkeypatch,
 
     assert len(calls) == 2
     assert [call["forced"] for call in calls] == [False, False]
-    assert capsys.readouterr().out == ""
+    completed = msgs.COMPACTED.line(colour=False, keep_from=1, total=2, model="fixture")
+    assert capsys.readouterr().out.splitlines() == [completed] * 2
 
 
 def test_auto_compact_string_false_values_disable_auto(monkeypatch, tmp_path, capsys):
@@ -1277,7 +1278,8 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
 
     assert len(calls) == 1
     assert calls[0]["forced"] is False
-    assert capsys.readouterr().out == ""
+    completed = msgs.COMPACTED.line(colour=False, keep_from=1, total=2, model="fixture")
+    assert capsys.readouterr().out.splitlines() == [completed]
 
 
 def test_reply_reserve_cap_is_configurable(monkeypatch, tmp_path, capsys):
