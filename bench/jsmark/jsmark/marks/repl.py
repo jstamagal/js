@@ -954,7 +954,8 @@ def _windows(s: Session, count: int) -> None:
             have = 1
         s.windows_known = True
     for _ in range(have, count):
-        _new_window(s)
+        if _new_window(s) is None:
+            break                  # WINDOW_MAX: js made no window
     s.windows_open = max(have, count)
     s.line("/window 1", None)
 
@@ -975,8 +976,8 @@ def _new_window(s: Session, name: str = "") -> int | None:
     s.type("/window new" + (f" name {name}" if name else ""))
     before = current_window(s.screen)
     s.term.send("\r", "new window")
-    s.term.wait(lambda sc: current_window(sc) not in (None, before), since=0, timeout=WAIT_S)
-    number = current_window(s.screen)
+    seen = s.term.wait(lambda sc: current_window(sc) not in (None, before), since=0, timeout=3)
+    number = current_window(s.screen) if seen.effect is not None else None
     if number is not None:
         s.bench_windows = getattr(s, "bench_windows", set()) | {number}
     s.settle(20, 2)
