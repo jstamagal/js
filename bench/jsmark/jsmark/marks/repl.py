@@ -809,7 +809,7 @@ def window_cases(sf: dict) -> list[ReplCase]:
         ReplCase("window-switching", "by-number", lambda s: (with_two(s), s.line("/window refnum 1", on_window(1)))[1],
                  covers={"op": ["refnum"]}),
         ReplCase("window-switching", "by-name", lambda s: (with_two(s), s.line("/window 1", None),
-                                                            s.line("/window refnum jsmark-two", on_window(2)))[2]),
+                                                            s.line("/window refnum jsmark-two", lambda sc, b: current_window(sc) == s.two))[2]),
     ]
     # each split op from a state it changes: two windows with rows of their own
     splits = {
@@ -868,16 +868,28 @@ def on_window(n: int) -> Callable:
 
 def _one_window(s: Session) -> None:
     """Back to the main conversation alone on screen: every later case
-    draws in the whole screen."""
+    draws in the whole screen. Hammered, the hammer's windows stay open
+    (killing a worker's window stops the worker): the bench's own windows
+    are killed and the rest hidden."""
+    if s.condition == "hammered":
+        for number in sorted(getattr(s, "bench_windows", set()), reverse=True):
+            s.line(f"/window refnum {number}", None)
+            if current_window(s.screen) == number:
+                s.line("/window kill", None)
+        s.bench_windows = set()
+        s.line("/window 1", None)
+        s.line("/window hide_others", None)
+        return
     s.line("/window 1", None)
     s.line("/window kill_others", None)
     s.windows_open, s.windows_known = 1, True
 
 
 def _with_two(s: Session) -> None:
-    """Window 1 and a new window 2 (current), nothing else open."""
-    s.line("/window kill_others", None)
-    s.line("/window new name jsmark-two", None)
+    """Window 1 and a new window (current), nothing else of the bench's
+    open; ``s.two`` is its number (2 but under the hammer)."""
+    _one_window(s)
+    s.two = _new_window(s, "jsmark-two")
     s.windows_open, s.windows_known = 2, True
 
 
@@ -931,17 +943,44 @@ def _silent(s: Session, line: str, verify: Callable) -> float | None:
 
 
 def _windows(s: Session, count: int) -> None:
-    """Exactly ``count`` windows open, window 1 current (untimed)."""
-    have = getattr(s, "windows_open", 1)
-    if have > count or not getattr(s, "windows_known", False):
-        s.line("/window kill_others", None)
-        have = 1
-    s.windows_known = True
+    """At least ``count`` windows open (exactly, but for the hammer's own),
+    window 1 current (untimed)."""
+    if s.condition == "hammered":
+        have = _open_windows(s)
+    else:
+        have = getattr(s, "windows_open", 1)
+        if have > count or not getattr(s, "windows_known", False):
+            s.line("/window kill_others", None)
+            have = 1
+        s.windows_known = True
     for _ in range(have, count):
-        s.term.send("/window new\r", "new window")
-        s.settle(20, 2)
+        _new_window(s)
     s.windows_open = max(have, count)
     s.line("/window 1", None)
+
+
+OPEN_WINDOWS = re.compile(r"(\d+) windows? open of WINDOW_MAX")
+
+
+def _open_windows(s: Session) -> int:
+    """How many windows /window list says are open."""
+    s.line("/window list", None)
+    found = [int(m[1]) for line in s.screen.lines if (m := OPEN_WINDOWS.search(line))]
+    return found[-1] if found else 1
+
+
+def _new_window(s: Session, name: str = "") -> int | None:
+    """A new window, current; the bench's own, closed by _one_window."""
+    s.clear()
+    s.type("/window new" + (f" name {name}" if name else ""))
+    before = current_window(s.screen)
+    s.term.send("\r", "new window")
+    s.term.wait(lambda sc: current_window(sc) not in (None, before), since=0, timeout=WAIT_S)
+    number = current_window(s.screen)
+    if number is not None:
+        s.bench_windows = getattr(s, "bench_windows", set()) | {number}
+    s.settle(20, 2)
+    return number
 
 
 def screen_cases(sf: dict) -> list[ReplCase]:
@@ -1318,7 +1357,7 @@ def _start(session: Session, condition: str) -> None:
 
 
 # Cases that end the chat's workers (a new chat), after which the hammer is started again.
-ENDS_HAMMER = ("reset", "wipe")
+ENDS_HAMMER = ("reset", "wipe", "kill-others")
 
 
 def _hammer(session: Session) -> None:
