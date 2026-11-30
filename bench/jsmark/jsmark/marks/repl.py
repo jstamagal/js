@@ -152,9 +152,11 @@ class Session:
         self.term.quiet(gap_ms, min(timeout, HAMMERED_SETTLE_S) if self.condition == "hammered" else timeout)
 
     def clear(self) -> None:
-        """An empty input line, the screen quiet."""
+        """An empty input line, drawn, the screen quiet."""
+        self.term.drain()
         if input_text(self.screen):
             self.term.send("\x05\x15", "clear")
+            self.term.wait(lambda sc: input_text(sc) == "" and cursor_at_input(sc), since=0, timeout=WAIT_S)
         self.settle(40, 3)
 
     def type(self, text: str) -> None:
