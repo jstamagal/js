@@ -62,6 +62,13 @@ MARK_GAP
     Spaces between a speaker mark and its text; every row of the text starts
     there.
 
+TURN_RULE
+    The line the REPL draws after each turn, finished, cancelled or failed,
+    across the terminal in COLOR_TURN_RULE. tight, the default, is a ─
+    line with no blank row around it; dotted draws it with ┄; spaced is
+    the ─ line with one blank row above it; none draws nothing. Any other
+    value is refused. Nothing is drawn by js -p, --json or a pipe.
+
 COLOR_BACKGROUND
     The screen's background in the async REPL. Empty, the default, leaves
     the terminal's own.
@@ -125,3 +132,7 @@ COLOR_STATUS_TEXT
 
 COLOR_STATUS_ACCENT
     The status bar's clock.
+
+COLOR_TURN_RULE
+    The line drawn after each turn (TURN_RULE). The host colour, else
+    COLOR_SEPARATOR.

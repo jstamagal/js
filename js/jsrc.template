@@ -243,6 +243,9 @@
 # `/fset COLOR_STATUS_BACKGROUND #1e1e2e` changes one colour, and /save
 # writes your fset lines here.
 #   example:  fset HOST_COLOR #0000aa
+# The line drawn after each turn in the REPL: tight (a thin line, the
+# default), dotted, spaced (one blank row above it) or none.
+#   example:  fset TURN_RULE dotted
 
 
 # --- pasting ---
