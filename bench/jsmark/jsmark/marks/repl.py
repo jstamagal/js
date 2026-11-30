@@ -1309,12 +1309,23 @@ def hammer_running(s: Session, since: int, wait_s: float = 3.0) -> bool:
 def _start(session: Session, condition: str) -> None:
     session.start(*(["-s", "jsmark-deep"] if condition == "deep" else []))
     if condition == "hammered":
-        # the workers outlast the session (it ends them when js exits)
-        tasks = [f"jsmark:worker id=hw{k} rounds={HAMMER_ROUNDS} chunks=20 rate=20" for k in range(HAMMER_WORKERS)]
-        tag = session.token()
-        session.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"tasks": tasks}})
-                     + f" tag={tag}", lambda sc, b: sc.contains(f"{tag}-done"), timeout=60)
-        session.idle_prompt()
+        _hammer(session)
+
+
+# Cases that end the chat's workers (a new chat), after which the hammer is started again.
+ENDS_HAMMER = ("reset", "wipe")
+
+
+def _hammer(session: Session) -> None:
+    """The hammer: HAMMER_WORKERS workers that outlast the session (it ends
+    them when js exits), started with the task tool."""
+    session.hammers = getattr(session, "hammers", 0) + 1
+    tasks = [f"jsmark:worker id=hw{session.hammers}x{k} rounds={HAMMER_ROUNDS} chunks=20 rate=20"
+             for k in range(HAMMER_WORKERS)]
+    tag = session.token()
+    session.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"tasks": tasks}})
+                 + f" tag={tag}", lambda sc, b: sc.contains(f"{tag}-done"), timeout=60)
+    session.idle_prompt()
 
 
 def _startup(bench, setup: dict, condition: str, run_index: int, case: ReplCase) -> tuple[list[float], str]:
@@ -1363,8 +1374,12 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
                         _start(session, condition)
                     started = time.monotonic_ns()
                     samples, wrong = _sample(session, case)
-                    if condition == "hammered" and not wrong and not hammer_running(session, started):
-                        wrong = "the hammer stopped: no worker request reached the model during the case"
+                    if condition == "hammered" and session.term.alive():
+                        if case.name in ENDS_HAMMER:
+                            _hammer(session)
+                        elif not hammer_running(session, started):
+                            wrong = wrong or "the hammer stopped: no worker request reached the model during the case"
+                            _hammer(session)
                 out.append(score.CaseRun(case.id, f"repl.{case.test}", samples, wrong, condition))
                 bench.log.event("result", cell=f"repl-{condition}", action=case.id, run=run_index, n=len(samples),
                                 time_ms=score.case_time(samples) if samples else None, wrong=wrong)
