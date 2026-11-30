@@ -63,8 +63,8 @@ Three adapters queue onto the loop in the same order as plain writes:
   - Variation selectors U+FE0E and U+FE0F are always dropped, and skin-tone modifiers are dropped on `TERM=linux`. prompt_toolkit and the terminal disagree on the width of these characters, which leaves ghost cells after a repaint.
 - **Spans** are blocks that are re-rendered in place; a redraw changes the row counts from that block on and nothing before it. There are two kinds:
   - **`AnswerSpan`**: the live answer, or one tool exchange.
-    - An exchange closed with `expanded` stays a span. It shows `text` plus the `FOLD_HINT_EXPAND` hint (`▸ {key} to expand`): on the first row when it fits, otherwise on rows of its own.
-    - Ctrl-O swaps it to `expanded`.
+    - An exchange closed with `expanded` stays a span. It shows `text` plus a hint: on the first row when it fits, otherwise on rows of its own. The marked span's hint is `FOLD_HINT_EXPAND` (`▸ {key} to expand`); every other span's is `FOLD_HINT_CHOOSE` (`{keys} to choose`).
+    - Ctrl-O swaps the marked span to `expanded`.
   - **`ReasoningBlock`**: the original reasoning text, cleaned, word-wrapped to `block_width()` with a wrap cache.
     - At level 1 it collapses to its heading when the answer starts, unless it was toggled by hand (`manual`).
 - **The fold mark.** One block that folds is `marked`. `mark_on_screen` puts the mark on the block that folds whose first row is lowest among those on screen, unless the fold keys placed it and a row of that block is still there; `step_mark` (Alt-Up / Alt-Down) moves it.

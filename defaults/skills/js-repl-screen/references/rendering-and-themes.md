@@ -99,7 +99,7 @@ Console writes run inside `_muted_tee`, so the transcript's stdout tee does not 
 - **When it folds:** only at level 1, only on the screen, and only for quiet calls with well-formed arguments.
 - **The fold row:** quiet calls to one tool share one row, `N files  a · b · +K` (`render_fold`). A failed quiet call leaves the fold and gets its own row; a quiet answer of no stays in it, its label in `COLOR_WARN`.
 - **When a fold ends:** `settle()` closes it before an answer, before reasoning, and before any call that is not quiet.
-- **Ctrl-O unfolds:** on the screen, every result below level 3 also renders its level-3 `whole` form and hands it to `exchange_close(span, rendered, expanded)`. The row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`), and Ctrl-O unfolds it.
+- **Ctrl-O unfolds:** on the screen, every result below level 3 also renders its level-3 `whole` form and hands it to `exchange_close(span, rendered, expanded)`. The marked row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it; every other folded row shows `FOLD_HINT_CHOOSE` (`{keys} to choose`).
 - **Off the screen** (plain stdout), nothing folds: each call is printed once when it ends.
 
 ### Per-tool declaration (`js/toolkit/presentation.py`)

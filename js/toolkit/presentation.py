@@ -66,7 +66,7 @@ class Presentation:
     # The row of a call made only to look at or steer the caller's own work,
     # its bookkeeping: TOOLS_DISPLAY 1 shows such a call as one row, the
     # tool's name and then `row(args, text)`, what the call did and how it
-    # came out, its result folded behind the reasoning_toggle key. ``text``
+    # came out, its result folded behind the fold_toggle key. ``text``
     # is None while the call runs, then its result's text. None for a call
     # of the tool that is not bookkeeping.
     row: Callable[[dict, str | None], Row | None] | None = None
