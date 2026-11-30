@@ -89,12 +89,13 @@ def test_swap_move_renumber_and_cycle():
     assert windows.current == 3
     assert windows.visible == [1, 3]
     assert windows.view(4) is not None and windows.view(4).number == 4
-    assert not windows.renumber(1)
-    windows.switch(1)
-    assert not windows.renumber(5)
-
-    assert windows.cycle(-1) == 4
-    assert windows.cycle(1) == 1
+    assert windows.renumber(1)
+    assert windows.main.number == 3
+    assert windows.kill(3) is None
+    assert windows.cycle(1) == 2
+    assert windows.cycle(-1) == 1
+    assert not windows.renumber(0)
+    assert windows.kill(1) is not None
 
 
 def test_window_max_caps_the_windows_open():

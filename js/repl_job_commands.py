@@ -109,8 +109,7 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> str | None:
             msgs.say(msgs.AGENTS_NO_SUCH, handle=handle)
             return None
         if op == "open":
-            number = getattr(target, "window", None)
-            if not number or state.windows is None or not _on_loop(lambda: state.windows.windows.switch(number)):
+            if state.windows is None or not _on_loop(lambda: state.windows.show_worker(target)):
                 msgs.say(msgs.AGENTS_TREE, tree=msgs.AGENTS_NO_WINDOW.words(handle=handle))
             return None
         if op == "send":

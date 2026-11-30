@@ -98,13 +98,13 @@ class AgentsView:
     """What the agents pane shows and what its keys do.
 
     ``jobs`` gives the main agent's tasks, oldest first. ``defaults`` is the
-    header's note of what new work runs on. ``open_window`` shows a window by
-    number and says whether it could. ``start`` starts a task from the view
+    header's note of what new work runs on. ``open_window`` shows a worker's
+    window and says whether it could. ``start`` starts a task from the view
     (agent, prompt) and returns what to tell the operator."""
 
     def __init__(self, jobs: Callable[[], list[TaskJob]], *,
                  defaults: Callable[[], str] = lambda: "",
-                 open_window: Callable[[int], bool] | None = None,
+                 open_window: Callable[[task_jobs.Worker], bool] | None = None,
                  invalidate: Callable[[], None] = lambda: None) -> None:
         self.jobs = jobs
         self.defaults = defaults
@@ -299,8 +299,7 @@ class AgentsView:
         row = self.current()
         if row is None:
             return ""
-        number = row.worker.window
-        if number and self.open_window is not None and self.open_window(number):
+        if self.open_window is not None and self.open_window(row.worker):
             self.note = ""
         else:
             self.note = msgs.AGENTS_NO_WINDOW.words(handle=row.worker.handle)

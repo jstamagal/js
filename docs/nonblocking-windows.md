@@ -63,7 +63,7 @@ Full async, not worker threads (fork B resolved — see below).
   loop (that would leave them detached and un-cancelable).
 - `js/screen.py` splits the terminal into scrollback, a one-line status bar,
   and the input line. The scrollback region is a set of windows
-  (`screen.Windows`): window 1 is the main conversation and each subagent
+  (`screen.Windows`): the main conversation starts in slot 1 and each subagent
   launched from the REPL gets its own (`js/subagent_windows.py`, user guide
   "Windows").
 - Cancel = `task.cancel()`. Ctrl-C or ESC cancels the active turn; the turn's

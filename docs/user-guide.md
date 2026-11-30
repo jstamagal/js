@@ -332,20 +332,20 @@ and `[Act: 3,5]` names the windows with output you have not seen.
 
 ### Windows
 
-The scrollback is window 1, the main conversation. Each subagent a turn
+The original conversation starts in window 1. Each subagent a turn
 launches from the REPL opens the next free window, hidden, nested subagents
 included. Its launch line goes to the window of the agent that started it
-(window 1 for the main conversation's subagents) and says which (`window 2`).
-`WINDOW_MAX` windows, 100 by default and window 1 included, may be open at
-once. With that many open, the window whose agent ended longest ago gives its
+and names the slot it opened (for example, `window 2`).
+`WINDOW_MAX` windows may be open at once, including the original
+conversation. The default is 100. With that many open, the window whose agent ended longest ago gives its
 place to the new one, unless it is on screen or named; when every window
 holds a running agent, the new subagent runs without one, as under `-p`: only
 its launch and end lines show, and the first subagent of a task call to find
 no window free says so. A subagent's window shows everything it streams: its
 launch and end lines, its answer, reasoning, tool exchanges and kernel cells,
-each at the levels window 1 uses. A launch or end line that arrives while a
+each at the same display levels as the original conversation. A launch or end line that arrives while a
 reply streams in its window waits until the reply has ended. The chat's
-`screen.log` records window 1. Output in a hidden window marks it on the
+`screen.log` records the original conversation. Output in a hidden window marks it on the
 bar's `[Act: ...]` list until you show it; runs of numbers show as one,
 `[Act: 2-9,12]`, and a long list is cut to its first runs and a count on a
 narrow bar.
@@ -366,9 +366,8 @@ on with its agent. As many closed windows are kept as `WINDOW_MAX`.
 one op works (`/window prev`), as does one where an op's name starts every
 other match, and `k`, `h` and `r` are kill, hide and refnum. A bare number
 or name makes that window current. With no ops it shows the windows as the
-tree of who started whom: window 1, under it the windows of the agents the
-main conversation started, and under each of those the windows of the
-agents it started. Each row has its window number, `*` the current one and
+tree of who started whom, with the original conversation at the root
+and each agent under the conversation that started it. Each row has its window number, `*` the current one and
 `+` one with unseen output, the agent by its run's path
 (`defaultagent-02/coder-01`), its state and how long it has run, what it
 does now (its tool, or the tokens it has written) and its label, the same
@@ -379,23 +378,25 @@ agent. `/window help` lists every op, one line each, and `/window help OP`
 `/window keys`, `/help window` and Ctrl-W `?` list every window key as the
 keymap binds it and every op.
 
-The agent of a window is set the same way in every window: `/agent NAME`
-(or `/window agent NAME`) leaves the conversation there as it is and the
-window goes on with a new one with agent NAME. In a subagent's window the
-next line typed there starts it. In window 1 it is a new chat, as `/wipe`
-starts one, on agent NAME: js starts again in it, the chat left resumable
-with `/session`. Since that start stops everything running, window 1's
-`/agent` is refused while a turn or any subagent still runs. A chat's agent does
-not change in the middle of the chat: the chat keeps the system prompt it
-was born with. `/agent` alone names the agent of the window you are in.
+Use `/agent NAME` or `/window agent NAME` to select an agent in the
+current slot. The next line starts a conversation with that agent. If the
+slot contains the original chat, the chat moves to a free slot with its
+history and any work in progress. `/agent` alone shows the selected agent.
+
+Selecting an agent with benchmark files starts its suite immediately.
+Progress and results appear in that window while other windows stay
+usable. The suite uses the REPL's agent search roots, explicit model and
+output cap, and its current working directory and jail binds. Ctrl-C in
+the benchmark window cancels the suite. Select the benchmark agent again
+to rerun it.
 
 | Op | What it does |
 |---|---|
 | `list` | Show the windows as the tree of who started whom |
 | `new` | Open a window under the current one, split; the first line typed there launches the current agent in it as a subagent |
-| `agent NAME` | Go on in a new conversation with agent NAME, as `/agent NAME`; in window 1, a new chat |
-| `kill` | Stop what runs in the window and close it; window 1 stays |
-| `kill_others` | Kill every window but this one and window 1 |
+| `agent NAME` | Go on in a new conversation with agent NAME, as `/agent NAME` |
+| `kill` | Stop what runs in the window and close it; the original conversation stays |
+| `kill_others` | Kill every window but this one and the original conversation |
 | `kill_finished` | Close every window whose agent has ended |
 | `closed` | List the closed windows kept, newest first |
 | `reopen N` | Open closed window N from `/window closed` again |
@@ -436,7 +437,7 @@ subagent's own session with its own agent, model, effort and tools, as
 resuming it would. That conversation stays in the subagent's session: the
 result its task returned to the parent stands, and the parent is not told.
 Ctrl-C in a subagent's window cancels what runs there and drops the lines
-queued for it; it leaves window 1's turn alone. The bar in a subagent's
+queued for it; it leaves the original conversation's turn alone. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
 `NET_DISPLAY` sets how much of the network shows, 0 to 3. Retries print at

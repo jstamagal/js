@@ -567,11 +567,31 @@ class Setup:
     agent: str | None = None
 
 
+def _recorded_command(argv: list[str]) -> list[str]:
+    """Invocation metadata keeps provider options with credential values removed."""
+    command = ["js"]
+    for arg in command_line.read(argv):
+        value = arg.value
+        if arg.dest == "url" and value is not None:
+            command.extend(arg.given(endpoint_uri.shown(value)))
+        elif arg.dest == "extras" and value is not None:
+            key, separator, raw = value.partition("=")
+            spec = settings.spec_for(key.strip()) or settings.parent_spec(key.strip())
+            if spec is not None and spec.secret:
+                continue
+            if spec is not None and spec.key == "BASE_URL":
+                value = f"{key}{separator}{endpoint_uri.shown(raw)}"
+            command.extend(arg.given(value))
+        else:
+            command.extend(arg.words)
+    return command
+
+
 def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     """Before any mode: the setting sources with -u and the setting flags in
     them, the session a bare --session picks, .env, and the -C jail. An exit
     code when one of them stops the run."""
-    session_catalog.session_leases.start = {"mode": None, "command": ["js", *dispatch_argv]}
+    session_catalog.session_leases.start = {"mode": None, "command": _recorded_command(dispatch_argv)}
     sources = invocation_sources(args)
     if args.url:
         # Desugar before anything reads the extras. Prepended, not appended, so
