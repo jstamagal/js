@@ -26,7 +26,6 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -304,7 +303,7 @@ def download_with_aria2(
     timeout_s: float,
     headers: dict[str, str] | None = None,
     max_bytes: int | None = None,
-    publish_context: AbstractContextManager[object] | None = None,
+    before_publish: Callable[[], None] | None = None,
 ) -> None:
     """Download to a resumable hidden partial and atomically publish on success."""
     started = time.monotonic()
@@ -325,7 +324,7 @@ def download_with_aria2(
                     ) from None
                 time.sleep(min(0.05, remaining))
         _download_with_aria2(binary, url, destination, timeout_s=timeout_s, headers=headers,
-                             max_bytes=max_bytes, publish_context=publish_context, started=started)
+                             max_bytes=max_bytes, before_publish=before_publish, started=started)
     finally:
         os.close(lock)
 
@@ -338,7 +337,7 @@ def _download_with_aria2(
     timeout_s: float,
     headers: dict[str, str] | None,
     max_bytes: int | None,
-    publish_context: AbstractContextManager[object] | None,
+    before_publish: Callable[[], None] | None,
     started: float,
 ) -> None:
     partial = _partial_download_path(destination)
@@ -412,8 +411,9 @@ def _download_with_aria2(
         control.unlink(missing_ok=True)
         metadata.unlink(missing_ok=True)
         raise
-    with publish_context if publish_context is not None else nullcontext():
-        os.replace(partial, destination)
+    if before_publish is not None:
+        before_publish()
+    os.replace(partial, destination)
     control.unlink(missing_ok=True)
     metadata.unlink(missing_ok=True)
 

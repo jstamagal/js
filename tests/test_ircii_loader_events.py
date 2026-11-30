@@ -281,16 +281,3 @@ def test_cli_load_sampling_set_updates_live_sampling_override(tmp_path, monkeypa
 
     assert turn.cfg.layer_set["TEMPERATURE"] == 0.2
     assert turn.kwargs["sampling"].temperature == 0.2
-
-
-def test_nested_load_stops_dispatch_after_closing_note(tmp_path):
-    cfg = make_cfg(tmp_path)
-    state = make_state()
-    original = [{"role": "user", "content": "existing message"}]
-    state.messages = original.copy()
-    (tmp_path / "inner.irc").write_text("/quit bye\n/wipe\n")
-    (tmp_path / "outer.irc").write_text("load inner.irc\n/wipe\n")
-    assert repl_commands.handle_command("/load outer.irc", state, cfg)
-    assert state.messages == original
-    assert state.switch_session is None
-    assert state.closing_note and "bye" in state.closing_note

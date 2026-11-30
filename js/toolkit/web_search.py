@@ -15,7 +15,6 @@ import re
 import subprocess
 import urllib.parse
 import urllib.request
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -567,13 +566,14 @@ def browse(
         else _obscura_status(binary, url, min(10.0, float(process_timeout)), context)
     )
     try:
-        with context.snapshotting(shot_path) if shot_path is not None else nullcontext():
-            result = run_capped(
-                argv,
-                timeout=process_timeout,
-                cwd=str(context.cwd),
-                cap=context.max_tool_result_bytes,
-            )
+        if shot_path is not None:
+            context.snapshot(shot_path)
+        result = run_capped(
+            argv,
+            timeout=process_timeout,
+            cwd=str(context.cwd),
+            cap=context.max_tool_result_bytes,
+        )
     except subprocess.TimeoutExpired:
         return f"ERROR: browse timed out after {process_timeout} seconds fetching {_redacted_url(url)}"
     except Exception as exc:  # noqa: BLE001

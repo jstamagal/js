@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from . import journal_tail, model_metadata, output, session_store
+from . import model_metadata, output, session_store
 from .usage_display import (
     format_dollars as format_dollars,
     format_tokens as format_tokens,
@@ -213,7 +213,7 @@ def _key(session_file: Path | str | None) -> str:
 def load(session_file: Path) -> UsageTotals:
     """The totals of the last `usage` record in `session_file`, or zero."""
     try:
-        with journal_tail.open_read(session_file, binary=True) as stream:
+        with open(session_file, "rb") as stream:
             lines = stream.read().splitlines()
     except OSError:
         return UsageTotals()

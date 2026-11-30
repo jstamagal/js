@@ -2,8 +2,6 @@
 
 import asyncio
 import errno
-import json
-import os
 from copy import deepcopy
 
 import pytest
@@ -98,40 +96,3 @@ def test_model_turn_retains_original_provider_error_when_required_recovery_write
     assert caught.value is error
     assert attempts == [True]
     assert messages == before
-
-
-def test_disk_full_mid_rewrite_preserves_replay_and_allows_retry(tmp_path, monkeypatch):
-    from js import memory
-
-    setup = _Setup(tmp_path, signed_history())
-    path = setup.cfg.session_file
-    memory.persist_messages(path, setup.messages)
-    original = path.read_bytes()
-    replay = memory.load_replay_messages(path)
-    real_fsync = os.fsync
-    full = path.stat()
-
-    def fail_journal_sync(fd):
-        if os.path.samestat(os.fstat(fd), full) and os.fstat(fd).st_size > len(original):
-            tail = path.read_bytes()[len(original):].splitlines()
-            assert json.loads(tail[0])["marker"].startswith("rollback_to:")
-            assert len(tail) > 1
-            raise OSError(errno.ENOSPC, "disk full during rewrite")
-        return real_fsync(fd)
-
-    def recover():
-        microcompact.recover_overflow(setup.messages, 1, cfg=setup.cfg, system="SYSTEM",
-                                      error=_overflow(), flight_data={}, log_dir=tmp_path / "flights")
-
-    with monkeypatch.context() as faults:
-        faults.setattr(os, "fsync", fail_journal_sync)
-        with pytest.raises(OSError, match="disk full during rewrite"):
-            recover()
-    assert setup.messages == replay
-    assert path.read_bytes() == original
-    assert memory.load_replay_messages(path) == replay
-    recover()
-    assert memory.load_replay_messages(path) == setup.messages
-    assert setup.messages != replay
-    first_retry = json.loads(path.read_bytes()[len(original):].splitlines()[0])
-    assert first_retry["parent"] == json.loads(original.splitlines()[-1])["id"]

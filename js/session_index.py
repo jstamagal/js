@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import archive, journal_tail, oslock, paths, session_store, session_text
+from . import archive, oslock, paths, session_store, session_text
 
 _SCHEMA = 2  # Rebuild summaries written before model_switch stamps were parsed.
 _MARK_OPEN = "\x01"
@@ -270,18 +270,15 @@ def forget(session_file: Path) -> None:
             raise
 
 
-def _index_file(session_file: Path) -> dict[str, Any] | None:
+def _index_file(session_file: Path, info: os.stat_result) -> dict[str, Any] | None:
     try:
-        with session_store.journal(session_file, restore=False):
-            info = archive.stat(session_file)
-            size = journal_tail.committed_size(session_file, info.st_size)
-            transcript = session_text.parse(session_file)
-            summary = session_text._well_formed(transcript.summary())
-            store(session_file, summary, session_text._well_formed(transcript.search_lines()),
-                  size=size, mtime_ns=info.st_mtime_ns)
-            return summary
+        transcript = session_text.parse(session_file)
     except (OSError, EOFError):
         return None
+    summary = session_text._well_formed(transcript.summary())
+    store(session_file, summary, session_text._well_formed(transcript.search_lines()),
+          size=info.st_size, mtime_ns=info.st_mtime_ns)
+    return summary
 
 
 def _session_files(root: Path) -> list[Path]:
@@ -333,34 +330,31 @@ def _catalog(root: Path | None) -> list[dict[str, Any]]:
         connection = _connection()
         stored = {path: (size, mtime_ns, info) for path, size, mtime_ns, info in connection.execute(
             "SELECT path, size, mtime_ns, info FROM sessions WHERE substr(path, 1, ?) = ?", (len(prefix), prefix))}
-    # Parse outside the database lock. Journal refreshes acquire the journal
-    # before taking the database lock to store their results.
-    found: list[dict[str, Any]] = []
-    for session_file in _session_files(root):
-        try:
-            info = archive.stat(session_file)
-            size = journal_tail.committed_size(session_file, info.st_size)
-        except OSError:
-            continue
-        key = _file_key(session_file)
-        known = stored.pop(key, None)
-        summary = None
-        if known is not None and known[0] == size and known[1] == info.st_mtime_ns:
+        found: list[dict[str, Any]] = []
+        for session_file in _session_files(root):
             try:
-                summary = json.loads(known[2])
-            except json.JSONDecodeError:
-                summary = None
-        if summary is None:
-            summary = _index_file(session_file)
-        if summary is None:
-            continue
-        entry = {**summary, "path": key, "mtime": info.st_mtime}
-        for link in ("branch_of", "parent"):
-            if isinstance(entry.get(link), str):
-                entry[link] = _file_key(session_store.linked_file(entry[link]))
-        found.append(entry)
-    for gone in stored:
-        forget(Path(gone))
+                info = archive.stat(session_file)
+            except OSError:
+                continue
+            key = _file_key(session_file)
+            known = stored.pop(key, None)
+            summary = None
+            if known is not None and known[0] == info.st_size and known[1] == info.st_mtime_ns:
+                try:
+                    summary = json.loads(known[2])
+                except json.JSONDecodeError:
+                    summary = None
+            if summary is None:
+                summary = _index_file(session_file, info)
+            if summary is None:
+                continue
+            entry = {**summary, "path": key, "mtime": info.st_mtime}
+            for link in ("branch_of", "parent"):
+                if isinstance(entry.get(link), str):
+                    entry[link] = _file_key(session_store.linked_file(entry[link]))
+            found.append(entry)
+        for gone in stored:
+            forget(Path(gone))
     return found
 
 

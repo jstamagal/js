@@ -60,7 +60,6 @@ from . import (
     providers,
     repl_benchmark,
     repl_commands,
-    repl_session_commands,
     repl_settings_commands,
     repl_state,
     repl_workspace_commands,
@@ -1013,8 +1012,7 @@ class Repl:
         def queue_idle_compaction() -> None:
             compact = functools.partial(conversation.idle_compact_async, cfg, state)
             compact.job_label = "idle compaction"
-            if state.running:
-                queue.put_nowait(compact)
+            queue.put_nowait(compact)
 
         def live_cache_route():
             active = _live_cfg_snapshot(cfg, state)
@@ -1036,20 +1034,8 @@ class Repl:
             steer_inbox.clear()
             return dropped
 
-        dispatches: set[asyncio.Future] = set()
-        close_generation = 0
-
-        async def dispatch_line(line: str, context: contextvars.Context) -> bool:
-            pending = loop.run_in_executor(None, context.run, repl_commands.handle_command, line, state, cfg)
-            dispatches.add(pending)
-            try:
-                return await pending
-            finally:
-                dispatches.discard(pending)
-
         async def _on_line(line: str) -> None:
-            submitted = close_generation
-            if not line or not state.running:
+            if not line:
                 return
             shown = child_windows.on_screen()
             if shown is not None:
@@ -1061,14 +1047,13 @@ class Repl:
                     return
                 command = contextvars.copy_context()
                 command.run(screen.writing_to.set, shown.scrollback)
-                handled = await dispatch_line(line, command)
+                handled = await loop.run_in_executor(None, command.run, repl_commands.handle_command, line, state, cfg)
                 if handled:
                     _sync_telemetry_from_live_settings(cfg, state, telemetry)
                     if not state.running:
                         await close()
                     return
-                if state.running and submitted == close_generation:
-                    shown.send(line)
+                shown.send(line)
                 return
             if line in repl_state.repl_assembly(state).flush_lines:
                 # Drop pending input without touching the active turn. Handled
@@ -1080,13 +1065,13 @@ class Repl:
             if _is_turn_state_command(line, state) and sup.turn_active():
                 msgs.say(repl_state.repl_hint(msgs.TURN_RUNNING, state), command=line.split()[0])
                 return
-            handled = await dispatch_line(line, contextvars.copy_context())
+            # In this task's context, so a command that takes the terminal (/view) finds the screen.
+            handled = await loop.run_in_executor(None, contextvars.copy_context().run,
+                                                 repl_commands.handle_command, line, state, cfg)
             if handled:
                 _sync_telemetry_from_live_settings(cfg, state, telemetry)
                 if not state.running:
                     await close()
-                return
-            if not state.running or submitted != close_generation:
                 return
             if sup.turn_active() and _steer_mode(state) == "now":
                 # The turn writes it to the transcript where the model receives it.
@@ -1138,27 +1123,13 @@ class Repl:
         async def close_screen() -> None:
             on_interrupt()
             await wind_down()
-            # Submitted commands may still be updating the history in the executor.
-            if dispatches:
-                await asyncio.wait(tuple(dispatches))
-            if state.closing_note is not None:
-                reminder, state.closing_note = state.closing_note, None
-                try:
-                    await asyncio.to_thread(repl_session_commands.append_closing_note, cfg, state, reminder)
-                except OSError as exc:
-                    msgs.say(msgs.COMMAND_REFUSED, error=str(exc))
-                    state.running = True
-                    closing.clear()
-                    return
             app.exit()
 
         def close() -> asyncio.Future:
             # exit and EOF cancel a running turn as ^C does. The screen closes
             # once it has ended, so everything the turn prints lands in the
             # scrollback.
-            nonlocal close_generation
             if not closing:
-                close_generation += 1
                 closing.append(asyncio.ensure_future(close_screen()))
             return closing[0]
 

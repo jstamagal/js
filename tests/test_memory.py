@@ -249,6 +249,32 @@ def test_a_message_replaced_in_its_slot_is_written_as_a_rollback(tmp_path: Path)
     assert any(r.get("marker") == "rollback_to:1" for r in _records(f))
 
 
+def test_a_save_that_fails_part_way_leaves_the_file_as_it_was(tmp_path: Path, monkeypatch):
+    f = tmp_path / "s.jsonl"
+    saved = [{"role": "user", "content": "go"}, {"role": "assistant", "content": "first"}]
+    M.persist_messages(f, saved)
+    before = f.read_bytes()
+    append, calls = M.session_store.append, []
+
+    def fail_second(path, record):
+        calls.append(record)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        return append(path, record)
+
+    monkeypatch.setattr(M.session_store, "append", fail_second)
+    live = [saved[0], {"role": "assistant", "content": "second"}]
+    try:
+        M.persist_messages(f, live)
+    except OSError:
+        pass
+
+    assert len(calls) == 2
+    assert f.read_bytes() == before
+    monkeypatch.undo()
+    assert list(M.load_replay_messages(f)) == saved
+
+
 def test_a_file_another_writer_appended_to_is_replayed_before_saving(tmp_path: Path):
     f = tmp_path / "s.jsonl"
     live = [{"role": "user", "content": "go"}]

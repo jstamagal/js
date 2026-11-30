@@ -111,43 +111,23 @@ Parameters:
 - `from_held`
 - `append`
 
-Replacing an existing file requires a matching `expected_hash` or a prior
-`read` whose hash still matches. One page is enough, and a read earlier in
-the session counts after a restart. The previous state is snapshotted for
-`undo`. With `WRITE_REQUIRE_OVERWRITE` on, replacing a file also requires
-`overwrite=true`. Supplying `expected_hash` requires the target to exist
-and match that hash before an overwrite or append.
+Replacing an existing file requires a prior `read` of it; one page of the file
+is enough, and a read earlier in the session counts after a restart. The
+file's hash must still match the one the read saw, and the previous state is
+snapshotted for `undo`. With `WRITE_REQUIRE_OVERWRITE` on, the call must also
+set `overwrite=true`.
 
-A failed whole-file write keeps content of at least `HELD_WRITE_MIN` bytes in
-`~/.js/tmp/held` (the jail's `~/.js/tmp` under
+A write that fails, before or after its arguments parse, keeps content of at
+least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's `~/.js/tmp` under
 `-C`, mode 0600) and its ERROR names a held id, the call that finishes the
 write, and where the model is: agent, model, cwd, jail root and writable paths,
 and whether the target exists and was read. A jail refusal also names a path
 under the cwd. For an unread existing file, the recovery hint asks for a read
 before the retry. `from_held` writes the held content, through the same checks,
-and deletes it once written. Whole-file write arguments cut off inside
-`content` hold the part that arrived; `from_held` with `append=true` adds `content` after it. `append`
-alone adds `content` to the end of the file without a prior read. Resend the full content only after a refusal that wrote no bytes.
-After an I/O error, inspect the end of the file and append only what is missing. With `expected_hash`, the append requires
-an existing file with that hash before writing. The append uses the same open
-file it checked and verifies the path and bytes before appending. The undo
-entry is published once bytes have been appended. The result hash describes
-the bytes read back up to the file size observed after the append.
-Held content goes when js exits and after `HELD_TTL` seconds.
-
-Guarded appends hold the file edit lock through the undo index update, so
-concurrent js writes publish their undo entries in write order. The append
-and the index update are separate operations. If the process receives
-`SIGKILL` before its first successful append write, it leaves no new undo
-entry. If it dies after writing bytes and before a complete undo index
-record is available, the appended bytes may remain at EOF without a new
-undo entry. A snapshot copy written before the index record can remain
-unreferenced. Reopening leaves the file and older undo entries as they are.
-The index does not infer an undo from file contents or unreferenced copies.
-Once the index record is complete and synced, the new undo can restore the
-validated pre-append bytes. An undo spanning the intermediate crash window
-would require a recovery journal that can identify the interrupted append
-without treating later external edits as its result.
+and deletes it once written. Arguments cut off inside `content` hold the part
+that arrived; `from_held` with `append=true` adds `content` after it. `append`
+alone adds `content` to the end of the file without a prior read. Held content goes when js exits
+and after `HELD_TTL` seconds.
 
 ### `patch`
 

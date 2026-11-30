@@ -395,11 +395,6 @@ def patch(
             pending.append(normalized)
 
     target = context.resolve_path(raw_path, write=True)
-    with context.editing(target):
-        return _patch_target(target, pending, batch=batch, context=context)
-
-
-def _patch_target(target: Path, pending: list[tuple[str, str, bool]], *, batch: bool, context: ToolContext) -> str:
     # Reject a non-regular target by type before any read: opening a FIFO with
     # no writer parks in open() forever, so read_bytes() never returns.
     if not target.exists():

@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from . import journal_tail, oslock, paths
+from . import oslock, paths
 
 _CHUNK = 1 << 20
 _XZ_PRESET = 6
@@ -135,18 +135,16 @@ def stat(live: Path) -> os.stat_result:
 @contextlib.contextmanager
 def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) -> Iterator[IO[Any]]:
     """Open `live`'s bytes for reading, from the live file or its archive.
-    With `shared_lock`, a live journal is read under LOCK_SH through its
-    committed EOF. An archive is immutable."""
+    `shared_lock` takes LOCK_SH on a live file, as session readers do; an
+    archive is never written, so it needs none."""
     found = located(live)
     if found is None:
         raise FileNotFoundError(2, "No such file", str(live))
     if found == Path(live):
-        if shared_lock:
-            with journal_tail.open_read(found, binary=binary) as stream:
-                yield stream
-            return
         kwargs = {} if binary else {"encoding": "utf-8", "errors": "replace"}
         with open(found, "rb" if binary else "r", **kwargs) as stream:
+            if shared_lock:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
             yield stream
         return
     opener = _opener(found.suffix)
@@ -341,10 +339,6 @@ def archive_file(live: Path, fmt: str, *, source: IO[bytes] | None = None,
 
 def _archive_file(live: Path, target: Path, fmt: str, source: IO[bytes] | None,
                   unused: Callable[[], bool] | None) -> Archived:
-    if journal_tail.pending(live):
-        raise OSError(errno.EBUSY, "journal recovery required before archiving", str(live))
-    if live.name == paths.SESSION_FILE:
-        _fsync_dir(live.parent)
     for other in archives_of(live):
         if not is_prefix(other, live):
             raise Conflict(str(other))

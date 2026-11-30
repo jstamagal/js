@@ -1,15 +1,13 @@
-"""Locks js takes from the kernel with `flock`.
+"""Locks js takes from the kernel: `flock` on a file or directory that already
+exists and that the lock protects. There are no lock files.
 
 - A chat's directory: a process in the chat holds it shared (`hold_chat`), a
   process that must be alone in it (a subagent or swarm worker, a rotation)
   holds it exclusive. A chat is live while its directory is locked (`locked`).
 - A chat's `session.jsonl`: the journal. Writers hold it exclusive.
-- A directory under the user's lock root in `/tmp`: serializes edits to the
-  corresponding path, including paths that can be deleted or replaced.
 - The home's `var/sessions/` directory (`home_lock_target`): every process that
   starts or opens a chat holds it shared for as long as it runs
-  (`hold_home`); `js init -b` takes it exclusive, so no chat starts while the
-  home is moved.
+  (`hold_home`).
 
 flock belongs to an open file description: two opens of one file in one
 process exclude each other as two processes do.
@@ -20,16 +18,13 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
-import hashlib
 import os
-import stat
 import threading
 from collections.abc import Iterator
 from pathlib import Path
 
 SHARED = fcntl.LOCK_SH
 EXCLUSIVE = fcntl.LOCK_EX
-_EDIT_LOCK_BASE = Path("/tmp")
 
 
 class Busy(OSError):
@@ -64,26 +59,6 @@ def held(path: Path, mode: int, *, wait: bool = True) -> Iterator[int]:
         yield fd
     finally:
         os.close(fd)
-
-
-@contextlib.contextmanager
-def hold_edit_paths(*paths: Path) -> Iterator[None]:
-    """Hold edited paths exclusively and their ancestors shared."""
-    uid = os.geteuid()
-    root = _EDIT_LOCK_BASE / f"js-edit-{uid}"
-    root.mkdir(mode=0o700, exist_ok=True)
-    info = root.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
-        raise PermissionError(errno.EACCES, "edit lock directory must be private", str(root))
-    leaves = {path.parent.resolve() / path.name for path in paths}
-    ancestors = {parent for leaf in leaves for parent in leaf.parents}
-    with contextlib.ExitStack() as stack:
-        # Use one order even when undo names both a symlink and its target.
-        for name in sorted(leaves | ancestors):
-            directory = root / hashlib.sha256(os.fsencode(name)).hexdigest()
-            directory.mkdir(mode=0o700, exist_ok=True)
-            stack.enter_context(held(directory, EXCLUSIVE if name in leaves else SHARED))
-        yield
 
 
 def locked(path: Path) -> bool | None:

@@ -13,7 +13,6 @@ import threading
 import time
 import uuid
 from collections import Counter
-from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -318,10 +317,9 @@ def browser_probe(
     browser = None
 
     try:
-        with ExitStack() as stack:
-            stack.enter_context(context.snapshotting(run_dir))
-            run_dir.mkdir(parents=True, exist_ok=False)
-            playwright = stack.enter_context(sync_playwright())
+        context.snapshot(run_dir)
+        run_dir.mkdir(parents=True, exist_ok=False)
+        with sync_playwright() as playwright:
             browser = _launch_browser(playwright, context)
             page = browser.new_page(viewport={"width": width, "height": height})
             page.on(

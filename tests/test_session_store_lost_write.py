@@ -45,9 +45,8 @@ def test_append_record_survives_link_file_replace(tmp_path):
     real_replace = ss.os.replace
 
     def slow_replace(source, target):
-        if target == path:
-            go.set()  # let append() open the old inode and block on flock
-            time.sleep(0.3)
+        go.set()  # let append() open the old inode and block on flock
+        time.sleep(0.3)
         return real_replace(source, target)
 
     ss.os.replace = slow_replace
@@ -87,7 +86,7 @@ def test_two_link_files_do_not_lose_a_record(tmp_path):
 
     def replace(source, target):
         real_replace(source, target)
-        if target == path and threading.current_thread().name == "first-link":
+        if threading.current_thread().name == "first-link":
             ss.append(Path(target), {"role": "user", "content": "NEW"})
 
     def link(path):
@@ -201,9 +200,8 @@ def test_reopened_append_still_writes_at_the_end(tmp_path):
     real_replace = ss.os.replace
 
     def slow_replace(source, target):
-        if target == path:
-            go.set()
-            time.sleep(0.3)
+        go.set()
+        time.sleep(0.3)
         return real_replace(source, target)
 
     ss.os.replace = slow_replace

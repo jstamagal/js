@@ -86,7 +86,6 @@ class ReplState:
     windows: SubagentWindows | None = None
     # The agents view (`js.agents_view.AgentsView`), while the screen is up.
     agents_view: AgentsView | None = None
-    closing_note: str | None = None
     # Runs a coroutine on the screen's loop, while the screen is up.
     schedule_on_screen: Callable[[Coroutine], None] | None = None
     running: bool = True

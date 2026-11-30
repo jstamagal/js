@@ -463,18 +463,8 @@ There are no lock files. A lock is the kernel's `flock` on what it guards
 (`js.oslock`): a chat's directory, held shared by each process in the chat
 and alone by a subagent or swarm worker and by `js rotate` (a chat is live
 while its directory is held); its `session.jsonl`, held alone by a writer;
-its `undo.jsonl`, held through snapshot and edit or through selection, restore
-and consumption; its `workspace` record, held while an opener claims and publishes
-a workspace; and the home's `var/sessions/`, held shared by every process
-that starts a chat, for as long as it runs.
-File edits and undo lock each edited path exclusively and its ancestors
-shared through validation and mutation. This lets a directory restore wait
-for an edit inside it while edits in unrelated trees can proceed. The locks
-use a private per-user directory under `/tmp`, shared across chats and
-independent of the undo index.
-If js cannot open or lock `undo.jsonl`, it can record and restore a snapshot
-in memory. Only the process holding that snapshot can use it, and the index
-does not serialize those operations across processes.
+its `undo.jsonl`, held while an undo id is taken; and the home's `var/sessions/`,
+held shared by every process that starts a chat, for as long as it runs.
 Deleting `var/cache/` at any time loses only what js rebuilds.
 
 `js init -b` and `-a` hold `var/sessions/` alone through the check and the move,
@@ -749,8 +739,8 @@ and the `.txt` shows the message's number. The start record is not
 conversation context and the message loader ignores it. A record names a
 path inside its own chat (a spilled tool result) as `$JS_CHAT/...`, read back
 as the chat's directory, so a moved or branched chat still names its own
-copy. A branch carries referenced images, spilled results, plans and captures
-into its own directory before writing the records that name them.
+copy; a branch links the images and spilled results its copied records name
+into its own directory before it writes them.
 
 Every assistant message record carries a `stamp`: the model, provider and
 reasoning level it was written under. `/model` appends a `model_switch` record

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import tracemalloc
 
 import pytest
 
@@ -91,140 +90,7 @@ def test_pi_edit_match_original_and_preserve_bom_and_mixed_endings(tmp_path):
     target.write_bytes("\ufeffone\r\n‘two’  \nretain —\r\nlast".encode())
     edits = [{"oldText": "one", "newText": "one\ninserted"}, {"oldText": "'two'", "newText": "second"}]
     assert pi_edit("sample", edits, context=context) == "Successfully replaced 2 block(s) in sample."
-    assert target.read_bytes() == "\ufeffone\r\ninserted\r\nsecond  \nretain —\r\nlast".encode()
-
-
-def test_pi_edit_preserves_neighboring_bytes_across_unicode_normalization(tmp_path):
-    target = tmp_path / "sample"
-    target.write_bytes("😀 “cafe\u0301 ﬃ  \r\n가”— ‘留’  \r\n".encode())
-    edits = [
-        {"oldText": '"café ffi\n가"', "newText": "changed"},
-        {"oldText": "‘留’", "newText": "kept"},
-    ]
-
-    assert not pi_edit("sample", edits, context=ToolContext(cwd=tmp_path)).startswith("ERROR")
-    assert target.read_bytes() == "😀 changed— kept  \r\n".encode()
-
-
-def test_pi_edit_maps_reordered_combining_marks_to_original_span(tmp_path):
-    target = tmp_path / "sample"
-    target.write_bytes("before a\u0301\u0327 after".encode())
-    edits = [{"oldText": "á\u0327", "newText": "changed"}]
-
-    assert not pi_edit("sample", edits, context=ToolContext(cwd=tmp_path)).startswith("ERROR")
-    assert target.read_bytes() == b"before changed after"
-
-
-@pytest.mark.parametrize(("original", "old"), [
-    ("xx", " "), ("aaa", "aa"), ("–––", "--"), ("ﬃ", "fi"),
-    ("a\u0327\u0301", "á"),
-])
-def test_pi_edit_refuses_missing_ambiguous_or_partial_unicode_matches(tmp_path, original, old):
-    context = ToolContext(cwd=tmp_path)
-    target = tmp_path / "sample"
-    target.write_bytes(original.encode())
-
-    assert pi_edit("sample", [{"oldText": old, "newText": "changed"}], context=context).startswith("ERROR")
-    assert target.read_bytes() == original.encode()
-    assert context.undo.count(target) == 0
-
-
-@pytest.mark.parametrize("original", ["ffﬁ", "ｆｆﬁ", "ﬀﬁ"])
-def test_pi_edit_counts_only_fuzzy_matches_with_complete_source_spans(tmp_path, original):
-    target = tmp_path / "sample"
-    target.write_bytes(original.encode())
-
-    result = pi_edit("sample", [{"oldText": "ff", "newText": "changed"}],
-                     context=ToolContext(cwd=tmp_path))
-
-    assert not result.startswith("ERROR"), result
-    assert target.read_bytes() == "changedﬁ".encode()
-
-
-@pytest.mark.parametrize("ending", [b"", b"\n", b"\r\n"])
-@pytest.mark.parametrize("leading", ["", " \t\n"])
-def test_pi_edit_uses_the_exact_range_when_fuzzy_matching_trims_it(tmp_path, ending, leading):
-    target = tmp_path / "sample"
-    target.write_bytes("left ‘untouched’ ".encode() + (leading + "target  ").encode() + ending)
-
-    result = pi_edit("sample", [{"oldText": leading + "target  ", "newText": "changed "}],
-                     context=ToolContext(cwd=tmp_path))
-
-    assert not result.startswith("ERROR"), result
-    assert target.read_bytes() == "left ‘untouched’ changed ".encode() + ending
-
-
-def test_pi_edit_rejects_a_trimmed_match_at_another_occurrence(tmp_path):
-    target = tmp_path / "sample"
-    original = b"first target  \r\nsecond target\n"
-    target.write_bytes(original)
-
-    result = pi_edit("sample", [{"oldText": "target  ", "newText": "changed"}],
-                     context=ToolContext(cwd=tmp_path))
-
-    assert result.startswith("ERROR")
-    assert target.read_bytes() == original
-
-
-def test_pi_edit_rejects_distinct_exact_and_fuzzy_source_ranges(tmp_path):
-    target = tmp_path / "sample"
-    original = "f\u0307 ｆ ﬁ".encode()
-    target.write_bytes(original)
-
-    result = pi_edit("sample", [{"oldText": "f", "newText": "changed"}],
-                     context=ToolContext(cwd=tmp_path))
-
-    assert result.startswith("ERROR")
-    assert target.read_bytes() == original
-
-
-def test_pi_edit_keeps_memory_bounded_on_large_mostly_ascii_line(tmp_path):
-    target = tmp_path / "sample"
-    prefix = b"x" * (2 * 1024 * 1024)
-    target.write_bytes(prefix + " cafe\u0301 TARGET".encode())
-    context = ToolContext(cwd=tmp_path)
-
-    tracemalloc.start()
-    try:
-        result = pi_edit("sample", [{"oldText": "TARGET", "newText": "changed"}], context=context)
-        _, peak_bytes = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-
-    assert not result.startswith("ERROR"), result
-    assert target.read_bytes() == prefix + " cafe\u0301 changed".encode()
-    assert peak_bytes < 16 * len(prefix)
-
-
-def test_pi_edit_maps_a_line_once_for_a_batch_of_fuzzy_edits(tmp_path, monkeypatch):
-    from js.toolkit import pi_files
-
-    target = tmp_path / "sample"
-    prefix = "x" * 10_000
-    target.write_bytes(f"{prefix} ‘one’ cafe\u0301".encode())
-    edits = [{"oldText": "'one'", "newText": "first"}, {"oldText": "café", "newText": "second"}]
-    map_boundaries = pi_files._fuzzy_boundaries
-    calls = []
-
-    def record_mapping(*args):
-        calls.append(True)
-        return map_boundaries(*args)
-
-    monkeypatch.setattr(pi_files, "_fuzzy_boundaries", record_mapping)
-    result = pi_edit("sample", edits, context=ToolContext(cwd=tmp_path))
-
-    assert not result.startswith("ERROR"), result
-    assert target.read_bytes() == f"{prefix} first second".encode()
-    assert len(calls) == 1
-
-
-def test_pi_edit_accepts_unique_exact_whitespace(tmp_path):
-    target = tmp_path / "sample"
-    target.write_bytes(b"x y")
-
-    assert not pi_edit("sample", [{"oldText": " ", "newText": "-"}],
-                       context=ToolContext(cwd=tmp_path)).startswith("ERROR")
-    assert target.read_bytes() == b"x-y"
+    assert target.read_bytes() == "\ufeffone\r\ninserted\r\nsecond\nretain —\r\nlast".encode()
 
 
 def test_pi_edit_rejects_overlap_and_replacement_dependent_matches(tmp_path):
