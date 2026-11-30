@@ -367,9 +367,17 @@ the current window's agent.
 key is `id@condition`), and the commit, machine, profile and run count it was
 recorded from. A reference is one commit. `--record-reference` refuses to run
 off profile `full`, with fewer than 5 runs, without all three REPL conditions,
-or from a tree with uncommitted changes. A run of every mark replaces the
-file, and a partial run can only add cases to a file of the same commit. Record
-it from a commit, for example `--commit origin/integration --record-reference`.
+or when the js under test or the bench checkout has uncommitted changes. A run
+of every mark replaces the file, and a partial run can only add cases to a file
+of the same commit. The reference names its backend: REPL Mark is scored only
+on the backend its times were taken on (the eval terminal waits for a frame,
+the pty for bytes). `JSMARK_REFERENCE` names another file, for a trial
+reference that is not the recorded one.
+
+The reference is recorded on yoda, from integration, on the eval terminal,
+with nothing else running:
+
+    just jsmark --commit origin/integration --backend evalterm --record-reference
 
 A case with no reference is timed and listed as "without a reference". A test
 with such a case is not scored, and neither is its mark or JS Mark: a score
