@@ -193,11 +193,15 @@ Parameters:
 - `path`
 - `permanent`: delete directly instead of trashing (default `false`)
 
-Default sends targets to `trash`/`trash-put`; targets over 512 MiB are refused
-unless `permanent=true`. `permanent=true` never touches the trash, so it works
-on a box with no trash command or trash directory. Symlinks are removed as
-symlinks (not followed). Both paths snapshot the prior file bytes or directory
-tree for `undo`.
+By default, sends targets up to the configured `TRASH_BYTES_MAX` to
+`trash`/`trash-put`. Confirm with the operator before setting `permanent=true`
+for a larger target, since that deletion cannot be undone. Permanent deletion
+works without a trash command or trash directory. Removal snapshots targets
+at or below the configured limit for `undo`. Symlinks are removed as symlinks.
+
+With `REMOVE_TRASH off`, every removal is direct, even with `permanent=false`.
+Targets above `TRASH_BYTES_MAX` are deleted without a restorable snapshot.
+Confirm with the operator before removing a target above that limit.
 
 ### `undo`
 

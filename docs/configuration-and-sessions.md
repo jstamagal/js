@@ -912,7 +912,11 @@ and has a job of its own beside the default home's.
   machine that was off runs the job when it comes back; the service runs at
   `Nice=10` with idle IO priority. Output goes to the journal:
   `journalctl --user -u js-rotate`. A `js-rotate` pair already in that
-  directory is taken as the rotate job and replaced.
+  directory is taken as the rotate job and replaced. When `systemctl` is
+  available, `--remove` disables and stops the timer before deleting the
+  unit files, even if only the service file remains. It then reloads the
+  manager. A disable or stop error leaves the remaining files in place.
+  If reload fails after removal, run `--remove` again to retry the reload.
 - cron: one line in the crontab, tagged at its end with
   `# js schedule <job> <home>`. `--remove` and the listing find only lines
   carrying that tag; every other line is kept byte for byte. A crontab that

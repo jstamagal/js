@@ -92,6 +92,41 @@ def test_init_does_not_write_through_a_dangling_symlink(project, tmp_path):
     assert (project / ".js/jsrc").is_symlink()
 
 
+@pytest.mark.parametrize("target_exists", [True, False])
+@pytest.mark.parametrize("full", [True, False])
+def test_project_init_leaves_a_dot_js_symlink_and_its_target_alone(project, tmp_path, full, target_exists):
+    target = tmp_path / "shared-js"
+    if target_exists:
+        target.mkdir()
+        (target / "marker").write_bytes(b"shared settings")
+    layer = project / ".js"
+    layer.symlink_to(target, target_is_directory=True)
+
+    assert entry.main(["init", *(["--full"] if full else [])]) == 0
+
+    assert layer.readlink() == target
+    if target_exists:
+        assert _snapshot(target) == {"marker": b"shared settings"}
+        assert list(target.iterdir()) == [target / "marker"]
+    else:
+        assert not target.exists()
+    assert (project / ".git").is_dir()
+    assert _files(project) == (_FULL if full else set())
+
+
+def test_init_recognizes_a_symlink_to_the_selected_home(project, tmp_path, monkeypatch):
+    home = tmp_path / "selected-home"
+    monkeypatch.setenv("JS_HOME", str(home))
+    layer = project / ".js"
+    layer.symlink_to(home, target_is_directory=True)
+
+    assert entry.main(["init"]) == 0
+
+    assert layer.readlink() == home
+    assert (home / "jsrc").is_file()
+    assert not (project / ".git").exists()
+
+
 def test_init_refuses_where_dot_js_is_the_home(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     monkeypatch.chdir(tmp_path)

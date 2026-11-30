@@ -1,12 +1,13 @@
 Move a file or directory to the trash, or delete it with `permanent=true`.
+The configured `TRASH_BYTES_MAX` is the size limit for trashing.
+With `REMOVE_TRASH off`, every removal deletes directly, even with `permanent=false`.
+Confirm with the operator before permanently deleting a path over the size limit.
 {{#if undo}}
-Both are snapshotted first, so `undo` can bring the path back, except a path over
-512 MiB.
+Removal snapshots paths at or below `TRASH_BYTES_MAX` for `undo`.
+Permanent deletion above the limit cannot be undone.
 {{/if}}
-Symlinks are removed as symlinks, never followed. `permanent=true` does not use
-the trash at all: when the trash is missing or fails, it is the way to remove the
-path. Anything over 512 MiB is refused rather than trashed; confirm with the
-operator before deleting that with `permanent=true`, which cannot be undone.
+Symlinks are removed as symlinks. Use `permanent=true` to delete directly
+when the trash is missing or fails.
 
 <!--parameters-->
 
@@ -16,4 +17,4 @@ File or directory path to delete.
 
 ### permanent
 
-Delete directly without the trash; the path is still snapshotted for undo.
+Delete directly without using the trash.
