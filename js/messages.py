@@ -895,7 +895,7 @@ INIT_OPT_AGENT_REASONING = Message("The agent.yaml reasoning effort.")
 INIT_OPT_AGENT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call output cap.")
 INIT_OPT_AGENT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
 INIT_OPT_AGENT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
-                              "key (tools, model, secondary_model, reasoning, max_tokens, sampling, skills, models, "
+                              "key (tools, model, secondary_model, reasoning, max_tokens, sampling, models, "
                               "aliases). tools is an object of tool to modifier or a list of "
                               "tool:modifier entries, every modifier named. "
                               "Goes alone, without the other flags.")
