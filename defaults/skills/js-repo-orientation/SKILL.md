@@ -106,7 +106,7 @@ Details, every recipe, the conftest fixtures: `references/dev-workflow.md`.
 
 1. Worktree, never a branch in `~/js` (the `js` on PATH runs `~/js`'s checkout): `git -C ~/js worktree add ~/.js/home/<agent>/js-<topic> -b <topic>`, then `just sync` in it.
 2. `just lint`, focused tests, `just test-on vader`.
-3. Commit as John Stamagal <jstamagal@gmail.com>; push the branch; open a PR; a different agent reviews it.
+3. Commit as John Stamagal <jstamagal@gmail.com>; push the branch; open a PR.
 4. Done = merged into main in `~/js`, `git push origin main`, `just install` in `~/js` (it refuses in a worktree).
 
 Also from AGENTS.md: a removed feature is deleted, never aliased; a new setting is registered in `js/settings.py` (UPPER_SNAKE, `_MAX`/`_TIMEOUT`/`_WAIT`/`_FILE`/`_DIR` suffixes, env `JS_NAME`); fix a stale `docs/` page in the change that touches its area.

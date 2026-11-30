@@ -42,6 +42,19 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
 7. **If you edit AGENTS.md, do not commit it immediately.** Have a
    discussion first.
 
+## What a change may add
+
+1. **No review loops.** A review never starts another review.
+2. **A review stays inside the change it was given.** It looks at what that
+   change touched and at nothing else in js.
+3. **An agent that reviews and makes fixes keeps the code the same size.** It
+   grows the code only when absolutely necessary. Given the choice, it removes
+   code rather than adds it.
+4. **The user decides how much risk he takes.** Protect against what he did
+   not choose: a real security threat, or data lost through nothing he did (a
+   crash, a full disk, a bug in js). Do not protect him from his own command.
+   When he tells js to do something, js does it, even when it is a mistake.
+
 ## Where the suite runs
 
 The owner works at yoda's screen, so the full suite does not run there:

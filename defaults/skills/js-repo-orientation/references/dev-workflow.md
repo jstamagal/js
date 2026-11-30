@@ -116,8 +116,7 @@ is only words (a description, a schema text).
    `git -C ~/js worktree list` shows the existing ones.
 2. Change, `just lint`, focused tests with `-n0`, then `just test-on vader`.
 3. Commit as John Stamagal <jstamagal@gmail.com>. Push the branch and open a
-   pull request (`gh pr create`); an agent that did not write the change
-   reviews it before merge. Work that stops short (waiting on the owner,
+   pull request (`gh pr create`). Work that stops short (waiting on the owner,
    interrupted) is still pushed with a PR saying what is done and what is left.
 4. **Done = merged, pushed, installed**:
 
