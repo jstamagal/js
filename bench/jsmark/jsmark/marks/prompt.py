@@ -419,4 +419,3 @@ def gaps(listing: dict) -> list[str]:
         if not any(c.get("agent") == agent for c in covers):
             out.append(f"stock agent {agent}: no case")
     return out
-
