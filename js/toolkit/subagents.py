@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager, nullcontext
@@ -879,11 +880,7 @@ def _job_action(action: Any) -> str:
 ACTIONS = ("run", "list", "poll", "wait", "kill", "pause", "resume", "send")
 
 
-def _find_job(action: str, handle: Any, context: ToolContext) -> tuple[str | None, task_jobs.TaskJob | None]:
-    job = task_jobs.find(str(text_or_default(handle) or "").partition(".")[0] or None, context.task_owner)
-    if job is None:
-        return f"ERROR: no task{' ' + str(handle) if handle else ''} to {action}", None
-    return None, job
+_TASK_HANDLE = re.compile(r"t[1-9][0-9]*(?:\.0*[1-9][0-9]*)?")
 
 
 def _wait_limit(timeout: Any) -> float | None:
@@ -906,11 +903,8 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
             lambda results: _assemble_task_results(results, agent_id, session_id),
             agent_id=agent_id,
             depth=context.task_depth,
-            owner=context.task_owner,
+            owner=context,
             results_dir=context.tool_results_dir,
-            # A subagent can write anything, so the parent's memoized fs_search
-            # results are stale once it is done.
-            on_done=context.invalidate_search_cache,
             on_loop=on_loop,
             parent=context.task_worker,
             labels=labels,
@@ -997,7 +991,7 @@ def _kill_reply(killing: _Killing) -> str:
         if not kill.stopping and not target.running():
             # Nothing left to stop: the result is the answer.
             return task_jobs.report(target, "kill")
-        target.delivered = True
+        target.mark_delivered()
     return task_tree.kill_text(kill, task_jobs.KILL_GRACE_S)
 
 
@@ -1035,11 +1029,14 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
         return ("ERROR: wait is for subagents. Your tasks' results come to you on their own: "
                 f"a finished task's result reaches you at your next tool call, or {_when_idle(context)}. "
                 "If you have nothing else to do, end your turn; the operator can talk to you meanwhile.")
-    error, job = _find_job(action, handle, context)
+    wanted = handle.strip() if isinstance(handle, str) else ""
+    if handle is not None and not _TASK_HANDLE.fullmatch(wanted):
+        return "ERROR: expected a task handle (t1) or worker handle (t1.2)"
+    job, worker = task_jobs.find_worker(wanted or None, context.task_owner)
+    if action == "poll" and wanted and (job is None or ("." in wanted and worker is None)):
+        return f"no task status available for {wanted}"
     if job is None:
-        return error
-    wanted = str(text_or_default(handle) or "").strip()
-    _job, worker = task_jobs.find_worker(wanted or job.id, context.task_owner)
+        return f"ERROR: no task{' ' + wanted if wanted else ''} to {action}"
     if "." in wanted and worker is None:
         return f"ERROR: task {job.id} has no subagent {wanted}"
     if action == "send":
@@ -1072,7 +1069,7 @@ def _wait_reply(waiting: _Wait, *, detail: bool) -> str:
 def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: list[str]) -> task_jobs.TaskJob:
     """The job of a call that waits for its subagents, in the caller's tree."""
     return task_jobs.open_job(indexed_items, agent_id=agent_id, depth=context.task_depth,
-                              owner=context.task_owner, parent=context.task_worker, background=False,
+                              owner=context, parent=context.task_worker, background=False,
                               results_dir=context.tool_results_dir, labels=labels,
                               **_budget(context, len(indexed_items)))
 

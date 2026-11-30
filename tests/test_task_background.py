@@ -170,7 +170,7 @@ def test_kill_cancels_the_workers(workers, ctx):
     assert _notes(ctx) == []
 
 
-def test_handle_defaults_to_the_newest_running_task_and_unknown_is_an_error(workers, ctx):
+def test_handle_defaults_to_the_newest_running_task_and_malformed_is_an_error(workers, ctx):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
     assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", context=ctx)
     assert subagents.task(action="poll", handle="nope", context=ctx).startswith("ERROR")
@@ -230,7 +230,9 @@ def test_each_context_sees_only_its_own_tasks(workers, ctx):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
     child = _subagent_ctx()
     # The subagent cannot reach the main agent's task, by handle or by default.
-    assert subagents.task(action="poll", handle=handle, context=child).startswith("ERROR")
+    assert subagents.task(action="poll", handle=handle, context=child) == (
+        subagents.task(action="poll", handle="t999999999", context=child).replace("t999999999", handle)
+    )
     assert subagents.task(action="poll", context=child).startswith("ERROR")
     assert subagents.task(action="kill", handle=handle, context=child).startswith("ERROR")
     own = _handle(subagents.task(tasks=["beta"], agent_id="worker", background=True, context=child))
@@ -245,12 +247,21 @@ def test_each_context_sees_only_its_own_tasks(workers, ctx):
     assert len(notes) == 1 and handle in notes[0]
 
 
-def test_reset_drops_the_reminder_for_tasks_of_the_old_conversation(workers, ctx, monkeypatch, tmp_path):
+@pytest.mark.parametrize("finished_before_reset", [False, True])
+def test_reset_drops_the_reminder_and_preserves_control(workers, ctx, monkeypatch, tmp_path, finished_before_reset):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
-    workers.release.set()
-    _job(handle, ctx).future.result(timeout=5)
+    job = _job(handle, ctx)
+    if finished_before_reset:
+        workers.release.set()
+        job.future.result(timeout=5)
     [sent] = _sent(monkeypatch, tmp_path, "/reset", "next")
     assert "<js-reminder>" not in sent
+    if not finished_before_reset:
+        assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", handle=handle, context=ctx)
+        workers.release.set()
+        job.future.result(timeout=5)
+    assert _notes(ctx) == []
+    assert "result of alpha" in subagents.task(action="poll", handle=handle, context=ctx)
 
 
 def test_finished_subagent_tasks_do_not_pile_up(workers, ctx):

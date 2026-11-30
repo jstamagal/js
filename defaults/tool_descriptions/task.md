@@ -135,6 +135,11 @@ Running, watching, stopping and talking to workers:
   runs; once it is done, a line saying what its tree did (how many, how
   each ended, tokens) and the result. `handle="t3.1"` shows one worker in
   detail and the tree beneath it.
+  A well-formed handle that is unknown or has expired returns an unavailable
+  status without using the tool's failure retry budget. Each owner keeps its
+  five most recently completed trees by the last job to finish in each tree.
+  Trees with running workers or results still due for delivery are kept
+  separately.
 - `action="send", handle="t3.1", message="..."`: talk to a worker. A running
   one reads it at its next tool call, or answers it in a further turn before
   it finishes when it makes none. A finished one answers it in a new turn
@@ -152,7 +157,8 @@ Running, watching, stopping and talking to workers:
   you on their own): wait up to N seconds for the target, or until it ends
   if you omit `timeout`. Use 0 for an immediate check. After a positive
   wait, a subagent may spend longer waiting to reacquire its worker slot.
-- `handle` defaults to your most recent running task. You reach the tasks
+- Omit `handle` to use your most recent running task. Blank and malformed
+  handles are errors. You reach the tasks
   you started and everything beneath them; `tasks` and `agent_id` are
   needed only to start one.
 - When a task you have not polled finishes, its result comes to you in a
