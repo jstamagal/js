@@ -168,6 +168,49 @@ def test_program_name_edits_the_buffer_and_returns_it_unsent(tmp_path, monkeypat
     assert dispatched == []
 
 
+def test_editor_argv_prefers_setting_then_visual_then_editor(monkeypatch):
+    monkeypatch.setenv("VISUAL", "visual -f")
+    monkeypatch.setenv("EDITOR", "editor")
+    monkeypatch.setattr(exline.shutil, "which", lambda name: f"/bin/{name}")
+    live = {"EDITOR_PROGRAM": 'configured "two words"'}
+    settings.bind_live_settings(live)
+    assert exline.editor_argv() == ["configured", "two words"]
+    live["EDITOR_PROGRAM"] = ""
+    assert exline.editor_argv() == ["visual", "-f"]
+    monkeypatch.delenv("VISUAL")
+    assert exline.editor_argv() == ["editor"]
+
+
+@pytest.mark.parametrize("missing", range(5))
+def test_editor_argv_probes_path_in_order(monkeypatch, missing):
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.delenv("EDITOR", raising=False)
+    settings.bind_live_settings({})
+    candidates = ["nvim", "vim", "vi", "nano"]
+    seen = []
+
+    def which(name):
+        seen.append(name)
+        return f"/bin/{name}" if name in candidates[missing:] else None
+
+    monkeypatch.setattr(exline.shutil, "which", which)
+    if missing < len(candidates):
+        assert exline.editor_argv() == [f"/bin/{candidates[missing]}"]
+    else:
+        with pytest.raises(ValueError) as error:
+            exline.editor_argv()
+        assert error.value.args[0].message is exline.msgs.EDITOR_NOT_CONFIGURED
+    assert seen == candidates[:missing + 1]
+
+
+def test_invalid_explicit_editor_is_reported_before_launch(monkeypatch):
+    settings.bind_live_settings({"EDITOR_PROGRAM": "missing-editor"})
+    monkeypatch.setattr(exline.shutil, "which", lambda name: None)
+    with pytest.raises(ValueError) as error:
+        exline.editor_argv()
+    assert error.value.args[0].message is exline.msgs.EDITOR_NOT_FOUND
+
+
 def test_e_opens_editor_on_the_buffer_and_returns_it_unsent(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", os.environ["PATH"])
     _program(tmp_path, "fakeed", "p.write_text('written in the editor\\nsecond line\\n')")

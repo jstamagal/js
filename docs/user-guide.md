@@ -482,15 +482,21 @@ newline, and Esc then `:` opens the ex line at the bottom:
 :w [file]      write the buffer (default: the notes directory); it stays, unsent
 :x             send the buffer
 :q [note]      quit
-:e [file]      edit the buffer (or file) in $VISUAL/$EDITOR; it comes back unsent
+:e [file]      edit the buffer (or file) in the editor; it comes back unsent
 :r file        insert a file at the cursor
 :n text        append a timestamped note; never sent to the model
-:n             open the notes file in $EDITOR
+:n             open the notes file in the editor
 :set k v       any js command, without the /
 :nvim          any program on PATH runs on the buffer; it comes back unsent
 ```
 
 Notes and `:w` saves live in `~/.js/home/notes/`.
+
+`/view [N]` opens the last assistant answer (or the answer N back, like
+`/copy [N]`) in the editor. Closing the editor returns to js without sending
+anything or saving edits to the conversation. `/view`, `:e`, and `:n` use
+`EDITOR_PROGRAM` (`JS_EDITOR_PROGRAM`), then `$VISUAL`, then `$EDITOR`, or
+look for `nvim`, `vim`, `vi`, and `nano` on PATH in that order.
 
 A line typed while a turn runs is handled by `STEER_MODE`:
 

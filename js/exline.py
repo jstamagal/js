@@ -1,7 +1,7 @@
 """The `:` ex line of the vi input buffer.
 
 A real ex command does the ex thing to the input buffer: `:w [file]` writes
-it and keeps it, `:x` sends it, `:q` quits, `:e [file]` edits it in $EDITOR
+it and keeps it, `:x` sends it, `:q` quits, `:e [file]` opens it in the editor
 and brings the text back unsent, `:r file` inserts a file, `:n [text]` keeps a
 note. Any other word that names a command runs through the command table
 (`:set model X`). A word that names a program runs that program on the buffer
@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from . import fset, messages as msgs, output, pastes, paths
+from . import fset, messages as msgs, output, pastes, paths, settings
 
 NOTES_FILE = "notes.txt"
 BUFFER_FILE = "buffer.txt"
@@ -36,7 +36,18 @@ class Editor(Protocol):
 
 
 def editor_argv() -> list[str]:
-    return shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi")
+    configured = settings.live_value("EDITOR_PROGRAM") or os.environ.get("VISUAL") or os.environ.get("EDITOR")
+    if configured:
+        argv = shlex.split(configured)
+        if not argv:
+            raise ValueError(msgs.EDITOR_NOT_CONFIGURED.said())
+        if not shutil.which(argv[0]):
+            raise ValueError(msgs.EDITOR_NOT_FOUND.said(program=repr(argv[0])))
+        return argv
+    for name in ("nvim", "vim", "vi", "nano"):
+        if program := shutil.which(name):
+            return [program]
+    raise ValueError(msgs.EDITOR_NOT_CONFIGURED.said())
 
 
 def append_note(text: str) -> Path:
@@ -109,10 +120,11 @@ async def _note(arg: str, editor: Editor, dispatch: Dispatch) -> None:
     if arg:
         append_note(arg)
     else:
+        argv = editor_argv()
         notes = paths.notes_dir() / NOTES_FILE
         notes.parent.mkdir(parents=True, exist_ok=True)
         notes.touch()
-        await editor.run([*editor_argv(), str(notes)])
+        await editor.run([*argv, str(notes)])
 
 
 EX_COMMANDS: dict[str, ExCommand] = {

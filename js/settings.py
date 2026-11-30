@@ -260,6 +260,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("KERNEL_VERBOSITY", "str", group="display"),
     SettingSpec("KERNEL_LINES_MAX", "int", group="display"),
     SettingSpec("EDITING_MODE", "str", group="input"),
+    SettingSpec("EDITOR_PROGRAM", "str", empty=EMPTY_NONE, group="input"),
     SettingSpec("EXIT_ARM_TIMEOUT", "float", group="input"),
     SettingSpec("PASTE_IMAGE_KEY", "str", group="input"),
     SettingSpec("PASTE_COLLAPSE_LINES", "int", group="input"),

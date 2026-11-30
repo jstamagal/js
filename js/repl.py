@@ -1193,6 +1193,10 @@ class Repl:
             windows=windows,
             agents=agents,
         )
+
+        def schedule_on_screen(action) -> None:
+            asyncio.run_coroutine_threadsafe(action, loop)
+
         windows.set_main(scrollback)
         child_windows.attach(app)
         agents.invalidate = app.invalidate
@@ -1221,8 +1225,10 @@ class Repl:
                     _show_resume(state, telemetry, screen.ScreenLive(loop, scrollback, app).width())
                     keepalive_task = loop.create_task(keepalive.run())
                     try:
+                        state.schedule_on_screen = schedule_on_screen
                         await app.run_async()
                     finally:
+                        state.schedule_on_screen = None
                         keepalive_task.cancel()
                         with contextlib.suppress(asyncio.CancelledError):
                             await keepalive_task
