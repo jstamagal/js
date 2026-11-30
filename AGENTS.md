@@ -29,8 +29,7 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
    checkout itself never leaves main: the `js` on PATH runs whatever it has
    checked out.
 4. **`just lint`** before calling it clean. ruff is the gate.
-5. **Whoever makes a branch settles it in the same run.** Before it ends, a
-   reviewer subagent that did not write the change reviews it, the branch is
+5. **Whoever makes a branch settles it in the same run.** Before it ends, the branch is
    merged into main and pushed, and its worktree, local branch, remote branch
    and pull request are removed. Never leave a branch, worktree or pull
    request open for later, whatever made it (a js agent, codex, T3 Code).
@@ -40,6 +39,8 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
    `~/js`, push main to origin, then run `just install` there (it refuses to
    run from a worktree), so the `js` on PATH runs the change and the other
    machines get it with a pull.
+7. **If you edit AGENTS.md, do not commit it immediately.** Have a
+   discussion first.
 
 ## Where the suite runs
 
@@ -121,9 +122,7 @@ code that first writes into it. A home of the layout before (`sessions/`,
 `state/`, `work/`, ... at the top) stops js at start; once a home has the
 current layout (`home.current_layout`), an old-layout directory that comes
 back is removed when empty and named in a warning when it holds files, and
-js starts (`home.settle_strays`); `js migrate`
-(`js/home_migrate.py`, one table of old path to new) moves it, or a project
-`.js/` of that shape, by renames, with a dry run, a journal and `--revert`.
+js starts (`home.settle_strays`).
 
 Stock setup lives in `defaults/`: jsrc, fset, agents, `themes`, tool descriptions,
 skills, help, snippets, secret-patterns and the `js init` templates in `scaffold/`. A file in
@@ -185,10 +184,7 @@ stale page describes, correct or delete the stale text in the same change.
 Existing issues are beads: `bd ready` for open work, `bd show <id>` for the
 spec pointer and acceptance, `bd close <id>` when your work finishes one,
 `bd sync` after a batch. Never `bd delete` a child id (`js-x.N`) — it can
-take the parent epic with it. Do not file new beads. When the user is
-jstamagal, a bug, TODO or follow-up you find goes to a subagent that fixes it
-and lands it on main as Workflow step 5 says: model `claude-opus-5-5`, reasoning `high`, unless
-the user names another. Design docs live in `~/.js/home/`.
+take the parent epic with it. Do not file new beads. Design docs live in `~/.js/home/`.
 `.scratch/` is for a reproduction you are still building, not a backlog.
 Leave `toolsweep-*` artifacts alone unless explicitly asked to clean them up.
 
