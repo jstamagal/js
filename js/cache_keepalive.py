@@ -18,7 +18,8 @@ ends. Refreshing stops when:
 - a refresh reads less than half its prompt from the cache: the replay does
   not match what the provider cached, and every further one would be a write;
 - a refresh fails, or the cache already ran out before one was sent (the
-  machine slept);
+  machine slept). An expired cache still gets its idle compaction at the
+  idle deadline;
 - the model or provider changed, or the history was rewritten.
 
 Only Claude routes are refreshed: the Anthropic wire, and a Claude model
@@ -179,6 +180,7 @@ class CacheKeepalive:
         self._request: CachedRequest | None = None
         self._read_at = 0.0
         self._stopped = True
+        self._expired = False
         self.next_at: float | None = None
         self.refreshes = 0
 
@@ -192,8 +194,11 @@ class CacheKeepalive:
         self._stopped = True
         self.next_at = None
         if reason is not None:
-            self._event("cache_keepalive_stop", reason=reason)
-            self._say(msgs.KEEPALIVE_STOPPED.said(reason=reason))
+            self._report_stop(reason)
+
+    def _report_stop(self, reason: str) -> None:
+        self._event("cache_keepalive_stop", reason=reason)
+        self._say(msgs.KEEPALIVE_STOPPED.said(reason=reason))
 
     def _event(self, name: str, **fields: Any) -> None:
         if self._telemetry is not None:
@@ -210,6 +215,7 @@ class CacheKeepalive:
         if request is not self._request:
             self._request = request
             self._read_at = request.sent_at
+            self._expired = False
             self.refreshes = 0
             reason = not_replayable(request)
             self._stopped = reason is not None
@@ -219,7 +225,7 @@ class CacheKeepalive:
             self.next_at = None
             return
         ttl = int(_settings.knob(live, "COMPACTION_CACHE_TTL") or 0)
-        delay = refresh_delay(ttl)
+        delay = None if self._expired else refresh_delay(ttl)
         self.next_at = self._read_at + delay if delay is not None else None
         now = self._clock()
         idle_max = int(_settings.knob(live, "CACHE_KEEPALIVE_IDLE_MAX") or 0)
@@ -236,7 +242,9 @@ class CacheKeepalive:
             self._end_idle(live, request, now)
             return
         if now >= self._read_at + ttl:
-            self._stop(msgs.KEEPALIVE_WHY_EXPIRED.words(seconds=int(now - self._read_at)))
+            self._expired = True
+            self.next_at = None
+            self._report_stop(msgs.KEEPALIVE_WHY_EXPIRED.words(seconds=int(now - self._read_at)))
             return
         await self._refresh(request, now)
 

@@ -199,11 +199,19 @@ def test_a_failed_refresh_stops_the_refreshing():
     assert len(idle.sent) == 1
 
 
-def test_a_cache_that_ran_out_while_the_machine_slept_is_not_refreshed():
+def test_a_cache_that_expires_during_sleep_still_compacts_at_the_idle_deadline():
     idle = _Idle()
     idle.at(TTL + 60)
     assert idle.sent == []
     assert len(idle.said) == 1
+    assert idle.keepalive.next_at is None
+    idle.at(3599)
+    assert idle.compactions == 0
+    idle.at(3600)
+    assert idle.compactions == 1
+    idle.at(3601)
+    assert idle.compactions == 1
+    assert idle.sent == []
 
 
 def test_a_model_switch_stops_the_refreshing():
@@ -214,14 +222,19 @@ def test_a_model_switch_stops_the_refreshing():
     assert idle.sent == []
 
 
-def test_a_new_turn_starts_a_new_idle_stretch():
+@pytest.mark.parametrize("cache_expired", [False, True])
+def test_a_new_turn_starts_a_new_idle_stretch(cache_expired):
     idle = _Idle(CACHE_KEEPALIVE_IDLE_MAX=600)
-    idle.at(DELAY)
+    if cache_expired:
+        idle.at(TTL + 60)
+    else:
+        idle.at(DELAY)
     idle.at(3 * DELAY)
     assert idle.compactions == 1
+    sent_before = len(idle.sent)
     idle.context.cached_request = _request(sent_at=1000.0 + 1000)
     idle.at(1000 + DELAY)
-    assert len(idle.sent) == 2
+    assert len(idle.sent) == sent_before + 1
     assert idle.sent[-1] is idle.context.cached_request
 
 

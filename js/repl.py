@@ -334,7 +334,11 @@ def _turn_has_progress(messages: list[dict], user_message: dict) -> bool:
     return bool(messages) if index is None else index < len(messages) - 1
 
 
-def _discard_unstarted_turn(cfg: Config, messages: list[dict], user_message: dict) -> None:
+def _discard_unstarted_turn(cfg: Config, messages: list[dict], user_message: dict,
+                            prior_request: cache_keepalive.CachedRequest | None) -> None:
+    context = runtime.T.STOCK_CONTEXT
+    if context.cached_request is not prior_request:
+        cache_keepalive.forget(context)
     index = _turn_user_index(messages, user_message)
     if index is not None:
         del messages[index:]
@@ -407,6 +411,7 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
     the queued reminders ``user_message`` carries; a discarded turn puts
     them back in the queue.
     """
+    prior_request = runtime.T.STOCK_CONTEXT.cached_request
     try:
         before_turn_model = repl_state.model_from_live_settings(state.settings)
         before_turn_provider = repl_state.provider_from_live_settings(state.settings)
@@ -455,7 +460,7 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
         else:
             print()
             msgs.say(msgs.TURN_ABORTED)
-            _discard_unstarted_turn(cfg, state.messages, user_message)
+            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
             _requeue_notes(state, notes)
             M.append_mark(cfg.session_file, "turn_aborted")
         raise
@@ -463,18 +468,19 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
         if _turn_has_progress(state.messages, user_message):
             _persist_turn_messages(turn_cfg, state.messages)
         else:
-            _discard_unstarted_turn(cfg, state.messages, user_message)
+            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
             _requeue_notes(state, notes)
         raise
     except Exception as e:  # noqa: BLE001
         msgs.say(msgs.FAILED, error=network_display.error_text(e))
         if isinstance(e, OSError) and e.errno == errno.ESTALE:
+            cache_keepalive.forget(runtime.T.STOCK_CONTEXT)
             state.messages = M.load_replay_messages(turn_cfg.session_file)
             return
         if _turn_has_progress(state.messages, user_message):
             _persist_turn_messages(turn_cfg, state.messages)
         else:
-            _discard_unstarted_turn(cfg, state.messages, user_message)
+            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
             _requeue_notes(state, notes)
         M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
 
