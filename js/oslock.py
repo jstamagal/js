@@ -244,31 +244,3 @@ def hold_journal(session_file: Path, opened: Iterator | None = None) -> Iterator
 
 # --- who has a path open ---------------------------------------------------------
 
-
-def processes_in(directory: Path) -> list[int]:
-    """The other processes this user can see that have a file or directory
-    under ``directory`` open."""
-    root = os.path.realpath(directory)
-    prefix = root.rstrip("/") + "/"
-    found: list[int] = []
-    own = os.getpid()
-    try:
-        pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
-    except OSError:
-        return found
-    for pid in pids:
-        if pid == own:
-            continue
-        links: list[str] = []
-        with contextlib.suppress(OSError):
-            links = [f"/proc/{pid}/fd/{fd}" for fd in os.listdir(f"/proc/{pid}/fd")]
-        for link in links:
-            try:
-                target = os.readlink(link)
-            except OSError:
-                continue
-            target = target.removesuffix(" (deleted)")
-            if target == root or target.startswith(prefix):
-                found.append(pid)
-                break
-    return found

@@ -1012,17 +1012,6 @@ CLEANUP_DIRS
     absolute or starting with ~. "DIR/*" names each directory in DIR. An
     empty list is each agent's work directory, ~/.js/home/<agent>.
 
-MIGRATE_SCRIPT_DIRS
-    The directories whose scripts `js migrate --dry-run` reads for paths of
-    the home in the layout before etc/ and var/, such as ~/.js/work,
-    ~/.js/logs and ~/.js/sessions: a JSON list, absolute or starting with ~.
-    Each file in them is read, not what is beneath. It reports each with its
-    file and line and changes nothing outside the home.
-
-MIGRATE_INSTRUCTION_FILES
-    The instruction files of other agents that `js migrate --dry-run` reads
-    the same way: a JSON list of files, absolute or starting with ~.
-
 CLEANUP_ARCHIVE_AGE_MAX
     Seconds a piece of work may go unmodified before `js cleanup` moves it
     to the archive with its junk removed. 30 days.

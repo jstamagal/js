@@ -369,10 +369,6 @@ def _main(argv: list[str] | None = None) -> int:
     options_end = dispatch_argv.index("--") if "--" in dispatch_argv else len(dispatch_argv)
     if command is None and "--acp" in dispatch_argv[:options_end]:
         return _run_acp(dispatch_argv)
-    if command == "migrate":
-        # It lays the home out itself, and a dry run changes nothing in it.
-        display_mod.blocking_stdio()
-        return commands.entry(command)(dispatch_argv[1:])
     if (error := _startup(command)) is not None:
         return error
     if command is not None:
@@ -457,14 +453,8 @@ def _main(argv: list[str] | None = None) -> int:
 def _startup(command: str | None = None) -> int | None:
     """Lay out the home and sweep its scratch before a run. A home in the
     layout before etc/ and var/ is neither laid out nor swept, and only
-    `js init` runs in it: js migrate moves it."""
-    from . import home_migrate
-
+    `js init` runs in it."""
     display_mod.blocking_stdio()
-    layer = home_migrate.Layer(_paths.home(), True)
-    if pending := home_migrate.startup_pending(layer):
-        msgs.warn(pending.message, **pending.fields)
-        return 2
     previous = _home.previous_layout()
     if previous:
         _home.note_old_layout()

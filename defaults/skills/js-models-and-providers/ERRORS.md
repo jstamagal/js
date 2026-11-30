@@ -87,7 +87,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | `--list-logins requires --json` | text mode not supported | add `--json` |
 | Key visible in `--list-logins --json` / while typing | `PARANOID_MODE off` (default) | `set PARANOID_MODE on` |
 | `LoginsCorruptError` on save | `logins.toml` is not valid TOML | fix the file by hand; js will not overwrite it |
-| `HOME_PREVIOUS_LAYOUT` and "Not starting" | home still in the layout before `etc/` and `var/` (`~/.js/auth/logins.toml`); the code reads only `~/.js/etc/auth/` | `js migrate --dry-run`, then `js migrate`: it moves `auth/` to `etc/auth/` with the rest, modes kept |
+| `HOME_PREVIOUS_LAYOUT` and "Not starting" | home still in the layout before `etc/` and `var/` (`~/.js/auth/logins.toml`); the code reads only `~/.js/etc/auth/` | js does not read that home; `js init -b` starts a new one, whose logins go in `etc/auth/` |
 | 400 on the effort word | endpoint does not serve it; the word went out as typed (unknown family, or no provider) | `-r` with a served level; add the family to `reasoning._FAMILY_EFFORTS` |
 | `off` on Claude 5.5+ still thinks | `disabled` is a 400 there; js sends effort `low` | expected; use `low` |
 | 400 with `THINKING_BUDGET` on Claude 4.7+ | budgets are rejected there | unset `THINKING_BUDGET`, use `-r` |

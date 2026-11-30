@@ -1112,9 +1112,6 @@ INIT_HOME_DELETE_ASK = Message("Delete {path}? [y/N] ", banner=False)
 INIT_HOME_KEPT = Message("Kept {moved}.")
 INIT_HOME_ARCHIVE_FAILED = Message("tar did not finish {path}: {error}. {moved} is as it was.")
 INIT_HOME_REMOVE_FAILED = Message("Removing {moved} stopped: {error}")
-INIT_HOME_HELD = Message("a js process holds it")
-INIT_HOME_CHAT_HELD = Message("chat {chat} is in use")
-INIT_HOME_OPEN_BY = Message("processes {pids} have files in it open")
 INIT_TEMPLATE_MISSING = Message("Scaffold template missing: {path}")
 INIT_AGENT_EXISTS = Message("Agent {agent} already exists at {path}; nothing made.")
 INIT_AGENT_SHADOWS_STOCK = Message("Agent {agent} shadows the stock agent of that name.")
@@ -1429,130 +1426,18 @@ URLLIB_FALLBACK = Message(
 # --- The home ------------------------------------------------------------------
 
 HOME_OLD_LAYOUT = Message("{home} has sessions in the old layout, which js no longer reads.")
-HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}. "
-                              "js migrate moves the link there.")
-HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js no longer reads: {dirs}. "
-                               "js migrate --dry-run lists what moving it does, js migrate moves it, "
-                               "and js init -b starts a new home instead.")
-HOME_PREVIOUS_LAYOUT_STOP = Message("Not starting: js reads {home} once it is migrated.")
+HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}.")
+HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js does not read: {dirs}. "
+                               "js init -b starts a new home instead.")
+HOME_PREVIOUS_LAYOUT_STOP = Message("Not starting: js does not read {home}.")
 # Old-layout directories with files in them, in a home of the current layout.
 HOME_STRAY_DIRS = Message("js starts, but does not read the files in {dirs}: {what} of the layout before etc/ and "
-                          "var/, in a home of the current one. js migrate files them where they go now.")
+                          "var/, in a home of the current one.")
 PROJECT_OLD_SHAPE = Message("{layer} is in the shape before etc/ and lib/; js does not read its agents, skills, "
-                            "commands or toolbox there. js migrate {project} moves them.")
-INIT_HOME_PREVIOUS_LAYOUT = Message("Not laying out {home}: it is in the layout before etc/ and var/. js migrate "
-                                    "moves it into this one, and js init -b starts a new home instead.")
+                            "commands or toolbox there.")
+INIT_HOME_PREVIOUS_LAYOUT = Message("Not laying out {home}: it is in the layout before etc/ and var/, which js does "
+                                    "not read. js init -b starts a new home instead.")
 
-# --- js migrate ------------------------------------------------------------------
-
-COMMAND_MIGRATE = Message("Move a home or project .js/ of the layout before etc/, lib/ and var/ into this one; "
-                          "--revert puts it back.", banner=False)
-MIGRATE_DESCRIPTION = Message(
-    "Move the js home, or the project .js/ in DIR, from the layout before etc/, lib/ and var/ into the current "
-    "one: every directory by one rename, never a copy, symlinks and hard links as they are; the paths jsrc, "
-    "agent, skill and tool files, chats' workspace records, git worktree pointers and the session index name, "
-    "rewritten to match. Nothing is deleted: what stands in the way is set aside, and the journal in "
-    "var/lib/migrate keeps the plan and each rewritten file as it was. Refused while the home is in use. "
-    "Run it again to finish one that stopped.")
-MIGRATE_OPT_LAYER = Message("A project directory, or its .js/, to migrate instead of the home.")
-MIGRATE_OPT_DRY_RUN = Message("Print every move and rewrite, and what is left as it is, and change nothing.")
-MIGRATE_OPT_REVERT = Message("Undo the last migration of the home or of DIR, last step first.")
-MIGRATE_NOT_A_LAYER = Message("{directory} holds no .js/ to migrate.")
-MIGRATE_CURRENT = Message("{layer} is in the current layout; nothing to move.")
-MIGRATE_DRY_HEAD = Message("Dry run of migrating {layer}; nothing is changed.")
-MIGRATE_HEAD = Message("Migrating {layer}; journal {journal}")
-MIGRATE_WOULD_RESUME = Message("A migration stopped with {count} steps to go; a run finishes it first, from {journal}:")
-MIGRATE_STARTUP_PENDING = Message("Not starting: a migration of {layer} stopped. Run {command} to finish it.")
-MIGRATE_STARTUP_RECOVERY = Message("Not starting: a migration of {layer} needs recovery. {reason}")
-MIGRATE_REVERT_PENDING = Message("Revert of {layer} is unfinished. Run js migrate --revert to continue it.")
-MIGRATE_RESUMING = Message("Finishing the migration that stopped, from {journal}")
-MIGRATE_STEP_MOVE = Message("move     {path}  ->  {target}", banner=False)
-MIGRATE_STEP_MOVE_EMPTY = Message("move     {path}  ->  {target}  in place of the empty one", banner=False)
-MIGRATE_STEP_ASIDE = Message("aside    {path}  ->  {target}", banner=False)
-MIGRATE_STEP_MKDIR = Message("mkdir    {path}", banner=False)
-MIGRATE_STEP_RMDIR = Message("rmdir    {path}", banner=False)
-MIGRATE_STEP_LINK = Message("link     {path} -> {target}", banner=False)
-MIGRATE_STEP_RELINK = Message("relink   {path}: {before}  ->  {target}", banner=False)
-MIGRATE_STEP_REWRITE = Message("rewrite  {path}", banner=False)
-MIGRATE_STEP_EDIT = Message("           {line}: {old}  ->  {new}", banner=False)
-MIGRATE_STEP_INDEX = Message("index    {path}: session paths {before}  ->  {target}", banner=False)
-MIGRATE_STEP_UNKNOWN = Message("{kind}  {path}", banner=False)
-MIGRATE_UNDO = Message("undo     {line}", banner=False)
-MIGRATE_LEFT = Message("left     {path}: {why}", banner=False)
-MIGRATE_BLOCKED = Message("blocked  {path}: {why}", banner=False)
-MIGRATE_WHY_UNKNOWN = Message("not part of either layout; left where it is")
-MIGRATE_WHY_PROJECT_UNKNOWN = Message("js reads nothing of this from a project .js/; left where it is")
-MIGRATE_WHY_MOUNT = Message("a mount point, which a rename cannot move")
-MIGRATE_WHY_DEVICE = Message("on another filesystem than {target}, so a rename cannot move it")
-MIGRATE_WHY_LARGE = Message("larger than {size} bytes, so not searched for old paths")
-MIGRATE_WHY_REFERENCE = Message("line {line} names {reference}, which has no one place now; left as written")
-MIGRATE_WHY_VENV = Message("a Python virtual environment, moved; its scripts name the old path, so build it again")
-MIGRATE_WHY_THEME = Message("fset THEME {name} names a theme in neither etc/themes nor the stock themes")
-MIGRATE_WORKING_IN = Message("processes {pids} are working in it")
-MIGRATE_FAIL_CHANGED = Message("it changed since the plan was made")
-MIGRATE_FAIL_TAKEN = Message("{path} is taken")
-MIGRATE_FAIL_GONE = Message("{path} is gone")
-MIGRATE_FAIL_NOT_EMPTY = Message("{path} is not empty")
-MIGRATE_FAIL_KIND = Message("no such step: {kind}")
-MIGRATE_REWRITE_UNRESOLVED = Message(
-    "The file matches neither version in the plan. Compare it with {backup} before retrying.")
-MIGRATE_INDEX_PATH = Message("The session index path crosses a symlink or leaves the home: {path}.")
-MIGRATE_INDEX_ORPHAN = Message("Set aside {path}: it has no legacy database and would join a different session index.")
-MIGRATE_DESTINATION_DIRECTORY = Message("The destination crosses {path}, which is not a real directory.")
-MIGRATE_RESUME_UNTRACKED = Message(
-    "The journal cannot verify the earlier move to {path}. Run js migrate --revert, "
-    "restoring verified originals where requested, then run js migrate again")
-MIGRATE_PLAN_UNTRACKED = Message(
-    "The journal cannot verify the planned move from {source} to {target}. Run js migrate --revert, "
-    "restoring verified originals where requested, then run js migrate again")
-MIGRATE_MOVE_CHANGED = Message("The file identity at {path} changed. Set the replacement aside and restore the original before retrying")
-MIGRATE_MOVE_UNTRACKED = Message(
-    "The journal cannot verify what moved from {source} to {target}. Set any replacement aside, restore the verified original "
-    "to {source}, then run js migrate --revert before starting a fresh migration")
-MIGRATE_HANDLE_UNAVAILABLE = Message("The filesystem cannot provide a stable file handle for {path}")
-MIGRATE_ASIDE_SOURCE = Message("the displaced entry has no on-disk source to verify")
-MIGRATE_ASIDE_UNTRACKED = Message(
-    "The journal cannot verify displaced data at {path}. Run js migrate --revert and restore verified originals where requested")
-MIGRATE_INDEX_CONTENT_PROOF = Message("the cache is kept byte-for-byte when the filesystem provides content evidence only")
-MIGRATE_FALLBACK_INTERRUPTED = Message(
-    "This filesystem uses directory snapshots. A previous migration attempt may have moved files. "
-    "Run js migrate --revert, restoring verified originals where requested, then run js migrate again")
-MIGRATE_FALLBACK_SEAL_CHANGED = Message(
-    "The directory at {path} no longer matches the completed migration. Restore the verified directory at that path "
-    "before retrying js migrate --revert")
-MIGRATE_FALLBACK_REVERT = Message(
-    "The journal cannot verify the directory at {path}. Compare it with your backup, restore the verified original to "
-    "{source}, and retry js migrate --revert")
-MIGRATE_INDEX_IDENTITY = Message("Left session index {path} as it is because its journal cannot verify the database identity.")
-MIGRATE_INDEX_BACKUP_UNVERIFIED = Message(
-    "The journal cannot verify the database in {backup}. Restore the verified index and its sidecars to {path}, "
-    "then retry with the backup directory empty")
-MIGRATE_INDEX_UNTRACKED = Message("Left session index {path} as it is because its journal has no record of its changes.")
-MIGRATE_INDEX_ASIDE = Message("Set aside the unreadable session index {path} in {backup}: {why}.")
-MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}.")
-MIGRATE_IN_USE = Message("Not migrating {layer}: {reason}.")
-MIGRATE_REFUSED_BLOCKED = Message("Not migrating {layer}: {count} blocked paths are listed above")
-MIGRATE_WOULD_REFUSE = Message("A run now would refuse: {reason}.")
-# The end of a dry run: old-layout paths of the home named outside it.
-MIGRATE_OUTSIDE_HEAD = Message("{count} references outside {layer} name it in the layout before; js migrate changes "
-                               "nothing outside the home, so each needs an edit there (MIGRATE_SCRIPT_DIRS and "
-                               "MIGRATE_INSTRUCTION_FILES say where it looks):")
-MIGRATE_OUTSIDE_REFERENCE = Message("{path}:{line}: {old} is {new} now", banner=False)
-MIGRATE_OUTSIDE_REFERENCE_UNMAPPED = Message("{path}:{line}: {old}, which the current layout has no place for",
-                                             banner=False)
-MIGRATE_OUTSIDE_NONE = Message("No script or instruction file outside {layer} names it in the layout before "
-                               "(MIGRATE_SCRIPT_DIRS, MIGRATE_INSTRUCTION_FILES).")
-MIGRATE_DRY_SUMMARY = Message("Would make {moves} moves and set {asides} aside, {rewrites} rewrites, {relinks} "
-                              "relinks and {others} other steps; {left} left as they are, {blocked} blocked.")
-MIGRATE_DONE = Message("Migrated {layer}: {moves} moves, {asides} set aside, {rewrites} rewrites, {relinks} "
-                       "relinks, {others} other steps. The journal, with what was set aside and each rewritten "
-                       "file as it was, is {journal}; js migrate --revert puts it back.")
-MIGRATE_AGAIN = Message("{layer} still has something of the layout before, which came while it moved; "
-                        "js migrate again places it.")
-MIGRATE_NOTHING_TO_REVERT = Message("No migration of {layer} to revert.")
-MIGRATE_REVERT_DRY_HEAD = Message("Dry run of reverting the migration of {layer} in {journal}; nothing is changed.")
-MIGRATE_UNDO_LEFT = Message("Left {path}: {why}.")
-MIGRATE_REVERTED = Message("Reverted the migration of {layer} in {journal}; {left} steps left as they are.")
 ROTATE_OLD_LAYOUT = Message("Not rotating: {home} is in a layout js no longer reads, which js leaves as it is.")
 CLEANUP_RUNNING = Message("Another js cleanup is still running on {area}")
 CLEANUP_OLD_LAYOUT = Message("Not cleaning {directory}: {home} is in a layout js no longer reads, which js leaves as it is.")

@@ -159,8 +159,7 @@ them: bare selectors become `NAME:eager`, `reasoning_effort` becomes
 entry is kept when it is a `tag:` entry, a glob that matches at least one
 tool, or a name that is a tool or an agent in the repo prompts, the global
 agents dir or a root given on the command line. The same pass drops dead
-entries from agents that already have `agent.yaml`. The ~/.js home migration
-runs this conversion on every agent it moves (`js/agent_migration.py`).
+entries from agents that already have `agent.yaml`.
 
 ### Per-model surfaces: `models:` and `TOOL_PROFILES`
 

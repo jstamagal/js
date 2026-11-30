@@ -30,7 +30,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import home as home_mod, messages as msgs, oslock, paths, session_store
+from . import home as home_mod, messages as msgs, oslock, paths
 
 
 @dataclass
@@ -86,21 +86,6 @@ def backup_name(home: Path, tarballs: Path | None = None, today: datetime.date |
 def tarball_name(moved: Path, directory: Path) -> Path:
     """The tarball of the moved home ``moved`` in ``directory``."""
     return directory / f"{moved.name}.tar.gz"
-
-
-def in_use(home: Path) -> str | None:
-    """What keeps ``home`` from being moved, or None: a chat in it a process
-    holds (`oslock.locked`, a swarm member waiting on its bus included), or
-    another process with a file under it open (a js of the layout before,
-    which holds no lock). Asked under the home's exclusive hold, so no chat
-    starts while it is asked and the home is moved."""
-    # A home of the layout before var/ keeps its chats in sessions/.
-    for root in (home / "var" / "sessions", home / "sessions"):
-        for session in session_store.chats(root=root):
-            if oslock.locked(session_store.chat_of(session)):
-                return msgs.INIT_HOME_CHAT_HELD.text(chat=session_store.chat_of(session))
-    others = oslock.processes_in(home)
-    return msgs.INIT_HOME_OPEN_BY.text(pids=", ".join(str(pid) for pid in others)) if others else None
 
 
 def _made(laid: Laid) -> str:

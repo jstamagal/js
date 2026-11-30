@@ -37,7 +37,7 @@ persists each completed turn.
 | Module | Responsibility |
 | --- | --- |
 | `js/cli.py` | `main`: a command when the first argument names one, else the run's setup, the mode picker, reading stdin into the prompt, `--compact` and `--commit` dispatch |
-| `js/commands.py` | the commands (`COMMANDS`): `generate`, `init`, `migrate`, `rotate`, `cleanup`, `schedule`, `expand`, `demo`, each a first argument naming the module whose `main(argv)` takes the rest, with its own parser and `--help`; the list `js --help` shows |
+| `js/commands.py` | the commands (`COMMANDS`): `generate`, `init`, `rotate`, `cleanup`, `schedule`, `expand`, `demo`, each a first argument naming the module whose `main(argv)` takes the rest, with its own parser and `--help`; the list `js --help` shows |
 | `js/prompt_run.py` | the `-p` run (`run`): its steps from the prompt to the printed answer, its `on` handlers, its stats, the Continue line (`say_continue`) |
 | `js/command_line.py` | the argument parser, and argv read the way it reads it |
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |

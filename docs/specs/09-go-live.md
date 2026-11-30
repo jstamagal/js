@@ -1,6 +1,6 @@
 # Getting today's work live
 
-Historical deployment checklist. For the current procedure, see [Moving a home](../configuration-and-sessions.md#moving-a-home-of-the-layout-before-js-migrate).
+Historical deployment checklist. It has been carried out: every home it was for is in the current layout.
 
 **State before consolidation on 2026-11-29:** nothing is merged to main or installed. `~/js` is held on commit `90b58261`. The home `~/.js` is in the old layout.
 
@@ -13,7 +13,7 @@ Current main (`origin/main`, c66e9146) moved the home to `etc/`, `lib/`, `var/` 
 | Branch | What |
 |---|---|
 | `integration` (PR #175) | fourteen branches merged; full suite 8,244 passed; independently reviewed, verdict "safe to make main" |
-| in it | subagent display, redraw cost, long-chat speed, windows, subagent tree and `/agents`, subagent defaults, live settings, agent catalog, message wording, `js expand`, `js migrate`, colour spelling, tool-row states, setting choices |
+| in it | subagent display, redraw cost, long-chat speed, windows, subagent tree and `/agents`, subagent defaults, live settings, agent catalog, message wording, `js expand`, colour spelling, tool-row states, setting choices |
 | `agent-skills-clean` | eight stock skills documenting js for agents |
 | `render-gallery` | the demo window, to be renamed `/demo` |
 | `remove-harnessbench` | old benchmark deleted |
@@ -35,22 +35,11 @@ The `release` branch is to make js tolerate that; the scripts and the forge file
    and any remaining processes using `~/.js`, and leave shells outside it.
    Only then update the live checkout with
    `cd ~/js && git checkout main && git pull && just install`.
-3. `js migrate --dry-run | less`. Read the full output for refusals and active js processes before applying. The external-path report can follow a refusal even when the dry run exits successfully. The archived November 29 run reported zero blocked moves and an active js process. Run a fresh check after stopping the chats.
-4. `js migrate` moves the selected home to the new layout. `js migrate DIR`
-   targets the project's `.js/` when DIR names a project or its layer.
-   Along with moves, migration creates directories and links, sets conflicting
-   entries aside in its journal, relinks symlinks, and rewrites recognized
-   paths in configuration, saved tools, workspace records and Git worktree
-   pointers. It also updates paths in the home session index. The dry run
-   shows the planned operations and reports items left for manual attention.
-   `js migrate --revert` uses the newest unreverted journal for that layer and
-   attempts to undo its steps in reverse. Occupied paths and edited rewrites
-   can be left in place, with reported leftovers and a nonzero exit. Revert
-   covers journaled layout changes only.
-5. Point the eight launchers at `~/.js/var/log` and fix the old workspace path
+3. Move the home into the new layout.
+4. Point the eight launchers at `~/.js/var/log` and fix the old workspace path
    in `~/.forge/AGENTS.md`.
-6. `just sync` in each worktree still in use (their Python environments have the old path baked in).
-7. Check: `js --list-agents`, `js --list-sessions --json`, resume a chat.
+5. `just sync` in each worktree still in use (their Python environments have the old path baked in).
+6. Check: `js --list-agents`, `js --list-sessions --json`, resume a chat.
 
 The separate `js --migrate-config` flag converts a legacy home
 `config.toml` to `jsrc` and refuses to overwrite an existing `jsrc`.

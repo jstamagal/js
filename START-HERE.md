@@ -1,6 +1,6 @@
 # START HERE: state of the js work, 2026-11-29
 
-Historical handoff from before the release merge. The holds, branch names, and PR states below describe that point in time. Current migration instructions are in [Configuration and sessions](docs/configuration-and-sessions.md#moving-a-home-of-the-layout-before-js-migrate).
+Historical handoff from before the release merge. The holds, branch names, and PR states below describe that point in time.
 
 ## Do not
 
@@ -60,9 +60,8 @@ Before the pull, remove the untracked copies of `START-HERE.md` and
 `ORCHESTRATOR.md` from `~/js` (the pull brings the tracked ones). Steps are in
 `docs/specs/09-go-live.md`: merge release to main, wait for active agents
 to finish and stop the chats and other processes using `~/.js`, then pull
-and `just install` in `~/js`. Run `js migrate --dry-run` then `js migrate`,
-fix the eight launchers
-and `~/.forge/AGENTS.md`, `just sync` in the worktrees.
+and `just install` in `~/js`. Move the home into the new layout, fix the eight
+launchers and `~/.forge/AGENTS.md`, `just sync` in the worktrees.
 
 ## Not built, specified in `docs/specs/`
 

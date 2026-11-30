@@ -71,8 +71,8 @@ The command line, blasted with every way js is started and every command:
 - `-p`, pipes, `--json`, `--json-stream`, with a scripted model: start to
   answer, with the model time taken out;
 - every flag and every `js` command, each against a prepared home (the
-  listings, `js expand`, `js migrate --dry-run`, `js init`, `js rotate`,
-  `js demo`, and the rest);
+  listings, `js expand`, `js init`, `js rotate`, `js demo`, and the
+  rest);
 - starting the REPL to its first prompt; resuming a standard chat and a deep
   one.
 

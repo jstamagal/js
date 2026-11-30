@@ -1,6 +1,6 @@
 # One table for `js` commands and `/commands`
 
-**State:** agreed in principle. Not built, apart from `/agent` and `js expand`, `js migrate`, `js demo` on today's branches.
+**State:** agreed in principle. Not built, apart from `/agent` and `js expand`, `js demo` on today's branches.
 
 ## The rule
 
@@ -21,7 +21,7 @@ If a flag replaces the chat with a different job, it is a command. If it adjusts
 | `--bench AGENT` | `js bench AGENT` |
 | `--commit` | `js commit` |
 | `--acp` | `js acp` |
-| `--migrate-config` | Proposed under `js migrate`. Today the flag converts legacy TOML to jsrc. The existing `js migrate [DIR]` handles layout migration. How the command would select config conversion is open. |
+| `--migrate-config` | Open. Today the flag converts legacy TOML to jsrc. |
 
 Stay flags: `-p`, `--agent`, `--model`, `-r`, `-C`, `--session`, `--json`, `--json-stream`, sampling. Per the repo's rule, replaced flags are removed, not kept as aliases.
 

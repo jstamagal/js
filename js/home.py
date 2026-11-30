@@ -3,7 +3,7 @@ or a project `.js/` around the run, is in a layout js no longer reads: the
 one before `etc/` and `var/`, and, for sessions, the one before one directory
 per chat.
 
-A home migrated, or whose `var/` holds records, is of the current layout
+A home whose `var/` holds records is of the current layout
 (`current_layout`), whatever else is in it: a directory of the layout before
 that appears in it again (other programs still write to `~/.js/work` and
 `~/.js/logs`) is removed at start when it is empty (`settle_strays`), and
@@ -12,9 +12,7 @@ layout before and not the current layout is of that layout
 (`previous_layout`), and js does not start in it.
 
 Nothing here moves or rewrites anything else in the home, and nothing
-removes a file; `js migrate` (`js.home_migrate`) moves a home or project
-`.js/` of the layout before `etc/` and `var/` into the current one, and
-files what a stray directory holds.
+removes a file.
 """
 
 from __future__ import annotations
@@ -84,40 +82,14 @@ def old_dirs(home: Path | None = None) -> list[str]:
 
 
 # What `var/` holds that says nothing of the layout: a cache any run may
-# write, and the journals of `js migrate`, read on their own.
+# write, and the journals of a home migration.
 _NOT_RECORDS = ("cache", "lib/migrate")
 
 
-def _migrated(home: Path) -> bool | None:
-    """How the newest `js migrate` of ``home`` itself stands: True when it
-    is complete, False when it stopped part way, None when there is none or
-    it was reverted."""
-    from . import home_migrate
-
-    root = home / home_migrate.JOURNAL_ROOT
-    try:
-        entries = sorted((entry.name for entry in os.scandir(root) if entry.is_dir()), reverse=True)
-    except OSError:
-        return None
-    for name in entries:
-        journal = home_migrate.read_journal(root / name)
-        if journal is None or not journal.layer.is_home or os.path.realpath(journal.layer.root) != os.path.realpath(home):
-            continue
-        if journal.reverted:
-            return None
-        return journal.complete
-    return None
-
-
 def current_layout(home: Path | None = None) -> bool:
-    """Whether ``home`` has the current layout: its newest migration is
-    complete, or, with none, its `var/` holds a record (a file outside
-    `var/cache/` and `var/lib/migrate/`). A migration that stopped part way
-    leaves the home in the layout before until `js migrate` finishes it."""
+    """Whether ``home`` has the current layout: its `var/` holds a record (a
+    file outside `var/cache/` and `var/lib/migrate/`)."""
     home = paths.home() if home is None else home
-    migrated = _migrated(home)
-    if migrated is not None:
-        return migrated
     var = home / "var"
     if not var.is_dir() or var.is_symlink():
         return False
@@ -193,4 +165,4 @@ def note_old_layout(strays: list[str] | None = None) -> None:
     for link, target in elsewhere_links():
         msgs.warn(msgs.HOME_LINK_ELSEWHERE, link=link, target=target, layout=paths.home() / dict(paths.LAYER_LINKS)[link.name])
     for layer in paths.old_shape_layers():
-        msgs.warn(msgs.PROJECT_OLD_SHAPE, layer=layer, project=layer.parent)
+        msgs.warn(msgs.PROJECT_OLD_SHAPE, layer=layer)

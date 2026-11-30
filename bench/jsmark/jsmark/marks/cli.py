@@ -74,7 +74,6 @@ class Setup:
     root: Path
     full: Path
     empty: Path
-    legacy: Path
     user: Path
     project: Path
     repo: Path
@@ -92,7 +91,7 @@ class CliCase:
     stdin: str | None = None
     exits: tuple[int, ...] = (0,)
     contains: str = ""
-    home: str = "full"           # full, empty, legacy: a copy of that template for the case
+    home: str = "full"           # full, empty: a copy of that template for the case
     # A fresh copy of the home each sample, for a case that changes the home
     # (its config, its catalog, its layout) or resumes one of its chats, so no
     # case sees another's changes or waits on another's lock. A run that only
@@ -304,18 +303,6 @@ def command_cases() -> list[CliCase]:
     ]
     out += init_agent_cases()
     out += demo_cases()
-    # js migrate
-    out += [
-        CliCase(T, "migrate-dry-run", P("migrate", "--dry-run"), home="legacy", copy_home=True),
-        CliCase(T, "migrate-dry-run-short", P("migrate", "-n"), home="legacy", copy_home=True),
-        CliCase(T, "migrate", P("migrate"), home="legacy", copy_home=True),
-        CliCase(T, "migrate-revert", P("migrate", "--revert"), home="legacy", copy_home=True, exits=(0, 1, 2),
-                prepare=lambda s, slot, home, cwd: _js(s, slot, home, ["migrate"])),
-        CliCase(T, "migrate-layer", lambda s, slot, home: ["migrate", "--dry-run", str(home)], home="legacy",
-                copy_home=True),
-        CliCase(T, "migrate-current", P("migrate", "--dry-run")),
-        CliCase(T, "migrate-help", P("migrate", "--help")),
-    ]
     # js rotate
     out += [
         CliCase(T, "rotate-dry-run", P("rotate", "--dry-run"), copy_home=True),
@@ -619,7 +606,7 @@ def prepare(bench, root: Path) -> Setup:
     empty = homes.make_home(root / "home-empty", bench.python)
     full = homes.make_home(root / "home-full", bench.python)
     (full / "jsrc.jsmark").write_text("set TOOLS_DISPLAY 2\n")
-    setup = Setup(bench, root, full, empty, root / "home-legacy", user, project, repo, files, stubs, models_dev)
+    setup = Setup(bench, root, full, empty, user, project, repo, files, stubs, models_dev)
     env = homes.child_env(bench.js_root, full, user)
     for which in ("standard", "deep"):
         chat.install(bench.python, env, full, project, f"jsmark-{which}", which)
@@ -650,17 +637,7 @@ def prepare(bench, root: Path) -> Setup:
             raise RuntimeError(f"could not make the --session-key chat: {done.stderr[-500:]}")
         name = words[words.index("--session") + 1]
         shutil.copyfile(_chat_path(setup, full, f"jsmark-{which}"), _chat_path(setup, full, name))
-    # a home of the layout before: top-level sessions/, state/, work/
-    legacy = setup.legacy
-    if not legacy.exists():
-        legacy.mkdir()
-        (legacy / "jsrc").write_text(homes.jsrc(bench.python))
-        for sub in ("sessions/old-project/chat-1", "state", "work/defaultagent", "agents/legacy-agent"):
-            (legacy / sub).mkdir(parents=True, exist_ok=True)
-        (legacy / "sessions" / "old-project" / "chat-1" / "session.jsonl").write_bytes(
-            _chat_path(setup, full, "jsmark-standard").read_bytes())
-        (legacy / "agents" / "legacy-agent" / "01-prompt.md").write_text("legacy agent\n")
-    for template in (full, empty, legacy):
+    for template in (full, empty):
         pristine = _pristine(template)
         if pristine.exists():
             shutil.rmtree(pristine)
@@ -675,7 +652,7 @@ def _pristine(template: Path) -> Path:
 
 
 def _home_for(s: Setup, case: CliCase, slot: Slot) -> Path:
-    template = {"full": s.full, "empty": s.empty, "legacy": s.legacy}[case.home]
+    template = {"full": s.full, "empty": s.empty}[case.home]
     if not case.copy_home:
         return template
     copy = slot.fresh("home")
@@ -820,7 +797,7 @@ def listing(bench) -> dict:
         if hasattr(mod, "agent_parser"):
             options[f"{name} agent"] = [s for a in mod.agent_parser()._actions for s in a.option_strings]
     _ = generate_cli
-    fake_setup = Setup(bench, Path("/S"), Path("/S/full"), Path("/S/empty"), Path("/S/legacy"), Path("/S/user"),
+    fake_setup = Setup(bench, Path("/S"), Path("/S/full"), Path("/S/empty"), Path("/S/user"),
                        Path("/S/project"), Path("/S/repo"), Path("/S/files"), Path("/S/stubs"), Path("/S/m.json"))
     cases = []
     with tempfile.TemporaryDirectory(prefix="jsmark-listing-") as work:
