@@ -130,14 +130,14 @@ def _serialized(lines: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _write_lines(path: Path, lines: list[str]) -> None:
+def _write_lines(path: Path, lines: list[str], *, encoding: str) -> None:
     path = path.resolve(strict=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     os.close(fd)
     staging = Path(name)
     try:
-        staging.write_text(_serialized(lines), encoding="utf-8")
+        staging.write_text(_serialized(lines), encoding=encoding)
         if path.exists():
             staging.chmod(path.stat().st_mode & 0o7777)
         os.replace(staging, path)
@@ -214,7 +214,9 @@ def _save_settings_to_jsrc(path: Path, settings: dict, keys: list[str], fset_nam
         unsets[FSET_KEY + name] = f"fset -{name}"
         wanted[FSET_KEY + name] = (f"fset {name} {jsrc_text(name, entries[name])}"
                                    if name in entries else None)
-    existing = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    encoding = "utf-8-sig" if text.startswith("\ufeff") else "utf-8"
+    existing = text.removeprefix("\ufeff").splitlines()
     lines, changed = _edited_jsrc_lines(existing, wanted, extra_lines, unsets)
 
     loaded, loaded_entries = _reloaded(path, _serialized(lines))
@@ -228,5 +230,5 @@ def _save_settings_to_jsrc(path: Path, settings: dict, keys: list[str], fset_nam
         if loaded_entries.get(name) != entries.get(name):
             tail.append(wanted[FSET_KEY + name] or unsets[FSET_KEY + name])
     if changed or tail:
-        _write_lines(path, lines + tail)
+        _write_lines(path, lines + tail, encoding=encoding)
     return changed + len(tail)

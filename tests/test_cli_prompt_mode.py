@@ -1736,3 +1736,50 @@ def test_a_tools_entry_naming_no_tool_exits_2_before_any_request(monkeypatch, tm
     assert cli.main([*extra, "--tools", "read,nosuchtool", "-n", "-p", "hi"]) == 2
     assert requests == []
     assert "nosuchtool" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_named_no_save_keeps_chat_logs_intact(monkeypatch, tmp_path, interactive):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JS_DEBUG_LOG", "on")
+    monkeypatch.setenv("JS_TRANSCRIPT_LOG", "on")
+    monkeypatch.setattr(runtime.model_client, "stream_model_async",
+                        lambda **kwargs: _fake_stream_result("answer"))
+    assert js(monkeypatch, "--session", "saved", "-p", "original question") == 0
+    home = tmp_path / ".js"
+    session, = (home / "var" / "sessions").rglob("session.jsonl")
+    before = {file: file.read_bytes() for file in (
+        session, session.with_name(_paths.EVENTS_LOG), session.with_name(_paths.SCREEN_LOG),
+    )}
+
+    args = ("--session", "saved", "--no-save")
+    if interactive:
+        assert type_into_js(monkeypatch, ["disposable question"], *args) == 0
+    else:
+        assert js(monkeypatch, *args, "-p", "disposable question") == 0
+
+    assert {file: file.read_bytes() for file in before} == before
+    debug, = (home / "var" / "log").rglob(_paths.EVENTS_LOG)
+    assert debug.stat().st_size > 0
+    transcript, = (home / "var" / "log" / "transcript").rglob("*.log")
+    assert transcript.stat().st_size > 0
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_reports_settings_load_diagnostics_once(monkeypatch, tmp_path, capsys, interactive):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / ".js"
+    home.mkdir()
+    (home / "jsrc").write_text("load missing-settings.rc\n", encoding="utf-8")
+    monkeypatch.setattr(runtime.model_client, "stream_model_async",
+                        lambda **kwargs: _fake_stream_result("answer"))
+
+    if interactive:
+        assert type_into_js(monkeypatch, [], "--no-save") == 0
+    else:
+        assert js(monkeypatch, "--no-save", "-p", "question") == 0
+
+    output = capsys.readouterr()
+    if not interactive:
+        assert output.out == "answer\n"
+    assert (output.out + output.err).count(str(home / "missing-settings.rc")) == 1

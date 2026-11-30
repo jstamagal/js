@@ -341,3 +341,17 @@ def test_loading_a_jsrc_with_old_names_leaves_it_as_written(tmp_path):
     setting_layers.collect_settings(config_paths=[path], env={})
     assert path.read_text() == original
     assert list(tmp_path.glob("jsrc.*")) == []
+
+
+def test_save_resets_the_first_setting_in_a_bom_prefixed_jsrc(tmp_path):
+    path = tmp_path / "jsrc"
+    path.write_text("set FETCH_TIMEOUT 19\nset TURN_ROUNDS_MAX 17\n", encoding="utf-8-sig")
+    assert setting_layers.collect_settings([path], env={})["FETCH_TIMEOUT"] == 19
+
+    stock = settings.seed_defaults()
+    jsrc_save.save_settings_to_jsrc(path, stock, keys=["FETCH_TIMEOUT"])
+
+    loaded = setting_layers.collect_settings([path], env={})
+    assert loaded["FETCH_TIMEOUT"] == stock["FETCH_TIMEOUT"]
+    assert loaded["TURN_ROUNDS_MAX"] == 17
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf")
