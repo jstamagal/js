@@ -39,7 +39,7 @@ class Overrides:
 
 def _payload(agent: str, cfg: config.Config, directories: tuple[Path, ...],
              sources: config.InvocationSources, options: cli_options.RunOptions,
-             overrides: Overrides, live: dict, env: dict[str, str]) -> bytes:
+             overrides: Overrides, live: dict, env: dict[str, str], save_session: bool) -> bytes:
     active = jail.active()
     keys = [name for key in ("API_KEY", "BASE_URL", "EXTRA_HEADERS")
             for name in settings.env_names_for(settings.SPEC_BY_KEY[key])]
@@ -59,6 +59,7 @@ def _payload(agent: str, cfg: config.Config, directories: tuple[Path, ...],
         "sources": asdict(sources),
         "options": asdict(options),
         "overrides": asdict(overrides),
+        "save_session": save_session,
         "live": {key: settings.knob(live, key) for key in live_keys},
         "workspace": workspace,
         "endpoint_env": endpoint_env,
@@ -68,10 +69,12 @@ def _payload(agent: str, cfg: config.Config, directories: tuple[Path, ...],
 
 async def run(agent: str, cfg: config.Config, directories: tuple[Path, ...],
               sources: config.InvocationSources, options: cli_options.RunOptions,
-              overrides: Overrides, live: dict, cwd: Path, scrollback: Scrollback) -> int:
+              overrides: Overrides, live: dict, cwd: Path, scrollback: Scrollback, *, save_session: bool) -> int:
+    """Run the suite in a child process, its output in `scrollback`; it saves
+    its chats when `save_session`, as the REPL that starts it does."""
     env = dict(os.environ)
     env.pop("JS_SESSION", None)
-    payload = _payload(agent, cfg, directories, sources, options, overrides, live, env)
+    payload = _payload(agent, cfg, directories, sources, options, overrides, live, env, save_session)
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         sys.executable, "-I", "-u", "-m", "js.repl_benchmark", cwd=cwd, env=env, start_new_session=True,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -163,7 +166,7 @@ def _work(payload: dict) -> int:
             return 2
         session_catalog.session_leases.start = {"mode": "bench", "command": command}
         return bench.run_bench(payload["agent"], sources=sources, quiet=False, stats_json=None, stats_csv=None,
-                               prepared=cfg, **payload["overrides"])
+                               save_session=payload["save_session"], prepared=cfg, **payload["overrides"])
 
 
 if __name__ == "__main__":

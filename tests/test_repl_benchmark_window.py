@@ -189,3 +189,57 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
             workspace = memory.last_workspace(session)
             assert workspace["root"] == str(start)
             assert workspace["binds"] == [f"{work}:rw"]
+
+
+def test_a_suite_from_a_no_save_repl_saves_no_chat(tmp_path):
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            frames = [
+                {"index": 0, "delta": {"role": "assistant", "content": "offline reply"}, "finish_reason": None},
+                {"index": 0, "delta": {}, "finish_reason": "stop"},
+            ]
+            chunks = [{"id": "offline", "object": "chat.completion.chunk", "created": 1,
+                       "model": "offline", "choices": [frame]} for frame in frames]
+            payload = ("".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    home = tmp_path / "profile"
+    default = home / "etc" / "agents" / "defaultagent"
+    default.mkdir(parents=True)
+    (default / "agent.yaml").write_text("tools: []\n")
+    (default / "prompt.md").write_text("Fixture persona.")
+    start = tmp_path / "start"
+    start.mkdir()
+    subprocess.run(["git", "init", "-q", str(start)], check=True)
+    suite = start / ".js" / "etc" / "agents" / "suite"
+    suite.mkdir(parents=True)
+    (suite / "agent.yaml").write_text("tools: []\n")
+    (suite / "prompt.md").write_text("Suite persona.")
+    (suite / "1-benchmark.md").write_text("CASE-ONE")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        env = {key: value for key, value in os.environ.items() if not key.startswith("JS_")}
+        env.update(HOME=str(tmp_path), JS_HOME=str(home), TERM="xterm-256color", NO_PROXY="127.0.0.1",
+                   JS_PROVIDER="llama.cpp", JS_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
+                   JS_MODEL="offline", JS_MODEL_CATALOG_AUTO_REFRESH="off", JS_WINDOW_CLOSE="never",
+                   JS_API_KEY="synthetic")
+        try:
+            with pexpect.spawn(sys.executable, ["-m", "js", "--no-save"], cwd=start, env=env,
+                               encoding="utf-8", dimensions=(48, 120), timeout=15) as repl:
+                repl.sendline("/agent suite")
+                repl.expect_exact("exited with status 0")
+                repl.sendline("exit")
+                repl.expect(pexpect.EOF)
+        finally:
+            server.shutdown()
+    assert list(home.rglob("session.jsonl")) == []
