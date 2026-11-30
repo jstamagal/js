@@ -166,10 +166,13 @@ nobody here rereads `docs/` to keep it current. When a page in `docs/`
 disagrees with the code, the code is right. If you are changing the area a
 stale page describes, correct or delete the stale text in the same change.
 
-Issues are beads: `bd ready` for open work, `bd show <id>` for the spec
-pointer and acceptance, `bd create` to file, `bd close <id>` when done,
+Existing issues are beads: `bd ready` for open work, `bd show <id>` for the
+spec pointer and acceptance, `bd close <id>` when your work finishes one,
 `bd sync` after a batch. Never `bd delete` a child id (`js-x.N`) — it can
-take the parent epic with it. Design docs live in `~/.js/home/`.
+take the parent epic with it. Do not file new beads. When the user is
+jstamagal, a bug, TODO or follow-up you find goes to a subagent that fixes it
+and opens a pull request: model `claude-opus-5-5`, reasoning `high`, unless
+the user names another. Design docs live in `~/.js/home/`.
 `.scratch/` is for a reproduction you are still building, not a backlog.
 Leave `toolsweep-*` artifacts alone unless explicitly asked to clean them up.
 
