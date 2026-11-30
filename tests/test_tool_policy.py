@@ -41,9 +41,6 @@ ban:
     - "find /"
   fetch:
     - "*://www.pornhub.com/*"
-
-skills:
-  - productivity:grilling
 """
 
 
@@ -136,6 +133,11 @@ def test_intrinsic_tag_takes_a_modifier():
 def test_malformed_entries_are_refused(tmp_path, entry):
     with pytest.raises(policy.ToolPolicyError):
         policy.expand([entry], _config(tmp_path), "test")
+
+
+def test_tools_yaml_key_outside_tags_and_ban_is_refused(tmp_path):
+    with pytest.raises(policy.ToolPolicyError, match="skills"):
+        _config(tmp_path, "skills:\n  - productivity:grilling\n")
 
 
 def test_unknown_tag_and_tag_cycles_are_refused(tmp_path):

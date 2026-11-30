@@ -135,11 +135,10 @@ def test_zero_markdown_without_frontmatter_is_prompt_text(tmp_path):
     assert persona.load_prompt_spec(prompts).system == "HEAD\n\nBODY\n"
 
 
-def test_agent_yaml_with_prompt_md_loads_model_reasoning_tools_and_skills(tmp_path):
+def test_agent_yaml_with_prompt_md_loads_model_reasoning_and_tools(tmp_path):
     prompts = write_prompt_dir(
         tmp_path,
-        "model: cpa/claude-fable-5-1\nreasoning: high\ntools:\n  - tag:read_only\n  - shell:ban\n"
-        "skills:\n  - engineering:*\n",
+        "model: cpa/claude-fable-5-1\nreasoning: high\ntools:\n  - tag:read_only\n  - shell:ban\n",
         ("prompt.md", "PROMPT\n"),
     )
 
@@ -148,17 +147,20 @@ def test_agent_yaml_with_prompt_md_loads_model_reasoning_tools_and_skills(tmp_pa
     assert spec.model == "cpa/claude-fable-5-1"
     assert spec.reasoning_effort == "high"
     assert spec.tool_selectors == ("tag:read_only", "shell:ban")
-    assert spec.skills == ("engineering:*",)
     assert spec.system == "PROMPT\n"
     registry = build_default_registry().select(spec.tool_selectors)
     assert "read" in registry.by_name and "shell" not in registry.by_name
     assert not registry.lazy
 
 
-def test_agent_yaml_unknown_key_is_refused(tmp_path):
-    prompts = write_prompt_dir(tmp_path, "reasoning_effort: high\n", ("prompt.md", "PROMPT\n"))
+@pytest.mark.parametrize("manifest, key", [
+    ("reasoning_effort: high\n", "reasoning_effort"),
+    ("skills:\n  - engineering:*\n", "skills"),
+])
+def test_agent_yaml_unknown_key_is_refused(tmp_path, manifest, key):
+    prompts = write_prompt_dir(tmp_path, manifest, ("prompt.md", "PROMPT\n"))
 
-    with pytest.raises(ValueError, match="reasoning_effort"):
+    with pytest.raises(ValueError, match=key):
         persona.load_prompt_spec(prompts)
 
 
