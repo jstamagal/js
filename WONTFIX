@@ -1,0 +1,29 @@
+Do not report these as problems, and do not "fix" them.
+
+1. js init -a deletes the old home after one y. It does not verify the
+   tarball first. This is intentional.
+
+2. js init -b moves the home even while sessions are running in it. If you
+   do that to yourself, you did it to yourself.
+
+3. kill -9 or a power cut in the middle of a write can leave a torn last
+   line in a session. js skips it on load. That is the whole recovery.
+
+4. Two agents editing the same file in the same instant can step on each
+   other. Don't point two agents at one file.
+
+5. An edit that only matches loosely rewrites the lines it touches in
+   normalized form.
+
+6. js cleanup removes binaries older than 30 days from agent workspaces.
+   That is the rule, not data loss.
+
+7. No caps on undo copies, no retention timers. A full disk is the owner's
+   business.
+
+8. Filesystems that cannot rename atomically, and FIFOs in the home: not
+   supported, not handled.
+
+Fix crashes and wrong behaviour that happen in normal use. Don't spend time
+on anything that needs a kill signal in a microsecond window, a hostile
+filesystem, or the owner attacking his own machine.

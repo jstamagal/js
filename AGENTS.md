@@ -68,6 +68,9 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
    - a fix bigger than the defect. When it needs a new module, or more lines
      than the code it repairs, stop and tell the owner what the defect is.
 
+`WONTFIX` lists behaviour that is intentional. Do not report it and do not
+change it.
+
 ## Where the suite runs
 
 The owner works at yoda's screen, so the full suite does not run there:
