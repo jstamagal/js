@@ -164,7 +164,8 @@ class Session:
         tail = text.splitlines()[-1][-20:].strip() if text.strip() else ""
         self.term.wait(lambda s: tail in input_text(s), since=0, timeout=WAIT_S)
 
-    def key(self, data: str, holds: Callable[[Screen], bool] | None = None, label: str = "") -> float | None:
+    def key(self, data: str, holds: Callable[[Screen], bool] | None = None, label: str = "",
+            timeout: float = WAIT_S) -> float | None:
         """``data`` sent; ms to the output after which ``holds`` (else to the
         end of the burst of output it causes)."""
         self.term.drain()
@@ -178,7 +179,7 @@ class Session:
                 holds = lambda sc, b: self.term.frame > frame  # noqa: E731
             else:
                 return self.burst(sent)
-        seen = self.term.wait(lambda s: holds_after(holds, before, s), since=sent, timeout=WAIT_S)
+        seen = self.term.wait(lambda s: holds_after(holds, before, s), since=sent, timeout=timeout)
         return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
 
     def burst(self, sent: int) -> float | None:
@@ -928,14 +929,13 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("fold-results", "tools-display", lambda s: (_tooled(s), s.line("/set TOOLS_DISPLAY 3", c))[1]),
         ReplCase("fold-results", "tools-quiet", lambda s: (_tooled(s), s.line("/set TOOLS_DISPLAY 1", c))[1]),
         ReplCase("fold-results", "long-result-fold", lambda s: (_tooled(s), s.key("\x0f", c))[1]),
-        # a page key moves js's scrollback cursor a page; the view moves once the cursor leaves it, so
-        # the first key from the bottom (or after turning around) is pressed untimed
-        ReplCase("paging", "page-up", lambda s: (_scrollback(s), s.term.send("\x1b[5~"), s.settle(40, 2),
-                                                 s.key("\x1b[5~", c))[3], covers={"action": ["scroll_up"]},
-          reset=lambda s: (s.term.send("\x1b[6~" * 3), s.settle(40, 2))),
-        ReplCase("paging", "page-down", lambda s: (_scrollback(s), s.term.send("\x1b[5~" * 4 + "\x1b[6~"),
-                                                   s.settle(40, 2), s.key("\x1b[6~", c))[3],
-                 covers={"action": ["scroll_down"]}, reset=lambda s: (s.term.send("\x1b[6~" * 4), s.settle(40, 2))),
+        # a page key moves js's scrollback cursor a page and the view follows only once the cursor
+        # leaves it, so a press can move nothing on screen: the press that moves the view is timed
+        ReplCase("paging", "page-up", lambda s: (_scrollback(s), _page(s, "\x1b[5~", c))[1],
+                 covers={"action": ["scroll_up"]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle(40, 2))),
+        ReplCase("paging", "page-down", lambda s: (_scrollback(s), s.term.send("\x1b[5~" * 6), s.settle(40, 2),
+                                                   _page(s, "\x1b[6~", c))[3],
+                 covers={"action": ["scroll_down"]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle(40, 2))),
         # a redraw draws what was there: timed to the end of its output (the frame it commits)
         K("scrolling", "redraw", "\x0c", None, covers={"action": ["redraw"]}),
         ReplCase("scrolling", "page-to-top", lambda s: (_scrollback(s), s.key("\x1b[5~" * 40, c))[1]),
@@ -1031,6 +1031,15 @@ def screen_cases(sf: dict) -> list[ReplCase]:
     return out
 
 
+def _page(s: Session, key: str, holds, tries: int = 3) -> float | None:
+    """The first press of ``key`` that moves the view, timed."""
+    for _ in range(tries):
+        ms = s.key(key, holds, label="page", timeout=2.0)
+        if ms is not None:
+            return ms
+    return None
+
+
 def _scrollback(s: Session) -> None:
     """Pages of output above the screen, the view at the bottom."""
     if not getattr(s, "scrolled", False):
@@ -1062,12 +1071,19 @@ def _suspend(s: Session) -> float | None:
             break
         time.sleep(0.005)
     s.term.drain()
-    before = Snapshot(s.screen)
     t = time.monotonic_ns()
     os.killpg(pid, signal.SIGCONT)
-    seen = s.term.wait(lambda sc: holds_after(changed(), before, sc), since=t, timeout=WAIT_S)
+    # js redraws the screen it had: timed to the end of that output (the next frame on the eval terminal)
+    if s.term.renders:
+        frame = s.term.frame
+        seen = s.term.wait(lambda sc: s.term.frame > frame, since=t, timeout=WAIT_S)
+        ms = None if seen.effect is None else s.js_ms(t, seen.effect)
+    else:
+        ms = s.burst(t)
     s.settle(60, 3)
-    return None if seen.effect is None else s.js_ms(t, seen.effect)
+    if ms is not None and not at_prompt(s.screen):
+        raise WrongResult("after SIGCONT the prompt is not on screen")
+    return ms
 
 
 def _quit(s: Session) -> float | None:
