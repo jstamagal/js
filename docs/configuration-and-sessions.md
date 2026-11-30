@@ -352,7 +352,7 @@ project.
   JS.local.md
   tools.yaml
   bin/                   # global tools flat at the top (*.py)
-    <project>/           # a project's shelf: its local saves, when it has no .js/bin
+    .shelves/<path hash>/ # project-local saves when there is no .js/bin
   etc/
     agents/<agent_id>/   # global agent prompts
     commands/            # markdown commands, /NAME

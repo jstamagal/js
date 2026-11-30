@@ -37,8 +37,8 @@ Parameters:
   in every project, and `scope=local` only when the user asks for a
   project-only copy of a tool that is already global.
 - `revision`: for `restore`, the revision number to roll back to.
-- `source`: for `save`, the definition text, when the function is not in the
-  kernel namespace.
+- `source`: for `save`, pass the definition text to save directly without
+  accessing the kernel.
 - `verbosity`: `quiet`, `normal` or `verbose`, for the operator's terminal view.
 
 Make a tool findable. `list` and `load` print one line per tool: its name,
@@ -58,9 +58,9 @@ exec'd separately into one shared namespace, so a tool may call another saved
 tool, and a file that fails is listed `BROKEN` with the reason while the rest
 still load. A fresh toolbox holds one shipped example, `word_frequencies`.
 
-`load` and `save` run in the kernel, so they need it idle: while a cell is
-still running they return an `ERROR` naming its handle instead of queueing
-behind it.
+`load` and `save` without `source` need an idle kernel. While a cell is
+running they return an `ERROR` naming its handle. A save with explicit
+`source` can run while a cell is busy or without a kernel.
 
 `save` reads the named definition out of the live kernel, carries its imports
 into the file (including the module and alias of a `from` import), and writes
