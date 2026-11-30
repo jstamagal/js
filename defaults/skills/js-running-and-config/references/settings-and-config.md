@@ -196,7 +196,8 @@ knows: `CONTEXT_SIZE_UNKNOWN`. Compaction thresholds are fractions of it:
 Everything that looks like something (`js/fset.py`): one format per
 `js/messages.py` entry (same name), `PALETTE_00`–`PALETTE_98`, `COLOR_<ROLE>`,
 `THEME`, `HOST_COLOR`, `CODE_STYLE`, `MARK_USER` (`❯`), `MARK_AGENT`,
-`MARK_GAP`. Layers: operator `fset` lines > theme (palette only) > the fset
+`MARK_GAP`, `TURN_RULE` (the line after each REPL turn: `tight`, `dotted`,
+`spaced`, `none`). Layers: operator `fset` lines > theme (palette only) > the fset
 defaults file > the message's own text. The defaults file is
 `<home>/etc/fset` when it exists (even empty) — it **replaces**
 `defaults/fset` whole — else `defaults/fset`. To change one entry put a

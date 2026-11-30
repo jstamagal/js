@@ -547,16 +547,23 @@ async def _turn_consumer(queue, sup, cfg, state, telemetry, prompt_spec, loop,
             queue.task_done()
 
 
+def _draw_turn_rule() -> None:
+    """The TURN_RULE line under a finished turn, where the turn wrote."""
+    if rule := display_mod.turn_rule():
+        sys.stdout.write(rule)
+
+
 async def _run_repl_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox: list[str]) -> None:
-    """Run ``line`` as one supervised turn and wait for it to end. An error
-    that escapes the turn is shown and ends it, and the consumer takes the
-    next line; a snippet failure ends the REPL."""
+    """Run ``line`` as one supervised turn and wait for it to end, then draw
+    the turn rule under it. An error that escapes the turn is shown and ends
+    it, and the consumer takes the next line; a snippet failure ends the REPL."""
     try:
         await _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox)
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001
         msgs.say(msgs.FAILED, error=network_display.error_text(e))
+    _draw_turn_rule()
 
 
 async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, steer_inbox: list[str]) -> None:
@@ -815,6 +822,7 @@ async def _initialize_repl_agent(cfg, state, telemetry, prompt_spec) -> None:
         raise
     except Exception as exc:  # noqa: BLE001
         msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
+    _draw_turn_rule()
 
 
 @dataclass(eq=False)

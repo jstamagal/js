@@ -329,6 +329,14 @@ in truecolor on every terminal, including the Linux console. With more than
 one window open the bar shows the window on screen after the clock, `[2]`,
 and `[Act: 3,5]` names the windows with output you have not seen.
 
+Each turn ends with a line across the scrollback, drawn when the turn is done,
+cancelled or failed, so turns read apart: `/fset TURN_RULE tight` (the
+default) is a thin `─` line, `dotted` draws it with `┄`, `spaced` puts one
+blank row above it and `none` draws nothing. It is as wide as the terminal was
+when it was drawn, in `COLOR_TURN_RULE`, which is the host colour
+(`HOST_COLOR`), else `COLOR_SEPARATOR`. `js -p`, `--json` and a pipe never
+draw it.
+
 ### Windows
 
 The scrollback is window 1, the main conversation. Each subagent a turn
