@@ -207,7 +207,6 @@ fset LOGIN_NO_CACHED_MODELS %C04%G%C No cached models for $0-
 fset LOGOUT_FAILED %C04%G%C Logout failed: $0-
 fset NOT_LOGGED_IN %C04%G%C Not logged in to $0-
 fset TOOL_INSTALL_FAILED %C04%G%C Tool install failed: $0-
-fset HOME_MIGRATION_FAILED %C04%G%C Move into $0 failed: $1-
 fset EX_UNKNOWN %C04%G%C Not an editor command, js command or program: $0-
 fset EX_FAILED %C04%G%C :$0: $1-
 fset TOOLSTATS_NO_SESSION %C04%G%C toolstats: no session found.
@@ -269,10 +268,6 @@ fset INSTALL_KEYS_MISSING %C07%G%C Not set: $0. Run just install in a terminal t
 fset INSTALL_MODEL_UNROUTED %C07%G%C Default model $0- has no provider to run on
 fset INSTALL_MODEL_UNSET %C07%G%C No default model is set
 fset URLLIB_FALLBACK %C07%G%C aria2c unavailable. $0- falls back to urllib: no segmented transfer, no resume across attempts.
-fset HOME_REFUSED %C07%G%C Refused $0: $1-
-fset HOME_WOULD_REFUSE %C07%G%C Would refuse $0: $1-
-fset HOME_LEFT %C07%G%C Left $0: $1-
-fset HOME_WOULD_LEAVE %C07%G%C Would leave $0: $1-
 fset SESSION_RECORDS_SKIPPED %C07%G%C $0: skipped $1 from an incompatible schema version. No migration to $2- yet. History may be incomplete.
 fset AGENT_DIR_UNREADABLE %C07%G%C Agent directory $0 not read: $1-. Its agents are left out.
 fset AGENT_NAME_IS_TOOL %C07%G%C Agent $0: name collides with a builtin tool. Not exposed as a tool. Rename $1/$2-.
