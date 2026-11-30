@@ -10,7 +10,7 @@ import pytest
 from test_config_compaction_layers import _compact_test_cfg
 from test_turn_budget import _Setup
 
-from js import compaction, media, microcompact
+from js import compaction, media, messages as msgs, microcompact
 from js.toolkit import ToolContext
 
 
