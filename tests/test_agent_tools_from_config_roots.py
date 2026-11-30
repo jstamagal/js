@@ -332,7 +332,7 @@ def test_unreadable_nested_agent_manifest_does_not_hide_descendants(tmp_path, mo
 
     monkeypatch.setattr(Path, "is_file", is_file)
     errors = []
-    assert dict(paths.walk_agent_dirs(root, on_error=errors.append)) == {"meta": root / "meta", "meta:group:leaf": leaf}
+    assert dict(paths.walk_agent_dirs(root, on_error=errors.append)) == {"meta:group:leaf": leaf}
     assert [error.filename for error in errors] == [str(manifest)]
     names, tools = _listed_and_tools(root)
     assert "meta:group:leaf" in names

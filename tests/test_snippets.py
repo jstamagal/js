@@ -24,14 +24,15 @@ def test_snippets_preserve_whitespace_and_do_not_rescan_values(monkeypatch, tmp_
 
 def test_snippets_resolve_each_call_and_report_all_locations(monkeypatch, tmp_path):
     stock, home = tmp_path / "stock", tmp_path / "home"
-    for root, text in [(stock, "stock"), (home, "home")]:
-        (root / "snippets").mkdir(parents=True)
-        (root / "snippets/fixture.md").write_text(text)
-    selected = [stock]
-    monkeypatch.setattr(paths, "find", lambda relative: selected[0] / relative, raising=False)
-    monkeypatch.setattr(paths, "layers", lambda: (stock, home), raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(paths, "defaults_dir", lambda: stock)
+    monkeypatch.setattr(paths, "etc_dir", lambda: home)
+    (stock / "snippets").mkdir(parents=True)
+    (stock / "snippets/fixture.md").write_text("stock")
     assert snippets.render("fixture") == "stock"
-    selected[0] = home
+
+    (home / "snippets").mkdir(parents=True)
+    (home / "snippets/fixture.md").write_text("home")
     assert snippets.render("fixture") == "home"
     with pytest.raises(snippets.SnippetError) as exc:
         snippets.render("absent")
@@ -133,7 +134,6 @@ def test_missing_commit_snippet_exits_two_before_model_request(monkeypatch, tmp_
     monkeypatch.setattr(paths, "find", lambda relative: (
         tmp_path / "missing" / relative if str(relative).startswith("snippets/") else real_find(relative)
     ))
-    monkeypatch.setattr(paths, "layers", lambda: (tmp_path / "stock", tmp_path / "home"), raising=False)
     monkeypatch.setattr(paths, "etc_dir", lambda: tmp_path / "home")
     monkeypatch.setattr(prompt_run, "run", lambda *a, **k: pytest.fail("model request started"))
     target = tmp_path / "repo"
@@ -142,7 +142,7 @@ def test_missing_commit_snippet_exits_two_before_model_request(monkeypatch, tmp_
     assert cli.main(["--commit", str(target), "--no-save"]) == 2
     error = capsys.readouterr().err
     assert "commit-task" in error
-    assert str(tmp_path / "stock/snippets/commit-task.md") in error
+    assert str(paths.defaults_dir() / "snippets/commit-task.md") in error
     assert str(tmp_path / "home/snippets/commit-task.md") in error
 
 
