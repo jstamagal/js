@@ -166,7 +166,7 @@ class ToolTrace:
             return None
         opened = _OpenCall(name, args, malformed)
         with output.LOCK:
-            # Quiet calls fold only on the screen, where the reasoning_toggle key unfolds them.
+            # Quiet calls fold only on the screen, where the fold keys unfold them.
             if (level == 1 and not malformed and self._factory() is not None
                     and call_kind(name, args, settings) == "quiet"):
                 fold = self._folds.get(name)
@@ -235,7 +235,7 @@ class ToolTrace:
         finished = tool_display.render_exchange(
             name, args, result, level=level, preview=tool_display.preview_lines(settings),
             malformed=malformed, settings=settings)
-        # A folded row's or a preview's whole form, for the reasoning_toggle key to unfold.
+        # A folded row's or a preview's whole form, for the fold keys to unfold.
         # Plain stdout has no such key, so it is rendered only for a screen.
         whole = (tool_display.render_exchange(name, args, result, level=3, malformed=malformed, settings=settings)
                  if level < 3 and self._factory() is not None else None)

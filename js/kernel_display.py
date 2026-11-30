@@ -65,7 +65,7 @@ def _drawn(draw: Callable[[Any, int | None], None], limit: int | None) -> str:
 
 def _show(draw: Callable[[Any, int | None], None], limit: int) -> None:
     """Print a kernel render. KERNEL_LINES_MAX caps it only on the screen,
-    as a fold the reasoning_toggle key unfolds to the whole render; anywhere
+    as a fold the fold keys unfold to the whole render; anywhere
     else nothing can unfold it, so it prints whole."""
     folded = getattr(sys.stderr, "write_folded", None)
     if callable(folded):

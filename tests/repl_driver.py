@@ -4,20 +4,30 @@
 Enter handler and then sends EOF. `run_async` runs a `repl.Repl` over it and
 returns the session's state; `type_into_js` starts js through `cli.main` over
 it. `turn_stub` stands a plain function in for the turn the REPL awaits;
-`record_turns` stands in one that records each turn.
+`record_turns` stands in one that records each turn. `live_screen` runs the
+real screen instead, painted to a terminal that is not there, for a test
+that presses its keys and reads what each frame showed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import inspect
 import sys
 import threading
 from dataclasses import dataclass
 
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.key_binding import KeyPress
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.output import DummyOutput
+
 from js import (
     cli,
+    keys,
     owning_loop,
     persona as P,
     repl,
@@ -238,6 +248,71 @@ async def output_of(enter, capsys, line: str) -> str:
     await enter(line)
     await settled()
     return capsys.readouterr().out
+
+
+class LiveScreen:
+    """The screen `screen.build_app` makes, running: ``windows``, window 1's
+    ``scrollback``, and the keys ``keymap`` binds."""
+
+    def __init__(self, app, windows: screen.Windows, scrollback: screen_scrollback.Scrollback, keymap) -> None:
+        self.app, self.windows, self.scrollback, self.keymap = app, windows, scrollback, keymap
+
+    def press(self, action: str, *, paint: bool = True) -> None:
+        """Press the first key sequence bound to ``action`` and normally paint."""
+        for name in self.keymap[action][0]:
+            self.app.key_processor.feed(KeyPress(Keys(name) if name in Keys._value2member_map_ else name))
+        self.app.key_processor.process_keys()
+        if paint:
+            self.paint()
+
+    def paint(self) -> None:
+        """Paint frames until one changes nothing: a frame can move the fold
+        mark, which asks for the next one."""
+        for _ in range(5):
+            generation = self.scrollback.generation
+            self.app._redraw()
+            if self.scrollback.generation == generation:
+                return
+
+    @property
+    def info(self):
+        """What window 1 showed at the last paint (prompt_toolkit's render info)."""
+        return self.windows.view(1).window.render_info
+
+    def shown(self) -> tuple[int, int]:
+        """The first and last line of window 1 on screen at the last paint."""
+        return self.windows.shown_lines(self.windows.view(1))
+
+    def row_of_line(self, line: int) -> int | None:
+        """The screen row line ``line`` was on at the last paint; None off screen."""
+        return self.info.input_line_to_visible_line.get(line)
+
+
+@contextlib.asynccontextmanager
+async def live_screen(**build_kwargs):
+    """The real screen running on a terminal of 80 columns and 40 rows that
+    nothing reads (`LiveScreen`); keyword arguments go to `screen.build_app`."""
+    keymap = build_kwargs.pop("keymap", None) or keys.default_keymap()
+    windows = screen.Windows()
+
+    async def on_line(_line):
+        pass
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        app, scrollback = screen.build_app(
+            prompt="> ", history=None, completer=None, on_line=on_line, on_interrupt=lambda: None,
+            on_eof=lambda: None, windows=windows, keymap=keymap, **build_kwargs)
+        ready = asyncio.Event()
+        task = asyncio.create_task(app.run_async(pre_run=ready.set))
+        try:
+            await within(ready.wait(), "the screen to start")
+            live = LiveScreen(app, windows, scrollback, keymap)
+            live.paint()
+            yield live
+        finally:
+            if app.is_running:
+                app.exit()
+            await task
 
 
 def type_into_js(monkeypatch, lines, *argv: str, wait: bool = True, screen_parts: dict | None = None) -> int:

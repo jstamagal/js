@@ -300,10 +300,10 @@
 
 # A file of key changes: `bind KEY... ACTION` and `unbind KEY...`, one per
 # line. Actions: submit, history_search, ex_open, ex_run, ex_cancel,
-# interrupt, eof, suspend, reasoning_toggle, redraw, scroll_up,
-# scroll_down, complete.
+# interrupt, eof, suspend, fold_toggle, fold_previous, fold_next, fold_all,
+# redraw, scroll_up, scroll_down, complete, the window_* keys, agents.
 # Unset: ~/.js/etc/keybindings when it exists.
-#   example line in that file:  bind c-t reasoning_toggle
+#   example line in that file:  bind c-t fold_toggle
 #set -KEYBINDS_FILE
 
 

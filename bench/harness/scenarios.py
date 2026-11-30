@@ -568,14 +568,16 @@ async def _longchat_case(scale: int) -> dict:
                 result["frame_ms"] = await timed(app.invalidate, 10)
                 result["key_ms"] = await timed(lambda: app.key_processor.feed(KeyPress("x"))
                                                or app.key_processor.process_keys(), 20)
-                # A fold can take seconds: fewer presses when it does.
-                first = await timed(lambda: press("reasoning_toggle"), 1)
-                second_press = await timed(lambda: press("reasoning_toggle"), 1)
+                # A fold can take seconds: fewer presses when it does. Every
+                # block at once, on the key that does that in the js measured.
+                fold = "fold_all" if "fold_all" in keymap else "reasoning_toggle"
+                first = await timed(lambda: press(fold), 1)
+                second_press = await timed(lambda: press(fold), 1)
                 reps = 1 if max(first, second_press) > 2000 else 4
                 unfolds, folds = [first], [second_press]
                 for _ in range(reps - 1):
-                    unfolds.append(await timed(lambda: press("reasoning_toggle"), 1))
-                    folds.append(await timed(lambda: press("reasoning_toggle"), 1))
+                    unfolds.append(await timed(lambda: press(fold), 1))
+                    folds.append(await timed(lambda: press(fold), 1))
                 result["unfold_ms"], result["fold_ms"] = statistics.median(unfolds), statistics.median(folds)
                 result["scroll_up_ms"] = await timed(lambda: press("scroll_up"), 10)
                 result["scroll_down_ms"] = await timed(lambda: press("scroll_down"), 10)

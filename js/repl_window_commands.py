@@ -620,7 +620,28 @@ def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     return refused
 
 
+# What `/fold` does with its one word: unfold every block (False), fold
+# them all (True), or, bare, what the fold_all key does (None).
+_FOLD_WORDS = {"": None, "open": False, "close": True}
+
+
+def _cmd_fold(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+    """`/fold [open|close]`: every block that folds in the window on screen
+    (`screen.Windows.fold_all`)."""
+    word = arg.strip()
+    if word not in _FOLD_WORDS:
+        return msgs.USAGE.said(usage="/fold [open|close]")
+    windows = state.windows if state is not None else None
+    if windows is None:
+        msgs.say(msgs.REPL_ONLY, command="/fold")
+        return None
+    if not _on_loop(lambda: windows.windows.fold_all(_FOLD_WORDS[word])):
+        msgs.say(msgs.FOLD_NONE)
+    return None
+
+
 COMMANDS: dict[str, Command] = {
     "agent": Command(_cmd_agent, "agent [NAME]", msgs.CMD_AGENT),
     "window": Command(_cmd_window, "window [op [arg]]...", msgs.CMD_WINDOW),
+    "fold": Command(_cmd_fold, "fold [open|close]", msgs.CMD_FOLD),
 }
