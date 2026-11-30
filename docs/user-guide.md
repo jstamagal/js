@@ -994,25 +994,48 @@ js cleanup --no-model          # the rules only
 
 `set CLEANUP_DIRS ["~/.js/home/*", "~/inbox/agents/*"]` names the workspaces; `DIR/*`
 is each directory in DIR, so each harness directory of `~/inbox/agents` is a
-workspace of its own. Each directory at the top of a workspace is one piece of
-work, and its age is the time since its newest file was modified (or, while it
-is live, arrived: a tree copied in with old times counts from the copy):
+workspace of its own. Cleanup leaves workspaces recorded by open chats under
+the home's sessions directory in place. Each directory at the top of a
+workspace is one piece of work. Its age is the time since its newest file
+was modified, or since it arrived while live. A tree copied in with old
+timestamps counts from the copy.
 
 | age | stage | example |
 |-----|-------|---------|
 | under `CLEANUP_ARCHIVE_AGE_MAX` (30 days) | live, untouched | `~/.js/home/ape/repl-2026-11-01-09-30/` |
-| 30 days | archived: moved out of the workspace, junk removed | `~/.js/var/archive/work/ape/repl-2026-11-01-09-30/` |
+| 30 days | archived: moved out of the workspace, junk removed | `~/.js/var/archive/home/ape/repl-2026-11-01-09-30/` |
 | `CLEANUP_GZIP_AGE_MAX` (60 days) | each file gzipped in place, every name gaining `.gz` (`x.gz` becomes `x.gz.gz`) | `…/repl-2026-11-01-09-30/fa_v2.hip.gz` |
-| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/var/archive/work/ape/repl-2026-11-01-09-30.tar` |
+| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/var/archive/home/ape/repl-2026-11-01-09-30.tar` |
 
 The archive area is outside the workspace, so old work stays out of agents'
-context: `~/.js/var/archive/work/<agent>/` for an agent's work directory, beside the session
+context: `~/.js/var/archive/home/<agent>/` for an agent's work directory, beside the session
 archive, and `~/.js/var/archive/<path with dashes>/` for any other workspace.
+Cleanup verifies gzip copies against the source. If it detects a difference
+after publication, it restores the original directory and keeps the published
+copy in a separate `*-gzip-recovery` archive.
+
+Gzip conversion, tar creation, and worktree retirement move the original
+directory by rename into a private `.cleanup-pending/` directory in the archive area, or
+in the workspace when the archive is on another filesystem. On the next
+cleanup, unchanged originals with no visible open handles are removed
+automatically. Changed originals go to `.cleanup-recovery/` for manual
+recovery. Originals stay pending while a visible handle remains open or
+when cleanup cannot check for open handles. A failed reclaim resumes on a
+later run if the remaining files still match. The log records each move.
+Freed bytes count file data unlinked on that run, once per inode whose
+last link was removed. The estimate uses the same last-link accounting.
+
+Keep editors and build jobs stopped during cleanup. Published gzip files,
+tarballs, patches, and retained build outputs reflect snapshots. Cleanup
+can detect changes across runs and open handles it can see on Linux.
+Filesystem writers outside that visibility or writers that deliberately
+access private staging can race reclamation.
 
 What archiving removes and keeps:
 
-- Text is kept, binary is junk. Text means no NUL byte in the first 8 KiB, git's
-  rule. Binaries go whatever they are (objects, libraries, programs, renders,
+- Text is kept, binary is junk. Cleanup treats files with no NUL byte in the
+  first 8 KiB as text. It also keeps UTF-16 or UTF-32 text marked with a
+  byte-order mark. Binaries go whatever they are (objects, libraries, programs, renders,
   images, dumps, downloads, data arrays), except `perf.data`, which is left and
   listed.
 - `node_modules`, `__pycache__`, virtualenvs, `.triton-cache`, `.cache`, `cache`
@@ -1025,14 +1048,31 @@ What archiving removes and keeps:
   the piece. The rest of it goes, text or not. A directory that also holds
   `CMakeLists.txt`, `configure`, `meson.build` or `.git` is a source tree built
   in place, not a build directory.
-- A linked git worktree whose repository is elsewhere is compared with that
-  repository. What the repository lacks (commits on no other branch,
-  uncommitted changes, untracked text) is written to `<name>-worktree.patch` in
-  the piece, then the worktree is retired with `git worktree remove`. Branches are
-  never deleted. A clone, a worktree with submodules, or one the rules cannot
-  compare keeps its piece live, its build and dependency directories still
-  removed; the agent is asked about it once, and again only when it changes.
-- Files the workspace's own git repository tracks never move or go.
+- A linked Git worktree whose repository is elsewhere is compared with that
+  repository. Cleanup writes changes to `<name>-worktree.patch` in the piece,
+  including tracked and untracked binary files outside the regenerable trees.
+  To recover, check out the revision on the patch's `Base-commit` line in a
+  disposable checkout and run
+  `git apply --allow-empty --whitespace=nowarn <name>-worktree.patch`.
+  If there is a matching `-staged.patch`, apply it with
+  `git apply --cached --whitespace=nowarn` at that patch's own base revision
+  to recover the staged version. If a retirement fails and the worktree
+  changes before retry, cleanup saves the newer snapshot with a numbered
+  suffix and keeps the earlier patch.
+  Cleanup verifies the recovered file bytes before retiring the worktree.
+  It moves the worktree aside before removing its Git registration and stages
+  the original for reconciliation on the next run. Branches are kept.
+  If Git retirement fails and the worktree is returned to its live path,
+  cleanup can try again once the Git error clears and the piece is eligible.
+  If retirement hands off the original but stops before archiving the piece,
+  the next run can finish immediately. A nonempty `.cleanup-worktree` staging
+  directory indicates an unfinished handoff and needs operator review.
+  Clones, worktrees with submodules or sparse exclusions,
+  detached worktrees with unique commits, and checkouts that cleanup cannot
+  compare or patch stay live for review.
+- Files tracked by the workspace's Git repository stay live. If cleanup
+  cannot discover the repository or read its index, it reports the error
+  and leaves live files in place.
 - Loose files at the top of a workspace go to `loose-<date>/` pieces by the day
   they were last modified, binaries removed.
 

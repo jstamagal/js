@@ -21,6 +21,8 @@ from js import (
     persona,
     prompt_run,
     run_assembly,
+    session_catalog,
+    session_store,
     turn_settings,
 )
 from js.toolkit import ToolContext, call_tool, shell
@@ -71,6 +73,31 @@ def test_cleanup_with_no_directory_cleans_each_agents_work_directory(monkeypatch
     assert cli.main(["cleanup", "--no-model"]) == 0
 
     assert seen == [(paths.work_dir() / name).resolve() for name in ("defaultagent", "slim")]
+
+
+def test_default_cleanup_leaves_a_leased_workspace_and_archives_its_released_sibling(tmp_path):
+    folder = session_store.project_folder(tmp_path / "project")
+    opened = session_store.named(folder, "open")
+    closed = session_store.named(folder, "closed")
+    work = session_store.work_dir("agent", opened)
+    released = session_store.work_dir("agent", closed)
+    for directory in (work, released):
+        (directory / "notes").write_text("original")
+        (directory / "binary").write_bytes(b"\0original binary")
+    area = cleanup.archive_area(work.parent)
+
+    with session_catalog.acquire_session(closed):
+        pass
+    with session_catalog.acquire_session(opened):
+        assert cli.main(["cleanup", "--no-model"]) == 0
+        assert not (area / work.name).exists()
+        assert (work / "notes").read_text() == "original"
+        assert (work / "binary").read_bytes() == b"\0original binary"
+        assert (area / released.name / "notes").read_text() == "original"
+
+    assert cli.main(["cleanup", "--no-model"]) == 0
+    assert not work.exists()
+    assert (area / work.name / "notes").read_text() == "original"
 
 
 def test_cleanup_dirs_names_the_workspaces(monkeypatch, tmp_path):

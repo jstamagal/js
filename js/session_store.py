@@ -785,9 +785,15 @@ def _recorded_workspace(record: Path) -> Path | None:
     """The workspace a chat's `WORKSPACE_FILE` records, or None when it
     records none inside the home's `home/` (`paths.work_dir`)."""
     try:
-        text = record.read_text(encoding="utf-8").strip()
+        text = record.read_text(encoding="utf-8")
     except OSError:
         return None
+    return workspace_from_pointer(text)
+
+
+def workspace_from_pointer(text: str) -> Path | None:
+    """The home-relative workspace named in a chat's workspace record."""
+    text = text.strip()
     relative = Path(text)
     if not text or relative.is_absolute() or ".." in relative.parts:
         return None
