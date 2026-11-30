@@ -31,13 +31,13 @@ def _anthropic_reply():
     )
 
 
-def _stream(monkeypatch, provider, respond, messages, **kwargs):
+def _stream(monkeypatch, provider, respond, messages, *, api_key="fixture", **kwargs):
     async def drive():
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
             monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
             return await model_client.stream_model_async(
                 model_id="test", provider_id=provider, provider_base_url="https://offline.test/v1",
-                provider_api_key="fixture", messages=messages, tools=None,
+                provider_api_key=api_key, messages=messages, tools=None,
                 max_output_tokens=None, reasoning_effort=None, on_text=lambda chunk: None,
                 **kwargs,
             )
@@ -184,3 +184,110 @@ def test_responses_failure_retains_the_provider_error(monkeypatch):
     assert caught.value.code == "server_error"
     assert caught.value.body["response"]["error"] == error
     assert not caught.value.is_retryable          # server_error stands for a 500
+
+
+@pytest.mark.parametrize("saved_key", [None, "proxy-only-key"])
+def test_saved_proxy_auth_is_scoped_to_its_login(monkeypatch, saved_key):
+    from js import logins, routing
+
+    monkeypatch.setenv("OPENAI_API_KEY", "direct-openai-only-key")
+    logins.save_login(logins.Login(provider_id="test-proxy", sdk_provider_id="openai",
+                                   provider_base_url="https://offline-proxy.test/v1",
+                                   provider_api_key=saved_key))
+    route = routing.resolve_model_route("test-proxy/test")
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        body = ('data: {"id":"offline","object":"chat.completion.chunk","created":1,"model":"test",'
+                '"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n'
+                'data: [DONE]\n\n')
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    async def drive():
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+            monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
+            return await model_client.stream_model_async(
+                model_id=route.model, provider_id=route.provider_id, provider_base_url=route.base_url,
+                provider_api_key=route.api_key, messages=[ai.user_message("ping")], tools=None,
+                max_output_tokens=None, reasoning_effort=None, on_text=lambda _chunk: None,
+            )
+
+    assert asyncio.run(drive()).text == "ok"
+    [request] = requests
+    assert request.url.host == "offline-proxy.test"
+    assert request.headers.get("authorization") == (f"Bearer {saved_key}" if saved_key else None)
+
+
+@pytest.mark.parametrize(("sdk", "provider", "shape", "saved"), [
+    ("openai", "test-proxy", "openai-completions", True),
+    ("openai", "test-proxy", "openai-completions", False),
+    ("anthropic", "test-proxy", "anthropic-custom", True),
+    ("openai", "openai", None, False),
+    ("anthropic", "anthropic", None, False),
+])
+@pytest.mark.parametrize("key", [None, "proxy-only-key"])
+def test_model_listing_uses_only_the_route_key(monkeypatch, sdk, provider, shape, saved, key):
+    from js import logins
+
+    monkeypatch.setenv("OPENAI_API_KEY", "direct-openai-only-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "direct-anthropic-only-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "direct-anthropic-only-token")
+    if provider == "test-proxy" and key is None:
+        monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Bearer direct-header")
+    login = logins.Login(provider_id=provider, sdk_provider_id=sdk, shape_provider_id=shape,
+                         provider_base_url="https://offline-proxy.test/v1", provider_api_key=key)
+    if saved:
+        logins.save_login(login)
+    sdk_factory = ai.get_provider
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        if sdk == "anthropic":
+            return httpx2.Response(200, json={"data": [{"id": "local-model", "type": "model",
+                "display_name": "Local model", "created_at": "2025-01-01T00:00:00Z"}], "has_more": False})
+        return httpx2.Response(200, json={"object": "list", "data": [
+            {"id": "local-model", "object": "model", "owned_by": "proxy", "created": 0},
+        ]})
+
+    async def drive():
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+            monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: sdk_factory(
+                *args, **kwargs, client=client))
+            return await logins.fetch_models(login)
+
+    assert asyncio.run(drive()) == ["local-model"]
+    [request] = requests
+    assert request.url.host == "offline-proxy.test"
+    expected = key or (f"direct-{sdk}-only-key" if provider == sdk else None)
+    assert request.headers.get("authorization") == (f"Bearer {expected}" if sdk == "openai" and expected else None)
+    assert request.headers.get("x-api-key") == (expected if sdk == "anthropic" else None)
+
+
+@pytest.mark.parametrize(("provider", "key", "expected"), [
+    ("test-proxy", None, None),
+    ("test-proxy", "proxy-only-key", "proxy-only-key"),
+    ("anthropic", None, "direct-anthropic-only-key"),
+])
+def test_anthropic_inference_uses_only_its_route_key(monkeypatch, provider, key, expected):
+    from js import logins
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "direct-anthropic-only-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "direct-anthropic-only-token")
+    if provider == "test-proxy" and key is None:
+        monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Bearer direct-header")
+    logins.save_login(logins.Login(provider_id="test-proxy", sdk_provider_id="anthropic",
+                                   provider_base_url="https://offline.test/v1", provider_api_key=key))
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return _anthropic_reply()
+
+    result = _stream(monkeypatch, provider, respond, [ai.user_message("ping")], api_key=key)
+    assert result.text == "ok"
+    [request] = requests
+    assert request.headers.get("x-api-key") == expected
+    if provider == "test-proxy":
+        assert "authorization" not in request.headers

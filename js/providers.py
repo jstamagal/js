@@ -10,10 +10,11 @@ from __future__ import annotations
 import os
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Any
 
 import modelsdotdev
 from ai.providers.base import _PROVIDER_REGISTRY
@@ -692,6 +693,31 @@ def is_custom_base_url(provider: ProviderDef | None, base_url: str | None) -> bo
     if provider is not None and provider.id == "openai" and default is None:
         default = "https://api.openai.com/v1"
     return base_url.rstrip("/") != (default or "").rstrip("/")
+
+
+_SDK_API_KEY_ENV = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
+def sdk_api_key(sdk: str, provider: ProviderDef | None, api_key: str | None) -> str | None:
+    """An empty key suppresses the SDK's default env lookup on a borrowed route."""
+    env_name = _SDK_API_KEY_ENV.get(sdk)
+    if env_name and (provider is None or env_name not in provider.api_key_env):
+        return api_key or ""
+    return api_key
+
+
+def sdk_keyless_headers(sdk: str, configured_names: Iterable[str]) -> dict[str, Any]:
+    """Tell the SDK to omit its auth header on a keyless request."""
+    names = {name.lower() for name in configured_names}
+    if sdk == "openai" and "authorization" not in names:
+        from openai import omit
+
+        return {"Authorization": omit}
+    if sdk == "anthropic":
+        from anthropic import omit
+
+        return {name: omit for name in ("X-Api-Key", "Authorization") if name.lower() not in names}
+    return {}
 
 
 def provider_api_key(provider: ProviderDef, explicit: str | None, env: Mapping[str, str] | None = None) -> str | None:

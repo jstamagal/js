@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jail_probe import bwrap_starts, needs_bwrap
@@ -711,8 +712,6 @@ def test_dash_C_refuses_a_bad_setting_without_a_traceback(monkeypatch, tmp_path)
 
 
 def test_jail_state_can_belong_to_each_assembly():
-    from types import SimpleNamespace
-
     before, marker = jail.ACTIVE, os.environ.get("JS_JAIL")
     cleaned = []
     instance = SimpleNamespace(cleanup=lambda: cleaned.append(True))
@@ -774,3 +773,47 @@ def test_jail_env_setting_is_a_map_of_variable_names():
     assert turn_settings.variable_map(None) == ()
     assert turn_settings.variable_map({"HF_TOKEN": "not a name"}) is turn_settings.INVALID
     assert turn_settings.variable_map(["HF_TOKEN"]) is turn_settings.INVALID
+
+
+@pytest.mark.parametrize("source", [None, ""])
+def test_jail_env_masks_inherited_destination_when_source_has_no_value(monkeypatch, source):
+    if source is None:
+        monkeypatch.delenv("JS_TEST_SOURCE", raising=False)
+    else:
+        monkeypatch.setenv("JS_TEST_SOURCE", source)
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv))
+    context = SimpleNamespace(jail_env=(("JS_TEST_DEST", "JS_TEST_SOURCE"),))
+    env = {"JS_TEST_DEST": "inherited", "PATH": "/bin"}
+
+    jail.wrap(["true"], context, env=env)
+
+    assert env == {"PATH": "/bin"}
+
+
+@needs_kernel
+def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv))
+    monkeypatch.setenv("JS_TEST_DEST", "inherited")
+    monkeypatch.setenv("JS_TEST_SOURCE", "original")
+    context = ToolContext(cwd=tmp_path)
+    context.shell_env_allow = ("PATH", "JS_TEST_DEST")
+    context.jail_env = (("JS_TEST_DEST", "JS_TEST_SOURCE"),)
+    cell = 'import os; print(os.getenv("JS_TEST_DEST", "missing"))'
+
+    def read(expected):
+        session, error, _ = python_kernel.get_session(context)
+        assert session is not None, error
+        result = python_kernel.run_cell(session, cell, timeout=10)
+        assert result.stdout.strip() == expected
+        return session
+
+    try:
+        first = read("original")
+        assert read("original") is first
+        monkeypatch.setenv("JS_TEST_SOURCE", "rotated")
+        assert read("rotated") is not first
+        monkeypatch.delenv("JS_TEST_SOURCE")
+        read("missing")
+    finally:
+        if context.kernel_session is not None:
+            context.kernel_session.shutdown()

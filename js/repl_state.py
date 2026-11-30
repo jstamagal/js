@@ -52,6 +52,9 @@ class ReplState:
     provider_id: str | None = None
     provider_base_url: str | None = None
     provider_api_key: str | None = None
+    has_unscoped_api_key: bool = False
+    # Route fields selected interactively outside the settings store.
+    route_overrides: set[str] = field(default_factory=set)
     provider_headers: dict[str, str] = field(default_factory=dict)
     # The live settings store /set, /fset and the jsrc run write.
     settings: dict = field(default_factory=dict)
@@ -95,6 +98,7 @@ class ReplState:
             active,
             **turn_settings.project(self.settings, fallback=active),
             settings=self.settings,
+            has_unscoped_api_key=self.has_unscoped_api_key,
             reasoning_effort=_live_reasoning_effort(self.settings, active.reasoning_effort),
             layer_agent_default=agent_default,
             layer_agent=agent,
@@ -240,6 +244,7 @@ def sync_provider_from_live_settings(state: ReplState, changed_keys: list[str]) 
     provider_id, base_url, api_key = provider_from_live_settings(state.settings)
     changed = set(changed_keys)
     if "PROVIDER" in changed:
+        state.route_overrides.clear()
         if provider_id is None:
             state.provider_id = None
             state.provider_base_url = None
@@ -251,6 +256,8 @@ def sync_provider_from_live_settings(state: ReplState, changed_keys: list[str]) 
         state.provider_base_url = base_url
     if "API_KEY" in changed:
         state.provider_api_key = api_key
+    state.route_overrides.difference_update(changed)
+    state.has_unscoped_api_key = bool(api_key) and not (provider_id or base_url or state.route_overrides)
 
 
 def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> None:
@@ -272,6 +279,8 @@ def apply_saved_login_to_state(state: ReplState, provider_name: str) -> bool:
     login = logins.load_logins().get(provider_id)
     if not login:
         return False
+    state.route_overrides = {"PROVIDER"}
+    state.has_unscoped_api_key = False
     state.provider_id = login.provider_id
     state.provider_headers = dict(login.provider_headers)
     state.provider_base_url = login.provider_base_url
@@ -281,8 +290,10 @@ def apply_saved_login_to_state(state: ReplState, provider_name: str) -> bool:
 
 def set_provider_state(state: ReplState, provider_id: str) -> None:
     canonical_id = providers.normalize_provider_id(provider_id) or provider_id
+    state.has_unscoped_api_key = False
     if apply_saved_login_to_state(state, canonical_id):
         return
+    state.route_overrides = {"PROVIDER"}
     provider_def = providers.provider_for_login(canonical_id)
     state.provider_id = canonical_id
     state.provider_headers = {}

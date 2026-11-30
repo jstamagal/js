@@ -31,33 +31,31 @@ def live_stamp(cfg: Config, state: ReplState) -> dict:
 
 
 def _set_model_via_route(state: ReplState, cfg: Config, model_value: str) -> None:
-    """Apply `/model <id>` through the SAME saved-login gate startup routing
-    uses for authoritative prefix switches. A `vendor/model` prefix may switch
-    the direct endpoint only when `vendor` is a saved login; otherwise the
-    current endpoint stays and the full id rides it."""
-    configured_provider_id = state.provider_id
-    configured_base_url = state.provider_base_url
-    configured_api_key = state.provider_api_key
-    configured_headers = state.provider_headers
+    """A saved login or unscoped API_KEY authorizes a prefixed model switch.
+    Without either, a prefixed id stays on the current route."""
+    unscoped_key = state.settings.get("API_KEY") if state.has_unscoped_api_key else None
     parsed_provider_id, _parsed_model = providers.parse_model_prefix(model_value)
     prefix_login = routing._saved_login(parsed_provider_id) if parsed_provider_id is not None else None
     state.model_source = "/model command"
-    if parsed_provider_id is not None and prefix_login is None:
+    if parsed_provider_id is not None and prefix_login is None and not unscoped_key:
         state.model = model_value
-        msgs.say(msgs.MODEL_SET, model=providers.qualified_model_id(configured_provider_id, model_value))
+        msgs.say(msgs.MODEL_SET, model=providers.qualified_model_id(state.provider_id, model_value))
         return
 
     route = routing.resolve_model_route(
         model_value,
-        configured_provider_id=parsed_provider_id or configured_provider_id,
-        configured_base_url=None if parsed_provider_id else configured_base_url,
-        configured_api_key=None if parsed_provider_id else configured_api_key,
-        configured_headers={} if parsed_provider_id else configured_headers,
+        configured_provider_id=state.provider_id,
+        configured_base_url=state.provider_base_url,
+        configured_api_key=state.provider_api_key,
+        unscoped_api_key=unscoped_key,
+        configured_headers=state.provider_headers,
         env=os.environ,
         explicit_model=True,
         prefix_overrides_provider=parsed_provider_id is not None,
         use_saved_login=parsed_provider_id is not None,
     )
+    if (state.provider_id, state.provider_base_url) != (route.provider_id, route.base_url):
+        state.route_overrides.clear()
     state.model = route.model
     state.provider_id = route.provider_id
     state.provider_base_url = route.base_url
@@ -75,6 +73,9 @@ def _pick_model_into_state(state: ReplState, cfg: Config) -> None:
     )
     if not selected:
         return
+    if state.provider_id != selected["provider_id"]:
+        state.route_overrides = {"PROVIDER"}
+        state.has_unscoped_api_key = False
     state.provider_id = selected["provider_id"]
     state.provider_base_url = selected.get("provider_base_url")
     state.provider_api_key = selected.get("provider_api_key")
@@ -124,12 +125,18 @@ def _cmd_provider(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _cmd_baseurl(arg: str, state: ReplState, cfg: Config) -> str | None:
+    state.has_unscoped_api_key = False
+    if arg:
+        state.route_overrides.add("BASE_URL")
+    else:
+        state.route_overrides.discard("BASE_URL")
     state.provider_base_url = arg.split()[0] if arg else None
     msgs.say(msgs.BASE_URL_SET if arg else msgs.BASE_URL_CLEARED)
     return None
 
 
 def _cmd_apikey(arg: str, state: ReplState, cfg: Config) -> str | None:
+    state.has_unscoped_api_key = False
     state.provider_api_key = arg.split()[0] if arg else None
     msgs.say(msgs.API_KEY_SET if arg else msgs.API_KEY_CLEARED)
     return None
@@ -168,6 +175,8 @@ def _cmd_login(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _cmd_logout(arg: str, state: ReplState, cfg: Config) -> str | None:
+    state.route_overrides.clear()
+    state.has_unscoped_api_key = False
     state.provider_id = None
     state.provider_base_url = None
     state.provider_api_key = None
