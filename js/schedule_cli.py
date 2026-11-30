@@ -37,7 +37,6 @@ import re
 import shlex
 import shutil
 import subprocess
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
@@ -233,11 +232,8 @@ def systemd_has(job: Job) -> bool:
     return _units(job)[1].is_file()
 
 
-def _systemctl(*args: str, missing_unit_ok: bool = False) -> None:
+def _systemctl(*args: str) -> None:
     done = _run(["systemctl", "--user", *args])
-    # systemctl maps the manager's NoSuchUnit response to EXIT_NOTINSTALLED (5).
-    if missing_unit_ok and done.returncode == 5:
-        return
     if done.returncode != 0:
         raise ScheduleError(msgs.SCHEDULE_COMMAND_FAILED.text(
             command="systemctl --user " + " ".join(args),
@@ -251,7 +247,6 @@ def systemd_schedule(job: Job, js: Path, at: str) -> None:
     service.write_text(service_body, encoding="utf-8")
     timer.write_text(timer_body, encoding="utf-8")
     _systemctl("daemon-reload")
-    timer.with_suffix(".reload-pending").unlink(missing_ok=True)
     _systemctl("enable", timer.name)
     # restart, so a changed --at takes on a timer that was already running
     _systemctl("restart", timer.name)
@@ -259,23 +254,14 @@ def systemd_schedule(job: Job, js: Path, at: str) -> None:
 
 def systemd_remove(job: Job) -> bool:
     service, timer = _units(job)
-    pending = timer.with_suffix(".reload-pending")
-    if timer.exists() or service.exists():
-        if executable("systemctl") is not None:
-            enabled = timer.parent / "timers.target.wants" / timer.name
-            if timer.exists() or enabled.is_symlink():
-                _systemctl("disable", "--now", timer.name)
-            else:
-                # A previous disable may have unlinked the timer before its reload failed.
-                _systemctl("stop", timer.name, missing_unit_ok=True)
-            pending.touch()
-        for each in (timer, service):
-            each.unlink(missing_ok=True)
-    elif not pending.exists():
+    if not timer.exists() and not service.exists():
         return False
-    if pending.exists():
-        _systemctl("daemon-reload")
-        pending.unlink()
+    if executable("systemctl") is not None:
+        _run(["systemctl", "--user", "disable", "--now", timer.name])
+    for each in (timer, service):
+        each.unlink(missing_ok=True)
+    if executable("systemctl") is not None:
+        _run(["systemctl", "--user", "daemon-reload"])
     return True
 
 
@@ -337,6 +323,11 @@ def _write_crontab(text: bytes) -> None:
             command="crontab -", error=done.stderr.decode(errors="replace").strip() or f"exit {done.returncode}"))
 
 
+def _active_cron_lines() -> list[bytes]:
+    """The crontab's lines that are not commented out."""
+    return [line for line in read_crontab().splitlines() if not line.lstrip().startswith(b"#")]
+
+
 def _is_line_of(line: bytes, job: Job) -> bool:
     return line.rstrip(b"\r\n").endswith(b" " + job.cron_tag().encode())
 
@@ -371,10 +362,6 @@ def cron_remove(job: Job) -> bool:
 
 _CRON_TAGGED = re.compile(rb".* " + re.escape(CRON_TAG.encode()) + rb" (\w+) (.+?)\s*")
 _CRON_DAILY = re.compile(rb"\s*(\d+)\s+(\d+)\s+\*\s+\*\s+\*\s")
-
-
-def _active_cron_lines() -> Iterator[bytes]:
-    return (line for line in read_crontab().splitlines() if not line.lstrip().startswith(b"#"))
 
 
 def cron_jobs() -> list[tuple[Job, str]]:

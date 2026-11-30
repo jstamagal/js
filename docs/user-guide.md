@@ -1120,27 +1120,10 @@ in the moved home, and a second one the same day gets `-2`, `-3`. `-a` writes
 the tarball, in DIR when one is named (it must be a writable directory outside
 the home, or nothing moves), under a temporary name, reads it back whole and
 compares every file byte for byte with the moved home, through `b3sum` when it
-is on PATH, else sha256. On failure, js removes any staging file it created
-for this attempt, keeps the moved home whole, and exits 1. A published tarball
-can remain if syncing its directory fails. Once the tarball is good it asks
-`Delete ~/.js-YYYY-MM-DD? [y/N]`. Cleanup requires a terminal and a `y` or `yes`.
-
-After confirmation, js checks the public tarball and copies it to a private
-directory in the replacement home. If the public tarball is missing or has
-changed before that copy is ready, js keeps the moved home whole and exits 1.
-During cleanup, the verified recovery archive stays named in the private
-directory. If the public tarball disappears, js restores it and reports both
-paths. If the public file changed or restoration fails, js reports the private
-recovery path and exits 1. Healthy completion removes the private copy after
-the final public check. Allow room for both compressed copies while the moved
-home still exists.
-
-Cleanup uses a Linux read lease where available. Otherwise it checks open
-descriptors visible through procfs. It keeps the file if it finds a writer
-or cannot inspect a process that may share your user ID. Writers under other
-accounts can be invisible to this check.
-
-`--full` is for a project and is refused in the home. `-b` and
+is on PATH, else sha256. If any of that fails the tarball is removed, the moved
+home is left whole and `js init` exits 1. Once the tarball is good it asks
+`Delete ~/.js-YYYY-MM-DD? [y/N]`; only `y` or `yes` removes the moved home, and
+without a terminal it is kept. `--full` is for a project and is refused in the home; `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your
 own home directory, when its `.js` is not the js home, is refused.
 
@@ -1230,11 +1213,9 @@ js cleanup --no-model          # the rules only
 
 `set CLEANUP_DIRS ["~/.js/home/*", "~/inbox/agents/*"]` names the workspaces; `DIR/*`
 is each directory in DIR, so each harness directory of `~/inbox/agents` is a
-workspace of its own. Cleanup leaves workspaces recorded by open chats under
-the home's sessions directory in place. Each directory at the top of a
-workspace is one piece of work. Its age is the time since its newest file
-was modified, or since it arrived while live. A tree copied in with old
-timestamps counts from the copy.
+workspace of its own. Each directory at the top of a workspace is one piece of
+work, and its age is the time since its newest file was modified (or, while it
+is live, arrived: a tree copied in with old times counts from the copy):
 
 | age | stage | example |
 |-----|-------|---------|
@@ -1246,26 +1227,6 @@ timestamps counts from the copy.
 The archive area is outside the workspace, so old work stays out of agents'
 context: `~/.js/var/archive/home/<agent>/` for an agent's work directory, beside the session
 archive, and `~/.js/var/archive/<path with dashes>/` for any other workspace.
-Cleanup verifies gzip copies against the source. If it detects a difference
-after publication, it restores the original directory and keeps the published
-copy in a separate `*-gzip-recovery` archive.
-
-Gzip conversion, tar creation, and worktree retirement move the original
-directory by rename into a private `.cleanup-pending/` directory in the archive area, or
-in the workspace when the archive is on another filesystem. On the next
-cleanup, unchanged originals with no visible open handles are removed
-automatically. Changed originals go to `.cleanup-recovery/` for manual
-recovery. Originals stay pending while a visible handle remains open or
-when cleanup cannot check for open handles. A failed reclaim resumes on a
-later run if the remaining files still match. The log records each move.
-Freed bytes count file data unlinked on that run, once per inode whose
-last link was removed. The estimate uses the same last-link accounting.
-
-Keep editors and build jobs stopped during cleanup. Published gzip files,
-tarballs, patches, and retained build outputs reflect snapshots. Cleanup
-can detect changes across runs and open handles it can see on Linux.
-Filesystem writers outside that visibility or writers that deliberately
-access private staging can race reclamation.
 
 What archiving removes and keeps:
 
@@ -1284,31 +1245,14 @@ What archiving removes and keeps:
   the piece. The rest of it goes, text or not. A directory that also holds
   `CMakeLists.txt`, `configure`, `meson.build` or `.git` is a source tree built
   in place, not a build directory.
-- A linked Git worktree whose repository is elsewhere is compared with that
-  repository. Cleanup writes changes to `<name>-worktree.patch` in the piece,
-  including tracked and untracked binary files outside the regenerable trees.
-  To recover, check out the revision on the patch's `Base-commit` line in a
-  disposable checkout and run
-  `git apply --allow-empty --whitespace=nowarn <name>-worktree.patch`.
-  If there is a matching `-staged.patch`, apply it with
-  `git apply --cached --whitespace=nowarn` at that patch's own base revision
-  to recover the staged version. If a retirement fails and the worktree
-  changes before retry, cleanup saves the newer snapshot with a numbered
-  suffix and keeps the earlier patch.
-  Cleanup verifies the recovered file bytes before retiring the worktree.
-  It moves the worktree aside before removing its Git registration and stages
-  the original for reconciliation on the next run. Branches are kept.
-  If Git retirement fails and the worktree is returned to its live path,
-  cleanup can try again once the Git error clears and the piece is eligible.
-  If retirement hands off the original but stops before archiving the piece,
-  the next run can finish immediately. A nonempty `.cleanup-worktree` staging
-  directory indicates an unfinished handoff and needs operator review.
-  Clones, worktrees with submodules or sparse exclusions,
-  detached worktrees with unique commits, and checkouts that cleanup cannot
-  compare or patch stay live for review.
-- Files tracked by the workspace's Git repository stay live. If cleanup
-  cannot discover the repository or read its index, it reports the error
-  and leaves live files in place.
+- A linked git worktree whose repository is elsewhere is compared with that
+  repository. What the repository lacks (commits on no other branch,
+  uncommitted changes with binary files whole, untracked text) is written to `<name>-worktree.patch` in
+  the piece, then the worktree is retired with `git worktree remove`. Branches are
+  never deleted. A clone, a worktree with submodules, or one the rules cannot
+  compare keeps its piece live, its build and dependency directories still
+  removed; the agent is asked about it once, and again only when it changes.
+- Files the workspace's own git repository tracks never move or go.
 - Loose files at the top of a workspace go to `loose-<date>/` pieces by the day
   they were last modified, binaries removed.
 

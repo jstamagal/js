@@ -22,7 +22,6 @@ import errno
 import fcntl
 import hashlib
 import os
-import signal
 import stat
 import threading
 from collections.abc import Iterator
@@ -246,85 +245,6 @@ def hold_journal(session_file: Path, opened: Iterator | None = None) -> Iterator
 # --- who has a path open ---------------------------------------------------------
 
 
-def try_read_lease(fd: int) -> bool | None:
-    """Hold a Linux read lease until fd closes. False means a conflicting open."""
-    if not hasattr(fcntl, "F_SETLEASE") or not hasattr(fcntl, "F_SETSIG"):
-        return None
-    if signal.getsignal(signal.SIGURG) not in (signal.SIG_DFL, signal.SIG_IGN):
-        return None
-    try:
-        # Use an ignored notification while the short-lived lease is held.
-        fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
-    except OSError:
-        return None
-    try:
-        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
-    except BlockingIOError:
-        return False
-    except OSError:
-        return None
-    return True
-
-
-def _process_ids() -> list[int]:
-    return [int(name) for name in os.listdir("/proc") if name.isdigit()]
-
-
-def _descriptors(pid: int) -> list[Path]:
-    return list((Path("/proc") / str(pid) / "fd").iterdir())
-
-
-def _could_share_uid(pid: int) -> bool:
-    """Check credentials when a process's descriptors are inaccessible."""
-    try:
-        status = (Path("/proc") / str(pid) / "status").read_text()
-        for line in status.splitlines():
-            if line.startswith("Uid:"):
-                return str(os.geteuid()) in line.split()[1:]
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    except OSError:
-        pass
-    return True
-
-
-def _writable_descriptor(fd: Path) -> bool | None:
-    for line in (fd.parent.with_name("fdinfo") / fd.name).read_text().splitlines():
-        if line.startswith("flags:"):
-            flags = int(line.split()[1], 8)
-            return (flags & os.O_ACCMODE) in (os.O_WRONLY, os.O_RDWR)
-    return None
-
-
-def has_open_writer(info: os.stat_result) -> bool | None:
-    """Find writers through procfs. None means the scan could not rule one out."""
-    try:
-        pids = _process_ids()
-    except OSError:
-        return None
-    uncertain = False
-    for pid in pids:
-        try:
-            descriptors = _descriptors(pid)
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-        except OSError:
-            uncertain |= _could_share_uid(pid)
-            continue
-        for fd in descriptors:
-            try:
-                if os.path.samestat(info, fd.stat()):
-                    writable = _writable_descriptor(fd)
-                    if writable:
-                        return True
-                    uncertain |= writable is None
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            except OSError:
-                uncertain |= _could_share_uid(pid)
-    return None if uncertain else False
-
-
 def processes_in(directory: Path) -> list[int]:
     """The other processes this user can see that have a file or directory
     under ``directory`` open."""
@@ -333,17 +253,16 @@ def processes_in(directory: Path) -> list[int]:
     found: list[int] = []
     own = os.getpid()
     try:
-        pids = _process_ids()
+        pids = [int(name) for name in os.listdir("/proc") if name.isdigit()]
     except OSError:
         return found
     for pid in pids:
         if pid == own:
             continue
-        try:
-            descriptors = _descriptors(pid)
-        except OSError:
-            continue
-        for link in descriptors:
+        links: list[str] = []
+        with contextlib.suppress(OSError):
+            links = [f"/proc/{pid}/fd/{fd}" for fd in os.listdir(f"/proc/{pid}/fd")]
+        for link in links:
             try:
                 target = os.readlink(link)
             except OSError:
