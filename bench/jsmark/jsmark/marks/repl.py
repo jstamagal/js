@@ -217,7 +217,7 @@ class Session:
         self.type(text)
         return self.key("\r", holds, label=text[:40])
 
-    def marker(self) -> None:
+    def marker(self) -> str:
         """A line on the screen no sample drew: js's notice for an unknown
         command, which does nothing else."""
         tag = self.token()
@@ -226,6 +226,7 @@ class Session:
         self.term.send("\r", "marker")
         self.term.wait(lambda sc: sc.contains(f"zz-jsmark-{tag}") and input_text(sc) == "", since=0, timeout=WAIT_S)
         self.settle(30, 2)
+        return f"zz-jsmark-{tag}"
 
     def stream(self, prompt: str) -> list[float]:
         """Each tagged chunk of a streamed answer: ms from the model sending
@@ -585,6 +586,9 @@ def completion_cases(sf: dict) -> list[ReplCase]:
           covers={"completion": ["attach"]}),
     ]
     for verb, kind in sf["completions"].items():
+        if kind == "demo":
+            out.append(K("completion-commands", "demo-group", "\t", input_is(f"/{verb} conversation"),
+                         before=f"/{verb} conv", covers={"completion": [verb]}))
         for n, text in enumerate(COMPLETE_INPUT.get(kind, [])):
             line = text.format(verb="/" + verb, files=sf["files"])
             out.append(K(COMPLETION_TESTS.get(kind, "completion-names"), f"{slug(verb)}-{n}", "\t", menu, before=line,
@@ -991,10 +995,13 @@ def _new_window(s: Session, name: str = "") -> int | None:
 def screen_cases(sf: dict) -> list[ReplCase]:
     c = output_changed()
     files = sf["files"]
-    out = [
+    actions = {action["name"] for action in sf["actions"]}
+    out = fold_cases(sf) if "fold_toggle" in actions else [
         ReplCase("fold-reasoning", "toggle", lambda s: (_reasoned(s), s.key("\x0f", c))[1],
                  covers={"action": ["reasoning_toggle"]}),
         ReplCase("fold-reasoning", "toggle-back", lambda s: (_reasoned(s), s.key("\x0f", c), s.key("\x0f", c))[2]),
+    ]
+    out += [
         ReplCase("fold-results", "tools-display", lambda s: (_tooled(s), s.line("/set TOOLS_DISPLAY 3", c))[1]),
         ReplCase("fold-results", "tools-quiet", lambda s: (_tooled(s), s.line("/set TOOLS_DISPLAY 1", c))[1]),
         ReplCase("fold-results", "long-result-fold", lambda s: (_tooled(s), s.key("\x0f", c))[1]),
@@ -1249,6 +1256,91 @@ def _reasoned(s: Session) -> None:
         s.reasoned = True
 
 
+def _fold_setup(s: Session) -> tuple[str, str]:
+    """Two visible reasoning folds, with tagged bodies and answers."""
+    s.line("/set REASONING_DISPLAY 1", None)
+    tags = (s.token(), s.token())
+    for tag in tags:
+        if s.turn(f"jsmark:reason n=3 answer=1 tag={tag}", shows(f"{tag}-end")) is None:
+            raise WrongResult(f"the fold fixture's answer {tag} never drew")
+        s.idle_prompt()
+    if not all(s.screen.contains(f"{tag}-end") and not s.screen.contains(f"{tag}r-0001") for tag in tags):
+        raise WrongResult("the fixture did not leave two visible collapsed reasoning blocks")
+    return tags
+
+
+def _fold_mark(screen: Screen, tag: str) -> bool:
+    """The marked fold must be the last reasoning heading before this answer."""
+    for row, line in enumerate(screen.lines):
+        if f"{tag}-end" in line:
+            for heading in reversed(screen.lines[:row]):
+                if " to choose" in heading:
+                    return False
+                if "▸" in heading and (" to expand" in heading or " to fold" in heading):
+                    return True
+    return False
+
+
+def fold_cases(sf: dict) -> list[ReplCase]:
+    def detail(tags: tuple[str, ...], visible: bool) -> Callable:
+        return lambda sc, before: all(sc.contains(f"{tag}-end") and sc.contains(f"{tag}r-0001") == visible
+                                      for tag in tags)
+
+    def toggle(s: Session, collapse: bool = False) -> float | None:
+        _, tag = _fold_setup(s)
+        if collapse and s.key("\x0f", detail((tag,), True)) is None:
+            raise WrongResult("opening the marked fold failed")
+        return s.key("\x0f", detail((tag,), not collapse))
+
+    previous, following = "\x1b" + KEY["up"], "\x1b" + KEY["down"]
+
+    def move(s: Session, down: bool) -> float | None:
+        first, last = _fold_setup(s)
+        if down and s.key(previous, lambda sc: _fold_mark(sc, first)) is None:
+            raise WrongResult("the mark did not move to the first reasoning block")
+        return s.key(following if down else previous, lambda sc: _fold_mark(sc, last if down else first))
+
+    def every(s: Session, command: str | None) -> float | None:
+        tags = _fold_setup(s)
+        if command == "close" and s.line("/fold open", detail(tags, True)) is None:
+            raise WrongResult("opening both reasoning blocks failed")
+        if command is None:
+            return s.key("\x1bo", detail(tags, True))
+        return s.line(f"/fold {command}".rstrip(), detail(tags, command != "close"))
+
+    out = [
+        ReplCase("fold-reasoning", "toggle", toggle, covers={"action": ["fold_toggle"]}),
+        ReplCase("fold-reasoning", "toggle-back", lambda s: toggle(s, collapse=True)),
+        ReplCase("fold-reasoning", "select-previous", lambda s: move(s, False), covers={"action": ["fold_previous"]}),
+        ReplCase("fold-reasoning", "select-next", lambda s: move(s, True), covers={"action": ["fold_next"]}),
+        ReplCase("fold-reasoning", "toggle-all", lambda s: every(s, None), covers={"action": ["fold_all"]}),
+    ]
+    if "fold" in sf["commands"]:
+        out.extend(ReplCase("fold-reasoning", f"command-{word or 'toggle'}", lambda s, word=word: every(s, word),
+                            covers={"command": ["fold"]}) for word in ("", "open", "close"))
+    return out
+
+
+def demo_cases(sf: dict) -> list[ReplCase]:
+    if "demo" not in sf["commands"]:
+        return []
+
+    def show(s: Session, group: str) -> float | None:
+        stamp = s.marker()
+        needle = "SHELL_LIVE_LINES_MAX" if group == "colors" else "an answer, MARKDOWN off"
+        s.type(f"/demo {group}".rstrip())
+        ms = s.key("\r", lambda sc: not sc.contains(stamp) and sc.contains(needle), label="open demo")
+        if not s.screen.contains(stamp):
+            s.clear()
+            s.type("q")
+            if s.key("\r", lambda sc: sc.contains(stamp) and at_prompt(sc), label="close demo") is None:
+                raise WrongResult("closing the demo did not return to the original window")
+        return ms
+
+    return [ReplCase("demo", group or "all", lambda s, group=group: show(s, group), covers={"command": ["demo"]})
+            for group in ("", "colors")]
+
+
 def _tooled(s: Session) -> None:
     if not getattr(s, "tooled", False):
         tag = s.token()
@@ -1288,7 +1380,8 @@ def all_cases(sf: dict) -> list[ReplCase]:
     # /quit ends the session, so it is each condition's last case
     quit_ = ReplCase("session-commands", "quit", _quit, samples=1, covers={"command": ["quit"]})
     cases = (edit_cases(sf) + completion_cases(sf) + history_cases(sf) + turn_cases(sf) + help_cases(sf)
-             + command_cases(sf) + window_cases(sf) + screen_cases(sf) + vi_cases(sf) + [quit_] + startup_cases(sf))
+             + command_cases(sf) + window_cases(sf) + screen_cases(sf) + demo_cases(sf) + vi_cases(sf)
+             + [quit_] + startup_cases(sf))
     return [c for c in cases if c.conditions]
 
 

@@ -106,6 +106,8 @@ class CliCase:
     env: dict = field(default_factory=dict)
     prepare: Callable[[Setup, Slot, Path, Path], None] | None = None   # (setup, slot, home, cwd)
     check: Callable[[str], str] | None = None     # stdout -> "" when right, else why not
+    check_files: Callable[[Path, list[str]], str] | None = None  # home and command arguments -> outcome
+    sample_traceback: bool = False                # stdout deliberately illustrates a traceback
 
     @property
     def id(self) -> str:
@@ -300,6 +302,8 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "init-agent-help", P("init", "agent", "--help")),
         CliCase(T, "init-agent-help-short", P("init", "agent", "-h")),
     ]
+    out += init_agent_cases()
+    out += demo_cases()
     # js migrate
     out += [
         CliCase(T, "migrate-dry-run", P("migrate", "--dry-run"), home="legacy", copy_home=True),
@@ -385,6 +389,61 @@ def command_cases() -> list[CliCase]:
     ]
     out += generate_cases()
     return out
+
+
+def init_agent_cases() -> list[CliCase]:
+    from js import init_cli
+
+    if "--json" not in {option for action in init_cli.agent_parser()._actions for option in action.option_strings}:
+        return []
+    prompt = "Review the benchmark output."
+    expected = {"tools": ["shell:eager", "read:lazy"], "model": "fake", "secondary_model": "fake-small",
+                "reasoning": "low", "max_tokens": 512}
+
+    def check(home: Path, words: list[str]) -> str:
+        import yaml
+
+        agent = home / "etc" / "agents" / words[-1]
+        manifest = yaml.safe_load((agent / "agent.yaml").read_text())
+        if any(manifest.get(key) != value for key, value in expected.items()):
+            return "the scaffolded manifest does not match the requested values"
+        return "" if (agent / "01-prompt.md").read_text() == prompt + "\n" else "the scaffolded prompt differs"
+
+    def make(name: str, *options: str) -> CliCase:
+        return CliCase("commands", f"init-agent-{name}",
+                       lambda s, slot, home: ["init", "agent", *options, f"jsmark-{name}-{slot.index}-{slot.n}"],
+                       cwd="scratch", check_files=check)
+
+    order = json.dumps({**expected, "prompt": prompt})
+    return [
+        make("short-flags", "-t", "shell,read:lazy", "-m", "fake", "-r", "low", "-p", prompt,
+             "--secondary-model", "fake-small", "--max-tokens", "512"),
+        make("long-flags", "--tools", "shell,read:lazy", "--model", "fake", "--reasoning", "low", "--prompt", prompt,
+             "--secondary-model", "fake-small", "--max-tokens", "512"),
+        make("short-json", "-j", order),
+        make("long-json", "--json", order),
+    ]
+
+
+def demo_cases() -> list[CliCase]:
+    from js.commands import COMMANDS
+
+    if "demo" not in COMMANDS:
+        return []
+    def check(home: Path, words: list[str]) -> str:
+        text = Path(words[-1]).read_text()
+        return "" if "conversation" in text and "\x1b[" in text else "the demo file lacks the rendered group or ANSI"
+
+    return [
+        CliCase("commands", "demo-all", P("demo"), contains="━━ colors ━━", sample_traceback=True),
+        CliCase("commands", "demo-stdout", P("demo", "conversation", "-o", "-", "--width", "100",
+                                             "--theme", "paper", "--extra", "REASONING_DISPLAY=2"),
+                check=lambda text: "" if "conversation" in text and "\x1b[" in text else "the demo lacks ANSI"),
+        CliCase("commands", "demo-output", lambda s, slot, home: [
+            "demo", "conversation", "--output", str(slot.fresh("demo.ansi"))], check_files=check),
+        CliCase("commands", "demo-help", P("demo", "--help")),
+        CliCase("commands", "demo-unknown-group", P("demo", "jsmark-no-group"), exits=(2,)),
+    ]
 
 
 def generate_cases() -> list[CliCase]:
@@ -644,8 +703,8 @@ def _sample(s: Setup, case: CliCase, slot: Slot) -> tuple[float, str]:
     cwd = _cwd_for(s, case, slot, home)
     if case.prepare:
         case.prepare(s, slot, home, cwd)
-    argv = [s.bench.python, "-m", "jsmark.launch", *(["--home", str(home)] if case.named_home else []),
-            *case.argv(s, slot, home)]
+    words = case.argv(s, slot, home)
+    argv = [s.bench.python, "-m", "jsmark.launch", *(["--home", str(home)] if case.named_home else []), *words]
     env = _env(s, slot, home)
     if case.pty:
         return _sample_pty(s, case, argv, env, cwd, slot)
@@ -657,14 +716,17 @@ def _sample(s: Setup, case: CliCase, slot: Slot) -> tuple[float, str]:
     model_ns = model_mod.union_ns(model_mod.model_intervals(slot.log, started, ended))
     ms = (ended - started - model_ns) / 1e6
     both = done.stdout + done.stderr
-    if TRACEBACK in both:
-        return ms, "crashed: " + both[both.index(TRACEBACK):][:300]
+    crash_output = done.stderr if case.sample_traceback else both
+    if TRACEBACK in crash_output:
+        return ms, "crashed: " + crash_output[crash_output.index(TRACEBACK):][:300]
     if done.returncode not in case.exits:
         return ms, f"exit {done.returncode}, not {'/'.join(map(str, case.exits))}: {both.strip()[-300:]!r}"
     if case.contains and case.contains not in done.stdout:
         return ms, f"stdout lacks {case.contains!r}: {done.stdout[-200:]!r}"
-    if case.check is not None:
-        return ms, case.check(done.stdout)
+    if case.check is not None and (fault := case.check(done.stdout)):
+        return ms, fault
+    if case.check_files is not None:
+        return ms, case.check_files(home, words)
     return ms, ""
 
 
