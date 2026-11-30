@@ -1,6 +1,6 @@
 # START HERE: state of the js work, 2026-11-29
 
-Read this first, then `ORCHESTRATOR.md` beside it.
+Historical handoff from before the release merge. The holds, branch names, and PR states below describe that point in time. Current migration instructions are in [Configuration and sessions](docs/configuration-and-sessions.md#moving-a-home-of-the-layout-before-js-migrate).
 
 ## Do not
 

@@ -379,7 +379,7 @@ reference that is not the recorded one.
 The reference is recorded on yoda, from integration, on the eval terminal,
 with nothing else running:
 
-    just jsmark --commit origin/integration --backend evalterm --record-reference
+    just jsmark --commit c7af0c28 --backend evalterm --record-reference
 
 A case with no reference is timed and listed as "without a reference". A test
 with such a case is not scored, and neither is its mark or JS Mark: a score

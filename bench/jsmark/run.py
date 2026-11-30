@@ -4,7 +4,7 @@
     just jsmark --mark tool                       # one mark
     just jsmark --test tool.read --target 400     # one test; exit 0 only when it scores 400 or more
     just jsmark --profile lowend                  # one core at 50%, disk at 5 MB/s, software rendering
-    just jsmark --commit origin/integration       # the js of another commit
+    just jsmark --commit c7af0c28       # the js of another commit
     just jsmark --save-baseline before            # keep this run's scorecard as a baseline
     just jsmark --baseline before                 # compare this run against it
     just jsmark --commit B --against A            # run A, then B, and compare them

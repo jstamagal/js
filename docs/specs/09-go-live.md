@@ -1,6 +1,8 @@
 # Getting today's work live
 
-**State on 2026-11-29:** nothing is merged to main or installed. `~/js` is held on commit `90b58261`. The home `~/.js` is in the old layout.
+Historical deployment checklist. For the current procedure, see [Moving a home](../configuration-and-sessions.md#moving-a-home-of-the-layout-before-js-migrate).
+
+**State before consolidation on 2026-11-29:** nothing is merged to main or installed. `~/js` is held on commit `90b58261`. The home `~/.js` is in the old layout.
 
 ## Why it is held
 

@@ -55,9 +55,7 @@ not disturb it. Sending it a message does.
    (`{{#unless subagent}}`, `docs/specs/01-handlebars-inlining.md`) and omit
    `task` from a worker's default tool surface.
 
-7. **Every lookup the orchestrator makes is printed on the owner's screen**,
-   so it stops looking. Fix: `task list` and `task poll` draw as one row
-   (branch `quiet-bookkeeping`).
+7. **Compact task lookups.** At `TOOLS_DISPLAY 1`, `task list` and `task poll` each draw one bookkeeping row.
 
 8. **The main agent has no notebook.** No list of what it launched, what each
    job was for, what "done" was to be, and what it promised to check, so it
