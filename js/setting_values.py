@@ -142,7 +142,7 @@ def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
         if not is_key_name(text):
             return None, msgs.EXPECTED_KEY.said(value=text)
         return " ".join(text.split()), None
-    if spec.key in ("PASTE_IMAGE_COMMAND", "COPY_COMMAND"):
+    if spec.key in ("PASTE_IMAGE_COMMAND", "COPY_COMMAND", "EDITOR_PROGRAM"):
         try:
             words = shlex.split(text)
         except ValueError as exc:

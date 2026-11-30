@@ -14,7 +14,7 @@ from dataclasses import replace
 import pytest
 from repl_driver import record_turns, run_async
 
-from js import exline, pastes, paths, settings
+from js import exline, pastes, paths, setting_values, settings
 from js.config import from_env
 
 
@@ -201,6 +201,15 @@ def test_editor_argv_probes_path_in_order(monkeypatch, missing):
             exline.editor_argv()
         assert error.value.args[0].message is exline.msgs.EDITOR_NOT_CONFIGURED
     assert seen == candidates[:missing + 1]
+
+
+@pytest.mark.parametrize("program", ["nvim '", "   "])
+def test_editor_program_setting_refuses_unsplittable_or_empty(program):
+    spec = settings.SPEC_BY_KEY["EDITOR_PROGRAM"]
+
+    value, error = setting_values.coerce_value(spec, program)
+    assert value is None and error
+    assert setting_values.coerce_value(spec, 'nvim -c "set ft=markdown"') == ('nvim -c "set ft=markdown"', None)
 
 
 def test_invalid_explicit_editor_is_reported_before_launch(monkeypatch):
