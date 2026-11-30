@@ -16,6 +16,19 @@ PATH_ARGS = ("file_path", "path")
 # what the call did (an action and its handle), and how it came out.
 Row = tuple[str, str]
 
+class BookkeepingText(str):
+    """Tool text with the row or result detail chosen by the tool that produced it."""
+
+    def __new__(cls, text: str, *, row: Row | None = None, show_details: bool = False):
+        result = super().__new__(cls, text)
+        result.row = row
+        result.show_details = show_details
+        return result
+
+    def with_text(self, text: str) -> BookkeepingText:
+        return BookkeepingText(text, row=self.row, show_details=self.show_details)
+
+
 _PYTHON_FIRST_LINE = re.compile(r"^\s*(?:\S*/)?python[0-9.]*\b")
 
 

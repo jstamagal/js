@@ -11,7 +11,7 @@ from ..control_sequences import clean
 from . import outcome as _outcome
 from .core import for_model
 from .discovery import discovery_tool
-from .presentation import GENERIC, Presentation, Row, listed_names, outcome
+from .presentation import GENERIC, BookkeepingText, Presentation, Row, listed_names, outcome
 from .registry import build_default_registry
 from .results import result_text
 
@@ -85,9 +85,9 @@ def bookkeeping_row(name: str, args: dict | None, output: ScreenResult | None = 
     named agent's tool starts subagents as the `task` tool does, and has its
     row."""
     args = args if isinstance(args, dict) else {}
+    if output is not None and output.bookkeeping is not None and output.bookkeeping.row is not None:
+        return output.bookkeeping.row
     row = declared(name).row
-    if row is None and isinstance(args.get("tasks"), list):
-        row = declared("task").row
     if row is None:
         return None
     if output is None:
@@ -109,6 +109,8 @@ class ScreenResult:
     tries: tuple[int, int] | None = None  # (left, allowed) of a failed call
     # How the call came out; without one, an error when it says so or exits non-zero.
     outcome: _outcome.Outcome | None = None
+
+    bookkeeping: BookkeepingText | None = None
 
     read: tuple[list[tuple[str, str]], int | None] | None = None
     diff: tuple[list[tuple[str, str, str]], str] | None = None
@@ -173,7 +175,8 @@ def tool_output(name: str, result: Any) -> ScreenResult:
             return ScreenResult(lines, exit_code=exit_code or None, is_error=is_error, outcome=outcome)
     body = text.rstrip("\n")
     output = ScreenResult([(line, False) for line in body.split("\n")] if body else [],
-                        is_error=is_error, tries=tries, outcome=outcome)
+                        is_error=is_error, tries=tries, outcome=outcome,
+                        bookkeeping=result if isinstance(result, BookkeepingText) else None)
     if reads == "file":
         output.read = read_data(output)
     elif reads == "diff":

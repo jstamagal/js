@@ -1086,9 +1086,10 @@ TOOLS_DISPLAY
     the first TOOLS_PREVIEW_LINES result lines; 3 every call whole. At 1 and
     2 in the async screen, the reasoning_toggle key, Ctrl-O, unfolds every
     folded row and preview to its whole form and folds it back. Under js -p
-    nothing unfolds: quiet calls are a row each, hidden lines stay hidden,
-    and a subagent run also gets a row when it starts. The
-    session transcript keeps every call whole.
+    quiet calls are a row each and a subagent run also gets a row when it
+    starts. Completed task replies and bookkeeping errors show up to
+    TOOLS_PREVIEW_LINES lines, with any retry count after the error.
+    The session transcript keeps every call whole.
 
 TOOLS_QUIET
     Tools whose calls TOOLS_DISPLAY 1 shows as one row and folds: a JSON

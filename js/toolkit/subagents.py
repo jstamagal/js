@@ -899,7 +899,7 @@ def _pollable(context: ToolContext) -> bool:
 
 
 def _start_background(indexed_items, coro_factory, agent_id: str, session_id: str | None,
-                      context: ToolContext, *, on_loop: bool, labels: list[str] = ()) -> str:
+                      context: ToolContext, *, on_loop: bool, labels: list[str] = (), resuming: str = "") -> str:
     try:
         job = task_jobs.start(
             indexed_items, coro_factory,
@@ -920,7 +920,7 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
         return str(refused)
     return task_jobs.started_text(job, pollable=_pollable(context),
                                   comes_back=_when_idle(context) if _results_come_back(context) else None,
-                                  left=_left(context))
+                                  left=_left(context), resuming=resuming)
 
 
 def _left(context: ToolContext) -> int | None:
@@ -1070,13 +1070,14 @@ def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: lis
                               **_budget(context, len(indexed_items)))
 
 
-def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool) -> str:
+def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool, handle: Any) -> str:
     error, prepared = _prepare_fan_out([resume.message], resume.agent_id, resume.session_id, model, context,
                                        reasoning, "background")
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory = prepared
-    return _start_background(indexed_items, coro_factory, resume.agent_id, None, context, on_loop=on_loop)
+    return _start_background(indexed_items, coro_factory, resume.agent_id, None, context, on_loop=on_loop,
+                             resuming=str(text_or_default(handle) or "").strip())
 
 
 def task(
@@ -1110,7 +1111,7 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
-            return _resumed(answer, model, reasoning, context, on_loop=False)
+            return _resumed(answer, model, reasoning, context, on_loop=False, handle=handle)
         if isinstance(answer, _Killing):
             task_jobs.wait_killed(answer.kill, task_jobs.KILL_GRACE_S)
             return _kill_reply(answer)
@@ -1176,7 +1177,7 @@ async def task_async(
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
-            return _resumed(answer, model, reasoning, context, on_loop=True)
+            return _resumed(answer, model, reasoning, context, on_loop=True, handle=handle)
         if isinstance(answer, _Killing):
             try:
                 await task_jobs.wait_killed_async(answer.kill, task_jobs.KILL_GRACE_S)
@@ -1305,26 +1306,14 @@ def _task_params(flags: tuple[str, ...]) -> dict:
 
 
 def task_row(args: dict, text: str | None) -> Row | None:
-    """The `task` tool's row (`Presentation.row`): every action on the
-    caller's tree, and a run whose call returned the handles it started,
-    `run t3  2 × coder: t3.1, t3.2`. None for a run that waited and returned
-    its subagents' results, or that has not returned yet."""
+    """The row for an action on the caller's task tree."""
     action = _job_action(args.get("action"))
     if action == "run":
-        started = task_jobs.STARTED_LINE.match(text or "")
-        if started is None:
-            return None
-        job, count, agent, handles = started.groups()
-        return f"run {job}", f"{count} × {agent}: {handles}"
+        return None
     handle = str(text_or_default(args.get("handle")) or "").strip()
     about = f"{action} {handle}".strip()
     if text is None:
         return about, ""
-    started = task_jobs.STARTED_LINE.match(text)
-    if started is not None:
-        # A send to a finished subagent continues its session as a new task.
-        job, count, agent, handles = started.groups()
-        return about, f"started {job}: {count} × {agent}: {handles}"
     # A reply names its target first: `task t3 …` for a task, `t3.1 …` for a subagent.
     return about, outcome(text, drop="" if not handle else handle if "." in handle else f"task {handle}")
 

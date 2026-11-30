@@ -232,13 +232,14 @@ class ToolTrace:
                 return
             # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
             level = 1
+        can_unfold = self._factory() is not None
         finished = tool_display.render_exchange(
             name, args, result, level=level, preview=tool_display.preview_lines(settings),
-            malformed=malformed, settings=settings)
+            malformed=malformed, settings=settings, can_unfold=can_unfold)
         # A folded row's or a preview's whole form, for the reasoning_toggle key to unfold.
         # Plain stdout has no such key, so it is rendered only for a screen.
         whole = (tool_display.render_exchange(name, args, result, level=3, malformed=malformed, settings=settings)
-                 if level < 3 and self._factory() is not None else None)
+                 if level < 3 and can_unfold else None)
         if whole == finished:
             whole = None  # shown whole already: nothing to unfold
         with output.LOCK:
@@ -294,8 +295,6 @@ class ToolTrace:
                 opened.exchange.close(finished, whole)
                 return
             self.settle(settings)
-            # Plain stdout has no key to unfold a row, so what TOOLS_DISPLAY
-            # hides stays hidden; the session file keeps every result whole.
             _print_trace(self._telemetry, finished)
 
 

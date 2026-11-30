@@ -38,7 +38,6 @@ import asyncio
 import concurrent.futures
 import contextlib
 import os
-import re
 import secrets
 import threading
 import time
@@ -50,6 +49,7 @@ from typing import Any
 
 from .. import control_sequences, paths, session_store, snippets, supervisor
 from ..text_bytes import byte_size, cap_text
+from .presentation import BookkeepingText
 
 # Finished top-level jobs kept per owner for a later look once their result
 # was delivered or noted.
@@ -820,13 +820,8 @@ def pause_tree(target: TaskJob | Worker, paused: bool) -> list[Worker]:
 
 # -- what the caller reads ----------------------------------------------------------
 
-# The first line of `started_text`: the job's id, how many subagents of which
-# agent, and their handles.
-STARTED_LINE = re.compile(r"^task (\S+) started: (\d+) subagents? of agent `([^`]*)` \(([^)]*)\)")
-
-
 def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None = None,
-                 left: int | None = None) -> str:
+                 left: int | None = None, resuming: str = "") -> str:
     """What a call that starts ``job`` returns. ``pollable`` says the caller
     has the `task` tool to watch and talk to it with. ``comes_back``, when
     the result is handed to the caller on its own so it does not wait on it,
@@ -845,7 +840,9 @@ def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None 
     if left is not None:
         lines.append(f'You may start {left} more subagent(s).')
     lines.append(f'HANDLE {job.id} RUNNING')
-    return "\n".join(lines)
+    summary = f"{job.count} × {job.agent_id}: {handles}"
+    row = (f"send {resuming}", f"started {job.id}: {summary}") if resuming else (f"run {job.id}", summary)
+    return BookkeepingText("\n".join(lines), row=row)
 
 
 def list_text(owner: str, *, detail: bool = False) -> str:
@@ -876,7 +873,10 @@ def report(job: TaskJob, action: str, *, was_running: bool = False, detail: bool
                           task_tree.summary_line(job)])
     where = f'; the result is also at {job.result_path}' if job.saved else ""
     prefix = f'task {job.id} had already finished' if action == 'kill' and not was_running else f'task {job.id} finished'
-    return f'{prefix} after {job.elapsed():.0f}s{where}\n{task_tree.summary_line(job)}\n{job.result()}'
+    return BookkeepingText(
+        f'{prefix} after {job.elapsed():.0f}s{where}\n{task_tree.summary_line(job)}\n{job.result()}',
+        show_details=True,
+    )
 
 
 def wait(job: TaskJob, timeout: float | None) -> None:
