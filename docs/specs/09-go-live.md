@@ -28,12 +28,29 @@ The `release` branch is to make js tolerate that; the scripts and the forge file
 
 ## Steps
 
-1. Review and merge `release` to main. `cd ~/js && git checkout main && git pull && just install`.
-2. Stop everything that uses `~/.js`: js chats, agents in `~/.js/worktrees/*`, shells sitting inside it. Subagents die with their REPL, so wait for them.
-3. `js migrate --dry-run | less`. The last line must not say a run would refuse. The dry run of the real home on 2026-11-29: 333 moves, 172 rewrites, 58 relinks, 0 blocked; full text in `~/Projects/js-home-migration/`.
-4. `js migrate`. It only renames; `js migrate --revert` undoes it.
-5. Point the eight launchers at `~/.js/var/log`.
+1. Review and merge `release` to main on the remote.
+2. Wait for active agents to finish. With the owner's go, stop the js chats
+   and any remaining processes using `~/.js`, and leave shells outside it.
+   Only then update the live checkout with
+   `cd ~/js && git checkout main && git pull && just install`.
+3. `js migrate --dry-run | less`. Read the full output for refusals and active js processes before applying. The external-path report can follow a refusal even when the dry run exits successfully. The archived November 29 run reported zero blocked moves and an active js process. Run a fresh check after stopping the chats.
+4. `js migrate` moves the selected home to the new layout. `js migrate DIR`
+   targets the project's `.js/` when DIR names a project or its layer.
+   Along with moves, migration creates directories and links, sets conflicting
+   entries aside in its journal, relinks symlinks, and rewrites recognized
+   paths in configuration, saved tools, workspace records and Git worktree
+   pointers. It also updates paths in the home session index. The dry run
+   shows the planned operations and reports items left for manual attention.
+   `js migrate --revert` uses the newest unreverted journal for that layer and
+   attempts to undo its steps in reverse. Occupied paths and edited rewrites
+   can be left in place, with reported leftovers and a nonzero exit. Revert
+   covers journaled layout changes only.
+5. Point the eight launchers at `~/.js/var/log` and fix the old workspace path
+   in `~/.forge/AGENTS.md`.
 6. `just sync` in each worktree still in use (their Python environments have the old path baked in).
 7. Check: `js --list-agents`, `js --list-sessions --json`, resume a chat.
+
+The separate `js --migrate-config` flag converts a legacy home
+`config.toml` to `jsrc` and refuses to overwrite an existing `jsrc`.
 
 Do not run the old js after migrating; it recreates the old directories.

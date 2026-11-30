@@ -49,11 +49,21 @@ with them.
 
 ## What exists to build on (verify each in the code before relying on it)
 
-- Every subagent already has its own saved session and result file.
+- A saved worker session contains its original replies. A background job
+  can write one result file for the entire fan-out after applying
+  `SUBAGENT_RESULT_SHARE` to individual replies. Foreground jobs return
+  the result directly.
 - `task` with `session_id` already continues a finished worker's session.
-- The swarm already runs members as separate `js` processes on a shared bus
-  (js/swarm.py, js/swarm_run.py); how it starts, watches and stops them is the
-  nearest working model.
+- Swarm members share a bus and run as async tasks on one loop per runner.
+  `processes` or `SWARM_PROCESSES` can shard the members across runner
+  subprocesses. Automatic sizing uses one runner per 16 members rounded up,
+  bounded by CPUs, members and any positive active-slot cap. The launcher
+  coordinates runner shutdown. See [the swarm runner](../../js/swarm_run.py).
+- Swarm tool contexts default to foreground task calls. With explicit
+  `background=true`, a task returns a handle and writes its result to a
+  file for poll or wait. Automatic background result delivery is enabled
+  for the main REPL agent and eligible `-p` runs. See
+  [task dispatch](../../js/toolkit/subagents.py).
 - The task tree keeps one record per subagent with a handle (js/toolkit/
   task_jobs.py, task_tree.py on the `integration` branch).
 - Steering and results today pass through in-process queues; those are what

@@ -58,8 +58,10 @@ duplicates of it and get closed with a note, branches kept.
 
 Before the pull, remove the untracked copies of `START-HERE.md` and
 `ORCHESTRATOR.md` from `~/js` (the pull brings the tracked ones). Steps are in
-`docs/specs/09-go-live.md`: merge release to main, pull and `just install`
-in `~/js`, `js migrate --dry-run` then `js migrate`, fix the eight launchers
+`docs/specs/09-go-live.md`: merge release to main, wait for active agents
+to finish and stop the chats and other processes using `~/.js`, then pull
+and `just install` in `~/js`. Run `js migrate --dry-run` then `js migrate`,
+fix the eight launchers
 and `~/.forge/AGENTS.md`, `just sync` in the worktrees.
 
 ## Not built, specified in `docs/specs/`
