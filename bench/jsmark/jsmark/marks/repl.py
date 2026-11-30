@@ -701,6 +701,7 @@ def help_cases(sf: dict) -> list[ReplCase]:
 
 def command_cases(sf: dict) -> list[ReplCase]:
     c = output_changed()
+    viewed = Path(sf["files"]) / "viewed"
     out = [
         L("settings", "dump", "/set", c, covers={"command": ["set"]}),
         L("settings", "show-one", "/set TOOLS_DISPLAY", shows("TOOLS_DISPLAY")),
@@ -728,6 +729,8 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("session-commands", "turns", "/turns", c, covers={"command": ["turns"]}),
         L("session-commands", "cost", "/cost", c, covers={"command": ["cost"]}),
         L("session-commands", "copy", "/copy", c, covers={"command": ["copy"]}),
+        ReplCase("session-commands", "view", lambda s: _viewed(s, viewed), covers={"command": ["view"]},
+                 reset=lambda s: viewed.unlink(missing_ok=True)),
         L("session-commands", "reset", "/reset", c, covers={"command": ["reset"]}, conditions=("idle", "hammered")),
         L("session-commands", "wipe", "/wipe", c, covers={"command": ["wipe"]}, conditions=("idle", "hammered")),
         ReplCase("compaction", "compact", lambda s: (_chatted(s), s.line("/compact", c))[1],
@@ -1211,6 +1214,14 @@ def _chatted(s: Session, turns: int = 4) -> None:
         tag = s.token()
         s.turn(f"jsmark:answer n=3 tag={tag}", shows(f"{tag}-end"))
         s.idle_prompt()
+
+
+def _viewed(s: Session, viewed: Path) -> float | None:
+    """An answer in the chat, then /view timed to the editor having run on
+    it: the editor touches ``viewed``."""
+    _chatted(s, 1)
+    s.line(f"/set EDITOR_PROGRAM touch {viewed}", None)
+    return s.line("/view", lambda sc, b: viewed.exists())
 
 
 def recover(s: Session) -> bool:
