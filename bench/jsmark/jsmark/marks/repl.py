@@ -169,6 +169,9 @@ class Session:
         """``data`` sent; ms to the output after which ``holds`` (else to the
         end of the burst of output it causes)."""
         self.term.drain()
+        # mid-frame the cursor is wherever the last write left it: snapshot with it back in the input
+        if not cursor_at_input(self.screen):
+            self.term.wait(cursor_at_input, since=0, timeout=1)
         before = Snapshot(self.screen)
         if holds is not None:
             stale(holds, before, self.screen)
@@ -372,14 +375,25 @@ def input_changed() -> Callable:
     return lambda screen, before: input_text(screen) != before.input
 
 
+def cursor_at_input(screen: Screen) -> bool:
+    """The cursor is in the input box (the prompt row or a row below it),
+    where js leaves it at the end of every frame."""
+    for row in range(len(screen.lines) - 1, -1, -1):
+        if screen.lines[row].lstrip().startswith(PROMPT):
+            return screen.cursor[1] >= row
+    return False
+
+
 def cursor_moved() -> Callable:
-    return lambda screen, before: screen.cursor != before.cursor
+    return lambda screen, before: cursor_at_input(screen) and screen.cursor != before.cursor
 
 
 def advanced(n: int = 1) -> Callable:
-    """The cursor ``n`` cells right of where it was: a typed character drawn
-    (a space included, which the screen's text cannot show at the end)."""
-    return lambda screen, before: screen.cursor[0] == before.cursor[0] + n and screen.cursor[1] == before.cursor[1]
+    """The cursor ``n`` cells right of where it was, in the input box: a
+    typed character drawn (a space included, which the screen's text cannot
+    show at the end)."""
+    return lambda screen, before: (cursor_at_input(screen) and screen.cursor[0] == before.cursor[0] + n
+                                   and screen.cursor[1] == before.cursor[1])
 
 
 def changed() -> Callable:
@@ -452,7 +466,7 @@ def edit_cases(sf: dict) -> list[ReplCase]:
                         samples=1))
     out += [
         K("typing-burst", "burst-60", "x" * 60, input_is("x" * 60)),
-        K("typing-burst", "burst-500", "y" * 500, lambda s, b: s.text().count("y") >= "\n".join(b.lines).count("y") + 500),
+        K("typing-burst", "burst-500", "y" * 500, lambda s, b: input_text(s).count("y") >= 500),
         ReplCase("typing-burst", "held-key", lambda s: _held(s), samples=2),
     ]
     for name, data in (("left", "\x1b[D"), ("right", "\x1b[C"), ("char-back", "\x02"), ("char-forward", "\x06"),
