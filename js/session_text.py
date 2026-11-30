@@ -40,7 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import archive, memory, session_index, session_store, settings
+from . import archive, journal_tail, memory, session_index, session_store, settings
 from .text_bytes import well_formed
 
 USER = "you"
@@ -449,7 +449,7 @@ class _Transcript:
 def parse(session_file: Path, *, style: TranscriptStyle | None = None) -> _Transcript:
     """The whole of `session_file`, parsed from the start."""
     transcript = _Transcript(style=style if style is not None else TranscriptStyle())
-    with archive.open_read(session_file) as stream:
+    with archive.open_read(session_file, shared_lock=True) as stream:
         for line in stream:
             _feed_line(transcript, line)
     return transcript
@@ -533,13 +533,14 @@ def _refresh(session_file: Path, key: str) -> None:
     """Read and publish while holding both refresh locks."""
     try:
         info = os.stat(session_file)
+        size = journal_tail.committed_size(session_file, info.st_size)
         parsed = _parsed.pop(key, None)
         if (parsed is None or (parsed.device, parsed.inode) != (info.st_dev, info.st_ino)
-                or info.st_size < parsed.offset):
+                or size < parsed.offset):
             parsed = _Parsed(info.st_dev, info.st_ino, 0, _Transcript())
         with open(session_file, "rb") as stream:
             stream.seek(parsed.offset)
-            data = stream.read()
+            data = stream.read(size - parsed.offset)
     except OSError:
         return
     end = data.rfind(b"\n") + 1

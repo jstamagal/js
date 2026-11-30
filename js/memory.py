@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from . import (
     history_record,
+    journal_tail,
     media,
     message_times,
     messages as msgs,
@@ -70,7 +71,8 @@ def _save_lock(path: Path):
 
 def _revision(stream) -> tuple[int, int, int]:
     info = os.fstat(stream.fileno())
-    return info.st_dev, info.st_ino, info.st_size
+    size = stream.seek(0, os.SEEK_END)
+    return info.st_dev, info.st_ino, size
 
 
 def _check_snapshot(path: Path, messages: list[dict]) -> None:
@@ -158,6 +160,8 @@ def _open_locked(path: Path, mode: str):
         session_store.restore_rotated(path)
     if any(flag in mode for flag in "wax"):
         path.parent.mkdir(parents=True, exist_ok=True)
+    if mode in {"r", "rb"} and path != Path(os.devnull):
+        return journal_tail.open_read(path, binary="b" in mode)
     # Text reads replace bytes that are not UTF-8 (a torn multibyte char from
     # a crashed writer) instead of raising on every later read of the file.
     f = open(path, mode) if "b" in mode else open(path, mode, encoding="utf-8", errors="replace")
@@ -720,11 +724,15 @@ def _loaded(memory_file: Path, message: dict) -> dict:
     return _swap_paths(message, paths.CHAT_TOKEN + "/", _chat_prefix(memory_file))
 
 
-def _append_owned(memory_file: Path, rec: Record) -> None:
+def _stored_record(memory_file: Path, rec: Record) -> dict:
     record = rec.as_dict()
     if isinstance(record.get("message"), dict) and memory_file != Path(os.devnull):
         record["message"] = _stored(memory_file, record["message"])
-    linked = session_store.append(memory_file, record)
+    return record
+
+
+def _append_owned(memory_file: Path, rec: Record) -> None:
+    linked = session_store.append(memory_file, _stored_record(memory_file, rec))
     if "id" in linked:
         _owned_records.setdefault((os.getpid(), _file_key(memory_file)), set()).add(linked["id"])
 
@@ -750,6 +758,18 @@ def append_message(memory_file: Path, message: dict, stamp: dict | None = None) 
     _append(memory_file, _message_record(message, stamp))
 
 
+def _save_suffix(memory_file: Path, messages: list[dict], stamp: dict | None, rollback_to: int | None) -> None:
+    def records():
+        if rollback_to is not None:
+            yield Record(kind="mark", ts=time.time(), marker=_rollback_marker(rollback_to)).as_dict()
+        for message in messages:
+            yield _stored_record(memory_file, _message_record(message, stamp))
+
+    ids = session_store.append_group(memory_file, records())
+    if ids:
+        _owned_records.setdefault((os.getpid(), _file_key(memory_file)), set()).update(ids)
+
+
 def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None = None, *,
                      refresh_text: bool = True) -> None:
     """Append the live suffix, retaining replaced records in the journal.
@@ -766,6 +786,7 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
         # What is not yet known to replay as it is: all of it, or what a
         # remembered save does not cover.
         unchecked = 0
+        rollback_to = None
         if common is not None:
             changed = bool(messages[common:])
             unchecked = common
@@ -779,9 +800,9 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
                 common += 1
             changed = common < len(persisted) or bool(messages[common:])
             if common < len(persisted):
-                _append_owned(memory_file, Record(kind="mark", ts=time.time(), marker=_rollback_marker(common)))
-        for message in messages[common:]:
-            _append_owned(memory_file, _message_record(message, stamp))
+                rollback_to = common
+        if changed:
+            _save_suffix(memory_file, messages[common:], stamp, rollback_to)
         revision = _stat_revision(memory_file)
         if revision is not None and memory_file != Path(os.devnull) and _replays_as_is(messages[unchecked:]):
             _remember_saved(key, revision, messages)
@@ -815,7 +836,7 @@ def _stat_revision(path: Path) -> tuple[int, int, int] | None:
         info = os.stat(path)
     except OSError:
         return None
-    return info.st_dev, info.st_ino, info.st_size
+    return info.st_dev, info.st_ino, journal_tail.committed_size(path, info.st_size)
 
 
 def _saved_prefix(path: Path, key: str, messages: list[dict]) -> int | None:
@@ -854,14 +875,6 @@ def append_mark(memory_file: Path, marker: str) -> None:
 def _rollback_marker(keep: int) -> str:
     """The mark that cuts the history back to its first ``keep`` messages."""
     return f"rollback_to:{keep}"
-
-
-def replace_last_message(memory_file: Path, messages: list[dict]) -> None:
-    """Record that the last message of the live history ``messages`` changed
-    in place: a rollback to the history before it, then the message as it is
-    now, so a reload sees what ``messages`` holds."""
-    append_mark(memory_file, _rollback_marker(len(messages) - 1))
-    append_message(memory_file, messages[-1])
 
 
 _SYSTEM_MARK = "system:"

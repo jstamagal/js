@@ -31,6 +31,7 @@ from pathlib import Path
 
 from . import (
     archive,
+    journal_tail,
     messages as msgs,
     oslock,
     paths,
@@ -288,6 +289,11 @@ def _rotate_session(session: Path, fmt: str, tally: Tally, open_files: set[tuple
             streams = {record: held.enter_context(open(record, "rb")) for record in _records(session)}
             for stream in streams.values():
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for record in streams:
+                if journal_tail.pending(record):
+                    # The read descriptor above holds the lock; recovery also needs write access.
+                    with open(record, "r+b") as writable:
+                        journal_tail.recover(record, writable.fileno())
         except (oslock.Busy, BlockingIOError):
             tally.skipped.append((session, msgs.ROTATE_SKIP_IN_USE.text()))
             return False

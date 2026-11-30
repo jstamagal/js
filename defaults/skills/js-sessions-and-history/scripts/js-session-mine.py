@@ -27,11 +27,16 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
+import errno
+import fcntl
 import gzip
+import io
 import json
 import lzma
+import os
 import re
 import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -51,6 +56,53 @@ class Entry:
         self.index, self.message, self.ts, self.stamp = index, message, ts, stamp
 
 
+class _CommittedPrefix(io.RawIOBase):
+    def __init__(self, stream, size: int):
+        self.stream = stream
+        self.remaining = size
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, target) -> int:
+        size = self.stream.readinto(memoryview(target)[:self.remaining])
+        self.remaining -= size
+        return size
+
+
+@contextmanager
+def open_standalone_record(path: Path):
+    """Read the same committed prefix as js when the skill runs on its own."""
+    for _ in range(3):
+        with path.open("rb", buffering=0) as stream:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
+            info = os.fstat(stream.fileno())
+            try:
+                named = path.stat()
+            except FileNotFoundError:
+                # Rotation removes an already recovered journal.
+                named = None
+            source = stream
+            if named is not None:
+                if not os.path.samestat(info, named):
+                    continue
+                checkpoint = path.with_name(f".{path.name}.pending")
+                try:
+                    offset = int(checkpoint.read_bytes())
+                except FileNotFoundError:
+                    pass
+                except ValueError as exc:
+                    raise OSError(errno.EIO, "invalid journal checkpoint", str(path)) from exc
+                else:
+                    if not 0 <= offset <= info.st_size:
+                        raise OSError(errno.EIO, "journal checkpoint outside file", str(path))
+                    source = _CommittedPrefix(stream, offset)
+            with io.TextIOWrapper(io.BufferedReader(source), encoding="utf-8", errors="replace") as text:
+                yield text
+            return
+    raise OSError(errno.ESTALE, "journal kept being replaced", str(path))
+
+
 def open_record(path: Path):
     if path.is_dir():
         for name in ("session.jsonl", "session.jsonl.xz", "session.jsonl.gz"):
@@ -63,7 +115,13 @@ def open_record(path: Path):
         return path, lzma.open(path, "rt", encoding="utf-8", errors="replace")
     if path.suffix == ".gz":
         return path, gzip.open(path, "rt", encoding="utf-8", errors="replace")
-    return path, open(path, encoding="utf-8", errors="replace")
+    try:
+        from js.journal_tail import open_read
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"js", "js.journal_tail"}:
+            raise
+        return path, open_standalone_record(path)
+    return path, open_read(path, binary=False)
 
 
 def call_ids(message: dict) -> list[str]:
@@ -116,8 +174,8 @@ def replay(path: Path):
     metadata: list[dict] = []
     seen_calls: set[str] = set()
     warnings: list[str] = []
-    with stream:
-        for line in stream:
+    with stream as records:
+        for line in records:
             line = line.strip()
             if not line:
                 continue
