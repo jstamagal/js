@@ -278,9 +278,16 @@ def _theme() -> Choices:
                    source=msgs.CHOICES_FROM_THEMES.words(searched=paths.searched("themes")))
 
 
+def _turn_rule() -> Choices:
+    from . import fset
+
+    return Choices(tuple(fset.TURN_RULES))
+
+
 _FSET: dict[str, Callable[[], Choices]] = {
     "CODE_STYLE": _code_style,
     "THEME": _theme,
+    "TURN_RULE": _turn_rule,
 }
 
 

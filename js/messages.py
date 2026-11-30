@@ -2178,7 +2178,6 @@ FSET_UNKNOWN = Message("Unknown /fset entry: {name}. /fset lists them.")
 # A refusal of a value for NAME, the reason worded by its own format.
 FSET_REFUSED = Message("{name}: {error}")
 FSET_NO_THEME = Message("{error}; searched {searched}")
-FSET_NO_TURN_RULE = Message("no turn rule {value!r}; TURN_RULE is one of {values}")
 FSET_MARK_MODIFIER = Message("a mark takes no variation selector or skin-tone modifier")
 FSET_THEME_NOT_PALETTE = Message("{path}: {name} is not a palette slot's #rrggbb; a theme sets PALETTE_00 to PALETTE_98")
 FSET_BAD_CODE = Message("{code!r} is not a format code: a format takes %Cnn, %C, %G, %%, $N, $N-, $* and $$")

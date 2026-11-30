@@ -363,14 +363,12 @@ def check(name: str, value: str) -> str | None:
     name = name_for(name) or name
     if name == THEME:
         return theme_error(value)
-    if name == CODE_STYLE:
+    if name in (CODE_STYLE, TURN_RULE):
         from . import setting_choices
 
-        choices = setting_choices.for_fset(CODE_STYLE)
+        choices = setting_choices.for_fset(name)
         if value not in choices.values:
             return choices.refusal(value)
-    if name == TURN_RULE and value not in TURN_RULES:
-        return _msgs.FSET_NO_TURN_RULE.said(value=value, values=", ".join(TURN_RULES))
     if name == "MARK_GAP" and not _DIGITS.fullmatch(value):
         from . import setting_choices
 

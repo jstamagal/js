@@ -155,6 +155,16 @@ def test_fset_refuses_a_code_style_that_is_not_installed_naming_the_nearest():
     assert error is not None and "monokai" in error
 
 
+def test_turn_rule_choices_are_the_turn_rules():
+    assert set(setting_choices.for_fset("turn_rule").values) == set(fset.TURN_RULES)
+
+
+def test_fset_refuses_an_unknown_turn_rule_naming_the_nearest():
+    error = fset.check("TURN_RULE", "dotty")
+    assert error == setting_choices.for_fset("TURN_RULE").refusal("dotty")
+    assert "dotted" in error
+
+
 def test_fset_refuses_an_unknown_theme_naming_the_nearest():
     error = fset.theme_error("papr")
     assert error is not None and "paper" in error
@@ -222,6 +232,11 @@ def _completer() -> JsCompleter:
 def test_tab_completes_a_code_style_after_fset_code_style():
     found, length = _completer().candidates("/fset CODE_STYLE mo")
     assert "monokai" in found and all(name.startswith("mo") for name in found) and length == 2
+
+
+def test_tab_completes_every_turn_rule_after_fset_turn_rule():
+    found, _length = _completer().candidates("/fset TURN_RULE ")
+    assert found == sorted(fset.TURN_RULES)
 
 
 def test_tab_completes_every_theme_after_fset_theme():
