@@ -12,13 +12,15 @@ const FRAME_MS = 16.7;
 const CLOSING_DELAY = EXPORT ? Number(params.get("closing_delay") || 0) : 0;
 
 let SLOW_MS = 50;
-let ALL = [];          // every event, in arrival order
-let SORTED = null;     // ALL sorted by t, for replay
+let ALL = [];          // every event, sorted by run time
 let S = null;          // state
 let mode = EXPORT ? "export" : "live";
 let replay = { t: 0, playing: true, speed: Number(params.get("speed") || 1), idx: 0, lastWall: 0 };
 let live = { lastT: 0, lastWall: performance.now(), connected: false };
 let closingDismissed = false;
+
+const terminalEvents = new Set(["term", "key", "latency", "screen", "rate", "no_frame"]);
+const eventOrder = (a, b) => a.t - b.t || terminalEvents.has(a.type) - terminalEvents.has(b.type);
 
 // ── state ──────────────────────────────────────────────────────────────────
 function freshState() {
@@ -29,12 +31,16 @@ function freshState() {
     actions: {},            // cell -> action -> {state, t0, t1, slow, n}
     spans: [],              // {cell, action, t0, t1}
     cellSpans: [],          // {cell, t0, t1}
-    lat: [], lastLat: null, latByKey: new Map(),
-    rate: null, sample: null, lagSeen: false, screen: {},
-    keys: [], keyCount: 0, noFrame: 0,
+    lat: [], lastLat: new Map(), latByKey: new Map(),
+    rates: new Map(), sample: null, lagSeen: false, screen: {},
+    keys: [], lastKey: new Map(), keyCount: 0, noFrame: new Map(),
     results: {}, resultCount: 0, score: null, ended: false, endT: null,
   };
 }
+
+const keyIdentity = (e) => JSON.stringify([e.cell, e.key_id]);
+const actionAt = (cell, t) => S.spans.findLast((span) =>
+  span.cell === cell && span.t0 <= t && (span.t1 == null || t < span.t1));
 
 function apply(e) {
   const s = S;
@@ -61,38 +67,35 @@ function apply(e) {
     case "action": {
       const acts = (s.actions[e.cell] = s.actions[e.cell] || {});
       if (e.state === "start") {
-        acts[e.action] = { state: "running", t0: e.t, t1: null, slow: 0, n: 0 };
+        acts[e.action] = { cell: e.cell, action: e.action, state: "running", t0: e.t, t1: null, slow: 0, n: 0 };
         s.running[e.cell] = e.action;
-        s.spans.push({ cell: e.cell, action: e.action, t0: e.t, t1: null });
+        s.spans.push(acts[e.action]);
       } else {
         const a = acts[e.action] || (acts[e.action] = { t0: e.t, slow: 0, n: 0 });
         a.state = "done"; a.t1 = e.t; a.ok = e.ok;
         if (s.running[e.cell] === e.action) delete s.running[e.cell];
-        const span = s.spans.findLast((x) => x.cell === e.cell && x.action === e.action);
-        if (span) span.t1 = e.t;
       }
       break;
     }
     case "key":
       s.keys.push(e);
+      s.lastKey.set(e.cell, e);
       if (s.keys.length > 64) s.keys.splice(0, s.keys.length - 64);
       s.keyCount++;
       break;
     case "latency": {
       s.lat.push(e);
-      s.lastLat = e;
-      s.latByKey.set(e.key_t, e);
-      const running = s.running[e.cell];
-      const a = running && s.actions[e.cell] && s.actions[e.cell][running];
+      s.lastLat.set(e.cell, e);
+      s.latByKey.set(keyIdentity(e), e);
+      const a = actionAt(e.cell, e.key_t);
       if (a) { a.n++; if (e.slow) a.slow++; }
-      e.action = running || null;
       break;
     }
     case "no_frame":
-      s.noFrame = e.count;
+      s.noFrame.set(e.cell, e.count);
       break;
     case "rate":
-      if (e.cell === s.cell || !s.cell) s.rate = e;
+      s.rates.set(e.cell, e);
       break;
     case "sample":
       s.sample = e;
@@ -127,7 +130,7 @@ function fmtClock(t) {
   const m = Math.floor(t / 60), sec = t - m * 60;
   return `${String(m).padStart(2, "0")}:${sec.toFixed(1).padStart(4, "0")}`;
 }
-const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const latClass = (ms) => (ms == null ? "" : ms < FRAME_MS ? "good" : ms < SLOW_MS ? "warn" : "bad");
 function pct(sorted, f) {
   if (!sorted.length) return null;
@@ -432,13 +435,14 @@ function renderKeys(now) {
 
 // ── terminal screen ────────────────────────────────────────────────────────
 let screenShown = null, screenFit = null, charRatio = 0.6;
+let shotReady = null;
 function measureChar() {
   const probe = document.createElement("span");
   probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font-size:100px";
   probe.style.fontFamily = getComputedStyle($("screen")).fontFamily;
   probe.textContent = "M".repeat(50);
   document.body.appendChild(probe);
-  charRatio = probe.getBoundingClientRect().width / (50 * 100) / (parseFloat(getComputedStyle($("stage")).getPropertyValue("--fit")) || 1);
+  charRatio = probe.getBoundingClientRect().width / (50 * 100);
   probe.remove();
 }
 function renderScreen() {
@@ -447,9 +451,22 @@ function renderScreen() {
   $("term-meta").textContent = S.cell ? `${term.cols || "?"}×${term.rows || "?"} · ${S.cell}` : "";
   if (scr === screenShown) return;
   screenShown = scr;
+  shotReady = null;
   const pre = $("screen"), img = $("shot");
-  if (!scr) { pre.textContent = ""; img.hidden = true; return; }
-  if (scr.url) { img.src = scr.url; img.hidden = false; pre.hidden = true; return; }
+  if (!scr) { pre.textContent = ""; pre.hidden = false; img.hidden = true; return; }
+  if (scr.url) {
+    img.src = scr.url;
+    img.hidden = false;
+    pre.hidden = true;
+    const ready = img.decode().catch(() => {
+      if (shotReady !== ready) return;
+      img.hidden = true;
+      pre.hidden = false;
+      pre.textContent = "Screenshot unavailable";
+    });
+    shotReady = ready;
+    return;
+  }
   img.hidden = true; pre.hidden = false;
   const lines = scr.text.split("\n");
   const cols = term.cols || Math.max(...lines.map((l) => l.length)), rows = term.rows || lines.length;
@@ -505,7 +522,7 @@ function renderStrip(now) {
     const running = sp.t1 == null;
     c.fillStyle = running ? "rgba(79,214,238,0.10)" : band % 2 ? "rgba(255,255,255,0.035)" : "rgba(255,255,255,0.065)";
     c.fillRect(x0, T, x1 - x0, h);
-    const st = S.actions[sp.cell] && S.actions[sp.cell][sp.action];
+    const st = sp;
     const slow = st && st.slow;
     const text = (slow ? "⚑ " : "") + label(sp.action);
     c.fillStyle = slow ? "#ff5469" : running ? "#4fd6ee" : "#6f7f90";
@@ -593,7 +610,8 @@ function renderStrip(now) {
     c.beginPath(); c.moveTo(x, T); c.lineTo(x, T + h); c.stroke();
   }
   const slow = S.lat.reduce((n, e) => n + (e.slow ? 1 : 0), 0);
-  $("strip-meta").textContent = `${S.lat.length} keys · ${slow} slow` + (S.noFrame ? ` · ${S.noFrame} without a frame` : "");
+  const noFrame = Array.from(S.noFrame.values()).reduce((sum, count) => sum + count, 0);
+  $("strip-meta").textContent = `${S.lat.length} keys · ${slow} slow` + (noFrame ? ` · ${noFrame} without a frame` : "");
 }
 
 // ── panels drawn when the state changes ────────────────────────────────────
@@ -695,20 +713,29 @@ function render(now) {
     const st = (S.cell && S.actions[S.cell]) || {};
     const ai = Object.keys(st).length;
     $("clock-sub").textContent = S.cell ? `cell ${ci}/${nc} · action ${ai}/${na}` : "";
+    const k = S.keys[S.keys.length - 1];
+    const action = k && actionAt(k.cell, k.t);
+    const label = action && S.run && S.run.actions.find((a) => a.id === action.action)?.label;
+    $("chord").innerHTML = k ? capsOf(k).map((c) => `<span class="cap${c.mod ? " mod" : ""}">${esc(c.t)}</span>`).join('<span class="plus">+</span>') + (label ? `<span class="what">${esc(label)}</span>` : "") : "";
+    $("trail").innerHTML = S.keys.slice(-30).map((e) => {
+      const lat = S.latByKey.get(keyIdentity(e));
+      return `<span class="${lat && lat.slow ? "slow" : ""}">${esc(capsOf(e).map((c) => c.t).join("+"))}</span>`;
+    }).join("");
+    const lastKey = S.lastKey.get(S.cell);
+    const stats = S.lastLat.get(S.cell);
+    const latency = lastKey && S.latByKey.get(keyIdentity(lastKey));
+    G.latency.set(latency?.ms, stats ? { p50: stats.p50, p95: stats.p95 } : {});
+    latSide.innerHTML = lastKey
+      ? `<div><span>key</span><b>${esc([...lastKey.mods, lastKey.key].join("+"))}</b></div>`
+      : `<div><span>waiting for a key</span><b>—</b></div>`;
+    if (stats) {
+      latSide.insertAdjacentHTML("beforeend",
+        `<div class="p50"><span>median</span><b>${fmtMs(stats.p50)}<i>ms</i></b></div>
+         <div class="p95"><span>95th</span><b>${fmtMs(stats.p95)}<i>ms</i></b></div><div><span>keys this cell</span><b>${stats.n}</b></div>`);
+    }
   }
   renderScreen();
-  const lt = S.lastLat;
-  const cellLat = lt && lt.cell === S.cell ? lt : null;
-  G.latency.set(cellLat ? cellLat.ms : null, cellLat ? { p50: cellLat.p50, p95: cellLat.p95 } : {});
-  const sideKey = cellLat ? `${cellLat.key_t}` : "none";
-  if (latSide.dataset.k !== sideKey) {
-    latSide.dataset.k = sideKey;
-    latSide.innerHTML = cellLat
-      ? `<div><span>key</span><b>${esc(cellLat.key)}</b></div><div class="p50"><span>median</span><b>${fmtMs(cellLat.p50)}<i>ms</i></b></div>
-         <div class="p95"><span>95th</span><b>${fmtMs(cellLat.p95)}<i>ms</i></b></div><div><span>keys this cell</span><b>${cellLat.n}</b></div>`
-      : `<div><span>waiting for a key</span><b>—</b></div>`;
-  }
-  const rate = S.rate;
+  const rate = S.rates.get(S.cell);
   G.fps.set(rate ? rate.fps : null);
   const [bv, bu] = fmtBytes(rate ? rate.bps : null);
   G.bps.set(rate ? Math.max(rate.bps, 100) : null, {}, bv, bu);
@@ -716,18 +743,6 @@ function render(now) {
   G.cpu.set(smp && smp.cpu != null ? smp.cpu * 100 : null);
   G.lag.set(smp && smp.loop_lag_ms != null ? smp.loop_lag_ms : null, {}, S.lagSeen ? undefined : "—", S.lagSeen ? undefined : "not reported");
   renderKeys(now);
-  const k = S.keys[S.keys.length - 1];
-  const chordKey = k ? k.t : null;
-  if ($("chord").dataset.k !== String(chordKey)) {
-    $("chord").dataset.k = String(chordKey);
-    const run = S.cell && S.running[S.cell];
-    const act = run && S.run && S.run.actions.find((a) => a.id === run);
-    $("chord").innerHTML = k ? capsOf(k).map((c) => `<span class="cap${c.mod ? " mod" : ""}">${esc(c.t)}</span>`).join('<span class="plus">+</span>') + (act ? `<span class="what">${esc(act.label)}</span>` : "") : "";
-    $("trail").innerHTML = S.keys.slice(-30).map((e) => {
-      const lat = S.latByKey.get(e.t);
-      return `<span class="${lat && lat.slow ? "slow" : ""}">${esc(capsOf(e).map((c) => c.t).join("+"))}</span>`;
-    }).join("");
-  }
   renderStrip(now);
   $("elapsed").textContent = fmtClock(S.ended ? Math.min(now, S.endT) : now);
   const badge = $("badge");
@@ -742,11 +757,15 @@ function render(now) {
 }
 
 // ── replay ─────────────────────────────────────────────────────────────────
-function duration() { return SORTED && SORTED.length ? SORTED[SORTED.length - 1].t : 0; }
+function duration() { return ALL.at(-1)?.t ?? 0; }
+function resetState() {
+  S = freshState();
+  replay.idx = 0;
+  drawnVersion = -1;
+}
 function seek(t) {
-  if (!SORTED) SORTED = ALL.slice().sort((a, b) => a.t - b.t);
-  if (t < S.t) { S = freshState(); replay.idx = 0; }
-  while (replay.idx < SORTED.length && SORTED[replay.idx].t <= t) apply(SORTED[replay.idx++]);
+  if (t < S.t) resetState();
+  while (replay.idx < ALL.length && ALL[replay.idx].t <= t) apply(ALL[replay.idx++]);
   S.t = t;
 }
 function setMode(m) {
@@ -754,12 +773,11 @@ function setMode(m) {
   $("btn-live").classList.toggle("on", m === "live");
   $("btn-replay").classList.toggle("on", m === "replay");
   closingDismissed = false;
-  S = freshState();
+  resetState();
   if (m === "replay") {
-    SORTED = ALL.slice().sort((a, b) => a.t - b.t);
-    replay.idx = 0; replay.t = 0; replay.playing = true; replay.lastWall = performance.now();
+    replay.t = 0; replay.playing = true; replay.lastWall = performance.now();
   } else {
-    for (const e of ALL) apply(e);
+    seek(duration());
   }
   $("btn-play").textContent = replay.playing ? "❚❚" : "▶";
 }
@@ -787,20 +805,40 @@ function tick(wall) {
   requestAnimationFrame(tick);
 }
 
+// Each poll that finishes a cell publishes a new estimate of when its gauges settle.
+function appendEvents(batch) {
+  const finalRates = new Map();
+  for (const e of batch) {
+    if (e.type === "rate" && e.final) finalRates.set(e.cell, e);
+  }
+  const before = ALL.length;
+  if (finalRates.size) {
+    ALL = ALL.filter((e) => !(e.type === "rate" && e.final && finalRates.has(e.cell)));
+  }
+  let rebuild = ALL.length !== before;
+  for (const e of batch) {
+    if (e.type === "rate" && e.final && finalRates.get(e.cell) !== e) continue;
+    if (ALL.length && eventOrder(e, ALL.at(-1)) < 0) rebuild = true;
+    ALL.push(e);
+  }
+  if (rebuild) ALL.sort(eventOrder);
+  return rebuild;
+}
+
 function connect() {
   const es = new EventSource("/events");
   es.onopen = () => { live.connected = true; };
   es.onerror = () => { live.connected = false; };
   es.onmessage = (msg) => {
     const batch = JSON.parse(msg.data);
-    for (const e of batch) {
-      ALL.push(e);
-      if (mode === "live") apply(e);
-      if (e.t > live.lastT) live.lastT = e.t;
-    }
-    SORTED = null;
+    if (!batch.length) return;
+    const seekTime = S.t;
+    const late = appendEvents(batch);
+    if (late) resetState();
+    if (mode === "live") seek(duration());
+    else if (late) seek(seekTime);
+    live.lastT = Math.max(live.lastT, duration());
     live.lastWall = performance.now();
-    if (batch.some((e) => e.type === "end")) refreshInfo();
   };
 }
 async function refreshInfo() {
@@ -808,6 +846,7 @@ async function refreshInfo() {
     INFO = await (await fetch("/api/info")).json();
     SLOW_MS = INFO.slow_ms || SLOW_MS;
     $("video-link").hidden = !INFO.video;
+    if (INFO.video) $("video-link").href = INFO.video;
   } catch (_) { /* the server is gone; the page keeps what it has */ }
 }
 
@@ -825,18 +864,23 @@ async function main() {
   await refreshInfo();
   buildGauges();
   buildKeyboard();
+  await document.fonts.ready;
   measureChar();
   if (EXPORT) {
     document.body.classList.add("export");
     const data = await (await fetch("/api/events")).json();
-    ALL = data.events;
-    SORTED = ALL.slice().sort((a, b) => a.t - b.t);
+    appendEvents(data.events);
     mode = "replay";
     replay.speed = Number(params.get("speed") || 1);
     window.evaldash = {
       duration: duration(),
       ended: !!data.info.ended,
-      renderAt(t) { seek(t); render(t); return document.fonts ? document.fonts.ready.then(() => true) : true; },
+      async renderAt(t) {
+        seek(t);
+        render(t);
+        await shotReady;
+        await document.fonts.ready;
+      },
     };
     window.evaldashReady = true;
     return;
@@ -865,6 +909,7 @@ async function main() {
   $("closing").onclick = () => { closingDismissed = true; $("closing").hidden = true; };
   addEventListener("keydown", (e) => { if (e.key === " " && e.target === document.body) { e.preventDefault(); $("btn-play").click(); } });
   connect();
+  setInterval(refreshInfo, 2000);
   requestAnimationFrame((w) => { replay.lastWall = w; tick(w); });
 }
 main();

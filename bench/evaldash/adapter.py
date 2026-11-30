@@ -62,6 +62,7 @@ import bisect
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 RIG_FILE = "rig.jsonl"
 TIMELINE_FILE = "timeline.jsonl"
@@ -158,15 +159,20 @@ class Clock:
 class TimelineNormalizer:
     """One cell's terminal timeline -> key, latency, rate, screen and term events."""
 
-    def __init__(self, cell: str, clock: Clock, base: Path, slow_ms: float, url_prefix: str) -> None:
+    def __init__(self, cell: str, clock: Clock, base: Path, slow_ms: float, url_prefix: str,
+                 run_dir: Path | None = None) -> None:
         self.cell = cell
         self.clock = clock
         self.base = base
+        self.run_dir = (run_dir or base).resolve()
+        self.bad_assets = 0
+        self.key_count = 0
         self.slow_ms = slow_ms
         self.url_prefix = url_prefix
         self.pending: list[dict[str, Any]] = []
         self.latencies: list[float] = []
         self.no_frame = 0
+        self.final_no_frame: int | None = None
         self.frames: list[float] = []
         self.reads: list[tuple[float, int]] = []
         self.next_tick: float | None = None
@@ -179,14 +185,17 @@ class TimelineNormalizer:
             return []
         t = self.clock.t(t_ns)
         out = self._ticks(t)
+        out.extend(self._expire(t))
         self.last_t = t
         base = {"t": t, "cell": self.cell}
         if ev == "start":
             out.append({**base, "type": "term", "cols": rec.get("cols"), "rows": rec.get("rows")})
         elif ev == "key":
             parsed = parse_key(rec.get("key", ""))
-            self.pending.append({"t": t, "label": _chord_label(parsed), "read": False})
-            out.append({**base, "type": "key", **parsed})
+            self.key_count += 1
+            self.pending.append({"t": t, "key_id": self.key_count,
+                                 "label": _chord_label(parsed), "read": False})
+            out.append({**base, "type": "key", "key_id": self.key_count, **parsed})
         elif ev == "pty_read":
             self.reads.append((t, int(rec.get("bytes", 0))))
             for key in self.pending:
@@ -198,7 +207,6 @@ class TimelineNormalizer:
             screen = self._screen(rec)
             if screen:
                 out.append({**base, "type": "screen", **screen})
-        out.extend(self._expire(t))
         return out
 
     def _resolve(self, t: float, base: dict[str, Any]) -> list[dict[str, Any]]:
@@ -211,7 +219,8 @@ class TimelineNormalizer:
             ms = round((t - key["t"]) * 1000, 3)
             bisect.insort(self.latencies, ms)
             out.append({
-                **base, "type": "latency", "key_t": key["t"], "key": key["label"], "ms": ms,
+                **base, "type": "latency", "key_t": key["t"], "key_id": key["key_id"],
+                "key": key["label"], "ms": ms,
                 "p50": percentile(self.latencies, 0.5), "p95": percentile(self.latencies, 0.95),
                 "n": len(self.latencies), "slow": ms >= self.slow_ms,
             })
@@ -219,10 +228,11 @@ class TimelineNormalizer:
         return out
 
     def _expire(self, t: float) -> list[dict[str, Any]]:
-        stale = [k for k in self.pending if t - k["t"] > KEY_EXPIRY_S]
+        cutoff = round(t - KEY_EXPIRY_S, 6)
+        stale = [k for k in self.pending if k["t"] < cutoff]
         if not stale:
             return []
-        self.pending = [k for k in self.pending if t - k["t"] <= KEY_EXPIRY_S]
+        self.pending = [k for k in self.pending if k["t"] >= cutoff]
         self.no_frame += len(stale)
         return [{"t": t, "cell": self.cell, "type": "no_frame", "count": self.no_frame}]
 
@@ -254,19 +264,39 @@ class TimelineNormalizer:
         rel = rec.get("path")
         if not isinstance(rel, str):
             return None
-        path = (self.base / rel).resolve()
+        try:
+            path = (self.base / rel).resolve()
+        except (OSError, RuntimeError, ValueError):
+            self.bad_assets += 1
+            return None
+        if not path.is_relative_to(self.run_dir):
+            self.bad_assets += 1
+            return None
         if path.suffix == ".txt":
             try:
-                return {"text": path.read_text(encoding="utf-8", errors="replace")[:SCREEN_TEXT_MAX]}
+                with path.open(encoding="utf-8", errors="replace") as fh:
+                    return {"text": fh.read(SCREEN_TEXT_MAX)}
             except OSError:
                 return None
-        return {"url": f"{self.url_prefix}/{rel}"}
+        if path.is_relative_to(self.base.resolve()):
+            return {"url": f"{self.url_prefix}/{quote(path.relative_to(self.base.resolve()).as_posix())}"}
+        return {"url": f"/files/{quote(path.relative_to(self.run_dir).as_posix())}"}
 
-    def finish(self) -> list[dict[str, Any]]:
-        """The rate after the last record, so a finished cell's gauges settle at zero."""
+    def finish(self, end_t: float) -> list[dict[str, Any]]:
+        """Settle the gauges and count keys past expiry at run end."""
         if self.next_tick is None:
             return []
-        return [self._rate(self.last_t + RATE_WINDOW_S + RATE_TICK_S)]
+        events = [{"t": round(self.last_t + RATE_WINDOW_S + RATE_TICK_S, 6),
+                   "cell": self.cell, "type": "rate", "fps": 0, "bps": 0, "final": True}]
+        cutoff = round(end_t - KEY_EXPIRY_S, 6)
+        count = self.no_frame + sum(k["t"] < cutoff for k in self.pending)
+        # A later poll can still deliver a terminal record from before run end.
+        previous = self.final_no_frame if self.final_no_frame is not None else self.no_frame
+        if count != previous:
+            events.append({"t": max(end_t, self.last_t), "cell": self.cell,
+                           "type": "no_frame", "count": count})
+            self.final_no_frame = count
+        return events
 
 
 def _chord_label(parsed: dict[str, Any]) -> str:
@@ -344,8 +374,9 @@ class Run:
             return self.rig
         if cell not in self.timelines:
             base = self.run_dir / CELLS_DIR / cell
-            prefix = f"/files/{CELLS_DIR}/{cell}"
-            self.timelines[cell] = TimelineNormalizer(cell, self.clock, base, self.slow_ms, prefix)
+            prefix = f"/files/{CELLS_DIR}/{quote(cell, safe='')}"
+            self.timelines[cell] = TimelineNormalizer(
+                cell, self.clock, base, self.slow_ms, prefix, self.run_dir)
         return self.timelines[cell]
 
     def feed_line(self, cell: str | None, line: str) -> list[dict[str, Any]]:
@@ -360,8 +391,27 @@ class Run:
         if not isinstance(rec, dict):
             self.bad_lines += 1
             return []
-        events = self.normalizer(cell).feed(rec)
-        if cell is None and any(e["type"] == "end" for e in events):
-            for timeline in self.timelines.values():
-                events[:0] = timeline.finish()
-        return events
+        if type(rec.get("t_ns")) is not int:
+            self.bad_lines += 1
+            return []
+        normalizer = self.normalizer(cell)
+        if isinstance(normalizer, TimelineNormalizer):
+            kind = rec.get("ev")
+            key = rec.get("key", "")
+            if kind == "key" and not (
+                isinstance(key, str)
+                or isinstance(key, list) and all(isinstance(part, str) for part in key)
+            ):
+                self.bad_lines += 1
+                return []
+            if kind == "pty_read" and type(rec.get("bytes", 0)) is not int:
+                self.bad_lines += 1
+                return []
+            before = normalizer.bad_assets
+            events = normalizer.feed(rec)
+            self.bad_lines += normalizer.bad_assets - before
+            return events
+        if rec.get("ev") == "score" and not isinstance(rec.get("groups", []), list):
+            self.bad_lines += 1
+            return []
+        return normalizer.feed(rec)

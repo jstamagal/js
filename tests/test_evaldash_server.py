@@ -206,3 +206,215 @@ def test_export_writes_an_mp4_of_the_run(tmp_path):
     data = out.read_bytes()
     assert data[4:8] == b"ftyp"
     assert not list(run.glob(".*partial*"))
+
+
+def test_completed_poll_orders_and_settles_timelines(tmp_path):
+    (tmp_path / "rig.jsonl").write_text(
+        _rig_line(0, ev="run")
+        + _rig_line(100_000_000, ev="cell_start", cell="c01")
+        + _rig_line(400_000_000, ev="run_end")
+    )
+    timeline = tmp_path / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    timeline.write_text(
+        _rig_line(200_000_000, ev="key", key="a")
+        + _rig_line(250_000_000, ev="key", key=None)
+        + _rig_line(300_000_000, ev="pty_read", bytes=8)
+        + _rig_line(350_000_000, ev="commit")
+    )
+    follower = serve.Follower(adapter.Run(tmp_path))
+    events = follower.poll()
+    assert [e["t"] for e in events] == sorted(e["t"] for e in events)
+    assert [e["key"] for e in events if e["type"] == "latency"] == ["a"]
+    assert events[-1]["type"] == "rate"
+    assert events[-1]["fps"] == events[-1]["bps"] == 0
+    assert follower.run.bad_lines == 1
+    assert follower.poll() == []
+
+
+@pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")
+def test_live_and_replay_attribute_late_latency_and_refresh_video(served):
+    from playwright.sync_api import sync_playwright
+
+    run, base = served
+    (run / "rig.jsonl").write_text(
+        _rig_line(0, ev="run", actions=[{"id": "a", "label": "Action A"}])
+        + _rig_line(10_000_000, ev="cell_start", cell="c01")
+        + _rig_line(20_000_000, ev="action_start", cell="c01", action="a")
+        + _rig_line(40_000_000, ev="action_end", cell="c01", action="a")
+    )
+    timeline = run / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    with sync_playwright() as pw:
+        with pw.chromium.launch() as browser:
+            page = browser.new_page()
+            page.goto(base)
+            page.wait_for_selector("#actions li.done")
+            timeline.write_text(_rig_line(30_000_000, ev="key", key="q"))
+            page.wait_for_selector("#trail span")
+            assert page.locator("#chord .what").text_content() == "Action A"
+            page.locator("#btn-replay").click()
+            with timeline.open("a") as fh:
+                fh.write(_rig_line(70_000_000, ev="pty_read", bytes=1))
+                fh.write(_rig_line(100_000_000, ev="commit"))
+            page.wait_for_selector("#actions .flag")
+            assert page.locator("#trail .slow").count() == 1
+            page.locator("#btn-live").click()
+            assert page.locator("#actions .flag").text_content() == "⚑1"
+            assert page.locator("#video-link").is_hidden()
+            (run / serve.VIDEO_FILE).write_bytes(b"offline fixture")
+            page.wait_for_selector("#video-link")
+            assert page.locator("#video-link").get_attribute("href") == "/video.mp4"
+
+
+@pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")
+def test_export_frame_waits_for_screenshot_decode(served):
+    from base64 import b64decode
+
+    from playwright.sync_api import sync_playwright
+
+    run, base = served
+    (run / "rig.jsonl").write_text(
+        _rig_line(0, ev="run")
+        + _rig_line(0, ev="cell_start", cell="c01")
+    )
+    timeline = run / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    timeline.write_text(
+        _rig_line(10_000_000, ev="screenshot", path="screen shot.png")
+        + _rig_line(2_000_000_000, ev="screenshot", path="missing.png")
+    )
+    png = b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6ioAAAAASUVORK5CYII="
+    )
+    (timeline.parent / "screen shot.png").write_bytes(png)
+    with sync_playwright() as pw:
+        with pw.chromium.launch() as browser:
+            page = browser.new_page()
+            page.goto(base + "/api/info")
+            page.wait_for_function("""async () =>
+                (await (await fetch('/api/events')).json()).events.some(e => e.type === 'screen')
+            """)
+            held = []
+            page.route("**/screen%20shot.png", lambda route: held.append(route))
+            with page.expect_response("**/api/events"):
+                page.goto(base + "/?export=1")
+            page.wait_for_function("window.evaldashReady")
+            with page.expect_request("**/screen%20shot.png"):
+                page.evaluate("""() => {
+                    window.rendered = false;
+                    window.evaldash.renderAt(1).then(() => { window.rendered = true; });
+                }""")
+            assert not page.evaluate("window.rendered")
+            assert len(held) == 1
+            held[0].continue_()
+            page.wait_for_function("window.rendered")
+            assert page.locator("#shot").evaluate("(img) => img.naturalWidth") == 1
+            page.evaluate("window.evaldash.renderAt(2)")
+            assert page.locator("#shot").is_hidden()
+            assert page.locator("#screen").is_visible()
+            page.evaluate("window.evaldash.renderAt(1)")
+            assert page.locator("#shot").is_visible()
+
+
+def test_run_end_expires_keys_and_accepts_late_terminal_records(tmp_path):
+    (tmp_path / "rig.jsonl").write_text(
+        _rig_line(0, ev="run") + _rig_line(3_000_000_000, ev="run_end")
+    )
+    timeline = tmp_path / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    timeline.write_text(_rig_line(10_000_000, ev="key", key="a"))
+    follower = serve.Follower(adapter.Run(tmp_path))
+    assert [e["count"] for e in follower.poll() if e["type"] == "no_frame"] == [1]
+
+    with timeline.open("a") as fh:
+        fh.write(_rig_line(50_000_000, ev="pty_read", bytes=1))
+        fh.write(_rig_line(70_000_000, ev="commit"))
+    events = follower.poll()
+    assert [e["ms"] for e in events if e["type"] == "latency"] == [60]
+    assert [(e["t"], e["count"]) for e in events if e["type"] == "no_frame"] == [(3, 0)]
+    assert follower.poll() == []
+
+
+@pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")
+def test_coalesced_polls_retain_run_end_and_latest_key(served):
+    from playwright.sync_api import sync_playwright
+
+    _, base = served
+    with sync_playwright() as pw:
+        with pw.chromium.launch() as browser:
+            page = browser.new_page()
+            # A reconnect can receive several poll batches as a single SSE message.
+            page.add_init_script("""
+                window.EventSource = class {
+                    constructor() {
+                        window.sendEvents = (events) => this.onmessage({ data: JSON.stringify(events) });
+                    }
+                };
+            """)
+            page.goto(base)
+            page.wait_for_function("typeof window.sendEvents === 'function'")
+            page.evaluate("""sendEvents([
+                { type: "run", t: 0, run: "fixture", cells: [], actions: [], axes: {} },
+                { type: "cell", t: 0, cell: "c01" },
+                { type: "key", t: 0.1, cell: "c01", key: "a", mods: [], key_id: 1 },
+                { type: "latency", t: 0.16, cell: "c01", key: "a", key_id: 1, key_t: 0.1,
+                  ms: 60, p50: 60, p95: 60, n: 1, slow: true }
+            ])""")
+            page.wait_for_function("document.querySelector('.lat-side b')?.textContent === 'a'")
+            page.evaluate("""sendEvents([
+                { type: "result", t: 3, cell: "c01", action: "a" },
+                { type: "end", t: 4.5 },
+                { type: "no_frame", t: 4.5, cell: "c01", count: 1 },
+                { type: "key", t: 2, cell: "c01", key: "b", mods: [], key_id: 2 }
+            ])""")
+            page.wait_for_selector("#badge.ended")
+            assert page.locator(".lat-side b").first.text_content() == "b"
+            assert page.locator("#g-latency .value").text_content() == "—"
+            page.locator("#closing").click()
+            page.locator("#btn-replay").click()
+            page.locator("#scrub").evaluate("(el) => { el.value = 1000; el.dispatchEvent(new Event('input')); }")
+            page.wait_for_selector("#closing")
+            assert page.locator(".lat-side b").first.text_content() == "b"
+            assert page.locator("#g-latency .value").text_content() == "—"
+
+
+@pytest.mark.skipif(not _browser_available(), reason="needs Playwright's Chromium")
+def test_replay_rates_match_fresh_load_after_late_records(served, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    _, base = served
+    (tmp_path / "rig.jsonl").write_text(
+        _rig_line(0, ev="run") + _rig_line(0, ev="cell_start", cell="c01")
+        + _rig_line(3_000_000_000, ev="run_end")
+    )
+    timeline = tmp_path / "cells" / "c01" / "timeline.jsonl"
+    timeline.parent.mkdir(parents=True)
+    timeline.write_text(_rig_line(0, ev="start"))
+    follower = serve.Follower(adapter.Run(tmp_path))
+    first = follower.poll()
+    with timeline.open("a") as fh:
+        fh.write(_rig_line(750_000_000, ev="pty_read", bytes=64))
+        fh.write(_rig_line(760_000_000, ev="commit"))
+        fh.write(_rig_line(1_100_000_000, ev="end"))
+    late = follower.poll()
+    fresh = serve.read_run(tmp_path)
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        for batches in ([fresh], [first, late], [first + late]):
+            page = browser.new_page()
+            page.add_init_script("""window.EventSource = class {
+                constructor() {
+                    window.sendEvents = (events) => this.onmessage({data: JSON.stringify(events)});
+                }
+            };""")
+            page.goto(base)
+            page.wait_for_function("typeof window.sendEvents === 'function'")
+            for batch in batches:
+                page.evaluate("sendEvents", batch)
+            rate = page.evaluate("""() => {
+                setMode("replay"); seek(1.5);
+                const rate = S.rates.get("c01");
+                return [rate.fps, rate.bps];
+            }""")
+            assert rate == [1, 64]
+            page.close()
