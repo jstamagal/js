@@ -296,20 +296,19 @@ def _old_home() -> dict[Path, bytes]:
     return {home / rel: data for rel, data in old.items()}
 
 
-def test_an_old_layout_home_is_left_byte_identical(tmp_path, monkeypatch, capsys):
+def test_an_old_layout_home_stops_js_and_is_left_byte_identical(tmp_path, monkeypatch, capsys):
     project = _project(tmp_path, monkeypatch)
     monkeypatch.setenv("JS_MODEL", "offline-test-model")
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=project))
     old = _old_home()
     os.utime(paths.home() / "cache" / "tmp" / "scratch.txt", (0, 0))
+    entries = sorted(paths.home().iterdir())
     _scripted_model(monkeypatch, [([], "done")])
 
-    assert js(monkeypatch, "--list-sessions", "--json") == 0
-    listed = json.loads(capsys.readouterr().out)
-    assert js(monkeypatch, "-p", "hello") == 0
+    assert js(monkeypatch, "--list-sessions", "--json") == 2
+    assert js(monkeypatch, "-p", "hello") == 2
     err = capsys.readouterr().err
 
     assert {path: path.read_bytes() for path in old} == old
-    assert not [entry for entry in (listed if isinstance(listed, list) else listed.get("sessions", []))
-                if "ab12" in json.dumps(entry)]
-    assert sum(1 for line in err.splitlines() if "layout before etc/ and var/" in line) == 1
+    assert sorted(paths.home().iterdir()) == entries
+    assert sum(1 for line in err.splitlines() if "layout before etc/ and var/" in line) == 2

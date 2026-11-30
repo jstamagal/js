@@ -37,9 +37,11 @@ formats; they fail the load with a line pointing at `agent.yaml`.
 
 Optional; without it the agent has no tools, no model pin and no effort.
 Exactly these keys (anything else fails:
-`unknown key(s) X in <path>; allowed: model, secondary_model, reasoning, max_tokens, sampling, tools, skills, models, aliases`):
+`unknown key(s) X in <path>; allowed: description, kind, model, secondary_model, reasoning, max_tokens, sampling, tools, skills, models, aliases`):
 
 ```yaml
+description: Summarize one file in five lines.   # one line on what it is for
+kind: subagent                # subagent, chat, benchmark or stage
 model: cpa/gpt-6.1-terra      # route string, as -m takes it; "inherit" = no pin
 reasoning: high               # off|none, minimal, low, medium, high, xhigh, max (any one word passes)
 max_tokens: 8000              # default per-call output cap; <= 0 sets none (other layers apply)
@@ -74,7 +76,7 @@ Notes that matter:
   `<path>: tool entry 'read' is not noun:modifier, e.g. read:eager, shell:ban, tag:NAME.`
   An exact-name entry that matches no tool is a notice and is skipped (a
   glob that matches nothing is silent):
-  `Tool entry 'nosuchtool:eager' matched no tool. Ignored.` (worker loads
+  `Tool entry 'nosuchtool:eager' in <agent.yaml> names no tool; ignored.` (worker loads
   say `for agent 'X'`). The same miss on the command line is an error:
   `--tools: 'nosuchtool:eager' matches no tool`. Older builds printed
   "tool selector 'X' matched no tool; ignoring" for the same situation.
@@ -141,10 +143,23 @@ match `[A-Za-z0-9_-]+`, and `foo:bar:baz` means the directory
 - A miss lists every place looked:
   `unknown agent 'nope:thing'; searched <stock>/nope/thing, <home>/etc/agents/nope/thing, <repo>/.js/etc/agents/nope/thing`.
 
-`js --list-agents` prints every qualified name across the roots, sorted
-(`fanout`, `fanout:judge`, `fanout:writer`, ...); `--list-agents --json` is
-a JSON array of the names. Top-level directories and symlinks always list;
-nested ones list when they hold agent files.
+`description:` and `kind:` say what an agent is for. The `task` tool's
+description lists the agents with a `description:` for delegated work, and
+the agent catalog (`js/agent_catalog.py`) reads both for `--list-agents`
+and `--verify`, with each agent's problems (no prompt, a `model:` no
+`--list-models` lists, a `tools:` entry that selects nothing, a
+`kind: benchmark` with nothing to run, a `tools:` entry naming an agent of
+another kind than `subagent`, ...). An agent with benchmark files and no
+`kind:` is a benchmark by its files.
+
+`js --list-agents [FILTER]` prints the catalog as a table grouped by
+namespace (`fanout`, `fanout:judge`, `fanout:writer`, ...): name, kind,
+description, and each unhealthy agent's problems under it. FILTER takes
+kinds and health words (`subagent,healthy` keeps the agents written to be
+delegated to that work); one no agent matches warns and exits 1.
+`--list-agents --json` is one `{"agents": [...]}` object. Top-level
+directories and symlinks always list; nested ones list when they hold agent
+files.
 
 ## Flags that shape the prompt
 
@@ -199,7 +214,7 @@ with the full id (example 9).
 | `00-tools.yaml`, frontmatter `model:` in `00-*.md` | `agent.yaml` (`just migrate-agents`) |
 | `N-assistant.md` (a common misnaming) | `N-agent.md`; an `-assistant.md` file is ignored |
 | `%HALT%`, `%LOOP%` | `%%HALT%%`, `%%LOOP%%`, `%%PASS%%` |
-| "tool selector 'X' matched no tool; ignoring" | `Tool entry 'X' matched no tool. Ignored.` |
+| "tool selector 'X' matched no tool; ignoring", "Tool entry 'X' matched no tool. Ignored." | `Tool entry 'X' in <where> names no tool; ignored.` |
 | `js/toolkit/tool_descriptions/task.md` | `defaults/tool_descriptions/task.md` (moved with the stock setup) |
 
 Some paths agents have opened in past sessions never existed in js's git

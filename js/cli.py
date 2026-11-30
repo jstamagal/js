@@ -97,7 +97,67 @@ def _invocation_agent(args: argparse.Namespace, sources: InvocationSources) -> s
         args.agent or ("commit" if args.commit else None), sources=sources)
 
 
-def _invocation_sources(args: argparse.Namespace) -> InvocationSources:
+def run_options(args: argparse.Namespace) -> RunOptions:
+    """The prompt and tool options the parsed command line gives a run.
+    --bare is the slim agent with no env file, skills or MCP, so it sets
+    ``args.agent``."""
+    if args.bare:
+        args.agent = 'slim'
+    return RunOptions(
+        system_prompt_file=args.system_prompt_file, system_prompt=args.system_prompt,
+        append_system_prompt=tuple(args.append_system_prompt), you_are=args.you_are,
+        no_env=args.no_env or args.bare, chat=args.chat, agent=args.agent,
+        no_agents_md=args.no_agents_md, no_skills=args.no_skills or args.bare,
+        no_mcp=args.no_mcp or args.bare, no_tools=args.no_tools, tools=args.tools,
+        pi=args.pi, pi_strict=args.pi_strict,
+    )
+
+
+def run_environment(args: argparse.Namespace) -> None:
+    """The environment variables the parsed command line sets for what the
+    run starts, its prompt's directives included: --im-a-pussy turns inline
+    code off through the setting's env var, and -i drops envctx's
+    recent_shell block."""
+    if args.im_a_pussy:
+        os.environ["JS_INLINE_CODE"] = "0"
+    if args.no_shell_history:
+        os.environ["ENVCTX_HIST"] = "0"
+
+
+def enter_run_directory(cd: str | None) -> int | None:
+    """The directory a run works in: unset env names filled from .env, the
+    run's directory (DIR under -C) upward, then ~/.js/etc/auth/.env, the real
+    environment always winning; then under -C the jail, entered and made the
+    working directory. An exit code when the jail cannot be entered."""
+    # `just run` already loads .env via the justfile's dotenv-load; this gives
+    # a bare `js` on PATH the same keys. Every setting source is loaded before
+    # the jail below is checked and built.
+    dotenv.load(Path(cd).expanduser() if cd else None)
+    if not cd:
+        return None
+    # -C is the jail: every tool that starts a process runs under
+    # bubblewrap, and the file tools stay inside DIR and the bound paths.
+    # The self-test builds the jail this run uses: its JAIL_BIND and JAIL_HIDE.
+    try:
+        jail_settings = run_settings(Path(cd).expanduser())
+    except ValueError as exc:
+        msgs.warn(msgs.FAILED, error=exc)
+        return 2
+    try:
+        jailed = _jail.enter(Path(cd).expanduser(),
+                             setting=settings.knob(jail_settings, "JAIL_BIND") or (),
+                             hide=settings.knob(jail_settings, "JAIL_HIDE"))
+    except _jail.JailError as exc:
+        msgs.warn(msgs.JAIL_REFUSED, error=exc)
+        return 2
+    os.chdir(jailed.root)
+    # STOCK_CONTEXT is built at import (before this chdir), so its cwd is
+    # stale; rebind it so -p/REPL turns (which fall back to it) run in DIR.
+    runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
+    return None
+
+
+def invocation_sources(args: argparse.Namespace) -> InvocationSources:
     """What the parsed command line adds to settings: its --extra values, its
     --preset names split at commas, and its --no-*-config switches."""
     return InvocationSources(
@@ -300,10 +360,17 @@ def _main(argv: list[str] | None = None) -> int:
     options_end = dispatch_argv.index("--") if "--" in dispatch_argv else len(dispatch_argv)
     if command is None and "--acp" in dispatch_argv[:options_end]:
         return _run_acp(dispatch_argv)
-    if (error := _startup()) is not None:
+    if command == "migrate":
+        # It lays the home out itself, and a dry run changes nothing in it.
+        display_mod.blocking_stdio()
+        return commands.entry(command)(dispatch_argv[1:])
+    if (error := _startup(command)) is not None:
         return error
     if command is not None:
-        dotenv.load()
+        # In a home of the layout before etc/ and var/ (only `js init` runs
+        # there) the jsrc and the .env are not read.
+        if not _home.previous_layout():
+            dotenv.load()
         return commands.entry(command)(dispatch_argv[1:])
     # Handle login/logout before argparse so they don't require a valid agent/config.
     # None of them take -C, so the cwd is already final and .env can load here;
@@ -343,21 +410,13 @@ def _main(argv: list[str] | None = None) -> int:
     if args.loop is not None:
         try:
             loop_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
-                                         sources=_invocation_sources(args))
+                                         sources=invocation_sources(args))
             return loop_controller.run(dispatch_argv, args.loop, bench=args.bench, prompt=args.prompt,
                                        settings=loop_settings)
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
-    if args.bare:
-        args.agent = 'slim'
-    options = RunOptions(
-        system_prompt_file=args.system_prompt_file, system_prompt=args.system_prompt,
-        append_system_prompt=tuple(args.append_system_prompt), you_are=args.you_are,
-        no_env=args.no_env or args.bare, chat=args.chat, agent=args.agent,
-        no_agents_md=args.no_agents_md, no_skills=args.no_skills or args.bare,
-        no_mcp=args.no_mcp or args.bare, no_tools=args.no_tools, tools=args.tools,
-        pi=args.pi, pi_strict=args.pi_strict,
-    )
+    options = run_options(args)
+
     def run() -> int:
         # The control word a run ended on is settled before a --json result
         # is printed, so the result is that of the whole run.
@@ -365,7 +424,7 @@ def _main(argv: list[str] | None = None) -> int:
         return loop_controller.after_run(
             code, dispatch_argv, bench=args.bench, prompt=args.prompt,
             settings=lambda: run_settings(Path(args.cd).expanduser() if args.cd else None,
-                                          sources=_invocation_sources(args)),
+                                          sources=invocation_sources(args)),
             stdin=_stdin_read, relay=None if headless.active is None else headless.active.relay)
 
     try:
@@ -379,12 +438,33 @@ def _main(argv: list[str] | None = None) -> int:
         return 2
 
 
-def _startup() -> int | None:
+def _startup(command: str | None = None) -> int | None:
+    """Lay out the home and sweep its scratch before a run. A home in the
+    layout before etc/ and var/ is neither laid out nor swept, and only
+    `js init` runs in it: js migrate moves it."""
+    from . import home_migrate
+
     display_mod.blocking_stdio()
+    layer = home_migrate.Layer(_paths.home(), True)
+    if pending := home_migrate.startup_pending(layer):
+        msgs.warn(pending.message, **pending.fields)
+        return 2
+    previous = _home.previous_layout()
+    if previous:
+        _home.note_old_layout()
+        if command == "init":
+            return None
+        msgs.warn(msgs.HOME_PREVIOUS_LAYOUT_STOP, home=_paths.home())
+        return 2
+    # An old-layout directory back in a home of the current layout: gone when
+    # empty, named when it holds files.
+    strays: list[str] = []
+    with contextlib.suppress(OSError):
+        strays = _home.settle_strays()
     # Before anything reads or writes ~/.js: the skeleton of the layout is there.
     with contextlib.suppress(OSError):
         _paths.ensure_home()
-    _home.note_old_layout()
+    _home.note_old_layout(strays)
     try:
         _home.sweep_tmp()
     except (OSError, ValueError) as exc:
@@ -503,7 +583,8 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     them, the session a bare --session picks, .env, and the -C jail. An exit
     code when one of them stops the run."""
     session_catalog.session_leases.start = {"mode": None, "command": ["js", *dispatch_argv]}
-    sources = _invocation_sources(args)
+    command_line.INVOKED[:] = dispatch_argv
+    sources = invocation_sources(args)
     if args.url:
         # Desugar before anything reads the extras. Prepended, not appended, so
         # an explicit --extra on the same command line still overrides a field
@@ -552,32 +633,8 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
             args.agent = target.agent
         if target.jailed and target.cwd and not args.cd:
             args.cd = target.cwd
-    # Fill unset env names from .env, the run's directory (DIR under -C)
-    # upward, then ~/.js/etc/auth/.env. The real environment always wins. `just run`
-    # already did this via the justfile's dotenv-load; this gives a bare `js`
-    # on PATH the same keys. Every setting source is loaded before the jail
-    # below is checked and built.
-    dotenv.load(Path(args.cd).expanduser() if args.cd else None)
-    if args.cd:
-        # -C is the jail: every tool that starts a process runs under
-        # bubblewrap, and the file tools stay inside DIR and the bound paths.
-        # The self-test builds the jail this run uses: its JAIL_BIND and JAIL_HIDE.
-        try:
-            jail_settings = run_settings(Path(args.cd).expanduser())
-        except ValueError as exc:
-            msgs.warn(msgs.FAILED, error=exc)
-            return 2
-        try:
-            jailed = _jail.enter(Path(args.cd).expanduser(),
-                                 setting=settings.knob(jail_settings, "JAIL_BIND") or (),
-                                 hide=settings.knob(jail_settings, "JAIL_HIDE"))
-        except _jail.JailError as exc:
-            msgs.warn(msgs.JAIL_REFUSED, error=exc)
-            return 2
-        os.chdir(jailed.root)
-        # STOCK_CONTEXT is built at import (before this chdir), so its cwd is
-        # stale; rebind it so -p/REPL turns (which fall back to it) run in DIR.
-        runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
+    if (code := enter_run_directory(args.cd)) is not None:
+        return code
     for marker in _paths.tracked_markers():
         msgs.warn(msgs.ISOLATE_TRACKED, marker=marker)
     return Setup(sources)
@@ -626,13 +683,7 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
     if args.debug and args.debug_file:
         msgs.warn(msgs.DEBUG_FLAGS_EXCLUSIVE)
         return 2
-    if args.im_a_pussy:
-        # Inline code runs by default now; the opt-out flag turns it off for this
-        # run via the same env knob the config layer reads.
-        os.environ["JS_INLINE_CODE"] = "0"
-    if args.no_shell_history:
-        # envctx reads this; 0 drops its recent_shell block.
-        os.environ["ENVCTX_HIST"] = "0"
+    run_environment(args)
     # Past the machine-consumed introspection early-exits: this is a real run, so
     # surface any missing helper binary once (never crash, never block startup).
     _warn_missing_binaries()
@@ -681,8 +732,9 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     if args.logout:
         from . import login_cli
         return login_cli.main(["logout", args.logout])
-    if args.list_agents:
-        return listings.run_list_agents(args)
+    if args.list_agents is not None:
+        return listings.run_list_agents(args, lambda: run_assembly.from_env(
+            args.session, save_session=False, sources=setup.sources, agent_id=args.agent))
     if args.list_providers:
         return listings.print_json(listings.providers_json())
     if args.list_logins:

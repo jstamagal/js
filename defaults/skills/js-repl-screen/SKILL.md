@@ -57,7 +57,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | `/set` `/fset` `/on` back ends | `js/setcmd.py` | `set_command`, `fset_command`, `on_command` |
 | Markdown commands (`etc/commands/*.md`) | `js/prompt_commands.py` | `discover`, `expand` |
 | Layout, key handlers, `Windows`, stdout capture, screen adapters | `js/screen.py` | `build_app`, `bind_actions`, `Windows`, `_ScreenStdout`, `ScreenLive`, `ScreenExchange`, `ScreenReasoningDisplay` |
-| Scrollback text, replaceable spans, folding, trimming | `js/screen_scrollback.py` | `Scrollback`, `AnswerSpan`, `ReasoningBlock`, `AnsiLexer` |
+| Scrollback blocks, replaceable spans, folding, trimming, drawing only the rows on screen | `js/screen_scrollback.py` | `Scrollback`, `ScrollbackControl`, `AnswerSpan`, `ReasoningBlock` |
 | Status bar text and style | `js/status_bar.py` | `status_line`, `turn_centre`, `tick` |
 | Subagent windows | `js/subagent_windows.py` | `SubagentWindows`, `SubagentWindow` |
 | Key actions, default keymap, keybindings file | `js/keys.py` | `ACTIONS`, `default_keymap`, `load`, `keys_file` |
@@ -174,13 +174,19 @@ Nothing in the turn path writes straight to the terminal. In order:
    and then `ConsoleSink`.
 3. In the REPL, `ConsoleSink` uses the three telemetry factories `Repl.run`
    installs:
-   - `display_factory` → `display.Display` with `screen.ScreenLive`. Committed
-     markdown blocks go through `Scrollback.answer_commit`, and the open last
-     block is redrawn with `answer_update`, at most once per 0.1 s.
+   - `display_factory` → `screen.reply_display`: a `display.Display` with
+     `screen.ScreenLive`. Committed markdown blocks go through
+     `Scrollback.answer_commit`, and the open last block is redrawn with
+     `answer_update`, at most once per 0.1 s. Until the reply ends, notices
+     for that scrollback wait (`Scrollback.notice`).
    - `reasoning_factory` → `ScreenReasoningDisplay` → `ReasoningBlock`.
    - `exchange_factory` → `ScreenExchange` → `AnswerSpan`. The span is drawn
      when the call starts, redrawn while it runs, and replaced in place when it
      ends.
+
+   A subagent's window, and the `/demo` window, get the same three on their
+   own scrollback through `screen.drawing_into(telemetry, loop, scrollback,
+   app)`.
 4. Any other `print` goes through `_ScreenStdout`, which marshals the write to
    the loop with `call_soon_threadsafe` and calls `Scrollback.append`.
    `isatty()` is True. Text is held until a newline arrives or 200 characters

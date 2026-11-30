@@ -16,7 +16,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 from prompt_toolkit.application import Application, get_app, run_in_terminal
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER, EditingMode
 from prompt_toolkit.filters import (
@@ -43,9 +45,12 @@ from prompt_toolkit.layout import (
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import MultiColumnCompletionsMenu
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.layout.processors import HighlightIncrementalSearchProcessor
-from prompt_toolkit.output import ColorDepth
-from prompt_toolkit.styles import DynamicStyle, Style
+from prompt_toolkit.layout.screen import Screen, WritePosition
+from prompt_toolkit.output import ColorDepth, DummyOutput
+from prompt_toolkit.output.vt100 import _EscapeCodeCache
+from prompt_toolkit.styles import DynamicStyle, default_ui_style, merge_styles
 from prompt_toolkit.widgets import SearchToolbar
 
 from . import (
@@ -80,9 +85,8 @@ def writing(scrollback: screen_scrollback.Scrollback):
 class View:
     """One window: its number, its name ("" for none), its scrollback, what it
     shows (``owner``: None for window 1, else the object that opened it),
-    whether it has output not yet seen (``active``), whether it has ever been
-    on screen (``seen``), and the rows it asks for on a split screen
-    (``height``; None shares the rows left over)."""
+    whether it has output not yet seen (``active``), and the rows it asks for
+    on a split screen (``height``; None shares the rows left over)."""
 
     def __init__(self, number: int, scrollback: screen_scrollback.Scrollback, owner=None) -> None:
         self.number = number
@@ -90,7 +94,6 @@ class View:
         self.scrollback = scrollback
         self.owner = owner
         self.active = False
-        self.seen = False
         self.height: int | None = None
         self.window: Window | None = None
         self.label_window: Window | None = None
@@ -113,11 +116,16 @@ class Windows:
     conversation; ``open`` numbers the next one with the lowest free number
     from 2. ``visible`` lists the windows on screen, top to bottom; the rest
     are hidden and keep running. ``current`` is the visible window that
-    lines, scroll keys and the status bar act on. Output to a hidden window
-    marks it active until it is shown. ``WINDOW_MAX`` caps how many windows
-    are open at once."""
+    lines, scroll keys and the status bar act on. Output to a window on
+    screen asks for a redraw (``invalidate``); output to a hidden one marks
+    it active until it is shown, and asks for one only to show the mark.
+    ``WINDOW_MAX`` caps how many windows are open at once. ``parent_of``
+    names the window of whatever started a window's owner, for `up`;
+    ``left`` hears of each window that leaves the screen and stays open,
+    ``closed`` of each window closed."""
 
-    # Ctrl-W then a digit reaches windows 1 to 9.
+    # Ctrl-W then a digit reaches windows 1 to 9; `/window N` and Ctrl-W g
+    # reach any number.
     KEYED = 9
 
     def __init__(self) -> None:
@@ -131,6 +139,11 @@ class Windows:
         self.label: Callable[[View], str] = lambda view: f"[{view.number}] {view.name}"
         # What killing a window stops besides closing it (`kill`).
         self.stop: Callable[[View], None] = lambda view: None
+        # The number of the open window whose owner started this one's; None
+        # when there is none open.
+        self.parent_of: Callable[[View], int | None] = lambda view: None
+        self.left: Callable[[View], None] = lambda view: None
+        self.closed: Callable[[View], None] = lambda view: None
 
     @staticmethod
     def limit() -> int:
@@ -140,8 +153,9 @@ class Windows:
         """Window 1 shows ``scrollback``."""
         if 1 not in self._views:
             self._views[1] = View(1, scrollback)
-            self._views[1].seen = True
             self.visible = [1]
+            scrollback.changed = functools.partial(self._changed, self._views[1])
+            scrollback.on_screen = functools.partial(self._on_screen, self._views[1])
 
     def view(self, number: int | None = None) -> View | None:
         return self._views.get(self.current if number is None else number)
@@ -164,15 +178,44 @@ class Windows:
         its output marking it active; None when `WINDOW_MAX` are open."""
         if len(self._views) >= self.limit():
             return None
-        free = next(n for n in range(2, len(self._views) + 3) if n not in self._views)
-        view = self._views[free] = View(free, screen_scrollback.Scrollback(), owner)
+        view = View(self._free(), screen_scrollback.Scrollback(), owner)
         view.scrollback.toggle_key = self._views[1].scrollback.toggle_key if 1 in self._views else ""
         view.scrollback.changed = functools.partial(self._changed, view)
+        view.scrollback.on_screen = functools.partial(self._on_screen, view)
+        self._views[view.number] = view
         self.invalidate()
         return view
 
+    def _on_screen(self, view: View) -> bool:
+        return view.number in self.visible and self._views.get(view.number) is view
+
+    def _free(self) -> int:
+        return next(n for n in range(2, len(self._views) + 3) if n not in self._views)
+
+    def reopen(self, view: View) -> bool:
+        """Open a closed window's ``view`` again, hidden, numbered with the
+        lowest free number from 2; False when `WINDOW_MAX` are open."""
+        if len(self._views) >= self.limit():
+            return False
+        view.number, view.active = self._free(), False
+        self._views[view.number] = view
+        self.invalidate()
+        return True
+
+    def _leaving(self, before: list[int]) -> None:
+        """Tell ``left`` of each window that was on screen in ``before``
+        and is open but off screen now."""
+        for number in before:
+            view = self._views.get(number)
+            if view is not None and number not in self.visible:
+                self.left(view)
+
     def _changed(self, view: View) -> None:
-        if view.number not in self.visible and not view.active and self._views.get(view.number) is view:
+        if self._views.get(view.number) is not view:
+            return
+        if view.number in self.visible:
+            self.invalidate()
+        elif not view.active:
             view.active = True
             self.invalidate()
 
@@ -182,7 +225,6 @@ class Windows:
         self.current = number
         view = self._views[number]
         view.active = False
-        view.seen = True
         self.invalidate()
 
     def switch(self, number: int) -> bool:
@@ -190,9 +232,11 @@ class Windows:
         window's place on screen. False when there is no such window."""
         if number not in self._views:
             return False
+        before = list(self.visible)
         if number not in self.visible:
             self.visible[self.visible.index(self.current)] = number
         self._make_current(number)
+        self._leaving(before)
         return True
 
     def show(self, number: int) -> bool:
@@ -243,15 +287,18 @@ class Windows:
         number = self.current if number is None else number
         if number not in self.visible or len(self.visible) == 1:
             return False
+        before = list(self.visible)
         self._hand_over(number)
         self.visible.remove(number)
         self.invalidate()
+        self._leaving(before)
         return True
 
     def hide_others(self) -> None:
         """Leave only the current window on screen."""
-        self.visible = [self.current]
+        before, self.visible = self.visible, [self.current]
         self.invalidate()
+        self._leaving(before)
 
     def close(self, number: int) -> View | None:
         """Close window ``number``; window 1 stays. The view closed, or None
@@ -265,6 +312,7 @@ class Windows:
             self.previous = None
         view = self._views.pop(number)
         self.invalidate()
+        self.closed(view)
         return view
 
     def kill(self, number: int) -> View | None:
@@ -283,6 +331,21 @@ class Windows:
         number = numbers[(numbers.index(self.current) + step) % len(numbers)]
         self.switch(number)
         return number
+
+    def next_active(self) -> int | None:
+        """The first hidden window with output not yet seen after the
+        current one in number order, wrapping; None when there is none."""
+        active = self.activity()
+        if not active:
+            return None
+        return next((n for n in active if n > self.current), active[0])
+
+    def up(self) -> bool:
+        """Make the window whose owner started the current one's current, as
+        `switch` does. False when it has none open."""
+        view = self._views.get(self.current)
+        parent = self.parent_of(view) if view is not None and view.number != 1 else None
+        return parent is not None and self.switch(parent)
 
     def renumber(self, number: int) -> bool:
         """Give the current window ``number``, trading numbers with the
@@ -345,7 +408,7 @@ class Windows:
         """The scrollback region: the windows on screen stacked top to bottom,
         each over a line naming it when there is more than one, each view
         keeping its own prompt_toolkit Window (and so its own scroll
-        position)."""
+        position). Only the windows drawn read rows of their scrollback."""
         def pane(view: View, *, split: bool = True) -> Window:
             if view.window is None:
                 view.window = make(view.scrollback)
@@ -380,11 +443,15 @@ class Windows:
         return DynamicContainer(current)
 
 
+# The writers below change a scrollback on the loop and ask for no redraw:
+# the scrollback's window does that when it is on screen (`Windows`).
+
+
 class ScreenReasoningDisplay:
     """Schedule reasoning and ordinary stdout writes on the same loop queue."""
 
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application, level: int) -> None:
-        self._loop, self._scrollback, self._app = loop, scrollback, app
+    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, level: int) -> None:
+        self._loop, self._scrollback = loop, scrollback
         self._level = level
         self._block: screen_scrollback.ReasoningBlock | None = None
 
@@ -392,7 +459,6 @@ class ScreenReasoningDisplay:
         if self._block is None:
             self._block = self._scrollback.reasoning(self._level)
         getattr(self._block, method)(*args)
-        self._app.invalidate()
 
     def append(self, text: str) -> None:
         self._loop.call_soon_threadsafe(self._apply, "append", text)
@@ -419,7 +485,9 @@ class ScreenLive:
 
     def _apply(self, method: str, rendered: str) -> None:
         getattr(self._scrollback, method)(rendered)
-        self._app.invalidate()
+
+    def shown(self) -> bool:
+        return self._scrollback.on_screen()
 
     def update(self, rendered: str) -> None:
         self._loop.call_soon_threadsafe(self._apply, "answer_update", rendered)
@@ -428,30 +496,40 @@ class ScreenLive:
         self._loop.call_soon_threadsafe(self._apply, "answer_commit", rendered)
 
 
+def reply_display(loop, scrollback: screen_scrollback.Scrollback, app: Application, markdown: bool,
+                  write: Callable[[str], object], flush: Callable[[], None]) -> display.Display:
+    """The Display one streamed reply draws in ``scrollback`` with: rendered
+    Markdown on a `ScreenLive` when ``markdown``, else the text through
+    ``write``. From now until its `end`, notices for ``scrollback`` wait
+    (`Scrollback.notice`). Its calls are queued on the loop in the same order
+    as ordinary stdout writes; the notices a reply's end lets through ask for
+    their own redraw (`Scrollback.changed`)."""
+    loop.call_soon_threadsafe(scrollback.reply_open)
+    return display.Display(write, live=ScreenLive(loop, scrollback, app) if markdown else None, flush=flush,
+                           on_end=lambda: loop.call_soon_threadsafe(scrollback.reply_close))
+
+
 class ScreenExchange:
     """One tool exchange on the scrollback: drawn when the call starts,
     redrawn in place while it runs, and replaced by the finished exchange when
     it ends. Calls are queued on the loop in the same order as ordinary stdout
     writes."""
 
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application) -> None:
-        self._loop, self._scrollback, self._app = loop, scrollback, app
+    def __init__(self, loop, scrollback: screen_scrollback.Scrollback) -> None:
+        self._loop, self._scrollback = loop, scrollback
         self._span: screen_scrollback.AnswerSpan | None = None
 
     def _open(self, rendered: str) -> None:
         self._span = self._scrollback.exchange_open(rendered)
-        self._app.invalidate()
 
     def _close(self, rendered: str, expanded: str | None) -> None:
         if self._span is None:
             self._span = self._scrollback.exchange_open(rendered)
         self._scrollback.exchange_close(self._span, rendered, expanded)
-        self._app.invalidate()
 
     def _update(self, rendered: str, expanded: str | None) -> None:
         if self._span is not None:
             self._scrollback.exchange_update(self._span, rendered, expanded)
-            self._app.invalidate()
 
     def open(self, rendered: str) -> None:
         self._loop.call_soon_threadsafe(self._open, rendered)
@@ -471,11 +549,9 @@ class _ScreenStdout:
     """`sys.stdout` for the life of the app. Writes from executor threads are
     marshalled onto the loop; the app repaints on its own schedule."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, scrollback: screen_scrollback.Scrollback,
-                 app: Application, real) -> None:
+    def __init__(self, loop: asyncio.AbstractEventLoop, scrollback: screen_scrollback.Scrollback, real) -> None:
         self._loop = loop
         self._scrollback = scrollback
-        self._app = app
         self._real = real
         self.encoding = getattr(real, "encoding", "utf-8")
 
@@ -483,19 +559,11 @@ class _ScreenStdout:
         return writing_to.get() or self._scrollback
 
     def write(self, s: str) -> int:
-        self._loop.call_soon_threadsafe(self._append, self._target(), s)
+        self._loop.call_soon_threadsafe(self._target().append, s)
         return len(s)
 
-    def _append(self, scrollback: screen_scrollback.Scrollback, s: str) -> None:
-        scrollback.append(s)
-        self._app.invalidate()
-
     def flush(self) -> None:
-        self._loop.call_soon_threadsafe(self._flush, self._target())
-
-    def _flush(self, scrollback: screen_scrollback.Scrollback) -> None:
-        scrollback.flush()
-        self._app.invalidate()
+        self._loop.call_soon_threadsafe(self._target().flush)
 
     def isatty(self) -> bool:
         return True
@@ -511,7 +579,21 @@ class _ScreenStdout:
     def _fold(self, scrollback: screen_scrollback.Scrollback, folded: str, whole: str) -> None:
         span = scrollback.exchange_open(folded)
         scrollback.exchange_close(span, folded, whole)
-        self._app.invalidate()
+
+    def write_notice(self, text: str) -> None:
+        """A notice line, held while a reply streams in its window
+        (`Scrollback.notice`)."""
+        self._loop.call_soon_threadsafe(self._target().notice, text)
+
+
+def drawing_into(telemetry, loop, scrollback: screen_scrollback.Scrollback, app):
+    """``telemetry`` with its answer, reasoning and tool exchanges drawn in
+    ``scrollback``, as a window other than the main one draws them."""
+    out = _ScreenStdout(loop, scrollback, sys.__stdout__)
+    telemetry.reasoning_factory = lambda level: ScreenReasoningDisplay(loop, scrollback, level)
+    telemetry.display_factory = lambda markdown: reply_display(loop, scrollback, app, markdown, out.write, out.flush)
+    telemetry.exchange_factory = lambda: ScreenExchange(loop, scrollback)
+    return telemetry
 
 
 class InputEditor:
@@ -579,6 +661,7 @@ def build_app(
     complete_tab: Callable | None = None,
     handler_factory: Callable[[dict[str, Handler]], dict[str, Handler]] | None = None,
     windows: Windows | None = None,
+    agents=None,
 ) -> tuple[Application, screen_scrollback.Scrollback]:
     """`status(width)` renders the bar; `status_colours()` is its style, read on
     every repaint so a changed setting shows on the next invalidate. In vi mode
@@ -599,7 +682,13 @@ def build_app(
     scrollback echoes the line as typed when ``echo`` of the expanded line is true.
     ``windows`` holds the scrollback region's windows (`Windows`); the
     returned scrollback is window 1's. The window_N keys show window N, and
-    the scroll, reasoning_toggle and echo act on the window on screen."""
+    the scroll, reasoning_toggle and echo act on the window on screen.
+    window_list and window_keys send `/window` and `/window keys` to
+    ``on_line``, so their output lands in the window on screen; window_goto
+    starts `/window ` on the input line, a line typed there kept in the
+    history. ``agents`` (`js.agents_view.AgentsView`) is the agents pane
+    above the status bar, shown while ``agents.shown``; the agents key brings
+    it up and moves the focus between it and the input line."""
     scrollback = screen_scrollback.Scrollback()
     windows = Windows() if windows is None else windows
     windows.set_main(scrollback)
@@ -721,6 +810,25 @@ def build_app(
             event.app.invalidate()
         return handler
 
+    def _window_command(line: str):
+        async def handler(event) -> None:
+            await on_line(line)
+            event.app.invalidate()
+        return handler
+
+    def _window_goto(event) -> None:
+        if input_buffer.text.strip():
+            input_buffer.append_to_history()
+        text = "/window "
+        input_buffer.set_document(Document(text, len(text)), bypass_readonly=True)
+        event.app.layout.focus(input_buffer)
+        event.app.vi_state.input_mode = InputMode.INSERT
+
+    def _window_active() -> None:
+        number = windows.next_active()
+        if number is not None:
+            windows.switch(number)
+
     def _tab(event) -> None:
         if complete_tab is not None:
             complete_tab(event)
@@ -750,16 +858,24 @@ def build_app(
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
         "reasoning_toggle": Handler(_toggle_reasoning),
         "redraw": Handler(lambda event: event.app.renderer.clear()),
-        "scroll_up": Handler(lambda event: windows.scrollback().buffer.cursor_up(count=windows.page())),
-        "scroll_down": Handler(lambda event: windows.scrollback().buffer.cursor_down(count=windows.page())),
+        "scroll_up": Handler(lambda event: windows.scrollback().scroll(-windows.page())),
+        "scroll_down": Handler(lambda event: windows.scrollback().scroll(windows.page())),
         "complete": Handler(_tab),
         **{f"window_{n}": Handler(_switch(n)) for n in range(1, Windows.KEYED + 1)},
         "window_next": Handler(_window(lambda: windows.cycle(1))),
         "window_previous": Handler(_window(lambda: windows.cycle(-1))),
         "window_back": Handler(_window(lambda: windows.previous is not None and windows.switch(windows.previous))),
+        "window_active": Handler(_window(_window_active)),
+        "window_up": Handler(_window(windows.up)),
+        "window_goto": Handler(_window_goto),
+        "window_list": Handler(_window_command("/window")),
+        "window_keys": Handler(_window_command("/window keys")),
         "window_hide": Handler(_window(windows.hide)),
         "window_kill": Handler(_window(lambda: windows.kill(windows.current))),
+        # Without an agents pane the agents key does nothing.
+        "agents": Handler(lambda event: None),
     }
+    agents_pane = _agents_pane(agents, input_buffer, handlers) if agents is not None else None
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
     toggle = keymap.get("reasoning_toggle", ())
     scrollback.toggle_key = msgs.describe_keys(toggle[0]) if toggle else ""
@@ -770,12 +886,20 @@ def build_app(
         except Exception:  # noqa: BLE001 — the bar must never take the screen down
             return " "
 
-    def _style() -> Style:
+    # The bar's style sheet and the screen's own style, resolved from the
+    # colour settings once a frame (`_before_render`); prompt_toolkit asks
+    # for them two or three times while it draws one.
+    frame: dict = {}
+
+    def _resolve_colours() -> None:
         try:
             colours = status_colours()
         except Exception:  # noqa: BLE001
             colours = ""
-        return status_bar.status_style_sheet(colours)
+        frame["sheet"] = status_bar.status_style_sheet(colours)
+        frame["screen"] = status_bar.screen_style()
+
+    _resolve_colours()
 
     def _input_height() -> Dimension:
         try:
@@ -790,8 +914,8 @@ def build_app(
     layout = Layout(
         FloatContainer(
             HSplit([
-                windows.container(lambda shown: Window(
-                    BufferControl(buffer=shown.buffer, lexer=screen_scrollback.AnsiLexer(), focusable=False), wrap_lines=True)),
+                windows.container(lambda shown: Window(screen_scrollback.ScrollbackControl(shown), wrap_lines=True)),
+                *([agents_pane] if agents_pane is not None else []),
                 Window(FormattedTextControl(_status_text), height=1, style="class:status"),
                 Window(BufferControl(buffer=input_buffer,
                                      input_processors=[HighlightIncrementalSearchProcessor()],
@@ -810,7 +934,7 @@ def build_app(
                     filter=has_focus(ex_buffer),
                 ),
                 search_toolbar,
-            ], style=status_bar.screen_style),
+            ], style=lambda: frame["screen"]),
             floats=[Float(xcursor=True, ycursor=True, transparent=True,
                           content=MultiColumnCompletionsMenu())],
         ),
@@ -823,9 +947,10 @@ def build_app(
         cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
         return 1.0 / cap if cap > 0 else None
 
-    def _sync_editing_mode(app: Application) -> None:
+    def _before_render(app: Application) -> None:
         app.editing_mode = _editing_mode()
         app.min_redraw_interval = _redraw_interval()
+        _resolve_colours()
 
     if layout_factory is not None:
         layout = layout_factory(layout)
@@ -833,24 +958,135 @@ def build_app(
     app = factory(
         layout=layout,
         key_bindings=kb if key_bindings is None else merge_key_bindings([kb, key_bindings]),
-        style=DynamicStyle(_style),
+        style=DynamicStyle(lambda: frame["sheet"]),
         # Truecolor always: on TERM=linux prompt_toolkit would otherwise pick
         # 4-bit and snap the bar's hex to the nearest of sixteen colours.
         color_depth=ColorDepth.DEPTH_24_BIT,
         editing_mode=_editing_mode(),
-        before_render=_sync_editing_mode,
+        before_render=_before_render,
         full_screen=True,
         mouse_support=False,
         min_redraw_interval=_redraw_interval(),
     )
+    windows.invalidate = app.invalidate
     return app, scrollback
+
+
+def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler]) -> ConditionalContainer:
+    """The agents pane: ``agents`` rendered to fit, half the screen at most,
+    with the keys it takes while it has the focus. Adds the agents key's
+    handler to ``handlers``."""
+
+    def _size() -> tuple[int, int]:
+        try:
+            size = get_app().output.get_size()
+            return size.columns, size.rows
+        except Exception:  # noqa: BLE001 - output not attached yet
+            return 80, 24
+
+    def _text():
+        columns, rows = _size()
+        try:
+            return agents.fragments(columns, max(4, rows // 2))
+        except Exception:  # noqa: BLE001 - the pane must never take the screen down
+            return [("", " ")]
+
+    kb = KeyBindings()
+    control = FormattedTextControl(_text, focusable=True, key_bindings=kb, show_cursor=False)
+    pane = Window(control, height=lambda: Dimension(min=1, max=max(4, _size()[1] // 2)),
+                  dont_extend_height=True, wrap_lines=False)
+
+    def focus_pane() -> None:
+        agents.shown = True
+        get_app().layout.focus(pane)
+        get_app().invalidate()
+
+    def focus_input() -> None:
+        get_app().layout.focus(input_buffer)
+        get_app().invalidate()
+
+    def to_input(text: str) -> None:
+        input_buffer.text = text
+        input_buffer.cursor_position = len(text)
+        focus_input()
+
+    def close() -> None:
+        agents.shown = False
+        focus_input()
+
+    agents.focus_pane, agents.focus_input = focus_pane, focus_input
+    for keys_of, act in ((("up",), ("k",)), lambda: agents.move(-1)), ((("down",), ("j",)), lambda: agents.move(1)), \
+            ((("enter",),), agents.toggle), ((("o",),), agents.window), ((("p",),), agents.pause), \
+            ((("x",),), agents.stop), ((("?",),), agents.toggle_help), \
+            ((("m",),), lambda: to_input(agents.message_line())), ((("n",),), lambda: to_input("/agents new ")), \
+            ((("escape",),), focus_input), ((("q",),), close):
+        for sequence in keys_of:
+            kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: act())
+
+    def _toggle(event) -> None:
+        if not agents.shown or not get_app().layout.has_focus(pane):
+            focus_pane()
+        else:
+            focus_input()
+
+    handlers["agents"] = Handler(_toggle)
+    return ConditionalContainer(pane, filter=Condition(lambda: agents.shown))
+
+
+class FixedOutput(DummyOutput):
+    """An output that writes nothing, ``columns`` by ``rows`` cells: what
+    `snapshot` paints an application on."""
+
+    def __init__(self, columns: int, rows: int) -> None:
+        self._size = Size(rows=rows, columns=columns)
+
+    def get_size(self) -> Size:
+        return self._size
+
+
+def snapshot(app: Application) -> str:
+    """What ``app`` paints on its output's cells (a `FixedOutput`), as text
+    with the escapes a 24-bit terminal gets, a line a row, blank rows at
+    the bottom dropped. The picker or the REPL screen itself, drawn into a
+    scrollback or a file. It paints on an event loop of its own, which the
+    background work a paint starts (a buffer loading its history) runs on,
+    so it is called from a thread that runs no loop."""
+    size = app.output.get_size()
+    painted = Screen()
+
+    async def paint() -> None:
+        with set_app(app):
+            app.layout.container.write_to_screen(
+                painted, MouseHandlers(), WritePosition(0, 0, size.columns, size.rows), "", False, None)
+            painted.draw_all_floats()
+        await asyncio.sleep(0)
+
+    asyncio.run(paint())
+    style = merge_styles([default_ui_style(), app.style])
+    escapes = _EscapeCodeCache(ColorDepth.DEPTH_24_BIT)
+    rows: list[str] = []
+    for y in range(size.rows):
+        cells = painted.data_buffer[y]
+        row, last, x = "", None, 0
+        while x < size.columns:
+            char = cells[x]
+            attrs = style.get_attrs_for_style_str(char.style)
+            if attrs != last:
+                row += fset.RESET + escapes[attrs]
+                last = attrs
+            row += char.char
+            x += max(char.width, 1)
+        rows.append(row + fset.RESET)
+    while rows and not fset.plain(rows[-1]).strip():
+        rows.pop()
+    return "\n".join(rows) + "\n"
 
 
 class capture_stdio:
     """Route sys.stdout/sys.stderr into the scrollback while the app runs."""
 
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application) -> None:
-        self._proxy = _ScreenStdout(loop, scrollback, app, sys.__stdout__)
+    def __init__(self, loop, scrollback: screen_scrollback.Scrollback) -> None:
+        self._proxy = _ScreenStdout(loop, scrollback, sys.__stdout__)
 
     def __enter__(self):
         self._saved = (sys.stdout, sys.stderr)

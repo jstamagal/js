@@ -8,6 +8,8 @@ from functools import cache
 from typing import Any
 
 from ..control_sequences import clean
+from . import outcome as _outcome
+from .core import for_model
 from .discovery import discovery_tool
 from .presentation import GENERIC, Presentation, listed_names
 from .registry import build_default_registry
@@ -15,11 +17,16 @@ from .results import result_text
 
 
 @cache
+def stock_tools() -> tuple[Any, ...]:
+    """Every stock tool, as the stock registry builds it, and the discovery
+    tool. The discovery tool is bound to one turn's surface; this one is
+    built only for its declaration."""
+    return (*build_default_registry(()).tools, discovery_tool(None))
+
+
+@cache
 def _declarations() -> dict[str, Presentation]:
-    # The discovery tool is bound to one turn's surface; this one is built
-    # only for its declaration.
-    tools = (*build_default_registry(()).tools, discovery_tool(None))
-    return {tool.name: tool.presentation for tool in tools}
+    return {tool.name: tool.presentation for tool in stock_tools()}
 
 
 def declared(name: str) -> Presentation:
@@ -28,7 +35,11 @@ def declared(name: str) -> Presentation:
     return _declarations().get(name, GENERIC)
 
 
-_SHELL_HEADER = re.compile(r"shell=[^\n]*\nexit=(-?\d+)\n")
+def outcome_of(name: str, result: Any) -> _outcome.Outcome:
+    """How a call of the tool `name` came out, read from its result as the
+    model gets it."""
+    text, is_error = result_text(for_model(result))
+    return _outcome.of_text(text, is_error, command=declared(name).result == "command")
 
 
 _SHELL_SECTION = re.compile(r"^--- (stdout|stderr) ---$")
@@ -76,17 +87,33 @@ class ScreenResult:
     exit_code: int | None = None
     is_error: bool = False
     tries: tuple[int, int] | None = None  # (left, allowed) of a failed call
+    # How the call came out; without one, an error when it says so or exits non-zero.
+    outcome: _outcome.Outcome | None = None
 
     read: tuple[list[tuple[str, str]], int | None] | None = None
     diff: tuple[list[tuple[str, str, str]], str] | None = None
+
+    def __post_init__(self) -> None:
+        if self.outcome is None:
+            self.outcome = _outcome.Outcome(_outcome.ERROR if self.is_error or self.exit_code else _outcome.OK)
 
     @property
     def text(self) -> str:
         return "\n".join(line for line, _ in self.lines)
 
     @property
+    def state(self) -> str:
+        """`outcome.OK`, `outcome.NO` or `outcome.ERROR`."""
+        return self.outcome.state  # type: ignore[union-attr]
+
+    @property
     def failed(self) -> bool:
-        return self.is_error or bool(self.exit_code)
+        return self.state == _outcome.ERROR
+
+    @property
+    def answer(self) -> str:
+        """What an answer of no means ("no match"); "" for any other outcome."""
+        return self.outcome.words if self.state == _outcome.NO else ""  # type: ignore[union-attr]
 
 
 # The count `tool_errors.ToolErrorTracker` appends to a failed result for the model.
@@ -101,14 +128,15 @@ def tool_output(name: str, result: Any) -> ScreenResult:
         return result
     text, is_error = result_text(result, screen=True)
     text = clean(text)
+    reads = declared(name).result
+    outcome = _outcome.of_text(text, is_error, command=reads == "command")
     tries: tuple[int, int] | None = None
     note = _RETRY_NOTE.search(text)
     if note is not None:
         tries = (int(note.group(1)), int(note.group(2)))
         text = text[:note.start()]
-    reads = declared(name).result
     if reads == "command":
-        header = _SHELL_HEADER.match(text)
+        header = _outcome.SHELL_HEADER.match(text)
         if header is not None:
             exit_code = int(header.group(1))
             lines: list[tuple[str, bool]] = []
@@ -122,10 +150,10 @@ def tool_output(name: str, result: Any) -> ScreenResult:
                     lines.append((line, stream == "stderr"))
             while lines and not lines[-1][0]:
                 lines.pop()
-            return ScreenResult(lines, exit_code=exit_code or None, is_error=is_error)
+            return ScreenResult(lines, exit_code=exit_code or None, is_error=is_error, outcome=outcome)
     body = text.rstrip("\n")
     output = ScreenResult([(line, False) for line in body.split("\n")] if body else [],
-                        is_error=is_error, tries=tries)
+                        is_error=is_error, tries=tries, outcome=outcome)
     if reads == "file":
         output.read = read_data(output)
     elif reads == "diff":

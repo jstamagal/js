@@ -1,37 +1,74 @@
 """The REPL's /window: ircII's window ops over the screen's windows
-(`screen.Windows`) and the subagents in them (`subagent_windows`).
+(`screen.Windows`) and the subagents in them (`subagent_windows`); and
+/demo, which opens the window that draws one of everything js shows
+(`js.demo`).
 
 `/window` takes a chain of ops, run in order on the current window, as ircII
 does: `/window new hide`, `/window 3 kill`. An op may be shortened to any
-prefix that names one op, or that names one op every other match starts
-with (`k` is kill, `h` is hide). A bare number or window name makes that
-window current. With no ops it lists the windows."""
+prefix that names one op, that names one op every other match starts with,
+or that a short op claims (`k` is kill, `h` is hide). A bare number or window
+name makes that window current. With no ops it lists the windows as the tree
+of who started whom. `/window keys` lists every window key as the keymap
+binds it and every op, from `keys.WINDOW_KEYS` and `OPS`; `/window help`
+lists every op from `OPS`, and `/window help OP` one op with its argument and
+example.
+
+The agent of a window is set the same way in every window, window 1
+included (`set_window_agent`, which `/agent NAME` and the `agent` op run):
+the conversation there is left as it is and the window goes on with a new
+one with that agent; window 1's is a new chat, js starting again in it."""
 
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from . import config as config_mod, messages as msgs
+from . import (
+    config as config_mod,
+    keys as keys_mod,
+    messages as msgs,
+    paths,
+    persona,
+    repl_session_commands,
+    repl_state,
+    session_store,
+    supervisor,
+    text_layout,
+)
 from .config import Config
 from .repl_job_commands import _on_loop
 from .repl_state import Command, ReplState
+from .screen import Windows
 
 # What an op's argument is: a window (number or name), a whole number, a
-# name, or an agent.
-WINDOW, NUMBER, NAME, AGENT = "window", "number", "name", "agent"
+# name, an agent, a closed window (its place in /window closed, or a name),
+# or an op.
+WINDOW, NUMBER, NAME, AGENT, CLOSED, OP = "window", "number", "name", "agent", "closed", "op"
 _ARG_WORDS = {WINDOW: msgs.WINDOW_ARG_WINDOW, NUMBER: msgs.WINDOW_ARG_NUMBER,
-              NAME: msgs.WINDOW_ARG_NAME, AGENT: msgs.WINDOW_ARG_AGENT}
+              NAME: msgs.WINDOW_ARG_NAME, AGENT: msgs.WINDOW_ARG_AGENT, CLOSED: msgs.WINDOW_ARG_CLOSED,
+              OP: msgs.WINDOW_ARG_OP}
+_PLACEHOLDERS = {WINDOW: msgs.WINDOW_PLACEHOLDER_WINDOW, NUMBER: msgs.WINDOW_PLACEHOLDER_NUMBER,
+                 NAME: msgs.WINDOW_PLACEHOLDER_NAME, AGENT: msgs.WINDOW_PLACEHOLDER_AGENT,
+                 CLOSED: msgs.WINDOW_PLACEHOLDER_NUMBER, OP: msgs.WINDOW_PLACEHOLDER_OP}
+
+Line = tuple[msgs.Message, dict]
 
 
 @dataclass
 class _Run:
-    """What the ops of one /window line act on, and the rows `list` gathered."""
+    """What the ops of one /window line act on, and the lines the ops that
+    show something gathered on the loop, said once the line has run."""
 
-    windows: Any  # subagent_windows.SubagentWindows
+    windows: Any  # subagent_windows.SubagentWindows; None with no screen
     agent: str
-    listed: list[list[dict]]
+    keymap: keys_mod.Keymap
+    lines: list[Line] = field(default_factory=list)
+    state: ReplState | None = None
+    cfg: Config | None = None
 
     @property
     def screen(self):
@@ -44,7 +81,26 @@ def _ref(run: _Run, word: str):
 
 
 def _op_list(run: _Run, arg) -> None:
-    run.listed.append(run.windows.rows())
+    run.lines += list_lines(run.windows, run.keymap)
+
+
+def _op_closed(run: _Run, arg) -> None:
+    run.lines += closed_lines(run.windows)
+
+
+def _op_keys(run: _Run, arg) -> None:
+    run.lines += key_lines(run.keymap)
+
+
+def _op_help(run: _Run, word: str | None):
+    if word is None:
+        run.lines += help_lines()
+        return None
+    op, matches = match_op(word)
+    if op is None:
+        return _no_op(word, matches)
+    run.lines += help_lines(op)
+    return None
 
 
 def _op_new(run: _Run, arg):
@@ -52,7 +108,7 @@ def _op_new(run: _Run, arg):
 
 
 def _op_agent(run: _Run, agent: str):
-    return run.windows.set_agent(run.screen.current, agent)
+    return set_window_agent(run.state, run.cfg, run.screen.current, agent)
 
 
 def _op_kill(run: _Run, arg):
@@ -66,6 +122,14 @@ def _op_kill_others(run: _Run, arg) -> None:
     for number in run.screen.numbers():
         if number not in (1, run.screen.current):
             run.screen.kill(number)
+
+
+def _op_kill_finished(run: _Run, arg) -> None:
+    run.lines.append((msgs.WINDOW_CLEARED, {"windows": msgs.plural(run.windows.close_ended(), "window")}))
+
+
+def _op_reopen(run: _Run, word: str):
+    return run.windows.reopen(word)
 
 
 def _op_hide(run: _Run, arg):
@@ -113,6 +177,12 @@ def _op_back(run: _Run, arg):
     return None
 
 
+def _op_up(run: _Run, arg):
+    if not run.screen.up():
+        return msgs.WINDOW_NO_PARENT.said()
+    return None
+
+
 def _op_name(run: _Run, name: str):
     if name == "-":
         run.screen.view().name = ""
@@ -153,47 +223,84 @@ def _op_balance(run: _Run, arg) -> None:
     run.screen.balance()
 
 
-# Each op: the argument it takes (None for none) and what it does.
-OPS: dict[str, tuple[str | None, Callable[[_Run, Any], Any]]] = {
-    "list": (None, _op_list),
-    "new": (None, _op_new),
-    "agent": (AGENT, _op_agent),
-    "kill": (None, _op_kill),
-    "kill_others": (None, _op_kill_others),
-    "hide": (None, _op_hide),
-    "hide_others": (None, _op_hide_others),
-    "show": (WINDOW, _op_show),
-    "swap": (WINDOW, _op_swap),
-    "refnum": (WINDOW, _op_refnum),
-    "goto": (NUMBER, _op_goto),
-    "next": (None, _op_next),
-    "previous": (None, _op_previous),
-    "back": (None, _op_back),
-    "name": (NAME, _op_name),
-    "number": (NUMBER, _op_number),
-    "move": (NUMBER, _op_move),
-    "grow": (NUMBER, _op_grow),
-    "shrink": (NUMBER, _op_shrink),
-    "size": (NUMBER, _op_size),
-    "balance": (None, _op_balance),
+@dataclass(frozen=True)
+class Op:
+    """One /window op: the argument it takes (None for none), what it does,
+    what `/window help` and `/window keys` say of it, a /window line that
+    uses it, whether a prefix it shares with other ops is its (``short``:
+    ircII's `k` for kill), and whether it may go without its argument
+    (``optional``)."""
+
+    arg: str | None
+    run: Callable[[_Run, Any], Any]
+    doc: msgs.Message
+    example: str
+    short: bool = False
+    optional: bool = False
+
+
+# Every op, in the order `/window help` and `/window keys` list them.
+OPS: dict[str, Op] = {
+    "list": Op(None, _op_list, msgs.WINDOW_OP_LIST, "/window list"),
+    "new": Op(None, _op_new, msgs.WINDOW_OP_NEW, "/window new agent reviewer name rv"),
+    "agent": Op(AGENT, _op_agent, msgs.WINDOW_OP_AGENT, "/window 3 agent coder"),
+    "kill": Op(None, _op_kill, msgs.WINDOW_OP_KILL, "/window 3 kill", short=True),
+    "kill_others": Op(None, _op_kill_others, msgs.WINDOW_OP_KILL_OTHERS, "/window kill_others"),
+    "kill_finished": Op(None, _op_kill_finished, msgs.WINDOW_OP_KILL_FINISHED, "/window kill_finished"),
+    "closed": Op(None, _op_closed, msgs.WINDOW_OP_CLOSED, "/window closed"),
+    "reopen": Op(CLOSED, _op_reopen, msgs.WINDOW_OP_REOPEN, "/window reopen 1"),
+    "hide": Op(None, _op_hide, msgs.WINDOW_OP_HIDE, "/window hide", short=True),
+    "hide_others": Op(None, _op_hide_others, msgs.WINDOW_OP_HIDE_OTHERS, "/window hide_others"),
+    "show": Op(WINDOW, _op_show, msgs.WINDOW_OP_SHOW, "/window show 3"),
+    "swap": Op(WINDOW, _op_swap, msgs.WINDOW_OP_SWAP, "/window swap rv"),
+    "refnum": Op(WINDOW, _op_refnum, msgs.WINDOW_OP_REFNUM, "/window refnum 3", short=True),
+    "goto": Op(NUMBER, _op_goto, msgs.WINDOW_OP_GOTO, "/window goto 2"),
+    "next": Op(None, _op_next, msgs.WINDOW_OP_NEXT, "/window next"),
+    "previous": Op(None, _op_previous, msgs.WINDOW_OP_PREVIOUS, "/window previous"),
+    "back": Op(None, _op_back, msgs.WINDOW_OP_BACK, "/window back"),
+    "up": Op(None, _op_up, msgs.WINDOW_OP_UP, "/window up"),
+    "name": Op(NAME, _op_name, msgs.WINDOW_OP_NAME, "/window name rv"),
+    "number": Op(NUMBER, _op_number, msgs.WINDOW_OP_NUMBER, "/window number 4"),
+    "move": Op(NUMBER, _op_move, msgs.WINDOW_OP_MOVE, "/window move -1"),
+    "grow": Op(NUMBER, _op_grow, msgs.WINDOW_OP_GROW, "/window grow 5"),
+    "shrink": Op(NUMBER, _op_shrink, msgs.WINDOW_OP_SHRINK, "/window shrink 5"),
+    "size": Op(NUMBER, _op_size, msgs.WINDOW_OP_SIZE, "/window size 12"),
+    "balance": Op(None, _op_balance, msgs.WINDOW_OP_BALANCE, "/window balance"),
+    "keys": Op(None, _op_keys, msgs.WINDOW_OP_KEYS, "/window keys"),
+    "help": Op(OP, _op_help, msgs.WINDOW_OP_HELP, "/window help reopen", optional=True),
 }
+
+# The ops that read no window, so they run with no screen too.
+_SCREENLESS = ("keys", "help")
 
 
 def match_op(word: str) -> tuple[str | None, list[str]]:
     """The op ``word`` names, and the ops it could be: an exact name, else
-    the one prefix match that every other match starts with."""
+    the one short op among the prefix matches, else the one prefix match
+    that every other match starts with."""
     word = word.lower()
     if word in OPS:
         return word, [word]
     matches = [op for op in OPS if op.startswith(word)]
+    short = [op for op in matches if OPS[op].short]
+    if len(short) == 1:
+        return short[0], matches
     shortest = min(matches, key=len) if matches else None
     if shortest is not None and all(op.startswith(shortest) for op in matches):
         return shortest, matches
     return None, matches
 
 
+def _no_op(word: str, matches: list[str]) -> msgs.Said:
+    """Why ``word``, which `match_op` gave ``matches`` for, names no op."""
+    if matches:
+        return msgs.WINDOW_AMBIGUOUS_OP.said(op=word, ops=", ".join(matches))
+    return msgs.WINDOW_UNKNOWN_OP.said(op=word)
+
+
 def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said | None]:
-    """The ops of a /window line with their arguments, or why it does not parse."""
+    """The ops of a /window line with their arguments, or why it does not
+    parse. With no ``screen`` no word names a window."""
     steps: list[tuple[str, Any]] = []
     i = 0
     while i < len(words):
@@ -201,17 +308,15 @@ def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said |
         i += 1
         op, matches = (word.lower(), [word]) if word.lower() in OPS else (None, [])
         if op is None:
-            view = screen.find(word)
+            view = screen.find(word) if screen is not None else None
             if view is not None or word.isdigit():
                 steps.append(("refnum", word))
                 continue
             op, matches = match_op(word)
         if op is None:
-            if matches:
-                return steps, msgs.WINDOW_AMBIGUOUS_OP.said(op=word, ops=", ".join(matches))
-            return steps, msgs.WINDOW_UNKNOWN_OP.said(op=word, ops=" ".join(OPS))
-        kind = OPS[op][0]
-        if kind is None:
+            return steps, _no_op(word, matches)
+        kind = OPS[op].arg
+        if kind is None or (OPS[op].optional and i >= len(words)):
             steps.append((op, None))
             continue
         if i >= len(words):
@@ -235,43 +340,307 @@ def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said |
 def _apply(run: _Run, steps: list[tuple[str, Any]]) -> msgs.Said | None:
     """Run ``steps`` in order; the first refusal stops the rest."""
     for op, arg in steps:
-        if OPS[op][0] == WINDOW or op == "refnum":
+        if OPS[op].arg == WINDOW or op == "refnum":
             number = _ref(run, arg)
             if number is None:
                 return msgs.NO_SUCH_WINDOW.said(number=arg)
             arg = number
-        refused = OPS[op][1](run, arg)
+        refused = OPS[op].run(run, arg)
         if refused is not None:
             return refused
     return None
 
 
-def _say_rows(rows: list[dict]) -> None:
-    for row in rows:
-        mark = (msgs.WINDOW_MARK_CURRENT.words() if row["current"]
-                else msgs.WINDOW_MARK_ACTIVE.words() if row["active"] else "")
-        msgs.say(msgs.WINDOW_ROW, number=row["number"], mark=mark, name=row["name"], agent=row["agent"],
-                 state=row["state"], where=msgs.WINDOW_VISIBLE.words() if row["visible"] else "")
+# --- what the ops that show something say --------------------------------
+
+def _pad(text: str, width: int) -> str:
+    return text + " " * max(0, width - text_layout.cells(text))
+
+
+def _elide(text: str, room: int) -> str:
+    """``text`` in at most ``room`` cells, cut short with an ellipsis."""
+    if text_layout.cells(text) <= room:
+        return text
+    if room <= 1:
+        return ""
+    return text[:text_layout.cut_points(text, room - 1, words=False)[0]] + "…"
+
+
+# The cells each level of the tree takes.
+_TREE_LEVEL = 3
+
+
+def _tree(last: tuple[bool, ...]) -> str:
+    """A row's branch glyphs from whether it and each window above it is the
+    last under its parent."""
+    if not last:
+        return ""
+    stems = "".join(_pad("" if done else msgs.WINDOW_TREE_STEM.words(), _TREE_LEVEL) for done in last[:-1])
+    return stems + _pad((msgs.WINDOW_TREE_LAST if last[-1] else msgs.WINDOW_TREE_BRANCH).words(), _TREE_LEVEL)
+
+
+def _who(row: dict) -> str:
+    who = row["who"]
+    if row.get("started_by"):
+        who = msgs.WINDOW_STARTED_BY.words(who=who, parent=row["started_by"])
+    if row["name"]:
+        who = msgs.WINDOW_NAMED.words(name=row["name"], who=who)
+    return who
+
+
+def _row_lines(rows: list[dict], *, marks: bool = True) -> list[Line]:
+    """WINDOW_ROW lines for ``rows``, in columns, each cut to the terminal."""
+    width = max(20, text_layout.terminal_width() - 1)
+    number_width = max((len(str(row["number"])) for row in rows), default=1)
+    whos = [_tree(row.get("last", ())) + _who(row) for row in rows]
+    who_width = min(max((text_layout.cells(who) for who in whos), default=0), width * 2 // 5)
+    states = [row["state"] + (msgs.WINDOW_VISIBLE.words() if row["visible"] else "") for row in rows]
+    state_width = max((text_layout.cells(state) for state in states), default=0)
+    lines: list[Line] = []
+    for row, state in zip(rows, states, strict=True):
+        mark = ((msgs.WINDOW_MARK_CURRENT.words() if row["current"]
+                 else msgs.WINDOW_MARK_ACTIVE.words() if row["active"] else " ") if marks else "")
+        tree = _tree(row.get("last", ()))
+        room = max(1, who_width - text_layout.cells(tree))
+        who = _pad(_elide(_who(row), room), room)
+        doing = row["doing"] + "  " if row["doing"] else ""
+        if doing or row["task"]:
+            state = _pad(state, state_width)
+        number = str(row["number"]).rjust(number_width)
+        used = text_layout.cells(f"{number}{mark} {tree}{who}  {state}  {doing}")
+        task = _elide(row["task"], width - used) if row["task"] else ""
+        lines.append((msgs.WINDOW_ROW, {"number": number, "mark": mark, "tree": tree, "who": who,
+                                        "state": state, "doing": doing, "task": task}))
+    return lines
+
+
+def _counts(rows: list[dict]) -> str:
+    kinds = [("running", msgs.WINDOW_COUNT_RUNNING), ("ended", msgs.WINDOW_COUNT_ENDED),
+             ("new", msgs.WINDOW_COUNT_NEW)]
+    counted = [msgs.WINDOW_LIST_COUNT.words(n=n, state=word.words())
+               for kind, word in kinds if (n := sum(row["kind"] == kind for row in rows))]
+    return (msgs.WINDOW_LIST_AGENTS.words(counts=", ".join(counted)) if counted
+            else msgs.WINDOW_LIST_NO_AGENTS.words())
+
+
+def _keys_of(keymap: keys_mod.Keymap, action: str) -> str:
+    sequences = keymap.get(action, ())
+    return "/".join(msgs.describe_keys(sequence) for sequence in sequences) or msgs.KEY_UNBOUND
+
+
+def list_lines(windows: Any, keymap: keys_mod.Keymap) -> list[Line]:
+    """The overview: a heading counting the windows and their agents, one
+    row per window as the tree of who started whom, how many closed windows
+    are kept, and where the window keys are listed."""
+    rows = windows.rows()
+    screen = windows.windows
+    lines: list[Line] = [(msgs.WINDOW_LIST_HEADING, {
+        "count": len(rows), "max": screen.limit(), "visible": len(screen.visible), "states": _counts(rows)})]
+    lines += _row_lines(rows)
+    if windows.closed_windows:
+        lines.append((msgs.WINDOW_LIST_CLOSED, {"windows": msgs.plural(len(windows.closed_windows), "closed window")}))
+    sequences = keymap.get("window_keys", ())
+    lines.append((msgs.WINDOW_KEYS_HINT_KEY, {"key": msgs.describe_keys(sequences[0])}) if sequences
+                 else (msgs.WINDOW_KEYS_HINT, {}))
+    return lines
+
+
+def closed_lines(windows: Any) -> list[Line]:
+    """The closed windows kept, newest first, each with its place for
+    /window reopen, and where its agent's session is."""
+    rows = windows.closed_rows()
+    if not rows:
+        return [(msgs.WINDOW_NONE_CLOSED, {})]
+    lines: list[Line] = [(msgs.WINDOW_CLOSED_HEADING, {"windows": msgs.plural(len(rows), "closed window")})]
+    for row, line in zip(rows, _row_lines(rows, marks=False), strict=True):
+        lines.append(line)
+        if row["session"]:
+            lines.append((msgs.WINDOW_CLOSED_SESSION, {"session": row["session"]}))
+    return lines
+
+
+def key_lines(keymap: keys_mod.Keymap) -> list[Line]:
+    """Every window key as ``keymap`` binds it, with what it does, then every
+    /window op with its argument and what it does. Ctrl-W then each digit
+    shows as one row while each digit's key is the one prefix and its digit."""
+    digits = [f"window_{n}" for n in range(1, Windows.KEYED + 1)]
+    one = [keymap.get(name, ()) for name in digits]
+    prefixes = {sequences[0][:-1] for sequences in one if len(sequences) == 1}
+    collapsed = (all(len(sequences) == 1 and sequences[0][-1] == str(n) for n, sequences in enumerate(one, 1))
+                 and len(prefixes) == 1)
+    key_rows: list[tuple[str, str]] = []
+    for name in keys_mod.WINDOW_KEYS:
+        if name in digits and collapsed:
+            if name == digits[0]:
+                key_rows.append((msgs.WINDOW_KEY_RANGE.words(first=msgs.describe_keys(one[0][0]),
+                                                             last=msgs.describe_keys(one[-1][0])),
+                                 msgs.WINDOW_KEY_DIGITS.words()))
+            continue
+        key_rows.append((_keys_of(keymap, name), keys_mod.ACTION_BY_NAME[name].doc))
+    op_rows = _op_rows()
+    width = max(text_layout.cells(usage) for usage, _doc in key_rows + op_rows)
+    lines: list[Line] = [(msgs.WINDOW_KEYS_HEADING, {})]
+    lines += [(msgs.WINDOW_KEY_ROW, {"keys": _pad(usage, width), "doc": doc}) for usage, doc in key_rows]
+    lines.append((msgs.WINDOW_OPS_HEADING, {}))
+    lines += [(msgs.WINDOW_OP_ROW, {"usage": _pad(usage, width), "doc": doc}) for usage, doc in op_rows]
+    return lines
+
+
+def _usage(name: str) -> str:
+    """Op ``name`` with its argument's placeholder, bracketed when it may go without."""
+    op = OPS[name]
+    if op.arg is None:
+        return name
+    placeholder = _PLACEHOLDERS[op.arg].words()
+    return f"{name} {msgs.WINDOW_OPTIONAL.words(placeholder=placeholder) if op.optional else placeholder}"
+
+
+def _op_rows() -> list[tuple[str, str]]:
+    """Each op's usage and what it does, from `OPS`, after the bare window
+    a /window line may name."""
+    return [(msgs.WINDOW_OP_BARE.words(), msgs.WINDOW_OP_REFNUM.words()),
+            *((_usage(name), op.doc.words()) for name, op in OPS.items())]
+
+
+def help_lines(name: str | None = None) -> list[Line]:
+    """`/window help`: every op, one line each, from the rows `/window keys`
+    lists. With op ``name``: that op, its short form, what its argument is
+    and an example."""
+    if name is None:
+        rows = _op_rows()
+        width = max(text_layout.cells(usage) for usage, _doc in rows)
+        return [(msgs.WINDOW_HELP_HEADING, {}),
+                *((msgs.WINDOW_OP_ROW, {"usage": _pad(usage, width), "doc": doc}) for usage, doc in rows),
+                (msgs.WINDOW_HELP_HINT, {})]
+    op = OPS[name]
+    lines: list[Line] = [(msgs.WINDOW_HELP_USAGE, {"usage": _usage(name), "doc": op.doc.words()})]
+    if op.short:
+        lines.append((msgs.WINDOW_HELP_SHORT, {"short": name[0], "op": name}))
+    if op.arg is not None:
+        lines.append((msgs.WINDOW_HELP_ARG_OPTIONAL if op.optional else msgs.WINDOW_HELP_ARG,
+                      {"placeholder": _PLACEHOLDERS[op.arg].words(), "what": _ARG_WORDS[op.arg].words()}))
+    lines.append((msgs.WINDOW_HELP_EXAMPLE, {"example": op.example}))
+    return lines
+
+
+def _agent_refused(cfg: Config, agent: str) -> msgs.Said | None:
+    """Why ``agent`` cannot run under ``cfg``'s agent roots: a bad name, or
+    no agent directory of that name."""
+    try:
+        config_mod.validate_agent_id(agent)
+        found = any(directory.is_dir() for directory in paths.agent_dirs(agent, persona.config_roots(cfg)))
+    except ValueError as exc:
+        return msgs.COMMAND_REFUSED.said(error=str(exc))
+    if found:
+        return None
+    agents_dir = paths.global_agents_dir()
+    return msgs.NO_SUCH_AGENT.said(agent=agent, agents_dir=agents_dir, new_dir=agents_dir / paths.agent_path(agent))
+
+
+def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> msgs.Said | None:
+    """Window ``number`` goes on with a new conversation with ``agent``, the
+    one it had left as it is: a subagent's window at its next line; window 1
+    in a new chat, the REPL ending so that js starts again in it
+    (`repl_session_commands.start_new_chat`), which is refused while a turn
+    or a subagent runs, as the new start would stop it. Why not, or None
+    once it will."""
+    turn_cfg = state.config_for_turn(cfg)
+    refused = _agent_refused(turn_cfg, agent)
+    if refused is not None:
+        return refused
+    if number != 1:
+        refused = _on_loop(lambda: state.windows.set_agent(number, agent))
+        if refused is None:
+            msgs.say(msgs.WINDOW_AGENT_SET, number=number, agent=agent)
+        return refused
+    sup = supervisor.get_current()
+    if sup is not None and sup.turn_active():
+        return repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/agent")
+    running = [job for job in (sup.jobs("subagent") if sup is not None else []) if not job.task.done()]
+    if running:
+        return msgs.AGENT_SUBAGENTS_RUNNING.said(subagents=msgs.plural(len(running), "subagent"))
+    if Path(cfg.session_file) == Path(os.devnull):
+        return msgs.AGENT_UNSAVED.said(agent=agent)
+    left, fresh = repl_session_commands.start_new_chat(state, cfg, agent)
+    msgs.say(msgs.AGENT_NEW_CHAT, left=session_store.display_name(left), fresh=session_store.display_name(fresh),
+             agent=agent)
+    return None
+
+
+def _current(state: ReplState) -> int:
+    """The number of the window you are in: 1 with no screen."""
+    return state.windows.windows.current if state.windows is not None else 1
+
+
+def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+    """`/agent [NAME]`: the agent of the window you are in, or the window goes
+    on with a new conversation with NAME (`set_window_agent`)."""
+    if state is None:
+        msgs.say(msgs.REPL_ONLY, command="/agent")
+        return None
+    number = _current(state)
+    agent = arg.strip()
+    if not agent:
+        owner = _on_loop(lambda: state.windows.on_screen()) if state.windows is not None else None
+        shown = owner.agent if owner is not None else state.config_for_turn(cfg).agent_id
+        msgs.say(msgs.AGENT_OF_WINDOW, number=number, agent=shown)
+        return None
+    if len(agent.split()) > 1:
+        return msgs.USAGE.said(usage="/agent [NAME]")
+    return set_window_agent(state, cfg, number, agent)
+
+
+def say_lines(lines: list[Line]) -> None:
+    for message, fields in lines:
+        msgs.say(message, **fields)
+
+
+def keymap_of(state: ReplState | None) -> keys_mod.Keymap:
+    keymap = getattr(state, "keymap", None)
+    return keymap if keymap is not None else keys_mod.default_keymap()
 
 
 def _cmd_window(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     """`/window [op [arg]]...`: the ops in order (see `OPS`); bare, `list`."""
-    windows = state.windows
+    windows = state.windows if state is not None else None
+    words = arg.split() or ["list"]
+    steps, refused = _parse(words, windows.windows if windows is not None else None)
     if windows is None:
+        # With no screen only the ops that read no window run.
+        if refused is None and all(op in _SCREENLESS for op, _ in steps):
+            run = _Run(None, "", keymap_of(state))
+            refused = _apply(run, steps)
+            say_lines(run.lines)
+            return refused
         msgs.say(msgs.REPL_ONLY, command="/window")
         return None
-    words = arg.split() or ["list"]
-    steps, refused = _parse(words, windows.windows)
     if refused is not None:
         return refused
     agent = state.config_for_turn(cfg).agent_id if any(op == "new" for op, _ in steps) else ""
-    run = _Run(windows, agent, [])
+    run = _Run(windows, agent, keymap_of(state), state=state, cfg=cfg)
     refused = _on_loop(lambda: _apply(run, steps))
-    for rows in run.listed:
-        _say_rows(rows)
+    say_lines(run.lines)
     return refused
 
 
+def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
+    """`/demo [group]...`: the demo in its window, made current; with
+    no screen, printed."""
+    from . import demo
+
+    groups, refused = demo.parse_groups(arg.split())
+    if refused is not None:
+        return refused
+    if state.windows is None or state.windows.app is None:
+        text, _stage = demo.render(groups, state.settings, keymap=state.keymap)
+        sys.stdout.write(msgs.for_stream(text))
+        sys.stdout.flush()
+        return None
+    return demo.open_window(state, groups, _on_loop)
+
+
 COMMANDS: dict[str, Command] = {
+    "agent": Command(_cmd_agent, "agent [NAME]", msgs.CMD_AGENT),
     "window": Command(_cmd_window, "window [op [arg]]...", msgs.CMD_WINDOW),
+    "demo": Command(_cmd_demo, "demo [group]...", msgs.CMD_DEMO, complete="demo"),
 }

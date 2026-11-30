@@ -92,8 +92,10 @@ def echo_user(text: str) -> None:
 
 
 def setting(settings: Any, key: str) -> Any:
-    """Knob ``key`` from live settings; its js/jsrc value when absent."""
-    return _settings.knob(settings if isinstance(settings, dict) else None, key)
+    """Setting ``key`` as it is drawn now (`settings.display_value`): a display
+    setting from the operator's store, anything else from ``settings``, the
+    drawing agent's store; its js/jsrc value when neither holds it."""
+    return _settings.display_value(settings if isinstance(settings, dict) else None, key)
 
 
 def markdown_enabled(settings: Any) -> bool:
@@ -307,11 +309,12 @@ def _block_starts(source: str) -> list[int]:
 class LiveSurface(Protocol):
     """Where a pretty Display draws. `update` replaces the live region; `commit`
     replaces it with final text and closes it, so the next `update` starts a new
-    region below."""
+    region below. `shown` is whether the region is on screen now."""
 
     def width(self) -> int: ...
     def update(self, rendered: str) -> None: ...
     def commit(self, rendered: str) -> None: ...
+    def shown(self) -> bool: ...
 
 
 class TtyLive:
@@ -338,6 +341,9 @@ class TtyLive:
         # One column short: a line that fills the last column leaves the cursor
         # in the pending-wrap state and the row count would be off by one.
         return terminal_width() - 1
+
+    def shown(self) -> bool:
+        return True
 
     def _erase(self) -> None:
         if self._rows:
@@ -366,9 +372,12 @@ class Display:
     renders Markdown: each finished top-level block is rendered and committed
     once; the last block stays live until the next block starts or `finish()`.
     Redraws are at most one per `refresh_s`; text that arrives between two is
-    drawn when the interval ends, whether or not more text follows.
+    drawn when the interval ends, whether or not more text follows. While the
+    surface is not shown the open block is not rendered; it is drawn at the
+    first interval's end that finds it shown.
     Without one it writes the text as it arrives, no cursor movement. Either
-    way the text comes in through one `StreamCleaner`.
+    way the text comes in through one `StreamCleaner`. `end()` finishes it
+    when its stream is over and tells ``on_end``.
     """
 
     def __init__(
@@ -379,8 +388,10 @@ class Display:
         flush: Callable[[], None] | None = None,
         refresh_s: float = 0.1,
         colour: bool = True,
+        on_end: Callable[[], None] | None = None,
     ) -> None:
         self._write = write
+        self._on_end = on_end
         self._colour = colour  # the stream takes colour escapes
         self._flush = flush or (lambda: None)
         self.live = live
@@ -525,21 +536,31 @@ class Display:
             self._refresh()
             self._refreshed = time.monotonic()
         elif self._trailing is None:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return
-            self._trailing = loop.call_later(wait, self._draw_held_back)
+            self._hold(wait)
+
+    def _hold(self, wait: float) -> None:
+        """Draw the open block in ``wait`` seconds (`_draw_held_back`)."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._trailing = loop.call_later(wait, self._draw_held_back)
 
     def _draw_held_back(self) -> None:
         """Draw the text the last redraw did not include. The model may go on
         to stream a tool call for minutes with no further text chunk. Commits
         nothing: a finished block is committed from `chunk` or `finish`, which
-        the caller has wrapped."""
+        the caller has wrapped. While the surface is not shown it looks
+        again an interval later, and leaves the last redraw's time alone so
+        the next chunk still commits the blocks that have finished."""
         self._trailing = None
-        if self.live is not None:
-            self._draw_live(self._source)
-            self._refreshed = time.monotonic()
+        if self.live is None:
+            return
+        if not self.live.shown():
+            self._hold(self.refresh_s)
+            return
+        self._draw_live(self._source)
+        self._refreshed = time.monotonic()
 
     def _cancel_trailing(self) -> None:
         if self._trailing is not None:
@@ -570,9 +591,14 @@ class Display:
 
     def _draw_live(self, value: str) -> None:
         assert self.live is not None
-        if value.strip():
-            separator = "\n" if self._committed_any else ""
-            self.live.update(separator + self._hung(render_markdown(value, self._width()), keep=False))
+        if not value.strip():
+            return
+        if not self.live.shown():
+            if self._trailing is None:
+                self._hold(self.refresh_s)
+            return
+        separator = "\n" if self._committed_any else ""
+        self.live.update(separator + self._hung(render_markdown(value, self._width()), keep=False))
 
     def finish(self) -> None:
         """Commit whatever is open and end the stream on a fresh line."""
@@ -599,6 +625,13 @@ class Display:
         self._wrote = False
         self._last_char = "\n"
         self.field = None
+
+    def end(self) -> None:
+        """Finish the stream for good: `finish`, then tell ``on_end`` once."""
+        self.finish()
+        on_end, self._on_end = self._on_end, None
+        if on_end is not None:
+            on_end()
 
 
 def blocking_stdio() -> None:

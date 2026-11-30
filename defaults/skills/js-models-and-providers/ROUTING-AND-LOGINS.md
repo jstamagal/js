@@ -225,7 +225,7 @@ refuse `--json`.
 3. `Base URL [default]`, from env, then the saved login, then the provider default.
 4. The env key offer (`[y/N]`, default no), then `Enter API key. Enter for none`. An empty key on a keyless-allowed provider stores `LOCAL_API_KEY_PLACEHOLDER` (`x`).
 5. For cliproxyapi only: `Headers k=v,k=v, optional`.
-6. `Fetching models.`, which calls `list_models()`. **If that fails, the login is still saved** with 0 cached models ("Saving the server anyway"). Fix it later with Models → Re-fetch.
+6. `Fetching models.`, which calls `list_models()`. **If that fails, the login is still saved** with 0 cached models ("Saving the login anyway"). Fix it later with Models → Re-fetch.
 7. A keep-list of the models (`e` edits per-model defaults), then `Model ids the list missed, comma-separated`.
 
 The key prompt echoes unless `PARANOID_MODE` is not `off`, in which case it uses `getpass` and masks keys.

@@ -30,8 +30,14 @@ DEFAULTS = {
     "window_next": (("c-w", "n"),),
     "window_previous": (("c-w", "p"),),
     "window_back": (("c-w", "b"),),
+    "window_active": (("c-w", "+"),),
+    "window_up": (("c-w", "u"),),
+    "window_goto": (("c-w", "g"),),
+    "window_list": (("c-w", "l"),),
+    "window_keys": (("c-w", "?"),),
     "window_hide": (("c-w", "h"),),
     "window_kill": (("c-w", "k"),),
+    "agents": (("c-w", "a"),),
 }
 
 
@@ -203,7 +209,7 @@ def test_the_screen_binds_the_history_search_keys():
 
     app, _ = screen.build_app(prompt="", history=None, completer=None,
                               on_line=lambda line: None, on_interrupt=lambda: False, on_eof=lambda: None,
-                              keymap=keymap, application_factory=lambda **kwargs: SimpleNamespace(**kwargs))
+                              keymap=keymap, application_factory=lambda **kwargs: SimpleNamespace(invalidate=lambda: None, **kwargs))
 
     for key in ("c-r", "c-f"):
         bound = app.key_bindings.get_bindings_for_keys((_parse_key(key),))

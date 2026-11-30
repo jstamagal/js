@@ -80,7 +80,10 @@ through it; `js/toolkit/` is the tools — model-facing contracts live
 in `tool_descriptions/*.md`, not in code. Agents are prompt directories
 (`js/persona.py` + `defaults/agents/`; the nearest layer's directory of a name replaces lower ones whole; `agent.yaml`
 beside the prompt picks model, reasoning and tool surface, resolved against
-`tools.yaml` noun:modifier rules). The project chain (`js/paths.py`
+`tools.yaml` noun:modifier rules, and declares what the agent is for,
+`description:` and `kind:` (subagent, chat, benchmark, stage);
+`js/agent_catalog.py` lists every agent with those and its health, for
+`--list-agents`, `--verify` and the named-agent tool descriptions). The project chain (`js/paths.py`
 `project_root`/`project_dirs`): the root is the nearest `.git`, lifted out of a
 submodule; each `.js/` from the root down to the start directory is a layer
 over the home, nearest wins; no repository means home only. An untracked `.isolate` marker in a directory
@@ -114,7 +117,13 @@ the map): `jsrc` at the top, `bin/` (saved tools), `etc/` (`agents/`,
 same names for what it has (`jsrc`, `jsrc.local`, `JS.md`, `tools.yaml`,
 `etc/agents/`, `etc/commands/`, `lib/skills/`, `bin/`, the two links). Only the
 skeleton is made at start (`paths.layout_dirs`); anything else is made by the
-code that first writes into it.
+code that first writes into it. A home of the layout before (`sessions/`,
+`state/`, `work/`, ... at the top) stops js at start; once a home has the
+current layout (`home.current_layout`), an old-layout directory that comes
+back is removed when empty and named in a warning when it holds files, and
+js starts (`home.settle_strays`); `js migrate`
+(`js/home_migrate.py`, one table of old path to new) moves it, or a project
+`.js/` of that shape, by renames, with a dry run, a journal and `--revert`.
 
 Stock setup lives in `defaults/`: jsrc, fset, agents, `themes`, tool descriptions,
 skills, help, snippets, secret-patterns and the `js init` templates in `scaffold/`. A file in
@@ -145,7 +154,10 @@ writes the user jsrc. A setting
 reachable only through an env var or a hardcoded default is not finished.
 A setting a turn reads is also one `TurnSetting` row in `js/turn_settings.py`;
 the row makes it a `Config` field and, with `on_context`, a `ToolContext` field
-that subagents inherit.
+that subagents inherit, and keep while they run. A display setting (group
+`display`, only what the operator's terminal shows) is no row: it is read as it
+is drawn through `settings.display_value`, so a `/set` reaches every running
+agent at once.
 
 ### Naming a setting
 

@@ -5,10 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from js import paths
-from js.toolkit import descriptions
+from js import paths, snippets
+from js.toolkit import descriptions, subagents
 from js.toolkit.core import Tool
-from js.toolkit.registry import ToolRegistry, build_default_registry
+from js.toolkit.registry import (
+    ToolRegistry,
+    _agent_directories,
+    build_default_registry,
+    described_agents,
+)
 
 CORE_TOOL_NAMES = {
     "read",
@@ -60,7 +65,13 @@ def test_registered_tools_and_description_files_match():
     for tool in registry.tools:
         assert tool.description.strip()
         if tool.name in files:
-            assert descriptions.load_description(tool.name) == tool.description
+            # The task tool's file holds the list of agents for delegated work
+            # as {{AGENT_LIST}}, filled from the agents' descriptions.
+            text = descriptions.load_description(tool.name)
+            if tool.name == "task":
+                text = snippets.substitute(text, {"AGENT_LIST": subagents._agent_list(
+                    described_agents(_agent_directories(paths.defaults_dir() / "agents")))})
+            assert text == tool.description
 
 
 def test_fetch_description_discloses_inline_ceiling_and_request_deadline():
@@ -123,8 +134,8 @@ def test_core_tool_schemas_match_canonical_surface_names():
     assert set(plan.params) == {"plan_name", "version", "content", "overwrite"}
     # poll, wait and kill of a background handle take neither tasks nor agent_id.
     assert task.required == ()
-    assert set(task.params) == {"tasks", "agent_id", "session_id", "model", "reasoning", "background", "action",
-                                "message",
+    assert set(task.params) == {"tasks", "labels", "agent_id", "session_id", "model", "reasoning", "background",
+                                "action", "message", "detail",
                                 "handle", "timeout"}
 
 
@@ -153,7 +164,7 @@ def test_named_agent_tools_are_generated_from_prompt_dirs():
         assert tool is not None, name
         assert tool.name == name
         assert tool.required == ("tasks",), name
-        assert set(tool.params) == {"tasks", "model", "reasoning", "background"}, name
+        assert set(tool.params) == {"tasks", "model", "reasoning", "background", "labels"}, name
 
     assert [tool.name for tool in registry.select([f"{name}:eager" for name in prompt_agents]).tools] == prompt_agents
 

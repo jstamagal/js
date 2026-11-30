@@ -57,10 +57,10 @@ Console writes run inside `_muted_tee`, so the transcript's stdout tee does not 
 
 ### The block
 
-- **The rail** is `EXCHANGE_RAIL` (`▌`) in the colour of the state: running is `COLOR_WARN`, ok is `COLOR_OK`, failed is `COLOR_ERROR`.
+- **The rail** is `EXCHANGE_RAIL` (`▌`) in the colour of the state. A finished call comes out ok, as an answer of no, or as an error (`js/toolkit/outcome.py`, read through `tool_screen.outcome_of`; the same rule feeds `--json-stream`, `session.txt` and toolstats): running is `COLOR_WARN`, ok `COLOR_OK`, no `COLOR_WARN`, error `COLOR_ERROR`. An answer of no is a shell exit `SHELL_ANSWER_EXITS` lists for the command that set it (rg or grep 1 "no match", diff 1, test 1, ...), so red is only an error.
 - **The width** is `text_layout.block_width()`, which is the terminal width − 1.
 - **The header** is built in this order:
-  1. the mark: `EXCHANGE_MARK_RUNNING` `…`, `EXCHANGE_MARK_OK` `✓` or `EXCHANGE_MARK_FAILED` `✗`, in `EXCHANGE_HEADER_STYLE`;
+  1. the mark: `EXCHANGE_MARK_RUNNING` `…`, `EXCHANGE_MARK_OK` `✓`, `EXCHANGE_MARK_NO` `−` or `EXCHANGE_MARK_FAILED` `✗`, in `EXCHANGE_HEADER_STYLE`;
   2. ` name ` in `COLOR_TOOL` on `COLOR_PANEL`;
   3. the key argument in `EXCHANGE_ARGUMENT_STYLE`;
   4. two spaces, then the other arguments in `COLOR_DIM`.
@@ -75,7 +75,7 @@ Console writes run inside `_muted_tee`, so the transcript's stdout tee does not 
   - An error result is drawn in `COLOR_ERROR`, and stderr lines in `COLOR_WARN`.
   - Line numbers are dim.
   - Code is highlighted with `fset.code_style()` (the `CODE_STYLE` entry), using the lexer from `Presentation.lexer` or from the path.
-- **The metrics footer** is `[failed · L of N tries left · ][exit N · ]N lines[ of M][ · K shown] · size`.
+- **The metrics footer** is `[failed · L of N tries left · ][exit N · ]N lines[ of M][ · K shown] · size`; for an answer of no, what the exit means (`no match`) stands in place of `exit N`.
 - **Hidden lines** are summarised as `… {count} lines hidden` (`TOOL_MORE_LINES`).
 
 ### Levels (`TOOLS_DISPLAY`, stock 1)
@@ -84,7 +84,7 @@ Console writes run inside `_muted_tee`, so the transcript's stdout tee does not 
 |---|---|
 | 0 | nothing |
 | running | header + `running Xs`; from level 2 also the program; a live output tail up to `SHELL_LIVE_LINES_MAX` (6) rows for tools with `live=True` (shell) |
-| 1 | `_finished_brief`, chosen by `tool_screen.call_kind`: quiet → header only (folded with its neighbours); command → last line as tail; failed command → `exit N · last line` in red; diff → summary + numbered diff capped at `TOOLS_PREVIEW_LINES` (12); `said` → its text; else a capped panel |
+| 1 | `_finished_brief`, chosen by `tool_screen.call_kind`: quiet → header only (folded with its neighbours); command → last line as tail; failed command → `exit N · last line` in `COLOR_ERROR`; an answer of no → what it means (`no match`) in `COLOR_WARN`; diff → summary + numbered diff capped at `TOOLS_PREVIEW_LINES` (12); `said` → its text; else a capped panel |
 | 2 | `_finished_full`: header, program, result, capped at `TOOLS_PREVIEW_LINES` |
 | 3 | everything, whole header |
 
@@ -97,7 +97,7 @@ Console writes run inside `_muted_tee`, so the transcript's stdout tee does not 
 ### Folding (`console.ToolTrace`)
 
 - **When it folds:** only at level 1, only on the screen, and only for quiet calls with well-formed arguments.
-- **The fold row:** quiet calls to one tool share one row, `N files  a · b · +K` (`render_fold`). A failed quiet call leaves the fold and gets its own row.
+- **The fold row:** quiet calls to one tool share one row, `N files  a · b · +K` (`render_fold`). A failed quiet call leaves the fold and gets its own row; a quiet answer of no stays in it, its label in `COLOR_WARN`.
 - **When a fold ends:** `settle()` closes it before an answer, before reasoning, and before any call that is not quiet.
 - **Ctrl-O unfolds:** on the screen, every result below level 3 also renders its level-3 `whole` form and hands it to `exchange_close(span, rendered, expanded)`. The row then shows `TOOL_EXPAND` (`{key} to expand`), and Ctrl-O unfolds it.
 - **Off the screen** (plain stdout), nothing folds: each call is printed once when it ends.
@@ -162,7 +162,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 | `ARGUMENT_NEWLINE_MARK` | ` ⏎ ` | newline in whole arguments |
 | `DISPLAY_ELLIPSIS` | `…` | cut mark |
 | `DIFF_HUNK_GAP` | `⋯` | row between hunks |
-| `EXCHANGE_RAIL`, `EXCHANGE_MARK_RUNNING/OK/FAILED` | `▌` `…` `✓` `✗` | rail and marks |
+| `EXCHANGE_RAIL`, `EXCHANGE_MARK_RUNNING/OK/NO/FAILED` | `▌` `…` `✓` `−` `✗` | rail and marks |
 | `EXCHANGE_HEADER_STYLE`, `EXCHANGE_ARGUMENT_STYLE` | bold, bold | rich styles |
 | `REASONING_DISPLAY` | 1 | see above |
 | `MARKDOWN` | on | pretty vs plain answer |
@@ -178,7 +178,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 | `MOTD_FILE`, `MOTD_DIR` | unset | startup art (fortune-style file, or a directory of `.ANS` files) |
 | `SCROLLBACK_LINES_MAX` | 5000 | scrollback trim |
 | `SCREEN_REDRAWS_MAX` | 30 | redraws per second cap (`min_redraw_interval`) |
-| `WINDOW_MAX`, `WINDOW_KEEP_UNSEEN` | 9, off | windows |
+| `WINDOW_MAX`, `WINDOW_CLOSE` | 100, ended | windows |
 | `SPINNER_FRAMES` | `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | status bar throbber |
 | `NO_COLOR` (env) | | every colour escape off |
 
@@ -201,6 +201,8 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
   `defaults/help/fset.txt` says what each one paints.
 - **Palette:** `PALETTE_00` … `PALETTE_98`, the mIRC 99-colour palette, each one a `#rrggbb` sent as 24-bit colour.
 - **Formats:** one per `js/messages.py` entry, with the same name (`CALL_STATS`, `STATUS_CLOCK`, `TOOL_EXPAND`, …). `/fset` with no argument lists them all.
+- **Names in either spelling.** `/fset COLOUR_ERROR 05`, an fset file or a theme finds `COLOR_ERROR` (`js/spelling.py`); js prints and saves `COLOR_*`.
+- **Seeing all of it at once.** `/demo` (or `js demo [GROUP…] -o FILE`) draws one of everything js shows through the code a chat draws with: the conversation, every tool at each `TOOLS_DISPLAY` level in each state, every message, the status bar, windows, the agents pane, the pickers, and every `COLOR_*` entry and palette slot in itself; a `/set` or `/fset` redraws the open window where it stands (`js/demo.py`).
 
 ### File format
 

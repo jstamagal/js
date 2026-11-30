@@ -22,6 +22,15 @@ which does not suit a script that has to know the workers are done before
 the next user file expands. With wake off, a foreground `task` call waits,
 and `background=true` gives handles that `wait` can block on.
 
+The `*** Subagent` lines in the "What happened" transcripts are as they were
+recorded, before those lines named a run by its path from the chat and by
+what it is for. The same start reads now `*** Subagent <chat>/mr-map-01 (1 of
+6) started: <its label, or its task's first line>  cpa/gpt-5.6-luna effort
+low` (subagents.md has the format). Every agent here names its model and
+effort in its `agent.yaml` and every call names its `agent_id`, so they run
+as shown under today's rules (only the main agent's call may set `model` or
+`reasoning`; a call with no `agent_id` runs `SUBAGENT_AGENT`).
+
 Paths in the outputs are shortened; `<chat>` is the run's chat directory
 under `var/sessions/<project>/`.
 

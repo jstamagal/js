@@ -17,7 +17,7 @@ def _lines(count: int) -> str:
 def _outcome(result: str) -> str:
     if not result.startswith("ERROR"):
         return "accepted"
-    if "must read the file" in result:
+    if "has not been read" in result:
         return "unread"
     if "must read the target line" in result:
         return "unseen lines"

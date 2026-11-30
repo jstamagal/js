@@ -2,7 +2,7 @@
 
 - session_id + multiple tasks is rejected cleanly (never silently shares a file).
 - subagents never run more workers than the cap, across the whole tree.
-- the subagent-model lock strips the `model` override at every depth.
+- a subagent's task tool never offers a `model` override, locked or not.
 - a typo'd exact tool selector warns instead of silently shrinking the surface.
 """
 
@@ -114,6 +114,7 @@ def _nested_probe(cap: int, depth_max: int, width: int, seen: list[int]):
         child.subagent_assembly = context.subagent_assembly
         child.subagent_max_workers = cap
         child.task_max_depth = depth_max
+        child.subagent_tree_max = child.subagent_children_max = 0
         child.task_depth = getattr(context, "task_depth", 0) + 1
         seen.append(subagent_gate.GATE.running)
         await asyncio.sleep(0.005)
@@ -126,9 +127,13 @@ def _nested_probe(cap: int, depth_max: int, width: int, seen: list[int]):
 
 
 def _tree_ctx(cap: int, depth_max: int, worker=_echo) -> ToolContext:
+    """A context whose subagents run at most ``cap`` at once, ``depth_max``
+    deep, with no cap on how many start (SUBAGENT_TREE_MAX and
+    SUBAGENT_CHILDREN_MAX 0)."""
     ctx = _ctx(worker)
     ctx.subagent_max_workers = cap
     ctx.task_max_depth = depth_max
+    ctx.subagent_tree_max = ctx.subagent_children_max = 0
     return ctx
 
 
@@ -253,7 +258,7 @@ def test_a_timed_wait_returns_on_time_while_its_job_is_queued():
 
 
 # --------------------------------------------------------------------------
-# Item 4 — nested registry honors the subagent-model lock
+# Item 4 — a subagent's registry offers no model override
 # --------------------------------------------------------------------------
 
 def _capture_flags(monkeypatch) -> list[tuple[str, ...]]:
@@ -268,19 +273,16 @@ def _capture_flags(monkeypatch) -> list[tuple[str, ...]]:
     return seen
 
 
-def test_locked_subagent_model_strips_override_flag(monkeypatch):
+@pytest.mark.parametrize("locked", [True, False])
+def test_the_registry_a_subagent_selects_from_offers_no_model_override(monkeypatch, locked):
+    # Only the main agent picks a subagent's model; the task and agent tools
+    # its subagents get are built without the `model_override` flag.
     seen = _capture_flags(monkeypatch)
     ctx = _ctx()
-    ctx.config = types.SimpleNamespace(lock_subagent_model=True, prompt_roots=None)
+    ctx.config = types.SimpleNamespace(lock_subagent_model=locked, prompt_roots=None)
 
     assert _task(ctx, ["do it"]) == "ran do it"
     assert seen == [()]
-
-
-def test_unlocked_subagent_model_keeps_override_flag(monkeypatch):
-    seen = _capture_flags(monkeypatch)
-    assert _task(_ctx(), ["do it"]) == "ran do it"
-    assert seen == [("model_override",)]
 
 
 # --------------------------------------------------------------------------

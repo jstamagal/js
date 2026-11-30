@@ -34,7 +34,7 @@ other fields are the object printed by `--json`.
 | `reasoning` | Reasoning text in `delta`. |
 | `text` | Answer text in `delta`. |
 | `tool_call` | Call id, name and arguments; parsed JSON when valid. |
-| `tool_result` | Call id, name, result, success flag and summary. |
+| `tool_result` | Call id, name, result, `outcome` (`ok`, `no` for a shell exit that is an answer, `error`), `ok` (the outcome is not `error`), `answer` (what a `no` means, else null), bytes, lines and summary. |
 | `retry` | Attempt, total attempts, delay and error message. |
 | `error` | Error message and whether it is retryable. |
 | `end` | The final result object. |
@@ -53,7 +53,12 @@ cost and unpriced calls. See [Configuration And Sessions](configuration-and-sess
 
 ## Listings and refusals
 
-`--list-models [PROVIDER]` and `--list-agents` have text and JSON forms.
+`--list-models [PROVIDER]` and `--list-agents [FILTER]` have text and JSON forms.
+`--list-agents --json` prints `{"agents": [...]}`: each agent's `name`,
+`namespace`, `layer`, `path`, `shadows`, `description`, `kind`,
+`kind_declared`, `model`, `tools`, `benchmarks`, `healthy`, `problems` (each
+`code` and `detail`) and `notes` (see the user guide, "Prompt-Directory
+Agents").
 `--list-sessions`, `--list-providers` and `--list-logins` require `--json`.
 `--verify --json` returns verification findings as a JSON object.
 

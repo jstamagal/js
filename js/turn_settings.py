@@ -5,7 +5,12 @@ attribute and the registered setting (`js.settings.REGISTRY`) it comes from,
 with the reader that turns a stored value into the value the turn uses.
 Every row is a field of `Config`; an `on_context` row is also a field of
 `ToolContext`, copied from the Config at the start of each turn and taken
-by a subagent from its parent's context.
+by a subagent from its parent's context. A subagent holds what it took for
+as long as it runs, so a `/set` of a row reaches only turns and agents
+started after it. A display setting (`settings.is_display`) is read as it is
+drawn (`settings.display_value`), from the operator's store, so it is no row;
+TRACE, whether a turn draws its exchanges at all, is the one display row, and
+a turn reads it from the operator's store as it starts.
 
 - `project(settings, fallback)` reads every row out of a settings store.
 - `install(context, cfg)` copies the `on_context` rows from a Config onto a
@@ -23,7 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, make_dataclass
 from typing import Any
 
-from . import setting_values, settings as _settings
+from . import setting_choices, setting_values, settings as _settings
 
 # What a reader returns for a stored value it cannot use.
 INVALID: Any = object()
@@ -71,10 +76,12 @@ def optional_text(raw: Any) -> Any:
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def choice(*allowed: str) -> Callable[[Any], Any]:
+def choice(key: str) -> Callable[[Any], Any]:
+    """A reader for setting ``key``: the choice a stored value names
+    (`js.setting_choices.for_setting`)."""
     def read(raw: Any) -> Any:
-        value = str(raw or "").strip().lower()
-        return value if value in allowed else INVALID
+        found = setting_choices.for_setting(key).match(str(raw or ""))
+        return found if found else INVALID
 
     return read
 
@@ -118,6 +125,16 @@ def header_lines(raw: Any) -> Any:
         return INVALID
     try:
         return setting_values.parse_header_lines(raw)
+    except ValueError:
+        return INVALID
+
+
+def answer_exits(raw: Any) -> Any:
+    """SHELL_ANSWER_EXITS (`setting_values.parse_answer_exits`); null is none."""
+    if raw is None:
+        return {}
+    try:
+        return setting_values.parse_answer_exits(raw)
     except ValueError:
         return INVALID
 
@@ -177,6 +194,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("shell_kill_unfinished", "SHELL_KILL_UNFINISHED", flag, on_context=True),
     TurnSetting("shell_managed_path", "SHELL_MANAGED_PATH", flag, on_context=True),
     TurnSetting("shell_pipefail", "SHELL_PIPEFAIL", flag, on_context=True),
+    TurnSetting("shell_answer_exits", "SHELL_ANSWER_EXITS", answer_exits, on_context=True),
     TurnSetting("search_one_file_system", "SEARCH_ONE_FILE_SYSTEM", flag, on_context=True),
     TurnSetting("search_deduplicate", "SEARCH_DEDUPLICATE", flag, on_context=True),
     TurnSetting("read_deduplicate", "READ_DEDUPLICATE", flag, on_context=True),
@@ -187,8 +205,8 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("held_ttl", "HELD_TTL", integer, on_context=True),
     TurnSetting("file_require_read", "FILE_REQUIRE_READ", flag, on_context=True),
     TurnSetting("tool_errors_max", "TOOL_ERRORS_MAX", integer),
-    TurnSetting("anthropic_required_effort", "ANTHROPIC_REQUIRED_EFFORT", text),
-    TurnSetting("anthropic_thinking_display", "ANTHROPIC_THINKING_DISPLAY", text),
+    TurnSetting("anthropic_required_effort", "ANTHROPIC_REQUIRED_EFFORT", choice("ANTHROPIC_REQUIRED_EFFORT")),
+    TurnSetting("anthropic_thinking_display", "ANTHROPIC_THINKING_DISPLAY", choice("ANTHROPIC_THINKING_DISPLAY")),
     TurnSetting("anthropic_prompt_cache", "ANTHROPIC_PROMPT_CACHE", flag),
     TurnSetting("claude_proxy_include_reasoning", "CLAUDE_PROXY_INCLUDE_REASONING", flag),
     TurnSetting("deepseek_reasoning_tokens_max", "DEEPSEEK_REASONING_TOKENS_MAX", integer),
@@ -218,12 +236,13 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("max_download_bytes", "DOWNLOAD_MAX", integer, on_context=True),
     TurnSetting("task_max_depth", "SUBAGENT_DEPTH_MAX", integer, on_context=True),
     TurnSetting("subagent_max_workers", "SUBAGENT_WORKERS_MAX", integer, on_context=True),
+    TurnSetting("subagent_tree_max", "SUBAGENT_TREE_MAX", integer, on_context=True),
+    TurnSetting("subagent_children_max", "SUBAGENT_CHILDREN_MAX", integer, on_context=True),
+    TurnSetting("subagent_agent", "SUBAGENT_AGENT", text, on_context=True),
     TurnSetting("shell_env_allow", "SHELL_ENV_KEEP", names, on_context=True),
     TurnSetting("user_agent", "HTTP_USER_AGENT", text, on_context=True),
     TurnSetting("terminal_cols", "TERMINAL_COLUMNS", integer, on_context=True),
     TurnSetting("terminal_rows", "TERMINAL_ROWS", integer, on_context=True),
-    TurnSetting("kernel_verbosity", "KERNEL_VERBOSITY", choice("quiet", "normal", "verbose"), on_context=True),
-    TurnSetting("kernel_render_max_lines", "KERNEL_LINES_MAX", integer, on_context=True),
     TurnSetting("kernel_wait_seconds", "PYTHON_KERNEL_WAIT", integer, on_context=True),
     TurnSetting("shell_wait_seconds", "SHELL_WAIT", integer, on_context=True),
     TurnSetting("shell_program", "SHELL_PROGRAM", text, on_context=True),
@@ -235,7 +254,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("lsp_timeout_s", "LSP_TIMEOUT", integer, on_context=True),
     TurnSetting("notebook_output_lines", "NOTEBOOK_OUTPUT_LINES_MAX", integer, on_context=True),
     TurnSetting("jev_model", "JEV_MODEL", text, on_context=True),
-    TurnSetting("paranoid_mode", "PARANOID_MODE", choice("off", "on"), on_context=True),
+    TurnSetting("paranoid_mode", "PARANOID_MODE", choice("PARANOID_MODE"), on_context=True),
     TurnSetting("skills_disabled", "SKILLS_DISABLED", names, on_context=True),
     # --- on the Config only ---
     TurnSetting("silent_overflow_recovery", "SILENT_OVERFLOW_RECOVERY", flag),

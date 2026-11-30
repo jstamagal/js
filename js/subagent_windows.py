@@ -1,18 +1,30 @@
 """Subagent windows on the REPL screen.
 
 Each subagent launched from the async REPL gets the next free window
-(`screen.Windows`, up to `WINDOW_MAX` open). `/window new` opens one with no
-subagent yet: the first line typed there launches its agent as a subagent of
-the main conversation, in that window. A window shows everything it streams: its launch
-and end lines, its answer, reasoning and tool exchanges. A line typed in the
-window reaches the subagent: while it runs, the line is queued and delivered
-as a user message at its next tool boundary (the runtime's ``steer``); once
-it has finished, the line runs a new turn on the subagent's own session with
-its own agent, model, effort and tools. That turn stays in the subagent's
-session; the result its task returned to the parent stands, and the parent
-is not told. A subagent's window that was never on screen closes when its
-task ends, unless `WINDOW_KEEP_UNSEEN` is on: the parent has the answer and
-the session keeps the rest.
+(`screen.Windows`, up to `WINDOW_MAX` open). With that many open, the window
+whose agent ended longest ago gives up its place, unless it is on screen or
+named: a running agent's window is never taken.
+
+A window whose agent has ended closes by itself as `WINDOW_CLOSE` says
+(`settle`): ended, once it is off screen; seen, once its output has also
+been on screen; never, only by hand. A named window stays. A closed window
+with a conversation in it is kept, its scrollback and its session with it,
+up to `WINDOW_MAX` of them, newest first: `/window reopen` opens it again
+and a line typed there goes on with its agent. `/window new` opens one
+with no subagent yet: the first line typed there launches its agent as a
+subagent of the main conversation, in that window. A window shows everything
+it streams: its launch and end lines, its answer, reasoning and tool
+exchanges. A line typed in the window reaches the subagent: while it runs,
+the line is queued and delivered as a user message at its next tool boundary
+(the runtime's ``steer``); once it has finished, the line runs a new turn on
+the subagent's own session with its own agent, model, effort and tools. That
+turn stays in the subagent's session; the result its task returned to the
+parent stands, and the parent is not told.
+
+Each window knows what launched its agent: the main conversation, or the
+subagent whose turn called the task tool, found through `_running_in`, which
+a subagent's run sets in its own context. `rows` gives the windows as that
+tree for `/window list`.
 
 `subagents._run_one_task_async` calls `window_opener` (set here for the REPL's
 tasks) with the subagent_start fields; the `SubagentWindow` it gets back
@@ -24,24 +36,60 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
-import sys
+import time
+import weakref
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any
 
-from . import display, fset, messages as msgs, runtime, screen, screen_scrollback
-from .toolkit import subagents
+from . import fset, messages as msgs, runtime, screen, screen_scrollback, status_bar
+from .toolkit import subagents, task_jobs
+
+# What a window's run ended as: subagent_end's outcomes.
+OK, ERROR, CANCELLED = "ok", "error", "cancelled"
 
 
-class SubagentWindow:
+class _Launched:
+    """A subagent launched from the REPL: what it is called and what launched
+    it. Its parent is held weakly, so a closed window is let go."""
+
+    def __init__(self, who: str, parent: _Launched | None) -> None:
+        self._who = who
+        self._parent = weakref.ref(parent) if parent is not None else None
+        # What the parent was called, for once it has been let go.
+        self.parent_who = parent.who() if parent is not None else ""
+
+    def who(self) -> str:
+        return self._who
+
+    @property
+    def parent(self) -> _Launched | None:
+        return self._parent() if self._parent is not None else None
+
+
+def _who(launch: dict) -> str:
+    """A launched subagent's name as its subagent lines give it: its handle
+    in the task tree and the run's path (`task_jobs.agent_name`)."""
+    return task_jobs.agent_name(launch.get("handle", ""), launch.get("path") or launch["agent"])
+
+
+# The subagent whose run this context is: a window's, or one that ran
+# without a window. None in the main conversation.
+_running_in: ContextVar[_Launched | None] = ContextVar("js_subagent_window_running_in", default=None)
+
+
+class SubagentWindow(_Launched):
     """One subagent's window and the conversation typed into it."""
 
-    def __init__(self, owner: SubagentWindows, view: screen.View, launch: dict | None, agent: str = "") -> None:
+    def __init__(self, owner: SubagentWindows, view: screen.View, launch: dict | None, agent: str = "",
+                 parent: _Launched | None = None) -> None:
         self._owner = owner
         self.view = view
         # What its subagent_start said of it; None until a subagent runs here.
         self.launch = dict(launch) if launch is not None else None
         # The agent the next line starts when no subagent runs here yet.
         self.agent = launch["agent"] if launch is not None else agent
+        super().__init__("", parent)
         # Lines typed while a turn runs, delivered at its next tool boundary.
         self.inbox: list[str] = []
         # The child's ToolContext, for the status bar.
@@ -50,6 +98,24 @@ class SubagentWindow:
         self.task: asyncio.Task | None = None
         # Runs one turn on the subagent's session; set once its task has ended.
         self._resume: Callable[[str], Awaitable[None]] | None = None
+        # The task it was given, and when what runs here started and ended
+        # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
+        self.task_text = ""
+        self.started: float | None = None
+        self.ended: float | None = None
+        self.outcome: str | None = None
+
+    def who(self) -> str:
+        """The window's agent as its subagent lines name it (`_who`), else
+        its agent."""
+        return _who(self.launch) if self.launch is not None else self.agent
+
+    def label(self) -> str:
+        """What the window's agent is for, as its subagent lines say it
+        (subagent_start's ``label``), else the first line of what was typed."""
+        if self.launch is not None and self.launch.get("label"):
+            return self.launch["label"]
+        return task_jobs.task_label(self.task_text)
 
     @property
     def scrollback(self) -> screen_scrollback.Scrollback:
@@ -64,26 +130,33 @@ class SubagentWindow:
         """No conversation here yet: the next line starts one."""
         return self._resume is None and not self.busy()
 
+    def is_open(self) -> bool:
+        return self._owner.windows.view(self.number) is self.view
+
     def telemetry(self, debug_log: Any) -> Any:
         """A Telemetry whose answer, reasoning and tool exchanges draw in this window."""
 
-        loop, app, scrollback = self._owner.loop, self._owner.app, self.scrollback
-        out = screen._ScreenStdout(loop, scrollback, app, sys.__stdout__)
-        telemetry = runtime.Telemetry(debug_log=debug_log)
-        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, app, level)
-        telemetry.display_factory = lambda markdown: display.Display(
-            out.write, live=screen.ScreenLive(loop, scrollback, app) if markdown else None, flush=out.flush)
-        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback, app)
-        return telemetry
+        return screen.drawing_into(runtime.Telemetry(debug_log=debug_log), self._owner.loop, self.scrollback,
+                                   self._owner.app)
 
+    @contextlib.contextmanager
     def writing(self):
-        """Send this context's prints to the window."""
-        return screen.writing(self.scrollback)
+        """Send this context's prints to the window; a subagent launched in
+        it is this window's agent's."""
+        token = _running_in.set(self)
+        try:
+            with screen.writing(self.scrollback):
+                yield
+        finally:
+            _running_in.reset(token)
 
-    def running(self, context: Any) -> None:
-        """The subagent's task, the current one, has started in the window."""
+    def running(self, context: Any, task: str = "") -> None:
+        """The subagent's task, the current one, has started in the window
+        on ``task``."""
         self.task = asyncio.current_task()
         self.context = context
+        self.task_text = task or self.task_text
+        self.started, self.ended, self.outcome = time.monotonic(), None, None
 
     def steer(self) -> dict | None:
         """The lines typed since the last model call, as one user message."""
@@ -93,16 +166,16 @@ class SubagentWindow:
         self.inbox.clear()
         return {"role": "user", "content": text}
 
-    def finished(self, resume: Callable[[str], Awaitable[None]]) -> None:
-        """The subagent's task has ended; ``resume`` runs a turn on its
-        session. Lines still queued run as that turn."""
+    def finished(self, resume: Callable[[str], Awaitable[None]], outcome: str = OK) -> None:
+        """The subagent's task has ended as ``outcome``; ``resume`` runs a
+        turn on its session. Lines still queued run as that turn."""
         self.task = None
         self._resume = resume
+        self.ended, self.outcome = time.monotonic(), outcome
         if self.inbox:
             self._start(self.steer()["content"])
-        elif (not self.view.seen and not fset.setting_value("WINDOW_KEEP_UNSEEN")
-              and self._owner.windows.view(self.number) is self.view):
-            self._owner.windows.close(self.number)
+        else:
+            self._owner.settle(self)
 
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
@@ -116,6 +189,7 @@ class SubagentWindow:
                 msgs.say(msgs.WINDOW_QUEUED, agent=self.agent)
             return
         if self._resume is None:
+            self.task_text = text
             self.task = self._owner.supervisor.spawn(
                 self._launch(text), kind="subagent", label=f"window {self.number}").task
             return
@@ -152,14 +226,24 @@ class SubagentWindow:
             self._turns(text), kind="subagent", label=f"window {self.number}").task
 
     async def _turns(self, text: str) -> None:
-        while text:
-            with self.writing():
-                try:
-                    await self._resume(text)
-                except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
-                    msgs.warn(msgs.FAILED, error=f"{type(exc).__name__}: {exc}")
-            steered = self.steer()
-            text = steered["content"] if steered else ""
+        self.started, self.ended, self.outcome = time.monotonic(), None, None
+        outcome = CANCELLED
+        try:
+            while text:
+                with self.writing():
+                    try:
+                        await self._resume(text)
+                        outcome = OK
+                    except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
+                        outcome = ERROR
+                        msgs.warn(msgs.FAILED, error=f"{type(exc).__name__}: {exc}")
+                steered = self.steer()
+                text = steered["content"] if steered else ""
+        finally:
+            self.ended, self.outcome = time.monotonic(), outcome
+            if self.task is asyncio.current_task():
+                self.task = None
+            self._owner.settle(self)
 
     def cancel(self) -> bool:
         """Cancel what runs in the window and drop its queued lines; False
@@ -170,6 +254,11 @@ class SubagentWindow:
             self.task.cancel()
             return True
         return dropped
+
+    def ended_here(self) -> bool:
+        """What ran here has ended and nothing waits to run: the window may
+        be closed for a new one."""
+        return self.ended is not None and not self.busy() and not self.inbox
 
 
 class SubagentWindows:
@@ -182,6 +271,11 @@ class SubagentWindows:
         self.app: Any = None
         windows.stop = self._stop
         windows.label = self._label
+        windows.parent_of = self._parent_number
+        windows.left = self._left
+        windows.closed = self._closed
+        # The closed windows that had a conversation, newest first.
+        self.closed_windows: list[SubagentWindow] = []
         # The context a window's subagent is launched from: the main
         # conversation's, on its live settings.
         self.parent_context: Callable[[], Any] = lambda: copy.copy(runtime.T.STOCK_CONTEXT)
@@ -191,21 +285,126 @@ class SubagentWindows:
         self.windows.invalidate = app.invalidate
 
     def open(self, launch: dict) -> SubagentWindow | None:
-        """A hidden window for the subagent ``launch`` describes; None when
-        `WINDOW_MAX` windows are open or there is no screen."""
-        if self.app is None:
-            return None
-        view = self.windows.open()
+        """A hidden window for the subagent ``launch`` describes, the window
+        of the subagent this context runs as its parent; None when every
+        window is open and none can be closed for it (`reclaim`), or there is
+        no screen. Called in the launched subagent's own context, which it
+        marks as that subagent's either way."""
+        parent = _running_in.get()
+        view = self._view() if self.app is not None else None
         if view is None:
+            _running_in.set(_Launched(_who(launch), parent))
             return None
-        window = SubagentWindow(self, view, launch)
+        window = SubagentWindow(self, view, launch, parent=parent)
         view.owner = window
+        _running_in.set(window)
         return window
+
+    def _view(self) -> screen.View | None:
+        """A new window, closing one for it when `WINDOW_MAX` are open."""
+        if len(self.windows.numbers()) >= self.windows.limit():
+            self.reclaim()
+        return self.windows.open()
+
+    def closable(self) -> list[SubagentWindow]:
+        """The windows that may be closed for a new one, the first to go
+        first: those whose agent has ended, that are not on screen and that
+        are not named; the ones with nothing unseen before the rest, each
+        group by how long ago it ended."""
+        found = []
+        for number in self.windows.numbers():
+            view = self.windows.view(number)
+            owner = view.owner
+            if (not isinstance(owner, SubagentWindow) or number in self.windows.visible or view.name
+                    or not owner.ended_here()):
+                continue
+            found.append(owner)
+        return sorted(found, key=lambda owner: (owner.view.active, owner.ended))
+
+    def reclaim(self) -> bool:
+        """Close the first window `closable` gives; False when there is none."""
+        closable = self.closable()
+        if not closable:
+            return False
+        self.windows.close(closable[0].number)
+        return True
+
+    def close_ended(self) -> int:
+        """Close every window whose agent has ended, on screen and named
+        ones too; how many it closed."""
+        ended = [view.owner for view in map(self.windows.view, self.windows.numbers())
+                 if isinstance(view.owner, SubagentWindow) and view.owner.ended_here()]
+        for owner in ended:
+            self.windows.close(owner.number)
+        return len(ended)
+
+    def closes_by_itself(self, owner: SubagentWindow) -> bool:
+        """Whether ``owner``'s window closes now, as `WINDOW_CLOSE` says: its
+        agent has ended, the window is open, off screen and not named, and in
+        seen mode it has no output not yet seen."""
+        mode = str(fset.setting_value("WINDOW_CLOSE") or "").lower()
+        view = owner.view
+        if mode == "never" or not owner.ended_here() or not owner.is_open():
+            return False
+        if view.name or view.number in self.windows.visible:
+            return False
+        return mode != "seen" or not view.active
+
+    def settle(self, owner: SubagentWindow) -> None:
+        """Close ``owner``'s window when it closes by itself now."""
+        if self.closes_by_itself(owner):
+            self.windows.close(owner.number)
+
+    def _left(self, view: screen.View) -> None:
+        if isinstance(view.owner, SubagentWindow):
+            self.settle(view.owner)
+
+    def _closed(self, view: screen.View) -> None:
+        owner = view.owner
+        if not isinstance(owner, SubagentWindow) or (owner.launch is None and owner.ended is None):
+            return
+        keep = max(1, self.windows.limit())
+        self.closed_windows = [owner, *(kept for kept in self.closed_windows if kept is not owner)][:keep]
+
+    def find_closed(self, word: str) -> SubagentWindow | None:
+        """The closed window ``word`` names: its place in `/window closed`,
+        counting from 1, else the newest whose name, handle, run path or session it is."""
+        if word.isdigit():
+            index = int(word) - 1
+            return self.closed_windows[index] if 0 <= index < len(self.closed_windows) else None
+        return next((owner for owner in self.closed_windows
+                     if word in (owner.view.name, owner.who(),
+                                 *((owner.launch or {}).get(key) for key in ("handle", "path", "session")))), None)
+
+    def reopen(self, word: str) -> str | None:
+        """Open the closed window ``word`` names again and make it current;
+        why not, or None once it is."""
+        owner = self.find_closed(word)
+        if owner is None:
+            return msgs.WINDOW_NOT_CLOSED.said(window=word)
+        if len(self.windows.numbers()) >= self.windows.limit():
+            self.reclaim()
+        if not self.windows.reopen(owner.view):
+            return msgs.WINDOW_FULL.said(max=self.windows.limit())
+        self.closed_windows.remove(owner)
+        self.windows.switch(owner.number)
+        return None
+
+    def closed_rows(self) -> list[dict]:
+        """One row per closed window kept, newest first, for /window closed."""
+        rows = []
+        for place, owner in enumerate(self.closed_windows, 1):
+            row = self._row(owner.view)
+            row.update(number=place, parent=None, current=False, active=False, visible=False,
+                       started_by=owner.parent.who() if owner.parent is not None else owner.parent_who,
+                       session=(owner.launch or {}).get("session_file", ""))
+            rows.append(row)
+        return rows
 
     def new(self, agent: str) -> str | None:
         """Open a window on screen, under the current one, whose first line
         launches ``agent``; why not, or None once it is open."""
-        view = self.windows.open()
+        view = self._view()
         if view is None:
             return msgs.WINDOW_FULL.said(max=self.windows.limit())
         view.owner = SubagentWindow(self, view, None, agent=agent)
@@ -213,16 +412,19 @@ class SubagentWindows:
         return None
 
     def set_agent(self, number: int, agent: str) -> str | None:
-        """The next line in window ``number`` starts a new conversation with
-        ``agent``; why not, or None once it will."""
+        """The next line in subagent window ``number`` starts a new
+        conversation with ``agent``; why not, or None once it will. Window
+        1's agent is set by a new chat (`repl_window_commands.set_window_agent`)."""
         view = self.windows.view(number)
-        if view is None:
+        if view is None or view.owner is None:
             return msgs.NO_SUCH_WINDOW.said(number=number)
-        if view.owner is None:
-            return msgs.WINDOW_AGENT_MAIN.said()
+        if not isinstance(view.owner, SubagentWindow):
+            return msgs.WINDOW_RUNS_NO_AGENT.said(number=number, what=view.owner.who())
         if view.owner.busy():
             return msgs.WINDOW_AGENT_BUSY.said(number=number, agent=view.owner.agent)
-        view.owner.agent, view.owner.launch, view.owner._resume = agent, None, None
+        owner = view.owner
+        owner.agent, owner.launch, owner._resume = agent, None, None
+        owner.task_text, owner.started, owner.ended, owner.outcome = "", None, None, None
         self.windows.invalidate()
         return None
 
@@ -236,35 +438,120 @@ class SubagentWindows:
         if view.owner is not None:
             view.owner.cancel()
 
+    @staticmethod
+    def _shown_parent(owner: SubagentWindow) -> SubagentWindow | None:
+        """The nearest open window above ``owner``'s: its launcher's, else
+        that one's launcher's; None for the main conversation."""
+        parent = owner.parent
+        while parent is not None:
+            if isinstance(parent, SubagentWindow) and parent.is_open():
+                return parent
+            parent = parent.parent
+        return None
+
+    def _parent_number(self, view: screen.View) -> int | None:
+        if view.owner is None:
+            return None
+        if not isinstance(view.owner, SubagentWindow):
+            return 1
+        parent = self._shown_parent(view.owner)
+        return parent.number if parent is not None else 1
+
     def _label(self, view: screen.View) -> str:
         row = self._row(view)
         mark = msgs.WINDOW_MARK_CURRENT.words() if row["current"] else ""
-        return f" [{row['number']}{mark}] {' '.join(filter(None, (row['name'], row['agent'], row['state'])))}"
+        parent = msgs.WINDOW_LABEL_PARENT.words(number=row["parent"]) if row["parent"] not in (None, 1) else ""
+        doing = row["doing"] + "  " if row["doing"] else ""
+        return msgs.WINDOW_LABEL.words(number=row["number"], mark=mark, who=row["who"], parent=parent,
+                                       state=row["state"], doing=doing, task=row["task"])
 
-    def _row(self, view: screen.View) -> dict:
+    def _row(self, view: screen.View, now: float | None = None) -> dict:
+        now = time.monotonic() if now is None else now
         owner = view.owner
+        doing, task, started_by, kind = "", "", "", ""
         if owner is None:
-            state = ""
-        elif owner.busy():
-            state = msgs.WINDOW_STATE_RUNNING.words()
-        elif owner.fresh:
-            state = msgs.WINDOW_STATE_NEW.words()
+            busy = bool(getattr(self.supervisor, "turn_active", lambda: False)())
+            state = msgs.WINDOW_STATE_RUNNING.words(elapsed="").strip() if busy else msgs.WINDOW_STATE_IDLE.words()
+            who = msgs.WINDOW_MAIN.words()
+        elif not isinstance(owner, SubagentWindow):
+            # A window that runs no agent names itself and what it shows.
+            who, state = owner.who(), owner.state()
         else:
-            state = msgs.WINDOW_STATE_FINISHED.words()
+            who = owner.who()
+            task = owner.label()
+            parent = owner.parent
+            if parent is not None and parent is not self._shown_parent(owner):
+                started_by = parent.who()
+            elif parent is None and owner.parent_who:
+                started_by = owner.parent_who
+            if owner.busy():
+                kind = "running"
+                state = msgs.WINDOW_STATE_RUNNING.words(elapsed=msgs.duration(now - (owner.started or now)))
+                doing = self._doing(owner, now)
+            elif owner.fresh:
+                kind = "new"
+                state = msgs.WINDOW_STATE_NEW.words()
+            else:
+                kind = "ended"
+                ended = {OK: msgs.WINDOW_STATE_FINISHED, ERROR: msgs.WINDOW_STATE_FAILED,
+                         CANCELLED: msgs.WINDOW_STATE_CANCELLED}[owner.outcome or OK]
+                state = ended.words(elapsed=msgs.duration((owner.ended or now) - (owner.started or now)))
+        parent_number = self.windows.parent_of(view)
         return {
             "number": view.number,
-            "name": view.name or (msgs.WINDOW_MAIN.words() if owner is None else ""),
+            "name": view.name,
+            "who": who,
+            "started_by": started_by,
+            "parent": parent_number,
             "current": view.number == self.windows.current,
             "active": view.active,
             "visible": view.number in self.windows.visible,
             "agent": owner.agent if owner is not None else "",
             "running": owner.busy() if owner is not None else False,
+            "kind": kind,
             "state": state,
+            "doing": doing,
+            "task": task,
         }
 
+    @staticmethod
+    def _doing(owner: SubagentWindow, now: float) -> str:
+        """What a running window's agent is at: its tool, its wait, or the
+        tokens it has written; and the lines queued for it."""
+        parts = []
+        status = getattr(owner.context, "turn_status", None)
+        if status is not None:
+            phase, tokens = status_bar.turn_centre(status, now=now)
+            if phase:
+                parts.append(phase)
+            elif tokens:
+                parts.append(msgs.WINDOW_DOING_TOKENS.words(tokens=status_bar.format_count(tokens)))
+        if owner.inbox:
+            parts.append(msgs.WINDOW_DOING_QUEUED.words(lines=msgs.plural(len(owner.inbox), "line")))
+        return "  ".join(parts)
+
     def rows(self) -> list[dict]:
-        """One row per open window, for /window list."""
-        return [self._row(self.windows.view(number)) for number in self.windows.numbers()]
+        """One row per open window, for /window list, as the tree of who
+        started whom: window 1, then under each window the windows of the
+        agents it started, in number order. ``last`` holds, for the row and
+        each window above it but window 1, whether it is the last under its
+        parent, outermost first."""
+        now = time.monotonic()
+        views = [self.windows.view(number) for number in self.windows.numbers()]
+        under: dict[int | None, list[screen.View]] = {}
+        for view in views:
+            under.setdefault(self.windows.parent_of(view), []).append(view)
+        rows: list[dict] = []
+
+        def walk(view: screen.View, last: tuple[bool, ...]) -> None:
+            rows.append({**self._row(view, now), "last": last})
+            children = under.get(view.number, [])
+            for index, child in enumerate(children):
+                walk(child, (*last, index == len(children) - 1))
+
+        for view in under.get(None, []):
+            walk(view, ())
+        return rows
 
 
 @contextlib.contextmanager

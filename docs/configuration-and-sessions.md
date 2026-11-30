@@ -113,7 +113,14 @@ Every setting is registered in `js/settings.py` `REGISTRY` with its type; its
 help text is its entry in `defaults/help/set.txt` and its default is its line in
 `defaults/jsrc`. `/set` with no argument lists every setting and its current value,
 `/set NAME` shows one, `/set compaction` one group and `/set *_FILE` the names
-a wildcard matches; `/help set NAME` prints a setting's help. Empty-state rendering uses `off` for false booleans, `<none>` for no-value
+a wildcard matches; `/help set NAME` prints a setting's help. What a setting
+or an /fset entry can be set to is owned by `js/setting_choices.py`: the
+choices of a name that takes one of a known set (every on/off setting, the
+`*_DISPLAY` levels, `KERNEL_VERBOSITY`, `CODE_STYLE`, `THEME`, …) and the
+bound of a number. `set` and `fset` refuse a value outside them, naming the
+nearest choices; `/set NAME`, `/show NAME` and `/fset NAME` list them under
+the value with the current one in brackets; `/help set NAME` and
+`/help fset NAME` list them; Tab completes them after the name. Empty-state rendering uses `off` for false booleans, `<none>` for no-value
 settings, and `<unset>` for settings that explicitly defer to provider defaults. With
 `PARANOID_MODE` `on`, a set secret setting (`API_KEY`, `ENDPOINT_DEFAULT_KEY`, `EXTRA_HEADERS`,
 `EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `TAVILY_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
@@ -417,7 +424,8 @@ A project's `.js/` is a layer with the same names for what it has: `jsrc`,
 `home/`: a project's chats are filed in the home's `var/sessions/<project>/`.
 A project `.js/` still in the shape before `etc/` and `lib/` (a real
 `agents/`, `skills/`, `commands/` or `toolbox/` directory at its top) gets one
-line on stderr at each start saying so, and js does not read those directories.
+line on stderr at each start saying so, and js does not read those directories;
+`js migrate DIR` moves them (below).
 
 Running js from the home directory makes `~/.js` the project `.js/` too; its
 `jsrc` then loads once, as the global layer.
@@ -426,13 +434,23 @@ Every start makes the skeleton: `bin/`, `etc/agents/`, `lib/skills/`,
 `var/sessions/`, `var/log/`, `var/cache/`, `var/lib/`, `tmp/`, `home/` and the
 two links when their names are free (`paths.layout_dirs`, which is also what
 `js init` lays). Every other directory is made by the code that first writes
-into it; a missing one reads as empty. js moves, renames and rewrites nothing
-else in a home. A home in the layout before `etc/` and `var/` (top-level
-`sessions/`, `auth/`, `cache/`, `state/`, `work/` and the rest, or real
-`agents/` and `skills/` directories) gets one line on stderr at each start
-naming those directories; js does not read them. A home whose `var/sessions/`
-holds session files of the layout before one directory per chat
-(`<project>/<id>.jsonl`) is noted the same way.
+into it; a missing one reads as empty. A start moves, renames and rewrites
+nothing else in a home. A home in the layout before `etc/` and `var/`
+(top-level `sessions/`, `auth/`, `cache/`, `state/`, `work/` and the rest, or
+real `agents/` and `skills/` directories) is neither laid out nor read: js
+names those directories, points at `js migrate`, and stops; only `js init -b`
+and `-a`, which start a new home, and `js migrate` run in it. A home has the
+current layout once its newest migration is complete, or, never migrated,
+once `var/` holds a record (a file outside `var/cache/` and
+`var/lib/migrate/`); a migration that stopped part way leaves it in the
+layout before until `js migrate` finishes it (`home.current_layout`). In a
+home of the current layout an old-layout directory that comes back (other
+programs still write to `~/.js/work` and `~/.js/logs`) does not stop js: one
+that holds no file is removed at start, by `rmdir` alone, and the ones that
+hold files are named in one warning and left for `js migrate`, which files
+them by the same table (`home.settle_strays`). A home whose
+`var/sessions/` holds session files of the layout before one directory per
+chat (`<project>/<id>.jsonl`) is noted on stderr.
 
 A chat's whole footprint is its directory. The exceptions are the files
 that belong to no single chat: the agent's `latest.json`, the shared image
@@ -452,6 +470,115 @@ Deleting `var/cache/` at any time loses only what js rebuilds.
 and refuse while any chat in the home is held, any process holds the home, or
 another process has a file in it open (a js of the layout before, which
 holds no lock).
+
+### Moving a home of the layout before: `js migrate`
+
+`js migrate` (`js.home_migrate`) moves the home, or with `DIR` the project
+`.js/` in DIR, from the layout before `etc/`, `lib/` and `var/` into this one.
+`-n`/`--dry-run` prints every step and what it leaves, and changes nothing;
+for a run that stopped, the steps its journal has left, then only those of a
+new plan they do not cover. A dry run of the home ends with what outside it
+names its old-layout paths, which no run changes: each script in a
+`MIGRATE_SCRIPT_DIRS` directory (`~/.local/bin`) and each
+`MIGRATE_INSTRUCTION_FILES` file (`~/.forge/AGENTS.md`, `~/.claude/CLAUDE.md`,
+`~/.codex/AGENTS.md`) that writes `~/.js/work`, `$HOME/.js/logs`,
+`~/.js/sessions` and the like, with its file and line and what the path is
+now. `--revert` undoes the last migration of that layer, last step first. One table,
+`HOME_RULES` (`PROJECT_RULES`), says where each old path goes:
+
+| before | now |
+|---|---|
+| `agents/` | `etc/agents/`, and the link `agents -> etc/agents` |
+| `skills/` | `lib/skills/`, and the link `skills -> lib/skills` |
+| `commands/` | `etc/commands/` |
+| `toolbox/` | `bin/` |
+| `auth/` (`logins.toml`, `.env`) | `etc/auth/` |
+| `custom/` | `etc/custom/` |
+| `config/themes/`, `config/keybindings`, any other `config/X` | `etc/themes/`, `etc/keybindings`, `etc/X` |
+| `fset`, `secret-patterns`, `help/`, `snippets/`, `tool_descriptions/`, `scaffold/`, `schedule/` | the same name under `etc/` |
+| `sessions/` (and `history.jsonl`) | `var/sessions/` |
+| `logs/` | `var/log/` |
+| `state/<agent>/` (`latest.json`, `run.lock`) | `var/cache/agents/<agent>/` |
+| `state/<agent>/debug.log` | `var/log/<agent>/events.jsonl` |
+| `state/kill.log` | `var/log/kill.log` |
+| `state/commit-backups/`, `state/kernel/`, `state/tool-results/` | `var/lib/` of the same name |
+| `state/jail/` | `var/cache/jail/` |
+| any other file in `state/` | `var/lib/` |
+| `cache/tmp/` | `tmp/` |
+| any other `cache/X` (`images/`, `sessions.sqlite`, `modelsdotdev/`, ...) | `var/cache/X` |
+| `work/notes/` | `var/lib/notes/` |
+| `work/<x>` | `home/<x>` |
+| `worktrees/<x>` | `home/worktrees/<x>` |
+| `plans/`, `probes/` | `var/lib/plans/`, `var/lib/probes/` |
+| `archive/logs/`, `archive/work/`, any other `archive/X` | `var/archive/log/`, `var/archive/home/`, `var/archive/X` |
+| `jsrc`, `JS.md`, `JS.local.md`, `tools.yaml`, `config.toml` | where they are |
+
+In a project `.js/`: `agents/` to `etc/agents/`, `skills/` to `lib/skills/`,
+`commands/` to `etc/commands/` and `toolbox/` to `bin/`, with the two links.
+
+Each directory moves by one rename: a whole tree goes in place of an empty
+directory of the new layout, and into one that holds something it is merged
+(`var/sessions/` two levels, most others one), whatever already stands where
+an old path goes being set aside into the journal. Nothing is copied and
+nothing is deleted, so hard links (a chat's `images/` and `var/cache/images`)
+and symlinks stay as they are. Then what names the old paths is made to name
+the new ones, through the same table, except that `~/.js/agents/...` and
+`~/.js/skills/...` keep working through the links and are left as written:
+
+- a symlink whose target is an old path, and a relative one a move would
+  break;
+- text files of the configuration (`jsrc`, `JS.md`, `tools.yaml`, everything
+  under `etc/`, `lib/` and `bin/` but records: a `*.log` file and anything
+  under a `memory/` directory, which keep the paths they were written with)
+  that name an old path of the home or the layer, as `~/.js/X`, `$HOME/.js/X`, `$JS_HOME/X`, `{{JS_HOME}}/X`,
+  `%%JS_HOME%%/X` or the absolute path; each changed file keeps its mode,
+  times and hard links, and its bytes as they were go into the journal;
+- each chat's `workspace` record, `work/<agent>/<chat>` to
+  `home/<agent>/<chat>`, so a resumed chat works where it did;
+- git's pointers between a linked worktree and its repository (the
+  worktree's `.git` file and the repository's `.git/worktrees/<id>/gitdir`),
+  wherever the other side is;
+- the session index's paths, `sessions/` to `var/sessions/`, when the
+  database can be verified and updated. An unreadable index or one with
+  only content-based identity evidence is kept with its sidecars in the
+  journal so js can rebuild the cache. Destination sidecars are set aside
+  with any displaced index, including when its database is already absent.
+
+Session records, logs and agent workspaces are not rewritten. What the
+migration cannot place is listed and left as it is: a top-level entry of
+neither layout, a path written in a file that has no one place now (a bare
+`~/.js/state`), a moved Python virtual environment (its scripts name the old
+path; build it again), a theme the jsrc picks that no layer has. A mount
+point, or a move across filesystems, blocks the run: it would need a copy.
+A destination that crosses a symlink or another non-directory also blocks
+the plan before a journal is created.
+
+The migration refuses while the home is in use: a chat in it held, another
+process with a file in it open, or one working in it (this process's
+ancestors aside). It holds `sessions/` and `var/sessions/` alone while it
+runs, so no js of either layout starts a chat. The journal,
+`var/lib/migrate/<time>-<suffix>/` in the home, holds the whole plan before
+the first step and records progress in both directions. Startup blocks
+while a home migration or revert is unfinished. Run `js migrate` to resume
+an interrupted apply, or `js migrate --revert` to resume an interrupted
+revert. A revert stops at the first conflict and resumes there on retry.
+
+Hard-linked files keep their shared inode during rewrites. If a short
+write is recorded and the inode and bytes still match that record, a
+retry can finish the rewrite or restore the verified original from the
+journal. An edit through any alias, or an interruption before the short
+write is recorded, can leave bytes whose origin the journal cannot
+verify. Migration stops and keeps the saved original for inspection.
+
+Journals from older release builds can lack evidence of which file or
+directory was moved. A dry run and startup report when an interrupted
+apply needs recovery. When the migration cannot verify a move, identify
+and restore the original to the source path named in the error, then retry
+`js migrate --revert` before starting a fresh migration. An interrupted
+apply on a filesystem that uses directory snapshots also requires a revert
+before a fresh migration. If an older build overwrote a journal or marked a
+revert complete despite conflicts, inspect the home and backups before
+retrying.
 
 The per-agent `var/cache/agents/<agent>/` directory is created when something
 is written there. The agent id is validated (`^[A-Za-z0-9_-]+$`) *before* any
@@ -479,7 +606,9 @@ blank-line separated:
 The assembled system prompt is run through inline-directive expansion
 ([inline-directives.md](inline-directives.md)) before it reaches the model.
 Agent manifests are an `agent.yaml` beside the prompt files: `tools:`
-entries in `noun:modifier` form, and optional `model:`, `secondary_model:`,
+entries in `noun:modifier` form, and optional `description:` (one line on
+what job the agent suits, listed by `--list-agents` and the `task` tool),
+`model:`, `secondary_model:`,
 `models:`, `reasoning:`, `sampling:`, `max_tokens:` and `skills:`. Tags used by `tools:` live in
 `~/.js/tools.yaml`. See [tool-system.md](tool-system.md).
 

@@ -12,11 +12,13 @@ files.
 
 ## 1. The ~/.js home migration (removed)
 
-The automatic first-run migration this section designed is gone: js moves,
-renames and rewrites nothing in a home any more. The layout is one directory
+The automatic first-run migration this section designed is gone: a start
+moves, renames and rewrites nothing in a home. The layout is one directory
 per chat (configuration-and-sessions.md, "Directory Layout"); a home of the
 layout before it is read by nothing and gets one line saying so at start.
-Moving old data into a new home is the operator's own script.
+The one migration js has is asked for: `js migrate` moves a home of the
+layout before `etc/` and `var/` into the current one
+(configuration-and-sessions.md, "Moving a home of the layout before").
 
 ### Agent prompts
 

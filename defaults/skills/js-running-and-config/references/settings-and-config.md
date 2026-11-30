@@ -21,6 +21,7 @@ field that subagents inherit.
   that returns a handle ends `_WAIT` (seconds). One file ends `_FILE`, a
   directory `_DIR` (so `/set *_FILE` lists the files).
 - Setting `NAME` is env var `JS_NAME` (`settings.canonical_env_name`).
+- COLOR, not COLOUR, in a name; the other spelling finds it anyway.
 - A setting reachable only through an env var or a hardcoded default is not
   finished: add the registry row, the `defaults/jsrc` line and the help entry.
 - js output says "setting" and "directory".
@@ -134,8 +135,19 @@ alias gs exec git status
 
 - `/set` · `/set KEY` · `/set GROUP` · `/set GLOB` (any of `* ? [`) ·
   `/set KEY VALUE` · `/set MAP.subkey VALUE` · `/set -KEY`. `/show [KEY]` is
-  the same view. Tab completes keys and `EFFORT` values. Unknown key →
-  `Unknown setting: KEY`. There is no `/unset`.
+  the same view. Tab completes keys and, for a setting with a known set of
+  values, those values; `/set KEY`, `/show KEY`, `/fset NAME` and
+  `/help set|fset NAME` list the choices, numbers their bounds, and a refused
+  value names the nearest choices (`js/setting_choices.py`). Unknown key → `Unknown setting: KEY`. There is no
+  `/unset`.
+- COLOR and COLOUR are one word in a name (`js/spelling.py`): `/set`,
+  `/fset`, jsrc and fset lines, themes, `set -NAME`, wildcards, the `JS_`
+  environment form and `--extra` all find a name in either spelling, and js
+  prints and saves the registered one (`COLOR_*`).
+- A display setting (group `display`, what only the operator's terminal
+  shows) is read as it is drawn (`settings.display_value`), so a `/set`
+  reaches every running agent's window at once; any other setting a running
+  subagent was started with stays as it was for that subagent's run.
 - `/save` writes to `paths.save_config_file()`: the home `jsrc`, or the
   isolation border's `.js/jsrc` when isolated. Never a project jsrc otherwise.
   It writes **only what changed in this session after the startup replay**:

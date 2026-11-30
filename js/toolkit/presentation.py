@@ -70,7 +70,8 @@ GENERIC = Presentation()
 
 
 def listed_names(settings: Any, key: str) -> frozenset[str]:
-    value = _settings.knob(settings, key)
+    """The names list setting ``key`` holds as it is drawn now (`settings.display_value`)."""
+    value = _settings.display_value(settings if isinstance(settings, dict) else None, key)
     return frozenset(str(item) for item in value) if isinstance(value, (list, tuple)) else frozenset()
 
 

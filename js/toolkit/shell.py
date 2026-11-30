@@ -24,6 +24,7 @@ from ..control_sequences import StreamCleaner
 from ..tool_binaries import TOOLS_DIR
 from .core import Tool, ToolContext, ToolOutput, view as _view
 from .descriptions import load_description, load_parameter_description
+from .outcome import ANSWER_LINES, COMPLETE_NOTE
 from .presentation import Presentation, looks_around
 from .sanitize import int_or_default, text_or_default
 
@@ -101,6 +102,7 @@ class _ShellJob:
         self.keep_ansi = keep_ansi
         self.cap = cap
         self.delivered = (0, 0)     # bytes of (stdout, stderr) already handed to the model
+        self.pipefail = False       # the shell ran it with -o pipefail
 
     def running(self) -> bool:
         return self.process.running()
@@ -354,24 +356,215 @@ def _sed_quits(options: list[str]) -> bool:
     return any(_SED_QUIT_RE.search(script) for script in scripts if script)
 
 
-def _exit_note(command: str, returncode: int, output_bytes: int) -> str:
-    """A line explaining an exit status that is not a failure: 141 (SIGPIPE)
-    when the last stage is a reader that stops early, 1 from grep/rg with no
-    output. "" for any other exit."""
-    if returncode not in (1, 141):
+# Words that end a list: the exit of what follows them is the command's.
+_LIST_ENDS = frozenset({";", "&", "||"})
+# Words between the commands one exit can come from.
+_UNIT_JOINS = frozenset({"|", "|&", "&&"})
+# Commands that run the command after them and pass its exit on, and their
+# options that take a value.
+_WRAPPERS = {"env": {"-u", "--unset", "-C", "--chdir"}, "nice": {"-n", "--adjustment"},
+             "nohup": set(), "time": set(), "exec": set(), "stdbuf": {"-i", "-o", "-e"},
+             "timeout": {"-s", "--signal", "-k", "--kill-after"}}
+# Stages that pass their input on and exit 0 when it reads fine, so the exit of
+# a pipeline ending in them under pipefail is an earlier stage's.
+_PASS_THROUGH = frozenset({
+    "cat", "column", "cut", "echo", "expand", "fmt", "fold", "head", "less", "more", "nl",
+    "printf", "sort", "tac", "tail", "tee", "tr", "true", "uniq", "wc", "sed", "awk",
+})
+# Options of a program that take the next word as their value, skipped when
+# finding the program's subcommand (`git -C DIR grep`).
+_SUBCOMMAND_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
+
+
+# A line ending in `&&`, `||` or `|`, which the next line continues.
+_CONTINUED = re.compile(r"(&&|\|\||\|)[ \t]*\n")
+# Words that open a compound command; the command after them is one of its own.
+_COMPOUND_OPENERS = frozenset({"if", "then", "elif", "else", "do", "while", "until", "{", "(", "!"})
+
+
+def _script_lines(command: str) -> list[list[str]] | None:
+    """Each line of the command that is not blank, as shell words, a line
+    the next one continues joined to it; None when a line does not split."""
+    lines: list[list[str]] = []
+    for line in _CONTINUED.sub(r"\1 ", command.replace("\\\n", " ")).splitlines():
+        if not line.strip():
+            continue
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            lines.append(list(lexer))
+        except ValueError:
+            return None
+    return lines
+
+
+def _leaves_early(lines: list[list[str]]) -> bool:
+    """True when a command in ``lines`` can end the script with an exit of
+    its own: `exit`, or `set -e` / `set -o errexit`."""
+    for line in lines:
+        unit: list[str] = []
+        for word in [*line, ";"]:
+            if word not in _LIST_ENDS and word not in _UNIT_JOINS:
+                unit.append(word)
+                continue
+            while unit and unit[0] in _COMPOUND_OPENERS:
+                unit = unit[1:]
+            words = _unwrapped(unit)
+            if words and words[0] == "exit":
+                return True
+            if words and words[0] == "set" and any(
+                    option == "errexit" or (option.startswith("-") and not option.startswith("--") and "e" in option)
+                    for option in words[1:]):
+                return True
+            unit = []
+    return False
+
+
+def _hides_stderr(words: list[str]) -> bool:
+    """True when the command ``words`` sends its stderr away (`2>FILE`,
+    `&>FILE`, `2>&-`), where an empty stderr says nothing about it."""
+    for index, word in enumerate(words):
+        if word in ("&>", "&>>"):
+            return True
+        if word == "2" and index + 1 < len(words) and words[index + 1] in (">", ">>", ">|"):
+            return True
+        if word == "2" and words[index + 1:index + 3] == [">&", "-"]:
+            return True
+    return False
+
+
+def _units(line: list[str], pipefail: bool) -> tuple[list[tuple[list[str], int]], bool]:
+    """The commands of the last line ``line`` whose exit can be the command's,
+    left to right, each with the number of its `&&` link: the pipelines and
+    `&&` links after the last `;`, `&` or `||`. Without pipefail a
+    pipeline's exit is its last stage's, so a stage before a `|` is left
+    out. With them, whether that list is all the line holds."""
+    words = line
+    whole = True
+    for index in range(len(words) - 1, -1, -1):
+        if words[index] in _LIST_ENDS:
+            words, whole = words[index + 1:], False
+            break
+    units: list[tuple[list[str], int]] = []
+    current: list[str] = []
+    link = 0
+    for word in words:
+        if word in _UNIT_JOINS:
+            if current and (pipefail or word == "&&"):
+                units.append((current, link))
+            current = []
+            link += word == "&&"
+        else:
+            current.append(word)
+    if current:
+        units.append((current, link))
+    return units, whole
+
+
+def _unwrapped(words: list[str]) -> list[str]:
+    """``words`` without leading NAME=value assignments and the wrappers that
+    run the command after them (`timeout 30 rg …` is `rg …`)."""
+    while words:
+        if _ASSIGNMENT_RE.match(words[0]):
+            words = words[1:]
+            continue
+        valued = _WRAPPERS.get(Path(words[0]).name)
+        if valued is None:
+            return words
+        wrapper, words = Path(words[0]).name, words[1:]
+        while words and (words[0].startswith("-") or _ASSIGNMENT_RE.match(words[0])):
+            words = words[2:] if words[0] in valued else words[1:]
+        if wrapper == "timeout" and words:
+            words = words[1:]  # the duration
+    return words
+
+
+def _command_keys(words: list[str]) -> tuple[str, ...]:
+    """How SHELL_ANSWER_EXITS can name the command ``words`` run: the
+    program and its subcommand, then the program alone."""
+    program = Path(words[0]).name
+    rest = iter(words[1:])
+    for word in rest:
+        if word in _SUBCOMMAND_VALUE_OPTIONS:
+            next(rest, None)
+        elif not word.startswith("-"):
+            return (f"{program} {word}", program)
+    return (program,)
+
+
+def _meaning(words: list[str], returncode: int, answers: dict) -> tuple[str, str] | None:
+    """(key, words) of the table entry for ``words`` exiting ``returncode``."""
+    for key in _command_keys(words):
+        exits = answers.get(key)
+        meaning = exits.get(returncode) if isinstance(exits, dict) else None
+        if isinstance(meaning, str) and meaning:
+            return key, meaning
+    return None
+
+
+def answer(command: str, returncode: int, stderr_bytes: int, answers: Any,
+           pipefail: bool) -> tuple[str, str] | None:
+    """(command key, what it means) when ``returncode`` is an answer the
+    command gave, per the SHELL_ANSWER_EXITS table ``answers``; else None.
+
+    The exit is taken to come from the rightmost command on the last line
+    it can come from that does not only pass its input on: rg in
+    `rg x | head` under pipefail. It is an answer when that command lists
+    the exit and nothing else can have set it:
+
+    - no command in the script can end it early (`exit`, `set -e`);
+    - a command before it in an `&&` chain, whose failure would end the
+      chain with its own exit, only passes its input on, is `cd`, or lists
+      the same exit as an answer too;
+    - unless it is the whole script, stderr is empty and no other command
+      sends its stderr away: `curl -f URL | rg x` exits 1 when curl failed
+      and rg got nothing to search, and curl says so only on stderr.
+    """
+    if not returncode or not isinstance(answers, dict):
+        return None
+    lines = _script_lines(command)
+    if not lines or _leaves_early(lines):
+        return None
+    found, whole = _units(lines[-1], pipefail)
+    units = [(words, raw, link) for raw, link in found if (words := _unwrapped(raw))]
+    for index in range(len(units) - 1, -1, -1):
+        words, _raw, link = units[index]
+        if Path(words[0]).name in _PASS_THROUGH:
+            continue
+        meaning = _meaning(words, returncode, answers)
+        if meaning is None:
+            return None
+        others = [other for position, other in enumerate(units) if position != index]
+        alone = len(lines) == 1 and whole and not others
+        if not alone and (stderr_bytes or any(_hides_stderr(raw) for _w, raw, _l in others)):
+            return None
+        for before, _raw, before_link in units[:index]:
+            if (before_link < link and Path(before[0]).name not in _PASS_THROUGH and before[0] != "cd"
+                    and _meaning(before, returncode, answers) is None):
+                return None
+        return meaning
+    return None
+
+
+def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any,
+               pipefail: bool) -> str:
+    """The lines a result carries for an exit that is not a failure: an
+    answer from SHELL_ANSWER_EXITS, or 141 (SIGPIPE) when the last stage is a
+    reader that stops early. "" for any other exit."""
+    answered = answer(command, returncode, stderr_bytes, answers, pipefail)
+    if answered is not None:
+        program, words = answered
+        return ANSWER_LINES.format(words=words, program=program, code=returncode)
+    if returncode != 141:
         return ""
     words = _last_stage(command)
     if not words:
         return ""
     program, options = Path(words[0]).name, words[1:]
-    if returncode == 141:
-        if (program in ("head", "tail")
-                or (program in _GREPS and _grep_stops_early(options))
-                or (program == "sed" and _sed_quits(options))):
-            return f'note=the output is complete: exit 141 is SIGPIPE, which an earlier stage got when {program} stopped reading early'
-        return ""
-    if program in _GREPS and output_bytes == 0:
-        return f'note=no matches: {program} exits 1 when nothing matched'
+    if (program in ("head", "tail")
+            or (program in _GREPS and _grep_stops_early(options))
+            or (program == "sed" and _sed_quits(options))):
+        return f'note={COMPLETE_NOTE}: exit 141 is SIGPIPE, which an earlier stage got when {program} stopped reading early'
     return ""
 
 
@@ -380,12 +573,13 @@ def _render_finished(job: _ShellJob, result: CappedProcessResult, description: s
                      since_last: bool, preface: str = "") -> str | ToolOutput:
     parts = [preface] if preface else []
     parts += [f'shell={job.shell_path}', f'exit={result.returncode}']
-    note = _exit_note(job.command, result.returncode,
-                      sum(job.process.stream(name).total for name in ("stdout", "stderr")))
+    note = _exit_line(job.command, result.returncode, job.process.stream("stderr").total,
+                      getattr(context, "shell_answer_exits", None), job.pipefail)
     if note:
         parts.append(note)
     if description:
-        parts.append(f'description={description}')
+        # One line: a line of its own after it would read as one of the result's fields.
+        parts.append(f'description={" ".join(description.splitlines())}')
     # JS_HOME and the toolchain names reach the command without being allowed.
     filtered = _filtered_references(job.command, allowed | set(safe_env))
     if filtered:
@@ -498,6 +692,7 @@ def shell(
         return f"ERROR: {exc}"
     job = _ShellJob(job_id, command, process, shell_path, keep_ansi, cap, context.task_owner)
     job.allowed, job.safe_env = allowed, safe_env
+    job.pipefail = bool(context.shell_pipefail) and Path(shell_path).name in _PIPEFAIL_SHELLS
     _register_job(job)
     with blocking_command(context, job.command, job.process):
         result = process.wait(wait_s)

@@ -417,10 +417,38 @@ def agent_path(agent_id: str) -> Path:
     return Path(*validate_agent_id(agent_id).split(":"))
 
 
+def _holds_agent(directory: Path, ancestors: frozenset[tuple[int, int]] = frozenset()) -> bool:
+    """Whether a directory below ``directory`` has agent files: a nested agent."""
+    try:
+        status = directory.stat()
+        identity = (status.st_dev, status.st_ino)
+        if identity in ancestors:
+            return False
+        children = [entry for entry in directory.iterdir() if _AGENT_COMPONENT.fullmatch(entry.name) and entry.is_dir()]
+    except OSError:
+        return False
+    for child in children:
+        try:
+            if agent_files.has_agent_source(child.iterdir()) or _holds_agent(child, ancestors | {identity}):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def is_namespace_only(directory: Path, entries: Iterable[Path]) -> bool:
+    """Whether ``directory``, listed as ``entries``, only groups agents: it has
+    no agent file of its own and holds a nested agent. It is a namespace, such
+    as `benchmarks` for `benchmarks:web-art`, and not an agent itself."""
+    return not agent_files.has_agent_source(entries) and _holds_agent(directory)
+
+
 def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Path, ...]:
     """Agent ``agent_id``'s directory in the highest of ``roots`` (default
     `agent_roots()`) that has one, as a one-entry tuple: a nearer agent
     directory replaces a lower one whole. Every candidate when none has one.
+    A top-level directory is an agent unless it only groups nested agents
+    (`is_namespace_only`); a nested one needs agent files.
     A directory that cannot be listed is a ValueError, so a lower layer never
     stands in for it."""
     relative = agent_path(agent_id)
@@ -431,7 +459,8 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
         try:
             if candidate.is_dir():
                 entries = tuple(candidate.iterdir())
-                if ":" not in agent_id or agent_files.has_agent_source(entries):
+                if agent_files.has_agent_source(entries) or (
+                        ":" not in agent_id and not is_namespace_only(candidate, entries)):
                     selected = candidate
                 else:
                     found_non_agent = True
@@ -446,7 +475,7 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
     return candidates
 
 
-def _links_into_network_mount(link: Path) -> bool:
+def links_into_network_mount(link: Path) -> bool:
     """Whether ``link`` points under a network filesystem's mount, told from
     the link and the mount table, with the target left untouched: a host that
     is asleep behind such a mount stalls whatever reads through it."""
@@ -460,7 +489,8 @@ def _links_into_network_mount(link: Path) -> bool:
 def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = None) -> Iterator[tuple[str, Path]]:
     """Discover flat agents and nested agents with source files, the same test
     `agent_dirs` applies. Every top-level entry that is a directory or a
-    symlink is an agent; a top-level symlink is yielded before its target is
+    symlink is an agent, except a directory that only groups nested agents
+    (`is_namespace_only`); a top-level symlink is yielded before its target is
     touched, and a failure to list that target is silent, so an unreachable
     mount keeps its agent; one that points into a network mount is not read
     through at all. Directory symlinks are followed below that, through the
@@ -488,12 +518,16 @@ def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = 
             try:
                 if not prefix and entry.is_symlink():
                     yield agent_id, entry
-                    if not _links_into_network_mount(entry):
+                    if not links_into_network_mount(entry):
                         yield from visit(entry, agent_id, ancestors, None)
                 elif entry.is_dir():
-                    if not prefix:
+                    if prefix:
+                        yield from visit(entry, agent_id, ancestors, on_error)
+                        continue
+                    below = list(visit(entry, agent_id, ancestors, on_error))
+                    if not below or agent_files.has_agent_source(entry.iterdir()):
                         yield agent_id, entry
-                    yield from visit(entry, agent_id, ancestors, on_error)
+                    yield from below
             except OSError as exc:
                 if on_error:
                     on_error(exc)

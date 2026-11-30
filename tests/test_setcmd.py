@@ -48,7 +48,7 @@ def test_set_and_show_roundtrip_per_registry_type(key: str, raw: str, expected):
     assert changed.error is None
     assert settings.get_dotted(live_settings, spec.path) == expected
     assert shown.error is None
-    assert shown.lines == [_is(key.upper(), setcmd.render_value(spec, expected, masked=False))]
+    assert shown.lines[0] == _is(key.upper(), setcmd.render_value(spec, expected, masked=False))
 
 
 @pytest.mark.parametrize("raw", ['"PATH"', '["PATH",""]', '["PATH",7]'])

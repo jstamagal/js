@@ -214,7 +214,7 @@ class _Window:
     def telemetry(self, debug_log):
         return runtime.Telemetry(debug_log=debug_log)
 
-    def running(self, context) -> None:
+    def running(self, context, task: str = "") -> None:
         pass
 
     @contextmanager
@@ -224,7 +224,7 @@ class _Window:
     def steer(self) -> None:
         return None
 
-    def finished(self, resume) -> None:
+    def finished(self, resume, outcome: str = "ok") -> None:
         self.resume = resume
 
 

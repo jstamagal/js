@@ -29,7 +29,7 @@ from . import (
 )
 from .reasoning_display import ReasoningDisplay, StderrReasoning
 from .screen import Windows
-from .toolkit import shell
+from .toolkit import shell, task_jobs
 from .toolkit.core import ToolContext
 from .toolkit.tool_screen import call_kind, declared, tool_output
 
@@ -38,7 +38,8 @@ if TYPE_CHECKING:
 
 
 def _tool_settings(tool_context: ToolContext | None) -> Any:
-    """Live settings for the display dials; `/set TOOLS_DISPLAY 3` reaches the next exchange."""
+    """The settings of the agent drawing: what `display.setting` reads a
+    setting from when the operator's store does not hold it."""
     context = tool_context or T.STOCK_CONTEXT
     return getattr(getattr(context, "config", None), "settings", None)
 
@@ -75,6 +76,8 @@ class _Fold:
     calls: list[tuple[object, dict | None]] = field(default_factory=list)
     # id(key) -> the whole form of a call that returned, rendered once when it returned.
     wholes: dict[int, str] = field(default_factory=dict)
+    # id(key) of each call that worked and answered no.
+    answered: set[int] = field(default_factory=set)
     running: int = 0
     exchange: Any = None
 
@@ -82,6 +85,7 @@ class _Fold:
         """Forget the call ``key``."""
         self.calls = [call for call in self.calls if call[0] is not key]
         self.wholes.pop(id(key), None)
+        self.answered.discard(id(key))
 
 
 @dataclass
@@ -117,7 +121,8 @@ class ToolTrace:
         if not fold.calls:
             return ""
         return tool_display.render_fold(fold.name, [args for _key, args in fold.calls], running=fold.running,
-                                        settings=settings)
+                                        settings=settings,
+                                        answered=[id(key) in fold.answered for key, _args in fold.calls])
 
     def _draw(self, fold: _Fold, settings: Any) -> None:
         factory = self._factory()
@@ -186,11 +191,11 @@ class ToolTrace:
                     name, args, None, level=level, preview=tool_display.preview_lines(settings),
                     malformed=malformed, settings=settings))
         if opened.exchange is not None and declared(name).live:
-            threading.Thread(target=self._follow, args=(opened, tool_context, level),
+            threading.Thread(target=self._follow, args=(opened, tool_context),
                              name="js-live-output", daemon=True).start()
         return opened
 
-    def _follow(self, opened: _OpenCall, tool_context: ToolContext | None, level: int) -> None:
+    def _follow(self, opened: _OpenCall, tool_context: ToolContext | None) -> None:
         """Redraw a running command with the tail of its output until it ends."""
 
         command = (opened.args or {}).get("command")
@@ -198,6 +203,8 @@ class ToolTrace:
             return
         while not opened.done.wait(_LIVE_TICK_S):
             settings = _tool_settings(tool_context)
+            # Its row is on the screen at any level: a /set redraws it as it now draws.
+            level = max(1, tool_display.tools_level(settings))
             rows = int(display.setting(settings, "SHELL_LIVE_LINES_MAX"))
             tail = shell.live_tail(tool_context, command, rows)
             if tail is None:
@@ -213,10 +220,18 @@ class ToolTrace:
 
     def result(self, tool_context: ToolContext | None, name: str, result: Any, *,
                args: dict | None, malformed: bool, opened: _OpenCall | None) -> None:
+        # The display settings are read now: a /set since the call started
+        # draws its result. What the call put on the screen is finished.
         settings = _tool_settings(tool_context)
         level = tool_display.tools_level(settings)
+        drawn = opened is not None and (opened.exchange is not None or opened.fold is not None)
         if level <= 0:
-            return
+            if not drawn:
+                if opened is not None:
+                    opened.done.set()
+                return
+            # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
+            level = 1
         finished = tool_display.render_exchange(
             name, args, result, level=level, preview=tool_display.preview_lines(settings),
             malformed=malformed, settings=settings)
@@ -230,9 +245,13 @@ class ToolTrace:
             if opened is not None:
                 opened.done.set()
             fold = opened.fold if opened is not None else None
-            quiet = (level == 1 and not malformed and self._factory() is not None
+            # A call shown as it started stays where it was shown: in its
+            # fold row, or in a row of its own.
+            quiet = (fold is not None if opened is not None
+                     else level == 1 and not malformed and self._factory() is not None
                      and call_kind(name, args, settings) == "quiet")
-            failed = tool_output(name, result).failed
+            screen = tool_output(name, result)
+            failed = screen.failed
             if fold is None and quiet and not failed:
                 fold = self._folds.get(name)
                 if fold is None:
@@ -240,6 +259,8 @@ class ToolTrace:
                 key = opened if opened is not None else object()
                 fold.calls.append((key, args))
                 fold.wholes[id(key)] = whole if whole is not None else finished
+                if screen.answer:
+                    fold.answered.add(id(key))
                 self._draw(fold, settings)
                 return
             if fold is not None:
@@ -248,6 +269,8 @@ class ToolTrace:
                     fold.drop(opened)
                 else:
                     fold.wholes[id(opened)] = whole if whole is not None else finished
+                    if screen.answer:
+                        fold.answered.add(id(opened))
                 self._draw(fold, settings)
                 if self._folds.get(fold.name) is not fold and not fold.running and fold.exchange is not None:
                     # Its run ended while this call ran: the row closes now.
@@ -276,31 +299,37 @@ class ToolTrace:
             _print_trace(self._telemetry, finished)
 
 
-_SUBAGENT_KINDS = {"task": msgs.SUBAGENT_KIND_TASK, "agent": msgs.SUBAGENT_KIND_AGENT,
-                   "background": msgs.SUBAGENT_KIND_BACKGROUND}
 _SUBAGENT_OUTCOMES = {"ok": msgs.SUBAGENT_OUTCOME_OK, "error": msgs.SUBAGENT_OUTCOME_ERROR,
                       "cancelled": msgs.SUBAGENT_OUTCOME_CANCELLED}
+
+
+def _subagent_names(event: dict) -> dict:
+    """The holes both subagent lines share: who it is and what it is for."""
+    total = event["total"]
+    return {
+        "name": task_jobs.agent_name(event.get("handle", ""), event.get("path") or event["agent"]),
+        "position": msgs.SUBAGENT_POSITION.words(index=event["index"], total=total) if total > 1 else "",
+        "label": event.get("label", ""),
+    }
 
 
 def subagent_started_fields(event: dict) -> dict:
     """SUBAGENT_STARTED's holes from a subagent_start event's fields."""
     return {
-        "index": event["index"], "total": event["total"], "agent": event["agent"],
-        "kind": _SUBAGENT_KINDS[event["kind"]].words(),
-        "route": event["route"],
-        "effort": event["effort"] or msgs.SUBAGENT_EFFORT_UNSET.words(),
-        "tools": event["tools"],
-        "session": event["session"] or msgs.SUBAGENT_SESSION_UNSAVED.words(),
-        "window": _window_words(event.get("window")),
+        **_subagent_names(event),
+        "model": event["model"],
+        "effort": msgs.SUBAGENT_EFFORT.words(effort=event["effort"]) if event["effort"] else "",
+        "window": _window_words(event.get("window"), event.get("no_window_reason", True)),
     }
 
 
-def _window_words(window: int | None) -> str:
-    """Where the subagent shows: "" with no windows, else its window or that none was free."""
+def _window_words(window: int | None, reason: bool) -> str:
+    """Where the subagent shows: "" with no windows, else its window, or,
+    when ``reason`` asks for it, that none was free."""
     if window is None:
         return ""
     if window == 0:
-        return msgs.SUBAGENT_NO_WINDOW.words(max=Windows.limit())
+        return msgs.SUBAGENT_NO_WINDOW.words(max=Windows.limit()) if reason else ""
     return msgs.SUBAGENT_WINDOW.words(number=window)
 
 
@@ -311,7 +340,7 @@ def subagent_finished_fields(event: dict) -> dict:
         tokens = msgs.SUBAGENT_TOKENS.words(prompt_tokens=event["prompt_tokens"],
                                             output_tokens=event["output_tokens"])
     return {
-        "index": event["index"], "total": event["total"], "agent": event["agent"],
+        **_subagent_names(event),
         "outcome": _SUBAGENT_OUTCOMES[event["outcome"]].words(),
         "elapsed": _elapsed_text(event["elapsed_s"]),
         "tokens": tokens,
@@ -475,12 +504,20 @@ class ConsoleSink:
             network_display.always(network_display.LabelledLine(label, line) if label else line)
 
     def _on_subagent_start(self, **fields: Any) -> None:
-        with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            msgs.say(msgs.SUBAGENT_STARTED, file=sys.stderr, flush=True, **subagent_started_fields(fields))
+        self._agent_notice(msgs.SUBAGENT_STARTED, subagent_started_fields(fields))
 
     def _on_subagent_end(self, **fields: Any) -> None:
+        self._agent_notice(msgs.SUBAGENT_FINISHED, subagent_finished_fields(fields))
+
+    def _agent_notice(self, message: msgs.Message, fields: dict) -> None:
+        """A subagent's line on stderr: on the screen a notice, which waits
+        for a reply streaming in its window to end (`Scrollback.notice`)."""
         with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
-            msgs.say(msgs.SUBAGENT_FINISHED, file=sys.stderr, flush=True, **subagent_finished_fields(fields))
+            notice = getattr(sys.stderr, "write_notice", None)
+            if callable(notice):
+                notice(msgs.line_for(message, file=sys.stderr, **fields) + "\n")
+            else:
+                msgs.say(message, file=sys.stderr, flush=True, **fields)
 
     def _on_kernel_execution(self, *, context: Any, **fields: Any) -> None:
         kernel_display.render_execution(context, **fields)
@@ -532,7 +569,7 @@ class ConsoleSink:
             return
         if not suppressed and shown.answer is not None:
             with _muted_tee(shown.transcript):
-                shown.answer.finish()
+                getattr(shown.answer, "end", shown.answer.finish)()
         shown.answer = None
 
     def _on_reasoning(self, *, stream: output.Key, text: str, level: int, suppressed: bool) -> None:

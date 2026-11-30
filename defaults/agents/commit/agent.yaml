@@ -1,3 +1,5 @@
+description: Turns a directory's uncommitted work into a clean, well-split git history without pushing, and returns its git log; give it the target directory. Run by `js --commit` and delegated to by the main agent, on its own model.
+kind: subagent
 model: deepseek/deepseek-v4-flash   # commitbot floor — a weak local default once reverted files mid-split and lost work
 tools:
   - read:eager

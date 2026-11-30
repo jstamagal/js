@@ -67,7 +67,7 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `-C DIR` | Work in DIR with every tool jailed there (bubblewrap). Every mode. See jail-and-home.md. |
 | `--max-out N` | Output token cap per call. |
 | `--max-turns N` | `TURN_ROUNDS_MAX`: most model calls in one turn (stock 500). Hitting it still exits 0, `stop_reason: max_turn_requests`. |
-| `--list-agents` | Agent names; `--json` gives an array. |
+| `--list-agents [FILTER]` | The agent catalog: each agent's kind, description and problems, grouped by namespace; FILTER takes kinds and health words (`subagent,healthy`). `--json` gives `{"agents": [...]}`. |
 
 ### PROMPT
 | Option | Meaning |
@@ -163,9 +163,12 @@ Each has its own parser and `--help`. Modules are imported only when run.
 |---|---|---|
 | `js generate` | Images, video, speech, STT, music, SFX on a saved login, `-u` endpoint or HF Space. No agent loop. | `js generate --t2i -p "a pelican" -o pelican.png`; op flags `--t2i --i2i --t2v --i2v --r2v --v2v --tts --stt --music --sfx --extend-video`; model from `-m` or `IMAGE_MODEL`/`VIDEO_MODEL`/`TTS_MODEL`/`STT_MODEL`/`MUSIC_MODEL`/`SFX_MODEL`; `--enhance` rewrites the prompt with `media-writer` first; `--dry-run` previews. |
 | `js init` | In a project: `git init` if needed, then `.js/` skeleton (`jsrc`, `etc/agents`, `etc/commands`, `lib/skills`, `bin`, links); `--full` adds README, MIT LICENSE, .gitignore. In the home: missing dirs and an empty `jsrc`; `-b` moves the home aside, `-a [DIR]` also tars and verifies it. `js init agent NAME` makes `<home>/etc/agents/NAME/`. | Never overwrites. `js --home X init` always means the home; for a project with a test home use `JS_HOME=X js init`. Refused in `$HOME` itself. |
+| `js migrate` | Move a home, or with DIR a project `.js/`, of the layout before `etc/`, `lib/` and `var/` into the current one, by renames from one table of old path to new (`js/home_migrate.py`); a journal under `<home>/var/lib/migrate/` makes a stopped run finish on the next. | `js migrate [DIR] [-n/--dry-run] [--revert]`. A dry run of the home ends with the scripts (`MIGRATE_SCRIPT_DIRS`) and instruction files (`MIGRATE_INSTRUCTION_FILES`) outside it that name old paths; it changes nothing there. Refuses while the home is in use. |
 | `js rotate` | Move sessions and logs older than AGE (`ROTATE_AGE`, stock `30d`) to `<home>/var/archive`, compressed; they stay listable and resume restores them. | `js rotate [--dry-run] [--restore [SESSION]] [AGE]`. Refuses an old-layout home. |
 | `js cleanup` | Archive old work in the agent workspaces (`<home>/home/<agent>`, or `CLEANUP_DIRS`, or DIR args) on a clock; a jailed `cleanup` agent describes what moved. | `js cleanup [--dry-run] [--no-model] [-m M] [-r R] [DIR…]`. |
 | `js schedule` | Run `rotate` or `cleanup` daily via systemd user timers, else crontab. Nothing is scheduled unless asked. | `js schedule [--at HH:MM] [--remove] [--allow-unattended-cleanup] [rotate\|cleanup]`; no JOB lists. |
+| `js expand` | Print a prompt file, or an agent's whole prompt, expanded as a run would send it (`js/expand_cli.py`); runs no model. | `js expand [FILE…] [-a AGENT] [-m M] [-C DIR] [-s SESSION] [-p TEXT] [--mode repl\|prompt] [--messages] [--trace] [--json]`. |
+| `js demo` | Print one of everything js draws, through the code a chat draws with, in the theme and settings in force (`js/demo.py`); `/demo` is the same in a REPL window. | `js demo [GROUP…] [-o FILE] [--width N] [--theme NAME] [--extra K=V]`; groups `conversation tools notices chrome colors`. |
 
 Not commands (common mistakes): `js acp` (it is `js --acp`), `js --init`
 (it is `js init`), `js --rotate`, `js --blocking` (removed; the REPL is

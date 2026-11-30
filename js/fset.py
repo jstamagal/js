@@ -16,6 +16,10 @@ entries are:
              marks and the status bar's accent at it.
   CODE_STYLE the Pygments style code is highlighted in.
 
+An entry is named in any case and spelling (`js.spelling`: COLOUR is COLOR),
+typed or in a file; `name_for` gives the name it is held, printed and saved
+under.
+
 An entry's value is the operator's (an `fset` line in a jsrc, or typed), else
 the theme's, else the default (`defaults/fset`). A theme sets palette slots only.
 
@@ -54,6 +58,7 @@ from . import (
     messages as _msgs,
     paths,
     settings as _s,
+    spelling,
 )
 from .control_sequences import SGR
 
@@ -62,7 +67,6 @@ PACKAGE_FSET = paths.defaults_dir() / "fset"
 
 
 RESET = "\x1b[0m"
-FG_DEFAULT = "\x1b[39m"  # the foreground back to the default, the background kept
 BOLD = "\x1b[1m"
 
 # Every colour role; `defaults/help/fset.txt` says what each paints.
@@ -112,7 +116,10 @@ def parse_line(line: str) -> tuple[str, str] | None:
     if parsed is None or parsed[0] != "fset":
         return None
     name, value = jsrc_line.first_word(parsed[1])
-    return (name, jsrc_line.from_line_literal(value)) if name else None
+    if not name:
+        return None
+    name = name_for(name) or name
+    return name, held_value(name, jsrc_line.from_line_literal(value))
 
 
 def read_file(path: Path) -> dict[str, str]:
@@ -174,7 +181,10 @@ def theme_error(name: str) -> str | None:
         return None
     path = theme_path(name)
     if path is None:
-        return f"unknown theme {name!r}; searched " + paths.searched("themes")
+        from . import setting_choices
+
+        return _msgs.FSET_NO_THEME.said(error=setting_choices.for_fset(THEME).refusal(name),
+                                        searched=paths.searched("themes"))
     _themes.pop(path, None)
     for entry, value in theme_entries(name).items():
         if not _PALETTE_NAME.fullmatch(entry) or int(entry[-2:]) >= PALETTE_SIZE or not _HEX.fullmatch(value):
@@ -210,6 +220,7 @@ def lookup(name: str, *, transform_default=None, layers: tuple[dict[str, str], d
 def entry_value(name: str) -> str | None:
     """What `$NAME` of an /fset entry stands for: its value (`lookup`), or for
     a format nobody set, the format its message has by default."""
+    name = name_for(name) or name
     found = lookup(name)
     if found is None:
         entry = _msgs.ENTRIES.get(name)
@@ -258,6 +269,7 @@ def read_when_drawn(name: str) -> bool:
     """Whether entry ``name`` keeps its `$NAME`s until it is drawn: a format
     or a colour. Any other entry's line expands when it loads, as `set` does."""
 
+    name = name_for(name) or name
     return name in _msgs.ENTRIES or is_colour_name(name)
 
 
@@ -276,15 +288,54 @@ def format_names() -> list[str]:
     return sorted(_msgs.ENTRIES)
 
 
-def is_colour_name(name: str) -> bool:
+def _is_colour(name: str) -> bool:
     return name in ROLES or name == HOST_COLOR or _PALETTE_NAME.fullmatch(name) is not None and \
         int(name[-2:]) < PALETTE_SIZE
 
 
-def is_name(name: str) -> bool:
-    """``name`` is an fset entry this module holds."""
+def _is_held(name: str) -> bool:
+    return name in FIXED or _is_colour(name) or name in _msgs.ENTRIES
 
-    return name in FIXED or is_colour_name(name) or name in _msgs.ENTRIES
+
+# `spelling.fold` of each named entry -> the entry, for the `ENTRIES` dict it was read from.
+_folded: tuple[int, int, dict[str, str]] | None = None
+
+
+def name_for(name: str) -> str | None:
+    """The entry ``name`` names, in any case and spelling (`js.spelling`):
+    `colour_error` is `COLOR_ERROR`. None when it names none."""
+    global _folded
+    if _is_held(name):
+        return name
+    folded = spelling.fold(name)
+    if _is_held(folded):
+        return folded
+    stamp = (id(_msgs.ENTRIES), len(_msgs.ENTRIES))
+    if _folded is None or _folded[:2] != stamp:
+        _folded = (*stamp, {spelling.fold(entry): entry for entry in (*FIXED, *ROLES, *_msgs.ENTRIES)})
+    return _folded[2].get(folded)
+
+
+def is_colour_name(name: str) -> bool:
+    """``name``, in any spelling, is a colour entry: a role, HOST_COLOR or a
+    palette slot."""
+    found = name_for(name)
+    return found is not None and _is_colour(found)
+
+
+def is_name(name: str) -> bool:
+    """``name``, in any case and spelling, is an fset entry this module holds."""
+
+    return name_for(name) is not None
+
+
+def held_value(name: str, value: str) -> str:
+    """``value`` as entry ``name`` holds it: for a colour, each `$NAME` it
+    names in the entry's own spelling (`name_for`), any other value as it is."""
+    if not _is_colour(name) or "$" not in value:
+        return value
+    return "|".join("$" + (name_for(part[1:]) or part[1:]) if part.startswith("$") else part
+                    for part in value.split("|"))
 
 
 def names() -> list[str]:
@@ -298,15 +349,19 @@ def check(name: str, value: str) -> str | None:
 
     if not is_name(name):
         return _msgs.FSET_UNKNOWN.said(name=name)
+    name = name_for(name) or name
     if name == THEME:
         return theme_error(value)
     if name == CODE_STYLE:
-        from pygments.styles import get_all_styles
+        from . import setting_choices
 
-        if value not in set(get_all_styles()):
-            return _msgs.FSET_NO_CODE_STYLE.said(value=value)
+        choices = setting_choices.for_fset(CODE_STYLE)
+        if value not in choices.values:
+            return choices.refusal(value)
     if name == "MARK_GAP" and not _DIGITS.fullmatch(value):
-        return _msgs.EXPECTED_NONNEGATIVE_INTEGER.said()
+        from . import setting_choices
+
+        return _msgs.EXPECTED_BOUND.said(bound=setting_choices.bound_for_fset(name).text(integer=True))
     if name in ("MARK_USER", "MARK_AGENT") and _MARK_MODIFIER.search(value):
         return _msgs.FSET_MARK_MODIFIER.said()
     if _PALETTE_NAME.fullmatch(name) and not _HEX.fullmatch(value):
@@ -321,16 +376,19 @@ def check(name: str, value: str) -> str | None:
 
 
 def set_entry(name: str, value: str) -> str | None:
-    """Set entry ``name`` to ``value``; why not, or None."""
+    """Set entry ``name`` (any spelling) to ``value``; why not, or None. The
+    entry is held under its own name, a colour's `$NAME`s in theirs
+    (`held_value`)."""
     error = check(name, value)
     if error is None:
-        _overrides[name] = value
+        name = name_for(name) or name
+        _overrides[name] = held_value(name, value)
     return error
 
 
 def unset_entry(name: str) -> bool:
-    """Drop the operator's value of ``name``; whether there was one."""
-    return _overrides.pop(name, None) is not None
+    """Drop the operator's value of ``name`` (any spelling); whether there was one."""
+    return _overrides.pop(name_for(name) or name, None) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +408,7 @@ def hex_for(name: str, _depth: int = 0, _read: tuple[dict[str, str], dict[str, s
         if _SLOT.fullmatch(part):
             found = hex_for(palette_name(int(part)), _depth + 1, layers) if int(part) < PALETTE_SIZE else None
         elif part.startswith("$") and is_colour_name(part[1:]):
-            found = hex_for(part[1:], _depth + 1, layers)
+            found = hex_for(name_for(part[1:]) or part[1:], _depth + 1, layers)
         else:
             found = None
         if found is not None:

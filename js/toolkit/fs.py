@@ -560,7 +560,8 @@ def fs_read(
         # A PDF is read whole — pdftotext extracts the entire document and has no
         # ranged mode — so the file cap applies before the bytes are loaded.
         if size > context.max_file_bytes:
-            return f"ERROR: file size ({size} bytes) exceeds the maximum allowed size of {context.max_file_bytes} bytes"
+            return (f"ERROR: {target} is {size} bytes, over FILE_BYTES_MAX ({context.max_file_bytes}), and a PDF "
+                    f"is read whole; extract pages with pdftotext -f N -l M in the shell instead.")
         try:
             text, data = _read_pdf_text(target, context)
         except OSError as exc:
@@ -595,7 +596,8 @@ def fs_read(
 
     if size > context.max_file_bytes:
         if _is_binary(target):
-            return "ERROR: Binary or visual files are not supported by this Python port yet"
+            return (f"ERROR: {target} is a binary file of {size} bytes, over FILE_BYTES_MAX "
+                    f"({context.max_file_bytes}), so read cannot show it; inspect it with a shell command.")
         return _read_streamed_lines(target, size, start, last, numbered, note)
 
     try:

@@ -39,7 +39,8 @@ blocked (the old `--blocking` REPL is gone).
 | `/login NAME [apikey] [baseurl] [provider]`, `/logout` | Load or save a login / clear the session's. |
 | `/models [limit]`, `/refresh-model-catalog` | List the provider's models / refresh models.dev. |
 | `/reset` | Clear in-memory messages (writes a reset mark). |
-| `/wipe` | Keep this chat, start a new one of the same kind, re-exec into it. |
+| `/wipe` | Keep this chat, start a new one of the same kind, re-exec into it with this run's options (`-m`, `--extra`, `--preset`, ...). |
+| `/agent [NAME]` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/wipe` is). |
 | `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
 | `/compact [-m model] [focus]` | Compact now; focus `up to here` forces it. |
@@ -49,7 +50,9 @@ blocked (the old `--blocking` REPL is gone).
 | `/persona`, `/tools` | First 2048 chars of the system prompt; the resolved tool table. |
 | `/skill [name [request]]`, `/skills` | List / run a skill as a turn; skill picker (`SKILLS_DISABLED`). |
 | `/jobs`, `/cancel [id]`, `/flush` | Background jobs and task handles; cancel the turn or a job; drop queued lines. |
-| `/window …` | ircII window ops (`new kill hide show swap goto next previous name size …`, prefix-matched). |
+| `/window …` | ircII window ops (`list new agent kill kill_finished closed reopen hide show swap goto next previous back up name size keys help …`, prefix-matched). |
+| `/agents` | The agents pane (Ctrl-W a): the subagent tree, live; `/agents send\|pause\|stop\|new …` by handle. |
+| `/demo [group]...` | A window drawing one of everything js shows, in the theme in force; `/set` and `/fset` redraw it, `q` closes it. |
 | `/cd [dir]`, `/add PATH[:rw]`, `/drop PATH` | Working dir; jail binds (`-C` only). |
 | `/quit [note]` | Quit; the note joins the last user message. |
 

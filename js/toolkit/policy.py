@@ -224,16 +224,17 @@ def resolve(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Decision, ...
     return tuple(decisions)
 
 
+def unmatched(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Rule, ...]:
+    """The rules whose exact noun names no tool at all."""
+    return tuple(rule for rule in rules if rule.entry.noun != "tag" and not rule.entry.is_glob
+                 and not any(rule.matches(tool) for tool in tools))
+
+
 def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule], agent_id: str | None = None) -> None:
     """One warning event per exact noun that names no tool at all."""
-    for rule in rules:
-        if rule.entry.noun == "tag" or rule.entry.is_glob:
-            continue
-        if not any(rule.matches(tool) for tool in tools):
-            if agent_id:
-                output.notice(msgs.TOOL_ENTRY_UNMATCHED_FOR, entry=rule.label, agent=agent_id)
-            else:
-                output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label)
+    for rule in unmatched(tools, rules):
+        where = rule.where or (f"agent {agent_id!r}" if agent_id else "the run's tool list")
+        output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label, where=where)
 
 
 @dataclass(frozen=True)
@@ -252,7 +253,7 @@ def select(
     where: str = "",
     warn: bool = True,
 ) -> Selection:
-    rules = expand(entries, config, where or (f"agent {agent_id!r}" if agent_id else "tools"))
+    rules = expand(entries, config, where or (f"agent {agent_id!r}" if agent_id else "the run's tool list"))
     if warn:
         warn_unmatched(tools, rules, agent_id)
     decisions = resolve(tools, rules)

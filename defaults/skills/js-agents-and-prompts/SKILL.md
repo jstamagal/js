@@ -118,8 +118,10 @@ message with the facts already in it.
     REPL, a worker or bench setup they only end the exchanges.
 11. **Workers get only their task text.** No parent history, `%%PROMPT%%`
     empty, task text verbatim as a user message, their own `agent.yaml`
-    tools. Model, strongest first: the call's `model`, then the parent's if
-    `SUBAGENT_INHERIT_MODEL` is on, then the worker's `model:`, then the
+    tools. A call with no `agent_id` runs `SUBAGENT_AGENT` (stock `worker`).
+    Model, strongest first: the call's `model` (only the main agent's call
+    may set it or `reasoning`; elsewhere the call is refused), then the
+    worker's `model:` unless `SUBAGENT_INHERIT_MODEL` is on, then the
     parent's. Effort, strongest first: the call's `reasoning`, `/set
     EFFORT`, `-r`, `JS_EFFORT`, the worker's `reasoning:`, else the
     parent's effort.
@@ -128,8 +130,11 @@ message with the facts already in it.
     reminders, and may not `wait`. Workers, and `-p` with
     `JS_SUBAGENT_WAKE=off`, wait unless `background=true`. Script `-p`
     orchestrators with wake off.
-13. **Depth limit 2**: main → worker → worker. Nested `js` processes started
-    from inline code are new top-level runs.
+13. **Depth limit 2**: main → worker → worker; the deepest worker has no
+    tool that starts subagents. A tree (one main-agent call and all below
+    it) holds `SUBAGENT_TREE_MAX` (12) subagents and each subagent starts
+    `SUBAGENT_CHILDREN_MAX` (2). Nested `js` processes started from inline
+    code are new top-level runs.
 14. **To continue a finished worker, `run` with `session_id: "<name>-NN"`.**
     `send` reaches running workers; `send` to a finished one currently fails
     with `Not a session name: 'session.jsonl'`.

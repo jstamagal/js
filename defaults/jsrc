@@ -80,6 +80,8 @@ set READ_BYTES_MAX 262144
 set PARALLEL_RESULTS_MAX 200000
 set SUBAGENT_DEPTH_MAX 2
 set SUBAGENT_WORKERS_MAX 8
+set SUBAGENT_TREE_MAX 12
+set SUBAGENT_CHILDREN_MAX 2
 set SUBAGENT_WAKE on
 
 # --- swarm ---
@@ -162,6 +164,7 @@ set CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN 50000
 set -COMPACTION_HINT_COMMAND
 
 # --- subagents ---
+set SUBAGENT_AGENT worker
 set SUBAGENT_INHERIT_MODEL off
 set SUBAGENT_MODEL_LOCK off
 
@@ -260,6 +263,8 @@ set SEARCH_ONE_FILE_SYSTEM on
 
 set SHELL_PIPEFAIL on
 
+set SHELL_ANSWER_EXITS {"rg": {"1": "no match"}, "grep": {"1": "no match"}, "egrep": {"1": "no match"}, "fgrep": {"1": "no match"}, "zgrep": {"1": "no match"}, "git grep": {"1": "no match"}, "diff": {"1": "files differ"}, "cmp": {"1": "files differ"}, "git diff": {"1": "files differ"}, "test": {"1": "test false"}, "[": {"1": "test false"}, "[[": {"1": "test false"}, "pgrep": {"1": "no process"}, "pidof": {"1": "no process"}, "which": {"1": "not found"}, "getent": {"2": "not found"}, "jq": {"1": "false or null"}, "git merge-base": {"1": "not an ancestor"}, "git check-ignore": {"1": "not ignored"}, "systemctl is-active": {"3": "inactive"}, "systemctl is-enabled": {"1": "not enabled"}}
+
 set SHELL_MANAGED_PATH on
 
 set SHELL_KILL_UNFINISHED off
@@ -309,6 +314,8 @@ set EXCHANGE_MARK_RUNNING "…"
 
 set EXCHANGE_MARK_OK "✓"
 
+set EXCHANGE_MARK_NO "−"
+
 set EXCHANGE_MARK_FAILED "✗"
 
 set EXCHANGE_RAIL "▌"
@@ -342,9 +349,9 @@ set MARKDOWN_HARD_BREAKS on
 set SCROLLBACK_LINES_MAX 5000
 set SCREEN_REDRAWS_MAX 30
 
-set WINDOW_MAX 9
+set WINDOW_MAX 100
 
-set WINDOW_KEEP_UNSEEN off
+set WINDOW_CLOSE ended
 
 set SPINNER_FRAMES "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
@@ -377,6 +384,10 @@ set DOTENV_WALK_UP on
 set TMP_AGE_MAX 86400
 
 set CLEANUP_DIRS []
+
+set MIGRATE_SCRIPT_DIRS ["~/.local/bin"]
+
+set MIGRATE_INSTRUCTION_FILES ["~/.forge/AGENTS.md", "~/.claude/CLAUDE.md", "~/.codex/AGENTS.md"]
 
 set CLEANUP_ARCHIVE_AGE_MAX 2592000
 

@@ -27,6 +27,7 @@ from . import (
     repl_window_commands,
     repl_workspace_commands,
     setcmd,
+    setting_choices,
     setting_layers,
     settings,
     skills,
@@ -82,7 +83,7 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
     if error:
         return error
     if len(stack) >= setcmd.MAX_LOAD_DEPTH:
-        return msgs.LOAD_TOO_DEEP.said()
+        return msgs.LOAD_TOO_DEEP.said(max=setcmd.MAX_LOAD_DEPTH)
     if path in stack:
         return msgs.LOAD_CYCLE.said(path=path)
     if not path.is_file():
@@ -103,16 +104,33 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
+def _say_help(key: str, doc: str, choices: setting_choices.Choices | None, listing: list[str]) -> None:
+    """A /help entry: its name, its help text, then what it takes, read
+    from where the choices are defined (`js.setting_choices`)."""
+    msgs.say(msgs.HELP_SETTING, key=key)
+    for line in textwrap.wrap(doc, 72):
+        msgs.say(msgs.HELP_SETTING_LINE, text=line)
+    if not listing:
+        return
+    if choices is not None:
+        heading = (msgs.HELP_CHOICES_FROM.said(source=choices.source) if choices.source
+                   else msgs.HELP_CHOICES.said())
+        for line in textwrap.wrap(heading.words(), 72, break_on_hyphens=False, break_long_words=False):
+            msgs.say(msgs.HELP_SETTING_LINE, text=line)
+    for line in listing:
+        msgs.say(msgs.HELP_SETTING_LINE, text=line)
+
+
 def _help_set(name: str) -> str | None:
-    """`/help set NAME`: the setting's help text, from `js/help/set.txt`."""
+    """`/help set NAME`: the setting's help text, from `js/help/set.txt`,
+    and what it takes."""
     if not name:
         return msgs.USAGE.said(usage="/help set NAME")
     spec = settings.spec_for(name)
     if spec is None:
         return msgs.UNKNOWN_SETTING.said(key=name)
-    msgs.say(msgs.HELP_SETTING, key=spec.key.upper())
-    for line in textwrap.wrap(spec.doc, 72):
-        msgs.say(msgs.HELP_SETTING_LINE, text=line)
+    _say_help(spec.key.upper(), spec.doc, setting_choices.for_setting(spec.key),
+              setting_choices.setting_listing(spec.key, width=72))
     return None
 
 
@@ -120,13 +138,11 @@ def _help_fset(name: str) -> str | None:
     """`/help fset NAME`: the /fset entry's help text, from `js/help/fset.txt`."""
     if not name:
         return msgs.USAGE.said(usage="/help fset NAME")
-    key = name.upper()
+    key = _fset.name_for(name) or name.upper()
     doc = settings.read_help(settings.FSET_HELP_FILE).get(key)
     if doc is None:
         return msgs.FSET_UNKNOWN.said(name=name)
-    msgs.say(msgs.HELP_SETTING, key=key)
-    for line in textwrap.wrap(doc, 72):
-        msgs.say(msgs.HELP_SETTING_LINE, text=line)
+    _say_help(key, doc, setting_choices.for_fset(key), setting_choices.fset_listing(key, width=72))
     return None
 
 
@@ -136,6 +152,9 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
         return _help_set(rest.strip())
     if topic.lower() == "fset":
         return _help_fset(rest.strip())
+    if topic.lower() == "window":
+        repl_window_commands.say_lines(repl_window_commands.key_lines(repl_window_commands.keymap_of(state)))
+        return None
     rows = [(f"/{c.usage}", c.doc.said()) for c in dict.fromkeys(commands(state).values())]
     rows += [(f"/{name}", msgs.HELP_ALIAS.said(body=body)) for name, body in state.aliases.items()]
     rows += [(f"/{name}", msgs.HELP_PROMPT_COMMAND.said(path=command.path, description=command.description))
@@ -159,7 +178,7 @@ _LOAD = Command(_cmd_load, "load <file>", msgs.CMD_LOAD, complete="path")
 
 
 _ROWS: dict[str, Command] = {
-    "help": Command(_cmd_help, "help [set NAME]", msgs.CMD_HELP),
+    "help": Command(_cmd_help, "help [set NAME | fset NAME | window]", msgs.CMD_HELP),
     **{verb: _LOAD for verb in setcmd.LOAD_VERBS},
     "alias": Command(_cmd_alias, "alias [name [command]]", msgs.CMD_ALIAS),
     **repl_settings_commands.COMMANDS,
@@ -176,9 +195,9 @@ _ROWS: dict[str, Command] = {
 COMMANDS: dict[str, Command] = {verb: _ROWS[verb] for verb in (
     "help", "set", "fset", "show", "save", *setcmd.LOAD_VERBS, "on", "alias",
     "model", "pick-model", "provider", "baseurl", "apikey", "login", "logout", "models",
-    "reset", "wipe", "persona", "tools", "skill", "skills",
+    "reset", "wipe", "agent", "persona", "tools", "skill", "skills",
     "turns", "cost", "copy", "session", "name",
-    "jobs", "cancel", "window", "flush",
+    "agents", "jobs", "cancel", "window", "demo", "flush",
     "compact", "compact-auto", "refresh-model-catalog", "quit",
     "cd", "add", "drop", "exec",
 )} | _ROWS
@@ -206,7 +225,7 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0) -> tup
         if body is None:
             return False, None
         if depth >= _MAX_ALIAS_DEPTH:
-            return True, msgs.ALIAS_TOO_DEEP.said(name=verb)
+            return True, msgs.ALIAS_TOO_DEEP.said(name=verb, max=_MAX_ALIAS_DEPTH)
         # The body's $NAMEs expand once; the typed arguments never do.
         body = setcmd.expand_line(body, state.settings)
         expanded = body.replace("$*", arg) if "$*" in body else f"{body} {arg}".strip()
@@ -224,7 +243,7 @@ def _run_script_line(line: str, state: ReplState, cfg: Config) -> str | None:
     is `set MODEL X`, not the /model command."""
     line = setcmd.expand_line(line, state.settings)
     parsed = jsrc_line.split_command(line)
-    if state.rc_replay and parsed is not None and parsed[0] in settings.SPEC_BY_ALIAS:
+    if state.rc_replay and parsed is not None and settings.alias_spec(parsed[0]) is not None:
         line = f"set {parsed[0]} {parsed[1]}"
     handled, error = run_command(line, state, cfg)
     if not handled:
@@ -247,7 +266,7 @@ def handle_command(line: str, state: ReplState, cfg: Config) -> bool:
     with repl_state.LIVE_STATE_LOCK:
         handled, error = run_command(line, state, cfg)
     if not handled and repl_state.repl_assembly(state).refuse_unknown and is_unknown_command(line):
-        handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said()
+        handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said(verb=line.split(maxsplit=1)[0])
     if isinstance(error, msgs.Said):
         msgs.say_said(error)
     elif error:

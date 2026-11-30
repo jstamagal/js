@@ -575,7 +575,7 @@ def test_terminal_runs_in_the_jail(jailed, monkeypatch):
 @needs_bwrap
 @needs_kernel
 def test_kernel_runs_in_the_jail_and_survives_an_interrupt(jailed):
-    jailed.kernel_verbosity = "quiet"
+    settings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
     jailed.kernel_wait_seconds = 0.5
     try:
         listing = python_kernel.kernel(code="import os\nprint(sorted(os.listdir(os.path.expanduser('~'))))",
@@ -596,7 +596,7 @@ def test_kernel_runs_in_the_jail_and_survives_an_interrupt(jailed):
 @needs_bwrap
 @needs_kernel
 def test_a_kernel_cell_calls_tools_under_the_jail(jailed, tmp_path, monkeypatch):
-    jailed.kernel_verbosity = "quiet"
+    settings.bind_screen_settings({"KERNEL_VERBOSITY": "quiet"})
     jailed.kernel_wait_seconds = 30
     code = ("print('INSIDE', tools.read('inside.txt', show_line_numbers=False).strip())\n"
             "try:\n"

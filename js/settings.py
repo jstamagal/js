@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import jsrc_line, messages as msgs, paths
+from . import jsrc_line, messages as msgs, paths, spelling
 
 # The built-in default layer: one `set` line per registered setting.
 PACKAGE_JSRC = paths.defaults_dir() / "jsrc"
@@ -131,6 +131,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("TOOL_BINARY_PATH_FALLBACK", "bool", group="tools"),
     SettingSpec("TMP_AGE_MAX", "float", group="runtime"),
     SettingSpec("CLEANUP_DIRS", "json", group="runtime"),
+    SettingSpec("MIGRATE_SCRIPT_DIRS", "json", group="runtime"),
+    SettingSpec("MIGRATE_INSTRUCTION_FILES", "json", group="runtime"),
     SettingSpec("CLEANUP_ARCHIVE_AGE_MAX", "float", group="runtime"),
     SettingSpec("CLEANUP_GZIP_AGE_MAX", "float", group="runtime"),
     SettingSpec("CLEANUP_TAR_AGE_MAX", "float", group="runtime"),
@@ -151,7 +153,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SCROLLBACK_LINES_MAX", "int", group="display"),
     SettingSpec("SCREEN_REDRAWS_MAX", "int", group="display"),
     SettingSpec("WINDOW_MAX", "int", group="display"),
-    SettingSpec("WINDOW_KEEP_UNSEEN", "bool", group="display"),
+    SettingSpec("WINDOW_CLOSE", "str", group="display"),
     SettingSpec("MARKDOWN_HARD_BREAKS", "bool", group="display"),
     SettingSpec("MARKDOWN_INLINE_PADDING", "str", group="display"),
     SettingSpec("EXCHANGE_ARGUMENT_STYLE", "str", group="display"),
@@ -168,6 +170,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("EXCHANGE_RAIL", "str", group="display"),
     SettingSpec("EXCHANGE_MARK_FAILED", "str", group="display"),
     SettingSpec("EXCHANGE_MARK_OK", "str", group="display"),
+    SettingSpec("EXCHANGE_MARK_NO", "str", group="display"),
     SettingSpec("EXCHANGE_MARK_RUNNING", "str", group="display"),
     SettingSpec("LOOP_BACKOFF_MAX", "int", group="runtime"),
     SettingSpec("LOOP_FAILURES_MAX", "int", group="runtime"),
@@ -194,6 +197,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("KILL_LOG_FILE", "str", empty=EMPTY_NONE, group="shell"),
     SettingSpec("SHELL_MANAGED_PATH", "bool", group="shell"),
     SettingSpec("SHELL_PIPEFAIL", "bool", group="shell"),
+    SettingSpec("SHELL_ANSWER_EXITS", "map", group="shell"),
     SettingSpec("SEARCH_ONE_FILE_SYSTEM", "bool", group="tools"),
     SettingSpec("SEARCH_DEDUPLICATE", "bool", group="tools"),
     SettingSpec("READ_DEDUPLICATE", "bool", group="tools"),
@@ -299,6 +303,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("PARALLEL_RESULTS_MAX", "int", group="limits"),
     SettingSpec("SUBAGENT_DEPTH_MAX", "int", group="limits"),
     SettingSpec("SUBAGENT_WORKERS_MAX", "int", group="limits"),
+    SettingSpec("SUBAGENT_TREE_MAX", "int", group="limits"),
+    SettingSpec("SUBAGENT_CHILDREN_MAX", "int", group="limits"),
     # --- swarm ---
     SettingSpec("SWARM_ACTIVE_MAX", "int", group="shell"),
     SettingSpec("SWARM_PROCESSES", "int", group="shell"),
@@ -371,6 +377,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("COMPACTION_HINT_COMMAND", "str",
                 empty=EMPTY_NONE, group="compaction"),
     # --- subagents ---
+    SettingSpec("SUBAGENT_AGENT", "str", group="subagents"),
     SettingSpec("SUBAGENT_INHERIT_MODEL", "bool",
                 empty=EMPTY_OFF, group="subagents"),
     SettingSpec("SUBAGENT_MODEL_LOCK", "bool",
@@ -430,16 +437,22 @@ REGISTRY: tuple[SettingSpec, ...] = (
 )
 
 SPEC_BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in REGISTRY}
-SPEC_BY_UPPER: dict[str, SettingSpec] = {spec.key.upper(): spec for spec in REGISTRY}
-SPEC_BY_ALIAS: dict[str, SettingSpec] = {alias: spec for spec in REGISTRY for alias in spec.aliases}
+# Keyed by `spelling.fold` of the key or alias: any case, any spelling.
+SPEC_BY_FOLDED: dict[str, SettingSpec] = {spelling.fold(spec.key): spec for spec in REGISTRY}
+SPEC_BY_ALIAS: dict[str, SettingSpec] = {spelling.fold(alias): spec for spec in REGISTRY for alias in spec.aliases}
 
 
+def alias_spec(verb: str) -> SettingSpec | None:
+    """The spec jsrc verb ``verb`` sets (`model X` is `set MODEL X`), in any
+    case and spelling (`js.spelling`); None for a verb that is no alias."""
+    return SPEC_BY_ALIAS.get(spelling.fold(verb))
 
 
 def spec_for(name: str) -> SettingSpec | None:
-    """The spec a `set` name refers to: its key in any case (`model` is
-    `MODEL`, `UI.TOOLS` is `ui.tools`), or a jsrc verb alias."""
-    return SPEC_BY_KEY.get(name) or SPEC_BY_UPPER.get(name.upper()) or SPEC_BY_ALIAS.get(name)
+    """The spec a `set` name refers to: its key in any case and spelling
+    (`model` is `MODEL`, `UI.TOOLS` is `ui.tools`, COLOUR is COLOR:
+    `js.spelling`), or a jsrc verb alias."""
+    return SPEC_BY_KEY.get(name) or SPEC_BY_FOLDED.get(spelling.fold(name)) or alias_spec(name)
 
 
 def canonical_env_name(key: str) -> str:
@@ -450,11 +463,12 @@ def canonical_env_name(key: str) -> str:
 
 def env_names_for(spec: SettingSpec) -> tuple[str, ...]:
     """Env vars that feed ``spec``, highest precedence first: ``JS_<KEY>``,
-    then ``spec.env``, if any."""
-    canon = canonical_env_name(spec.key)
-    if spec.env and spec.env != canon:
-        return (canon, spec.env)
-    return (canon,)
+    then ``JS_<KEY>`` in its other spellings (`js.spelling`), then
+    ``spec.env``, if any."""
+    names = spelling.spellings(canonical_env_name(spec.key))
+    if spec.env and spec.env not in names:
+        return (*names, spec.env)
+    return names
 
 
 # ---------------------------------------------------------------------------
@@ -485,10 +499,11 @@ def get_dotted(settings: dict, path: tuple[str, ...], default: Any = None) -> An
 
 def parent_spec(key: str) -> SettingSpec | None:
     """The registered setting ``key`` sits under (`EXTRA_PARAMS` for
-    `extra_params.organization`, the setting's name in any case), or None."""
-    upper = key.upper()
+    `extra_params.organization`, the setting's name in any case and
+    spelling), or None."""
+    folded = spelling.fold(key)
     for spec in REGISTRY:
-        if upper.startswith(spec.key.upper() + "."):
+        if folded.startswith(spelling.fold(spec.key) + "."):
             return spec
     return None
 
@@ -497,7 +512,9 @@ def child_key(key: str) -> str:
     """``key`` with the setting it sits under spelled as registered and the
     child's own part as typed: `extra_params.Team` is `EXTRA_PARAMS.Team`."""
     spec = parent_spec(key)
-    return key if spec is None else spec.key + key[len(spec.key):]
+    if spec is None:
+        return key
+    return spec.key + "." + key.split(".", spec.key.count(".") + 1)[-1]
 
 
 # ---------------------------------------------------------------------------
@@ -574,6 +591,73 @@ def knob_attr(obj: Any, attr: str, key: str) -> Any:
     value when ``obj`` has no such attribute."""
     value = getattr(obj, attr, None)
     return default_value(key) if value is None else value
+
+
+# The operator's store: the REPL's live settings, which `/set` changes in
+# place (`repl.live_state` binds it). None outside the REPL.
+_screen_settings: dict | None = None
+
+# The group of the settings that only change what is drawn on the operator's
+# terminal.
+DISPLAY_GROUP = "display"
+
+
+def bind_screen_settings(settings: dict | None) -> None:
+    """Bind the operator's store: what every agent draws its display settings from."""
+    global _screen_settings
+    _screen_settings = settings
+
+
+def is_display(key: str) -> bool:
+    """Whether setting ``key`` only changes what is drawn on the operator's
+    terminal: a setting of `DISPLAY_GROUP`."""
+    spec = spec_for(key)
+    return spec is not None and spec.section == DISPLAY_GROUP
+
+
+# Groups of settings the REPL alone reads: its input line and its start.
+REPL_GROUPS = frozenset({"input", "startup"})
+
+# The display settings a turn reads once, as it starts.
+TURN_DISPLAY_KEYS = frozenset({"TRACE"})
+
+# How a `/set` reaches the subagents running when it is made (`reach`).
+REACH_NOW = "now"            # the next thing each draws
+REACH_NEXT_TURN = "turn"     # each one's next turn
+REACH_LATER_AGENTS = "later"  # only agents started after it: the running ones keep theirs
+REACH_NONE = "none"          # no agent reads it
+
+
+def reach(key: str) -> str:
+    """How a `/set` of ``key`` reaches the subagents running when it is made.
+    A display setting is read as it is drawn, or as each turn starts; a
+    setting the REPL alone reads reaches none; any other setting a subagent
+    took from its parent's turn as it started, and keeps while it runs."""
+    spec = spec_for(key) or parent_spec(key)
+    if spec is None:
+        return REACH_LATER_AGENTS
+    if spec.key in TURN_DISPLAY_KEYS:
+        return REACH_NEXT_TURN
+    if is_display(spec.key):
+        return REACH_NOW
+    if spec.section in REPL_GROUPS:
+        return REACH_NONE
+    return REACH_LATER_AGENTS
+
+
+def display_value(settings: dict | None, key: str) -> Any:
+    """Setting ``key`` as js draws it now. A display setting is the
+    operator's: it is read from the operator's store when one is bound and
+    holds it, so a `/set` reaches what every running agent, at any depth,
+    draws next. Any other setting, or one that store does not hold, is read
+    from ``settings``, the store of the agent drawing; its `defaults/jsrc`
+    value when that does not hold it either."""
+    if _screen_settings is not None and is_display(key):
+        missing = object()
+        value = get_dotted(_screen_settings, spec_for(key).path, missing)
+        if value is not missing:
+            return value
+    return knob(settings, key)
 
 
 _live_settings: ContextVar[dict | None] = ContextVar("js_live_settings", default=None)

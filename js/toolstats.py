@@ -4,7 +4,9 @@
     uv run python -m js.toolstats --latest [--data-dir DIR] [--agent NAME]
 
 Counts what the model did with its tools: calls per tool, results that came
-back as errors, assistant turns, bytes of arguments sent and results received,
+back as errors and results that answered no (`toolkit.outcome`: a shell exit
+SHELL_ANSWER_EXITS lists is an answer, any other non-zero exit an error),
+assistant turns, bytes of arguments sent and results received,
 and shell commands that reached for a plain Unix tool where a dedicated tool
 may exist (cat/head/tail, grep/rg, find/fd, sed -i, cd, rm, redirects). Those
 shell habits are reported raw: whether they were redundant depends on which
@@ -22,6 +24,8 @@ from collections import Counter
 from pathlib import Path
 
 from . import messages as msgs, paths as _paths, session_store
+from .toolkit import outcome as _outcome
+from .toolkit.tool_screen import outcome_of
 
 _SEGMENT_SPLIT = re.compile(r"\s*(?:\|\||&&|\||;)\s*")
 _READ_CMDS = {"cat", "head", "tail", "less", "more", "bat"}
@@ -74,6 +78,7 @@ def classify_shell_command(command: str) -> Counter:
 def summarize(path: Path) -> dict:
     calls: Counter = Counter()
     errors: Counter = Counter()
+    answers: Counter = Counter()
     habits: Counter = Counter()
     turns = 0
     args_bytes = 0
@@ -121,8 +126,12 @@ def summarize(path: Path) -> dict:
             content = message.get("content")
             text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
             result_bytes += len(text.encode("utf-8"))
-            if text.lstrip().startswith("ERROR"):
-                errors[str(message.get("name") or "?")] += 1
+            name = str(message.get("name") or "?")
+            state = outcome_of(name, text).state
+            if state == _outcome.ERROR:
+                errors[name] += 1
+            elif state == _outcome.NO:
+                answers[name] += 1
     return {
         "session": str(path),
         "agent": agent,
@@ -132,6 +141,8 @@ def summarize(path: Path) -> dict:
         "calls_by_tool": dict(sorted(calls.items())),
         "tool_errors": sum(errors.values()),
         "errors_by_tool": dict(sorted(errors.items())),
+        "tool_answers_no": sum(answers.values()),
+        "answers_no_by_tool": dict(sorted(answers.items())),
         "shell_habits": dict(sorted(habits.items())),
         "args_bytes": args_bytes,
         "result_bytes": result_bytes,

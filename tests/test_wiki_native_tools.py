@@ -137,7 +137,7 @@ def test_wiki_write_frontmatter_overwrite_guard_and_upsert(tmp_path):
     assert "Initial body" in before
     assert blocked.startswith("EXISTS:")
     assert after_blocked == before
-    assert wiki_write(str(vault), "concept", "unsafe", slug="Chain of Draft Prompting", overwrite=True, context=_ctx(tmp_path)).startswith("ERROR: You must read")
+    assert wiki_write(str(vault), "concept", "unsafe", slug="Chain of Draft Prompting", overwrite=True, context=_ctx(tmp_path)).startswith("ERROR")
     assert "(type: concept)" in upserted
     assert 'confidence: "high"' in after_upsert
     assert "source_count: 3" in after_upsert

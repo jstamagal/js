@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -169,6 +170,31 @@ class Message:
         """`text()` that keeps its entry, so a printer shows it with this
         entry's format."""
         return Said(self, fields)
+
+    def sample_fields(self, text: Callable[[int, str], str]) -> dict[str, Any]:
+        """A value for every field of the entry that its spec takes:
+        ``text(index, name)`` where the spec takes text, else a number (a
+        fraction under a `%` spec). A name a spec nests, as in `{tool:<{width}}`,
+        is 6."""
+        values: dict[str, Any] = {}
+        fields = self.fields()
+        for _name, spec, _conversion in fields:
+            for _literal, nested, _spec, _conv in _FORMATTER.parse(spec):
+                if nested is not None:
+                    values[nested] = 6
+        for index, (name, spec, conversion) in enumerate(fields):
+            if name in values:
+                continue
+            shaped = _FORMATTER.vformat(spec, (), values)
+            numbers = (0.42, 3) if shaped.endswith("%") else (1234, 3)
+            for candidate in (text(index, name), *numbers):
+                try:
+                    format(_FORMATTER.convert_field(candidate, conversion), shaped)
+                except (ValueError, TypeError):
+                    continue
+                values[name] = candidate
+                break
+        return values
 
 
 class Said(str):
@@ -353,8 +379,11 @@ def duration(seconds: float) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The entries. Grouped by where the operator meets them.
+# The entries. Grouped by where the operator meets them, each group under a
+# `# --- Name ---` line, which the demo's headings read (`js.demo`).
 # ---------------------------------------------------------------------------
+
+# --- Failures ----------------------------------------------------------------
 
 # Any failure whose text is already a whole sentence (an exception, a returned error).
 FAILED = Message("{error}")
@@ -383,13 +412,14 @@ COMPACTED = Message("Compacted. Kept the tail from message {keep_from}/{total}. 
 COMPACT_SKIPPED_NO_PREFIX = Message("Compaction skipped: no new prefix to summarize.")
 COMPACT_SKIPPED_SAVINGS = Message("Compaction skipped: saves {savings} tokens, needs {required}.")
 COMPACTION_DONE = Message("{result}")
-AUTO_COMPACT_ARMED = Message("Context {fullness:.0%} full. Auto-compaction armed.")
+AUTO_COMPACT_ARMED = Message("Context {fullness:.0%} full; auto-compaction starts at {start:.0%}.")
+AUTO_COMPACT_DUE = Message("Context {fullness:.0%} full; auto-compacting.")
 AUTO_COMPACT_PAUSED = Message(
     "Auto-compaction paused after two compactions in a row. It resumes when context drops below the trigger.")
 AUTO_COMPACT_BREAKER = Message(
     "Auto-compaction paused after {failures} failed summaries in a row. /compact retries it.")
 SUMMARY_SPLIT = Message("Summary too large. Summarizing both halves, depth {depth}.")
-CLEARING_FLIGHT_FAILED = Message("Tool-result clearing: flight log not opened: {error}")
+CLEARING_FLIGHT_FAILED = Message("Tool-result clearing not run: its flight log could not be opened: {error}")
 
 # --- Model and provider ------------------------------------------------------
 
@@ -432,35 +462,171 @@ NO_ALIASES = Message("No aliases.")
 ALIAS_ROW = Message("alias {name} {body}", banner=False)
 NO_ALIAS = Message("No alias {name}.")
 ALIAS_IS_COMMAND = Message("alias {name}: {name} is a command.")
-LOAD_TOO_DEEP = Message("load: nesting too deep.")
+LOAD_TOO_DEEP = Message("load: files load each other more than {max} deep.")
 LOAD_CYCLE = Message("load: cycle at {path}")
 LOAD_NOT_FOUND = Message("load: no script at {path}")
 LOAD_UNREADABLE = Message("load: {path} not read: {error}")
 LOAD_NEEDS_ONE_PATH = Message("load needs exactly one path.")
 SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
 LOADED = Message("Loaded {path}")
-RESET_DONE = Message("Cleared in-process. Session log preserved.")
+RESET_DONE = Message("Context cleared; the session log keeps the conversation.")
 WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
 WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
-PERSONA_TRUNCATED = Message("Truncated. {size} bytes in all.")
+PERSONA_TRUNCATED = Message("System prompt cut here: {shown} of its {size} characters shown.")
 REPL_ONLY = Message("{command} is unavailable outside the REPL.")
 NO_JOBS = Message("No running jobs.")
 JOB_ROW = Message("[{id}] {kind}{label}", banner=False)
-TASK_ROW = Message("{handle}  agent {agent}  {done} of {count} done  {seconds}s  {state}", banner=False)
+JOBS_TASKS = Message("Subagents: {summary}. /agents shows them.", banner=False)
+
+# The agents view (`js.agents_view`, `/agents`): one row per subagent of the
+# main agent's tasks, nested under the one that started it.
+AGENTS_HEADER = Message("Agents  {counts}   {tokens}   new work: {defaults}", banner=False)
+AGENTS_NONE = Message("no subagents", banner=False)
+AGENTS_COUNT_RUNNING = Message("{n} running", banner=False)
+AGENTS_COUNT_QUEUED = Message("{n} queued", banner=False)
+AGENTS_COUNT_PAUSED = Message("{n} paused", banner=False)
+AGENTS_COUNT_ERROR = Message("{n} failed", banner=False)
+AGENTS_COUNT_DONE = Message("{n} done", banner=False)
+AGENTS_COUNT_STOPPED = Message("{n} stopped", banner=False)
+AGENTS_SECTION_NEEDS_YOU = Message("Needs you · {n}", banner=False)
+AGENTS_SECTION_RUNNING = Message("Running · {n}", banner=False)
+AGENTS_SECTION_FINISHED = Message("Finished · {n}", banner=False)
+AGENTS_MARK_RUNNING = Message("●", banner=False)
+AGENTS_MARK_WAITING = Message("◐", banner=False)
+AGENTS_MARK_QUEUED = Message("○", banner=False)
+AGENTS_MARK_PAUSED = Message("‖", banner=False)
+AGENTS_MARK_DONE = Message("✓", banner=False)
+AGENTS_MARK_ERROR = Message("✗", banner=False)
+AGENTS_MARK_STOPPED = Message("■", banner=False)
+AGENTS_ROW_RIGHT = Message("{name}  {model}  {tokens}  {age}", banner=False)
+AGENTS_FOLDED = Message("+{n} below", banner=False)
+AGENTS_EMPTY = Message("No subagents yet. The tasks the agent starts show here; n starts one.", banner=False)
+AGENTS_KEYS = Message("↑↓ move · enter open/fold · o window · m message · p pause/resume · x stop · n new task · esc input · q close · ? keys", banner=False)
+AGENTS_HELP = Message(
+    "↑ ↓ k j  move between agents\n"
+    "enter     open the agent: its task, latest text and session; again folds it and what is beneath it\n"
+    "o         show the agent's window\n"
+    "m         write a message to the agent on the input line; it reads it at its next tool call\n"
+    "p         pause the agent and everything beneath it at their next tool call, or resume them\n"
+    "x x       stop the agent and everything beneath it\n"
+    "n         start a new task on the input line: agent, then what to do\n"
+    "esc       back to the input line; the view stays up and keeps updating\n"
+    "q         close the view; /agents or Ctrl-W a brings it back\n"
+    "?         these keys", banner=False)
+AGENTS_STOP_ARMED = Message("Press x again to stop {handle} and the {below} beneath it.", banner=False)
+AGENTS_NO_WINDOW = Message("{handle} has no window: none was free when it started.", banner=False)
+AGENTS_TREE = Message("{tree}", banner=False)
+AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
+AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | send <handle> <text> | open <handle> | new <agent> <task>]")
 TASK_WAKE = Message("A background task finished; handing its result to the agent.")
 
-# Windows on the REPL screen (`js.subagent_windows`, `/window`). `state` is
-# a WINDOW_STATE_* entry's words, `mark` "" or WINDOW_MARK_* words, `where`
-# WINDOW_VISIBLE's words or "".
-WINDOW_ROW = Message("{number}{mark}  {name}  {agent}  {state}{where}", banner=False)
+# Windows on the REPL screen (`js.subagent_windows`, `/window`).
+# The overview, `/window list`: a heading, one row per window drawn as the
+# tree of who started whom, then where to find the keys. A row's pieces come
+# padded to their column; `tree` is the row's branch glyphs, `state` a
+# WINDOW_STATE_* entry's words, WINDOW_VISIBLE's after it when on screen.
+WINDOW_LIST_HEADING = Message("{count} windows open of WINDOW_MAX {max}, {visible} on screen. {states}.")
+WINDOW_LIST_AGENTS = Message("Agents: {counts}", banner=False)
+WINDOW_LIST_NO_AGENTS = Message("No subagent windows", banner=False)
+WINDOW_LIST_COUNT = Message("{n} {state}", banner=False)
+WINDOW_LIST_CLOSED = Message("{windows} kept: /window closed lists them, /window reopen N opens one again.")
+WINDOW_ROW = Message("{number}{mark} {tree}{who}  {state}  {doing}{task}", banner=False)
+# The tree's glyphs; each level of the tree is three cells wide.
+WINDOW_TREE_BRANCH = Message("├─", banner=False)
+WINDOW_TREE_LAST = Message("└─", banner=False)
+WINDOW_TREE_STEM = Message("│", banner=False)
+WINDOW_NAMED = Message("{name}: {who}", banner=False)
+WINDOW_STARTED_BY = Message("{who}, started by {parent}", banner=False)
+WINDOW_DOING_TOKENS = Message("out {tokens}", banner=False)
+WINDOW_DOING_QUEUED = Message("{lines} queued", banner=False)
+WINDOW_KEYS_HINT_KEY = Message("{key} or /window keys lists every window key and /window op.")
+WINDOW_KEYS_HINT = Message("/window keys lists every window key and /window op.")
+# The line under each window of a split screen.
+WINDOW_LABEL = Message(" [{number}{mark}] {who}{parent}  {state}  {doing}{task}", banner=False)
+WINDOW_LABEL_PARENT = Message(", from {number}", banner=False)
 WINDOW_MAIN = Message("main", banner=False)
-WINDOW_STATE_RUNNING = Message("running", banner=False)
-WINDOW_STATE_FINISHED = Message("finished", banner=False)
+WINDOW_STATE_RUNNING = Message("running {elapsed}", banner=False)
+WINDOW_STATE_IDLE = Message("idle", banner=False)
+WINDOW_STATE_FINISHED = Message("finished after {elapsed}", banner=False)
+WINDOW_STATE_FAILED = Message("failed after {elapsed}", banner=False)
+WINDOW_STATE_CANCELLED = Message("cancelled after {elapsed}", banner=False)
 WINDOW_STATE_NEW = Message("new: the next line starts it", banner=False)
+# What the heading counts each state as.
+WINDOW_COUNT_RUNNING = Message("running", banner=False)
+WINDOW_COUNT_ENDED = Message("ended", banner=False)
+WINDOW_COUNT_NEW = Message("new", banner=False)
 WINDOW_MARK_CURRENT = Message("*", banner=False)
 WINDOW_MARK_ACTIVE = Message("+", banner=False)
-WINDOW_VISIBLE = Message("  (on screen)", banner=False)
+WINDOW_VISIBLE = Message(", on screen", banner=False)
+# `/window keys` and `/help window`: the window keys as the keymap binds
+# them, then every /window op.
+WINDOW_KEYS_HEADING = Message("Window keys, as the keymap binds them now:", banner=False)
+WINDOW_KEY_ROW = Message("  {keys}  {doc}", banner=False)
+WINDOW_KEY_RANGE = Message("{first} to {last}", banner=False)
+WINDOW_KEY_DIGITS = Message("Show window N; window 1 is the main conversation.", banner=False)
+WINDOW_OPS_HEADING = Message("/window ops, run in order on the current window, as in /window new agent coder name rv:",
+                             banner=False)
+WINDOW_OP_ROW = Message("  {usage}  {doc}", banner=False)
+WINDOW_OP_BARE = Message("N or NAME", banner=False)
+WINDOW_PLACEHOLDER_WINDOW = Message("N", banner=False)
+WINDOW_PLACEHOLDER_NUMBER = Message("N", banner=False)
+WINDOW_PLACEHOLDER_NAME = Message("NAME", banner=False)
+WINDOW_PLACEHOLDER_AGENT = Message("AGENT", banner=False)
+WINDOW_PLACEHOLDER_OP = Message("OP", banner=False)
+# An argument an op may go without, as its usage shows it.
+WINDOW_OPTIONAL = Message("[{placeholder}]", banner=False)
+# `/window help`: every op, one line each; `/window help OP`: that op, its
+# argument and an example.
+WINDOW_HELP_HEADING = Message("/window ops, run in order on the current window:", banner=False)
+WINDOW_HELP_HINT = Message("/window help OP shows one op with its argument and an example; "
+                           "/window keys lists the window keys too.", banner=False)
+WINDOW_HELP_USAGE = Message("/window {usage}  {doc}", banner=False)
+WINDOW_HELP_SHORT = Message("  {short} is short for {op}.", banner=False)
+WINDOW_HELP_ARG = Message("  {placeholder} is {what}.", banner=False)
+WINDOW_HELP_ARG_OPTIONAL = Message("  {placeholder} is {what}, or nothing.", banner=False)
+WINDOW_HELP_EXAMPLE = Message("  Example: {example}", banner=False)
+WINDOW_OP_LIST = Message("List every window: who started its agent, its state, what it does now and its task.",
+                         banner=False)
+WINDOW_OP_NEW = Message("Open a window under this one; the first line typed there launches the current agent in it.",
+                        banner=False)
+WINDOW_OP_AGENT = Message("Go on in a new conversation with AGENT, as /agent AGENT does; in window 1, a new chat.",
+                          banner=False)
+WINDOW_OP_KILL = Message("Stop what runs in this window and close it; window 1 stays.", banner=False)
+WINDOW_OP_KILL_OTHERS = Message("Kill every window but this one and window 1.", banner=False)
+WINDOW_OP_KILL_FINISHED = Message("Close every window whose agent has finished, failed or been cancelled, now.",
+                                  banner=False)
+WINDOW_OP_CLOSED = Message("List the closed windows kept, newest first, and where each agent's session is.",
+                           banner=False)
+WINDOW_OP_REOPEN = Message("Open closed window N from /window closed again, its output and conversation with it.",
+                           banner=False)
+WINDOW_OP_HIDE = Message("Take this window off a split screen; it keeps running.", banner=False)
+WINDOW_OP_HIDE_OTHERS = Message("Leave only this window on screen.", banner=False)
+WINDOW_OP_SHOW = Message("Put window N on screen under this one.", banner=False)
+WINDOW_OP_SWAP = Message("Window N takes this one's place on screen.", banner=False)
+WINDOW_OP_REFNUM = Message("Make window N current; a hidden one takes this one's place.", banner=False)
+WINDOW_OP_GOTO = Message("Make the Nth window on screen, from the top, current.", banner=False)
+WINDOW_OP_NEXT = Message("Make the next window by number current.", banner=False)
+WINDOW_OP_PREVIOUS = Message("Make the previous window by number current.", banner=False)
+WINDOW_OP_BACK = Message("Go back to the window that was current before this one.", banner=False)
+WINDOW_OP_UP = Message("Make the window of the agent that started this one current.", banner=False)
+WINDOW_OP_NAME = Message("Name this window; name - clears it. A named window never closes by itself.",
+                         banner=False)
+WINDOW_OP_NUMBER = Message("Renumber this window, trading numbers with the window that has N.", banner=False)
+WINDOW_OP_MOVE = Message("Move this window N places down the screen, up when negative.", banner=False)
+WINDOW_OP_GROW = Message("Ask for N more rows for this window.", banner=False)
+WINDOW_OP_SHRINK = Message("Ask for N fewer rows for this window.", banner=False)
+WINDOW_OP_SIZE = Message("Ask for exactly N rows for this window.", banner=False)
+WINDOW_OP_BALANCE = Message("Share the rows evenly again.", banner=False)
+WINDOW_OP_KEYS = Message("List every window key and /window op.", banner=False)
+WINDOW_OP_HELP = Message("List every op, one line each; with OP, that op, its argument and an example.",
+                         banner=False)
 WINDOW_QUEUED = Message("Queued for {agent}'s next model call.")
+WINDOW_NO_PARENT = Message("Window 1 is the main conversation; no window started it.")
+WINDOW_CLEARED = Message("Closed {windows}; /window closed lists them.")
+WINDOW_NONE_CLOSED = Message("No closed windows are kept.")
+WINDOW_CLOSED_HEADING = Message("{windows}, newest first; /window reopen N opens one again:")
+WINDOW_CLOSED_SESSION = Message("     session {session}", banner=False)
+WINDOW_NOT_CLOSED = Message("No closed window {window}; /window closed lists them.")
 NO_SUCH_WINDOW = Message("No window {number}.")
 WINDOW_MAIN_STAYS = Message("Window 1 is the main conversation; it stays.")
 WINDOW_FULL = Message("WINDOW_MAX ({max}) windows are open; kill one first.")
@@ -470,19 +636,30 @@ WINDOW_NO_BACK = Message("There is no window to go back to.")
 WINDOW_NUMBER_ONE = Message("Window 1 is the main conversation's number.")
 WINDOW_NAME_TAKEN = Message("Window {number} is already named {name}.")
 WINDOW_NAME_DIGITS = Message("A window name cannot be all digits: {name}")
-WINDOW_UNKNOWN_OP = Message("No /window op {op}. Ops: {ops}")
+WINDOW_UNKNOWN_OP = Message("No /window op {op}; /window help lists them.")
 WINDOW_AMBIGUOUS_OP = Message("/window {op} could be {ops}.")
 WINDOW_OP_NEEDS = Message("/window {op} takes {what}.")
 WINDOW_ARG_WINDOW = Message("a window number or name", banner=False)
 WINDOW_ARG_NUMBER = Message("a number", banner=False)
 WINDOW_ARG_NAME = Message("a name, or - to clear it", banner=False)
 WINDOW_ARG_AGENT = Message("an agent name", banner=False)
-WINDOW_AGENT_MAIN = Message("Window 1 runs the main conversation; /agent changes its agent.")
+WINDOW_ARG_CLOSED = Message("a number from /window closed, or a name", banner=False)
+WINDOW_ARG_OP = Message("a /window op, or a prefix that names one", banner=False)
+# `/agent` and `/window agent`: the agent of the window you are in.
+AGENT_OF_WINDOW = Message("Window {number} runs agent {agent}; /agent NAME goes on with a new conversation with NAME.")
+WINDOW_AGENT_SET = Message("Window {number}: the next line starts a new conversation with {agent}.")
+AGENT_NEW_CHAT = Message("Left chat {left} as it is; window 1 goes on in a new chat, {fresh}, with agent {agent}.")
+AGENT_SUBAGENTS_RUNNING = Message("{subagents} still running; window 1's new chat would stop them. "
+                                  "Wait for them or kill them first.")
+AGENT_UNSAVED = Message("This chat is not saved, so window 1 has no new chat to go to; start js -a {agent}.")
 WINDOW_AGENT_BUSY = Message("Window {number} still runs {agent}; kill it or wait.")
-NO_JOB_TO_CANCEL = Message("No matching job to cancel.")
+NO_JOB_TO_CANCEL = Message("No job {id}. /jobs lists the running ones.")
+NO_TURN_TO_CANCEL = Message("No turn is running.")
+WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, so it has none to set. "
+                               "/window new opens a window for an agent.")
 CANCELLING = Message("Cancelling {jobs}")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
-SKILL_IS_A_TURN = Message("skill <name> [request] is a turn. Type it at the input line.")
+SKILL_IS_A_TURN = Message("skill {name}: a skill goes to the model as a turn, so only the input line runs it; type /skill {name} there.")
 HELP_HEADING = Message("Commands:", banner=False)
 HELP_ROW = Message("  {usage} {doc}", banner=False)
 HELP_SETTING = Message("{key}", banner=False)
@@ -523,7 +700,7 @@ DROP_UNKNOWN = Message("/drop: {path} was not added with /add.")
 DROP_CWD = Message("/drop: the working directory is inside {path}; /cd out of it first.")
 DROP_DONE = Message("{path} is no longer visible in the jail.")
 NO_QUEUED_PROMPTS = Message("No queued prompts.")
-ALIAS_TOO_DEEP = Message("alias {name}: nesting too deep.")
+ALIAS_TOO_DEEP = Message("alias {name}: expands more than {max} aliases deep, so one probably leads back to itself.")
 ALIAS_UNKNOWN_COMMAND = Message("alias {name}: unknown command {verb}")
 KEY_UNBOUND = "unbound"
 _HINT_ACTIONS = {
@@ -547,15 +724,16 @@ _HINT_ACTIONS = {
     "SESSIONS_QUERY_KEYS": {"enter": ("choose",), "esc": ("back",)},
     "SESSIONS_MESSAGES_KEYS": {"enter": ("choose",), "r": ("resume",), "esc": ("back",)},
     "SESSIONS_INFO_KEYS": {"enter": ("choose",), "esc": ("back",)},
+    "DEMO_HINT": {"PgUp/PgDn": ("scroll_up", "scroll_down"), "^O": ("reasoning_toggle",)},
 }
 
 TURN_RUNNING = Message("Turn running. {command} would clobber its context. ^C to cancel, or wait.")
-UNKNOWN_COMMAND = Message("Unknown command: {verb}")
-UNKNOWN_SLASH_COMMAND = Message("Invalid command")
+UNKNOWN_COMMAND = Message("{verb} is not a command or an alias.")
+UNKNOWN_SLASH_COMMAND = Message("Unknown command {verb}. /help lists the commands.")
 
 # --- /help: what each command does -------------------------------------------
 
-CMD_HELP = Message("Show this message. help set NAME explains a setting.")
+CMD_HELP = Message("Show this message. help set NAME explains a setting and help fset NAME an /fset entry, with what each takes; help window lists the window keys and ops.")
 CMD_SET = Message("List settings, a group or a *_FILE wildcard, show one, or change one. set -NAME clears one.")
 CMD_FSET = Message("List what js looks like, show one entry, or change one. fset -NAME clears one.")
 CMD_SHOW = Message("List every setting and its effective value.")
@@ -571,8 +749,8 @@ CMD_APIKEY = Message("Set the provider API key for this session. Bare clears it.
 CMD_LOGIN = Message("Load or save a provider login.")
 CMD_LOGOUT = Message("Clear provider credentials for this session.")
 CMD_MODELS = Message("List the provider's models.")
-CMD_RESET = Message("Clear the conversation in-process. The session log keeps it.")
-CMD_WIPE = Message("Move the conversation to a new session file and clear it here.")
+CMD_RESET = Message("Clear the model's context. The session log keeps the conversation.")
+CMD_WIPE = Message("Start a new chat; the current one stays saved as it is.")
 CMD_PERSONA = Message("Print the system prompt.")
 CMD_TOOLS = Message("Show each tool's state and the entry that decided it. A state is eager, lazy or ban.")
 CMD_SKILL = Message(
@@ -584,13 +762,18 @@ CMD_COPY = Message("Copy the last answer, or the one N back, to the clipboard as
 CMD_SESSION = Message("Open the session picker. Words after it start a search.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has.")
 CMD_JOBS = Message("List running turns and subagents.")
+CMD_AGENTS = Message("The agents view: every subagent, live; stop, pause or message any of them by handle.")
 CMD_CANCEL = Message("Cancel a job by id, or the active turn.")
-CMD_WINDOW = Message("ircII's /window: new, kill, hide, show, swap, next, back, name, split sizes; ops chain.")
+CMD_AGENT = Message("Bare, the agent of the window you are in; with NAME, the window goes on with a new "
+                    "conversation with NAME (window 1: a new chat).")
+CMD_WINDOW = Message("ircII's /window: bare, the windows and who started each. /window help lists every op, "
+                     "/window keys every key.")
+CMD_DEMO = Message("Open a window drawing one of everything js shows, in the theme in force; a group name shows one group.")
 CMD_FLUSH = Message("Drop all prompts queued behind the active turn.")
-CMD_COMPACT = Message("Append a compaction summary mark.")
+CMD_COMPACT = Message("Summarize older messages now to free context; -m picks the summary model, words after it give the summary a focus. The session log keeps every message.")
 CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
 CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now.")
-CMD_QUIT = Message("Quit. A note is kept for the next turn.")
+CMD_QUIT = Message("Quit. A note after it reaches the model when this session is resumed.")
 CMD_CD = Message(
     "Change the session's working directory; with no argument, print it. Under -C, only to DIR "
     "or a bound path.")
@@ -666,10 +849,12 @@ COMMANDS_HEADING = Message("COMMANDS", banner=False)
 COMMANDS_HELP = Message("Show the options of a command.", banner=False)
 COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
-COMMAND_INIT = Message("Make this directory a js project, or lay the stock setup into the home.", banner=False)
+COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
-COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day on this machine; nothing is scheduled unless asked.", banner=False)
+COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day on this machine.", banner=False)
+COMMAND_EXPAND = Message("Print a prompt file, or an agent's whole prompt, expanded as a run sends it.", banner=False)
+COMMAND_DEMO = Message("Print one of everything js draws, in the theme and settings in force.", banner=False)
 
 SHORT_HELP = Message(
     'js — one agent, one terminal.\n'
@@ -684,25 +869,28 @@ SHORT_HELP = Message(
     '  js --session NAME -p "continue"      Resume a session.\n'
     '  js --last -p "continue"              Resume this agent\'s latest session.\n'
     '  js --list-sessions --json            Inspect saved sessions.\n'
-    '  js --list-agents                     List available agents.\n'
+    '  js --list-agents                     List agents: what each is for, and whether it works.\n'
     '  js --list-models                     List runnable provider/model names.\n'
-    '  js --login                          Sign in to a provider.\n'
-    '  js --verify                         Check agents and tool configuration.\n'
-    '  js --bench AGENT                    Run an agent benchmark.\n'
-    '  js --acp                            Serve Agent Client Protocol over stdio.\n'
-    '  js --commit                         Run the commit agent.\n'
+    '  js --login                           Sign in to a provider.\n'
+    '  js --verify                          Check agents and tool configuration.\n'
+    '  js expand --agent NAME --trace       Show the prompt a run sends, each directive\n'
+    '                                       and what it produced.\n'
+    '  js expand FILE                       Print one prompt file expanded.\n'
+    '  js --bench AGENT                     Run an agent benchmark.\n'
+    '  js --acp                             Serve Agent Client Protocol over stdio.\n'
+    '  js --commit                          Run the commit agent.\n'
     '  js -p "task" --json                  Print one final JSON object.\n'
     '  js -p "task" --json-stream           Stream JSON Lines during the run.\n'
     '  js -p "task" --loop 10               Repeat fresh turns.\n'
-    '  js                                  Open the interactive REPL.\n'
+    '  js                                   Open the interactive REPL.\n'
     '\n'
     '{commands}\n'
     '\n'
     'RUN SETTINGS\n'
     '  -r WORD                 Reasoning effort sent to the provider; any word.\n'
-    '  --temperature VALUE     Set sampling for this run.\n'
+    '  --temperature VALUE     Sampling temperature; --help-full lists the rest.\n'
     '  --extra KEY=VALUE       Override a setting for this run.\n'
-    '  --home DIR              Choose js configuration and state.\n'
+    '  --home DIR              Use DIR as the js home: configuration, sessions and state.\n'
     '  -f PATH                 Attach a file or image; repeat for more files.\n'
     '  -C DIR                  Work inside DIR, with tools jailed there.\n'
     '  --max-out N             Cap output tokens.\n'
@@ -711,21 +899,7 @@ SHORT_HELP = Message(
     '  -n, --no-save           Run without saving a resumable session.\n'
     '  -q                      Omit the Continue command.\n'
     '  --debug-file PATH       Write the full request trace.\n'
-    '  --help-full             Show every option, grouped by job.\n'
-    '\n'
-    'EXAMPLES\n'
-    '  js -p "task"\n'
-    '  js --agent defaultagent -p "task"\n'
-    '  js -u http://qwen3:27b@box:11434/v1 -p "hello"\n'
-    '  js --session NAME -p "continue"\n'
-    '  js --list-sessions --json\n'
-    '  js --list-agents\n'
-    '  js --list-models\n'
-    '  js --verify\n'
-    '  js --commit\n'
-    '  js --bench AGENT\n'
-    '  js -p "task" --json-stream\n'
-    '  js --help-full\n',
+    '  --help-full             Show every option, grouped by job.\n',
     banner=False)
 
 # argparse: its headings, its refusal, and each option's help.
@@ -767,15 +941,15 @@ OPT_CD = Message(
     "bound paths. Needs bwrap.")
 OPT_DEBUG = Message(
     "In prompt mode, stream the concise per-turn diagnostics and the answer live to the terminal: "
-    "run header, tool-call lines, per-call timing. The full request trace still goes only to the debug "
-    "autolog file.")
+    "run header, tool-call lines, per-call timing. The full request trace still goes only to the "
+    "chat's debug.log.")
 OPT_DEBUG_FILE = Message(
     "Also write the full byte-honest request trace to PATH: unclipped system prompt, full tool-schema JSON "
     "with descriptions, the messages sent each call, and per-call timings. The clean final answer still "
     "prints to stdout. REQUEST_LOG always writes the same trace to the chat's debug.log.")
 OPT_SESSION = Message(
-    "--session NAME: resume NAME, looking in this directory's sessions first, then in all of them."
-    " Not found: start it. Bare, open the session picker.")
+    "Resume session NAME, looking in this directory's sessions first, then in all of them; "
+    "start it when none is found. With no NAME, open the session picker.")
 OPT_SESSION_KEY = Message("Derive a stable session name from agent, cwd and caller key.")
 OPT_NO_SAVE = Message("Do not save this run: no session is written, so it cannot be resumed.")
 OPT_QUIET = Message("Suppress the resume hint after a one-shot prompt.")
@@ -807,7 +981,7 @@ OPT_PI_STRICT = Message("Use only Pi read, bash, edit and write.")
 OPT_NO_AGENTS_MD = Message("Do not load JS.md or AGENTS.md instruction files.")
 OPT_NO_SKILLS = Message("Disable skill discovery and the skill tool.")
 OPT_NO_MCP = Message("Disable MCP servers.")
-OPT_BARE = Message("Use slim without envctx, skills, or MCP.")
+OPT_BARE = Message("Run the slim agent with no envctx, skills or MCP.")
 OPT_VERIFY = Message("Validate configuration, agents, and reachable skills without executing prompts.")
 OPT_BENCH = Message(
     "Benchmark mode: run AGENT's NN-benchmark.md turns each on a clean slate and saved as a chat "
@@ -819,15 +993,15 @@ OPT_LOOP = Message(
 OPT_STATS_JSON = Message("Write per-turn stats to PATH as JSON: ttft, tok/s, turn time, tokens.")
 OPT_STATS_CSV = Message("Write per-turn stats to PATH as CSV.")
 OPT_EXTRA = Message(
-    "Set a dotted config key for this run, e.g. --extra SUBAGENT_DEPTH_MAX=3. May be repeated. "
-    "Wins over env and all config files.")
+    "Set a setting for this run, e.g. --extra SUBAGENT_DEPTH_MAX=3. May be repeated. "
+    "Wins over env and every jsrc.")
 OPT_PRESET = Message(
     "Layer jsrc.<name> preset files on top of the base config, in order. The last wins. "
     "Comma-list and/or repeatable: --preset fast,debug. Looks for jsrc.<name> beside the global jsrc "
     "and in project .js/. Still below env and --extra.")
 OPT_NO_LOCAL_CONFIG = Message("Ignore project .js/jsrc and .js/jsrc.local.")
-OPT_HOME = Message("Use DIR as the complete js profile; overrides JS_HOME.")
-OPT_NO_GLOBAL_CONFIG = Message("Ignore the platform jsrc.")
+OPT_HOME = Message("Use DIR as the js home, holding all configuration, sessions and state; overrides JS_HOME.")
+OPT_NO_GLOBAL_CONFIG = Message("Ignore the home's jsrc and its presets.")
 OPT_ISOLATE = Message("Isolate config for this run at the nearest project .js/, "
                       "as a .isolate marker there would.")
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
@@ -843,7 +1017,10 @@ ACP_HELP_UNSUPPORTED = Message("Run help separately from --acp.")
 OPT_JSON = Message("Print the completed run or listing as one JSON object.")
 OPT_JSON_STREAM = Message("Stream JSON Lines while the run executes.")
 OPT_LIST_SESSIONS = Message("List saved sessions; requires --json.")
-OPT_LIST_AGENTS = Message("List available agents.")
+OPT_LIST_AGENTS = Message(
+    "List the agents: what each is for, its kind, its layer and whether it works, with the reason when it does not. "
+    "FILTER is comma-separated terms: a kind, which is subagent, chat, benchmark, stage or none; healthy or "
+    "unhealthy; NS: for a namespace; or a glob over names.")
 OPT_LIST_PROVIDERS = Message("List providers; requires --json.")
 OPT_LIST_LOGINS = Message("List saved logins; requires --json.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
@@ -859,7 +1036,7 @@ SWARM_QUIET = Message("Exit 0 when every agent on the bus is asleep with an empt
 SWARM_CELLS = Message("The work board: open and taken tasks first, done ones last.")
 SWARM_POST = Message("Put a task on the work board. A body of - reads stdin.")
 SWARM_RUN = Message("Run every agent in a JSON spec in this one process; events go to stdout.")
-OPT_LIST_MODELS = Message("Print human-readable models for PROVIDER and the exact --model values to pass.")
+OPT_LIST_MODELS = Message("List PROVIDER's models, or every logged-in provider's, with the exact --model value for each.")
 OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now.")
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
@@ -881,6 +1058,10 @@ INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then 
                           "Sessions, logs, logins and everything else stay in the old one.")
 INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory from the scaffold templates.")
 INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a.")
+INIT_OPT_AGENT_KIND = Message(
+    "What the agent is written for, its agent.yaml kind: subagent, delegated to by another agent; "
+    "chat, talking with you; benchmark, run with --bench; or stage, one step of a pipeline.")
+INIT_OPT_AGENT_DESCRIPTION = Message("What the agent is for, in one line: its agent.yaml description.")
 INIT_MADE = Message("Made {made} in {directory}.")
 INIT_MADE_LEFT_ALONE = Message("Made {made} in {directory}; left alone: {kept}.")
 INIT_NOTHING_MADE = Message("Nothing to make in {directory}; already there: {kept}.")
@@ -911,7 +1092,6 @@ INIT_HOME_LIVE = Message("Not moving the home: {reason}.")
 INIT_HOME_HELD = Message("a js process holds it")
 INIT_HOME_CHAT_HELD = Message("chat {chat} is in use")
 INIT_HOME_OPEN_BY = Message("processes {pids} have files in it open")
-INIT_GIT_FAILED = Message("git init failed: {error}")
 INIT_TEMPLATE_MISSING = Message("Scaffold template missing: {path}")
 INIT_AGENT_EXISTS = Message("Agent {agent} already exists at {path}; nothing made.")
 INIT_AGENT_SHADOWS_STOCK = Message("Agent {agent} shadows the stock agent of that name.")
@@ -954,7 +1134,7 @@ BAD_FLAG_VALUE = Message("{flag} {value}: {error}")
 PROMPT_EMPTY = Message("Prompt is empty.")
 TURN_INTERRUPTED = Message("Turn interrupted.")
 TURN_INTERRUPTED_KEPT = Message("Turn interrupted. Partial work kept.")
-TURN_ABORTED = Message("Turn aborted.")
+TURN_ABORTED = Message("Turn cancelled before the model answered; the prompt was dropped.")
 NO_ANSWER = Message("The model returned no answer.")
 CONTINUE_HINT = Message("Continue: {command}")
 
@@ -975,7 +1155,7 @@ STATS_WRITTEN = Message("Stats: {path}")
 COMMIT_TARGET_MISSING = Message("Commit target does not exist: {path}")
 COMMIT_TARGET_NOT_DIR = Message("Commit target is not a directory: {path}")
 GIT_INIT_FAILED = Message("git init failed in {path}: {error}")
-SNAPSHOT_FAILED = Message("Worktree snapshot failed: {error}")
+SNAPSHOT_FAILED = Message("Worktree snapshot not saved, so this commit run has no backup to go back to: {error}")
 SNAPSHOT_SAVED = Message("Worktree snapshot saved: {path}")
 SURVEY_FAILED = Message("Commit survey failed for {path}: {error}")
 SURVEY_EXITED = Message("commit_helper survey exited {code}")
@@ -985,7 +1165,9 @@ SURVEY_EXITED = Message("commit_helper survey exited {code}")
 NO_LOGINS = Message("No providers logged in. Run js --login <provider>.")
 MODEL_LIST_FAILED = Message("{provider}: models not listed: {error}")
 PRESET_NOT_FOUND = Message("--preset {name}: no jsrc.{name}. Looked in {looked}.")
-PRESET_NO_CONFIG_DIRS = Message("--preset {name}: no jsrc.{name}. Every config dir is ignored.")
+PRESET_NO_CONFIG_DIRS = Message(
+    "--preset {name}: nowhere to look for jsrc.{name}: --no-global-config, --no-local-config or an "
+    ".isolate border leaves this run reading neither the home's jsrc nor a project .js/.")
 BINARY_MISSING = Message("{name} not in tools/bin or PATH. {user} uses it. just install provisions it.")
 
 # --- The REPL ----------------------------------------------------------------
@@ -1002,9 +1184,11 @@ QUEUED = Message("Queued. {ahead} ahead.")
 BAD_URL_SPEC = Message("-u: {error}")
 BAD_BASE_URL = Message("JS_BASE_URL: {error}")
 JAIL_REFUSED = Message("{error}")
-LIST_EXCLUSIVE = Message("--list does not combine with run or session options.")
+LIST_EXCLUSIVE = Message(
+    "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
+    "--bench or --target.")
 LAST_WITH_SESSION = Message("--last and --session are mutually exclusive.")
-NO_PREVIOUS_SESSION = Message("No previous session for agent: {agent}")
+NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
 MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")
 FILE_NEEDS_PROMPT_MODE = Message("-f/--file works only with a prompt or a pipe. Use @path in the REPL.")
@@ -1025,7 +1209,7 @@ CLIPBOARD_NO_IMAGE = Message("No image on the clipboard.")
 SESSION_NAME_ABSOLUTE = Message("Session name is not a relative path: {session}")
 SESSION_NAME_REFUSED = Message("Not a session name: {session!r}: {why}")
 SESSION_NAME_NESTED = Message("A new session's name is one directory name, without /: {session}")
-NOT_SAVED_NO_RESUME = Message("Session not saved. Resume unavailable.")
+NOT_SAVED_NO_RESUME = Message("-n: not saved, so this run cannot be resumed.")
 
 # --- REPL startup ------------------------------------------------------------
 
@@ -1051,8 +1235,8 @@ NO_SUCH_AGENT = Message(
 # The turn's own report lines. `label` is "" or the caller's, "Subagent 2: ".
 RUN_LINE = Message("run  {fields}")
 CALL_STATS = Message("{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok  {tps:.1f} tok/s{ttft}{cache}")
-RETRY_BUDGET_EXHAUSTED = Message("Tool-loop retry budget exhausted.")
-MAX_ITERATIONS = Message("Tool loop hit max iterations: {limit}")
+RETRY_BUDGET_EXHAUSTED = Message("Turn stopped: the model call failed on every retry.")
+MAX_ITERATIONS = Message("Turn stopped at TURN_ROUNDS_MAX, {limit} model calls; the next message picks up from there.")
 RESPONSE_INCOMPLETE = Message("Response incomplete: {reason}")
 MAX_OUTPUT_ESCALATED = Message("Reply hit its output cap of {before}; sending again with {after}.")
 MAX_OUTPUT_DEFAULT_ESCALATED = Message("Reply hit the provider's default output cap; sending again with {after}.")
@@ -1069,26 +1253,23 @@ RETRY_COUNTDOWN = Message("Retry {n}/{of} in {seconds:.0f}s")
 FIRST_BYTE_COUNTER = Message("Waiting for first byte {waited}")
 STEERED = Message("Steered.")
 
-# A subagent's run, from launch to end. `kind` is a SUBAGENT_KIND_* entry's
-# words; `route` is provider/model; `effort` the effort its requests send, or
-# SUBAGENT_EFFORT_UNSET's words; `tokens` is "" or SUBAGENT_TOKENS's line;
-# `window` is "", SUBAGENT_WINDOW's or SUBAGENT_NO_WINDOW's words.
-SUBAGENT_STARTED = Message(
-    "Subagent {index} of {total} started: {agent} ({kind})  {route}  effort {effort}  {tools} tools  "
-    "session {session}{window}")
+# A subagent's run, from launch to end. `handle` is its run's path from the
+# chat (`defaultagent-02/coder-01`: coder-01, started by defaultagent-02), or
+# its agent when it is not saved; `position` is "" or SUBAGENT_POSITION's
+# words; `label` says what it is for; `effort` is "" or SUBAGENT_EFFORT's
+# words; `tokens` is "" or SUBAGENT_TOKENS's; `window` is "",
+# SUBAGENT_WINDOW's or SUBAGENT_NO_WINDOW's words.
+SUBAGENT_STARTED = Message("Subagent {name}{position} started: {label}  {model}{effort}{window}")
+SUBAGENT_FINISHED = Message("Subagent {name}{position} {outcome}: {label}  {elapsed}{tokens}")
+SUBAGENT_POSITION = Message(" ({index} of {total})", banner=False)
+SUBAGENT_EFFORT = Message(" effort {effort}", banner=False)
 SUBAGENT_WINDOW = Message("  window {number}", banner=False)
 SUBAGENT_NO_WINDOW = Message("  no window: WINDOW_MAX ({max}) windows are open", banner=False)
-SUBAGENT_FINISHED = Message("Subagent {index} of {total} {outcome}: {agent}  {elapsed}{tokens}")
-SUBAGENT_KIND_TASK = Message("task", banner=False)
-SUBAGENT_KIND_AGENT = Message("named agent", banner=False)
-SUBAGENT_KIND_BACKGROUND = Message("background task", banner=False)
-SUBAGENT_EFFORT_UNSET = Message("unset", banner=False)
-SUBAGENT_SESSION_UNSAVED = Message("unsaved", banner=False)
 SUBAGENT_OUTCOME_OK = Message("ok", banner=False)
 SUBAGENT_OUTCOME_ERROR = Message("error", banner=False)
 SUBAGENT_OUTCOME_CANCELLED = Message("cancelled", banner=False)
 SUBAGENT_TOKENS = Message("  {prompt_tokens:,} tok in  {output_tokens:,} tok out", banner=False)
-FLIGHT_LOG_FAILED = Message("Flight log not written: {error}")
+FLIGHT_LOG_FAILED = Message("Compaction flight log not written; the compaction goes on without it: {error}")
 COMPACTION_FAILED = Message("Compaction failed: {error}")
 
 # --- The network channel -----------------------------------------------------
@@ -1143,7 +1324,7 @@ LOGIN_PICK_SHAPE = Message("Select API shape")
 LOGIN_ASK_CUSTOM_ID = Message("Custom provider id")
 LOGIN_ENV_MODEL = Message("Preferred model from env: {model}")
 LOGIN_ASK_BASE_URL = Message("Base URL")
-LOGIN_ASK_ENV_KEY = Message("Found ENV:{name} {key}. Use it? [y/N]")
+LOGIN_ASK_ENV_KEY = Message("{name} is set in the environment: {key}. Use it? [y/N]")
 LOGIN_ASK_KEY = Message("Enter API key")
 LOGIN_ASK_KEY_OPTIONAL = Message("Enter API key. Enter for none")
 LOGIN_ASK_KEY_KEEP = Message("Enter API key. Enter keeps the saved one")
@@ -1155,7 +1336,7 @@ LOGIN_LISTING_NOT_PROOF = Message("Model listing alone does not prove these cred
 LOGIN_ASK_TEST = Message("[enter] adds without a test. A model number verifies it first. q cancels: ")
 LOGIN_TEST_CHOICES = Message("Enter adds, q cancels, a model number or exact model id tests it.")
 LOGIN_TEST_USER = Message("[user] {prompt}")
-LOGIN_TEST_FAILED = Message("Secondary test failed: {error}")
+LOGIN_TEST_FAILED = Message("Test call to {model} failed: {error}")
 LOGIN_TEST_ANSWER = Message("[assistant] {answer}")
 LOGIN_DETAIL_BASE_URL = Message("Base URL: {url}")
 LOGIN_DETAIL_KEY = Message("API key: {key}")
@@ -1184,7 +1365,8 @@ LOGIN_MODELS = Message("Models")
 LOGIN_REMOVE = Message("Remove provider")
 LOGIN_MANAGE_ONE = Message("Manage {provider}")
 LOGIN_FAILED = Message("Login failed: {error}")
-LOGIN_MODELS_UNREACHABLE = Message("Could not list models: {error}. Saving the server anyway.")
+LOGIN_MODELS_UNREACHABLE = Message(
+    "Could not list models: {error}. Saving the login anyway; Models > Re-fetch lists them once the server answers.")
 LOGIN_DEFAULTS = Message("Defaults")
 LOGIN_DETAIL_DEFAULTS = Message("Defaults: {defaults}")
 LOGIN_EDIT_DEFAULTS = Message("Defaults NAME=value,NAME=value. NAME is one of {names}. Enter keeps saved, - clears")
@@ -1223,10 +1405,130 @@ URLLIB_FALLBACK = Message(
 # --- The home ------------------------------------------------------------------
 
 HOME_OLD_LAYOUT = Message("{home} has sessions in the old layout, which js no longer reads.")
-HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}.")
-HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js no longer reads: {dirs}.")
+HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}. "
+                              "js migrate moves the link there.")
+HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js no longer reads: {dirs}. "
+                               "js migrate --dry-run lists what moving it does, js migrate moves it, "
+                               "and js init -b starts a new home instead.")
+HOME_PREVIOUS_LAYOUT_STOP = Message("Not starting: js reads {home} once it is migrated.")
+# Old-layout directories with files in them, in a home of the current layout.
+HOME_STRAY_DIRS = Message("js starts, but does not read the files in {dirs}: {what} of the layout before etc/ and "
+                          "var/, in a home of the current one. js migrate files them where they go now.")
 PROJECT_OLD_SHAPE = Message("{layer} is in the shape before etc/ and lib/; js does not read its agents, skills, "
-                            "commands or toolbox there.")
+                            "commands or toolbox there. js migrate {project} moves them.")
+INIT_HOME_PREVIOUS_LAYOUT = Message("Not laying out {home}: it is in the layout before etc/ and var/. js migrate "
+                                    "moves it into this one, and js init -b starts a new home instead.")
+
+# --- js migrate ------------------------------------------------------------------
+
+COMMAND_MIGRATE = Message("Move a home or project .js/ of the layout before etc/, lib/ and var/ into this one; "
+                          "--revert puts it back.", banner=False)
+MIGRATE_DESCRIPTION = Message(
+    "Move the js home, or the project .js/ in DIR, from the layout before etc/, lib/ and var/ into the current "
+    "one: every directory by one rename, never a copy, symlinks and hard links as they are; the paths jsrc, "
+    "agent, skill and tool files, chats' workspace records, git worktree pointers and the session index name, "
+    "rewritten to match. Nothing is deleted: what stands in the way is set aside, and the journal in "
+    "var/lib/migrate keeps the plan and each rewritten file as it was. Refused while the home is in use. "
+    "Run it again to finish one that stopped.")
+MIGRATE_OPT_LAYER = Message("A project directory, or its .js/, to migrate instead of the home.")
+MIGRATE_OPT_DRY_RUN = Message("Print every move and rewrite, and what is left as it is, and change nothing.")
+MIGRATE_OPT_REVERT = Message("Undo the last migration of the home or of DIR, last step first.")
+MIGRATE_NOT_A_LAYER = Message("{directory} holds no .js/ to migrate.")
+MIGRATE_CURRENT = Message("{layer} is in the current layout; nothing to move.")
+MIGRATE_DRY_HEAD = Message("Dry run of migrating {layer}; nothing is changed.")
+MIGRATE_HEAD = Message("Migrating {layer}; journal {journal}")
+MIGRATE_WOULD_RESUME = Message("A migration stopped with {count} steps to go; a run finishes it first, from {journal}:")
+MIGRATE_STARTUP_PENDING = Message("Not starting: a migration of {layer} stopped. Run {command} to finish it.")
+MIGRATE_STARTUP_RECOVERY = Message("Not starting: a migration of {layer} needs recovery. {reason}")
+MIGRATE_REVERT_PENDING = Message("Revert of {layer} is unfinished. Run js migrate --revert to continue it.")
+MIGRATE_RESUMING = Message("Finishing the migration that stopped, from {journal}")
+MIGRATE_STEP_MOVE = Message("move     {path}  ->  {target}", banner=False)
+MIGRATE_STEP_MOVE_EMPTY = Message("move     {path}  ->  {target}  in place of the empty one", banner=False)
+MIGRATE_STEP_ASIDE = Message("aside    {path}  ->  {target}", banner=False)
+MIGRATE_STEP_MKDIR = Message("mkdir    {path}", banner=False)
+MIGRATE_STEP_RMDIR = Message("rmdir    {path}", banner=False)
+MIGRATE_STEP_LINK = Message("link     {path} -> {target}", banner=False)
+MIGRATE_STEP_RELINK = Message("relink   {path}: {before}  ->  {target}", banner=False)
+MIGRATE_STEP_REWRITE = Message("rewrite  {path}", banner=False)
+MIGRATE_STEP_EDIT = Message("           {line}: {old}  ->  {new}", banner=False)
+MIGRATE_STEP_INDEX = Message("index    {path}: session paths {before}  ->  {target}", banner=False)
+MIGRATE_STEP_UNKNOWN = Message("{kind}  {path}", banner=False)
+MIGRATE_UNDO = Message("undo     {line}", banner=False)
+MIGRATE_LEFT = Message("left     {path}: {why}", banner=False)
+MIGRATE_BLOCKED = Message("blocked  {path}: {why}", banner=False)
+MIGRATE_WHY_UNKNOWN = Message("not part of either layout; left where it is")
+MIGRATE_WHY_PROJECT_UNKNOWN = Message("js reads nothing of this from a project .js/; left where it is")
+MIGRATE_WHY_MOUNT = Message("a mount point, which a rename cannot move")
+MIGRATE_WHY_DEVICE = Message("on another filesystem than {target}, so a rename cannot move it")
+MIGRATE_WHY_LARGE = Message("larger than {size} bytes, so not searched for old paths")
+MIGRATE_WHY_REFERENCE = Message("line {line} names {reference}, which has no one place now; left as written")
+MIGRATE_WHY_VENV = Message("a Python virtual environment, moved; its scripts name the old path, so build it again")
+MIGRATE_WHY_THEME = Message("fset THEME {name} names a theme in neither etc/themes nor the stock themes")
+MIGRATE_WORKING_IN = Message("processes {pids} are working in it")
+MIGRATE_FAIL_CHANGED = Message("it changed since the plan was made")
+MIGRATE_FAIL_TAKEN = Message("{path} is taken")
+MIGRATE_FAIL_GONE = Message("{path} is gone")
+MIGRATE_FAIL_NOT_EMPTY = Message("{path} is not empty")
+MIGRATE_FAIL_KIND = Message("no such step: {kind}")
+MIGRATE_REWRITE_UNRESOLVED = Message(
+    "The file matches neither version in the plan. Compare it with {backup} before retrying.")
+MIGRATE_INDEX_PATH = Message("The session index path crosses a symlink or leaves the home: {path}.")
+MIGRATE_INDEX_ORPHAN = Message("Set aside {path}: it has no legacy database and would join a different session index.")
+MIGRATE_DESTINATION_DIRECTORY = Message("The destination crosses {path}, which is not a real directory.")
+MIGRATE_RESUME_UNTRACKED = Message(
+    "The journal cannot verify the earlier move to {path}. Run js migrate --revert, "
+    "restoring verified originals where requested, then run js migrate again")
+MIGRATE_PLAN_UNTRACKED = Message(
+    "The journal cannot verify the planned move from {source} to {target}. Run js migrate --revert, "
+    "restoring verified originals where requested, then run js migrate again")
+MIGRATE_MOVE_CHANGED = Message("The file identity at {path} changed. Set the replacement aside and restore the original before retrying")
+MIGRATE_MOVE_UNTRACKED = Message(
+    "The journal cannot verify what moved from {source} to {target}. Set any replacement aside, restore the verified original "
+    "to {source}, then run js migrate --revert before starting a fresh migration")
+MIGRATE_HANDLE_UNAVAILABLE = Message("The filesystem cannot provide a stable file handle for {path}")
+MIGRATE_ASIDE_SOURCE = Message("the displaced entry has no on-disk source to verify")
+MIGRATE_ASIDE_UNTRACKED = Message(
+    "The journal cannot verify displaced data at {path}. Run js migrate --revert and restore verified originals where requested")
+MIGRATE_INDEX_CONTENT_PROOF = Message("the cache is kept byte-for-byte when the filesystem provides content evidence only")
+MIGRATE_FALLBACK_INTERRUPTED = Message(
+    "This filesystem uses directory snapshots. A previous migration attempt may have moved files. "
+    "Run js migrate --revert, restoring verified originals where requested, then run js migrate again")
+MIGRATE_FALLBACK_SEAL_CHANGED = Message(
+    "The directory at {path} no longer matches the completed migration. Restore the verified directory at that path "
+    "before retrying js migrate --revert")
+MIGRATE_FALLBACK_REVERT = Message(
+    "The journal cannot verify the directory at {path}. Compare it with your backup, restore the verified original to "
+    "{source}, and retry js migrate --revert")
+MIGRATE_INDEX_IDENTITY = Message("Left session index {path} as it is because its journal cannot verify the database identity.")
+MIGRATE_INDEX_BACKUP_UNVERIFIED = Message(
+    "The journal cannot verify the database in {backup}. Restore the verified index and its sidecars to {path}, "
+    "then retry with the backup directory empty")
+MIGRATE_INDEX_UNTRACKED = Message("Left session index {path} as it is because its journal has no record of its changes.")
+MIGRATE_INDEX_ASIDE = Message("Set aside the unreadable session index {path} in {backup}: {why}.")
+MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}.")
+MIGRATE_IN_USE = Message("Not migrating {layer}: {reason}.")
+MIGRATE_REFUSED_BLOCKED = Message("Not migrating {layer}: {count} blocked paths are listed above")
+MIGRATE_WOULD_REFUSE = Message("A run now would refuse: {reason}.")
+# The end of a dry run: old-layout paths of the home named outside it.
+MIGRATE_OUTSIDE_HEAD = Message("{count} references outside {layer} name it in the layout before; js migrate changes "
+                               "nothing outside the home, so each needs an edit there (MIGRATE_SCRIPT_DIRS and "
+                               "MIGRATE_INSTRUCTION_FILES say where it looks):")
+MIGRATE_OUTSIDE_REFERENCE = Message("{path}:{line}: {old} is {new} now", banner=False)
+MIGRATE_OUTSIDE_REFERENCE_UNMAPPED = Message("{path}:{line}: {old}, which the current layout has no place for",
+                                             banner=False)
+MIGRATE_OUTSIDE_NONE = Message("No script or instruction file outside {layer} names it in the layout before "
+                               "(MIGRATE_SCRIPT_DIRS, MIGRATE_INSTRUCTION_FILES).")
+MIGRATE_DRY_SUMMARY = Message("Would make {moves} moves and set {asides} aside, {rewrites} rewrites, {relinks} "
+                              "relinks and {others} other steps; {left} left as they are, {blocked} blocked.")
+MIGRATE_DONE = Message("Migrated {layer}: {moves} moves, {asides} set aside, {rewrites} rewrites, {relinks} "
+                       "relinks, {others} other steps. The journal, with what was set aside and each rewritten "
+                       "file as it was, is {journal}; js migrate --revert puts it back.")
+MIGRATE_AGAIN = Message("{layer} still has something of the layout before, which came while it moved; "
+                        "js migrate again places it.")
+MIGRATE_NOTHING_TO_REVERT = Message("No migration of {layer} to revert.")
+MIGRATE_REVERT_DRY_HEAD = Message("Dry run of reverting the migration of {layer} in {journal}; nothing is changed.")
+MIGRATE_UNDO_LEFT = Message("Left {path}: {why}.")
+MIGRATE_REVERTED = Message("Reverted the migration of {layer} in {journal}; {left} steps left as they are.")
 ROTATE_OLD_LAYOUT = Message("Not rotating: {home} is in a layout js no longer reads, which js leaves as it is.")
 CLEANUP_RUNNING = Message("Another js cleanup is still running on {area}")
 CLEANUP_OLD_LAYOUT = Message("Not cleaning {directory}: {home} is in a layout js no longer reads, which js leaves as it is.")
@@ -1265,6 +1567,45 @@ ROTATE_SKIP_CONFLICT = Message("its archive {archive} holds other bytes", banner
 RESTORE_WOULD = Message("{size:>10}  {path}", banner=False)
 RESTORE_DRY_SUMMARY = Message("Would restore {files} files, {size} archived.")
 RESTORE_SUMMARY = Message("Restored {files} files, {size} in all.")
+# `js expand`.
+EXPAND_DESCRIPTION = Message(
+    "Expand prompt files the way a run does and print what the model would be sent; no model is "
+    "called and nothing is saved. With FILE, each file is read as its name makes it and expanded "
+    "with the run's built-ins, environment, directory and INLINE_CODE. With no FILE and nothing "
+    "piped in, the agent's whole system prompt is assembled and expanded, in the order it is sent. "
+    "Code directives run, as they do in a run.")
+EXPAND_OPT_FILE = Message("A prompt file to expand; - reads stdin. A file in an agent's directory is "
+                          "expanded as that agent's.")
+EXPAND_OPT_SESSION = Message("Expand as a resume of saved session NAME: its built-ins, its model, and "
+                             "its recorded system prompt when it has one.")
+EXPAND_OPT_PROMPT = Message("The run's -p text: the PROMPT built-in of user files, sent as the last "
+                            "turn under --messages. Implies --mode headless.")
+EXPAND_OPT_MODE = Message("Expand as the REPL or as a -p run starts: sets JS_MODE, and whether a jsrc "
+                          "MODEL keeps agent.yaml's model out. repl by default, headless with -p.")
+EXPAND_OPT_MESSAGES = Message("After the system prompt, the agent's message files as the turns they send.")
+EXPAND_OPT_TRACE = Message("Show where each part came from and every directive: what it produced, "
+                           "why it produced nothing, its exit and stderr, and its time.")
+EXPAND_OPT_JSON = Message("Print one JSON object: the text, each part and its directives.")
+EXPAND_STDIN = Message("stdin", banner=False)
+EXPAND_PROMPT_ORIGIN = Message("-p", banner=False)
+EXPAND_RECORDED_ORIGIN = Message("recorded in session {session}", banner=False)
+EXPAND_SECTION = Message("── {role} {origin}", banner=False)
+EXPAND_DIRECTIVE = Message("  {line:>5}  {status:<7}  {seconds:>8}  {source}{detail}", banner=False)
+EXPAND_DETAIL_BYTES = Message("  {bytes} bytes", banner=False)
+EXPAND_DETAIL_EXIT = Message("  exit {code}: {stderr}", banner=False)
+EXPAND_DETAIL_EXIT_SILENT = Message("  exit {code}, no stderr", banner=False)
+EXPAND_DETAIL_REASON = Message("  {reason}", banner=False)
+EXPAND_DETAIL_UNKNOWN = Message("  stayed literal in its body: {names}", banner=False)
+EXPAND_TRACE_TOTAL = Message("Directives: {count}, {seconds} in all", banner=False)
+EXPAND_TURN_PASS = Message("Ends on %%PASS%%: nothing of this file is sent; the next exchange follows.", banner=False)
+EXPAND_TURN_ENDS = Message("Ends on %%{word}%%: nothing of this file is sent, and the exchanges end here.",
+                           banner=False)
+EXPAND_TURN_ANSWERED = Message("No agent file pairs with this one: the model answers it, so what follows "
+                               "depends on that answer.", banner=False)
+EXPAND_RECORDED_NOTE = Message("The session sends the system prompt it recorded, not the agent's files.",
+                               banner=False)
+EXPAND_HAS_MESSAGES = Message("Session {session} has messages: its agent's message files are not sent again.")
+EXPAND_NOT_A_FILE = Message("No such file: {path}")
 # `js rotate`.
 ROTATE_DESCRIPTION = Message("Move sessions and logs not modified in AGE to ~/.js/var/archive, compressed one file "
                              "per original; with --restore, put archived files back. Rotated sessions are still "
@@ -1326,17 +1667,24 @@ EXIT_ARMED = Message("Press {key} again to exit", banner=False)
 
 TOOLSTATS_NO_SESSION = Message("toolstats: no session found.")
 TOOLDIAG_NO_TOOLS = Message("tooldiag: the surface matched no tools.")
-AGENT_DIR_UNREADABLE = Message("Agent dir {path} unreadable: {error}. Skipped.")
+AGENT_DIR_UNREADABLE = Message("Agent directory {path} not read: {error}. Its agents are left out.")
 AGENT_NAME_IS_TOOL = Message("Agent {agent!r}: name collides with a builtin tool. Not exposed as a tool. Rename {root}/{agent}.")
-AGENT_TOOL_COLLISION = Message("Use task with agent_id={agent!r}. Another tool or agent uses the same tool name {tool!r}.")
-AGENT_TOOL_NAME_TOO_LONG = Message("Use task with agent_id={agent!r}. The tool name {tool!r} exceeds 64 characters.")
-TOOL_ENTRY_UNMATCHED = Message("Tool entry {entry!r} matched no tool. Ignored.")
-TOOL_ENTRY_UNMATCHED_FOR = Message("Tool entry {entry!r} for agent {agent!r} matched no tool. Ignored.")
-TOOL_PROFILE_LEAVES_NO_TOOLS = Message("Tool profile {match!r} leaves no tools. Ignored.")
-DESCRIPTION_PROBLEM = Message("description: {problem}")
-DESCRIPTION_NESTED_BLOCK = Message("{label}nested {{{{#if}}}}/{{{{#unless}}}} block is unsupported. Kept as written.")
-DESCRIPTION_BLOCK_NAMES_NO_TOOL = Message("{label}conditional block names no tool. Kept as written.")
-DESCRIPTION_UNBALANCED = Message("{label}unbalanced {{{{#if}}}}/{{{{#unless}}}} tag. Kept as written.")
+AGENT_TOOL_COLLISION = Message(
+    "Agent {agent!r} is not offered as tool {tool!r}: another tool or agent has that name. "
+    "task with agent_id={agent!r} still runs it.")
+AGENT_TOOL_NAME_TOO_LONG = Message(
+    "Agent {agent!r} is not offered as a tool: its tool name {tool!r} is over 64 characters. "
+    "task with agent_id={agent!r} still runs it.")
+TOOL_ENTRY_UNMATCHED = Message("Tool entry {entry!r} in {where} names no tool; ignored.")
+TOOL_PROFILE_LEAVES_NO_TOOLS = Message("The tool profile for models matching {match} leaves no tools, so it is ignored.")
+DESCRIPTION_PROBLEM = Message("{problem}")
+# `label` is "Tool description NAME: " or "A tool description: ".
+DESCRIPTION_NESTED_BLOCK = Message(
+    "{label}a nested {{{{#if}}}}/{{{{#unless}}}} block is not supported; the model sees it as written.")
+DESCRIPTION_BLOCK_NAMES_NO_TOOL = Message(
+    "{label}a {{{{#if}}}}/{{{{#unless}}}} block names no tool; the model sees it as written.")
+DESCRIPTION_UNBALANCED = Message(
+    "{label}an {{{{#if}}}}/{{{{#unless}}}} tag has no partner; the model sees it as written.")
 SKILL_SKIPPED = Message("Skill {path} skipped: {error}")
 SKILL_DUPLICATE = Message("Skill {path} skipped: {root} already has a skill named {name!r} at {prior}")
 SKILL_OVERRIDES = Message("Skill {name!r} at {path} is used in place of {prior}")
@@ -1355,36 +1703,40 @@ DIRECTIVE_TIMED_OUT = Message("{label}: timed out after {seconds}s")
 DIRECTIVE_EXITED = Message("{label}: exited {code}: {stderr}")
 DIRECTIVE_EXITED_SILENT = Message("{label}: exited {code}. No stderr")
 DIRECTIVE_EXITED_OUTPUT_USED = Message("{label}: exited {code}. Its output was used")
-FLIGHT_AUTOLOG_FAILED = Message("Flight autolog not written: {error}. Flight {path}")
+FLIGHT_AUTOLOG_FAILED = Message("Compaction not noted in the chat's debug.log: {error}. Its flight log is {path}.")
 FLIGHT_NOTICE = Message("Compaction {stage} {id}: operation={operation} {detail} flight={path}")
 
 # --- Settings verbs ----------------------------------------------------------
 
-UNKNOWN_SETTING = Message("Unknown setting: {key}")
+UNKNOWN_SETTING = Message("Unknown setting: {key}. /set lists them.")
 EXTRA_UNKNOWN_SETTING = Message("--extra: unknown setting: {key}")
 SETTING_IS = Message("The value of {key} is: {value}")
 SETTING_CHANGED = Message("Value of {key} changed to: {value}")
+SETTING_LATER_AGENTS = Message("{key} reaches the main agent's next turn and agents started from now on; subagents already running keep the value they started with ({count} running).")
+SETTING_NEXT_TURN = Message("{key} reaches each running subagent at its next turn ({count} running).")
 SETTING_ROW = Message("{key} {value}")
 SETTING_LIVE = Message("{line}  live: {source}", banner=False)
 NO_EVENT_HANDLERS = Message("No event handlers.")
 ON_NEEDS_TWO = Message("on needs an event and a handler.")
 ON_HANDLER_NEEDS_REPL = Message("on {event}: {command} needs the REPL and does not run outside it.")
 SET_NEEDS_TWO = Message("set needs a key and a value: {line!r}")
-EXPECTED_ONE_OF = Message("expected {choices}")
+EXPECTED_CHOICE = Message("{value!r} is not a choice; nearest: {nearest}")
 EXPECTED_COLOUR = Message("expected a #rrggbb colour, got {value!r}")
 EXPECTED_COLOUR_VALUE = Message("expected #rrggbb, a palette slot 00-98 or $NAME, several joined by |, got {value!r}")
 EXPECTED_KEY = Message("expected prompt_toolkit key names such as c-v or escape v, got {value!r}")
 EXPECTED_URL = Message("expected a URL starting with http:// or https://, got {value!r}")
 EXPECTED_INTEGER = Message("expected an integer")
-EXPECTED_LEVEL = Message("expected an integer from 0 to 3")
-EXPECTED_POSITIVE_INTEGER = Message("expected an integer >= 1")
-EXPECTED_NONNEGATIVE_INTEGER = Message("expected an integer >= 0")
 EXPECTED_NUMBER = Message("expected a number")
-EXPECTED_NONNEGATIVE_NUMBER = Message("expected a number >= 0")
-EXPECTED_POSITIVE_NUMBER = Message("expected a number > 0")
 EXPECTED_FINITE_NUMBER = Message("expected a finite number")
-EXPECTED_RANGE = Message("expected a number from {low} to {high}")
-EXPECTED_AT_LEAST = Message("expected a number >= {low}")
+# A number outside its bound; {bound} is one of the BOUND_* below.
+EXPECTED_BOUND = Message("expected {bound}")
+VALUE_INTEGER = Message("an integer", banner=False)
+VALUE_NUMBER = Message("a number", banner=False)
+BOUND_AT_LEAST = Message("{kind} >= {low}", banner=False)
+BOUND_AT_MOST = Message("{kind} <= {high}", banner=False)
+BOUND_ABOVE = Message("{kind} > {low}", banner=False)
+BOUND_FROM_TO = Message("{kind} from {low} to {high}", banner=False)
+BOUND_ABOVE_AT_MOST = Message("{kind} > {low} and <= {high}", banner=False)
 EXPECTED_JSON = Message("expected a JSON value")
 EXPECTED_JSON_OBJECT = Message("expected a JSON object")
 EXPECTED_ENV_NAMES = Message("expected a JSON list of non-empty environment-variable names")
@@ -1394,6 +1746,7 @@ EXPECTED_EFFORT_WORD = Message("expected one word, got {value!r}")
 EXPECTED_TEMPLATE_KWARGS = Message("expected key=value entries split by ',', got {entry!r}")
 TEMPLATE_KWARGS_TWICE = Message("{key!r} is given twice")
 EXPECTED_STRING_LIST = Message("expected a JSON list of strings")
+EXPECTED_ANSWER_EXITS = Message('expected a JSON object of commands to exits and what each means, as {{"rg": {{"1": "no match"}}}}')
 EXPECTED_ALIAS_PROFILES = Message("expected profiles with match and aliases")
 EXPECTED_NONEMPTY_ALIASES = Message("expected non-empty aliases")
 EXPECTED_NONEMPTY_MATCH = Message("expected non-empty match values")
@@ -1404,12 +1757,58 @@ EXTRA_NOT_KEY_VALUE = Message("--extra expects KEY=VALUE. Got {arg!r}")
 EXTRA_EMPTY_KEY = Message("--extra key is empty: {arg!r}")
 EXTRA_EMPTY_VALUE = Message("--extra value is empty: {arg!r}")
 EXTRA_BAD_VALUE = Message("--extra {key}: {error}")
-UNKNOWN_PROVIDER_ID = Message("unknown provider id: {provider!r}. Pick a known id or add a custom one with js --login.")
+UNKNOWN_PROVIDER_ID = Message("unknown provider id: {provider!r}; nearest: {nearest}. Pick a known id or add a custom one with js --login.")
+
+# --- What a setting or /fset entry takes (js/setting_choices.py) --------------
+
+# One line of the list `/set NAME`, `/fset NAME` and `/show NAME` print
+# under the value.
+CHOICES_LINE = Message("  {text}", banner=False)
+# The headings of that list.
+CHOICES_ALL = Message("choices", banner=False)
+CHOICES_KNOWN = Message("known (any other word is taken too)", banner=False)
+CHOICES_TAKES = Message("takes", banner=False)
+CHOICES_DARK = Message("dark background", banner=False)
+CHOICES_LIGHT = Message("light background", banner=False)
+# Where /help says the choices come from.
+HELP_CHOICES_FROM = Message("Choices, from {source}:", banner=False)
+HELP_CHOICES = Message("Choices:", banner=False)
+CHOICES_FROM_PYGMENTS = Message("the Pygments styles installed, by the style's background colour", banner=False)
+CHOICES_FROM_THEMES = Message("the theme files in {searched}", banner=False)
+CHOICES_FROM_PROVIDERS = Message("the provider table and the saved logins", banner=False)
+# What each value of a setting does.
+CHOICE_NO_THEME = Message("no theme: the palette is js/fset's", banner=False)
+CHOICE_STEER_NOW = Message("joins the running turn at its next tool boundary", banner=False)
+CHOICE_STEER_BATCH = Message("every line typed during the turn is one message after it", banner=False)
+CHOICE_STEER_ONE = Message("each line is its own turn, in order", banner=False)
+CHOICE_HISTORY_LAST = Message("every prompt, newest first", banner=False)
+CHOICE_HISTORY_CWD = Message("this directory's prompts first, then the rest", banner=False)
+CHOICE_WINDOW_CLOSE_ENDED = Message("a window closes once its agent has ended and it is off screen", banner=False)
+CHOICE_WINDOW_CLOSE_SEEN = Message("it waits until its output has been on screen too", banner=False)
+CHOICE_WINDOW_CLOSE_NEVER = Message("it closes only by hand, or for a new window", banner=False)
+CHOICE_KERNEL_QUIET = Message("errors and interrupts only", banner=False)
+CHOICE_KERNEL_NORMAL = Message("code, output, timing, namespace", banner=False)
+CHOICE_KERNEL_VERBOSE = Message("stdout, stderr and display apart, kernel lifecycle, toolbox activity", banner=False)
+CHOICE_BENCH_OFF = Message("the run's directory", banner=False)
+CHOICE_BENCH_RUN = Message("a new directory for the run, shared by its benchmarks", banner=False)
+CHOICE_BENCH_BENCHMARK = Message("a new directory for each benchmark", banner=False)
+CHOICE_REASONING_0 = Message("hidden", banner=False)
+CHOICE_REASONING_1 = Message("streams, then folds to a token count when the answer starts", banner=False)
+CHOICE_REASONING_2 = Message("stays visible", banner=False)
+CHOICE_REASONING_3 = Message("stays visible, with the provider's token count", banner=False)
+CHOICE_NET_0 = Message("nothing", banner=False)
+CHOICE_NET_1 = Message("failures and what changes the session", banner=False)
+CHOICE_NET_2 = Message("also prompt cache breaks", banner=False)
+CHOICE_NET_3 = Message("also every request's connection, catalog refreshes, stream stats", banner=False)
+CHOICE_TOOLS_0 = Message("nothing", banner=False)
+CHOICE_TOOLS_1 = Message("what matters: quiet calls fold into one row per tool", banner=False)
+CHOICE_TOOLS_2 = Message("every call, with the first TOOLS_PREVIEW_LINES result lines", banner=False)
+CHOICE_TOOLS_3 = Message("every call whole", banner=False)
 
 # --- Provider failures -------------------------------------------------------
 
 # Raised as exception text and shown through FAILED.
-NO_PROVIDER_SET = Message("No provider set.")
+NO_PROVIDER_SET = Message("No provider set: prefix the model with one, as provider/model, set PROVIDER, or run js --login.")
 PROVIDER_NOT_LOGGED_IN = Message(
     "Provider {provider!r} is not logged in. Run `js --login {provider}`. `js --list-models` lists what is runnable.")
 MODEL_UNCONFIGURED = Message(
@@ -1473,6 +1872,8 @@ STATUS_COST = Message("{cost}", banner=False)
 STATUS_COMPACTING = Message("compacting", banner=False)
 STATUS_WINDOW = Message("[{number}]", banner=False)
 STATUS_ACTIVITY = Message("[Act: {numbers}]", banner=False)
+# The head of a long activity list and how many windows the rest names.
+STATUS_ACTIVITY_MORE = Message("{numbers} +{more}", banner=False)
 
 # --- Reasoning ---------------------------------------------------------------
 
@@ -1503,10 +1904,10 @@ KERNEL_STOPPED = Message("SIGINT sent. Namespace intact.")
 KERNEL_PANEL_TITLE = Message("Kernel cell {cell}")
 KERNEL_STARTED = Message("Kernel started in {cwd}")
 KERNEL_RESTARTED = Message("Kernel restarted. Namespace cleared.")
-DEFAULTS_MISSING = Message("Defaults file missing: {path}")
+DEFAULTS_MISSING = Message("Stock settings file {path} is missing or unreadable, so js cannot start; restore it in the js checkout.")
 DEFAULTS_NOT_A_SET_LINE = Message("not a set line")
 DEFAULTS_BAD_LINE = Message("{location}: {error}")
-DEFAULTS_UNLISTED = Message("{path}: no line for {keys}")
+DEFAULTS_UNLISTED = Message("{path} has no line for {keys}; every registered setting needs its default there.")
 
 # --- The model picker --------------------------------------------------------
 
@@ -1584,6 +1985,98 @@ SESSIONS_SWITCHING = Message("Switching to session {name} in {dir}")
 SESSIONS_DIR_GONE = Message("The session's directory {dir} is gone. Resuming in {cwd}.")
 SESSIONS_BRANCHED = Message("Branched {parent} at {point} into {name}")
 
+# --- The demo (/demo, js demo) --------------------------------------
+
+# A group's heading, a section's under it, and the label over one sample.
+DEMO_GROUP = Message("━━ {group} ━━ {about}", banner=False)
+DEMO_SECTION = Message("── {title}", banner=False)
+DEMO_ITEM = Message("{label}", banner=False)
+DEMO_HINT = Message("PgUp/PgDn page, ^O unfolds, a group name shows one group, all shows every group, "
+                    "q closes. /fset and /set redraw it.")
+DEMO_UNKNOWN_GROUP = Message("No demo group {group}. Groups: {groups}")
+DEMO_OPT_GROUPS = Message("The groups to draw, in the demo's order; all of them by default: {groups}.")
+DEMO_OPT_OUTPUT = Message("Write it to FILE with its colours kept, whatever FILE is; - is stdout.")
+DEMO_OPT_WIDTH = Message("Draw it N columns wide; the terminal's width by default.")
+DEMO_OPT_THEME = Message("Draw it in theme NAME, as fset THEME NAME would.")
+DEMO_WROTE = Message("Demo written to {path}: {lines} lines. less -R shows its colours.")
+DEMO_WINDOW = Message("the demo", banner=False)
+DEMO_WINDOW_SHOWS = Message("showing {groups}", banner=False)
+DEMO_ABOUT_CONVERSATION = Message("a user line, an answer in every Markdown element, reasoning, steering",
+                                  banner=False)
+DEMO_ABOUT_TOOLS = Message("every tool at each TOOLS_DISPLAY level, each state, folds, diffs, the kernel",
+                           banner=False)
+DEMO_ABOUT_NOTICES = Message("every *** line: subagents, compaction, retries, usage, then every message",
+                             banner=False)
+DEMO_ABOUT_CHROME = Message("the status bar, a split screen, the window list, keys and help, the agents pane, "
+                            "the spinner, the pickers",
+                            banner=False)
+DEMO_ABOUT_COLORS = Message("each COLOR_* entry and palette slot drawn in itself, the display settings",
+                            banner=False)
+DEMO_USER = Message("user lines", banner=False)
+DEMO_ANSWER = Message("an answer, MARKDOWN on", banner=False)
+DEMO_ANSWER_PLAIN = Message("an answer, MARKDOWN off", banner=False)
+DEMO_REASONING = Message("reasoning at REASONING_DISPLAY {level}", banner=False)
+DEMO_STEERED = Message("a line typed during a turn, steering it", banner=False)
+DEMO_TOOLS_EVERY = Message("every tool at TOOLS_DISPLAY {level}", banner=False)
+DEMO_TOOLS_STATES = Message("each state at TOOLS_DISPLAY {level}", banner=False)
+DEMO_TOOLS_QUIET = Message("quiet calls folded to one row a tool, at TOOLS_DISPLAY 1", banner=False)
+DEMO_TOOLS_LONG = Message("a long result folded, at TOOLS_DISPLAY {level}", banner=False)
+DEMO_TOOLS_NONE = Message("TOOLS_DISPLAY 0 draws no exchange at all.", banner=False)
+DEMO_KERNEL = Message("the kernel at KERNEL_VERBOSITY {verbosity}", banner=False)
+DEMO_STATE_LIVE = Message("running, its output live", banner=False)
+DEMO_STATE_OK = Message("ok", banner=False)
+DEMO_STATE_NO = Message("an answer of no: the command worked and its exit says no", banner=False)
+DEMO_STATE_FAILED = Message("failed", banner=False)
+DEMO_STATE_TRIES = Message("failed, with tries left", banner=False)
+DEMO_STATE_CANCELLED = Message("cancelled: the turn interrupted, its command killed", banner=False)
+DEMO_STATE_REFUSED = Message("refused before running", banner=False)
+DEMO_STATE_TIMED_OUT = Message("timed out", banner=False)
+DEMO_STATE_HANDLE = Message("still running: a handle back", banner=False)
+DEMO_STATE_MALFORMED = Message("arguments that are not JSON", banner=False)
+DEMO_STATE_IMAGE = Message("an image result", banner=False)
+DEMO_STATE_AGENT = Message("a subagent call still running", banner=False)
+DEMO_KINDS = Message("*** lines: info, warning, error", banner=False)
+DEMO_RUN_LINE = Message("the run line", banner=False)
+DEMO_SUBAGENTS = Message("subagents starting and ending", banner=False)
+DEMO_SUBAGENT_ONE = Message("one subagent, in a window", banner=False)
+DEMO_SUBAGENT_FAN_OUT = Message("a fan-out of three: only the first to find no window free says so", banner=False)
+DEMO_SUBAGENT_NESTED = Message("a subagent a subagent started, named by its run's path", banner=False)
+DEMO_SUBAGENT_ENDS = Message("their ends: ok, error, cancelled, one that made no model call", banner=False)
+DEMO_COMPACTION = Message("compaction", banner=False)
+DEMO_NETWORK = Message("retries and the network", banner=False)
+DEMO_NET_LEVEL = Message("lines NET_DISPLAY {level} and up shows", banner=False)
+DEMO_RETRIES = Message("retries, a repeated outage folded into one line, a recovery", banner=False)
+DEMO_USAGE = Message("usage", banner=False)
+DEMO_CONTINUE = Message("the Continue and Resume lines", banner=False)
+DEMO_BACKGROUND = Message("a background task's result arriving", banner=False)
+DEMO_ENTRIES = Message("every message: {section}", banner=False)
+DEMO_STATUS = Message("the status bar and the input line", banner=False)
+DEMO_BAR_IDLE = Message("idle", banner=False)
+DEMO_BAR_TURN = Message("a turn streaming", banner=False)
+DEMO_BAR_TOOL = Message("tools running", banner=False)
+DEMO_BAR_COMPACTING = Message("compacting", banner=False)
+DEMO_BAR_FIRST_BYTE = Message("waiting for the first byte", banner=False)
+DEMO_BAR_RETRY = Message("waiting to retry", banner=False)
+DEMO_BAR_WINDOWS = Message("in window 2, window 3 with output not seen", banner=False)
+DEMO_BAR_WARM = Message("idle, the cache kept warm, a session spend", banner=False)
+DEMO_BAR_NARROW = Message("too narrow for every field", banner=False)
+DEMO_SPINNER = Message("the spinner, SPINNER_FRAMES", banner=False)
+DEMO_SPLIT = Message("a split screen: five windows, two on screen", banner=False)
+DEMO_WINDOW_LIST = Message("/window list: the tree of who started whom", banner=False)
+DEMO_WINDOW_CLOSED = Message("/window closed", banner=False)
+DEMO_WINDOW_KEYS = Message("/window keys", banner=False)
+DEMO_WINDOW_HELP = Message("/window help, and /window help OP", banner=False)
+DEMO_AGENTS = Message("the agents pane, /agents: the subagent tree", banner=False)
+DEMO_AGENTS_HELP = Message("the agents pane with its keys, ?", banner=False)
+DEMO_PICKER_SKILLS = Message("the skill picker, /skills", banner=False)
+DEMO_PICKER_MODELS = Message("the model picker, /pick-model", banner=False)
+DEMO_PICKER_SESSIONS = Message("the session picker, /session", banner=False)
+DEMO_THEME = Message("THEME {theme}  CODE_STYLE {style}  HOST_COLOR {host}", banner=False)
+DEMO_ROLES = Message("COLOR_* entries", banner=False)
+DEMO_PALETTE = Message("palette slots", banner=False)
+DEMO_UNSET = Message("the terminal's own", banner=False)
+DEMO_SETTINGS = Message("the display settings this is drawn under", banner=False)
+
 # --- The commit helper ---------------------------------------------------------
 
 # `python -m js.commit_helper` prints these with .text(): the commit agent reads
@@ -1643,10 +2136,10 @@ COMMITTED = Message("Committed.")
 
 # --- /fset ---------------------------------------------------------------------
 
-FSET_UNKNOWN = Message("Unknown /fset entry: {name}")
+FSET_UNKNOWN = Message("Unknown /fset entry: {name}. /fset lists them.")
 # A refusal of a value for NAME, the reason worded by its own format.
 FSET_REFUSED = Message("{name}: {error}")
-FSET_NO_CODE_STYLE = Message("no Pygments style {value!r}")
+FSET_NO_THEME = Message("{error}; searched {searched}")
 FSET_MARK_MODIFIER = Message("a mark takes no variation selector or skin-tone modifier")
 FSET_THEME_NOT_PALETTE = Message("{path}: {name} is not a palette slot's #rrggbb; a theme sets PALETTE_00 to PALETTE_98")
 FSET_BAD_CODE = Message("{code!r} is not a format code: a format takes %Cnn, %C, %G, %%, $N, $N-, $* and $$")
@@ -1731,13 +2224,13 @@ LOOP_UNLIMITED = "unlimited"
 
 LOOP_ATTEMPT = Message("\n=== js loop attempt {attempts}, completed {completed}/{value} ===", banner=False)
 
-LOOP_CHILD_STOPPED = Message("STOP: child exited {code}; {completed} turns completed.", banner=False)
+LOOP_CHILD_STOPPED = Message("STOP: the js run exited {code}; {completed} turns completed.", banner=False)
 
-LOOP_CHILD_RETRY = "Child exited {code}; retrying in {delay}s ({failures}/{failure_limit} consecutive failures)."
+LOOP_CHILD_RETRY = "The js run exited {code}, {failures} of {failure_limit} failures in a row; retrying in {delay}s."
 
 EXCHANGE_CONTROL_WORD = Message("user file {number}: {word}", banner=False)
 
-LOOP_STOPPED = Message("Stopped by operator; owned child has exited.", banner=False)
+LOOP_STOPPED = Message("Stopped by ^C; the js run it started has exited.", banner=False)
 
 DIRECTIVE_FENCED_DIRECTIVE_BODY_CARRIES_A_LINE_THE = Message("fenced directive body carries a ``` line; the closing fence is ambiguous, so the directive is not run - indent the nested fence four spaces or split the directives", banner=False)
 
@@ -1842,9 +2335,20 @@ KEY_ACTION_WINDOW_PREVIOUS = Message("Show the previous window.", banner=False)
 
 KEY_ACTION_WINDOW_BACK = Message("Go back to the window that was current before this one.", banner=False)
 
+KEY_ACTION_WINDOW_ACTIVE = Message("Show the next window with output not yet seen.", banner=False)
+
+KEY_ACTION_WINDOW_UP = Message("Show the window of the agent that started this one.", banner=False)
+
+KEY_ACTION_WINDOW_GOTO = Message("Start /window on the input line, to go to a window by number or name.", banner=False)
+
+KEY_ACTION_WINDOW_LIST = Message("List every window and its state.", banner=False)
+
+KEY_ACTION_WINDOW_KEYS = Message("List every window key and /window op.", banner=False)
+
 KEY_ACTION_WINDOW_HIDE = Message("Hide the current window from a split screen.", banner=False)
 
 KEY_ACTION_WINDOW_KILL = Message("Kill the current window and stop what runs in it.", banner=False)
+KEY_ACTION_AGENTS = Message("Bring up the agents view, or move between it and the input line.", banner=False)
 
 KEY_CONTROL_PREFIX = Message("Ctrl-", banner=False)
 
@@ -1871,8 +2375,6 @@ CONFIG_AGENT_ID_MUST_CONTAIN_ONLY_LETTERS_NUMBERS = "each colon-separated part o
 CONFIG_SESSION_PATH_MUST_BE_AN_EXISTING_JSONL = "session path must be an existing .jsonl file: {session}"
 
 CONFIG_SESSION_PATH_MUST_BE_INSIDE = "session path must be inside {root}: {session}"
-
-CONFIG_SESSION_PATH_MUST_BE_INSIDE_273 = "session path must be inside {sessions_dir}: {session}"
 
 CONFIG_SESSION_PATH_MUST_BE_A_JSONL_FILE = "session path must be a .jsonl file: {session}"
 
@@ -1940,7 +2442,7 @@ LOGIN_SOURCE_ENVIRONMENT = Message("env", banner=False)
 
 LOGIN_SOURCE_REGISTRY = Message("registry", banner=False)
 
-LOGIN_PICKER_NEEDS_AN_INTERACTIVE_TERMINAL_STDIN_AND_STDOUT = "needs an interactive terminal (stdin and stdout must be a TTY)"
+LOGIN_PICKER_NEEDS_AN_INTERACTIVE_TERMINAL_STDIN_AND_STDOUT = "the login picker needs a terminal on stdin and stdout; run js --login from one"
 
 
 PROVIDER_ENDPOINT_PROVIDER_HAS_NO_BASE_URL_CONFIGURED_REFUSING = "provider {id!r} has no base URL configured; refusing to fall back to the {sdk!r} SDK default endpoint and credentials. Run `js --login {id2}` or {hint}."
@@ -2062,6 +2564,51 @@ MODEL_PROFILE_PROMPT = "prompt in {where}: {error}"
 
 AGENT_MANIFEST_UNKNOWN_KEY_S_IN_ALLOWED = "unknown key(s) {value} in {manifest_path}; allowed: {value2}"
 
+CATALOG_EMPTY = "the directory is empty"
+
+CATALOG_NO_PROMPT = "no prompt: js reads prompt text from files named *prompt.md, such as 01-prompt.md"
+
+CATALOG_NO_PROMPT_UNREAD = "no prompt: js reads prompt text from files named *prompt.md; not read: {files}"
+
+CATALOG_PROMPT_EMPTY = "no prompt: {files} holds no text"
+
+CATALOG_LINK_MISSING = "{name} links to {target}, which does not exist"
+
+CATALOG_UNREADABLE = "unreadable: {error}"
+
+CATALOG_MODEL_UNROUTED = "model {model}: {error}"
+
+CATALOG_MODEL_NO_PROVIDER = "model {model} names no provider and none is configured"
+
+CATALOG_MODEL_UNLISTED = "model {model} goes to {provider}, which does not list {model_id}; `js --list-models {provider}` lists what it serves"
+
+CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider} is cached; `js --list-models {provider}` fetches it"
+
+CATALOG_TOOL_UNMATCHED = "tool entry {entry} matches no tool"
+
+CATALOG_TOOL_KIND = "tool entry {entry} runs agent {agent}, a {kind} agent, not a subagent"
+
+CATALOG_KIND_WITHOUT_BENCHMARKS = "kind is benchmark, but no *benchmark.md file holds a benchmark"
+
+CATALOG_NETWORK_MOUNT = "links into a network mount, so it is not read"
+
+CATALOG_HEADINGS = Message("NAME KIND LAYER HEALTH DESCRIPTION", banner=False)
+
+CATALOG_HEALTHY = Message("ok", banner=False)
+
+CATALOG_UNHEALTHY = Message("unhealthy", banner=False)
+
+CATALOG_NAMESPACE = Message("{namespace}: ({count})", banner=False)
+
+CATALOG_SUMMARY = Message(
+    "{count} agents: {healthy} ok, {unhealthy} unhealthy, {undescribed} without a description.", banner=False)
+
+CATALOG_NO_MATCH = Message("No agent matches {filter!r}.")
+
+AGENT_MANIFEST_DESCRIPTION_MUST_BE_TEXT = "description in {path} must be text"
+
+AGENT_MANIFEST_UNKNOWN_KIND = "kind {kind!r} in {path} is not one of: {kinds}"
+
 
 AGENT_MANIFEST_MIGRATION_HINT = "move its settings to agent.yaml beside the prompt (just migrate-agents)"
 
@@ -2125,11 +2672,9 @@ SWARM_RUN_AGENT_NAMES_REPEAT = "agent names repeat: {value}"
 
 SWARM_RUN_FAILED = "swarm run: {exc}"
 
-EVENT_HOOK_UNKNOWN_EVENT = "unknown event: {clean}"
+EVENT_HOOK_UNKNOWN_EVENT = "unknown event {event}; the events are {known}"
 
 EVENT_HOOK_ON_NEEDS_A_HANDLER = "on needs a handler"
-
-EVENT_HOOK_UNKNOWN_EVENT_149 = "unknown event: {event}"
 
 AGENT_LOCK_ANOTHER_LOCK_RUN_OF_AGENT_IS_RUNNING = "another --lock run of agent {agent_id!r} is running ({path})"
 

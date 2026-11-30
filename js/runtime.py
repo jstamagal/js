@@ -705,7 +705,11 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         mcp_host.event_sink = events.emit
     events.start(len(messages))
 
-    trace = trace_override if trace_override is not None else cfg.trace
+    # TRACE holds for the whole turn: whether it draws its exchanges at all.
+    # Without an override it is the operator's TRACE as the turn starts, when
+    # one is bound, else the turn's own.
+    trace = (trace_override if trace_override is not None
+             else _settings.display_value({"TRACE": cfg.trace}, "TRACE") is True)
     resolve_window = functools.partial(context_window.resolve_context_window, model, provider_id, request.base_url)
     if trace:
         _trace_banner(telemetry, request, active_context, active_registry, resolve_window)

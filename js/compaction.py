@@ -504,13 +504,15 @@ async def maybe_auto_compact_async(
         if fullness < notify_at:
             ac.notified = False
         elif not ac.notified:
-            out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness))
+            # The trigger as a share of the model's window, as the notice counts.
+            start = trigger_at * effective_window / window if window > 0 else trigger_at
+            out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness, start=start))
             ac.notified = True
         return out
     if ac.paused or auto_paused(cfg, context):
         return out
     if fullness >= notify_at and not ac.notified:
-        out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness))
+        out.notices.append(msgs.AUTO_COMPACT_DUE.said(fullness=window_fullness))
         ac.notified = True
     out.forced = fullness >= force_at
     try:

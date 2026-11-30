@@ -148,11 +148,15 @@ A home with top-level `agents skills toolbox commands auth config custom
 sessions logs state cache work worktrees plans probes archive` as real
 directories is the layout before `etc/` and `var/`. js prints
 `<home> is in the layout before etc/ and var/, which js no longer reads: …`
-and **keeps running, reading none of them** (and adds the new skeleton
-beside them). `js rotate` and `js cleanup` refuse such a home. There is no
-migrator: move what you want by hand into the new places, or `js init -b`
+and **does not start** (exit 2); `js rotate` and `js cleanup` refuse such a
+home too. `js migrate` (`js/home_migrate.py`) moves it into the new places
+by renames, from one table of old path to new (`--dry-run` lists every step,
+then the scripts and instruction files outside the home that still name old
+paths; a journal under `var/lib/migrate/`; `--revert`), or `js init -b`
 (rename the home aside, lay a fresh one) / `js init -a [DIR]` (also a
-verified tarball).
+verified tarball). In a home of the current layout an old-layout directory
+that comes back is removed at start when empty, or named in one warning
+when it holds files, and js starts.
 
 | Old place | Now |
 |---|---|

@@ -5,7 +5,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import listings, paths, persona, setting_layers, settings, skills
+from . import agent_catalog, listings, paths, run_assembly, setting_layers, settings, skills
 from .config import validate_agent_id
 from .toolkit import policy
 
@@ -24,6 +24,10 @@ def run_verify(args: argparse.Namespace) -> int:
 
 
 def verify(agent: str | None = None) -> list[str]:
+    """Every error of the configuration: the jsrc layers, tools.yaml, each
+    agent's problems as the agent catalog finds them (`js.agent_catalog`),
+    and the reachable skills. ``agent`` checks that one agent and skips the
+    jsrc layers."""
     errors: list[str] = []
     home = paths.home()
     project = Path.cwd()
@@ -35,7 +39,6 @@ def verify(agent: str | None = None) -> list[str]:
         except (ValueError, OSError) as exc:
             errors.append(f'{path}: {exc}')
 
-    config = None
     try:
         config = policy.load_tools_config()
         for name, entries in config.tags.items():
@@ -56,24 +59,14 @@ def verify(agent: str | None = None) -> list[str]:
                 def validate_config(path=path):
                     errors.extend(setting_layers.load_jsrc_files([path], settings.seed_defaults()))
                 check(path, validate_config)
-        agent_ids = paths.agent_names(roots)
+        agent_ids = None
 
-    for agent_id in agent_ids:
-        try:
-            directories = paths.agent_dirs(agent_id, roots)
-        except ValueError as exc:
-            errors.append(str(exc))
-            continue
-        location = ", ".join(map(str, directories))
-
-        def validate_agent(agent_id=agent_id, directories=directories, location=location):
-            spec = persona.load_agent_prompt_spec(agent_id, roots)
-            persona.load_benchmarks(directories)
-            if config is not None:
-                policy.expand(spec.tool_selectors, config, location)
-                for profile in spec.models:
-                    policy.expand(profile.tools or (), config, f"{location} models")
-        check(location, validate_agent)
+    try:
+        provider = run_assembly.from_env(None, save_session=False).provider_id
+    except Exception:  # noqa: BLE001 - with no settled provider, a pinned model must name one
+        provider = None
+    for entry in agent_catalog.entries(roots, names=agent_ids, provider=provider):
+        errors.extend(f'{entry.directory}: {problem.detail}' for problem in entry.problems)
 
     global_skills = (paths.global_skills_dir(), paths.shared_skills_dir()) if paths.uses_home(project) else ()
     skill_roots = (skills.BUILTIN_SKILLS_DIR, *global_skills,

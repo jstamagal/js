@@ -38,7 +38,7 @@ before acting on it.
 | `refactor-plan-settings-and-turn.md` | Settings/turn refactor plan | HISTORICAL-DESIGN | `js/knobs.py` became `js/turn_settings.py`; `ModelCaller` in `js/turn_call.py` |
 | `sessions-and-home-design.md` | Home migration, chat storage, picker, jail design | HISTORICAL-DESIGN | Mid-turn checkpoints skip the `.txt` refresh |
 | `nonblocking-windows.md` | Async turns, windows design | HISTORICAL-DESIGN | Agent identity on every event and irciipy rendering are roadmap |
-| `harness-performance.md`, `swarm-performance.md` | Dated measurements | HISTORICAL-DESIGN | Figures are for that machine and date |
+| `performance.md`, `swarm-performance.md` | Dated measurements (`performance.md` was `harness-performance.md`, its benchmark since removed) | HISTORICAL-DESIGN | Figures are for that machine and date |
 | `compaction-adversarial-audit.md`, `compaction-cache-accounting.md` | Compaction failure audits | HISTORICAL-DESIGN | Pass counts are historical |
 | `js-vs-big-three.md` | Comparison with Claude Code, Codex, pi | STALE IN PARTS | Retry budget 10 -> `RETRY_COUNT_MAX` default 3 (`defaults/jsrc`, `js/retry.py`). "Entirely lacking" lists shipped features |
 | `ircii/` (`event-system.md`, `ircii_dsl.py`, `ircii_test.irc`) | ircII-programmable loop vision and a standalone interpreter | HISTORICAL-DESIGN | Exit-3 argument rewrite hooks already ship (`js/hookexec.py`). The DSL is not the harness hook engine (`js/events.py`, `js/repl_hook_commands.py`) |

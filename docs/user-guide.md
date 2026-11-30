@@ -146,6 +146,7 @@ REPL commands:
 /models [max]                  list available models from the active provider
 /set [key [val]]              list settings, show one, or change one
 /fset [NAME [value]]          list how js looks: formats, palette, colours, theme
+/demo [group]...              a window drawing one of everything js shows, in the theme in force
 /show [key]                   list all current config values or one key
 /save                         write your changed settings into the global jsrc
 /load <file>                  run each line of a file as a command (also /source)
@@ -332,30 +333,75 @@ and `[Act: 3,5]` names the windows with output you have not seen.
 ### Windows
 
 The scrollback is window 1, the main conversation. Each subagent a turn
-launches from the REPL opens the next free window, hidden; its launch line in
-window 1 says which (`window 2`), or that `WINDOW_MAX` windows (9 by default,
-window 1 included) are already open, and that subagent then runs without one,
-as under `-p`. A subagent's window shows everything it streams: its launch
-and end lines, its answer, reasoning and tool exchanges, each at the levels
-window 1 uses. Output in a hidden window marks it on the bar's `[Act: ...]`
-list until you show it. A subagent's window that was never on screen closes
-when its subagent ends: the parent has the answer and the session has the
-rest. `set WINDOW_KEEP_UNSEEN on` keeps them.
+launches from the REPL opens the next free window, hidden, nested subagents
+included. Its launch line goes to the window of the agent that started it
+(window 1 for the main conversation's subagents) and says which (`window 2`).
+`WINDOW_MAX` windows, 100 by default and window 1 included, may be open at
+once. With that many open, the window whose agent ended longest ago gives its
+place to the new one, unless it is on screen or named; when every window
+holds a running agent, the new subagent runs without one, as under `-p`: only
+its launch and end lines show, and the first subagent of a task call to find
+no window free says so. A subagent's window shows everything it streams: its
+launch and end lines, its answer, reasoning, tool exchanges and kernel cells,
+each at the levels window 1 uses. A launch or end line that arrives while a
+reply streams in its window waits until the reply has ended. The chat's
+`screen.log` records window 1. Output in a hidden window marks it on the
+bar's `[Act: ...]` list until you show it; runs of numbers show as one,
+`[Act: 2-9,12]`, and a long list is cut to its first runs and a count on a
+narrow bar.
+
+A window you never have to close: once its agent has finished, failed or
+been cancelled, the window closes by itself as `WINDOW_CLOSE` says. `ended`,
+the default, closes it at once when it is off screen, and when you leave it
+if you were watching it. `seen` waits until its output has been on screen
+as well. `never` leaves it until you clear it. A named window stays in every
+mode. A closed window is still there to read: `/window closed` lists the
+closed windows, newest first, with each agent's session file, and
+`/window reopen N` opens one again with its output; a line typed there goes
+on with its agent. As many closed windows are kept as `WINDOW_MAX`.
+`/window kill_finished` clears every ended window now, on screen or not.
 
 `/window` is ircII's: a chain of ops run in order on the current window,
 `/window new agent reviewer name rv`, `/window 3 kill`. Any prefix that names
-one op works (`/window k`, `/window prev`), and where an op's name starts
-every other match, that op (`k` is kill, `h` is hide). A bare number or name
-makes that window current. With no ops it lists the windows: `*` the current
-one, `+` one with unseen output.
+one op works (`/window prev`), as does one where an op's name starts every
+other match, and `k`, `h` and `r` are kill, hide and refnum. A bare number
+or name makes that window current. With no ops it shows the windows as the
+tree of who started whom: window 1, under it the windows of the agents the
+main conversation started, and under each of those the windows of the
+agents it started. Each row has its window number, `*` the current one and
+`+` one with unseen output, the agent by its run's path
+(`defaultagent-02/coder-01`), its state and how long it has run, what it
+does now (its tool, or the tokens it has written) and its label, the same
+path and label its launch and end lines give; a window drawn away from the
+agent that started it, because that agent's window has closed, names that
+agent. `/window help` lists every op, one line each, and `/window help OP`
+(any prefix that names one) shows that op with its argument and an example.
+`/window keys`, `/help window` and Ctrl-W `?` list every window key as the
+keymap binds it and every op.
+
+The agent of a window is set the same way in every window: `/agent NAME`
+(or `/window agent NAME`) leaves the conversation there as it is and the
+window goes on with a new one with agent NAME. In a subagent's window the
+next line typed there starts it. In window 1 it is a new chat, as `/wipe`
+starts one, on agent NAME: js starts again in it, the chat left resumable
+with `/session`. Since that start stops everything running, window 1's
+`/agent` is refused while a turn or any subagent still runs. A chat's agent does
+not change in the middle of the chat: the chat keeps the system prompt it
+was born with. `/agent` alone names the agent of the window you are in.
 
 | Op | What it does |
 |---|---|
-| `list` | List the windows |
+| `list` | Show the windows as the tree of who started whom |
 | `new` | Open a window under the current one, split; the first line typed there launches the current agent in it as a subagent |
-| `agent NAME` | The next line in this window starts a new conversation with agent NAME |
+| `agent NAME` | Go on in a new conversation with agent NAME, as `/agent NAME`; in window 1, a new chat |
 | `kill` | Stop what runs in the window and close it; window 1 stays |
 | `kill_others` | Kill every window but this one and window 1 |
+| `kill_finished` | Close every window whose agent has ended |
+| `closed` | List the closed windows kept, newest first |
+| `reopen N` | Open closed window N from `/window closed` again |
+| `up` | Make the window of the agent that started this one current |
+| `keys` | List every window key and op |
+| `help [OP]` | List every op, one line each; with OP, that op, its argument and an example |
 | `hide` | Take the window off a split screen; it keeps running |
 | `hide_others` | Leave only this window on screen |
 | `show N` | Put window N on screen under this one |
@@ -370,10 +416,16 @@ one, `+` one with unseen output.
 | `balance` | Share the rows evenly again |
 
 **Ctrl-W** then a digit makes that window current, as `/window N` does;
-Ctrl-W `n`, `p` and `b` are next, previous and back, Ctrl-W `h` hides the
-current window and Ctrl-W `k` kills it. Ctrl-W followed by any other key still
-deletes the word before the cursor. Every window keeps running while it is
-hidden. On a split screen a line under each window names it.
+Ctrl-W `n`, `p` and `b` are next, previous and back, Ctrl-W `+` goes to the
+next window with unseen output, Ctrl-W `u` up to the window of the agent that
+started this one, and Ctrl-W `g` starts `/window ` on the input line to reach
+any window by number or name. Ctrl-W `l` shows the windows, Ctrl-W `?` the
+window keys, Ctrl-W `h` hides the current window and Ctrl-W `k` kills it.
+Ctrl-W `a` brings up the agents pane ("The agents view").
+Ctrl-W followed by any other key still deletes the word before the cursor.
+Every window keeps running while it is hidden. On a split screen a line
+under each window names its agent by its run's path, the window that started
+it, its state, what it does now and its label.
 
 What you type in a subagent's window goes to that subagent; commands still
 run as commands, their output in that window. While the subagent runs, the
@@ -442,8 +494,11 @@ A line typed while a turn runs is handled by `STEER_MODE`:
 - `one`: each line is its own turn, in order.
 
 Tool exchanges follow `TOOLS_DISPLAY`. Each one sits behind a bar down its left
-edge, amber while the call runs, green when it finished, red when it failed,
-with a mark (`…`, `✓`, `✗`), the tool name in `COLOR_TOOL` on the gray of
+edge, amber while the call runs, green when it finished, amber when it worked
+and answered no, red when it failed, with a mark (`…`, `✓`, `−`, `✗`). An
+answer of no is a shell exit `SHELL_ANSWER_EXITS` lists, as rg's 1 when
+nothing matched; its row says what it means (`no match`, `files differ`,
+`test false`) where a failure shows its exit. The tool name in `COLOR_TOOL` on the gray of
 `COLOR_PANEL`, and the call's key argument (a path, a search pattern, the
 first line of a command, a URL). Exchanges stack with no blank row between.
 
@@ -457,7 +512,8 @@ first line of a command, a URL). Exchanges stack with no blank row between.
   its last line when it ends. A `patch` shows its diff, a `send` the message
   sent, any other tool its result, each cut at `TOOLS_PREVIEW_LINES` lines on
   the screen, where Ctrl-O shows the rest.
-  A failed call shows its error.
+  A failed call shows its error, on its own row out of its fold; a quiet call
+  that answered no stays in its fold, its name there in amber.
 - `2` shows every call on its own with its program and the first
   `TOOLS_PREVIEW_LINES` lines of the result.
 - `3` shows every call with its whole result.
@@ -465,7 +521,24 @@ first line of a command, a URL). Exchanges stack with no blank row between.
 On the REPL screen an exchange is redrawn in place as it changes, and Ctrl-O
 unfolds a folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
 a row, so every call is printed whole when it finishes, at every level but 0.
-A saved transcript keeps every call whole too. The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default. In
+A saved transcript keeps every call whole too. The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default.
+
+`/demo` opens a window that draws one of everything js shows through the
+code a chat draws it with: the conversation, every tool at each
+`TOOLS_DISPLAY` level and in each state (ok, an answer of no, an error),
+every `***` line and every message, the status bar, the split screen, the
+window list, keys and help, the agents pane and the pickers, and every
+`COLOR_*` entry and palette slot in its own colour. `/demo tools` shows one
+group (`conversation`, `tools`, `notices`, `chrome`, `colors`; `colours`
+finds `colors`). A `/set` or `/fset`
+while it is open draws it again where it stands; PgUp/PgDn page it, Ctrl-O
+unfolds its folded rows, a group name typed in it shows that group and `q`
+closes it. `js demo [group]...` prints the same thing; `--output FILE`
+keeps its colours in FILE (`less -R FILE`), `--theme NAME` and `--width N`
+draw it in another theme or width, and `--extra KEY=VALUE` under another
+setting. It calls no model.
+
+In
 a saved transcript every call is recorded on its own and its header starts
 with `>`, so `grep '] > shell'` finds every shell call made at `TOOLS_DISPLAY` 1 or
 higher (the `]` keeps `<USER>` lines out). Tool output, tool arguments and
@@ -498,6 +571,58 @@ text. The scrollback echoes the line with the marker; the
 history file keeps the full text. A limit of 0 is no limit on that count.
 The terminal must send bracketed paste, which every common terminal does.
 
+### The agents view
+
+`/agents` (or **Ctrl-W `a`**) brings up a pane above the status bar with
+every subagent the main agent's tasks started, at every depth, live:
+
+```
+Agents  4 running · 1 paused · 1 done   6.0k in 600 out   new work: defaultagent claude-opus-5-5/medium · ~/js
+Running · 2
+◐ lead the parser dig  on 2 subagents (t2.1, t2.2)               t1.1  cpa/claude-opus-5-5  3.0k in 300 out  2m10s
+  ● dig at a  shell just test, 3s                               t2.1  cpa/claude-opus-5-5  1.0k in 100 out  1m02s
+  ‖ dig at b  held at its tool boundary; resume lets it carry on t2.2  cpa/claude-opus-5-5  1.0k in 100 out  1m02s
+● survey the docs  shell just test, 0s                           t1.3  cpa/claude-opus-5-5  1.0k in 100 out  2m10s
+Finished · 1
+✓ spawn a watcher  spawned                                       t1.2  cpa/claude-opus-5-5  2.0k in 200 out  2m10s
+  ● orphan  shell just test, 0s                                  t3.1  cpa/claude-opus-5-5  1.0k in 100 out  1m58s
+↑↓ move · enter open/fold · o window · m message · p pause/resume · x stop · n new task · esc input · q close · ? keys
+```
+
+The top line counts them by state and sums their tokens. The main agent's
+own subagents are grouped by state (needs you: paused or failed; running;
+finished), and each one's subagents nest beneath it, whatever their state.
+A row is its state mark (● running, ◐ waiting on its own subagents, ○
+queued for a slot under SUBAGENT_WORKERS_MAX, ‖ paused, ✓ done, ✗ failed,
+■ stopped), the label its task was given, what it is doing now or the last
+thing it wrote, and on the right its name (its handle and run's path, as
+its subagent lines and its window name it: `t2.1 defaultagent-02/coder-01`),
+model, tokens (its own and everything beneath it) and age. A finished agent with nothing running
+beneath it folds to one row.
+
+The pane takes the keys while it has the focus: ↑ ↓ (or k j) move, Enter
+opens a row (its task, latest text and session) and again folds it, `o`
+shows its window, `m` puts `/agents send HANDLE ` on the input line, `p`
+pauses it and everything beneath it at their next tool call (they give up
+their slots while held) and again resumes them, `x` twice stops it and
+everything beneath it, `n` puts `/agents new ` on the input line, Esc goes
+back to the input line with the pane still up and updating, `q` closes it,
+`?` lists the keys. Ctrl-W `a` moves between the pane and the input line.
+
+Every key is a command too, by the handle the pane shows:
+
+| Command | |
+|---|---|
+| `/agents list` | Print the tree as the main agent's `task` list gives it |
+| `/agents stop HANDLE` | Stop a task (`t1`) or a subagent (`t2.1`) and everything beneath it; says what stopped |
+| `/agents pause HANDLE`, `/agents resume HANDLE` | Hold it and everything beneath it at the next tool call, or let them go on |
+| `/agents send HANDLE TEXT` | A message to it, read at its next tool call; a finished one answers it in a new turn; `t1` reaches every running subagent of the task |
+| `/agents open HANDLE` | Show its window |
+| `/agents new AGENT TASK` | Start a background task as the main agent's; its result reaches the main agent |
+
+The view, `/jobs`' count and the main agent's `task` list read the same
+live jobs, so what you see and what the agent is told agree.
+
 ### Prompt history and keys
 
 Every line sent at the REPL prompt is appended to one file
@@ -525,9 +650,13 @@ place. Key names are prompt_toolkit's (`c-r`, `escape`, `enter`, `tab`,
 `ex_run` Enter and `ex_cancel` Esc (in the ex line), `interrupt` Ctrl-C,
 `cancel_turn` Esc (in the input line, while a turn runs), `eof`
 Ctrl-D, `suspend` Ctrl-Z, `reasoning_toggle` Ctrl-O, `redraw` Ctrl-L,
-`scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, and `window_1` to
+`scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to
 `window_9` Ctrl-W then the digit (`bind escape 2 window_2` adds ircII's
-Meta-2). A bad line is one
+Meta-2), and the other window keys, Ctrl-W then a letter: `window_next` n,
+`window_previous` p, `window_back` b, `window_active` +, `window_up` u,
+`window_goto` g, `window_list` l, `window_keys` ?, `window_hide` h and
+`window_kill` k; and `agents` Ctrl-W `a`, the agents pane. `/window keys`
+lists the window keys as they are bound now. A bad line is one
 `path:line: error` line in the startup banner and is skipped. Already received text
 and reasoning are retained as an interrupted assistant record. A turn with no
 recorded progress can be discarded; completed tool work is preserved.
@@ -643,7 +772,10 @@ snippets, credentials, sessions, logs, state, cache and tmp.
 
 Prompt text can use `{{JS_HOME}}` or `%%JS_HOME%%` for the resolved home; inline
 commands, envctx and the shell tool receive `$JS_HOME`. A missing named theme or
-snippet is an error naming it and its search directories.
+snippet is an error naming it and its search directories. `js expand FILE`
+prints a prompt file with its directives expanded as a run expands them, and
+`js expand --agent NAME --trace` the whole system prompt part by part, with
+what each directive produced ([prompt expansion](inline-directives.md)).
 
 ## Working Directory And Config Scoping
 
@@ -939,7 +1071,9 @@ build output and logs.
 
 `js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
 apply) with an `agent.yaml` and a starter `01-prompt.md`. A nested name such as
-`meta:child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent
+`meta:child` makes `etc/agents/meta/child/`. `--kind KIND` and `--description
+TEXT` fill the new agent.yaml's `kind:` and `description:`; without them both
+are left blank. It refuses an invalid name, an unknown kind or an agent
 the home already has. It warns, then goes ahead, when NAME shadows a stock
 agent.
 
@@ -950,7 +1084,8 @@ and what was left alone. Running one twice is harmless.
 The texts come from `defaults/scaffold/`: `agent.yaml`, `01-prompt.md`,
 `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
 same path in the home's `etc/` replaces it, so `~/.js/etc/scaffold/agent.yaml` sets the tools
-every new agent starts with.
+every new agent starts with. In agent.yaml `${kind}` and `${description}` are
+filled in, and `$$` is a `$`.
 
 ## Commit Mode
 
@@ -1091,23 +1226,52 @@ both of these agents can live under `~/.js/etc/agents/meta/`.
 child. Each uses the prompt files and `agent.yaml` directly in its own
 directory. js recognizes a nested agent by its `agent.yaml` or an agent
 file such as `01-prompt.md`. Intermediate directories can group children
-at any depth. A symlinked directory is read like a real one: a symlinked
+at any depth. A top-level directory with no agent file of its own that only
+groups agents, such as `benchmarks/` holding `benchmarks:web-art`, is a
+namespace and not an agent itself. A symlinked directory is read like a real one: a symlinked
 group lists the agents beneath it, and a nested symlink is an agent only
 when its target holds agent files. A top-level symlink into a network mount
 is still an agent, but the listing does not read through it, so a host that
 is asleep does not stall a start.
 
-js looks up each full agent name in stock `defaults/agents/`, home `agents/`,
+js looks up each full agent name in stock `defaults/agents/`, home `etc/agents/`,
 and project `.js/etc/agents/`. The nearest matching agent supplies all its files.
-`js --list-agents` lists the names available across those layers.
+
+`js --list-agents` is the agent catalog: every agent across those layers, grouped
+by namespace, with its kind, its layer, what it is for and whether it works.
+Under an agent that does not work, each `!` line is a reason: an empty
+directory, no prompt (naming the `.md` files js does not read), a symlink to
+nothing, files that do not load, a pinned model that is not logged in or that
+its provider does not list (from the cached lists `js --list-models` shows), a
+`tools:` entry that selects nothing, or one that runs an agent written for
+another kind than `subagent`. A `?` line is what could not be checked. A kind
+in parentheses comes from the agent's benchmark files, not its agent.yaml.
+`--json` gives the same as `{"agents": [...]}`, each with `name`, `namespace`,
+`layer`, `path`, `description`, `kind`, `kind_declared`, `model`, `tools`,
+`healthy`, `problems` (`code` and `detail`) and `notes`. `js --verify` reports
+the same problems as errors.
+
+```bash
+js --list-agents subagent,healthy   # what to delegate to
+js --list-agents unhealthy          # what is broken, and why
+js --list-agents benchmarks:        # one namespace and those below it
+js --list-agents 'troop-*' --json
+```
+
+The filter is comma-separated terms: a kind (`subagent`, `chat`, `benchmark`,
+`stage`, or `none` for an agent with no kind), `healthy` or `unhealthy`, `NS:`
+for a namespace, or a glob over names. Terms of one sort are alternatives; an
+agent must pass every sort named. A filter nothing matches exits 1.
 
 Within an agent, `*-prompt.md` and `*-env.md` files concatenate in filename
 order. `NN-user.md` and `NN-agent.md` seed exchanges; a user file whose last
 line is `%%PASS%%`, `%%LOOP%%` or `%%HALT%%` is a control step
-(technical-guide, "Control words"). `agent.yaml` selects
-tools, model, effort and sampling.
+(technical-guide, "Control words"). `agent.yaml` says what the agent is
+for and selects tools, model, effort and sampling.
 
 ```yaml
+description: Reviews a diff for bugs and returns findings with file and line.
+kind: subagent   # subagent, chat, benchmark or stage
 tools:
   - read:eager
   - write:eager

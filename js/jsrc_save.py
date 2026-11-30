@@ -58,7 +58,8 @@ def _jsrc_key(line: str) -> tuple[str | None, bool]:
     name = jsrc_line.first_word(arg)[0] if verb in ("set", "fset") and arg else verb
     spec = spec_for(name.lstrip("-"))
     if spec is None and verb == "fset" and name:
-        return FSET_KEY + name.lstrip("-"), live
+        entry = name.lstrip("-")
+        return FSET_KEY + (fset.name_for(entry) or entry), live
     return (spec.key if spec else None), live
 
 

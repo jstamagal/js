@@ -27,6 +27,7 @@ from prompt_toolkit.key_binding import merge_key_bindings
 
 from . import (
     agent_messages,
+    agents_view,
     attach,
     cache_keepalive,
     clipimage,
@@ -171,14 +172,15 @@ def _queue_switch(state: ReplState) -> None:
 
 def exec_session(target: session_picker.SessionTarget) -> None:
     """Replace this process with js resuming `target` in its own directory
-    and agent. Resume puts it back on its last-stamped model."""
+    and agent, with the run options it carries. Resume with none puts it back
+    on its last-stamped model."""
     session_picker.enter_session_dir(target)
     argv = [sys.executable, "-m", "js", *command_line.argv(
         ("--session", str(target.path)),
         ("-a", target.agent or None),
         ("-C", target.cwd if target.jailed and target.cwd else None),
         *command_line.isolate_argv(),
-    )]
+    ), *target.options]
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(sys.executable, argv)
@@ -278,6 +280,9 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
     if live_settings is None:
         live_settings = copy.deepcopy(cfg.settings) if isinstance(cfg.settings, dict) else {}
     fset.bind_settings(live_settings)
+    # The store /set changes is the operator's: every agent draws its display
+    # settings from it (`settings.display_value`).
+    settings.bind_screen_settings(live_settings)
     if tool_registry is None:
         tool_registry = run_assembly.registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases)
     event_hooks = events.EventHooks()
@@ -369,6 +374,16 @@ def _wake_on(state: ReplState) -> bool:
 def _wake_due(state: ReplState) -> bool:
     """A background task of the main agent finished unread and SUBAGENT_WAKE is on."""
     return state.running and _wake_on(state) and task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner)
+
+
+def _new_work(state: ReplState, cfg: Config) -> str:
+    """What a new task runs on unless told otherwise, for the agents view:
+    the main agent's agent, model, effort and directory."""
+    live = state.config_for_turn(cfg)
+    effort = live.reasoning_effort or ""
+    cwd, home = str(Path.cwd()), str(Path.home())
+    where = "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + "/") else cwd
+    return f"{live.agent_id} {live.model}{'/' + effort if effort else ''} · {where}"
 
 
 def _wake_message() -> dict:
@@ -712,6 +727,14 @@ def _live_level(state: ReplState, key: str) -> int:
     return value if isinstance(value, int) and value in range(4) else default
 
 
+def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentWindows) -> bool:
+    """Whether the status bar's throbber turns: the window on screen runs a
+    turn (`_status_bar_line`). Subagents streaming in hidden windows change
+    only the activity mark, which their windows redraw for themselves."""
+    shown = windows.on_screen()
+    return shown.busy() if shown is not None else sup.turn_active()
+
+
 def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: int,
                      keepalive_at: float | None = None) -> str:
     """The REPL status bar from live state: what is running, on what, how full.
@@ -897,6 +920,13 @@ class Repl:
             return context
 
         child_windows.parent_context = window_parent_context
+        # The operator's agents view of the main agent's task tree.
+        agents = agents_view.AgentsView(
+            lambda: task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner),
+            defaults=lambda: _new_work(state, cfg),
+            open_window=windows.switch,
+        )
+        state.agents_view = agents
         opener_token = subagents.window_opener.set(child_windows.open)
         def wake() -> None:
             if not (sup.turn_active() or steer_inbox or not queue.empty()) and _wake_due(state):
@@ -1089,22 +1119,25 @@ class Repl:
             ]),
             keymap=state.keymap,
             windows=windows,
+            agents=agents,
         )
         windows.set_main(scrollback)
         child_windows.attach(app)
+        agents.invalidate = app.invalidate
         previous_reasoning_factory = telemetry.reasoning_factory
         previous_display_factory = telemetry.display_factory
         previous_exchange_factory = telemetry.exchange_factory
-        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, app, level)
-        telemetry.display_factory = lambda markdown: display_mod.Display(
-            getattr(sys.stdout, "write_unlogged", sys.stdout.write),
-            live=screen.ScreenLive(loop, scrollback, app) if markdown else None,
-            flush=sys.stdout.flush,
-        )
-        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback, app)
-        ticker = loop.create_task(status_bar.tick(app, lambda: sup.turn_active() or bool(sup.jobs("subagent"))))
+        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level)
+        telemetry.display_factory = lambda markdown: screen.reply_display(
+            loop, scrollback, app, markdown, getattr(sys.stdout, "write_unlogged", sys.stdout.write), sys.stdout.flush)
+        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
+        ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
+        pane_ticker = loop.create_task(agents_view.tick(agents))
         try:
-            with screen.capture_stdio(loop, scrollback, app), transcript_mod.transcript_stdio(telemetry):
+            # The chat's screen.log is window 1's: what lands in a subagent's
+            # window (`screen.writing_to`) is not in it.
+            with screen.capture_stdio(loop, scrollback), transcript_mod.transcript_stdio(
+                    telemetry, logged=lambda: screen.writing_to.get() is None):
                 try:
                     network_display.install_sink(network_display.NetSink(
                         level=lambda: _live_level(state, "NET_DISPLAY"),
@@ -1135,6 +1168,7 @@ class Repl:
                 mcp_host.channel_sink = None
             network_display.install_sink(None)
             ticker.cancel()
+            pane_ticker.cancel()
             telemetry.reasoning_factory = previous_reasoning_factory
             telemetry.display_factory = previous_display_factory
             telemetry.exchange_factory = previous_exchange_factory
@@ -1143,6 +1177,7 @@ class Repl:
             runtime.T.STOCK_CONTEXT.delivers_task_results = False
             subagents.window_opener.reset(opener_token)
             state.windows = None
+            state.agents_view = None
             consumer.cancel()
             with contextlib.suppress(asyncio.CancelledError, snippets.SnippetError):
                 await consumer
@@ -1189,8 +1224,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     # expansion, since expanded output such as a clock differs on every launch.
     # The live state resolves the agent and login layers every turn.
     try:
-        settled = run_assembly.settle(cfg, resumed=resumed, config_pins=True, layered=False,
-                                      expand_recorded=True)
+        settled = run_assembly.settle_for(run_assembly.REPL, cfg, resumed=resumed)
     except run_assembly.RunNotSettled as e:
         msgs.warn(msgs.FAILED, error=P.format_prompt_load_error(cfg, e.cause) if e.loading else e.cause)
         return 2

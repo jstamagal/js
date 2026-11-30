@@ -45,8 +45,8 @@ var/sessions/<project-slug>/<chat>/
   trace (their `debug.log`, if any, holds only compaction `FLIGHT` lines); read
   their `session.jsonl`/`session.txt`.
 - A home that still has top-level `sessions/`, `logs/`, `cache/` … is in the
-  previous layout, which current js does not read (it warns
-  `HOME_PREVIOUS_LAYOUT` at start). Its old chats stay in
+  previous layout, in which current js does not start (`HOME_PREVIOUS_LAYOUT`,
+  exit 2) until `js migrate` moves it. Its old chats stay in
   `<home>/sessions/<slug>/<chat>/` (index `<home>/cache/sessions.sqlite`), while
   chats made since go to `var/sessions/`. **Search both roots**;
   `--list-sessions` and `--session` see only `var/sessions/`.

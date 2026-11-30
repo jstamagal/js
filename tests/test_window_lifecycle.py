@@ -1,0 +1,489 @@
+"""Windows under a large nested fan-out: every subagent gets a window that
+knows which agent started it, a window whose agent has ended closes by
+itself as WINDOW_CLOSE says and stays reachable through /window reopen, a
+full screen gives an ended window's place to a new one, and the window keys
+and ops are listed from where they are defined."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+from repl_driver import run_async
+from test_subagent_windows import _settle, _text, _until
+
+from js import (
+    agents_view,
+    cli,
+    fset,
+    keys,
+    messages as msgs,
+    repl_commands,
+    repl_window_commands,
+    screen,
+    screen_scrollback,
+    session_store,
+    status_bar,
+    subagent_windows,
+)
+from js.config import from_env
+from js.toolkit import ToolContext, subagents, task_jobs, task_tree
+
+SGR = re.compile(r"\x1b\[[0-9;]*m")
+LAUNCH = {"agent": "w", "kind": "task", "index": 1, "total": 1, "model": "m", "provider": "p",
+          "route": "p/m", "effort": "", "tools": 0, "session": "", "session_file": ""}
+
+
+def _subagent_windows() -> subagent_windows.SubagentWindows:
+    windows = screen.Windows()
+    windows.set_main(screen_scrollback.Scrollback())
+    owner = subagent_windows.SubagentWindows(windows, SimpleNamespace(loop=None, turn_active=lambda: False))
+    owner.attach(SimpleNamespace(invalidate=lambda: None))
+    return owner
+
+
+def _launch(owner, session: str, context: contextvars.Context | None = None):
+    """Open a window for a subagent started from ``context`` (by default the
+    caller's, the main conversation's) and start its run, which runs until
+    `finished`; the window and the context its run has, from which it
+    launches subagents of its own."""
+    context = (context or contextvars.copy_context()).copy()
+    window = context.run(owner.open, {**LAUNCH, "session": session, "path": session})
+    if window is not None:
+        window.running(SimpleNamespace(turn_status=None), f"task for {session}")
+        window.task = asyncio.get_running_loop().create_future()
+    return window, context
+
+
+async def _resume(text: str) -> None:
+    pass
+
+
+def _with(setting: dict, body) -> None:
+    fset.bind_settings(setting)
+    try:
+        asyncio.run(body())
+    finally:
+        fset.bind_settings(None)
+
+
+def test_an_ended_window_off_screen_closes_and_one_on_screen_closes_when_left():
+    async def body():
+        owner = _subagent_windows()
+        windows = owner.windows
+        hidden, _ = _launch(owner, "a-01")
+        watched, _ = _launch(owner, "b-01")
+        windows.switch(watched.number)
+
+        hidden.finished(_resume)
+        watched.finished(_resume)
+
+        assert windows.numbers() == [1, watched.number]
+        windows.switch(1)
+        assert windows.numbers() == [1]
+        assert owner.closed_windows == [watched, hidden]
+
+    _with({"WINDOW_CLOSE": "ended"}, body)
+
+
+def test_seen_mode_keeps_an_ended_window_until_its_output_has_been_on_screen():
+    async def body():
+        owner = _subagent_windows()
+        windows = owner.windows
+        window, _ = _launch(owner, "a-01")
+        window.scrollback.append("unseen\n")
+        window.scrollback.flush()
+
+        window.finished(_resume)
+        assert windows.numbers() == [1, window.number]
+        windows.switch(window.number)
+        windows.switch(1)
+        assert windows.numbers() == [1]
+
+    _with({"WINDOW_CLOSE": "seen"}, body)
+
+
+def test_never_mode_keeps_ended_windows_until_kill_finished_clears_them_all():
+    async def body():
+        owner = _subagent_windows()
+        windows = owner.windows
+        ended = [_launch(owner, f"a-0{n}")[0] for n in range(1, 4)]
+        running, _ = _launch(owner, "b-01")
+        windows.show(ended[0].number)
+        windows.view(ended[1].number).name = "keep"
+        for window in ended:
+            window.finished(_resume)
+        windows.switch(1)
+        assert windows.numbers() == [1, *(w.number for w in ended), running.number]
+
+        assert owner.close_ended() == 3
+        assert windows.numbers() == [1, running.number]
+
+    _with({"WINDOW_CLOSE": "never"}, body)
+
+
+def test_a_named_window_does_not_close_by_itself():
+    async def body():
+        owner = _subagent_windows()
+        window, _ = _launch(owner, "a-01")
+        owner.windows.view(window.number).name = "mine"
+
+        window.finished(_resume, subagent_windows.ERROR)
+
+        assert owner.windows.numbers() == [1, window.number]
+
+    _with({"WINDOW_CLOSE": "ended"}, body)
+
+
+def test_a_full_screen_closes_the_window_that_ended_longest_ago_and_never_a_running_one():
+    async def body():
+        owner = _subagent_windows()
+        first, _ = _launch(owner, "a-01")
+        second, _ = _launch(owner, "a-02")
+        running, _ = _launch(owner, "a-03")
+        first.finished(_resume)
+        second.finished(_resume)
+
+        newer, _ = _launch(owner, "a-04")
+        assert newer is not None and newer.number == first.number
+        assert first in owner.closed_windows
+        newest, _ = _launch(owner, "a-05")
+        assert newest is not None and newest.number == second.number
+        assert _launch(owner, "a-06")[0] is None
+        assert running.is_open()
+
+    _with({"WINDOW_CLOSE": "never", "WINDOW_MAX": 4}, body)
+
+
+def test_a_window_knows_who_started_its_agent_and_up_goes_there():
+    async def body():
+        owner = _subagent_windows()
+        windows = owner.windows
+        worker, worker_context = _launch(owner, "worker-01")
+        helper, helper_context = _launch(owner, "helper-01", worker_context)
+        nested, _ = _launch(owner, "helper-01", helper_context)
+        other, _ = _launch(owner, "worker-02")
+
+        order = [(row["number"], row["parent"]) for row in owner.rows()]
+        assert order == [(1, None), (worker.number, 1), (helper.number, worker.number),
+                         (nested.number, helper.number), (other.number, 1)]
+        windows.switch(nested.number)
+        assert windows.up() and windows.current == helper.number
+        assert windows.up() and windows.current == worker.number
+        assert windows.up() and windows.current == 1
+        assert not windows.up()
+
+        windows.kill(helper.number)
+        row = next(row for row in owner.rows() if row["number"] == nested.number)
+        assert row["parent"] == worker.number
+        assert row["started_by"] == "helper-01"
+
+    _with({"WINDOW_CLOSE": "never"}, body)
+
+
+def test_a_subagent_with_no_window_still_names_its_children_s_launcher():
+    async def body():
+        owner = _subagent_windows()
+        worker, worker_context = _launch(owner, "worker-01")
+        _launch(owner, "filler-01")
+        windowless, windowless_context = _launch(owner, "helper-01", worker_context)
+        assert windowless is None
+        owner.windows.close(owner.windows.numbers()[-1])
+
+        child, _ = _launch(owner, "nested-01", windowless_context)
+
+        row = next(row for row in owner.rows() if row["number"] == child.number)
+        assert row["parent"] == worker.number
+        assert row["started_by"] == "helper-01"
+
+    _with({"WINDOW_CLOSE": "never", "WINDOW_MAX": 3}, body)
+
+
+def test_reopen_brings_a_closed_window_back_with_its_output():
+    async def body():
+        owner = _subagent_windows()
+        window, _ = _launch(owner, "a-01")
+        window.scrollback.append("what it said\n")
+        window.finished(_resume)
+        assert not window.is_open()
+
+        assert owner.reopen("1") is None
+        assert window.is_open() and owner.windows.current == window.number
+        assert "what it said" in _text(owner.windows.scrollback())
+        assert owner.closed_windows == []
+        assert owner.reopen("1") is not None
+
+    _with({"WINDOW_CLOSE": "ended"}, body)
+
+
+def _repl(monkeypatch, tmp_path, script, child):
+    """The REPL over ``script(on_line, windows)``: the main turn for a line
+    "launch AGENT a,b" launches AGENT once per task; ``child(cfg, messages)``
+    stands in for every subagent's turn."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    monkeypatch.chdir(tmp_path)
+    for name in ("worker", "helper"):
+        agent = tmp_path / ".js" / "etc" / "agents" / name
+        agent.mkdir(parents=True)
+        (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
+        (agent / "01-prompt.md").write_text(f"{name.upper()}\n", encoding="utf-8")
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        if cfg.agent_id in ("worker", "helper"):
+            await child(cfg, messages)
+            return
+        text = str(messages[-1]["content"])
+        if text.startswith("launch "):
+            _verb, agent, tasks = text.split(" ", 2)
+            context = ToolContext(cwd=tmp_path)
+            context.config = cfg
+            # Every agent of the fan-out runs at once.
+            context.subagent_max_workers = 64
+            await subagents.task_async(tasks=tasks.split(","), agent_id=agent, context=context)
+        messages.append({"role": "assistant", "content": "main done"})
+
+    async def driver(on_line):
+        await script(on_line, subagents.window_opener.get().__self__)
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
+    run_async(monkeypatch, from_env(), driver)
+
+
+def test_a_nested_fan_out_gets_a_window_for_every_agent_and_they_close_once_ended(monkeypatch, tmp_path):
+    release = asyncio.Event()
+    workers, helpers = 8, 4
+
+    async def child(cfg, messages):
+        print(f"{cfg.agent_id} working")
+        if cfg.agent_id == "worker":
+            context = ToolContext(cwd=tmp_path)
+            context.config = cfg
+            context.subagent_max_workers = 64
+            await subagents.task_async(tasks=[f"help {n}" for n in range(helpers)], agent_id="helper",
+                                       context=context)
+        else:
+            await release.wait()
+        messages.append({"role": "assistant", "content": "done"})
+
+    async def script(on_line, windows):
+        await on_line("launch worker " + ",".join(f"work {n}" for n in range(workers)))
+        await _until(lambda: len(windows.windows.numbers()) == 1 + workers + workers * helpers, timeout=30)
+        rows = windows.rows()
+        # A row names its agent as its subagent lines do: its handle, then
+        # the run's path.
+        path = {row["number"]: row["who"].split()[-1] for row in rows}
+        worker_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("worker")]
+        helper_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("helper")]
+        assert len(worker_rows) == workers and len(helper_rows) == workers * helpers
+        assert all(row["parent"] == 1 for row in worker_rows)
+        assert all(path[row["number"]].startswith(path[row["parent"]] + "/") for row in helper_rows)
+        assert all(row["kind"] == "running" for row in rows[1:])
+        lines = repl_window_commands.list_lines(windows, keys.default_keymap())
+        assert len(lines) == len(rows) + 2
+        release.set()
+        await _until(lambda: windows.windows.numbers() == [1], timeout=30)
+        assert len(windows.closed_windows) == workers + workers * helpers
+
+    _repl(monkeypatch, tmp_path, script, child)
+
+
+def test_a_window_names_its_agent_as_its_subagent_lines_do(monkeypatch, tmp_path):
+    """One name and one label for a subagent everywhere it shows: its start
+    line, its window's overview row and split-screen line, its task-tree line
+    and its agents-pane row give its handle and run's path
+    (`task_jobs.agent_name`) and its caller's label."""
+    release = asyncio.Event()
+    sessions: dict[str, str] = {}
+    contexts: dict[str, ToolContext] = {}
+
+    async def child(cfg, messages):
+        sessions[cfg.agent_id] = cfg.session_file
+        if cfg.agent_id == "worker":
+            context = contexts["worker"] = ToolContext(cwd=tmp_path)
+            context.config = cfg
+            await subagents.task_async(tasks=["check the lexer\nin detail"], labels=["lexer audit"],
+                                       agent_id="helper", context=context)
+        else:
+            await release.wait()
+        messages.append({"role": "assistant", "content": "done"})
+
+    async def script(on_line, windows):
+        await on_line("launch worker audit the screen")
+        await _until(lambda: len(windows.windows.numbers()) == 3)
+        rows = {row["number"]: row for row in windows.rows()}
+        helper = next(row for row in rows.values() if row["parent"] not in (None, 1))
+        handle = windows.windows.view(helper["number"]).owner.launch["handle"]
+        assert handle.startswith("t")
+        assert helper["who"] == task_jobs.agent_name(handle, session_store.run_path(Path(sessions["helper"])))
+        assert helper["who"].endswith(rows[helper["parent"]]["who"].split()[-1] + "/"
+                                      + Path(sessions["helper"]).parent.name)
+        assert helper["task"] == "lexer audit"
+        assert rows[helper["parent"]]["task"] == task_jobs.task_label("audit the screen")
+        line = windows.windows.label(windows.windows.view(helper["number"]))
+        assert helper["who"] in line and helper["task"] in line
+        # Its start line, in the window of the worker that started it.
+        started = f"Subagent {helper['who']} started: {helper['task']}"
+        await _until(lambda: started in _text(windows.windows.view(helper["parent"]).scrollback))
+        owner = contexts["worker"].task_owner
+        _job, worker = task_jobs.find_worker(handle, owner)
+        assert (worker.name, worker.label) == (helper["who"], helper["task"])
+        assert task_tree.node_line(worker).startswith(f"{worker.name} [")
+        assert worker.label in task_tree.node_line(worker)
+        pane = "".join(text for _style, text in agents_view.AgentsView(lambda: task_jobs.jobs(owner)).fragments(200))
+        assert worker.name in pane and worker.label in pane
+        release.set()
+        await _until(lambda: windows.windows.numbers() == [1])
+
+    _repl(monkeypatch, tmp_path, script, child)
+
+
+def test_a_window_watched_as_its_agent_ends_closes_when_left_and_reopens(monkeypatch, tmp_path):
+    release = asyncio.Event()
+
+    async def child(cfg, messages):
+        print("the helper's output")
+        await release.wait()
+        messages.append({"role": "assistant", "content": "done"})
+
+    async def script(on_line, windows):
+        await on_line("launch helper one")
+        await _until(lambda: windows.windows.numbers() == [1, 2])
+        await on_line("/window 2")
+        release.set()
+        await _until(lambda: not windows.windows.view(2).owner.busy())
+        await _settle()
+        assert windows.windows.numbers() == [1, 2]
+        await on_line("/window 1")
+        assert windows.windows.numbers() == [1]
+        await on_line("/window reopen 1")
+        assert windows.windows.current == 2
+        assert "the helper's output" in _text(windows.windows.view(2).scrollback)
+
+    _repl(monkeypatch, tmp_path, script, child)
+
+
+def test_window_keys_lists_every_window_key_as_bound_and_every_op():
+    keymap, errors = keys.parse("bind c-w x window_next\nunbind c-w u\n", "/k")
+    assert errors == []
+
+    text = "\n".join(message.text(**fields) for message, fields in repl_window_commands.key_lines(keymap))
+
+    digits = {f"window_{n}" for n in range(1, screen.Windows.KEYED + 1)}
+    for name in keys.WINDOW_KEYS:
+        if name in digits:
+            continue
+        for sequence in keymap[name]:
+            assert msgs.describe_keys(sequence) in text, name
+        assert keys.ACTION_BY_NAME[name].doc in text
+    # Ctrl-W then each digit is one row, from the first digit's key to the last's.
+    assert msgs.describe_keys(keymap["window_1"][0]) in text
+    assert msgs.describe_keys(keymap[f"window_{screen.Windows.KEYED}"][0]) in text
+    assert msgs.describe_keys(("c-w", "x")) in text
+    assert msgs.KEY_UNBOUND in text
+    for name, op in repl_window_commands.OPS.items():
+        assert name in text and op.doc.words() in text
+
+
+def test_help_window_and_window_keys_say_the_same_outside_a_screen(capsys):
+    state = SimpleNamespace(windows=None, keymap=keys.default_keymap())
+
+    repl_commands._cmd_help("window", state, None)
+    helped = capsys.readouterr().out
+    repl_window_commands._cmd_window("keys", state, None)
+    listed = capsys.readouterr().out
+
+    assert helped == listed
+    assert msgs.describe_keys(("c-w", "?")) in SGR.sub("", helped)
+
+
+def test_short_ops_keep_their_prefixes_beside_the_new_ops():
+    assert repl_window_commands.match_op("k")[0] == "kill"
+    assert repl_window_commands.match_op("r")[0] == "refnum"
+    assert repl_window_commands.match_op("ke")[0] == "keys"
+    assert repl_window_commands.match_op("reo")[0] == "reopen"
+    assert repl_window_commands.match_op("kill_f")[0] == "kill_finished"
+
+
+def _drive(keys_typed: list[str], windows: screen.Windows):
+    lines: list[str] = []
+    buffers: list[str] = []
+
+    async def on_line(line: str) -> None:
+        lines.append(line)
+
+    async def main() -> None:
+        with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+            app, _scrollback = screen.build_app(
+                prompt="> ", history=InMemoryHistory(), completer=None,
+                on_line=on_line, on_interrupt=lambda: None, on_eof=lambda: None, windows=windows,
+            )
+            task = asyncio.ensure_future(app.run_async())
+            for chunk in keys_typed:
+                await asyncio.sleep(0.05)
+                pipe.send_text(chunk)
+            await asyncio.sleep(0.2)
+            buffers.append(app.current_buffer.text)
+            app.exit()
+            await task
+
+    asyncio.run(main())
+    return lines, buffers[0]
+
+
+def test_the_list_and_keys_keys_run_their_commands_and_goto_starts_one():
+    lines, _ = _drive(["\x17?", "\x17l"], screen.Windows())
+    assert lines == ["/window keys", "/window"]
+
+    lines, left = _drive(["half typed", "\x17g"], screen.Windows())
+    assert left == "/window "
+    lines, _ = _drive(["\x17g", "12\r"], screen.Windows())
+    assert lines == ["/window 12"]
+
+
+def test_the_active_and_up_keys_move_between_windows():
+    windows = screen.Windows()
+    windows.set_main(screen_scrollback.Scrollback())
+    for _ in range(4):
+        windows.open()
+    for number in (3, 5):
+        windows.view(number).scrollback.append("out\n")
+        windows.view(number).scrollback.flush()
+    windows.parent_of = lambda view: {3: 2, 2: 1}.get(view.number)
+
+    _drive(["\x17+"], windows)
+    assert windows.current == 3
+    _drive(["\x17u"], windows)
+    assert windows.current == 2
+
+
+def _numbers(text: str) -> set[int]:
+    found: set[int] = set()
+    for part in text.split(","):
+        low, _, high = part.partition("-")
+        found |= set(range(int(low), int(high or low) + 1))
+    return found
+
+
+def test_the_bar_names_many_active_windows_in_runs_and_gives_way_when_narrow():
+    active = [*range(2, 30), 33, *range(40, 60)]
+    shown = status_bar.activity_numbers(active)
+    assert _numbers(shown) == set(active)
+
+    for width in (200, 80, 50):
+        line = status_bar.status_line(
+            width, clock="12:00", provider="p", model="m", context_tokens=None, phase="", output_tokens=None,
+            throbber="", agent_id="a", session_short="chat", cache_pct=40, window=41, activity=active)
+        assert len(line) == width
+        assert "chat" in line
+    assert shown in status_bar.status_line(
+        200, clock="12:00", provider="p", model="m", context_tokens=None, phase="", output_tokens=None,
+        throbber="", agent_id="a", session_short="chat", cache_pct=None, window=41, activity=active)

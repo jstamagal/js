@@ -169,8 +169,9 @@ Themes, tool descriptions, help, snippets and scaffold templates use stock and h
 js --home ~/profiles/review -p "review this change"
 JS_HOME=~/profiles/chat js --chat -p "hello"
 js --list-agents
+js --list-agents subagent,healthy
 js init
-js init agent NAME
+js init agent NAME --kind subagent --description "what it is for"
 js --list-models --json
 js --list-sessions --json
 js --list-providers --json

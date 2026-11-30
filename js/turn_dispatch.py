@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import inspect
 import itertools
 import json
@@ -28,6 +29,7 @@ from . import (
 from .tool_calls import PendingToolCall
 from .toolkit import file_search, python_kernel, shell, subagents
 from .toolkit.core import (
+    CancelledWithResult,
     ToolContext,
     ToolOutput,
     as_output,
@@ -39,6 +41,7 @@ from .toolkit.core import (
     registry_scope,
 )
 from .toolkit.registry import ToolRegistry, stock_registry
+from .toolkit.tool_screen import outcome_of
 
 if TYPE_CHECKING:
     from .runtime import Telemetry
@@ -78,7 +81,8 @@ def cell_call_observer(telemetry: Telemetry, trace: bool,
         if refused:
             telemetry.event("tool_call_refused", tool=name, via="kernel", refusal=result)
         elif failure is None:
-            telemetry.event("tool_ok", tool=name, via="kernel", latency_ms=latency_ms)
+            telemetry.event("tool_ok", tool=name, via="kernel", latency_ms=latency_ms,
+                            outcome=outcome_of(name, result).state)
         else:
             telemetry.event("tool_exception", tool=name, via="kernel", error=failure,
                             latency_ms=latency_ms)
@@ -169,7 +173,17 @@ async def _run_call(way: _CallWay, name: str, raw_args: str, *, call_id: str, ca
             if way.scoped:
                 view = call_view()
         telemetry.event("tool_ok", tool=logged_name, call_id=call_id,
-                        latency_ms=int((time.time() - started) * 1000))
+                        latency_ms=int((time.time() - started) * 1000), outcome=outcome_of(tool.name, result).state)
+    except CancelledWithResult as stopped:
+        # Cancelled once its work was done: its result is finished as any
+        # other, and the cancellation goes on carrying it.
+        telemetry.event("tool_ok", tool=logged_name, call_id=call_id, cancelled=True,
+                        latency_ms=int((time.time() - started) * 1000),
+                        outcome=outcome_of(tool.name, stopped.result).state)
+        stopped.record = _finish_call(tool, args, stopped.result, view=None, opened=opened, telemetry=telemetry,
+                                      cap_bytes=cap_bytes, trace=trace, way=way, error_tracker=error_tracker,
+                                      context=context, call_id=call_id)
+        raise
     except snippets.SnippetError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -177,6 +191,16 @@ async def _run_call(way: _CallWay, name: str, raw_args: str, *, call_id: str, ca
                         error=f"{type(exc).__name__}: {exc}",
                         latency_ms=int((time.time() - started) * 1000))
         result = _jail.shown(f'ERROR running {tool.name}: {type(exc).__name__}: {exc}')
+    return _finish_call(tool, args, result, view=view, opened=opened, telemetry=telemetry, cap_bytes=cap_bytes,
+                        trace=trace, way=way, error_tracker=error_tracker, context=context, call_id=call_id)
+
+
+def _finish_call(tool: Any, args: dict, result: Any, *, view: dict | None, opened: Any, telemetry: Telemetry,
+                 cap_bytes: int, trace: bool, way: _CallWay, error_tracker: tool_errors.ToolErrorTracker | None,
+                 context: ToolContext, call_id: str) -> tuple[dict, Any]:
+    """A handler's ``result`` made what the model gets, and shown: errors
+    counted, capped, read coverage narrowed, the exchange finished. Returns
+    (args, the capped result)."""
     produced = as_output(result)
     result = produced.model
     # The tracker counts the whole error, and the cap is the last cut: an
@@ -363,6 +387,7 @@ def _dispatch_tool_calls(
         with ThreadPoolExecutor(max_workers=len(task_indices), thread_name_prefix="js-runtime-task") as executor:
             futures = {
                 idx: executor.submit(
+                    contextvars.copy_context().run,
                     _dispatch,
                     tool_calls[idx].name,
                     tool_calls[idx].arguments(),
@@ -426,7 +451,7 @@ def _dispatch_tool_calls(
             continue
         with ThreadPoolExecutor(max_workers=min(limit, len(group)),
                                 thread_name_prefix="js-runtime-read") as executor:
-            futures = [executor.submit(run_leaf, idx, True) for idx in group]
+            futures = [executor.submit(contextvars.copy_context().run, run_leaf, idx, True) for idx in group]
         for future in futures:
             future.result()
 
@@ -467,6 +492,8 @@ async def dispatch_batch(
     progress: DispatchProgress | None = None,
 ) -> list[tuple[PendingToolCall, dict, Any]]:
     """Drain running sync leaves on cancel, cancel async work, retain outcomes.
+    An async call cancelled after its work was done (`CancelledWithResult`)
+    keeps the result it carries.
 
     Fan-out stays on the event loop to avoid blocking descendant dispatch on
     an ancestor's worker. Mixed async batches retain model order; pure fan-out
@@ -491,9 +518,12 @@ async def dispatch_batch(
         # A running Python worker cannot be cancelled. Keep its future alive,
         # stop its queued calls, and collect its result before the caller saves
         # the interrupted turn. Never block the event loop with shutdown(wait).
+        # The calls run in a copy of the turn's context, as asyncio.to_thread
+        # runs a function: what they print lands in the turn's window
+        # (`screen.writing_to`).
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-runtime-leaf") as executor:
             future = loop.run_in_executor(
-                executor, _dispatch_tool_calls, calls, telemetry, cap_bytes,
+                executor, contextvars.copy_context().run, _dispatch_tool_calls, calls, telemetry, cap_bytes,
                 trace, error_tracker, registry, tool_context, progress, concurrent,
             )
             try:
@@ -517,12 +547,17 @@ async def dispatch_batch(
     async def async_call(i: int) -> None:
         if progress.stopped.is_set():
             return
-        if i in fan_out:
-            record = await _dispatch_fan_out_async(tool_calls[i], telemetry, cap_bytes, trace,
-                                                   error_tracker, registry, tool_context, concurrent)
-        else:
-            record = await _dispatch_async_tool(tool_calls[i], telemetry, cap_bytes, trace,
-                                                error_tracker, registry, tool_context)
+        try:
+            if i in fan_out:
+                record = await _dispatch_fan_out_async(tool_calls[i], telemetry, cap_bytes, trace,
+                                                       error_tracker, registry, tool_context, concurrent)
+            else:
+                record = await _dispatch_async_tool(tool_calls[i], telemetry, cap_bytes, trace,
+                                                    error_tracker, registry, tool_context)
+        except CancelledWithResult as stopped:
+            if stopped.record is not None:
+                progress.record(tool_calls[i], *stopped.record)
+            raise
         progress.record(*record)
 
     # Pure fan-out batches run every call at once; their exchanges print whole.

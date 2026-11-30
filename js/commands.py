@@ -16,9 +16,12 @@ from . import messages as msgs
 COMMANDS: dict[str, tuple[str, msgs.Message]] = {
     "generate": ("generate_cli", msgs.COMMAND_GENERATE),
     "init": ("init_cli", msgs.COMMAND_INIT),
+    "migrate": ("migrate_cli", msgs.COMMAND_MIGRATE),
     "rotate": ("rotate_cli", msgs.COMMAND_ROTATE),
     "cleanup": ("cleanup_cli", msgs.COMMAND_CLEANUP),
     "schedule": ("schedule_cli", msgs.COMMAND_SCHEDULE),
+    "expand": ("expand_cli", msgs.COMMAND_EXPAND),
+    "demo": ("demo_cli", msgs.COMMAND_DEMO),
 }
 
 

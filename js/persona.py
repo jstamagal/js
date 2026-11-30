@@ -31,6 +31,14 @@ from .toolkit.registry import registry_for_roots
 
 
 @dataclass(frozen=True)
+class PromptPart:
+    """One piece of an assembled system prompt and where it came from: the
+    path of its file, or the option that gave it."""
+    origin: str
+    text: str
+
+
+@dataclass(frozen=True)
 class PromptSpec:
     system: str
     tool_selectors: tuple[str, ...]
@@ -49,15 +57,49 @@ class PromptSpec:
     # whether or not it was applied; `for_model` compares against it.
     model_profile: model_profiles.ModelProfile | None = None
     tool_aliases: dict[str, str] = field(default_factory=dict)
+    description: str = ""  # agent.yaml `description:`, what the agent is for, on one line
+    kind: str = ""         # agent.yaml `kind:`, one of agent_files.AGENT_KINDS; "" when undeclared
+    # The pieces `source` was joined from, in order, each as it stands in it.
+    parts: tuple[PromptPart, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.source:
             object.__setattr__(self, "source", self.system)
 
 
-def _with_system(spec: PromptSpec, system: str) -> PromptSpec:
-    """`spec` with new unexpanded prompt text; `source` is that same text."""
-    return replace(spec, system=system, source=system)
+def _with_system(spec: PromptSpec, system: str, parts: tuple[PromptPart, ...] = ()) -> PromptSpec:
+    """`spec` with new unexpanded prompt text joined from ``parts``; `source`
+    is that same text."""
+    return replace(spec, system=system, source=system, parts=tuple(parts))
+
+
+def system_file_text(path: Path) -> str:
+    """A system-prompt file (`*-prompt.md`, `*-env.md`, JS.md, AGENTS.md) as
+    the prompt takes it."""
+    return path.read_text(encoding="utf-8-sig").rstrip()
+
+
+def message_file_text(path: Path) -> str:
+    """A NN-user.md or NN-agent.md file as its turn takes it."""
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        return stream.read()
+
+
+def benchmark_file_text(path: Path) -> tuple[dict[str, Any] | None, str]:
+    """A NN-benchmark.md file's frontmatter and the turn its body is."""
+    frontmatter, body = split_frontmatter(path, path.read_text(encoding="utf-8-sig"))
+    return frontmatter, body.strip()
+
+
+def agent_file_text(path: Path) -> str:
+    """Any agent prompt file as js reads it for what its name makes it: a
+    benchmark's body, a message file whole, any other file as system-prompt
+    text."""
+    if agent_files.is_benchmark_file(path):
+        return benchmark_file_text(path)[1]
+    if agent_files.is_message_file(path):
+        return message_file_text(path)
+    return system_file_text(path)
 
 
 @dataclass(frozen=True)
@@ -75,10 +117,13 @@ class AgentExchange:
     number: int
     user: str | None = None
     agent: str | None = None
+    # The files the two came from.
+    user_file: Path | None = field(default=None, compare=False)
+    agent_file: Path | None = field(default=None, compare=False)
 
 
 def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
-    numbered: dict[int, dict[str, str]] = {}
+    numbered: dict[int, dict[str, Any]] = {}
     for path in md_files:
         match = agent_files.MESSAGE_FILE.fullmatch(path.stem)
         if match is None:
@@ -88,12 +133,13 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
         exchange = numbered.setdefault(number, {})
         if role in exchange:
             raise ValueError(msgs.AGENT_MANIFEST_DUPLICATE_FILE_FOR_EXCHANGE.format(role=role, number=number, path=path))
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            exchange[role] = stream.read()
+        exchange[role] = message_file_text(path)
+        exchange[f"{role}_file"] = path
     return tuple(AgentExchange(number, **numbered[number]) for number in sorted(numbered))
 
 
-_MANIFEST_KEYS = ("model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools", "skills", "models", "aliases")
+_MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools",
+                  "skills", "models", "aliases")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
@@ -184,6 +230,27 @@ def _coerce_tool_aliases(path: Path, raw: Any) -> dict[str, str]:
     return raw
 
 
+def coerce_description(path: Path, raw: Any) -> str:
+    """agent.yaml `description:` as one line: its whitespace runs, line breaks
+    included, become single spaces."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError(msgs.AGENT_MANIFEST_DESCRIPTION_MUST_BE_TEXT.format(path=path))
+    return " ".join(raw.split())
+
+
+def coerce_kind(path: Path, raw: Any) -> str:
+    """agent.yaml `kind:`, one of `agent_files.AGENT_KINDS`, or "" when unset."""
+    if raw is None or raw == "":
+        return ""
+    kind = raw.strip().lower() if isinstance(raw, str) else raw
+    if kind not in agent_files.AGENT_KINDS:
+        raise ValueError(msgs.AGENT_MANIFEST_UNKNOWN_KIND.format(
+            kind=raw, path=path, kinds=", ".join(agent_files.AGENT_KINDS)))
+    return kind
+
+
 def _coerce_model(raw: Any) -> str:
     model = str(raw or "").strip()
     return "" if model.lower() == model_profiles.INHERIT else model
@@ -201,13 +268,13 @@ def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
 
 
 
-def _existing_text_parts(paths: list[Path]) -> list[str]:
-    parts: list[str] = []
+def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
+    parts: list[PromptPart] = []
     for path in paths:
         if path.is_file():
-            text = path.read_text(encoding="utf-8-sig").rstrip()
+            text = system_file_text(path)
             if text:
-                parts.append(text)
+                parts.append(PromptPart(str(path), text))
     return parts
 
 
@@ -243,7 +310,8 @@ def _with_agents_files(spec: PromptSpec, agents_files) -> PromptSpec:
     agents_parts = _existing_text_parts(list(agents_files))
     if not agents_parts:
         return spec
-    return _with_system(spec, "\n\n".join([*agents_parts, spec.system.rstrip()]).rstrip() + "\n")
+    system = "\n\n".join([*(part.text for part in agents_parts), spec.system.rstrip()]).rstrip() + "\n"
+    return _with_system(spec, system, (*agents_parts, *spec.parts))
 
 
 def config_roots(cfg) -> tuple[Path, ...]:
@@ -269,6 +337,8 @@ def load_agent_manifest(manifest_path: Path) -> PromptSpec:
         )
     return PromptSpec(
         system="",
+        description=coerce_description(manifest_path, manifest.get("description")),
+        kind=coerce_kind(manifest_path, manifest.get("kind")),
         tool_selectors=_coerce_tool_selectors(manifest_path, manifest.get("tools")),
         tool_aliases=_coerce_tool_aliases(manifest_path, manifest.get("aliases")),
         sampling=model_profiles.coerce_sampling(manifest_path, manifest.get("sampling")),
@@ -299,7 +369,7 @@ def load_prompt_spec(
     _refuse_legacy_manifest(md_files)
     manifest_path = next((path for path in files if path.name == AGENT_MANIFEST), None)
     spec = load_agent_manifest(manifest_path) if manifest_path is not None else PromptSpec(system="", tool_selectors=())
-    parts: list[str] = []
+    parts: list[PromptPart] = []
     prompt_placed = False
     for path in md_files:
         kind = agent_files.system_kind(path)
@@ -307,17 +377,18 @@ def load_prompt_spec(
             continue
         if kind == agent_files.PROMPT_KIND and prompt is not None:
             if not prompt_placed and prompt.rstrip():
-                parts.append(prompt.rstrip())
+                parts.append(PromptPart("--system-prompt", prompt.rstrip()))
             prompt_placed = True
             continue
         if kind is None:
             continue
-        body = path.read_text(encoding="utf-8-sig").rstrip()
+        body = system_file_text(path)
         if body:
-            parts.append(body)
+            parts.append(PromptPart(str(path), body))
     if prompt is not None and not prompt_placed and prompt.rstrip():
-        parts.insert(0, prompt.rstrip())
-    return replace(_with_system(spec, "\n\n".join(parts) + "\n"), exchanges=_load_exchanges(md_files))
+        parts.insert(0, PromptPart("--system-prompt", prompt.rstrip()))
+    system = "\n\n".join(part.text for part in parts) + "\n"
+    return replace(_with_system(spec, system, tuple(parts)), exchanges=_load_exchanges(md_files))
 
 
 
@@ -359,16 +430,19 @@ def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:
     if options.chat:
         if options.system_prompt_file is not None or options.system_prompt is not None:
             system = options.prompt_text()
+            parts = (PromptPart(_prompt_option(options), system),)
         elif options.agent is not None:
-            system = load_prompt_spec(cfg.prompts_dir, env=False, agent_id=options.agent).system
+            persona = load_prompt_spec(cfg.prompts_dir, env=False, agent_id=options.agent)
+            system, parts = persona.system, persona.parts
         else:
-            system = ""
-        spec = PromptSpec(system=system, tool_selectors=())
+            system, parts = "", ()
+        spec = PromptSpec(system=system, tool_selectors=(), parts=parts)
         return _finish_configured_spec(replace(spec, model_profile=_profile_for(spec, cfg)), cfg, expand)
     if options.system_prompt_file is not None:
         base = load_agent_prompt_spec(cfg.agent_id, getattr(cfg, "prompt_roots", ()) or paths.agent_roots(), env=False)
-        spec = PromptSpec(system=options.prompt_text(), tool_selectors=base.tool_selectors, models=base.models,
-                          tool_aliases=base.tool_aliases)
+        system = options.prompt_text()
+        spec = PromptSpec(system=system, tool_selectors=base.tool_selectors, models=base.models,
+                          tool_aliases=base.tool_aliases, parts=(PromptPart(_prompt_option(options), system),))
         return _finish_configured_spec(_with_model_profile(spec, cfg, None), cfg, expand)
     env = not options.skips_env
     agents_files = () if options.skips_agents_md else tuple(getattr(cfg, "agents_files", ()))
@@ -376,8 +450,16 @@ def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:
     spec = load_prompt_spec(cfg.prompts_dir, env=env, prompt=options.system_prompt, agent_id=getattr(cfg, "agent_id", None))
     spec = _with_agents_files(spec, agents_files)
     spec = _with_model_profile(spec, cfg, lambda agent_id: load_agent_prompt_spec(
-        agent_id, config_roots(cfg), agents_files=agents_files, env=env, prompt=options.system_prompt).system)
+        agent_id, config_roots(cfg), agents_files=agents_files, env=env, prompt=options.system_prompt))
     return _finish_configured_spec(spec, cfg, expand)
+
+
+def _prompt_option(options) -> str:
+    """The origin of a prompt an option gives: the file --system-prompt-file
+    names, else --system-prompt."""
+    if options.system_prompt_file is not None:
+        return str(Path(options.system_prompt_file).expanduser())
+    return "--system-prompt"
 
 
 def _profile_for(spec: PromptSpec, cfg) -> model_profiles.ModelProfile | None:
@@ -385,10 +467,10 @@ def _profile_for(spec: PromptSpec, cfg) -> model_profiles.ModelProfile | None:
         spec.models, getattr(cfg, "settings", None), getattr(cfg, "model", "") or "", getattr(cfg, "provider_id", None))
 
 
-def _with_model_profile(spec: PromptSpec, cfg, persona_text) -> PromptSpec:
+def _with_model_profile(spec: PromptSpec, cfg, persona_of) -> PromptSpec:
     """``spec`` with the profile matched for ``cfg``'s model and provider
     applied: its tool chain unless --tools or a zero-tool run sets the tools,
-    its `prompt:` agent's prompt text through ``persona_text`` when given, its
+    its `prompt:` agent's prompt from the spec ``persona_of`` loads when given, its
     sampling over the agent's and its reasoning in place of the agent's. A
     profile whose chain selects no tool is not applied."""
     options = current()
@@ -405,8 +487,9 @@ def _with_model_profile(spec: PromptSpec, cfg, persona_text) -> PromptSpec:
         if not (chosen.eager or chosen.lazy):
             model_profiles.warn_empty(profile)
             return spec
-    if profile.prompt and persona_text is not None:
-        spec = _with_system(spec, persona_text(profile.prompt))
+    if profile.prompt and persona_of is not None:
+        persona = persona_of(profile.prompt)
+        spec = _with_system(spec, persona.system, persona.parts)
     return replace(
         spec,
         tool_selectors=chain,
@@ -428,7 +511,9 @@ def for_model(spec: PromptSpec, cfg) -> PromptSpec:
 def _finish_configured_spec(spec: PromptSpec, cfg, expand: bool) -> PromptSpec:
     options = current()
     if options.append_system_prompt:
-        spec = _with_system(spec, '\n\n'.join((spec.system.rstrip(), *options.append_system_prompt)))
+        spec = _with_system(spec, '\n\n'.join((spec.system.rstrip(), *options.append_system_prompt)),
+                            (*spec.parts, *(PromptPart("--append-system-prompt", text)
+                                            for text in options.append_system_prompt)))
     spec = replace(spec, tool_selectors=options.selectors(spec.tool_selectors),
                    tool_aliases=options.aliases(spec.tool_aliases))
     # Tag references resolve against tools.yaml here, so a bad tag or a tag
@@ -453,8 +538,7 @@ def load_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> list[Benchmark]:
     for path in _prompt_files(prompts_dir):
         if path.suffix != ".md" or not agent_files.is_benchmark_file(path):
             continue
-        frontmatter, body = split_frontmatter(path, path.read_text(encoding="utf-8-sig"))
-        body = body.strip()
+        frontmatter, body = benchmark_file_text(path)
         if not body:
             continue
         max_tokens: int | None = None
@@ -470,9 +554,11 @@ def has_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> bool:
     return any(path.suffix == ".md" and agent_files.is_benchmark_file(path) for path in _prompt_files(prompts_dir))
 
 
-def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None) -> str:
+def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *,
+                      trace: list | None = None) -> str:
     """Expand trusted agent text with this session's built-ins and code policy.
-    ``variables`` adds built-ins only this text sees, such as PROMPT."""
+    ``variables`` adds built-ins only this text sees, such as PROMPT.
+    ``trace`` gets each directive's `promptexpand.Directive`."""
     allow_code = bool(getattr(cfg, "allow_inline_code", False))
     timeout_s = int(settings.knob_attr(cfg, "inline_code_timeout_s", "INLINE_CODE_TIMEOUT"))
     max_output_bytes = int(settings.knob_attr(cfg, "max_bash_output_bytes", "SHELL_OUTPUT_MAX"))
@@ -495,21 +581,35 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None) -
         code_env=environ,
         timeout_s=timeout_s,
         max_output_bytes=max_output_bytes,
+        **({"trace": trace} if trace is not None else {}),
         **({"variables": session_variables(cfg) | (variables or {})} if "%%" in text else {}),
     )
 
 
-def _expand_spec(spec: PromptSpec, cfg) -> PromptSpec:
-    """Expand directives in the assembled system prompt, retaining its source."""
+def expansion_input(spec: PromptSpec, cfg) -> tuple[str, tuple[PromptPart, ...]]:
+    """The text `_expand_spec` expands for ``spec`` and the parts it is joined
+    from: the assembled prompt files (`source`, the same text as `system`
+    until the spec is expanded), or under --you-are the identity snippet and
+    the text the options add to it."""
     options = current()
-    text = spec.system
-    if options.you_are is not None:
-        text = snippets.render("model-identity", MODEL=cfg.model.rsplit("/", 1)[-1])
-        if options.you_are:
-            text += '\n' + options.you_are
-        if options.append_system_prompt:
-            text += '\n\n' + '\n\n'.join(options.append_system_prompt)
-    system = expand_agent_text(text, cfg)
+    if options.you_are is None:
+        return spec.source, spec.parts
+    text = snippets.render("model-identity", MODEL=cfg.model.rsplit("/", 1)[-1])
+    parts = [PromptPart("snippet model-identity", text)]
+    if options.you_are:
+        text += '\n' + options.you_are
+        parts.append(PromptPart("--you-are", options.you_are))
+    if options.append_system_prompt:
+        text += '\n\n' + '\n\n'.join(options.append_system_prompt)
+        parts += [PromptPart("--append-system-prompt", item) for item in options.append_system_prompt]
+    return text, tuple(parts)
+
+
+def _expand_spec(spec: PromptSpec, cfg, *, trace: list | None = None) -> PromptSpec:
+    """Expand directives in the assembled system prompt, retaining its source.
+    ``trace`` gets each directive's `promptexpand.Directive`."""
+    text, _parts = expansion_input(spec, cfg)
+    system = expand_agent_text(text, cfg, trace=trace)
     if system == spec.system:
         return spec
     return replace(spec, system=system, source=spec.source)

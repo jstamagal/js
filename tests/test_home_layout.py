@@ -54,6 +54,48 @@ def test_a_home_of_the_layout_before_etc_and_var_is_noted_once_and_not_read(tmp_
     assert "old" not in paths.agent_names(paths.agent_roots(tmp_path))
 
 
+def _current_home():
+    paths.ensure_home()
+    _write(paths.home() / "var" / "sessions" / "-p" / "repl-2026-01-01-00-00" / "session.jsonl", "{}\n")
+
+
+def test_an_empty_old_layout_directory_in_a_current_home_is_removed_and_js_starts(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    _current_home()
+    (paths.home() / "work").mkdir()
+    (paths.home() / "logs" / "deeper").mkdir(parents=True)
+
+    assert cli.main(["--list-agents", "--json"]) == 0
+
+    assert not (paths.home() / "work").exists() and not (paths.home() / "logs").exists()
+    assert str(paths.home()) not in capsys.readouterr().err
+
+
+def test_an_old_layout_directory_with_files_in_a_current_home_is_named_once_and_js_starts(
+        tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    _current_home()
+    kept = _write(paths.home() / "work" / "me" / "chat" / "notes.md", "notes\n")
+    (paths.home() / "work" / "empty").mkdir()
+
+    assert cli.main(["--list-agents", "--json"]) == 0
+
+    assert kept.read_text(encoding="utf-8") == "notes\n"
+    named = [line for line in capsys.readouterr().err.splitlines() if str(paths.home() / "work") in line]
+    assert len(named) == 1
+    assert home.previous_layout() == [] and home.settle_strays() == ["work"]
+
+
+def test_a_home_wholly_in_the_old_layout_does_not_start(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _write(paths.home() / "sessions" / "-p" / "repl-2026-01-01-00-00" / "session.jsonl", "{}\n")
+    (paths.home() / "work").mkdir()
+
+    assert cli.main(["--list-agents", "--json"]) == 2
+
+    assert (paths.home() / "work").is_dir() and home.previous_layout() == ["sessions", "work"]
+
+
 def test_a_project_js_of_the_old_shape_is_noted_and_its_agents_are_not_read(tmp_path, monkeypatch, capsys):
     project = tmp_path / "project"
     (project / ".git").mkdir(parents=True)

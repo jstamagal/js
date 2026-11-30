@@ -37,7 +37,7 @@ persists each completed turn.
 | Module | Responsibility |
 | --- | --- |
 | `js/cli.py` | `main`: a command when the first argument names one, else the run's setup, the mode picker, reading stdin into the prompt, `--compact` and `--commit` dispatch |
-| `js/commands.py` | the commands (`COMMANDS`): `generate`, `init`, `rotate`, each a first argument naming the module whose `main(argv)` takes the rest, with its own parser and `--help`; the list `js --help` shows |
+| `js/commands.py` | the commands (`COMMANDS`): `generate`, `init`, `migrate`, `rotate`, `cleanup`, `schedule`, `expand`, `demo`, each a first argument naming the module whose `main(argv)` takes the rest, with its own parser and `--help`; the list `js --help` shows |
 | `js/prompt_run.py` | the `-p` run (`run`): its steps from the prompt to the printed answer, its `on` handlers, its stats, the Continue line (`say_continue`) |
 | `js/command_line.py` | the argument parser, and argv read the way it reads it |
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
@@ -58,15 +58,18 @@ persists each completed turn.
 | `js/repl_commands.py` | the REPL's slash commands: the command table (`COMMANDS`) assembled from the `repl_*_commands` rows, dispatch, `/help`, `/load`, aliases and the startup run of the jsrc files |
 | `js/repl_agent_commands.py` | `/persona`, `/tools`, `/skill`, `/skills`: the system prompt, tools and skills a turn carries |
 | `js/repl_hook_commands.py` | `/on` and `/exec`: a command run on an event, and the shell command whose stdout is queued for the next user message |
-| `js/repl_job_commands.py` | `/jobs`, `/cancel`, `/flush`: the supervisor's jobs |
-| `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows |
+| `js/repl_job_commands.py` | `/jobs`, `/cancel`, `/flush`: the supervisor's jobs; `/agents`: the subagent tree |
+| `js/agents_view.py` | The agents pane: the subagent tree as rows, its keys |
+| `js/toolkit/task_tree.py` | The subagent tree as the `task` tool's text: live state, tokens, kill reports |
+| `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/demo`, the demo's window |
+| `js/demo.py`, `js/demo_cli.py` | the demo: one of everything js draws, through the console sink, the screen's surfaces and `screen.snapshot`, into a scrollback; its walks (every message, stock tool, colour, display setting and console event) recorded in `Stage.drawn`; the `/demo` window (`DemoWindow`), redrawn by a changed setting (`apply_settings_result`); `js demo`, the same printed |
 | `js/repl_model_commands.py` | `/model`, `/pick-model`, `/provider`, `/baseurl`, `/apikey`, `/login`, `/logout`, `/models`, `/refresh-model-catalog`; the model stamp a turn would write (`live_stamp`) |
 | `js/repl_session_commands.py` | `/reset`, `/wipe`, `/turns`, `/cost`, `/copy`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
 | `js/repl_settings_commands.py` | `/set`, `/fset`, `/show`, `/save`, `/compact-auto`: the effective `/set` view, what `/save` compares against (`mark_saved`), and live state following a changed setting (`apply_settings_result`) |
 | `js/repl_workspace_commands.py` | `/cd`, `/add`, `/drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, the command-table row (`Command`), and carrying live settings into the route and tool registry |
 | `js/config.py` | environment parsing, session reservation, model/provider caps, vision heuristic |
-| `js/settings.py` | the setting registry (`REGISTRY`, `SettingSpec`), the defaults/jsrc layer (`default_value`, `knob`), the live settings store (`live_value`) |
+| `js/settings.py` | the setting registry (`REGISTRY`, `SettingSpec`), the defaults/jsrc layer (`default_value`, `knob`), the live settings store (`live_value`), the operator's store display settings are drawn from (`display_value`) and how a `/set` reaches running agents (`reach`) |
 | `js/setting_values.py` | what a setting's value can be: text checked and read into a value (`coerce_value`), and a value spelled as a jsrc line holds it (`config_value_text`, `jsrc_text`) |
 | `js/jsrc_line.py` | how one jsrc line reads: its words and verb (`first_word`, `split_command`) and a string value spelled on it (`line_literal`, `from_line_literal`) |
 | `js/setting_layers.py` | the config layers over defaults/jsrc (jsrc files, env vars, `--extra`) and their collection (`collect_settings`) |
@@ -110,6 +113,7 @@ persists each completed turn.
 | `js/headless.py` | `js -p --json-stream`: typed runtime events as JSON Lines (docs/headless-json.md); `json_run` wraps a run so stdout ends with its result |
 | `js/messages.py` | every string the operator reads, as named entries; the banner slot; each entry's default format |
 | `js/persona.py` | prompt-directory concatenation and `agent.yaml` |
+| `js/agent_catalog.py` | the agent catalog: each agent's description, kind, layer and health, for `--list-agents`, `--verify` and the named-agent tools |
 | `js/events.py` | event names, `on` handler table, handler refusals, the approval a program passes to `run_turn_async` |
 | `js/hookexec.py` | `exec`: runs a command for the command layer; event JSON on stdin, exit 2 refuses |
 | `js/prompt_commands.py` | `~/.js/etc/commands/NAME.md` as `/NAME`, argument placeholders |
@@ -128,6 +132,7 @@ persists each completed turn.
 | `js/toolkit/skill.py` | skill tool |
 | `js/toolkit/subagents.py` | task and generated agent tools |
 | `js/toolkit/results.py` | tool results: the adapters output sinks share, and the spill and cut that bound what a model gets |
+| `js/toolkit/outcome.py` | how a call came out (ok, an answer of no, an error), the rule for every tool, read by the row, the fold, `--json-stream` and toolstats |
 | `js/toolkit/presentation.py` | how the screen shows a tool (`Presentation`), and its result parsed for drawing |
 | `js/toolkit/reads.py` | the read ledger: what of each file the model has seen, so an edit of unread or changed lines is refused |
 | `js/toolkit/undo.py` | undo snapshots, in memory and, for a saved chat, as plain copies under the chat's `undo/` with their order in `undo.jsonl` |
@@ -146,6 +151,8 @@ files. The manifest is `agent.yaml` in the same
 directory:
 
 ```yaml
+description: Researches a question on the web and in code; returns sourced findings.
+kind: subagent
 model: cpa/claude-fable-5-1
 reasoning: high
 tools:
@@ -160,6 +167,35 @@ resolution and `tools.yaml` are described in [tool-system.md](tool-system.md).
 No entries means no tools exposed to the model. A `00-tools.yaml` or a
 frontmatter `00*.md` fails the load with a line naming `agent.yaml`; `just
 migrate-agents` converts them.
+
+`description` is one line on what the agent is for; line breaks in it become
+spaces. `kind` is what its prompt is written for: `subagent` (another agent
+delegates to it and reads its reply), `chat` (it talks with the operator),
+`benchmark` (its `*benchmark.md` turns run with `--bench`) or `stage` (one step
+of a pipeline js or a script runs, such as the `js generate` writers). Another
+value fails the load. Neither key changes how the agent runs: `--list-agents`
+shows them, and the agent's named-agent tool description leads with the
+description and a line for any kind but `subagent`.
+
+### The agent catalog
+
+`js/agent_catalog.py` lists every agent of the layers with the directory a run
+of it loads, its layer (`stock`, `home`, `project`) and the lower directories it
+shadows. A top-level directory with no agent file of its own that holds nested
+agents is a namespace (`benchmarks` for `benchmarks:web-art`), not an agent:
+the listing, the tool registry and `-a` all skip it. An agent with no `kind` and
+benchmark files is a benchmark by its files.
+
+Each entry's problems name the check that failed: `empty` (an empty directory),
+`no-prompt` (no `*prompt.md` holds text; the `.md` files js does not read are
+named), `link` (a symlink to nothing), `unreadable`, `load` (the files or
+`agent.yaml` do not load, as a run would fail), `kind` (`kind: benchmark` with
+no benchmark), `model` (the pinned model routes to a provider with no login, or
+to one whose cached model list lacks it), `tool` (an entry selects no tool, or
+names an unknown tag) and `tool-kind` (an entry runs an agent that declares a
+kind other than `subagent`). The model check reads the saved logins and the
+cached model lists, not the network: a provider with no cached list is a note.
+`js --verify` reports the same problems.
 
 ### Message files
 
@@ -327,7 +363,17 @@ re-projected from the live settings store before each turn
 
 Child task contexts copy the parent's cwd, model and `on_context` rows
 (`turn_settings.inherit`) but start with fresh read sets, snapshots, and
-search cache.
+search cache. A subagent's Config is made from its parent's turn Config as it
+starts and kept while it runs, so a `/set` of anything a turn reads reaches
+the main agent's next turn and the agents started after it; `/set` says so
+while subagents run (`settings.reach`).
+
+The display settings (group `display`) are the operator's: every agent, at any
+depth, reads one as it draws (`settings.display_value`), from the REPL's live
+store (`repl.live_state` binds it) before its own, so a `/set` of one
+reaches what each running agent draws next. TRACE, whether a turn draws its
+exchanges at all, is read that way as each turn starts. A tool exchange drawn
+before such a `/set` is finished when its call returns.
 
 ## Runtime Loop
 
@@ -518,6 +564,8 @@ as read-only and how shared state is kept consistent.
 Inside the `task` tool, multiple task strings run concurrently on the parent's
 event loop. `SUBAGENT_WORKERS_MAX` caps the subagents running at once across
 the whole process; a parent blocked on its children lends them its slot.
+`SUBAGENT_TREE_MAX` and `SUBAGENT_CHILDREN_MAX` cap how many start
+(`js/toolkit/subagent_budget.py`).
 Cancelling the parent cancels
 its foreground children in both the REPL and one-shot mode.
 

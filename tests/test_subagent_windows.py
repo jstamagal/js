@@ -23,7 +23,7 @@ SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 def _text(scrollback: screen_scrollback.Scrollback) -> str:
     scrollback.flush()
-    return SGR.sub("", scrollback.buffer.text)
+    return SGR.sub("", scrollback.text)
 
 
 async def _until(check, timeout: float = 5.0) -> None:
@@ -179,13 +179,15 @@ def test_output_to_a_hidden_window_marks_it_until_it_is_shown():
     assert windows.activity() == [2]
 
 
-def test_window_numbers_stop_at_nine_and_a_closed_number_is_reused():
+def test_the_stock_cap_holds_a_large_nested_fan_out_and_a_closed_number_is_reused():
+    # Eight workers with four helpers each, and the main conversation.
+    assert screen.Windows.limit() >= 1 + 8 + 8 * 4
     windows = screen.Windows()
     windows.set_main(screen_scrollback.Scrollback())
-    opened = [windows.open() for _ in range(9)]
+    opened = [windows.open() for _ in range(screen.Windows.limit())]
 
-    assert [view.number for view in opened[:8]] == list(range(2, 10))
-    assert opened[8] is None
+    assert [view.number for view in opened[:-1]] == list(range(2, screen.Windows.limit() + 1))
+    assert opened[-1] is None
     assert windows.close(1) is None
     windows.switch(4)
     assert windows.close(4) is opened[2]
@@ -206,12 +208,7 @@ def test_prints_in_a_writing_context_land_in_that_window(monkeypatch):
     async def main():
         loop = asyncio.get_running_loop()
         main_sb, other = screen_scrollback.Scrollback(), screen_scrollback.Scrollback()
-
-        class App:
-            def invalidate(self):
-                pass
-
-        out = screen._ScreenStdout(loop, main_sb, App(), None)
+        out = screen._ScreenStdout(loop, main_sb, None)
         out.write("one\n")
         with screen.writing(other):
             out.write("two\n")
@@ -238,6 +235,6 @@ def test_a_subagent_launched_with_every_window_open_says_so(monkeypatch):
 
     holes = [fields["window"] for _message, fields in err]
     assert holes[0] == ""
-    assert "9" in holes[1]
+    assert str(screen.Windows.limit()) in holes[1]
     assert "4" in holes[2]
 

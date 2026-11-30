@@ -41,10 +41,15 @@ writes into it. Code that reads a missing directory treats it as empty.
 
 A home with top-level `sessions/`, `logs/`, `state/`, `cache/`, `work/`,
 `toolbox/` … (`paths.PREVIOUS_LAYOUT_DIRS`) is in the layout before `etc/` and
-`var/`. Current js **does not read it**: it prints `HOME_PREVIOUS_LAYOUT`
-("… is in the layout before etc/ and var/, which js no longer reads: …") at
-every start, `js rotate` refuses to run, and nothing is migrated
-(`js/home.py`). In such a home the old chats are in `<home>/sessions/<slug>/<chat>/`
+`var/`. Current js **does not start in it**: it prints `HOME_PREVIOUS_LAYOUT`
+("… is in the layout before etc/ and var/, which js no longer reads: …") and
+`HOME_PREVIOUS_LAYOUT_STOP`, and exits 2; only `js migrate` (which moves it
+into the current layout, with a dry run, a journal and `--revert`) and
+`js init -b`/`-a` run there (`js/home.py`, `js/home_migrate.py`). Once a home
+has the current layout (`home.current_layout`: its migration is complete, or
+`var/` holds records), an old-layout directory that comes back is removed at
+start when empty, or named in one warning (`HOME_STRAY_DIRS`) when it holds
+files, which `js migrate` files. In a home not yet migrated the old chats are in `<home>/sessions/<slug>/<chat>/`
 (the chat directories have the same shape), the old index is
 `<home>/cache/sessions.sqlite` and old images are `<home>/cache/images/`. Chats
 current js makes go to `var/sessions/` beside them, so **search both roots**

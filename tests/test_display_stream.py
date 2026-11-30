@@ -48,6 +48,9 @@ class RecordingLive:
     def commit(self, rendered: str) -> None:
         self.events.append(("commit", rendered))
 
+    def shown(self) -> bool:
+        return True
+
 
 def _stream(text: str, sink: display.Display, size: int = 5) -> None:
     for start in range(0, len(text), size):
@@ -123,7 +126,7 @@ def test_scrollback_live_answer_is_replaced_until_committed():
     scrollback.answer_commit("NEXT\n")
     scrollback.flush()
 
-    assert scrollback.buffer.text == "before\nAB\nNEXT\nafter\n"
+    assert scrollback.text == "before\nAB\nNEXT\nafter\n"
 
 
 def test_scrollback_live_answer_follows_a_collapsing_reasoning_block():
@@ -135,7 +138,7 @@ def test_scrollback_live_answer_follows_a_collapsing_reasoning_block():
     scrollback.answer_update("xy\n")
     scrollback.answer_commit("XY\n")
 
-    text = scrollback.buffer.text
+    text = scrollback.text
     assert text.endswith("XY\n")
     assert "still thinking" not in text
     assert text.count("XY") == 1
@@ -254,11 +257,11 @@ def test_an_open_tool_exchange_is_redrawn_where_it_stands_after_later_text():
 
     scrollback.exchange_update(span, "running\nits output\n")
     scrollback.flush()
-    assert scrollback.buffer.text == "before\nrunning\nits output\nafter\n"
+    assert scrollback.text == "before\nrunning\nits output\nafter\n"
 
     scrollback.exchange_close(span, "finished\n")
     scrollback.flush()
-    assert scrollback.buffer.text == "before\nfinished\nafter\n"
+    assert scrollback.text == "before\nfinished\nafter\n"
 
 
 def test_streaming_reasoning_rewraps_only_its_open_paragraph(monkeypatch):
@@ -276,7 +279,7 @@ def test_streaming_reasoning_rewraps_only_its_open_paragraph(monkeypatch):
     for start in range(0, len(text), 10):
         block.append(text[start:start + 10])
     assert sum(wrapped) < 8 * len(text), (sum(wrapped), len(text))
-    assert transcript.strip_ansi(scroll.buffer.text).count("paragraph") == 200
+    assert transcript.strip_ansi(scroll.text).count("paragraph") == 200
 
 
 def test_plain_streaming_shows_each_full_row_of_an_unbroken_run_as_it_arrives(monkeypatch):
