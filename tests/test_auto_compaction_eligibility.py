@@ -89,6 +89,24 @@ def test_armed_fullness_uses_raw_window_while_trigger_uses_input_budget(tmp_path
     assert calls.await_count == 1
 
 
+@pytest.mark.parametrize("prompt_tokens, attempted, notice", [
+    (6000, 0, msgs.AUTO_COMPACT_ARMED),  # past the warning, below the trigger
+    (8500, 1, msgs.AUTO_COMPACT_DUE),  # past the trigger, and the compaction fails
+])
+def test_the_fullness_notice_says_whether_compaction_is_due(tmp_path, monkeypatch, prompt_tokens, attempted, notice):
+    # Against the 10000-token input budget: warn at 50%, start at 80%.
+    cfg = cfg_for(tmp_path, COMPACTION_WARN_AT=0.5, COMPACTION_START_AT=0.8, COMPACTION_FORCE_AT=0.95)
+    calls = AsyncMock(side_effect=RuntimeError("no summary"))
+    monkeypatch.setattr(compaction, "compact_now", calls)
+    messages = [{"role": "user", "content": "old " * 1000}, {"role": "user", "content": "new"}]
+    outcome = _auto(cfg, compaction.AutoCompactState(), _context(tmp_path, prompt_tokens), messages)
+    fullness = [said.message for said in outcome.notices
+                if said.message in (msgs.AUTO_COMPACT_ARMED, msgs.AUTO_COMPACT_DUE)]
+    assert fullness == [notice]
+    assert calls.await_count == attempted
+    assert not outcome.compacted
+
+
 def test_successful_compaction_only_reports_the_pause(tmp_path, monkeypatch):
     cfg = cfg_for(tmp_path, COMPACTION_CONSECUTIVE_MAX=1)
     context = _context(tmp_path, 16000)
