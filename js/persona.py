@@ -261,7 +261,12 @@ def config_roots(cfg) -> tuple[Path, ...]:
 
 def load_agent_manifest(manifest_path: Path) -> PromptSpec:
     """One agent.yaml as a PromptSpec with an empty system prompt."""
-    manifest = _load_yaml_manifest(manifest_path)
+    return manifest_spec(_load_yaml_manifest(manifest_path), manifest_path)
+
+
+def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
+    """An agent.yaml mapping as a PromptSpec with an empty system prompt;
+    ``manifest_path`` names it in the errors. ValueError on a bad key or value."""
     unknown = sorted(str(key) for key in manifest if key not in _MANIFEST_KEYS)
     if unknown:
         raise ValueError(
