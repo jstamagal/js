@@ -119,6 +119,10 @@ settings, and `<unset>` for settings that explicitly defer to provider defaults.
 `PARANOID_MODE` `on`, a set secret setting (`API_KEY`, `ENDPOINT_DEFAULT_KEY`, `EXTRA_HEADERS`,
 `EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `TAVILY_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
 
+To keep screen masking after upgrading from `PARANOID_MODE extra`, change the
+jsrc line to `set PARANOID_MODE on` or replace `JS_PARANOID_MODE=extra` with
+`JS_PARANOID_MODE=on` in your environment.
+
 Under `js -C DIR`, `JAIL_HIDE` paths (by default `~/.js`, `~/.ssh`, `~/.gnupg`,
 `~/.netrc`, `~/.aws`, `~/.config/gh`) are empty in the jail. The `~/.js`
 entry also covers the selected profile; an explicit replacement or empty list

@@ -144,7 +144,8 @@ PARANOID_MODE
     /set shows a secret as <set>, js --login shows a key's ends only.
     In either mode compaction logs drop keys, search and MCP output to the
     model carry [REDACTED], and every model request carries X-JS-Scrub: on
-    for the CLIProxyAPI secret-scrub plugin.
+    for the CLIProxyAPI secret-scrub plugin. Replace the retired extra value
+    with on in jsrc or JS_PARANOID_MODE to keep screen masking.
 
 EXTRA_PARAMS
     Free-form extra params passed through to the provider SDK.

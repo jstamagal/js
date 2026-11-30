@@ -114,7 +114,7 @@ def enhance(a, target, values):
                 "delivery instructions; the script is sent separately, verbatim. Lyrics are supplied separately.")
     result = model_client.stream_model(
         model_id=route.model, provider_id=route.provider_id, provider_base_url=route.base_url,
-        provider_api_key=route.api_key, provider_headers=route.headers,
+        provider_api_key=route.api_key, provider_headers=model_client.turn_headers(route.headers, cfg),
         messages=[ai.system_message(system + "\n\n" + contract),
                   ai.user_message(json.dumps(brief, ensure_ascii=False), *parts)],
         tools=None, max_output_tokens=spec.max_output_tokens or values.get("OUTPUT_TOKENS_MAX"),
