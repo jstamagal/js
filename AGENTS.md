@@ -34,9 +34,6 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
    merged into main and pushed, and its worktree, local branch, remote branch
    and pull request are removed. Never leave a branch, worktree or pull
    request open for later, whatever made it (a js agent, codex, T3 Code).
-   That includes every subagent, thread or worker you start: each one that
-   got its own worktree or branch (T3 Code gives every thread one) is
-   settled by you before you end, its work merged or deleted.
    Work that cannot land is deleted, and the owner is told in one line what
    was dropped and why. Commit once per change, not once per edit.
 6. **Done means merged, pushed and installed.** Merge the branch into main in
