@@ -451,6 +451,20 @@ swarmbench *args:
 harnessbench *args:
     uv run python bench/harness/run.py "$@"
 
+# ── eval dashboard (bench/evaldash) ─────────────────────────────────────────
+
+# watch an eval run live in the browser; prints the URL. No run: a sample run
+#   just evaldash ~/path/to/run      just evaldash --host 0.0.0.0 RUN
+[positional-arguments]
+evaldash *args:
+    uv run python bench/evaldash/serve.py "$@"
+
+# render a finished run to RUN/dashboard.mp4, headless; prints its path and URL
+#   just evaldash-video RUN --speed 4
+[positional-arguments]
+evaldash-video *args:
+    uv run --extra browser python bench/evaldash/export.py "$@"
+
 # ── tool bench (bench/toolbench) ────────────────────────────────────────────
 
 # build the sandbox image: js wheel + rg/fd + python/node/go toolchains
