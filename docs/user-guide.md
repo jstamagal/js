@@ -895,7 +895,7 @@ js generate --stt -m mistral/voxtral-mini-latest --audio-file line.mp3 --diarize
 js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
 js init agent NAME       # a new agent in the home
-js init agent -t shell:eager,kernel:eager -m MODEL -r high -p "prompt" NAME
+js init agent -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
 js init agent -j '{"agent": "NAME", "tools": {"shell": "eager"}, "prompt": "..."}'
 ```
 
@@ -942,13 +942,15 @@ build output and logs.
 `js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
 apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAME`
 right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
-keys over the scaffold's: `-t` the tools (comma separated `tool:modifier`
-entries, replacing the scaffold's list), `-m` the model, `--secondary-model`,
+keys over the scaffold's: `-t` the tools (comma separated, replacing the
+scaffold's list; a tool or glob without a modifier is `:eager`, so
+`-t shell,read*,patch:lazy` writes `shell:eager`, `read*:eager`, `patch:lazy`), `-m` the model, `--secondary-model`,
 `-r` the reasoning effort, `--max-tokens` and `-s` the skills (comma separated
 `family:name`). `-p TEXT` is written to `01-prompt.md`. `-j JSON` takes the
 whole order as one object instead of the flags: `agent` the name (or give NAME),
 `prompt`, and any agent.yaml key as it is, with `tools` also accepted as an
-object of tool to modifier (`{"shell": "eager"}`) or a comma list. The result is
+object of tool to modifier (`{"shell": "eager"}`). In `-j` every tool names its
+modifier, as in agent.yaml. The result is
 checked as agent.yaml is when an agent loads; a bad key or entry makes nothing.
 A nested name such as
 `meta:child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent

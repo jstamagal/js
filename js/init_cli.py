@@ -79,13 +79,18 @@ def _split_list(text: str) -> list[str]:
     return [item.strip() for item in text.split(",") if item.strip()]
 
 
+def _tools_list(text: str) -> list[str]:
+    """`-t shell,kernel,patch:lazy` as agent.yaml entries: an entry without
+    a modifier, a name or a glob, is `:eager`; one with a colon is as typed."""
+    return [item if ":" in item else item + ":eager" for item in _split_list(text)]
+
+
 def _tools_value(raw):
     """A JSON `tools` value as agent.yaml entries: a mapping of tool to
-    modifier (`{"shell": "eager"}`), a comma list, or a list as it is."""
+    modifier (`{"shell": "eager"}`), or a list as it is. Every entry names
+    its modifier, as in agent.yaml."""
     if isinstance(raw, dict):
         return [f"{tool}:{modifier}" for tool, modifier in raw.items()]
-    if isinstance(raw, str):
-        return _split_list(raw)
     return raw
 
 
@@ -98,9 +103,10 @@ def agent_order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[s
         if args.name is None:
             p.error(msgs.INIT_AGENT_NAME_MISSING.text())
         keys = {key: getattr(args, dest) for dest, key in _MANIFEST_FLAGS if getattr(args, dest) is not None}
-        for key in ("tools", "skills"):
-            if key in keys:
-                keys[key] = _split_list(keys[key])
+        if "tools" in keys:
+            keys["tools"] = _tools_list(keys["tools"])
+        if "skills" in keys:
+            keys["skills"] = _split_list(keys["skills"])
         return args.name, keys, args.prompt or ""
     others = [flag for flag, dest in (("-p", "prompt"), *(("--" + d.replace("_", "-"), d) for d, _ in _MANIFEST_FLAGS))
               if getattr(args, dest) is not None]

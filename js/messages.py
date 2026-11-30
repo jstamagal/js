@@ -881,13 +881,14 @@ INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then 
                           "Sessions, logs, logins and everything else stay in the old one.")
 INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory: an agent.yaml from the "
                                  "scaffold template and an empty 01-prompt.md.")
-INIT_AGENT_EPILOG = Message("Examples: js init agent -t shell:eager,kernel:eager,toolbox:eager -p \"You review diffs.\" "
+INIT_AGENT_EPILOG = Message("Examples: js init agent -t shell,kernel,toolbox -p \"You review diffs.\" "
                             "reviewer; js init agent -j '{{\"agent\": \"reviewer\", \"tools\": {{\"shell\": \"eager\"}}, "
                             "\"model\": \"...\", \"reasoning\": \"high\", \"prompt\": \"...\"}}'.")
 INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a. With -j it may come from the "
                               "object's agent key instead.")
-INIT_OPT_AGENT_TOOLS = Message("The agent.yaml tools, comma separated tool:modifier entries such as "
-                               "shell:eager,kernel:eager; they replace the scaffold's.")
+INIT_OPT_AGENT_TOOLS = Message("The agent.yaml tools, comma separated, replacing the scaffold's. A tool or "
+                               "glob without a modifier is eager: shell,kernel,patch:lazy,read* writes "
+                               "shell:eager, kernel:eager, patch:lazy and read*:eager.")
 INIT_OPT_AGENT_MODEL = Message("The agent.yaml model.")
 INIT_OPT_AGENT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
 INIT_OPT_AGENT_REASONING = Message("The agent.yaml reasoning effort.")
@@ -896,7 +897,8 @@ INIT_OPT_AGENT_SKILLS = Message("The agent.yaml skills, comma separated family:n
 INIT_OPT_AGENT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
 INIT_OPT_AGENT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
                               "key (tools, model, secondary_model, reasoning, max_tokens, sampling, skills, models, "
-                              "aliases). tools may be an object of tool to modifier, a list, or a comma list. "
+                              "aliases). tools is an object of tool to modifier or a list of "
+                              "tool:modifier entries, every modifier named. "
                               "Goes alone, without the other flags.")
 INIT_AGENT_NAME_MISSING = Message("the agent needs a NAME, or an agent key in the -j object")
 INIT_AGENT_JSON_ALONE = Message("-j carries the whole order; put {flags} in the JSON object instead")

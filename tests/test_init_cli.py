@@ -187,6 +187,12 @@ def test_init_agent_flags_set_the_manifest_and_the_prompt(project):
     assert (agent / "01-prompt.md").read_text() == "Review diffs.\n"
 
 
+def test_init_agent_tools_without_a_modifier_are_eager(project):
+    assert entry.main(["init", "agent", "-t", "shell,read*,patch:lazy,tag:readonly", "dan"]) == 0
+    spec = persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml")
+    assert spec.tool_selectors == ("shell:eager", "read*:eager", "patch:lazy", "tag:readonly")
+
+
 def test_init_agent_without_tools_keeps_the_scaffold_tools(project):
     assert entry.main(["init", "agent", "-m", "some-model", "dan"]) == 0
     spec = persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml")
@@ -195,8 +201,7 @@ def test_init_agent_without_tools_keeps_the_scaffold_tools(project):
     assert spec.model == "some-model"
 
 
-@pytest.mark.parametrize("tools", [{"shell": "eager", "kernel": "lazy"}, ["shell:eager", "kernel:lazy"],
-                                   "shell:eager,kernel:lazy"])
+@pytest.mark.parametrize("tools", [{"shell": "eager", "kernel": "lazy"}, ["shell:eager", "kernel:lazy"]])
 def test_init_agent_json_is_the_whole_order(project, tools):
     order = {"agent": "dan", "tools": tools, "model": "some-model", "reasoning": "low",
              "sampling": {"temperature": 0.3}, "prompt": "Hello."}
@@ -230,6 +235,8 @@ def test_init_agent_refuses_a_bad_command_line(project, argv):
 
 
 @pytest.mark.parametrize("order", [{"agent": "dan", "tools": {"shell": "weird"}}, {"agent": "dan", "colour": 1},
+                                   {"agent": "dan", "tools": ["shell"]}, {"agent": "dan", "tools": {"shell": None}},
+                                   {"agent": "dan", "tools": "shell:eager"},
                                    {"agent": "dan", "max_tokens": "many"}])
 def test_init_agent_refuses_a_bad_manifest_and_makes_nothing(project, order):
     assert entry.main(["init", "agent", "-j", json.dumps(order)]) == 1
