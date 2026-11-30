@@ -1671,7 +1671,7 @@ KEEPALIVE_WHY_MISSED = Message("a refresh read {read} of {prompt} prompt tokens 
 KEEPALIVE_WHY_FAILED = Message("a refresh failed: {error}", banner=False)
 KEEPALIVE_WHY_CACHE_OFF = Message("ANTHROPIC_PROMPT_CACHE is off", banner=False)
 KEEPALIVE_WHY_NOT_CLAUDE = Message("{model} is not a Claude model", banner=False)
-KEEPALIVE_WHY_BUDGET = Message("THINKING_BUDGET is set", banner=False)
+KEEPALIVE_WHY_BUDGET = Message("request uses a fixed thinking budget", banner=False)
 
 CLEARING_OVERFLOW_START = Message("provider overflow; round={round_}; keeping newest {keep_recent} tool results", banner=False)
 
