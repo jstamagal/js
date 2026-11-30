@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -759,12 +760,12 @@ def listing(bench) -> dict:
     _ = generate_cli
     fake_setup = Setup(bench, Path("/S"), Path("/S/full"), Path("/S/empty"), Path("/S/legacy"), Path("/S/user"),
                        Path("/S/project"), Path("/S/repo"), Path("/S/files"), Path("/S/stubs"), Path("/S/m.json"))
-    fake_slot = Slot(0, 1, Path("/S/log"), Path("/tmp/jsmark-listing-slot"))
     cases = []
-    for case in all_cases():
-        words = case.argv(fake_setup, fake_slot, Path("/S/home"))
-        cases.append({"id": case.id, "test": f"cli.{case.test}", "covers": {"argv": words}})
-    shutil.rmtree("/tmp/jsmark-listing-slot", ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="jsmark-listing-") as work:
+        fake_slot = Slot(0, 1, Path("/S/log"), Path(work))
+        for case in all_cases():
+            words = case.argv(fake_setup, fake_slot, Path("/S/home"))
+            cases.append({"id": case.id, "test": f"cli.{case.test}", "covers": {"argv": words}})
     # every case's command line starts `--home DIR` (`_sample`)
     return {"options": options, "commands": list(commands.COMMANDS), "cases": cases, "always": ["--home"]}
 

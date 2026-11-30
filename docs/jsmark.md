@@ -271,7 +271,7 @@ recorded under `full`.
     just jsmark --list                            # each mark's tests and case counts
     just jsmark --gaps                            # what js can do that no case fires
     just jsmark --probe                           # which profile dials work on this box
-    just jsmark --backend evalterm                # REPL Mark in the eval terminal (default: a pty)
+    just jsmark --backend evalterm                # use the eval terminal for REPL Mark
     just jsmark --condition idle                  # REPL Mark under one condition only
 
 ### Where the code is
@@ -371,7 +371,9 @@ or when the js under test or the bench checkout has uncommitted changes. A run
 of every mark replaces the file, and a partial run can only add cases to a file
 of the same commit. The reference names its backend: REPL Mark is scored only
 on the backend its times were taken on (the eval terminal waits for a frame,
-the pty for bytes). `JSMARK_REFERENCE` names another file, for a trial
+the pty for bytes). JS Mark defaults to the reference's backend, or to a pty
+before the reference is recorded. Changing the reference's REPL backend
+requires a full run. `JSMARK_REFERENCE` names another file, for a trial
 reference that is not the recorded one.
 
 The reference is recorded on yoda, from integration, on the eval terminal,

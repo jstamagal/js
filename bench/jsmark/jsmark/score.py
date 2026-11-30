@@ -165,7 +165,9 @@ class TestRun:
     def score(self) -> float:
         conditions = self.condition_scores()
         if conditions:
-            if any(math.isnan(v) for v in conditions.values()):
+            if any(value == 0 for value in conditions.values()):
+                return 0.0
+            if conditions.keys() != set(CONDITIONS) or any(math.isnan(v) for v in conditions.values()):
                 return math.nan
             return geomean(conditions.values())
         return self._of(self.cases)

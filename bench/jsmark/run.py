@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -214,7 +215,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--save-baseline", metavar="NAME")
     ap.add_argument("--baseline", metavar="NAME|RUN", help="compare this run against a saved baseline or a run")
     ap.add_argument("--record-reference", action="store_true", help="write every case's time into reference.json")
-    ap.add_argument("--backend", default="pty", choices=("pty", "evalterm"), help="REPL Mark's terminal")
+    ap.add_argument("--backend", choices=("pty", "evalterm"),
+                    help="REPL Mark's terminal (the reference's backend, or pty until a reference is recorded)")
     ap.add_argument("--condition", action="append", default=[], choices=list(score.CONDITIONS),
                     help="REPL Mark under this condition only (repeatable); a REPL test's score needs all three")
     ap.add_argument("--list", action="store_true", help="each mark's tests and how many cases each has")
@@ -239,8 +241,9 @@ def measure(args: argparse.Namespace, root: Path) -> tuple[dict, Path]:
     profile = profiles.PROFILES[args.profile]
     commit = commit_info(root)
     stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    run_dir = results.RESULTS / f"{stamp}-{commit['short'][:8]}-{profile.name}"
-    run_dir.mkdir(parents=True, exist_ok=True)
+    results.RESULTS.mkdir(parents=True, exist_ok=True)
+    prefix = f"{stamp}-{commit['short'][:8]}-{profile.name}-"
+    run_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=results.RESULTS))
     log = results.RunLog(run_dir)
     bench = Bench(root, sys.executable, profile, run_dir, log, args.test, args.backend,
                   conditions=tuple(args.condition) or score.CONDITIONS)
@@ -323,8 +326,6 @@ def gaps(mark: str, found: dict) -> list[str]:
 def list_marks(args: argparse.Namespace, root: Path) -> int:
     """--list (tests and case counts) or --gaps (what no case fires); with
     --json, each mark's listing and gaps as one object."""
-    import tempfile
-
     results.RESULTS.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix="list-", dir=results.RESULTS))
     bench = Bench(root, sys.executable, profiles.PROFILES[args.profile], run_dir, results.RunLog(run_dir), args.test)
@@ -383,12 +384,11 @@ def run_against(args: argparse.Namespace) -> dict:
     return json.loads(done.stdout)
 
 
-def import_js_under_test(root: Path) -> None:
+def import_js_under_test(root: Path, home: Path) -> None:
     """Make ``import js`` in this process the js under test, on a home of
     the benchmark's own: CLI and REPL Mark read what that js can do (its
     parsers, keys, commands, settings) here."""
     sys.path.insert(0, str(root))
-    home = results.RESULTS / "enumeration-home"
     homes.make_home(home, sys.executable)
     os.environ["JS_HOME"] = str(home)
     from js import paths
@@ -417,6 +417,9 @@ def reference_refusal(args: argparse.Namespace, root: Path) -> str:
     if old.get("cases") and old_sha and old_sha != commit["sha"] and not whole:
         return (f"reference.json holds commit {old_sha[:10]}; a reference is one commit, so recording "
                 f"{commit['short']} needs every mark (no --mark or --test)")
+    if not whole and "repl" in selected_marks(args):
+        if error := results.repl_backend_conflict(old, args.backend):
+            return error
     return ""
 
 
@@ -426,11 +429,17 @@ def main(argv: list[str] | None = None) -> int:
         for dial, state in profiles.probe(results.RESULTS if results.RESULTS.exists() else HERE).items():
             print(f"{dial:<14} {state}")
         return 0
+    args.backend = args.backend or results.load_reference().get("backend") or "pty"
+    with tempfile.TemporaryDirectory(prefix="jsmark-enumeration-") as home:
+        return run(args, Path(home))
+
+
+def run(args: argparse.Namespace, home: Path) -> int:
     root = resolve_root(args.commit, args.js_root)
     if args.record_reference and (why := reference_refusal(args, root)):
         print(f"jsmark: not recording the reference: {why}", file=sys.stderr)
         return 2
-    import_js_under_test(root)
+    import_js_under_test(root, home)
     if args.list or args.gaps:
         return list_marks(args, root)
     before = run_against(args) if args.against else None

@@ -121,6 +121,13 @@ def reference_cases(reference: dict, backend: str) -> dict[str, float]:
     return cases
 
 
+def repl_backend_conflict(reference: dict, backend: str | None) -> str:
+    recorded = reference.get("backend")
+    if recorded != backend and any(k.startswith("repl.") for k in reference.get("cases", {})):
+        return f"the reference has REPL times for {recorded}; changing the backend requires every mark"
+    return ""
+
+
 def write_reference(results: dict[str, score.MarkResult], meta: dict, path: Path = REFERENCE,
                     whole: bool = False) -> dict:
     """Each case's reference time: the mean of its time over the runs.
@@ -137,6 +144,12 @@ def write_reference(results: dict[str, score.MarkResult], meta: dict, path: Path
     if not whole and old.get("cases") and old_sha and old_sha != sha:
         raise ValueError(f"reference.json holds commit {old_sha[:10]}, this run is {str(sha)[:10]}: "
                          "a partial run cannot add to another commit's reference")
+    if not whole:
+        if "repl" in results:
+            if error := repl_backend_conflict(old, meta.get("backend")):
+                raise ValueError(error)
+        elif any(k.startswith("repl.") for k in old.get("cases", {})):
+            meta = {**meta, "backend": old.get("backend")}
     cases = {} if whole else dict(old.get("cases", {}))
     for result in results.values():
         for test in result.test_ids():

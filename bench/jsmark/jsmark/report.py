@@ -20,7 +20,9 @@ def mark_line(name: str, mark: dict) -> str:
     if mark.get("void"):
         return f"{name:<14} VOID"
     if mark.get("score") is None:
-        return f"{name:<14} -  (not scored: {len(mark.get('unreferenced') or [])} cases have no reference time)"
+        missing = len(mark.get("unreferenced") or [])
+        reason = f": {missing} cases have no reference time" if missing else ""
+        return f"{name:<14} -  (not scored{reason})"
     return f"{name:<14} {_n(mark['score'])} ±{_n(mark['spread'])}"
 
 

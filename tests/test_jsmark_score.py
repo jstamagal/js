@@ -103,6 +103,13 @@ def test_a_repl_condition_without_reference_leaves_the_test_unscored():
     assert math.isnan(score.mark_run("repl", cases, ref).tests["repl.t"].score)
 
 
+def test_a_repl_run_with_one_condition_only_scores_that_condition():
+    run = score.mark_run("repl", [case("repl.t/c", [10], condition="idle")], {"repl.t/c@idle": 10.0})
+    assert run.tests["repl.t"].condition_scores() == pytest.approx({"idle": 100})
+    assert math.isnan(run.tests["repl.t"].score)
+    assert math.isnan(run.score)
+
+
 def test_reference_key_names_the_condition():
     assert score.reference_key("repl.t/c", "deep") == "repl.t/c@deep"
     assert score.reference_key("tool.read/x") == "tool.read/x"
@@ -172,3 +179,14 @@ def test_repl_reference_is_its_backends():
     reference = {"backend": "evalterm", "cases": {"repl.t/c@idle": 3.0, "tool.read/x": 1.0}}
     assert results.reference_cases(reference, "evalterm") == reference["cases"]
     assert results.reference_cases(reference, "pty") == {"tool.read/x": 1.0}
+
+
+def test_partial_reference_cannot_relabel_old_repl_times(tmp_path):
+    path = tmp_path / "reference.json"
+    repl = _result("repl", 4.0)
+    results.write_reference({"repl": repl}, {"backend": "evalterm"}, path, whole=True)
+    updated = results.write_reference({"tool": _result("tool", 6.0)}, {"backend": "pty"}, path)
+    assert updated["backend"] == "evalterm"
+    assert results.reference_cases(updated, "pty") == {"tool.t/c": 6.0}
+    with pytest.raises(ValueError, match="changing the backend requires every mark"):
+        results.write_reference({"repl": repl}, {"backend": "pty"}, path)
