@@ -314,6 +314,52 @@ def test_a_symlinked_agent_on_a_network_mount_is_a_tool_and_is_not_read_through(
     assert read == []
 
 
+@pytest.mark.parametrize("link", ["directory", "source"])
+def test_an_agent_whose_nested_agent_is_on_a_network_mount_is_selected_without_reading_it(
+        tmp_path, monkeypatch, link):
+    from js import jail, paths
+
+    root = tmp_path / "agents"
+    remote = tmp_path / "remote"
+    _agent_dir(remote, "leaf")
+    top = root / "top"
+    top.mkdir(parents=True)
+    if link == "directory":
+        (top / "leaf").symlink_to(remote / "leaf")
+    else:
+        (top / "leaf").mkdir()
+        (top / "leaf" / "01-prompt.md").symlink_to(remote / "leaf" / "01-prompt.md")
+    monkeypatch.setattr(jail, "_mounts", lambda: [jail._Mount("0:1", Path("/"), remote, "nfs4")])
+    real_iterdir, real_stat = Path.iterdir, Path.stat
+    read: list[Path] = []
+
+    def iterdir(self):
+        if self.resolve().is_relative_to(remote):
+            read.append(self)
+        return real_iterdir(self)
+
+    def stat(self, *args, **kwargs):
+        if kwargs.get("follow_symlinks", True) and self.resolve().is_relative_to(remote):
+            read.append(self)
+        return real_stat(self, *args, **kwargs)
+
+    def following(real):
+        def check(self, *args, **kwargs):
+            if kwargs.get("follow_symlinks", True) and self.resolve().is_relative_to(remote):
+                read.append(self)
+            return real(self, *args, **kwargs)
+        return check
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(Path, "is_dir", following(Path.is_dir))
+    monkeypatch.setattr(Path, "is_file", following(Path.is_file))
+
+    assert [name for name, _ in paths.walk_agent_dirs(root)] == ["top"]
+    assert paths.agent_dirs("top", (root,)) == (top,)
+    assert read == []
+
+
 def test_unreadable_nested_agent_manifest_does_not_hide_descendants(tmp_path, monkeypatch):
     import errno
 

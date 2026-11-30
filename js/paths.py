@@ -424,19 +424,33 @@ def agent_path(agent_id: str) -> Path:
     return Path(*validate_agent_id(agent_id).split(":"))
 
 
-def _holds_agent(directory: Path, ancestors: frozenset[tuple[int, int]] = frozenset()) -> bool:
-    """Whether a directory below ``directory`` has agent files: a nested agent."""
+def _holds_agent(directory: Path, ancestors: frozenset[tuple[int, int]] = frozenset(),
+                 network_mounts: set[Path] | None = None) -> bool:
+    """Whether a directory below ``directory`` has agent files: a nested agent.
+    As in `walk_agent_dirs`, nothing on a known network mount is read or
+    counts."""
+    if network_mounts is None:
+        network_mounts = _network_mount_points()
+
+    def local(path: Path) -> bool:
+        return not _network_status(path, network_mounts)[0]
+
+    def local_source(path: Path) -> bool:
+        return local(path) and path.is_file()
+
     try:
         status = directory.stat()
         identity = (status.st_dev, status.st_ino)
         if identity in ancestors:
             return False
-        children = [entry for entry in directory.iterdir() if _AGENT_COMPONENT.fullmatch(entry.name) and entry.is_dir()]
+        children = [entry for entry in directory.iterdir()
+                    if _AGENT_COMPONENT.fullmatch(entry.name) and local(entry) and entry.is_dir()]
     except OSError:
         return False
     for child in children:
         try:
-            if agent_files.has_agent_source(child.iterdir()) or _holds_agent(child, ancestors | {identity}):
+            if (agent_files.has_agent_source(child.iterdir(), is_file=local_source)
+                    or _holds_agent(child, ancestors | {identity}, network_mounts)):
                 return True
         except OSError:
             continue
