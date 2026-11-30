@@ -217,7 +217,7 @@ class Session:
         self.type(text)
         return self.key("\r", holds, label=text[:40])
 
-    def marker(self) -> str:
+    def marker(self) -> None:
         """A line on the screen no sample drew: js's notice for an unknown
         command, which does nothing else."""
         tag = self.token()
@@ -226,7 +226,6 @@ class Session:
         self.term.send("\r", "marker")
         self.term.wait(lambda sc: sc.contains(f"zz-jsmark-{tag}") and input_text(sc) == "", since=0, timeout=WAIT_S)
         self.settle(30, 2)
-        return f"zz-jsmark-{tag}"
 
     def stream(self, prompt: str) -> list[float]:
         """Each tagged chunk of a streamed answer: ms from the model sending
@@ -1325,15 +1324,29 @@ def demo_cases(sf: dict) -> list[ReplCase]:
     if "demo" not in sf["commands"]:
         return []
 
+    def chat_prompt(sc: Screen) -> bool:
+        # The demo has its own input line and omits the live chat's status bar.
+        for row in range(len(sc.lines) - 1, 0, -1):
+            if sc.lines[row].lstrip().startswith(PROMPT):
+                return bool(re.match(r"^\[\d\d:\d\d\].*\bctx ", sc.lines[row - 1]))
+        return False
+
     def show(s: Session, group: str) -> float | None:
-        stamp = s.marker()
-        needle = "SHELL_LIVE_LINES_MAX" if group == "colors" else "an answer, MARKDOWN off"
+        s.clear()
         s.type(f"/demo {group}".rstrip())
-        ms = s.key("\r", lambda sc: not sc.contains(stamp) and sc.contains(needle), label="open demo")
-        if not s.screen.contains(stamp):
+
+        def drawn(sc: Screen) -> bool:
+            if chat_prompt(sc) or not at_prompt(sc):
+                return False
+            if group == "colors":
+                return sc.contains("━━ colors ━━") or sc.contains("── palette slots")
+            return any(line.startswith(("━━ ", "── ")) for line in transcript(sc.lines))
+
+        ms = s.key("\r", drawn, label="open demo")
+        if not chat_prompt(s.screen):
             s.clear()
             s.type("q")
-            if s.key("\r", lambda sc: sc.contains(stamp) and at_prompt(sc), label="close demo") is None:
+            if s.key("\r", chat_prompt, label="close demo") is None:
                 raise WrongResult("closing the demo did not return to the original window")
         return ms
 
