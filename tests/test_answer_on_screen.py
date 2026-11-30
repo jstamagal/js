@@ -11,6 +11,7 @@ through libuv); a write bigger than its buffer then stops part way.
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import pty
 import re
@@ -62,7 +63,8 @@ PREFILL_S = 2.5
 
 class _Replay(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - http.server's name
-        self.rfile.read(int(self.headers["Content-Length"]))
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.requests.append(json.loads(body))
         replies = self.server.replies
         body = replies.pop(0) if len(replies) > 1 else replies[0]
         if isinstance(body, _Prefilled):
@@ -87,9 +89,10 @@ class _Replay(BaseHTTPRequestHandler):
 def serve():
     servers = []
 
-    def start(*replies: bytes) -> str:
+    def start(*replies: bytes, requests: list[dict] | None = None) -> str:
         server = ThreadingHTTPServer(("127.0.0.1", 0), _Replay)
         server.replies = list(replies)
+        server.requests = requests if requests is not None else []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
         return f"http://127.0.0.1:{server.server_address[1]}"
@@ -107,8 +110,8 @@ def _env(tmp_path: Path, url: str, **settings: str) -> dict[str, str]:
     return env
 
 
-def _argv(*flags: str) -> list[str]:
-    return [sys.executable, "-m", "js", "-m", "claude-sonnet-5-5", *flags, "-p", "replay"]
+def _argv(*flags: str, prompt: str = "replay") -> list[str]:
+    return [sys.executable, "-m", "js", "-m", "claude-sonnet-5-5", *flags, "-p", prompt]
 
 
 def _nonblocking(fd: int) -> None:
@@ -211,6 +214,48 @@ def test_the_answer_reaches_a_redirected_file(tmp_path, serve):
     assert done.returncode == 0, done.stderr.decode()
     assert FIRST_ITEM in out.read_text() and LAST_ITEM in out.read_text()
     assert CONTINUE in done.stderr.decode()
+
+
+@pytest.mark.parametrize(("loop", "encoding", "flag"), [
+    ("", "utf-8", "--json"),
+    *[(loop, encoding, flag)
+      for loop in ("automatic", "counted")
+      for encoding in ("utf-16", "utf-32")
+      for flag in ("--json", "--json-stream")],
+])
+def test_json_prompt_pipes_preserve_newlines_and_relay_child_output(tmp_path, serve, loop, encoding, flag):
+    requests = []
+    env = _env(tmp_path, serve(STREAM, requests=requests), LOOP_FAILURES_MAX="1")
+    env["PYTHONIOENCODING"] = encoding
+    flags = [flag]
+    if loop:
+        agent = tmp_path / ".js" / "etc" / "agents" / "repeat"
+        agent.mkdir(parents=True)
+        (agent / "1-user.md").write_text(
+            "!{sh if test -f repeated; then echo '%%PASS%%'; "
+            "else touch repeated; echo '%%LOOP%%'; fi}"
+        )
+        flags += ["--agent", "repeat"]
+        if loop == "counted":
+            flags += ["--loop", "2"]
+
+    prompt = "café\r\nsecond\rthird\nfourth"
+    done = subprocess.run(
+        _argv(*flags, prompt="-"), cwd=tmp_path, env=env,
+        input=prompt.encode(encoding), capture_output=True, timeout=15,
+    )
+    assert done.returncode == 0, done.stderr.decode(encoding, errors="replace")
+    records = [json.loads(line) for line in done.stdout.decode(encoding).splitlines()]
+    if flag == "--json-stream":
+        assert [record["type"] for record in records].count("start") == 2
+        assert [record["type"] for record in records].count("end") == 1
+        assert records[-1]["type"] == "end"
+    else:
+        assert len(records) == 1
+    assert records[-1]["ok"] is True
+    assert LAST_ITEM in records[-1]["answer"]
+    assert len(requests) == 1
+    assert requests[0]["messages"][-1]["content"] == prompt
 
 
 def test_a_turn_that_ends_on_reasoning_says_the_model_returned_no_answer(tmp_path, serve):

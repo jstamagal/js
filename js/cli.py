@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import os
 import re
 import sys
@@ -118,11 +119,17 @@ def _read_stdin_if_piped() -> str:
     if sys.stdin.isatty():
         return ""
     try:
-        text = sys.stdin.read()
+        buffer = getattr(sys.stdin, "buffer", None)
+        if buffer is None:
+            text = sys.stdin.read()
+            _stdin_read = text.encode("utf-8", errors="surrogateescape")
+            return text
+        _stdin_read = buffer.read()
+        with io.TextIOWrapper(io.BytesIO(_stdin_read), encoding=sys.stdin.encoding,
+                              errors=sys.stdin.errors, newline="") as replay:
+            return replay.read()
     except (OSError, ValueError):
         return ""
-    _stdin_read = text.encode("utf-8", errors="surrogateescape")
-    return text
 
 def _read_stdin_attachment_if_piped() -> bytes:
     global _stdin_read
@@ -341,13 +348,20 @@ def _main(argv: list[str] | None = None) -> int:
     if args.bare and args.agent is not None:
         parser.error(msgs.BARE_WITH_AGENT.text())
     if args.loop is not None:
-        try:
-            loop_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
-                                         sources=_invocation_sources(args))
-            return loop_controller.run(dispatch_argv, args.loop, bench=args.bench, prompt=args.prompt,
-                                       settings=loop_settings)
-        except (ValueError, OSError) as exc:
-            parser.error(str(exc))
+        def run_loop() -> int:
+            try:
+                loop_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
+                                             sources=_invocation_sources(args))
+                return loop_controller.run(
+                    dispatch_argv, args.loop, bench=args.bench, prompt=args.prompt, settings=loop_settings,
+                    relay=None if headless.active is None else headless.active.relay,
+                )
+            except (ValueError, OSError) as exc:
+                parser.error(str(exc))
+
+        if _json_run_requested(args):
+            return headless.json_run(run_loop, stream=args.json_stream)
+        return run_loop()
     if args.bare:
         args.agent = 'slim'
     options = RunOptions(
@@ -558,6 +572,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     # on PATH the same keys. Every setting source is loaded before the jail
     # below is checked and built.
     dotenv.load(Path(args.cd).expanduser() if args.cd else None)
+    loop_controller.clear_session_env()
     if args.cd:
         # -C is the jail: every tool that starts a process runs under
         # bubblewrap, and the file tools stay inside DIR and the bound paths.

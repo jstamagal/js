@@ -39,7 +39,7 @@ other fields are the object printed by `--json`.
 | `error` | Error message and whether it is retryable. |
 | `end` | The final result object. |
 
-A run that an agent's user files repeat with `%%LOOP%%` is one run here:
+A loop started by `--loop` or by `%%LOOP%%` is one run here:
 `--json` prints the one object of its last repeat, and `--json-stream` carries
 each repeat's records after the first run's, every repeat opening with its own
 `start`, and ends with one `end`, the last repeat's result. `ok` and
