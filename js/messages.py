@@ -1438,6 +1438,9 @@ MIGRATE_CURRENT = Message("{layer} is in the current layout; nothing to move.")
 MIGRATE_DRY_HEAD = Message("Dry run of migrating {layer}; nothing is changed.")
 MIGRATE_HEAD = Message("Migrating {layer}; journal {journal}")
 MIGRATE_WOULD_RESUME = Message("A migration stopped with {count} steps to go; a run finishes it first, from {journal}:")
+MIGRATE_STARTUP_PENDING = Message("Not starting: a migration of {layer} stopped. Run {command} to finish it.")
+MIGRATE_STARTUP_RECOVERY = Message("Not starting: a migration of {layer} needs recovery. {reason}")
+MIGRATE_REVERT_PENDING = Message("Revert of {layer} is unfinished. Run js migrate --revert to continue it.")
 MIGRATE_RESUMING = Message("Finishing the migration that stopped, from {journal}")
 MIGRATE_STEP_MOVE = Message("move     {path}  ->  {target}", banner=False)
 MIGRATE_STEP_MOVE_EMPTY = Message("move     {path}  ->  {target}  in place of the empty one", banner=False)
@@ -1467,11 +1470,44 @@ MIGRATE_FAIL_TAKEN = Message("{path} is taken")
 MIGRATE_FAIL_GONE = Message("{path} is gone")
 MIGRATE_FAIL_NOT_EMPTY = Message("{path} is not empty")
 MIGRATE_FAIL_KIND = Message("no such step: {kind}")
-MIGRATE_STEP_PASSED = Message("Left {path} as it is: {why}.")
-MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}; js migrate finishes, "
-                              "js migrate --revert puts back.")
+MIGRATE_REWRITE_UNRESOLVED = Message(
+    "The file matches neither version in the plan. Compare it with {backup} before retrying.")
+MIGRATE_INDEX_PATH = Message("The session index path crosses a symlink or leaves the home: {path}.")
+MIGRATE_INDEX_ORPHAN = Message("Set aside {path}: it has no legacy database and would join a different session index.")
+MIGRATE_DESTINATION_DIRECTORY = Message("The destination crosses {path}, which is not a real directory.")
+MIGRATE_RESUME_UNTRACKED = Message(
+    "The journal cannot verify the earlier move to {path}. Run js migrate --revert, "
+    "restoring verified originals where requested, then run js migrate again")
+MIGRATE_PLAN_UNTRACKED = Message(
+    "The journal cannot verify the planned move from {source} to {target}. Run js migrate --revert, "
+    "restoring verified originals where requested, then run js migrate again")
+MIGRATE_MOVE_CHANGED = Message("The file identity at {path} changed. Set the replacement aside and restore the original before retrying")
+MIGRATE_MOVE_UNTRACKED = Message(
+    "The journal cannot verify what moved from {source} to {target}. Set any replacement aside, restore the verified original "
+    "to {source}, then run js migrate --revert before starting a fresh migration")
+MIGRATE_HANDLE_UNAVAILABLE = Message("The filesystem cannot provide a stable file handle for {path}")
+MIGRATE_ASIDE_SOURCE = Message("the displaced entry has no on-disk source to verify")
+MIGRATE_ASIDE_UNTRACKED = Message(
+    "The journal cannot verify displaced data at {path}. Run js migrate --revert and restore verified originals where requested")
+MIGRATE_INDEX_CONTENT_PROOF = Message("the cache is kept byte-for-byte when the filesystem provides content evidence only")
+MIGRATE_FALLBACK_INTERRUPTED = Message(
+    "This filesystem uses directory snapshots. A previous migration attempt may have moved files. "
+    "Run js migrate --revert, restoring verified originals where requested, then run js migrate again")
+MIGRATE_FALLBACK_SEAL_CHANGED = Message(
+    "The directory at {path} no longer matches the completed migration. Restore the verified directory at that path "
+    "before retrying js migrate --revert")
+MIGRATE_FALLBACK_REVERT = Message(
+    "The journal cannot verify the directory at {path}. Compare it with your backup, restore the verified original to "
+    "{source}, and retry js migrate --revert")
+MIGRATE_INDEX_IDENTITY = Message("Left session index {path} as it is because its journal cannot verify the database identity.")
+MIGRATE_INDEX_BACKUP_UNVERIFIED = Message(
+    "The journal cannot verify the database in {backup}. Restore the verified index and its sidecars to {path}, "
+    "then retry with the backup directory empty")
+MIGRATE_INDEX_UNTRACKED = Message("Left session index {path} as it is because its journal has no record of its changes.")
+MIGRATE_INDEX_ASIDE = Message("Set aside the unreadable session index {path} in {backup}: {why}.")
+MIGRATE_STEP_FAILED = Message("Stopped: {error}. The steps done are in {journal}.")
 MIGRATE_IN_USE = Message("Not migrating {layer}: {reason}.")
-MIGRATE_REFUSED_BLOCKED = Message("Not migrating {layer}: {count} paths above cannot be moved by a rename")
+MIGRATE_REFUSED_BLOCKED = Message("Not migrating {layer}: {count} blocked paths are listed above")
 MIGRATE_WOULD_REFUSE = Message("A run now would refuse: {reason}.")
 # The end of a dry run: old-layout paths of the home named outside it.
 MIGRATE_OUTSIDE_HEAD = Message("{count} references outside {layer} name it in the layout before; js migrate changes "

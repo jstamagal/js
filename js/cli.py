@@ -442,7 +442,13 @@ def _startup(command: str | None = None) -> int | None:
     """Lay out the home and sweep its scratch before a run. A home in the
     layout before etc/ and var/ is neither laid out nor swept, and only
     `js init` runs in it: js migrate moves it."""
+    from . import home_migrate
+
     display_mod.blocking_stdio()
+    layer = home_migrate.Layer(_paths.home(), True)
+    if pending := home_migrate.startup_pending(layer):
+        msgs.warn(pending.message, **pending.fields)
+        return 2
     previous = _home.previous_layout()
     if previous:
         _home.note_old_layout()

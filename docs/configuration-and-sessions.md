@@ -538,7 +538,11 @@ the new ones, through the same table, except that `~/.js/agents/...` and
 - git's pointers between a linked worktree and its repository (the
   worktree's `.git` file and the repository's `.git/worktrees/<id>/gitdir`),
   wherever the other side is;
-- the session index's paths, `sessions/` to `var/sessions/`.
+- the session index's paths, `sessions/` to `var/sessions/`, when the
+  database can be verified and updated. An unreadable index or one with
+  only content-based identity evidence is kept with its sidecars in the
+  journal so js can rebuild the cache. Destination sidecars are set aside
+  with any displaced index, including when its database is already absent.
 
 Session records, logs and agent workspaces are not rewritten. What the
 migration cannot place is listed and left as it is: a top-level entry of
@@ -546,15 +550,35 @@ neither layout, a path written in a file that has no one place now (a bare
 `~/.js/state`), a moved Python virtual environment (its scripts name the old
 path; build it again), a theme the jsrc picks that no layer has. A mount
 point, or a move across filesystems, blocks the run: it would need a copy.
+A destination that crosses a symlink or another non-directory also blocks
+the plan before a journal is created.
 
 The migration refuses while the home is in use: a chat in it held, another
 process with a file in it open, or one working in it (this process's
 ancestors aside). It holds `sessions/` and `var/sessions/` alone while it
 runs, so no js of either layout starts a chat. The journal,
-`var/lib/migrate/<time>/` in the home, holds the whole plan before the first
-step and a line for each step done; a run that stopped is finished by the
-next `js migrate`, and every step first looks whether its work is done
-already.
+`var/lib/migrate/<time>-<suffix>/` in the home, holds the whole plan before
+the first step and records progress in both directions. Startup blocks
+while a home migration or revert is unfinished. Run `js migrate` to resume
+an interrupted apply, or `js migrate --revert` to resume an interrupted
+revert. A revert stops at the first conflict and resumes there on retry.
+
+Hard-linked files keep their shared inode during rewrites. If a short
+write is recorded and the inode and bytes still match that record, a
+retry can finish the rewrite or restore the verified original from the
+journal. An edit through any alias, or an interruption before the short
+write is recorded, can leave bytes whose origin the journal cannot
+verify. Migration stops and keeps the saved original for inspection.
+
+Journals from older release builds can lack evidence of which file or
+directory was moved. A dry run and startup report when an interrupted
+apply needs recovery. When the migration cannot verify a move, identify
+and restore the original to the source path named in the error, then retry
+`js migrate --revert` before starting a fresh migration. An interrupted
+apply on a filesystem that uses directory snapshots also requires a revert
+before a fresh migration. If an older build overwrote a journal or marked a
+revert complete despite conflicts, inspect the home and backups before
+retrying.
 
 The per-agent `var/cache/agents/<agent>/` directory is created when something
 is written there. The agent id is validated (`^[A-Za-z0-9_-]+$`) *before* any
