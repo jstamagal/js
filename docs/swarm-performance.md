@@ -59,7 +59,8 @@ polls and rollcall threads); that was not worth changing.
 - **Tool descriptions re-rendered for every model call** (a regex pass over
   each description). Cached by description and surface.
 - **A flush per streamed token** on the swarm's event stream. Text and
-  reasoning deltas now go out with the next event or within 50 ms.
+  reasoning deltas go out with the next non-delta event or a 50 ms timer.
+  The sharded launcher forwards each received line immediately.
 - **Session paths resolved (`realpath`) several times per save.** Once per
   path now.
 - From the test-suite work that this builds on: every colour and message

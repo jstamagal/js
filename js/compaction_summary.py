@@ -13,9 +13,11 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any
 
 import ai
+from markdown_it import MarkdownIt
 
 from . import (
     compaction_flight,
@@ -43,6 +45,7 @@ def _pre_hook_command(cfg: Config) -> str:
     return raw.strip()
 
 
+_CHECKPOINT_MARKDOWN = MarkdownIt("commonmark")
 _COMPACTION_HEADINGS = (
     'Goal',
     'Decisions and rationale',
@@ -264,6 +267,25 @@ def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
     return min(cap, known) if known else cap
 
 
+def _is_checkpoint(text: str) -> bool:
+    """Find the checkpoint headings in Markdown and require a section body."""
+    headings = []
+    has_body = False
+    tokens = _CHECKPOINT_MARKDOWN.parse(text)
+    for opener, inline in pairwise(tokens):
+        if inline.type != "inline":
+            continue
+        if opener.type == "heading_open" and opener.tag == "h2" and opener.level == 0:
+            if inline.content in _COMPACTION_HEADINGS:
+                headings.append(inline.content)
+        elif opener.type == "paragraph_open" and headings:
+            has_body |= any(
+                part.type in {"text", "code_inline"} and any(char.isalnum() for char in part.content)
+                for part in inline.children or ()
+            )
+    return tuple(headings) == _COMPACTION_HEADINGS and has_body
+
+
 async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history: Sequence[dict],
                               focus: str, guidance: str) -> str | None:
     """The summary from ``replayed`` plus the instructions, sent as ``cached``
@@ -302,7 +324,7 @@ async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history:
         return None
     _record_response(result, model=cached.model, provider_id=cached.provider_id, cfg=cfg)
     text = _summary_text(result, allow_incomplete_fallback=True)
-    if text is None or not all(f"## {heading}" in text for heading in _COMPACTION_HEADINGS):
+    if text is None or not _is_checkpoint(text):
         # The conversation's own system prompt is in force here, so a reply
         # can be the agent carrying on; only a checkpoint replaces history.
         return None

@@ -551,6 +551,59 @@ def test_slots_cap_how_many_agents_are_mid_turn_at_once(tmp_path, monkeypatch):
     assert busy["peak"] == 2
 
 
+def test_slots_cap_unpaired_startup_exchanges(tmp_path, monkeypatch):
+    _agent_dir(tmp_path, monkeypatch)
+    (tmp_path / ".js/etc/agents/voice/user.md").write_text("startup")
+    room = swarm.Room(tmp_path / "bus")
+    active = peak = openers = startups = 0
+
+    async def stream(**kwargs):
+        nonlocal active, peak, openers, startups
+        active += 1
+        peak = max(peak, active)
+        if _user_texts(kwargs) == ["startup"]:
+            startups += 1
+        else:
+            openers += 1
+            if openers == 2:
+                room.send("steer", "*", "enough", kind="stop")
+        await asyncio.sleep(0)
+        active -= 1
+        return _text("ok")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    agents = [{"name": name, "agent": "voice", "opener": f"{name}-opener"} for name in ("a", "b")]
+    assert swarm_run.run(_spec(tmp_path, agents, slots=1), out=io.StringIO()) == 0
+    assert startups == openers == 2
+    assert peak == 1
+
+
+def test_runner_flushes_a_delta_during_a_provider_pause(tmp_path, monkeypatch):
+    _agent_dir(tmp_path, monkeypatch)
+    room = swarm.Room(tmp_path / "bus")
+    flushed = asyncio.Event()
+    visible_during_turn = []
+
+    class Output(io.StringIO):
+        def flush(self):
+            if any(event["type"] == "text" for event in _events(self)):
+                flushed.set()
+
+    async def stream(**kwargs):
+        kwargs["on_text"]("first chunk")
+        try:
+            await asyncio.wait_for(flushed.wait(), timeout=0.5)
+            visible_during_turn.append(True)
+        except TimeoutError:
+            pass
+        room.send("steer", "a", "enough", kind="stop")
+        return _text("first chunk")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    assert swarm_run.run(_spec(tmp_path, [{"name": "a", "opener": "go"}]), out=Output()) == 0
+    assert visible_during_turn
+
+
 def test_compaction_runs_before_a_swarm_agent_sleeps(tmp_path, monkeypatch):
     _agent_dir(tmp_path, monkeypatch)
     room = swarm.Room(tmp_path / "bus")
@@ -1284,3 +1337,98 @@ def test_a_sharded_run_whose_stdout_is_closed_ends_its_runners(tmp_path, monkeyp
 
     assert not hung.is_set()
     assert all(child.poll() is not None for child in started)
+
+@pytest.mark.parametrize("send_delta", [False, True], ids=["sleeping", "paused-after-delta"])
+def test_sharded_output_survives_quiet_periods_and_detects_reader_disconnect(tmp_path, monkeypatch, send_delta):
+    import subprocess
+
+    real = subprocess.Popen
+    children = []
+    events = ['{"type":"sleep"}']
+    if send_delta:
+        events.append('{"type": "text"}')
+    quiet_runner = f"import time; print({chr(10).join(events)!r}, flush=True); time.sleep(120)"
+
+    def spawn(args, **kwargs):
+        child = real([sys.executable, "-c", quiet_runner, args[-1]], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    reading, writing = os.pipe()
+    received = bytearray()
+    expected_lines = len(events) * 2
+
+    def read_then_disconnect():
+        try:
+            while received.count(b"\n") < expected_lines and select.select([reading], [], [], 1)[0]:
+                received.extend(os.read(reading, 4096))
+        finally:
+            os.close(reading)
+
+    reader = threading.Thread(target=read_then_disconnect)
+    reader.start()
+    watchdog = threading.Event()
+
+    def stop():
+        watchdog.set()
+        for child in children:
+            child.kill()
+
+    timer = threading.Timer(3, stop)
+    timer.start()
+    agents = [{"name": name, "opener": "go"} for name in ("a", "b")]
+    try:
+        with os.fdopen(writing, "w") as out:
+            assert swarm_run.run_sharded(_spec(tmp_path, agents), 2, out=out) == 130
+    finally:
+        reader.join()
+        timer.cancel()
+
+    assert received.count(b"\n") == expected_lines
+    assert not watchdog.is_set()
+    assert len(children) == 2 and all(child.poll() is not None for child in children)
+
+
+def test_unsharded_runner_stops_when_reader_disconnects_during_sleep(tmp_path, monkeypatch):
+    _agent_dir(tmp_path, monkeypatch)
+    room = swarm.Room(tmp_path / "bus")
+
+    async def stream(**kwargs):
+        kwargs["on_text"]("offline reply")
+        return _text("offline reply")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    spec = _spec(tmp_path, [{"name": "a", "opener": "go", "session": "s-a"}])
+    reading, writing = os.pipe()
+    received = []
+    watchdog = threading.Event()
+
+    def read_until_sleep():
+        with os.fdopen(reading, "r") as reader:
+            for line in reader:
+                event = json.loads(line)
+                received.append(event)
+                if event["type"] == "sleep":
+                    return
+
+    def stop():
+        watchdog.set()
+        room.send("steer", "a", "test timeout", kind=swarm.STOP)
+
+    reader = threading.Thread(target=read_until_sleep)
+    timer = threading.Timer(3, stop)
+    reader.start()
+    timer.start()
+    try:
+        with os.fdopen(writing, "w") as out:
+            assert swarm_run.run(spec, out=out) == 130
+    finally:
+        timer.cancel()
+        reader.join()
+
+    assert received[-1]["type"] == "sleep"
+    assert not watchdog.is_set()
+    started = next(event for event in received if event["type"] == "agent_start")
+    messages = memory.load_replay_messages(Path(started["session"]))
+    assert [message["content"] for message in messages] == ["go", "offline reply"]
