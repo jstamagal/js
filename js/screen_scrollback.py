@@ -21,7 +21,7 @@ from __future__ import annotations
 import itertools
 import os
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 
 from prompt_toolkit.data_structures import Point
@@ -299,6 +299,21 @@ class Scrollback:
         base = self.cursor_row() if top is None or bottom is None else (top if rows < 0 else bottom)
         self._place(base + rows)
 
+    def line_anchor(self, row: int) -> tuple[_Block, int] | None:
+        """Locate a line in its block so it can be found after earlier rows change."""
+        ends = self._current_ends()
+        if not ends:
+            return None
+        index = min(bisect_right(ends, row), len(ends) - 1)
+        block = self._blocks[index]
+        return block, row - (ends[index] - block.rows)
+
+    def anchored_line(self, anchor: tuple[_Block, int]) -> int:
+        """The current line for a saved location, or the top if it was trimmed."""
+        block, offset = anchor
+        start = self.first_line(block)
+        return 0 if start is None else start + min(offset, block.rows)
+
     def _place(self, row: int) -> None:
         """Put the cursor on line ``row``; at the last line it follows the tail."""
         if row >= self._newlines or not self._blocks:
@@ -523,8 +538,9 @@ class Scrollback:
         dropped = 0
         while excess > 0 and dropped < len(blocks):
             block = blocks[dropped]
-            if block.rows < excess or (block.rows == excess and block.shown.endswith("\n")):
-                excess -= block.rows
+            retained = block.rows - block.extra
+            if retained < excess or (retained == excess and block.shown.endswith("\n")):
+                excess -= retained
                 dropped += 1
                 continue
             if block not in self._spans:
@@ -702,7 +718,12 @@ class AnswerSpan(_Block):
             drawn = self.text
         elif not self.collapsed:
             drawn = _hinted(self.expanded, hint, variants, width, above=True)
-            extra = max(0, self.expanded.count("\n") - self.text.count("\n"))
+            # The folded and whole headers can leave different room for a hint,
+            # and their hints can wrap to different heights.
+            folded_hint, folded_variants, _ = (self.owner.fold_hints(self, True) if self.owner is not None
+                                              else ([], [], ()))
+            folded = _hinted(self.text, folded_hint, folded_variants, width)
+            extra = drawn.count("\n") - folded.count("\n")
         else:
             drawn = _hinted(self.text, hint, variants, width)
         form = self._forms[self.collapsed] = _Form(_drawable(drawn), source, extra)
@@ -818,7 +839,7 @@ class ReasoningBlock(_Block):
         tokens = self.tokens if self.collapsed or self.level == 3 else None
         # The text only grows, so its length tells whether it changed.
         hint, variants, drawn_from = self.owner.fold_hints(self, self.collapsed)
-        source = (len(self.text), tokens, drawn_from, width)
+        source = (len(self.text), self.tokens, drawn_from, width)
         form = self._forms.get(self.collapsed)
         if form is not None and form.source == source:
             return form
@@ -828,8 +849,12 @@ class ReasoningBlock(_Block):
             body = self._body(width)
             drawn += grey(body + ("" if body.endswith("\n") else "\n"))
         form = _Form(_drawable(drawn), source)
-        if self.level == 1 and not self.collapsed:
-            form.extra = max(0, form.rows - 1)
+        if not self.collapsed and self.text:
+            folded_hint, folded_variants, _ = self.owner.fold_hints(self, True)
+            folded_count = (msgs.REASONING_COUNT.body_runs(tokens=f"{self.tokens:,}")
+                            if self.tokens is not None else [])
+            folded = self._heading(folded_count, folded_hint, folded_variants, width)
+            form.extra = form.rows - folded.count("\n")
         self._forms[self.collapsed] = form
         return form
 

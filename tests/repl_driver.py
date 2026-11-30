@@ -257,12 +257,13 @@ class LiveScreen:
     def __init__(self, app, windows: screen.Windows, scrollback: screen_scrollback.Scrollback, keymap) -> None:
         self.app, self.windows, self.scrollback, self.keymap = app, windows, scrollback, keymap
 
-    def press(self, action: str) -> None:
-        """Press the first key sequence bound to ``action``, then paint."""
+    def press(self, action: str, *, paint: bool = True) -> None:
+        """Press the first key sequence bound to ``action`` and normally paint."""
         for name in self.keymap[action][0]:
             self.app.key_processor.feed(KeyPress(Keys(name) if name in Keys._value2member_map_ else name))
         self.app.key_processor.process_keys()
-        self.paint()
+        if paint:
+            self.paint()
 
     def paint(self) -> None:
         """Paint frames until one changes nothing: a frame can move the fold

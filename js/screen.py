@@ -24,6 +24,7 @@ from prompt_toolkit.filters import (
     FilterOrBool,
     has_focus,
     is_searching,
+    to_filter,
     vi_insert_mode,
     vi_mode,
     vi_navigation_mode,
@@ -43,7 +44,9 @@ from prompt_toolkit.layout import (
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import MultiColumnCompletionsMenu
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.layout.processors import HighlightIncrementalSearchProcessor
+from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import DynamicStyle
 from prompt_toolkit.widgets import SearchToolbar
@@ -92,6 +95,7 @@ class View:
         self.height: int | None = None
         self.window: Window | None = None
         self.label_window: Window | None = None
+        self.layout_pending = False
 
     def rows(self) -> int | None:
         """The rows it filled at the last paint; None before its first."""
@@ -404,25 +408,42 @@ class Windows:
     # --- the screen's view of a scrollback: scrolling and folds ---------
 
     def shown_lines(self, view: View) -> tuple[int, int] | None:
-        """The first and last line of ``view``'s scrollback on screen at the
-        last paint; None when it is not on screen or not painted yet."""
-        info = view.window.render_info if view.window is not None else None
+        """The first and last visible scrollback line, if the view has been painted."""
+        window = view.window
+        info = window.render_info if window is not None else None
         if info is None or not self._on_screen(view):
             return None
+        pending = view.layout_pending
+        if pending:
+            # A second key may arrive before the redraw. Lay out just this
+            # window in memory using the same wrapping as the terminal paint.
+            position = WritePosition(0, 0, info.window_width, info.window_height)
+            window.write_to_screen(Screen(), MouseHandlers(), position, "", False, None)
+            info = window.render_info
+            view.layout_pending = False
         lines = info.displayed_lines
-        return (lines[0], lines[-1]) if lines else None
+        if not lines:
+            return None
+        top, bottom = lines[0], lines[-1]
+        if pending:
+            view.scrollback.mark_on_screen(top, bottom)
+        return top, bottom
 
     def scroll(self, rows: int) -> None:
         """Move the current window's view ``rows`` lines down (up when negative)."""
         view = self._views[self.current]
         view.scrollback.scroll(rows, *(self.shown_lines(view) or (None, None)))
+        view.layout_pending = True
 
     def mark_folds(self) -> None:
         """Place the fold mark of each window on screen for the lines it
         shows (`Scrollback.mark_on_screen`)."""
         for number in self.visible:
             view = self._views.get(number)
-            shown = self.shown_lines(view) if view is not None else None
+            if view is None:
+                continue
+            view.layout_pending = False
+            shown = self.shown_lines(view)
             if shown is not None:
                 view.scrollback.mark_on_screen(*shown)
 
@@ -437,6 +458,7 @@ class Windows:
         row = self._row_of(view, block)
         view.scrollback.toggle(block)
         self._keep(view, block, row)
+        view.layout_pending = True
         return True
 
     def fold_step(self, step: int) -> bool:
@@ -447,14 +469,21 @@ class Windows:
 
     def fold_all(self, collapse: bool | None = None) -> bool:
         """`Scrollback.toggle_all` on the current window, the marked block's
-        first row kept on the screen row it was on. False when nothing folds."""
+        first row kept on the screen row it was on, or the top line kept
+        when the scrolled view shows no fold. False when nothing folds."""
         view = self._views[self.current]
+        shown = self.shown_lines(view)
         block = view.scrollback.marked
         row = self._row_of(view, block) if block is not None else None
+        anchor = (view.scrollback.line_anchor(shown[0])
+                  if row is None and shown is not None and not view.scrollback.following() else None)
         if not view.scrollback.toggle_all(collapse):
             return False
         if row is not None:
             self._keep(view, block, row)
+        elif anchor is not None:
+            self._show_from(view, view.scrollback.anchored_line(anchor))
+        view.layout_pending = True
         return True
 
     def _row_of(self, view: View, block) -> int | None:
@@ -465,7 +494,7 @@ class Windows:
         if shown is None or start is None or start > shown[1]:
             return None
         if start < shown[0]:
-            return 0
+            return 0 if block in view.scrollback.folds_on_screen(*shown) else None
         return view.window.render_info.input_line_to_visible_line.get(start)
 
     def _keep(self, view: View, block, row: int | None) -> None:
@@ -474,22 +503,30 @@ class Windows:
         the tail when that is the last line. Nothing when ``row`` is None."""
         if row is None:
             return
-        window, info = view.window, view.window.render_info
         start = view.scrollback.first_line(block)
         if start is None:
             return
-        width, height = info.window_width, info.window_height
-        content = window.content.create_content(width, height)
-
-        def rows(line: int) -> int:
-            return content.get_height_for_line(line, width, window.get_line_prefix)
-
+        rows = self._line_height(view.window)
         top, above = start, 0
         while top > 0 and above + rows(top - 1) <= row:
             above += rows(top - 1)
             top -= 1
+        self._show_from(view, top)
+
+    @staticmethod
+    def _line_height(window: Window) -> Callable[[int], int]:
+        info = window.render_info
+        width = info.window_width
+        content = window.content.create_content(width, info.window_height)
+        return lambda line: content.get_height_for_line(line, width, window.get_line_prefix)
+
+    def _show_from(self, view: View, top: int) -> None:
+        """Show a page from ``top``, with the cursor on its last full line."""
+        window = view.window
+        height = window.render_info.window_height
+        rows = self._line_height(window)
         window.vertical_scroll, window.vertical_scroll_2 = top, 0
-        line, used, last = top, 0, content.line_count - 1
+        line, used, last = top, 0, view.scrollback.line_count - 1
         while line <= last and used + rows(line) <= height:
             used += rows(line)
             line += 1
@@ -716,7 +753,11 @@ def bind_actions(kb: KeyBindings, keymap: keys.Keymap, handlers: dict[str, Handl
     for name, sequences in keymap.items():
         handler = handlers[name]
         for sequence in sequences:
-            kb.add(*sequence, filter=handler.filter, eager=handler.eager)(handler.fn)
+            active = handler.filter
+            # Escape leaves vi insert mode before an Alt sequence can complete.
+            if name.startswith("fold_") and len(sequence) > 1 and sequence[0] == "escape":
+                active = to_filter(active) & ~vi_insert_mode
+            kb.add(*sequence, filter=active, eager=handler.eager)(handler.fn)
 
 
 def build_app(
@@ -942,11 +983,9 @@ def build_app(
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
         "fold_toggle": Handler(_fold(windows.fold_toggle)),
-        # Esc then a key is how the terminal sends Alt with it; in vi insert
-        # mode Esc leaves the mode, so these wait for no second key there.
-        "fold_previous": Handler(_fold(lambda: windows.fold_step(-1)), ~vi_insert_mode),
-        "fold_next": Handler(_fold(lambda: windows.fold_step(1)), ~vi_insert_mode),
-        "fold_all": Handler(_fold(windows.fold_all), ~vi_insert_mode),
+        "fold_previous": Handler(_fold(lambda: windows.fold_step(-1))),
+        "fold_next": Handler(_fold(lambda: windows.fold_step(1))),
+        "fold_all": Handler(_fold(windows.fold_all)),
         "redraw": Handler(lambda event: event.app.renderer.clear()),
         "scroll_up": Handler(lambda event: windows.scroll(-windows.page())),
         "scroll_down": Handler(lambda event: windows.scroll(windows.page())),

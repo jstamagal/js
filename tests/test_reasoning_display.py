@@ -230,6 +230,7 @@ def test_scrollback_eviction_discards_fold_handles_not_recent_output(monkeypatch
     scroll.toggle_all()
     visible = transcript.strip_ansi(scroll.text)
     assert "latest thought\nlatest answer\n" in visible
+    assert scroll.toggle_all()
     assert scroll.line_count <= 8
 
 
