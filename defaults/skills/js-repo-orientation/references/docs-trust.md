@@ -62,4 +62,4 @@ before acting on it.
 | Operator-visible strings | `js/messages.py` |
 | Model-visible injected text | `defaults/snippets/<name>.md` |
 | Recipes | `just` (lists them), `justfile` |
-| House rules | `AGENTS.md` (`CLAUDE.md` is a symlink to it) |
+| House rules | `AGENTS.md` |

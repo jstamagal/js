@@ -1,7 +1,7 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository. `CLAUDE.md` is a symlink
-to this file — one set of instructions, every agent reads the same thing.
+Guidance for coding agents working in this repository: one set of instructions,
+every agent reads the same thing.
 
 ## What `js` is
 

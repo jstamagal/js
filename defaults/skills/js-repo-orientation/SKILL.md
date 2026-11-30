@@ -30,7 +30,7 @@ A map, not a manual. Find the file here, then read the code. **Code outranks
 | `tools/` | `envctx.c` (shell/C environment-context generator for prompts), `wiki` (the `wiki` command router), `bin/` (managed rg/fd/bat/fzf/obscura/aria2c, gitignored). |
 | `scripts/` | `test-on.sh`, `cached-test.sh`, `migrate_agents.py`, `rename-settings.py`, `refresh_tool_releases.py`, `stale_names.py`, `derive-forge.py`. |
 | `bench/` | `harness/` and `swarm/` (js's own cost, against a fake model), `toolbench/` (tool-use A/B in a Docker sandbox; `results/` gitignored). |
-| `AGENTS.md` | House rules (`CLAUDE.md` is a symlink). Read it before changing code. |
+| `AGENTS.md` | House rules. Read it before changing code. |
 | `justfile`, `pyproject.toml`, `uv.lock` | Entry point for every workflow; deps and pytest/ruff config; the lock. |
 | `.scratch/`, `.beads/` | Not tracked. `.scratch` is throwaway repro space; `.beads` exists only in `~/js` (the issue DB). |
 
