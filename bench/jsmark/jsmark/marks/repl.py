@@ -525,12 +525,17 @@ def vi_cases(sf: dict) -> list[ReplCase]:
 
 
 def _typed(s: Session, text: str, then: str) -> None:
-    """``text`` on the input line and the cursor moved by ``then``, every
-    byte of it drawn before the case's key goes."""
+    """``text`` on the input line and the cursor moved by ``then`` (Lefts,
+    or Ctrl-A), every byte of it drawn before the case's key goes: the
+    cursor is waited for at the column the moves lead to."""
     s.clear()
     s.type(text)
+    s.term.wait(lambda sc: cursor_at_input(sc), since=0, timeout=WAIT_S)
+    end = s.screen.cursor[0]
     if then:
+        target = end - len(text) if then == "\x01" else end - then.count("\x1b[D")
         s.term.send(then, "move")
+        s.term.wait(lambda sc: cursor_at_input(sc) and sc.cursor[0] == target, since=0, timeout=WAIT_S)
     s.settle(120, 3)
 
 
