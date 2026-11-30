@@ -490,7 +490,7 @@ newline, and Esc then `:` opens the ex line at the bottom:
 :nvim          any program on PATH runs on the buffer; it comes back unsent
 ```
 
-Notes and `:w` saves live in `~/.js/home/notes/`.
+Notes and `:w` saves live in `~/.js/var/lib/notes/`.
 
 `/view [N]` opens the last assistant answer (or the answer N back, like
 `/copy [N]`) in the editor. Closing the editor returns to js without sending
