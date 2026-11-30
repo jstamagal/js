@@ -476,8 +476,9 @@ and palette slot in its own colour. `/gallery tools` shows one group
 (`conversation`, `tools`, `notices`, `chrome`, `colours`). A `/set` or `/fset`
 while it is open draws it again where it stands; PgUp/PgDn page it, Ctrl-O
 unfolds its folded rows, a group name typed in it shows that group and `q`
-closes it. `js gallery [group]...` prints the same thing; `--output FILE`
-keeps its colours in FILE (`less -R FILE`), `--theme NAME` and `--width N`
+closes it. Gallery draws stay in the window and out of the session transcript.
+`js gallery [group]...` prints the samples with folded details expanded.
+`--output FILE` keeps its colours in FILE (`less -R FILE`). `--theme NAME` and `--width N`
 draw it in another theme or width, and `--extra KEY=VALUE` under another
 setting. It calls no model.
 

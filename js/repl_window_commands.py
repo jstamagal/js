@@ -285,8 +285,9 @@ def _cmd_gallery(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     if refused is not None:
         return refused
     if state.windows is None or state.windows.app is None:
-        text, _stage = gallery.render(groups, state.settings, keymap=state.keymap)
-        sys.stdout.write(msgs.for_stream(text))
+        text, _stage = gallery.render(groups, state.settings)
+        write = getattr(sys.stdout, "write_unlogged", sys.stdout.write)
+        write(msgs.for_stream(text))
         sys.stdout.flush()
         return None
     return gallery.open_window(state, groups, _on_loop)
