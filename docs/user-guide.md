@@ -601,10 +601,12 @@ A benchmark always shows complete reasoning, tool calls and results, and raw
 markdown. Each benchmark still starts from a clean context, and each is saved
 as a chat of its own, `bench-YYYY-MM-DD-HH-MM[-N]` in the start directory's
 project, with its `session.jsonl`, `screen.log` and `debug.log`; an agent's
-setup exchange is one more such chat, the `setup` row of the JSON, whether or not it made a model call. `--list-sessions` lists them, and
-`--session NAME` resumes one. Its JSON keeps its existing metrics and adds
+setup exchange is one more such chat, the `setup` row of the JSON. `--list-sessions`
+lists them, and `--session NAME` selects one for a follow-up. `--no-save` runs
+setup and cases in memory and still writes requested stats. Its JSON keeps its existing metrics and adds
 `tools`, in call order, with repeats (unknown tool names have a `?` prefix),
-and `session`, the chat's name. `--bench AGENT --json`
+and `session`, the chat name or null with `--no-save`. Relative stats paths
+resolve from the run directory. `--bench AGENT --json`
 prints that object alone; `--json-stream` streams events and ends with it.
 
 `--debug` streams the trace to stdout. `--debug-file` writes the rich trace to a

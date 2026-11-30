@@ -219,8 +219,9 @@ def _commit(args: argparse.Namespace, setup: Setup) -> int:
 
 
 def _agent_bench(args: argparse.Namespace, setup: Setup) -> int | None:
-    """The run's agent runs its NN-benchmark.md cases when it has some and no
-    system prompt flag or chat mode replaces its prompt; None otherwise."""
+    """Launch a benchmark agent's suite when no chat or session is selected."""
+    if args.session is not None or os.environ.get("JS_SESSION"):
+        return None
     try:
         agent = _invocation_agent(args, setup.sources)
         agent_dir = _paths.agent_dirs(agent)
@@ -610,7 +611,8 @@ def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
             return 2
         args.session = derive_session_name(effective_agent, Path.cwd(), args.session_key)
     session_catalog.session_leases.caller_key = args.session_key
-    run_assembly.inherit_session_chat(args.session)
+    if not args.bench:
+        run_assembly.inherit_session_chat(args.session)
     if sources.presets:
         # Resolve against the now-final cwd (after any -C). A name that matches no
         # file anywhere is almost certainly a typo — say so rather than no-op.

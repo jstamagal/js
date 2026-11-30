@@ -532,6 +532,7 @@ def from_env(
     sources: InvocationSources = InvocationSources(),
     agent_id: str | None = None,
     session: str | None = None,
+    inherit_session: bool = True,
     cwd: Path | None = None,
     assembly: ConfigAssembly | None = None,
     chat_kind: str | None = None,
@@ -542,7 +543,8 @@ def from_env(
     A saved run with no session name claims a new chat of ``chat_kind``
     (default: the kind of the start mode, `chat_kind_for`) in
     ``sessions_dir`` (default: the project's directory), where a session name
-    is also looked for first.
+    is also looked for first. ``inherit_session`` uses ``JS_SESSION`` when no
+    session argument is supplied.
 
     Provider/model resolution is centralized here:
 
@@ -646,7 +648,9 @@ def from_env(
     history_setting = _settings.knob(js_root_settings, "HISTORY_FILE")
     history_file = Path(history_setting).expanduser() if history_setting else _paths.prompt_history_file()
 
-    session_name = session if session is not None else env.get("JS_SESSION")
+    session_name = session
+    if session_name is None and inherit_session:
+        session_name = env.get("JS_SESSION")
     if session_name is not None:
         session_file = resolve_session_file(sessions_dir, session_name, create=save_session, start=project_dir)
         if save_session:

@@ -214,8 +214,7 @@ checkout), `JS_SHELL` and the full process environment.
 | `defaults/jsrc` | defaults of `INLINE_CODE*`, `SUBAGENT_*`, `LOOP_*`, `BENCH_FRESH_DIR`, `SHELL_WAIT` |
 
 The code outranks `docs/`. Pages that disagree with the code today:
-`docs/technical-guide.md` says each benchmark is an "unsaved conversation"
-(each case is a saved `bench-*` chat) and shows `!{python3 extract.py ...}`
+`docs/technical-guide.md` shows `!{python3 extract.py ...}`
 (no such subsystem); `docs/inline-directives.md` says Python runs with
 `python3` (it is js's own interpreter), that the system prompt is expanded
 on every resume (a `-p` resume does not expand it, and an ordinary resume

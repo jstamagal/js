@@ -246,10 +246,11 @@ or `_benchmark.md` selects benchmark mode automatically for the resolved agent.
 `js --agent codebench` runs its benchmarks rather than entering the REPL; the
 explicit `js --bench codebench` form also works. Even an empty benchmark file
 selects this mode (and reports no runnable benchmarks rather than entering the
-REPL). Explicit maintenance modes such as `--commit` retain their own behavior.
+REPL). Selecting a session resumes it through the normal chat or prompt path.
+Explicit maintenance modes such as `--commit` retain their own behavior.
 
 The user/agent setup exchanges run once, before the first benchmark. Each
-benchmark then starts a fresh, unsaved conversation from a copy of that setup
+benchmark then starts a fresh conversation from a copy of that setup
 and sends the benchmark body as its user message, so every benchmark sees the
 same context, including the reply of any setup user file that ran a live model
 turn. Benchmark text expands after that setup. Conversations do not carry
@@ -257,7 +258,13 @@ across benchmarks. A benchmark's stats count only its own turn; when setup
 called the model, its calls are reported once as a `setup` row (and a `setup`
 key in `--stats-json`). Benchmark frontmatter may set `max_tokens`; `--max-out`
 overrides it. Timing and token statistics are printed, with `--stats-json` and
-`--stats-csv` available for reports.
+`--stats-csv` available for reports. The setup and each case have a saved chat by default.
+With `--no-save` the chats stay in memory and their JSON `session` fields are
+null. Relative stats paths resolve from the run's starting directory.
+
+System and user text expand against the same workspace that the shell tool
+receives for that chat. Setup and cases each get their own tool context and
+kernel lifetime.
 
 `BENCH_FRESH_DIR` picks where a bench works. `off` is the run's directory (DIR
 under `-C`). `run` makes `<time>-<agent>-<model>/` inside it and runs the setup
