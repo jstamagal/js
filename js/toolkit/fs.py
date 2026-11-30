@@ -12,6 +12,7 @@ import secrets
 import shutil
 import stat
 from pathlib import Path
+from typing import BinaryIO
 
 from .. import held, imagefit, jail, settings as _settings, tool_args as _tool_args
 from ..media import IMAGE_RESULT_PREFIX
@@ -274,16 +275,12 @@ def format_numbered_lines(lines: list[str], start_line: int) -> str:
     return "\n".join(out)
 
 
-def _encode_preserving_existing_newlines(path: Path, content: str) -> bytes:
-    line_ending = "\n"
-    if path.exists():
-        try:
-            existing = path.read_bytes().decode("utf-8")
-            line_ending = file_bytes.detect_line_ending(existing)
-        except UnicodeDecodeError:
-            line_ending = "\n"
-    normalized = file_bytes.normalize_line_endings(content, line_ending)
-    return normalized.encode("utf-8")
+def _encode_preserving_existing_newlines(current: bytes, content: str) -> bytes:
+    try:
+        line_ending = file_bytes.detect_line_ending(current.decode("utf-8"))
+    except UnicodeDecodeError:
+        line_ending = "\n"
+    return file_bytes.normalize_line_endings(content, line_ending).encode("utf-8")
 
 
 def _utf8_char_start(buf: bytes, index: int) -> int:
@@ -730,22 +727,52 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
         return "ERROR: file_path is required"
     target = context.resolve_path(raw_path, write=True)
     with context.editing(target):
+        if append and expected_hash is not None:
+            try:
+                flags = os.O_RDWR | os.O_APPEND | os.O_NONBLOCK
+                with os.fdopen(os.open(target, flags), "r+b") as stream:
+                    return _write_target(context, raw_path, target, content, overwrite=overwrite,
+                                         expected_hash=expected_hash, append=append, guarded_stream=stream)
+            except OSError as exc:
+                return f"ERROR: {exc}"
         return _write_target(context, raw_path, target, content, overwrite=overwrite,
                              expected_hash=expected_hash, append=append)
 
 
-def _write_target(context: ToolContext, raw_path: str, target: Path, content: str, *, overwrite: bool,
-                  expected_hash: str | None, append: bool) -> str:
-    replacing = target.exists()
+def _check_append_target(fd: int, target: Path, expected: bytes) -> None:
+    """Recheck the opened file and its name immediately before appending."""
+    before = os.fstat(fd)
+    expected_view = memoryview(expected)
+    offset = 0
+    while offset < len(expected) and before.st_size == len(expected):
+        chunk = os.pread(fd, min(65536, len(expected) - offset), offset)
+        if not chunk or chunk != expected_view[offset:offset + len(chunk)]:
+            break
+        offset += len(chunk)
+    after = target.stat()
+    if not os.path.samestat(before, after):
+        raise OSError(f"{target} was replaced before append. Nothing was written. Read it, then retry.")
+    if offset != len(expected) or after.st_size != len(expected) or before.st_ctime_ns != after.st_ctime_ns:
+        raise OSError(f"{target} changed before append. Nothing was written. Read it, then retry.")
+
+
+def _write_target(context: ToolContext, raw_path: str, target: Path, content: str, *,
+                  overwrite: bool, expected_hash: str | None, append: bool,
+                  guarded_stream: BinaryIO | None = None) -> str:
+    replacing = guarded_stream is not None or target.exists()
     if not replacing and expected_hash is not None:
         return f"ERROR: {target} does not exist, so it cannot match the expected hash. Nothing was written."
     if replacing and context.write_require_overwrite and not overwrite and not append:
         return (
             f'ERROR: {raw_path} already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.'
         )
+    current = b""
     if replacing:
         try:
-            current = file_bytes.read_regular_bytes(target)
+            if guarded_stream is None:
+                current = file_bytes.read_regular_bytes(target)
+            else:
+                current = file_bytes.read_regular_fd(guarded_stream.fileno(), target)
         except OSError as exc:
             return f"ERROR: {exc}"
         current_hash = file_bytes.hash_bytes(current)
@@ -761,31 +788,64 @@ def _write_target(context: ToolContext, raw_path: str, target: Path, content: st
             if guard:
                 return guard
     try:
-        data = _encode_preserving_existing_newlines(target, content)
-    except (OSError, UnicodeEncodeError) as exc:
+        data = _encode_preserving_existing_newlines(current, content)
+    except UnicodeEncodeError as exc:
         return f"ERROR: {exc}"
-    appending = append and replacing
-    written = current + data if appending else data
     try:
-        context.snapshot(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if append:
-            with target.open("ab") as stream:
+        if guarded_stream is not None:
+            fd = guarded_stream.fileno()
+            mode = stat.S_IMODE(os.fstat(fd).st_mode)
+            _check_append_target(fd, target, current)
+            appended = 0
+            pending = memoryview(data)
+            try:
+                while appended < len(pending):
+                    count = os.write(fd, pending[appended:])
+                    if count == 0:
+                        raise OSError(f"could not append to {target}: write returned zero bytes")
+                    appended += count
+            finally:
+                # The preimage is already in memory. Publish it only once
+                # the append has changed the file, including a partial write.
+                if appended:
+                    context.snapshot(target, file_state=(current, mode))
+        elif append:
+            context.snapshot(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            flags = os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK | os.O_CREAT
+            with os.fdopen(os.open(target, flags, 0o666), "ab") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise OSError(f"not a regular file: {target}")
                 stream.write(data)
         else:
-            target.write_bytes(written)
+            context.snapshot(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
     except OSError as exc:
         return f"ERROR: {exc}"
+    written = data
+    if append:
+        try:
+            if guarded_stream is None:
+                written = file_bytes.read_regular_bytes(target, observed_size=True)
+            else:
+                fd = guarded_stream.fileno()
+                os.lseek(fd, 0, os.SEEK_SET)
+                written = file_bytes.read_regular_fd(fd, target, observed_size=True)
+        except OSError as exc:
+            # The append already succeeded. A retry would add the data again.
+            return f"appended {len(data)} bytes to {target} (hash unavailable: {exc})"
     _view(path=str(target), before=current.decode("utf-8", errors="replace") if replacing else None,
          after=written.decode("utf-8", errors="replace"), bytes=len(written))
     content_hash = file_bytes.hash_bytes(written)
-    if appending:
-        # Carry coverage forward when it describes the bytes we appended to.
+    if append and (replacing or written != data):
+        # Carry coverage forward only when readback confirms the old bytes
+        # and this append account for the entire observed file.
         coverage = context.reads.coverage(target)
-        if coverage.content_hash == current_hash:
+        if replacing and written == current + data and coverage.content_hash == current_hash:
             total = len(written.decode("utf-8", errors="replace").splitlines())
             old_total = len(current.decode("utf-8", errors="replace").splitlines())
-            if data and old_total < total:
+            if old_total < total:
                 coverage.ranges.append((old_total + 1, total))
             context.reads.replace(target, content_hash, coverage.ranges, total, whole_file=coverage.whole)
             context.reads.remember_content(target, content_hash, written)
