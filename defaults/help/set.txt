@@ -465,7 +465,13 @@ ATTACHMENT_CONTEXT_MAX
     Share, 0 to 1, of the context left before compaction starts that the files
     attached to one message may fill together; the rest is left for the
     turn's tool calls. Oversized REPL @files are referenced by path and size
-    (images still use vision). Headless text attachments are cut to fit.
+    (images still use vision). Headless text within ATTACHMENT_INLINE_MAX
+    is cut to fit.
+
+ATTACHMENT_INLINE_MAX
+    Bytes per disk text file. Larger files are referenced by path and size
+    so the model can read the parts it needs. 0 references any nonempty
+    disk text file. References leave room for other attachments.
 
 COMPACTION_EXTERNAL_MODEL
     Model used to write the compaction summary; 'same' = active model.

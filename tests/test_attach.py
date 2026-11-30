@@ -122,7 +122,7 @@ def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path,
     assert "UNIQUE SUFFIX" not in content
 
 
-def test_first_repl_attachment_uses_the_model_window(monkeypatch, tmp_path):
+def test_first_repl_attachment_references_files_past_the_model_window(monkeypatch, tmp_path):
     note = tmp_path / "note.txt"
     note.write_text("UNIQUE PREFIX\n" + "x" * 2_000 + "UNIQUE SUFFIX", encoding="utf-8")
     cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
@@ -138,7 +138,8 @@ def test_first_repl_attachment_uses_the_model_window(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
     run_async(monkeypatch, cfg, [f"summarize @{note}"], wait=True)
     [content] = seen
-    assert "UNIQUE PREFIX" in content
+    assert str(note) in content
+    assert "UNIQUE PREFIX" not in content
     assert "UNIQUE SUFFIX" not in content
 
 
@@ -522,7 +523,8 @@ def test_oversized_image_is_sent_fitted_and_says_so(tmp_path):
 def test_truncated_text_attachment_does_not_end_in_a_replacement_char(tmp_path):
     note = tmp_path / "long.txt"
     note.write_bytes(b"x" + ("é" * 50000).encode("utf-8"))  # odd offset: the cap lands mid-character
-    text = attach.build_user_message("read", [str(note)], _cfg(tmp_path), room_bytes=65536)["content"]
+    cfg = replace(_cfg(tmp_path), attachment_inline_max=1_000_000)
+    text = attach.build_user_message("read", [str(note)], cfg, room_bytes=65536)["content"]
     assert "[truncated to" in text
     assert "\ufffd" not in text
 
@@ -578,6 +580,30 @@ def test_repl_oversized_reference_leaves_inline_room_for_later_files(tmp_path):
     )["content"]
     assert "A" * 100 not in content
     assert "B" * 100 in content
+
+
+@pytest.mark.parametrize("reference_oversized", [False, True])
+def test_inline_size_limit_references_larger_text_in_either_mode(tmp_path, reference_oversized):
+    cfg = replace(_cfg(tmp_path), attachment_inline_max=100)
+    big = tmp_path / "big.log"
+    big.write_bytes(b"A" * 101)
+    (tmp_path / "small.txt").write_bytes(b"B" * 100)
+    content = attach.build_user_message(
+        "read", ["big.log", "small.txt"], cfg, cwd=tmp_path, room_bytes=200,
+        reference_oversized=reference_oversized,
+    )["content"]
+    assert str(big) in content and "101 bytes" in content
+    assert "A" * 50 not in content
+    assert "B" * 100 in content
+
+
+def test_inline_size_limit_keeps_binary_metadata(tmp_path):
+    cfg = replace(_cfg(tmp_path), attachment_inline_max=100)
+    (tmp_path / "blob.bin").write_bytes(b"\x00" * 120)
+    content = attach.build_user_message(
+        "read", ["blob.bin"], cfg, cwd=tmp_path, room_bytes=200, reference_oversized=True,
+    )["content"]
+    assert "application/octet-stream" in content
 
 
 def test_the_room_is_a_share_of_the_context_left_before_compaction(tmp_path):

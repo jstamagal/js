@@ -18,6 +18,7 @@ STDIN_ATTACHMENT_NAME = "<stdin>"
 # A name without a suffix, so image detection goes by the magic bytes alone and
 # a text file named `fake.png` is not sent as `image/png`.
 _DETECT_NAME = Path("attachment")
+_TEXT_SNIFF_BYTES = 4096
 
 
 def _image_mime(header: bytes) -> str | None:
@@ -181,8 +182,9 @@ def build_user_message(
     ``missing_ok`` a file that does not exist becomes a note in the text, not
     an error. The text attachments share ``room_bytes``, by default the room
     `context_window.attachment_room_bytes` gives a fresh context; one past it
-    is cut there. With ``reference_oversized``, an oversized disk file other
-    than an image becomes a reference and leaves the room for other files.
+    is cut there. Text files above ``ATTACHMENT_INLINE_MAX`` become path
+    references. With ``reference_oversized``, a non-image disk file past
+    the remaining room also becomes a reference.
     """
 
     paths = list(attachments or [])
@@ -266,11 +268,18 @@ def _prepare_attachment(
                 return _prepare_image(str(path), mime, len(data), data, cfg)
             if reference_oversized and opened.st_size > cap:
                 return _reference_attachment(path, opened.st_size, cap)
+            inline_max = cfg.attachment_inline_max
+            if opened.st_size > inline_max:
+                header += fh.read(_TEXT_SNIFF_BYTES - len(header))
+                if _looks_text(header):
+                    return _reference_attachment(path, opened.st_size, inline_max)
             # Read one byte beyond the cap to catch growth since open. Keep
             # enough of the head for text detection even with a tiny cap.
-            data = header + fh.read(max(cap, 16) + 1 - len(header))
+            data = header + fh.read(max(0, max(cap, 16) + 1 - len(header)))
             if reference_oversized and len(data) > cap:
                 return _reference_attachment(path, max(len(data), os.fstat(fh.fileno()).st_size), cap)
+            if len(data) > inline_max and _looks_text(data[:_TEXT_SNIFF_BYTES]):
+                return _reference_attachment(path, max(len(data), os.fstat(fh.fileno()).st_size), inline_max)
     except OSError as exc:
         raise AttachmentError(msgs.ATTACHMENT_UNREADABLE.said(path=path, error=exc)) from exc
     return _prepare_bytes(str(path), path, data, cfg, total_size=opened.st_size, cap=cap)

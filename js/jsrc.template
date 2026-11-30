@@ -749,6 +749,10 @@
 # one message may fill together; the rest is the turn's, for its tool calls.
 #set ATTACHMENT_CONTEXT_MAX 0.5
 
+# A text file larger than this many bytes is named in the message, with its
+# size, and its text is left out; the model reads the parts it needs.
+#set ATTACHMENT_INLINE_MAX 65536
+
 
 ################################################################################
 #  EXEC AND EVENT HANDLERS  --  `exec` commands and `on` lines
