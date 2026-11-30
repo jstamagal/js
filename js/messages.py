@@ -879,8 +879,31 @@ INIT_OPT_ARCHIVE = Message("For the home: what --backup does, then HOME-YYYY-MM-
                            "deleting the moved home.")
 INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then make a new, empty home. "
                           "Sessions, logs, logins and everything else stay in the old one.")
-INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory from the scaffold templates.")
-INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a.")
+INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory: an agent.yaml from the "
+                                 "scaffold template and an empty 01-prompt.md.")
+INIT_AGENT_EPILOG = Message("Examples: js init agent -t shell:eager,kernel:eager,toolbox:eager -p \"You review diffs.\" "
+                            "reviewer; js init agent -j '{{\"agent\": \"reviewer\", \"tools\": {{\"shell\": \"eager\"}}, "
+                            "\"model\": \"...\", \"reasoning\": \"high\", \"prompt\": \"...\"}}'.")
+INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a. With -j it may come from the "
+                              "object's agent key instead.")
+INIT_OPT_AGENT_TOOLS = Message("The agent.yaml tools, comma separated tool:modifier entries such as "
+                               "shell:eager,kernel:eager; they replace the scaffold's.")
+INIT_OPT_AGENT_MODEL = Message("The agent.yaml model.")
+INIT_OPT_AGENT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
+INIT_OPT_AGENT_REASONING = Message("The agent.yaml reasoning effort.")
+INIT_OPT_AGENT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call output cap.")
+INIT_OPT_AGENT_SKILLS = Message("The agent.yaml skills, comma separated family:name entries.")
+INIT_OPT_AGENT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
+INIT_OPT_AGENT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
+                              "key (tools, model, secondary_model, reasoning, max_tokens, sampling, skills, models, "
+                              "aliases). tools may be an object of tool to modifier, a list, or a comma list. "
+                              "Goes alone, without the other flags.")
+INIT_AGENT_NAME_MISSING = Message("the agent needs a NAME, or an agent key in the -j object")
+INIT_AGENT_JSON_ALONE = Message("-j carries the whole order; put {flags} in the JSON object instead")
+INIT_AGENT_JSON_INVALID = Message("-j is not JSON: {error}")
+INIT_AGENT_JSON_NOT_OBJECT = Message("-j must be a JSON object")
+INIT_AGENT_JSON_NAME_DIFFERS = Message("NAME {name} and the -j agent {agent} differ")
+INIT_AGENT_JSON_PROMPT_NOT_TEXT = Message("the -j prompt must be a string")
 INIT_MADE = Message("Made {made} in {directory}.")
 INIT_MADE_LEFT_ALONE = Message("Made {made} in {directory}; left alone: {kept}.")
 INIT_NOTHING_MADE = Message("Nothing to make in {directory}; already there: {kept}.")

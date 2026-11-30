@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import subprocess
 from pathlib import Path
 
@@ -169,7 +170,70 @@ def test_init_agent_makes_the_agent_in_the_home(project):
     spec = persona.load_agent_manifest(agent / "agent.yaml")
     stock = persona.load_agent_manifest(paths.defaults_dir() / "scaffold/agent.yaml")
     assert spec.tool_selectors == stock.tool_selectors
-    assert "dan" in (agent / "01-prompt.md").read_text()
+    assert (agent / "01-prompt.md").read_bytes() == b""
+    assert persona.load_agent_prompt_spec("dan", (paths.global_agents_dir(),)).system.strip() == ""
+
+
+def test_init_agent_flags_set_the_manifest_and_the_prompt(project):
+    assert entry.main(["init", "agent", "-t", "shell:eager,kernel:eager", "-m", "some-model",
+                       "--secondary-model", "small-model", "-r", "high", "--max-tokens", "900",
+                       "-s", "js:core", "-p", "Review diffs.", "dan"]) == 0
+    agent = paths.global_agents_dir() / "dan"
+    spec = persona.load_agent_manifest(agent / "agent.yaml")
+    assert spec.tool_selectors == ("shell:eager", "kernel:eager")
+    assert (spec.model, spec.secondary_model, spec.reasoning_effort) == ("some-model", "small-model", "high")
+    assert spec.max_output_tokens == 900
+    assert spec.skills == ("js:core",)
+    assert (agent / "01-prompt.md").read_text() == "Review diffs.\n"
+
+
+def test_init_agent_without_tools_keeps_the_scaffold_tools(project):
+    assert entry.main(["init", "agent", "-m", "some-model", "dan"]) == 0
+    spec = persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml")
+    stock = persona.load_agent_manifest(paths.defaults_dir() / "scaffold/agent.yaml")
+    assert spec.tool_selectors == stock.tool_selectors
+    assert spec.model == "some-model"
+
+
+@pytest.mark.parametrize("tools", [{"shell": "eager", "kernel": "lazy"}, ["shell:eager", "kernel:lazy"],
+                                   "shell:eager,kernel:lazy"])
+def test_init_agent_json_is_the_whole_order(project, tools):
+    order = {"agent": "dan", "tools": tools, "model": "some-model", "reasoning": "low",
+             "sampling": {"temperature": 0.3}, "prompt": "Hello."}
+    assert entry.main(["init", "agent", "-j", json.dumps(order)]) == 0
+    agent = paths.global_agents_dir() / "dan"
+    spec = persona.load_agent_manifest(agent / "agent.yaml")
+    assert spec.tool_selectors == ("shell:eager", "kernel:lazy")
+    assert (spec.model, spec.reasoning_effort) == ("some-model", "low")
+    assert spec.sampling == {"temperature": 0.3}
+    assert (agent / "01-prompt.md").read_text() == "Hello.\n"
+
+
+def test_init_agent_json_takes_the_name_from_the_command_line(project):
+    assert entry.main(["init", "agent", "-j", '{"model": "some-model"}', "dan"]) == 0
+    assert persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml").model == "some-model"
+
+
+@pytest.mark.parametrize("argv", [
+    ["-j", '{"agent": "dan"}', "-p", "x"],
+    ["-j", '{"agent": "dan"}', "eve"],
+    ["-j", "[1]"],
+    ["-j", "{not json"],
+    ["-j", "{}"],
+    [],
+])
+def test_init_agent_refuses_a_bad_command_line(project, argv):
+    with pytest.raises(SystemExit) as refused:
+        entry.main(["init", "agent", *argv])
+    assert refused.value.code == 2
+    assert not paths.global_agents_dir().exists() or not any(paths.global_agents_dir().iterdir())
+
+
+@pytest.mark.parametrize("order", [{"agent": "dan", "tools": {"shell": "weird"}}, {"agent": "dan", "colour": 1},
+                                   {"agent": "dan", "max_tokens": "many"}])
+def test_init_agent_refuses_a_bad_manifest_and_makes_nothing(project, order):
+    assert entry.main(["init", "agent", "-j", json.dumps(order)]) == 1
+    assert not (paths.global_agents_dir() / "dan").exists()
 
 
 def test_init_agent_respects_the_home_flag(project, tmp_path):

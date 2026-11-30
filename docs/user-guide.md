@@ -895,6 +895,8 @@ js generate --stt -m mistral/voxtral-mini-latest --audio-file line.mp3 --diarize
 js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
 js init agent NAME       # a new agent in the home
+js init agent -t shell:eager,kernel:eager -m MODEL -r high -p "prompt" NAME
+js init agent -j '{"agent": "NAME", "tools": {"shell": "eager"}, "prompt": "..."}'
 ```
 
 In the js home, in the directory that holds it as `.js` (`~` for `~/.js`), or
@@ -938,7 +940,17 @@ that is unset), and a `.gitignore` for secrets (`.env`, `.env.*` but not
 build output and logs.
 
 `js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
-apply) with an `agent.yaml` and a starter `01-prompt.md`. A nested name such as
+apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAME`
+right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
+keys over the scaffold's: `-t` the tools (comma separated `tool:modifier`
+entries, replacing the scaffold's list), `-m` the model, `--secondary-model`,
+`-r` the reasoning effort, `--max-tokens` and `-s` the skills (comma separated
+`family:name`). `-p TEXT` is written to `01-prompt.md`. `-j JSON` takes the
+whole order as one object instead of the flags: `agent` the name (or give NAME),
+`prompt`, and any agent.yaml key as it is, with `tools` also accepted as an
+object of tool to modifier (`{"shell": "eager"}`) or a comma list. The result is
+checked as agent.yaml is when an agent loads; a bad key or entry makes nothing.
+A nested name such as
 `meta:child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent
 the home already has. It warns, then goes ahead, when NAME shadows a stock
 agent.
@@ -947,8 +959,7 @@ In a project, none of the three overwrites anything. A path that is already
 there, including a symlink, is left alone, and the output names what was made
 and what was left alone. Running one twice is harmless.
 
-The texts come from `defaults/scaffold/`: `agent.yaml`, `01-prompt.md`,
-`README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
+The texts come from `defaults/scaffold/`: `agent.yaml`, `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
 same path in the home's `etc/` replaces it, so `~/.js/etc/scaffold/agent.yaml` sets the tools
 every new agent starts with.
 
