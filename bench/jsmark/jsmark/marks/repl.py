@@ -578,6 +578,8 @@ def not_offered(sf: dict) -> dict[str, str]:
             out[f"completion of {kind} names"] = f"no command declares {kind} completion (Command.complete)"
     if not any(verb == "window" for verb in sf["completions"]):
         out["completion of /window ops"] = "/window declares no completion"
+    out["moving through the model picker"] = ("the picker lists the models of logged-in providers, and a login "
+                                               "made for it becomes the session's provider")
     if "demo" not in sf["commands"]:
         out["/demo"] = "this build has no /demo command (repl.demo has no cases)"
     return out
@@ -1013,9 +1015,6 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("pickers", "session-move", lambda s: (s.line("/session", None), s.key("\x1b[B", c))[1], reset=_escape),
         ReplCase("pickers", "session-close", lambda s: (s.line("/session", None), s.key("\x1b", c))[1]),
         ReplCase("pickers", "model-open", lambda s: s.line("/pick-model", c), reset=_escape),
-        # with no login the model list is empty: Tab moves between the picker's panes
-        ReplCase("pickers", "model-move", lambda s: (s.line("/pick-model", None), s.key("\t", changed()))[1],
-                 reset=_escape),
         ReplCase("pickers", "skill-open", lambda s: s.line("/skills", c), reset=_escape),
         ReplCase("pickers", "skill-move", lambda s: (s.line("/skills", None), s.key("\x1b[B", changed()))[1],
                  reset=_escape),

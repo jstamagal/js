@@ -443,6 +443,10 @@ each test's cases pooled over the runs.
 - Paste on the eval terminal: the protocol has no paste request, so a
   bracketed paste goes on the compositor's clipboard (`wl-copy`) and foot
   pastes it with its own binding (Control+Shift+v).
+- Moving through the model picker: it lists the models of logged-in
+  providers. The bench home has none, and a login made for the case becomes
+  the session's provider, so the picker is opened and closed but not moved
+  through.
 - Model names in "Completion: names": `/provider` and `/login` complete
   provider and login names; there is no model-name completion.
 - browse's fixed settle window (`_BROWSE_SETTLE_SECONDS`, 5 s, a constant) is
