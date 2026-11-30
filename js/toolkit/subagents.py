@@ -35,7 +35,7 @@ from ..usage import session_key
 from . import subagent_budget, task_jobs, task_tree
 from .core import CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation
+from .presentation import Presentation, Row, outcome
 from .sanitize import int_or_default, text_or_default
 from .terminal import close_terminal_sessions
 
@@ -899,7 +899,7 @@ def _pollable(context: ToolContext) -> bool:
 
 
 def _start_background(indexed_items, coro_factory, agent_id: str, session_id: str | None,
-                      context: ToolContext, *, on_loop: bool, labels: list[str] = ()) -> str:
+                      context: ToolContext, *, on_loop: bool, labels: list[str] = (), resuming: str = "") -> str:
     try:
         job = task_jobs.start(
             indexed_items, coro_factory,
@@ -920,7 +920,7 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
         return str(refused)
     return task_jobs.started_text(job, pollable=_pollable(context),
                                   comes_back=_when_idle(context) if _results_come_back(context) else None,
-                                  left=_left(context))
+                                  left=_left(context), resuming=resuming)
 
 
 def _left(context: ToolContext) -> int | None:
@@ -1077,13 +1077,14 @@ def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: lis
                               **_budget(context, len(indexed_items)))
 
 
-def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool) -> str:
+def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool, handle: Any) -> str:
     error, prepared = _prepare_fan_out([resume.message], resume.agent_id, resume.session_id, model, context,
                                        reasoning, "background")
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory = prepared
-    return _start_background(indexed_items, coro_factory, resume.agent_id, None, context, on_loop=on_loop)
+    return _start_background(indexed_items, coro_factory, resume.agent_id, None, context, on_loop=on_loop,
+                             resuming=str(text_or_default(handle) or "").strip())
 
 
 def task(
@@ -1117,7 +1118,7 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
-            return _resumed(answer, model, reasoning, context, on_loop=False)
+            return _resumed(answer, model, reasoning, context, on_loop=False, handle=handle)
         if isinstance(answer, _Killing):
             task_jobs.wait_killed(answer.kill, task_jobs.KILL_GRACE_S)
             return _kill_reply(answer)
@@ -1183,7 +1184,7 @@ async def task_async(
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
-            return _resumed(answer, model, reasoning, context, on_loop=True)
+            return _resumed(answer, model, reasoning, context, on_loop=True, handle=handle)
         if isinstance(answer, _Killing):
             try:
                 await task_jobs.wait_killed_async(answer.kill, task_jobs.KILL_GRACE_S)
@@ -1312,6 +1313,19 @@ def _task_params(flags: tuple[str, ...]) -> dict:
     return params
 
 
+def task_row(args: dict, text: str | None) -> Row | None:
+    """The row for an action on the caller's task tree."""
+    action = _job_action(args.get("action"))
+    if action == "run":
+        return None
+    handle = str(text_or_default(args.get("handle")) or "").strip()
+    about = f"{action} {handle}".strip()
+    if text is None:
+        return about, ""
+    # A reply names its target first: `task t3 …` for a task, `t3.1 …` for a subagent.
+    return about, outcome(text, drop="" if not handle else handle if "." in handle else f"task {handle}")
+
+
 def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
     """The task description's list of the agents for delegated work."""
     if not agents:
@@ -1331,6 +1345,6 @@ def tools(flags: tuple[str, ...] = ("model_override",),
             text,
             task,
             _task_params(flags),
-            presentation=Presentation(key=("agent_id",)),
+            presentation=Presentation(key=("agent_id",), row=task_row),
         ),
     )

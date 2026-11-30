@@ -506,13 +506,20 @@ first line of a command, a URL). Exchanges stack with no blank row between.
   them folds into one row per tool: `read 6 files`, with the file names beside
   it. The quiet tools are `TOOLS_QUIET`; a shell command is quiet when every
   command in it is in `SHELL_QUIET` and it redirects nothing (`ls -la`,
-  `git status | head`). Any other shell command shows the last lines of its
+  `git status | head`). A call an agent makes only to look at or steer its
+  own work is one row of its own, what it did and how it came out, its result
+  behind Ctrl-O: the `task` tool's actions (`task  list  2 tasks, 3 subagents:
+  1 running, 2 done`), a `task` call that started subagents (`task  run t3
+  2 × coder: t3.1, t3.2`), `tasks`, `who`, `tool_discovery`, `skill`,
+  `subscribe` and `wake_me`. Any other shell command shows the last lines of its
   output while it runs, once it has run for a second, and becomes one row with
   its last line when it ends. A `patch` shows its diff, a `send` the message
   sent, any other tool its result, each cut at `TOOLS_PREVIEW_LINES` lines on
   the screen, where Ctrl-O shows the rest of the marked one.
   A failed call shows its error, on its own row out of its fold; a quiet call
-  that answered no stays in its fold, its name there in amber.
+  that answered no stays in its fold, its name there in amber. In the
+  `js -p` trace, completed task replies and bookkeeping errors show their
+  details up to `TOOLS_PREVIEW_LINES`, with any retry count after the error.
 - `2` shows every call on its own with its program and the first
   `TOOLS_PREVIEW_LINES` lines of the result.
 - `3` shows every call with its whole result.

@@ -11,7 +11,7 @@ from typing import Any
 
 from .core import CatalogEntry, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation
+from .presentation import Presentation, Row, outcome
 
 DISCOVERY_TOOL_NAME = "tool_discovery"
 
@@ -40,8 +40,29 @@ def discovery_tool(surface: Any) -> Tool:
             "source": {"type": "string", "description": load_parameter_description('tool_discovery', 'source')},
             "load": {"type": "string", "description": load_parameter_description('tool_discovery', 'load')},
         },
-        presentation=Presentation(key=("query",)),
+        presentation=Presentation(key=("query",), row=discovery_row),
     )
+
+
+def discovery_row(args: dict, text: str | None) -> Row:
+    """`tool_discovery`'s row: what it loaded, or how many entries a search
+    found."""
+    load = str(args.get("load") or "").strip()
+    query = str(args.get("query") or "").strip()
+    about = f"load {load}" if load else f"search {query}" if query else "index"
+    if text is None:
+        return about, ""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        # A skill comes back as its instructions.
+        return about, "loaded" if load and not text.startswith("ERROR") else outcome(text)
+    if isinstance(value, dict) and isinstance(value.get("loaded"), list):
+        return about, "loaded " + ", ".join(str(name) for name in value["loaded"])
+    if isinstance(value, dict) and isinstance(value.get("results"), list):
+        total = value.get("total", len(value["results"]))
+        return about, f"{total} found"
+    return about, outcome(text)
 
 
 def compact_result(value: Any) -> str:

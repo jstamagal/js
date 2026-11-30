@@ -10,7 +10,7 @@ from ..swarm import BROADCAST, CLAIM_TTL_S, Agent, board, bus_view, clock, expir
 from . import policy
 from .core import Tool
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation
+from .presentation import Presentation, said_row
 
 _OFF_BUS = 'ERROR: this agent is not on a swarm bus (run it with python -m js.swarm run SPEC.json)'
 
@@ -206,7 +206,8 @@ def tools() -> tuple:
             "kind": {"type": "string", "default": "say",
                      "description": load_parameter_description('send', 'kind')},
         }, required=("to", "text"), source="swarm", presentation=Presentation(key=("to",), said="text")),
-        Tool("who", load_description("who"), _who, {}, read_only=True, source="swarm"),
+        Tool("who", load_description("who"), _who, {}, read_only=True, source="swarm",
+             presentation=Presentation(row=said_row())),
         Tool("claim", load_description("claim"), _claim, {
             "key": {"type": "string", "description": load_parameter_description('claim', 'key')},
             "ttl": {"type": "number", "description": load_parameter_description('claim', 'ttl', SECONDS=f"{CLAIM_TTL_S:g}")},
@@ -217,10 +218,11 @@ def tools() -> tuple:
         Tool("subscribe", load_description("subscribe"), _subscribe, {
             "kind": {"type": "string", "description": load_parameter_description('subscribe', 'kind')},
             "off": {"type": "boolean", "default": False, "description": load_parameter_description('subscribe', 'off')},
-        }, required=("kind",), source="swarm"),
+        }, required=("kind",), source="swarm",
+            presentation=Presentation(row=said_row(lambda args: str(args.get("kind") or "")))),
         Tool("wake_me", load_description("wake_me"), _wake_me, {
             "seconds": {"type": "number", "description": load_parameter_description('wake_me', 'seconds')},
-        }, required=("seconds",), source="swarm"),
+        }, required=("seconds",), source="swarm", presentation=Presentation(row=said_row())),
         Tool("retire", load_description("retire"), _retire, {
             "handoff": {"type": "string", "description": load_parameter_description('retire', 'handoff')},
         }, required=("handoff",), source="swarm"),
@@ -239,7 +241,8 @@ def tools() -> tuple:
             "id": {"type": "integer", "description": load_parameter_description('finish_task', 'id')},
             "result": {"type": "string", "default": "", "description": load_parameter_description('finish_task', 'result')},
         }, required=("id",), source="swarm", presentation=Presentation(said="result")),
-        Tool("tasks", load_description("tasks"), _tasks, {}, read_only=True, source="swarm"),
+        Tool("tasks", load_description("tasks"), _tasks, {}, read_only=True, source="swarm",
+             presentation=Presentation(row=said_row())),
     )
 
 
