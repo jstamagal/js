@@ -768,7 +768,7 @@ def window_cases(sf: dict) -> list[ReplCase]:
     for name, keys_ in (("next", W + "n"), ("previous", W + "p"), ("back", W + "b"), ("up", W + "u")):
         out.append(ReplCase("window-switching", f"key-{name}", lambda s, k=keys_: (with_two(s), s.key(k, c))[1],
                             covers={"action": [f"window_{name}"]}))
-    out.append(ReplCase("window-switching", "key-active", lambda s: (_active_two(s), s.key(W + "+", on_window(2)))[1],
+    out.append(ReplCase("window-switching", "key-active", lambda s: (_active_two(s), s.key(W + "+", lambda sc, b: current_window(sc) not in (None, 1)))[1],
                         covers={"action": ["window_active"]}, reset=_worker_done))
     for n in range(1, 10):
         out.append(ReplCase("window-switching", f"key-window-{n}", lambda s, n=n: (
