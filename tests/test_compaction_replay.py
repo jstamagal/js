@@ -12,7 +12,7 @@ from js import compaction, compaction_summary, context_window, model_client, run
 from js.toolkit import ToolContext
 
 BODY = "HEAD" + "y" * 10_000 + "TAIL"
-CHECKPOINT = "SUMMARY\n" + "\n".join(f"## {h}\n-" for h in compaction_summary._COMPACTION_HEADINGS)
+CHECKPOINT = "SUMMARY\n" + "\n".join(f"## {h}\n- Retain the decision to fix a.py" for h in compaction_summary._COMPACTION_HEADINGS)
 
 
 @pytest.fixture(autouse=True)
@@ -154,6 +154,49 @@ def test_a_replay_answered_as_the_agent_is_not_the_summary(monkeypatch, tmp_path
     assert len(replay["messages"]) > 1 and len(transcript["messages"]) == 1
     assert not any('"status": "working"' in str(m.get("content", "")) for m in messages)
     assert any(str(m.get("content", "")).startswith("<compaction-summary>\nSUMMARY") for m in messages)
+
+
+OUTLINE = "\n".join(f"## {heading}" for heading in compaction_summary._COMPACTION_HEADINGS)
+
+
+@pytest.mark.parametrize("reply", [
+    OUTLINE, f"Here is the template:\n```markdown\n{OUTLINE}\n```",
+    OUTLINE + "\n<!-- Leave blank until filled in -->",
+    OUTLINE + "\n1. <!-- placeholder -->",
+    OUTLINE + "\n<!--\nLeave blank until filled in\n-->",
+])
+def test_empty_checkpoint_outline_falls_back_to_transcript(monkeypatch, tmp_path, reply):
+    provider = _Provider(replay_reply=reply)
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    assert compaction.compacted(_compact(cfg, messages, context))
+    replay, transcript = provider.summaries
+    assert len(replay["messages"]) > 1 and len(transcript["messages"]) == 1
+    assert any(CHECKPOINT in str(m.get("content", "")) for m in messages)
+
+
+def test_replay_keeps_visible_inline_code(monkeypatch, tmp_path):
+    reply = OUTLINE + "\n`<!-- marker -->`"
+    provider = _Provider(replay_reply=reply)
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    assert compaction.compacted(_compact(cfg, messages, context))
+    (replay,) = provider.summaries
+    assert len(replay["messages"]) > 1
+    assert any(reply in str(m.get("content", "")) for m in messages)
+
+
+def test_an_incomplete_replay_falls_back_even_with_checkpoint_headings(monkeypatch, tmp_path):
+    class IncompleteReplay(_Provider):
+        async def __call__(self, **kwargs):
+            result = await super().__call__(**kwargs)
+            if self.is_summary(kwargs) and len(kwargs["messages"]) > 1:
+                return replace(result, finish_reason="incomplete:max_output_tokens")
+            return result
+
+    provider = IncompleteReplay()
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    assert compaction.compacted(_compact(cfg, messages, context))
+    replay, transcript = provider.summaries
+    assert len(replay["messages"]) > 1 and len(transcript["messages"]) == 1
 
 
 def test_compaction_forgets_the_request_it_rewrote(monkeypatch, tmp_path):

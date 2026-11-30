@@ -220,6 +220,14 @@ class CellHandle:
         return self.elapsed if self.finished else time.monotonic() - self.started
 
 
+def _jailed_environment(allow: tuple[str, ...], mapping: object) -> dict[str, str] | None:
+    if jail.active() is None:
+        return None
+    env = {key: os.environ[key] for key in allow if key in os.environ}
+    jail.apply_environment_map(env, mapping)
+    return env
+
+
 @dataclass(eq=False)   # identity hash: sessions live in the _LIVE_SESSIONS set
 class KernelSession:
     """One long-lived IPython kernel plus the artifacts dir for its rich output."""
@@ -246,6 +254,7 @@ class KernelSession:
     jail_hide: tuple[str, ...] | None = None
     jail_env: tuple[tuple[str, str], ...] = ()
     env_allow: tuple[str, ...] = ()
+    launch_env: dict[str, str] | None = field(default=None, init=False, repr=False)
     # Why this kernel replaced an earlier one in the same context: "died",
     # "jail" (the jail settings changed), or "" for the first kernel.
     replaced: str = ""
@@ -278,8 +287,10 @@ class KernelSession:
             connection_file=str(self.socket_dir / "kernel.json"),
         )
         launch: dict[str, Any] = {}
-        if jail.active() is not None:
-            launch["env"] = self._jail_kernel_command()
+        self.launch_env = _jailed_environment(self.env_allow, self.jail_env)
+        if self.launch_env is not None:
+            self._jail_kernel_command(self.launch_env)
+            launch["env"] = self.launch_env
         self.manager.start_kernel(cwd=str(self.cwd), stdout=self.log_handle,
                                   stderr=self.log_handle, **launch)
         self.client = self.manager.blocking_client()
@@ -300,21 +311,17 @@ class KernelSession:
             self.log_handle.write(f"js: could not bind `tools` in the kernel: {problem}\n".encode())
             self.log_handle.flush()
 
-    def _jail_kernel_command(self) -> dict[str, str]:
-        """Make the manager launch (and relaunch) the kernel in the jail, and
-        return the environment the kernel gets there."""
-        env = {key: os.environ[key] for key in self.env_allow if key in os.environ}
-        env.update(jail.mapped_environment(self.jail_env))
+    def _jail_kernel_command(self, env: dict[str, str]) -> None:
+        """Make the manager launch (and relaunch) the kernel in the jail."""
         runtime = (Path(sys.executable), Path(sys.prefix), Path(sys.base_prefix))
         socket_dir = self.socket_dir
         format_command = self.manager.format_kernel_cmd
 
         def jailed_command(extra_arguments: list[str] | None = None) -> list[str]:
             return jail.wrap(format_command(extra_arguments), self, cwd=self.cwd, env=env,
-                             extra_ro=runtime, extra_rw=(socket_dir,), ignore_sigint=True)
+                             extra_ro=runtime, extra_rw=(socket_dir,), ignore_sigint=True, map_env=False)
 
         self.manager.format_kernel_cmd = jailed_command
-        return env
 
     def alive(self) -> bool:
         return self.manager is not None and self.manager.is_alive()
@@ -443,14 +450,14 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
         return None, problem, False
     session = getattr(context, "kernel_session", None)
     if session is not None and session.alive() and jail.shape(session) == jail.shape(context):
-        _attach_tools(session, context)
-        return session, "", False
+        if session.launch_env == _jailed_environment(session.env_allow, session.jail_env):
+            _attach_tools(session, context)
+            return session, "", False
     replaced = ""
     if session is not None:
         replaced = "died" if not session.alive() else "jail"
-        # The kernel died, or the jail it was started in (JAIL_BIND, JAIL_HIDE,
-        # the kept environment) has changed since: release its bridge
-        # thread, socket dir and log, and start one in the current jail.
+        # Release the old kernel's bridge, sockets and log before starting
+        # a kernel with the current jail and environment.
         session.shutdown()
         context.kernel_session = None
     artifacts = paths.kernel_dir(getattr(context, "chat_dir", None)) / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"

@@ -15,7 +15,7 @@ from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_messages
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import ToolContext, call_tool, file_search, fs, patch
+from js.toolkit import ToolContext, call_tool, file_search, fs, patch, task_jobs
 from js.toolkit.registry import build_default_registry, select
 from js.toolkit.subagents import task
 
@@ -179,7 +179,11 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
                 asyncio.run(call)
         else:
             result = asyncio.run(call)
-            assert ("done" if outcome == "success" else "ERROR ValueError: failed turn") in result
+            if outcome == "success":
+                assert result == "done"
+            else:
+                assert isinstance(result, task_jobs.WorkerFailure)
+                assert "failed turn" in result.text
         assert len(processes) == 1
         assert not processes[0].isalive()
         assert processes[0].closed

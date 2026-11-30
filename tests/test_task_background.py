@@ -15,8 +15,9 @@ import weakref
 
 import pytest
 from repl_driver import record_turns, run_async as run_repl
+from test_agent_messages import _agent as _prompt_agent
 from test_runtime_offline_integration import offline_config
-from turn_driver import run_async as run_turn_async
+from turn_driver import js, run_async as run_turn_async
 
 from js import (
     context_window,
@@ -617,6 +618,28 @@ def test_a_prompt_run_gives_the_agent_each_background_result_before_it_ends(work
     assert task_jobs.outstanding(ctx.task_owner) == []
 
 
+def test_a_prompt_run_can_pick_up_explicit_background_work_mid_turn_with_wake_off(workers, monkeypatch, tmp_path):
+    _prompt_agent(tmp_path, monkeypatch, {})
+    monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 100_000)
+    turns = []
+
+    async def turn(cfg, system, messages, telemetry, *, tool_context, steer, **kwargs):
+        turns.append(messages[-1]["content"])
+        assert not tool_context.delivers_task_results
+        started = await subagents.task_async(
+            tasks=["alpha"], agent_id="worker", background=True, context=tool_context)
+        job = _job(_handle(started), tool_context)
+        workers.release.set()
+        await asyncio.wait_for(asyncio.wrap_future(job.future), 5)
+        assert "result of alpha" in steer()["content"]
+        assert steer() is None
+        messages.append({"role": "assistant", "content": "done"})
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    assert js(monkeypatch, "-n", "--extra", "SUBAGENT_WAKE=off", "-p", "look") == 0
+    assert turns == ["look"]
+
+
 @pytest.mark.parametrize("has_room", [True, False], ids=["room", "full"])
 def test_a_prompt_run_limits_background_results_to_the_models_remaining_room(
     workers, ctx, monkeypatch, tmp_path, has_room,
@@ -885,6 +908,43 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     assert len(result.encode()) <= 30 and result.endswith("answer to and beta") and result.startswith("answer to")
 
 
+@pytest.mark.parametrize("budget", [88, 256])
+def test_failed_followup_after_empty_reply_keeps_its_status(monkeypatch, tmp_path, loop_sup, budget):
+    loop, _sup = loop_sup
+    answering = threading.Event()
+    release = asyncio.Event()
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        prompt = messages[-1]["content"]
+        if prompt == "alpha":
+            answering.set()
+            await release.wait()
+            messages.append({"role": "assistant", "content": "", "reasoning": "thinking"})
+        elif prompt == "follow up":
+            raise RuntimeError("provider down " * 40)
+        else:
+            messages.append({"role": "assistant", "content": "ERROR in sibling data"})
+
+    main = _real_turns(monkeypatch, tmp_path, turn)
+    main.max_tool_result_bytes, main.subagent_result_share = budget, True
+
+    async def launch():
+        return await subagents.task_async(tasks=["alpha", "beta"], agent_id="worker", context=main)
+
+    handle = _handle(asyncio.run_coroutine_threadsafe(launch(), loop).result(timeout=10))
+    job = _job(handle, main)
+    assert answering.wait(10)
+    assert job.workers[0].send("follow up")
+    loop.call_soon_threadsafe(release.set)
+    assert "ERROR in sibling data" in job.future.result(timeout=10)
+    assert job.workers[0].state == "error"
+    assert job.workers[1].state == "done"
+    if budget == 256:
+        [note] = task_jobs.completion_notes(job.owner, result_max=budget)
+        assert "ERROR RuntimeError" in note
+        assert "ERROR in sibling data" in note
+
+
 def test_a_job_worker_is_claimed_once_and_not_by_what_that_turn_starts():
     seen: list = []
 
@@ -1005,11 +1065,12 @@ def test_a_prompt_run_with_no_prompt_of_its_own_hands_back_what_its_exchanges_st
     async def exchanges(*_args, **_kwargs):
         subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx)
         threading.Timer(0.2, workers.release.set).start()
+        return agent_messages.Initialization()
 
     monkeypatch.setattr(agent_messages, "initialize", exchanges)
     prepared = types.SimpleNamespace(
-        cfg=cfg, messages=chat.messages, user_message=None, control=None,
-        inputs=types.SimpleNamespace(save=False, debug=False, debug_file=None, tool_context=ctx),
+        cfg=cfg, messages=chat.messages, user_message=None, control=None, prompt=None, attachments=[],
+        inputs=types.SimpleNamespace(save=False, debug=False, debug_file=None, tool_context=ctx, stdin_attachment=None),
         telemetry=runtime.Telemetry(debug_log=None),
         settled=types.SimpleNamespace(system="sys", prompt_spec=types.SimpleNamespace(exchanges=[object()])))
     prompt_run._turns(prepared, chat, None, {})

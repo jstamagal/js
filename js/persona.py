@@ -330,6 +330,7 @@ def apply_agent_model(cfg, prompt_spec, model: str | None, *, config_pins: bool 
         configured_provider_id=cfg.provider_id,
         configured_base_url=cfg.provider_base_url,
         configured_api_key=cfg.provider_api_key,
+        unscoped_api_key=getattr(cfg, "unscoped_api_key", None),
         configured_headers=getattr(cfg, "provider_headers", {}),
         explicit_model=True,
         prefix_overrides_provider=not getattr(cfg, "explicit_provider", False),
@@ -459,7 +460,8 @@ def has_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> bool:
     return any(path.suffix == ".md" and agent_files.is_benchmark_file(path) for path in _prompt_files(prompts_dir))
 
 
-def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None) -> str:
+def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *,
+                      variable_spans: dict[str, list[tuple[int, int]]] | None = None) -> str:
     """Expand trusted agent text with this session's built-ins and code policy.
     ``variables`` adds built-ins only this text sees, such as PROMPT."""
     allow_code = bool(getattr(cfg, "allow_inline_code", False))
@@ -484,6 +486,7 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None) -
         code_env=environ,
         timeout_s=timeout_s,
         max_output_bytes=max_output_bytes,
+        variable_spans=variable_spans,
         **({"variables": session_variables(cfg) | (variables or {})} if "%%" in text else {}),
     )
 

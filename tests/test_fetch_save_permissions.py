@@ -82,7 +82,7 @@ def test_failed_mode_copy_leaves_destination_and_cleans_partial(tmp_path, monkey
     else:
         with pytest.raises(PermissionError, match="mode copy denied"):
             tool_binaries.download_with_aria2("fake-aria", "https://example.test/file", target, timeout_s=5,
-                                             before_publish=lambda: context.snapshot(target))
+                                             publish_context=context.snapshotting(target))
     assert target.read_bytes() == b"before"
     assert stat.S_IMODE(target.stat().st_mode) == 0o750
     assert snapshots == []

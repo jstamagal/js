@@ -94,6 +94,8 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> str | None:
     stack.append(path)
     try:
         for lineno, raw in enumerate(lines, 1):
+            if not state.running:
+                break
             error = _run_script_line(raw, state, cfg)
             if error:
                 return msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error)
@@ -245,6 +247,8 @@ def handle_command(line: str, state: ReplState, cfg: Config) -> bool:
     if not line.startswith("/") or is_skill_invocation(line, state):
         return False
     with repl_state.LIVE_STATE_LOCK:
+        if not state.running:
+            return True
         handled, error = run_command(line, state, cfg)
     if not handled and repl_state.repl_assembly(state).refuse_unknown and is_unknown_command(line):
         handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said()
@@ -307,6 +311,8 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
             state.rc_baseline = copy.deepcopy(state.settings)
             try:
                 for lineno, raw in enumerate(lines, 1):
+                    if not state.running:
+                        break
                     with contextlib.redirect_stdout(io.StringIO()):
                         error = _run_script_line(raw, state, cfg)
                     if error:

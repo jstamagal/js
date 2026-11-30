@@ -244,6 +244,12 @@ def notebook_edit(
     target = context.resolve_path(file_path, write=True)
     if target.suffix.lower() != ".ipynb":
         return f"ERROR: {target} is not an .ipynb notebook; edit other files with patch or write"
+    with context.editing(target):
+        return _edit_notebook(context, target, cell_id, new_source, kind, mode)
+
+
+def _edit_notebook(context: ToolContext, target: Path, cell_id: str | None, new_source: str | None,
+                   kind: str | None, mode: str) -> str:
     if not target.is_file():
         return f"ERROR: no such notebook: {target}"
     try:

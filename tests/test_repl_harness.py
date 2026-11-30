@@ -7,12 +7,25 @@ from pathlib import Path
 
 import ai
 import pytest
-from repl_driver import record_turns, run_async, turn_stub
+from repl_driver import record_turns, repl_state, run_async, turn_stub, within
 
-from js import cli, events, logins, model_metadata, paths, picker, settings
+from js import (
+    cache_keepalive,
+    cli,
+    events,
+    logins,
+    model_client,
+    model_metadata,
+    paths,
+    picker,
+    repl,
+    runtime,
+    settings,
+)
 from js.config import Config
 from js.memory import append_message, load_messages
 from js.repl_state import ReplState
+from js.toolkit import ToolContext
 
 
 def _debug_records(path: Path) -> list[dict]:
@@ -157,6 +170,50 @@ def test_repl_cancelled_turn_emits_cancel_event(monkeypatch, tmp_path, capsys):
     assert ("input", {"text": "interrupt me", "attachments": []}) in seen
     assert ("cancel", {"reason": "cancelled"}) in seen
     assert load_messages(cfg.session_file) == [{"role": "user", "content": "existing"}]
+
+
+def test_idle_keepalive_does_not_resend_a_discarded_turn(monkeypatch, tmp_path):
+    cfg = repl_cfg(tmp_path, monkeypatch, model="claude-opus-5-5", provider_id="cliproxyapi",
+                   provider_base_url="http://localhost:8999/v1", max_output_tokens=1000)
+    context = ToolContext(cwd=tmp_path)
+    monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", context)
+    state, prompt_spec = repl_state(cfg, live_settings=settings.seed_defaults())
+    user = {"role": "user", "content": "discard this prompt"}
+    state.messages.append(user)
+    append_message(cfg.session_file, user)
+    started = asyncio.Event()
+    calls = []
+
+    async def stream(**kwargs):
+        calls.append(kwargs)
+        started.set()
+        if kwargs["max_output_tokens"] != 1:
+            await asyncio.Future()
+        raise RuntimeError("unexpected refresh")
+
+    monkeypatch.setattr(model_client, "stream_model_async", stream)
+
+    async def cancel_then_idle():
+        loop = asyncio.get_running_loop()
+        turn = loop.create_task(repl._do_turn(cfg, state, runtime.Telemetry(None), prompt_spec, user, cfg, loop))
+        await within(started.wait(), "the provider request to start")
+        request = context.cached_request
+        assert request is not None
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+        assert state.messages == load_messages(cfg.session_file) == []
+
+        keepalive = cache_keepalive.CacheKeepalive(
+            context=context, live=lambda: state.settings, busy=lambda: False,
+            route=lambda: (request.model, request.provider_id, request.base_url, request.api_key, request.headers or {}),
+            compact=lambda: pytest.fail("compaction before the idle deadline"),
+            clock=lambda: request.sent_at + 270,
+        )
+        await keepalive.step()
+
+    asyncio.run(cancel_then_idle())
+    assert len(calls) == 1
 
 
 def test_repl_input_hook_error_records_debug_telemetry(monkeypatch, tmp_path):

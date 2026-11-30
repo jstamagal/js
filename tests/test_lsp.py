@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -316,3 +317,35 @@ def test_server_configuration_comes_from_its_caller(project):
 
     replies = [message for message in sent(log) if "method" not in message]
     assert [reply["result"] for reply in replies] == [[{"enabled": True}]]
+
+
+def test_jailed_server_cache_uses_mapped_environment(project, monkeypatch):
+    root, context, _ = project
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(root=root, argv=lambda argv, **_: argv))
+    monkeypatch.setenv("JS_TEST_DEST", "inherited")
+    monkeypatch.setenv("JS_TEST_SOURCE", "original")
+    context.shell_env_allow = ("JS_TEST_DEST",)
+    context.jail_env = (("JS_TEST_DEST", "JS_TEST_SOURCE"),)
+    spec, = lsp_mod.parse_servers(context.lsp_servers)
+    launch_envs = []
+    popen = lsp_mod.subprocess.Popen
+
+    def record_launch(*args, **kwargs):
+        launch_envs.append(kwargs["env"].copy())
+        return popen(*args, **kwargs)
+
+    monkeypatch.setattr(lsp_mod.subprocess, "Popen", record_launch)
+
+    def server():
+        return lsp_mod.server_for(spec, sys.executable, root, context, 10)
+
+    first = server()
+    assert server() is first
+    monkeypatch.setenv("JS_TEST_SOURCE", "rotated")
+    assert server() is not first
+    monkeypatch.delenv("JS_TEST_SOURCE")
+    server()
+    context.jail_env = ()
+    server()
+
+    assert [env.get("JS_TEST_DEST") for env in launch_envs] == ["original", "rotated", None, "inherited"]

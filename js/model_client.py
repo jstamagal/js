@@ -27,7 +27,9 @@ import ai.types.messages
 import ai.types.tools
 import ai.types.usage
 from ai.models.core import params as ai_params
+from ai.providers.anthropic.provider import AnthropicCompatibleProvider
 from ai.providers.openai.protocol import OpenAIChatCompletionsProtocol
+from ai.providers.openai.provider import OpenAICompatibleProvider
 
 from . import (
     debug_trace,
@@ -188,10 +190,8 @@ def resolve_model(
         wire.sdk,
         client=_shared_http_client(client_key),
         base_url=provider_base_url,
-        # With no provider a missing key goes out as "" (a keyless local
-        # server), never as the SDK's env key.
-        api_key=provider_api_key if provider_id is not None else provider_api_key or "",
-        headers=with_extra_headers(request_defaults, headers) or None,
+        api_key=providers.sdk_api_key(wire.sdk, wire.provider, provider_api_key),
+        headers=_without_framing(with_extra_headers(request_defaults, headers)) or None,
         protocol=protocol,
     )
     return ai.Model(id=model_id, provider=provider)
@@ -295,9 +295,6 @@ def _sdk_client(model: ai.Model) -> Any:
     """The OpenAI or Anthropic SDK client of ``model``'s provider, built on
     first use; None for any other provider. Building the first one in a
     process imports the provider SDK, about a second of blocking work."""
-    from ai.providers.anthropic.provider import AnthropicCompatibleProvider
-    from ai.providers.openai.provider import OpenAICompatibleProvider
-
     if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)):
         return model.provider.sdk_client
     return None
@@ -339,6 +336,13 @@ async def _open_stream(
         sdk_client = _sdk_client(model)
         if sdk_client is not None:
             sdk_client.max_retries = 0
+        if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)) and model.provider.api_key == "":
+            sdk = "openai" if isinstance(model.provider, OpenAICompatibleProvider) else "anthropic"
+            params = params or ai_params.InferenceRequestParams()
+            extra_headers = params.extra_headers or {}
+            omissions = providers.sdk_keyless_headers(sdk, (*model.provider.headers, *extra_headers))
+            if omissions:
+                params = replace(params, extra_headers={**extra_headers, **omissions})
         http_client = _http_client(model)
         if http_client is not None:
             headers = dict(getattr(model.provider, "headers", None) or {})

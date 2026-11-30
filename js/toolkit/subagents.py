@@ -208,7 +208,7 @@ async def _run_one_task_async(
     global_session_id: str | None,
     model: str = "",
     reasoning: str = "",
-) -> str:
+) -> str | task_jobs.WorkerFailure:
     from .. import agent_messages, persona as P, run_assembly
     from ..conversation import Conversation
     from ..runtime import Telemetry
@@ -216,7 +216,7 @@ async def _run_one_task_async(
     assembly = parent_context.subagent_assembly or SubagentAssembly()
     prompt = _task_text(item)
     if not prompt:
-        return "ERROR task is empty"
+        return task_jobs.WorkerFailure("ERROR task is empty")
 
     agent = agent_id
     task_session_id = global_session_id
@@ -227,7 +227,7 @@ async def _run_one_task_async(
             prompts_dir=paths.agent_dirs(agent, P.config_roots(parent_cfg)),
         ))
     except run_assembly.RunNotSettled as exc:
-        return f"ERROR could not load agent {agent!r}: {exc}"
+        return task_jobs.WorkerFailure(f"ERROR could not load agent {agent!r}: {exc}")
 
     cfg = _agent_cfg(parent_cfg, agent, task_session_id, write_latest=assembly.write_latest)
 
@@ -250,7 +250,7 @@ async def _run_one_task_async(
         # The child's tools and persona follow its own model, not the parent's.
         prompt_spec = run_assembly.for_model(prompt_spec, cfg)
     except run_assembly.RunNotSettled as exc:
-        return f"ERROR could not load agent {agent!r}: {exc}"
+        return task_jobs.WorkerFailure(f"ERROR could not load agent {agent!r}: {exc}")
     # The child's own model and agent.yaml settle its login-default settings;
     # what its agent.yaml leaves out it takes from the parent's agent. An
     # effort the parent's turn ran with that its layers do not give (a resumed
@@ -381,8 +381,8 @@ async def _run_one_task_async(
                 window.finished(resume)
 
     earlier = [answer for answer in answered if answer]
-    if error is not None and not earlier:
-        return error
+    if error is not None and not answered:
+        return task_jobs.WorkerFailure(error)
 
     # Give each child a FAIR SHARE of the aggregate budget, not the whole thing.
     # The parent's dispatch layer re-clips the joined TASK_RESULTS at
@@ -401,7 +401,7 @@ async def _run_one_task_async(
         # as one that failed and the cap keeps the error; the answers before
         # it follow.
         final = "\n\n".join([error, *earlier])
-        return cap_text(final, cap, marker) if cap else final
+        return task_jobs.WorkerFailure(cap_text(final, cap, marker) if cap else final)
     last = chat.answer().strip() or "(no final response)"
     before = "\n\n".join(earlier)
     if cap:
@@ -434,7 +434,7 @@ def close_child_tools(child_context: ToolContext) -> None:
         child_context.kernel_session = None
 
 
-def _fan_out(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | None]:
+def _fan_out(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | task_jobs.WorkerFailure | None]:
     """Run each subagent turn concurrently, results returned in task order. Two
     ramps, chosen by whether a REPL supervisor is live:
 
@@ -446,7 +446,7 @@ def _fan_out(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | N
     - No supervisor (`js -p`, bench, tests): spin one throwaway loop and gather
       the turns here.
     """
-    results: list[str | None] = [None] * len(indexed_items)
+    results: list[str | task_jobs.WorkerFailure | None] = [None] * len(indexed_items)
     sup = supervisor.get_current()
     if sup is not None:
         futures = {
@@ -479,7 +479,7 @@ def _fan_out(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | N
     return results
 
 
-async def _fan_out_async(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | None]:
+async def _fan_out_async(indexed_items: list[tuple[int, Any]], coro_factory) -> list[str | task_jobs.WorkerFailure | None]:
     """On-loop sibling of `_fan_out` for the REPL. The CALLER is
     already a coroutine on the shared loop (the parent turn), so each child turn
     is scheduled as a cancelable "subagent" job on THAT loop and awaited with
@@ -489,7 +489,7 @@ async def _fan_out_async(indexed_items: list[tuple[int, Any]], coro_factory) -> 
     bounded js-dispatch executor: a blocked parent no longer parks a worker
     thread that its own descendants need for their leaf tool dispatch. Falls back
     to a plain on-loop gather when no supervisor is live (kept for symmetry)."""
-    results: list[str | None] = [None] * len(indexed_items)
+    results: list[str | task_jobs.WorkerFailure | None] = [None] * len(indexed_items)
     sup = supervisor.get_current()
     if sup is not None:
         jobs = [
@@ -593,7 +593,7 @@ def _prepare_fan_out(
     limit = _subagent_worker_cap(context)
 
     def _coro(idx: int, item: Any):
-        async def _gated() -> str:
+        async def _gated() -> str | task_jobs.WorkerFailure:
             _LAUNCH_KIND.set(kind)
             await subagent_gate.GATE.acquire(limit)
             slot = subagent_gate.Slot(limit)
@@ -615,11 +615,15 @@ def _prepare_fan_out(
     return None, (indexed_items, _coro)
 
 
-def _assemble_task_results(results: list[str | None], agent_id: str, session_id: str | None) -> str:
+def _assemble_task_results(results: list[str | task_jobs.WorkerFailure | None], agent_id: str, session_id: str | None) -> str:
     """One task returns the worker's text verbatim, so an agent whose contract is
     "reply with exactly X" round-trips. A fan-out is numbered in task order under
     one header."""
-    filled = [result if result is not None else "ERROR worker did not return" for result in results]
+    filled = []
+    for result in results:
+        if isinstance(result, task_jobs.WorkerFailure):
+            result = result.text
+        filled.append(result if result is not None else "ERROR worker did not return")
     if len(filled) == 1:
         return filled[0]
     numbered = [f"{idx}. {text}" for idx, text in enumerate(filled, 1)]

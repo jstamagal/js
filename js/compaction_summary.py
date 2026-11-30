@@ -13,9 +13,11 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any
 
 import ai
+from markdown_it import MarkdownIt
 
 from . import (
     compaction_flight,
@@ -43,6 +45,7 @@ def _pre_hook_command(cfg: Config) -> str:
     return raw.strip()
 
 
+_CHECKPOINT_MARKDOWN = MarkdownIt("commonmark")
 _COMPACTION_HEADINGS = (
     'Goal',
     'Decisions and rationale',
@@ -226,13 +229,15 @@ def _replay_prompt(history: Sequence[dict], focus: str, guidance: str) -> str:
     return snippets.render('compaction-replay', TASK=task, HEADINGS=headings, EXTRA=extra)
 
 
-def _summary_text(result: Any) -> str | None:
+def _summary_text(result: Any, *, allow_incomplete_fallback: bool = False) -> str | None:
     """The summary in ``result``, or None when the reply is empty or calls a
-    tool; raises ValueError when it is cut short."""
+    tool. A cut-short reply raises ValueError unless the caller can fall back."""
     incomplete = (getattr(result, "incomplete_reason", None)
                   or provider_errors.incomplete_reason_from_metadata(getattr(result, "provider_metadata", None)))
     finish = str(getattr(result, "finish_reason", ""))
     if incomplete or finish.startswith("incomplete") or provider_errors.is_max_output_incomplete(finish):
+        if allow_incomplete_fallback:
+            return None
         raise ValueError(msgs.SUMMARY_RESPONSE_INCOMPLETE.words(value=incomplete or finish))
     text = result.text.strip()
     if not text or getattr(result, "tool_calls", None):
@@ -260,6 +265,25 @@ def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
         max_value=compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX"))
     known = model_metadata.resolve_max_output(model, provider_id)
     return min(cap, known) if known else cap
+
+
+def _is_checkpoint(text: str) -> bool:
+    """Find the checkpoint headings in Markdown and require a section body."""
+    headings = []
+    has_body = False
+    tokens = _CHECKPOINT_MARKDOWN.parse(text)
+    for opener, inline in pairwise(tokens):
+        if inline.type != "inline":
+            continue
+        if opener.type == "heading_open" and opener.tag == "h2" and opener.level == 0:
+            if inline.content in _COMPACTION_HEADINGS:
+                headings.append(inline.content)
+        elif opener.type == "paragraph_open" and headings:
+            has_body |= any(
+                part.type in {"text", "code_inline"} and any(char.isalnum() for char in part.content)
+                for part in inline.children or ()
+            )
+    return tuple(headings) == _COMPACTION_HEADINGS and has_body
 
 
 async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history: Sequence[dict],
@@ -299,8 +323,8 @@ async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history:
                           overflow=provider_errors.is_context_overflow_error(exc))
         return None
     _record_response(result, model=cached.model, provider_id=cached.provider_id, cfg=cfg)
-    text = _summary_text(result)
-    if text is None or not all(f"## {heading}" in text for heading in _COMPACTION_HEADINGS):
+    text = _summary_text(result, allow_incomplete_fallback=True)
+    if text is None or not _is_checkpoint(text):
         # The conversation's own system prompt is in force here, so a reply
         # can be the agent carrying on; only a checkpoint replaces history.
         return None

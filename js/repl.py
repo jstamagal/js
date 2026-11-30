@@ -57,6 +57,7 @@ from . import (
     prompt_history,
     providers,
     repl_commands,
+    repl_session_commands,
     repl_settings_commands,
     repl_state,
     repl_workspace_commands,
@@ -87,7 +88,7 @@ from .repl_state import ReplState
 from .toolkit import subagents, task_jobs
 
 
-def print_resume_hint(cfg: Config, state: ReplState) -> None:
+def print_resume_hint(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
     """Print the command that reopens this session.
 
     Without it the name is only recoverable by hunting through the sessions
@@ -100,11 +101,17 @@ def print_resume_hint(cfg: Config, state: ReplState) -> None:
     stock = settings.default_value("DEFAULT_AGENT")
     named = cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock
     model = state.model
-    resume = command_line.argv(("--agent", cfg.agent_id if named else None),
-                               ("--model", model if isinstance(model, str) and model else None),
-                               ("--home", str(_paths.home()) if _paths.custom_home() else None),
-                               *command_line.isolate_argv(),
-                               ("--session", session_store.session_hint_arg(cfg)))
+    route = command_line.argv(("--model", model if isinstance(model, str) and model else None))
+    if explicit_endpoint:
+        turn_cfg = state.config_for_turn(cfg)
+        if turn_cfg.provider_base_url:
+            route = ["-u", run_assembly.endpoint_resume_url(turn_cfg)]
+    elif getattr(cfg, "literal_model", False) and model == cfg.model and state.provider_id == cfg.provider_id:
+        route = []
+    resume = [*command_line.argv(("--agent", cfg.agent_id if named else None)), *route,
+              *command_line.argv(("--home", str(_paths.home()) if _paths.custom_home() else None),
+                                 *command_line.isolate_argv(),
+                                 ("--session", session_store.session_hint_arg(cfg)))]
     msgs.say(msgs.RESUME_HINT, command=shlex.join(["js", *resume]))
 
 
@@ -293,6 +300,7 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
         provider_id=cfg.provider_id,
         provider_base_url=cfg.provider_base_url,
         provider_api_key=cfg.provider_api_key,
+        has_unscoped_api_key=getattr(cfg, "has_unscoped_api_key", False),
         provider_headers=dict(getattr(cfg, "provider_headers", {}) or {}),
         settings=live_settings,
         prompt_spec=prompt_spec,
@@ -332,7 +340,11 @@ def _turn_has_progress(messages: list[dict], user_message: dict) -> bool:
     return bool(messages) if index is None else index < len(messages) - 1
 
 
-def _discard_unstarted_turn(cfg: Config, messages: list[dict], user_message: dict) -> None:
+def _discard_unstarted_turn(cfg: Config, messages: list[dict], user_message: dict,
+                            prior_request: cache_keepalive.CachedRequest | None) -> None:
+    context = runtime.T.STOCK_CONTEXT
+    if context.cached_request is not prior_request:
+        cache_keepalive.forget(context)
     index = _turn_user_index(messages, user_message)
     if index is not None:
         del messages[index:]
@@ -405,6 +417,7 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
     the queued reminders ``user_message`` carries; a discarded turn puts
     them back in the queue.
     """
+    prior_request = runtime.T.STOCK_CONTEXT.cached_request
     try:
         before_turn_model = repl_state.model_from_live_settings(state.settings)
         before_turn_provider = repl_state.provider_from_live_settings(state.settings)
@@ -453,7 +466,7 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
         else:
             print()
             msgs.say(msgs.TURN_ABORTED)
-            _discard_unstarted_turn(cfg, state.messages, user_message)
+            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
             _requeue_notes(state, notes)
             M.append_mark(cfg.session_file, "turn_aborted")
         raise
@@ -461,18 +474,19 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
         if _turn_has_progress(state.messages, user_message):
             _persist_turn_messages(turn_cfg, state.messages)
         else:
-            _discard_unstarted_turn(cfg, state.messages, user_message)
+            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
             _requeue_notes(state, notes)
         raise
     except Exception as e:  # noqa: BLE001
         msgs.say(msgs.FAILED, error=network_display.error_text(e))
         if isinstance(e, OSError) and e.errno == errno.ESTALE:
+            cache_keepalive.forget(runtime.T.STOCK_CONTEXT)
             state.messages = M.load_replay_messages(turn_cfg.session_file)
             return
         if _turn_has_progress(state.messages, user_message):
             _persist_turn_messages(turn_cfg, state.messages)
         else:
-            _discard_unstarted_turn(cfg, state.messages, user_message)
+            _discard_unstarted_turn(cfg, state.messages, user_message, prior_request)
             _requeue_notes(state, notes)
         M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
 
@@ -949,7 +963,8 @@ class Repl:
         def queue_idle_compaction() -> None:
             compact = functools.partial(conversation.idle_compact_async, cfg, state)
             compact.job_label = "idle compaction"
-            queue.put_nowait(compact)
+            if state.running:
+                queue.put_nowait(compact)
 
         def live_cache_route():
             active = _live_cfg_snapshot(cfg, state)
@@ -971,8 +986,20 @@ class Repl:
             steer_inbox.clear()
             return dropped
 
+        dispatches: set[asyncio.Future] = set()
+        close_generation = 0
+
+        async def dispatch_line(line: str, context: contextvars.Context) -> bool:
+            pending = loop.run_in_executor(None, context.run, repl_commands.handle_command, line, state, cfg)
+            dispatches.add(pending)
+            try:
+                return await pending
+            finally:
+                dispatches.discard(pending)
+
         async def _on_line(line: str) -> None:
-            if not line:
+            submitted = close_generation
+            if not line or not state.running:
                 return
             shown = child_windows.on_screen()
             if shown is not None:
@@ -984,13 +1011,14 @@ class Repl:
                     return
                 command = contextvars.copy_context()
                 command.run(screen.writing_to.set, shown.scrollback)
-                handled = await loop.run_in_executor(None, command.run, repl_commands.handle_command, line, state, cfg)
+                handled = await dispatch_line(line, command)
                 if handled:
                     _sync_telemetry_from_live_settings(cfg, state, telemetry)
                     if not state.running:
                         await close()
                     return
-                shown.send(line)
+                if state.running and submitted == close_generation:
+                    shown.send(line)
                 return
             if line in repl_state.repl_assembly(state).flush_lines:
                 # Drop pending input without touching the active turn. Handled
@@ -1002,11 +1030,13 @@ class Repl:
             if _is_turn_state_command(line, state) and sup.turn_active():
                 msgs.say(repl_state.repl_hint(msgs.TURN_RUNNING, state), command=line.split()[0])
                 return
-            handled = await loop.run_in_executor(None, repl_commands.handle_command, line, state, cfg)
+            handled = await dispatch_line(line, contextvars.copy_context())
             if handled:
                 _sync_telemetry_from_live_settings(cfg, state, telemetry)
                 if not state.running:
                     await close()
+                return
+            if not state.running or submitted != close_generation:
                 return
             if sup.turn_active() and _steer_mode(state) == "now":
                 # The turn writes it to the transcript where the model receives it.
@@ -1058,13 +1088,27 @@ class Repl:
         async def close_screen() -> None:
             on_interrupt()
             await wind_down()
+            # Submitted commands may still be updating the history in the executor.
+            if dispatches:
+                await asyncio.wait(tuple(dispatches))
+            if state.closing_note is not None:
+                reminder, state.closing_note = state.closing_note, None
+                try:
+                    await asyncio.to_thread(repl_session_commands.append_closing_note, cfg, state, reminder)
+                except OSError as exc:
+                    msgs.say(msgs.COMMAND_REFUSED, error=str(exc))
+                    state.running = True
+                    closing.clear()
+                    return
             app.exit()
 
         def close() -> asyncio.Future:
             # exit and EOF cancel a running turn as ^C does. The screen closes
             # once it has ended, so everything the turn prints lands in the
             # scrollback.
+            nonlocal close_generation
             if not closing:
+                close_generation += 1
                 closing.append(asyncio.ensure_future(close_screen()))
             return closing[0]
 
@@ -1185,7 +1229,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     # already resolved is left alone: applying it as an explicit override would
     # put an otherwise fine launch through the login gate for a model it was
     # going to use anyway.
-    resumed = run_assembly.resume(cfg, args.model, args.reasoning)
+    resumed = run_assembly.resume(cfg, args.model, args.reasoning, explicit_endpoint=sources.explicit_endpoint)
     if resumed.from_stamp:
         args.model = resumed.model
         notices.append(msgs.line_for(msgs.RESUMED_MODEL, model=resumed.model))
@@ -1263,7 +1307,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         cfg, prompt_spec,
         messages=messages,
         system=system,
-        model=args.model,
+        model=None if cfg.literal_model and resumed.from_stamp else args.model,
         live_settings=live_settings,
         tool_registry=settled.registry,
     )
@@ -1288,6 +1332,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         owning_loop.run_owning_loop(session.run())
     finally:
         transcript_stack.close()
-    print_resume_hint(cfg, state)
+    print_resume_hint(cfg, state, explicit_endpoint=sources.explicit_endpoint)
     _queue_switch(state)
     return 0

@@ -449,8 +449,18 @@ There are no lock files. A lock is the kernel's `flock` on what it guards
 (`js.oslock`): a chat's directory, held shared by each process in the chat
 and alone by a subagent or swarm worker and by `js rotate` (a chat is live
 while its directory is held); its `session.jsonl`, held alone by a writer;
-its `undo.jsonl`, held while an undo id is taken; and the home's `var/sessions/`,
-held shared by every process that starts a chat, for as long as it runs.
+its `undo.jsonl`, held through snapshot and edit or through selection, restore
+and consumption; its `workspace` record, held while an opener claims and publishes
+a workspace; and the home's `var/sessions/`, held shared by every process
+that starts a chat, for as long as it runs.
+File edits and undo lock each edited path exclusively and its ancestors
+shared through validation and mutation. This lets a directory restore wait
+for an edit inside it while edits in unrelated trees can proceed. The locks
+use a private per-user directory under `/tmp`, shared across chats and
+independent of the undo index.
+If js cannot open or lock `undo.jsonl`, it can record and restore a snapshot
+in memory. Only the process holding that snapshot can use it, and the index
+does not serialize those operations across processes.
 Deleting `var/cache/` at any time loses only what js rebuilds.
 
 `js init -b` and `-a` hold `var/sessions/` alone through the check and the move,
@@ -723,8 +733,8 @@ and the `.txt` shows the message's number. The start record is not
 conversation context and the message loader ignores it. A record names a
 path inside its own chat (a spilled tool result) as `$JS_CHAT/...`, read back
 as the chat's directory, so a moved or branched chat still names its own
-copy; a branch links the images and spilled results its copied records name
-into its own directory before it writes them.
+copy. A branch carries referenced images, spilled results, plans and captures
+into its own directory before writing the records that name them.
 
 Every assistant message record carries a `stamp`: the model, provider and
 reasoning level it was written under. `/model` appends a `model_switch` record
@@ -796,9 +806,10 @@ session above them. A call adds its input, output, cache-read, cache-write and
 reasoning tokens. `input_tokens` counts every prompt token, cache reads and
 writes included, for every provider.
 
-A call's cost comes from the models.dev catalog js caches (a lookup of a
-provider that is not built in starts the background refresh of a stale
-catalog, as any provider lookup does): fresh input, cache reads, cache writes and output each at
+A call's cost comes from the models.dev catalog js caches. Price lookups
+check for updates and can start a background refresh when the catalog is
+stale and `MODEL_CATALOG_AUTO_REFRESH` is on. The cost counts fresh input,
+cache reads, cache writes and output each at
 their own rate per million tokens, cache rates falling back to the input rate,
 and the price tier whose `min_context` the prompt reaches. A call that names a
 provider is priced only from that provider's catalog row, so a local
@@ -920,7 +931,11 @@ and has a job of its own beside the default home's.
   machine that was off runs the job when it comes back; the service runs at
   `Nice=10` with idle IO priority. Output goes to the journal:
   `journalctl --user -u js-rotate`. A `js-rotate` pair already in that
-  directory is taken as the rotate job and replaced.
+  directory is taken as the rotate job and replaced. When `systemctl` is
+  available, `--remove` disables and stops the timer before deleting the
+  unit files, even if only the service file remains. It then reloads the
+  manager. A disable or stop error leaves the remaining files in place.
+  If reload fails after removal, run `--remove` again to retry the reload.
 - cron: one line in the crontab, tagged at its end with
   `# js schedule <job> <home>`. `--remove` and the listing find only lines
   carrying that tag; every other line is kept byte for byte. A crontab that

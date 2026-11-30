@@ -609,10 +609,12 @@ A benchmark always shows complete reasoning, tool calls and results, and raw
 markdown. Each benchmark still starts from a clean context, and each is saved
 as a chat of its own, `bench-YYYY-MM-DD-HH-MM[-N]` in the start directory's
 project, with its `session.jsonl`, `screen.log` and `debug.log`; an agent's
-setup exchange is one more such chat, the `setup` row of the JSON, whether or not it made a model call. `--list-sessions` lists them, and
-`--session NAME` resumes one. Its JSON keeps its existing metrics and adds
+setup exchange is one more such chat, the `setup` row of the JSON. `--list-sessions`
+lists them, and `--session NAME` selects one for a follow-up. `--no-save` runs
+setup and cases in memory and still writes requested stats. Its JSON keeps its existing metrics and adds
 `tools`, in call order, with repeats (unknown tool names have a `?` prefix),
-and `session`, the chat's name. `--bench AGENT --json`
+and `session`, the chat name or null with `--no-save`. Relative stats paths
+resolve from the run directory. `--bench AGENT --json`
 prints that object alone; `--json-stream` streams events and ends with it.
 
 `--debug` streams the trace to stdout. `--debug-file` writes the rich trace to a
@@ -933,10 +935,27 @@ in the moved home, and a second one the same day gets `-2`, `-3`. `-a` writes
 the tarball, in DIR when one is named (it must be a writable directory outside
 the home, or nothing moves), under a temporary name, reads it back whole and
 compares every file byte for byte with the moved home, through `b3sum` when it
-is on PATH, else sha256. If any of that fails the tarball is removed, the moved
-home is left whole and `js init` exits 1. Once the tarball is good it asks
-`Delete ~/.js-YYYY-MM-DD? [y/N]`; only `y` or `yes` removes the moved home, and
-without a terminal it is kept. `--full` is for a project and is refused in the home; `-b` and
+is on PATH, else sha256. On failure, js removes any staging file it created
+for this attempt, keeps the moved home whole, and exits 1. A published tarball
+can remain if syncing its directory fails. Once the tarball is good it asks
+`Delete ~/.js-YYYY-MM-DD? [y/N]`. Cleanup requires a terminal and a `y` or `yes`.
+
+After confirmation, js checks the public tarball and copies it to a private
+directory in the replacement home. If the public tarball is missing or has
+changed before that copy is ready, js keeps the moved home whole and exits 1.
+During cleanup, the verified recovery archive stays named in the private
+directory. If the public tarball disappears, js restores it and reports both
+paths. If the public file changed or restoration fails, js reports the private
+recovery path and exits 1. Healthy completion removes the private copy after
+the final public check. Allow room for both compressed copies while the moved
+home still exists.
+
+Cleanup uses a Linux read lease where available. Otherwise it checks open
+descriptors visible through procfs. It keeps the file if it finds a writer
+or cannot inspect a process that may share your user ID. Writers under other
+accounts can be invisible to this check.
+
+`--full` is for a project and is refused in the home. `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your
 own home directory, when its `.js` is not the js home, is refused.
 
@@ -974,7 +993,8 @@ agent.
 
 In a project, none of the three overwrites anything. A path that is already
 there, including a symlink, is left alone, and the output names what was made
-and what was left alone. Running one twice is harmless.
+and what was left alone. Project init skips the scaffold when `.js` is a
+symlink. Running one twice is harmless.
 
 The texts come from `defaults/scaffold/`: `agent.yaml`, `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
 same path in the home's `etc/` replaces it, so `~/.js/etc/scaffold/agent.yaml` sets the tools

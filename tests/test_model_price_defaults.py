@@ -10,10 +10,10 @@ from js import model_metadata, usage
 
 @pytest.fixture(autouse=True)
 def catalog(monkeypatch):
-    model_metadata.model_prices.cache_clear()
-    monkeypatch.setattr(model_metadata, "current_catalog_status", lambda: None)
+    model_metadata.reset_caches()
+    monkeypatch.setattr(model_metadata, "ensure_fresh_catalog", lambda: None)
     yield
-    model_metadata.model_prices.cache_clear()
+    model_metadata.reset_caches()
 
 
 def prices(monkeypatch, tiers):

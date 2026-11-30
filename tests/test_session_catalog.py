@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 from js import memory, paths
 from js.session_catalog import (
     acquire_session,
+    branch_session,
     catalog_sessions,
     last_stamp,
     record_session_start,
@@ -19,6 +21,22 @@ from js.session_catalog import (
 
 def _message(path: Path, role: str, content: str) -> None:
     memory.append_message(path, {"role": role, "content": content})
+
+
+def test_branch_carries_results_referenced_in_markdown(tmp_path):
+    chat = tmp_path / "sessions" / "-project" / "parent" / "session.jsonl"
+    results = chat.parent / paths.TOOL_RESULTS_DIR
+    results.mkdir(parents=True)
+    names = ["result.txt", "inner`mark.txt", "bare`mark.txt", "two``marks.txt"]
+    for name in names:
+        (results / name).write_text(name)
+    _message(chat, "tool", f"Read `{results / names[0]}`, then ``{results / names[1]}`` and {results / names[2]} or `{results / names[3]}`")
+    message_id = json.loads(chat.read_text().splitlines()[-1])["id"]
+
+    branch = branch_session(chat, message_id, cwd=tmp_path)
+
+    for name in names:
+        assert (branch.parent / paths.TOOL_RESULTS_DIR / name).read_text() == name
 
 
 def test_catalog_lists_chats_subagent_runs_and_swarm_members_with_exact_stats(tmp_path):

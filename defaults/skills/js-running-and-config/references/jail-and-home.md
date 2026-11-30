@@ -53,7 +53,8 @@ jail).
 Environment inside the shell tool: `SHELL_ENV_KEEP` (`PATH HOME USER LANG
 LC_ALL TERM PWD SHELL BEADS_ACTOR`) plus `JS_HOME`, `JS_WORK`. Provider keys
 and `JS_JAIL` are not there. `JAIL_ENV {"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`
-passes a host variable in under another name. `TMPDIR` is unset unless a
+passes a host variable in under another name. An unset or empty source
+removes the destination from the child environment. `TMPDIR` is unset unless a
 `JAIL_BIND` entry covers `/tmp` read-only, in which case it points at the
 private tmp.
 
