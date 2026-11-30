@@ -11,7 +11,7 @@ import pytest
 from repl_driver import run_async
 from test_subagent_windows import _settle, _text, _until
 
-from js import cli, keys, messages as msgs, repl, repl_window_commands
+from js import cli, demo, keys, messages as msgs, repl, repl_window_commands
 from js.config import from_env
 from js.repl_window_commands import OPS
 from js.toolkit import subagents
@@ -132,6 +132,39 @@ def test_agent_in_window_1_moves_the_original_chat_to_a_free_slot(monkeypatch, c
         assert windows.windows.view(2) is original
 
     assert _run(monkeypatch, script).switch_session is None
+
+
+def test_bare_agent_names_the_agent_of_the_window_you_are_in(monkeypatch, chat):
+    said = []
+    say = msgs.say
+
+    def recording(message, *args, **fields):
+        said.append((message, fields))
+        return say(message, *args, **fields)
+
+    monkeypatch.setattr(msgs, "say", recording)
+    seen = {}
+
+    async def script(on_line, windows):
+        await on_line("/agent coder")
+        await _settle()
+        said.clear()
+        await on_line("/agent")
+        await _settle()
+        seen["ordinary"] = list(said)
+        await on_line("/demo colors")
+        await _until(lambda: isinstance(windows.on_screen(), demo.DemoWindow))
+        seen["demo"] = windows.windows.current
+        said.clear()
+        await on_line("/agent")
+        await _settle()
+        seen["in demo"] = list(said)
+
+    _run(monkeypatch, script)
+
+    assert seen["ordinary"] == [(msgs.AGENT_OF_WINDOW, {"number": 1, "agent": "coder"})]
+    assert [message for message, fields in seen["in demo"]] == [msgs.WINDOW_RUNS_NO_AGENT]
+    assert seen["in demo"][0][1]["number"] == seen["demo"]
 
 
 def test_an_unknown_agent_starts_no_new_chat(monkeypatch, chat):
