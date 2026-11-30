@@ -40,6 +40,7 @@ WAIT_S = 10.0
 HAMMER_WORKERS = 16
 HAMMER_ROUNDS = 100_000
 HAMMERED_SETTLE_S = 0.3
+DEEP_FIRST_TURN_S = 900
 PROMPT = "❯"
 
 # Tests of the spec this build cannot be blasted with, and why.
@@ -1356,6 +1357,12 @@ def hammer_running(s: Session, since: int, wait_s: float = 3.0) -> bool:
 
 def _start(session: Session, condition: str) -> None:
     session.start(*(["-s", "jsmark-deep"] if condition == "deep" else []))
+    if condition == "deep":
+        # the deep chat is several contexts long: its first turn compacts it (CLI Mark's deep resume
+        # times that), so one untimed turn goes first and every case runs on the deep chat after it
+        tag = session.token()
+        session.turn(f"jsmark:answer n=1 tag={tag}", shows(f"{tag}-end"), timeout=DEEP_FIRST_TURN_S)
+        session.idle_prompt(DEEP_FIRST_TURN_S)
     if condition == "hammered":
         _hammer(session)
 
