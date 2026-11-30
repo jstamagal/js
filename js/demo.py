@@ -281,7 +281,7 @@ def shell_result(stdout: str, *, exit_code: int = 0, stderr: str = "", command: 
     an exit of ``command`` that ``answers`` (SHELL_ANSWER_EXITS) lists as an
     answer carries (`shell.answer`), then each stream."""
     rows = ["shell=/usr/bin/bash", f"exit={exit_code}"]
-    answered = shell.answer(command, exit_code, len(stderr), answers, True) if command and exit_code else None
+    answered = shell.answer(command, exit_code, len(stderr.encode("utf-8")), answers) if command and exit_code else None
     if answered is not None:
         program, words = answered
         rows.append(ANSWER_LINES.format(words=words, program=program, code=exit_code))
