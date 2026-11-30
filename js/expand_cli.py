@@ -222,14 +222,17 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
     else:
         exchanges = spec.exchanges
     prompt = args.prompt or ""
+    took_prompt = prompt_in_history = False
     for exchange in exchanges:
         if exchange.user is not None:
             trace: list | None = [] if traced else None
-            text = agent_messages.expand_user(exchange, cfg, prompt, trace=trace)
+            variable_spans = {}
+            text = agent_messages.expand_user(exchange, cfg, prompt, trace=trace, variable_spans=variable_spans)
+            prompt_spans = variable_spans.get("PROMPT", [])
             section = _sections("user", exchange.user, (P.PromptPart(str(exchange.user_file), exchange.user),),
                                 trace, text)[0]
             sections.append(section)
-            word = agent_messages.control_word(text)
+            word = agent_messages.control_word(text, prompt_spans)
             if word is not None:
                 section.sent = False
             if word == agent_messages.PASS:
@@ -238,15 +241,16 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
             if word is not None:
                 section.note = msgs.EXPAND_TURN_ENDS.text(word=word)
                 return sections
+            prompt_in_history = prompt_in_history or bool(prompt_spans)
             if exchange.agent is None:
+                took_prompt = prompt_in_history
                 section.note = msgs.EXPAND_TURN_ANSWERED.text()
         if exchange.agent is not None:
             trace = [] if traced else None
             text = agent_messages.expand_agent(exchange, cfg, trace=trace)
             sections += _sections("assistant", exchange.agent,
                                   (P.PromptPart(str(exchange.agent_file), exchange.agent),), trace, text)
-    taken = bool(exchanges) and args.prompt is not None and agent_messages.takes_prompt(spec)
-    if args.prompt is not None and not taken:
+    if args.prompt is not None and not took_prompt:
         sections.append(Section("user", msgs.EXPAND_PROMPT_ORIGIN.text(), args.prompt))
     return sections
 
