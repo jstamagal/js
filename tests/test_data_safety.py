@@ -28,7 +28,6 @@ from js import (
     cli,
     command_line,
     config,
-    init_home,
     media,
     memory,
     oslock,
@@ -149,37 +148,6 @@ def test_two_stores_on_one_chat_never_share_an_id_or_a_copy(tmp_path):
     lines = [json.loads(line) for line in (chat.parent / paths.UNDO_INDEX).read_text().splitlines()]
     assert len({line["id"] for line in lines}) == 2
     assert sorted((chat.parent / line["copy"]).read_bytes() for line in lines) == [b"one", b"two"]
-
-
-def test_init_backup_refuses_while_a_chat_is_held(tmp_path):
-    chat = _chat()
-    child = _child(f"""
-        import time
-        from pathlib import Path
-        from js import oslock
-        with oslock.hold_chat(Path({str(chat.parent)!r})):
-            print("ready", flush=True)
-            time.sleep(1.5)
-    """)
-    home = paths.home()
-    assert init_home.run(home, backup=True) == 1
-    assert chat.is_file()
-    child.wait()
-
-
-def test_init_backup_refuses_while_a_process_holds_the_home(tmp_path):
-    paths.ensure_home()
-    child = _child(f"""
-        import time
-        from pathlib import Path
-        from js import oslock
-        oslock.hold_home(Path({str(paths.home())!r}))
-        print("ready", flush=True)
-        time.sleep(1.5)
-    """)
-    assert init_home.run(paths.home(), backup=True) == 1
-    assert paths.sessions_root().is_dir()
-    child.wait()
 
 
 # --- undo -----------------------------------------------------------------------

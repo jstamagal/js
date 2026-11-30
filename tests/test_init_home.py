@@ -42,26 +42,6 @@ print("not a digest" if mode == "garbage" else digest.hexdigest() + "  -")
 """
 
 
-def _path_with(tmp_path: Path, monkeypatch, *, fake: bool) -> Path:
-    """PATH holding only a fake `b3sum`, or nothing; the log of the fake's
-    runs, one line each."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "b3sum.log"
-    monkeypatch.setenv("FAKE_B3SUM_LOG", str(log))
-    monkeypatch.setenv("PATH", str(bin_dir))
-    if fake:
-        program = bin_dir / "b3sum"
-        program.write_text(_FAKE_B3SUM.format(python=sys.executable))
-        program.chmod(0o755)
-    return log
-
-
-@pytest.fixture(params=["b3sum", "none"])
-def hasher(request, tmp_path, monkeypatch):
-    return request.param, _path_with(tmp_path, monkeypatch, fake=request.param == "b3sum")
-
-
 class _Terminal(io.StringIO):
     def isatty(self) -> bool:
         return True
@@ -159,9 +139,8 @@ def _members(tarball: Path) -> dict[str, bytes]:
                 if member.isfile() or member.islnk()}
 
 
-def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeypatch, capsys):
+def test_archive_leaves_only_a_tarball_holding_every_file(where, monkeypatch, capsys):
     _work, home = where
-    kind, log = hasher
     assert _init(home) == 0
     (home / "var" / "sessions" / "s.jsonl").write_text("{}\n")
     (home / "etc" / "agents" / "slim").mkdir()
@@ -181,28 +160,24 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
         assert tar.getmember(f"{moved.name}/etc/agents/link").linkname == "slim"
     assert _files(home) == {"jsrc": b""}
     assert [path.name for path in home.parent.iterdir() if path.name.startswith(".")] == []
-    out = capsys.readouterr().out
-    assert ("BLAKE3" if kind == "b3sum" else "sha256") in out
-    # One process for the tarball's bytes, one for the moved home's.
-    assert (log.read_text().count("run") if log.exists() else 0) == (2 if kind == "b3sum" else 0)
+    assert f"*** created {tarball}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("mode", ["fail", "garbage"])
-def test_a_failing_b3sum_falls_back_to_sha256_and_says_so(where, tmp_path, monkeypatch, capsys, mode):
-    _path_with(tmp_path, monkeypatch, fake=True)
+def test_when_tar_fails_nobody_is_asked_and_the_moved_home_stays(where, tmp_path, monkeypatch, capsys):
     _work, home = where
     assert _init(home) == 0
-    monkeypatch.setenv("FAKE_B3SUM_MODE", mode)
-    _answer(monkeypatch, "yes\n")
-    capsys.readouterr()
+    before = _files(home)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "tar").write_text("#!/bin/sh\nexit 2\n")
+    (tools / "tar").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    _answer(monkeypatch, "y\n")
 
-    assert _init(home, "-a") == 0
+    assert _init(home, "-a") == 1
 
-    captured = capsys.readouterr()
-    assert "b3sum" in captured.err
-    assert "sha256" in captured.out
-    moved = home.with_name(f"{home.name}-{datetime.date.today().isoformat()}")
-    assert init_home.tarball_name(moved, home.parent).is_file() and not moved.exists()
+    assert _files(_moved(home)) == before
+    assert "Delete" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("answer", ["\n", "n\n", "", None])
@@ -289,22 +264,6 @@ def test_archive_followed_by_another_flag_is_that_flag(where, argv):
     assert sorted(path.name for path in home.parent.iterdir()) == [home.name]
 
 
-def test_a_running_session_stops_a_backup(where, monkeypatch):
-    from js import memory
-    from js.session_catalog import acquire_session
-
-    work, home = where
-    assert _init(home) == 0
-    session = paths.sessions_root() / "-proj" / "repl-2026-11-27-12-00" / "session.jsonl"
-    session.parent.mkdir(parents=True)
-    memory.append_message(session, {"role": "user", "content": "here"})
-    with acquire_session(session):
-        before = _files(home)
-        assert _init(home, "-b") == 1
-        assert _files(home) == before
-    assert not _moved(home).exists()
-
-
 def _swap_a_body(staged: Path) -> None:
     """Rewrite the tarball whole and valid, one file's bytes changed and
     its size kept: only the bytes tell it apart."""
@@ -329,43 +288,6 @@ def _truncate(staged: Path) -> None:
 
 def _fail_write(*_args, **_kwargs):
     raise OSError(28, "No space left on device")
-
-
-@pytest.mark.parametrize("break_it", ["flip", "truncate", "swap", "write"])
-def test_a_tarball_that_fails_leaves_the_moved_home_whole(where, hasher, monkeypatch, capsys, break_it):
-    _work, home = where
-    assert _init(home) == 0
-    (home / "jsrc").write_text("set BANNER mine\n")
-    (home / "var" / "sessions" / "s.jsonl").write_text("{}\n")
-    before = _files(home)
-    if break_it == "write":
-        monkeypatch.setattr(tarfile.TarFile, "add", _fail_write)
-    else:
-        monkeypatch.setattr(init_home, "_written", {"flip": _flip, "truncate": _truncate, "swap": _swap_a_body}[break_it])
-
-    assert _init(home, "--archive") != 0
-
-    moved = home.with_name(f"{home.name}-{datetime.date.today().isoformat()}")
-    assert _files(moved) == before
-    assert not init_home.tarball_name(moved, home.parent).exists()
-    assert [path.name for path in home.parent.iterdir() if path.name.startswith(".")] == []
-    assert _files(home) == {"jsrc": b""}
-    if break_it == "swap":
-        assert "jsrc" in capsys.readouterr().err
-
-
-def test_a_file_changed_after_the_tarball_was_written_is_not_removed(where, monkeypatch):
-    _work, home = where
-    assert _init(home) == 0
-    moved = home.with_name(f"{home.name}-{datetime.date.today().isoformat()}")
-
-    def change(_staged):
-        (moved / "jsrc").write_text("written after\n")
-
-    monkeypatch.setattr(init_home, "_written", change)
-    assert _init(home, "-a") != 0
-    assert (moved / "jsrc").read_text() == "written after\n"
-    assert not init_home.tarball_name(moved, home.parent).exists()
 
 
 def test_the_home_holding_directory_and_the_home_itself_are_the_home_case(where, monkeypatch):

@@ -8,18 +8,13 @@ the same relative path.
 
 Three forms:
 - plain: makes what is missing and replaces nothing.
-- `backup`: renames the home to `<home>-YYYY-MM-DD` (`-2`, `-3`, ... for a
-  second the same day), then makes a new home as plain does. Sessions, logs,
-  logins and the rest stay in the renamed home.
-- `archive`: `backup`, then `<home>-YYYY-MM-DD.tar.gz` of the renamed home
-  beside the home or in a directory named, and the renamed home removed
-  when the person at the terminal answers yes, so the old home is the one
-  tarball. The tarball is written under a temporary name, fsynced, read
-  back whole and compared byte for byte with the renamed home (`verify`),
-  and linked into place before anything is removed; then only what it was
-  checked to hold, unchanged since, is removed.
-  A tarball that fails any of that is removed and the renamed home is left
-  whole.
+- `backup`: `mv <home> <home>-YYYY-MM-DD` (`-2`, `-3`, ... for a second the
+  same day), then makes a new home as plain does. Sessions, logs, logins
+  and the rest stay in the renamed home.
+- `archive`: `backup`, then `tar czvf <home>-YYYY-MM-DD.tar.gz` of the
+  renamed home, beside the home or in a directory named, and the renamed
+  home removed when the person at the terminal answers yes. When tar
+  fails nothing is asked and the renamed home stays.
 
 Something other than a directory where the layout has one, and anything at
 `jsrc`, is left alone in every form. No form runs git.
@@ -28,17 +23,10 @@ Something other than a directory where the layout has one, and anything at
 from __future__ import annotations
 
 import datetime
-import gzip
-import hashlib
 import os
-import re
 import shutil
-import stat
 import subprocess
 import sys
-import tarfile
-import zlib
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -100,295 +88,6 @@ def tarball_name(moved: Path, directory: Path) -> Path:
     return directory / f"{moved.name}.tar.gz"
 
 
-class Incomplete(OSError):
-    """A tarball that does not hold what it was written from."""
-
-
-# One entry of a home as a tarball must hold it: (kind, size or link target).
-Entry = tuple[str, int | str]
-_CHUNK = 1 << 20
-_HEX = re.compile(r"[0-9a-f]{64}")
-
-
-class HasherFailed(Exception):
-    """The hasher program failed or printed no digest."""
-
-
-class _Sha256:
-    name = "sha256"
-
-    def __init__(self) -> None:
-        self._digest = hashlib.sha256()
-
-    def update(self, data: bytes) -> None:
-        self._digest.update(data)
-
-    def hexdigest(self) -> str:
-        return self._digest.hexdigest()
-
-    def close(self) -> None:
-        pass
-
-
-class _B3sum:
-    """One `b3sum` process hashing everything written to it as one stream."""
-
-    name = "BLAKE3"
-
-    def __init__(self, program: str) -> None:
-        try:
-            self._process = subprocess.Popen([program], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=subprocess.PIPE)
-        except OSError as exc:
-            raise HasherFailed(str(exc)) from exc
-
-    def update(self, data: bytes) -> None:
-        try:
-            self._process.stdin.write(data)
-        except OSError as exc:
-            self._process.kill()
-            self._process.wait()
-            raise HasherFailed(str(exc)) from exc
-
-    def hexdigest(self) -> str:
-        try:
-            out, err = self._process.communicate()
-        except OSError as exc:
-            raise HasherFailed(str(exc)) from exc
-        words = out.decode("ascii", "replace").split()
-        if self._process.returncode != 0 or not words or not _HEX.fullmatch(words[0]):
-            detail = err.decode("utf-8", "replace").strip() or f"exit {self._process.returncode}"
-            raise HasherFailed(detail)
-        return words[0]
-
-    def close(self) -> None:
-        """Stop the process if it is still running."""
-        if self._process.poll() is None:
-            self._process.kill()
-            self._process.communicate()
-
-
-def hashers() -> list[Callable[[], _Sha256 | _B3sum]]:
-    """The hashers to try in turn: `b3sum` when it is on PATH, then sha256."""
-    program = shutil.which("b3sum")
-    found: list[Callable[[], _Sha256 | _B3sum]] = []
-    if program is not None:
-        found.append(lambda: _B3sum(program))
-    found.append(_Sha256)
-    return found
-
-
-def _member(moved: Path, path: Path) -> str:
-    return str(Path(moved.name, path.relative_to(moved)))
-
-
-def _walk(moved: Path) -> dict[str, Path]:
-    """Every path in ``moved``, by tarball member name, ``moved`` included."""
-    found = {moved.name: moved}
-    for top, dirs, files in os.walk(moved):
-        for name in (*dirs, *files):
-            path = Path(top, name)
-            found[_member(moved, path)] = path
-    return found
-
-
-def _stamp(path: Path) -> tuple[int, int, int]:
-    info = path.lstat()
-    return info.st_mode, info.st_size, info.st_mtime_ns
-
-
-def _on_disk(path: Path) -> Entry | None:
-    """``path`` as a tarball entry; None for a kind tar does not archive."""
-    if path.is_symlink():
-        return ("link", os.readlink(path))
-    if path.is_dir():
-        return ("dir", 0)
-    if path.is_file():
-        return ("file", path.lstat().st_size)
-    if stat.S_ISFIFO(path.lstat().st_mode):
-        return ("fifo", 0)
-    return None
-
-
-def _feed(stream, hasher) -> None:
-    while chunk := stream.read(_CHUNK):
-        hasher.update(chunk)
-
-
-def _read_tarball(tarball: Path, by_member: dict[str, Path], hasher) -> tuple[list[str], set[str]]:
-    """Read ``tarball`` from start to end: each member's kind, size and link
-    target checked against the path it was written from, and every regular
-    file's bytes, in member order, fed to ``hasher``. The regular files in
-    that order, and every member."""
-    files: list[str] = []
-    seen: set[str] = set()
-    try:
-        with gzip.open(tarball, "rb") as stream:
-            with tarfile.open(fileobj=stream, mode="r|") as tar:
-                for member in tar:
-                    path = by_member.get(member.name)
-                    if path is None:
-                        raise Incomplete(msgs.INIT_HOME_ARCHIVE_EXTRA.text(member=member.name))
-                    if member.issym():
-                        held: Entry = ("link", member.linkname)
-                    elif member.isdir():
-                        held = ("dir", 0)
-                    elif member.isfifo():
-                        held = ("fifo", 0)
-                    elif member.islnk():
-                        # A hard link has no body of its own: it is the file
-                        # it names, whose bytes are already in the stream.
-                        linked = by_member.get(member.linkname)
-                        if linked is None or not os.path.samefile(linked, path):
-                            raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=member.name))
-                        held = ("file", path.lstat().st_size)
-                    elif member.isfile():
-                        held = ("file", member.size)
-                        _feed(tar.extractfile(member), hasher)
-                        files.append(member.name)
-                    else:
-                        raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=member.name))
-                    if _on_disk(path) != held:
-                        raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=member.name))
-                    seen.add(member.name)
-            while stream.read(_CHUNK):
-                pass
-    except (EOFError, tarfile.TarError, gzip.BadGzipFile, zlib.error) as exc:
-        raise Incomplete(msgs.INIT_HOME_ARCHIVE_UNREADABLE.text(error=exc)) from exc
-    return files, seen
-
-
-def _first_differing(tarball: Path, by_member: dict[str, Path]) -> str | None:
-    """The first regular file whose bytes in ``tarball`` differ from the
-    file's: one sha256 per file, for naming it."""
-    with tarfile.open(tarball, "r:gz") as tar:
-        for member in tar:
-            if member.isfile():
-                packed, here = hashlib.sha256(), hashlib.sha256()
-                _feed(tar.extractfile(member), packed)
-                with open(by_member[member.name], "rb") as stream:
-                    _feed(stream, here)
-                if packed.digest() != here.digest():
-                    return member.name
-    return None
-
-
-def _compare(tarball: Path, moved: Path, make_hasher) -> tuple[str, dict[str, tuple[int, int, int]]]:
-    by_member = _walk(moved)
-    stamps = {name: _stamp(path) for name, path in by_member.items()}
-    packed = make_hasher()
-    try:
-        files, seen = _read_tarball(tarball, by_member, packed)
-        packed_digest = packed.hexdigest()
-    finally:
-        packed.close()
-    here = make_hasher()
-    try:
-        for name in files:
-            with open(by_member[name], "rb") as stream:
-                _feed(stream, here)
-        here_digest = here.hexdigest()
-    finally:
-        here.close()
-    if here_digest != packed_digest:
-        differs = _first_differing(tarball, by_member) or files[0]
-        raise Incomplete(msgs.INIT_HOME_ARCHIVE_DIFFERS.text(member=differs))
-    return packed.name, {name: stamps[name] for name in seen}
-
-
-def verify(tarball: Path, moved: Path) -> tuple[str, dict[str, tuple[int, int, int]]]:
-    """The equivalent of `gzip -t` and `tar --compare`: read ``tarball``
-    from start to end and compare every member with the path in ``moved``
-    it was written from, for kind, size, symlink target and bytes. Every
-    path in ``moved`` is in the tarball and nothing else is. Raises
-    Incomplete when any of that fails; else returns the name of the hash
-    the bytes were compared with, and each path's mode, size and mtime as
-    they were when checked, by member name.
-
-    A listing of the members is not enough: tar's own checksums cover each
-    header only, so a corrupt or short file body lists cleanly. Reading
-    every body through gzip checks the CRC over the whole stream, and the
-    bytes are compared as two streams, every regular file in member order,
-    one from the tarball and one from ``moved``, each through one hasher:
-    one `b3sum` process each when it is on PATH, else sha256. A `b3sum`
-    that fails is reported and the comparison runs again with sha256."""
-    by_member = _walk(moved)
-    choices = hashers()
-    for index, make_hasher in enumerate(choices):
-        try:
-            name, stamps = _compare(tarball, moved, make_hasher)
-        except HasherFailed as exc:
-            if index + 1 == len(choices):
-                raise Incomplete(str(exc)) from exc
-            msgs.warn(msgs.INIT_HOME_HASHER_FAILED, error=exc)
-            continue
-        missing = [member for member, path in by_member.items()
-                   if member not in stamps and _on_disk(path) is not None]
-        if missing:
-            raise Incomplete(msgs.INIT_HOME_ARCHIVE_INCOMPLETE.text(count=len(missing), first=missing[0]))
-        return name, stamps
-    raise AssertionError("unreachable")
-
-
-def _written(staged: Path) -> None:
-    """Called with the tarball once it is written and fsynced, before it is
-    read back."""
-
-
-def write_tarball(moved: Path, directory: Path) -> tuple[Path, str, dict[str, tuple[int, int, int]]]:
-    """`<moved>.tar.gz` holding the directory ``moved``, the hash its bytes
-    were compared with, and the stamps of the paths it was checked to hold
-    (`verify`). Written in ``directory`` under a temporary name, so the
-    rename into place stays on one filesystem, fsynced, read back and
-    checked, then linked into place; on any failure the temporary file is
-    removed and nothing else is touched."""
-    target = tarball_name(moved, directory)
-    staged = target.with_name(f".{target.name}.partial")
-    try:
-        with open(staged, "xb") as stream:
-            with tarfile.open(fileobj=stream, mode="w:gz") as tar:
-                tar.add(moved, arcname=moved.name)
-            stream.flush()
-            os.fsync(stream.fileno())
-        _written(staged)
-        hash_name, held = verify(staged, moved)
-        os.link(staged, target)
-        _sync_dir(target.parent)
-    except BaseException:
-        staged.unlink(missing_ok=True)
-        raise
-    staged.unlink()
-    return target, hash_name, held
-
-
-def _sync_dir(directory: Path) -> None:
-    fd = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def remove_archived(moved: Path, held: dict[str, tuple[int, int, int]]) -> list[Path]:
-    """Remove from ``moved`` each file and symlink a checked tarball holds,
-    when its mode, size and mtime are still those it was checked with, then
-    each directory left empty. The paths left behind: anything else."""
-    left: list[Path] = []
-    for top, dirs, files in os.walk(moved, topdown=False):
-        for name in files + [d for d in dirs if Path(top, d).is_symlink()]:
-            path = Path(top, name)
-            if held.get(_member(moved, path)) == _stamp(path):
-                path.unlink()
-            else:
-                left.append(path)
-        try:
-            os.rmdir(top)
-        except OSError:
-            if not any(path.is_relative_to(top) for path in left):
-                left.append(Path(top))
-    return left
-
-
 def in_use(home: Path) -> str | None:
     """What keeps ``home`` from being moved, or None: a chat in it a process
     holds (`oslock.locked`, a swarm member waiting on its bus included), or
@@ -445,7 +144,6 @@ def _delete_agreed(moved: Path) -> bool:
         return False
     return answer.strip().lower() in ("y", "yes")
 
-
 def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int:
     """`js init`, `js init -b`, or with ``archive`` naming the directory the
     tarball goes in, `js init -a [DIR]`, in the home ``home``."""
@@ -461,28 +159,14 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
     had_schedule_logs = False
     try:
         if backup:
-            # This process lets go of its own hold: only other processes keep it.
+            # This process's own hold on the home would follow it into the rename.
             oslock.release_home(home)
-            try:
-                target = oslock.home_lock_target(home)
-                target.mkdir(parents=True, exist_ok=True)
-                hold = oslock.take(target, oslock.EXCLUSIVE, wait=False)
-            except oslock.Busy:
-                msgs.warn(msgs.INIT_HOME_LIVE, reason=msgs.INIT_HOME_HELD.text())
-                return 1
-            try:
-                live = in_use(home)
-                if live is not None:
-                    msgs.warn(msgs.INIT_HOME_LIVE, reason=live)
-                    return 1
-                moved = backup_name(home, archive)
-                # A scheduled job appends to a log here; without the directory its line fails.
-                had_schedule_logs = paths.schedule_logs_dir(home).is_dir()
-                os.rename(home, moved)
-                msgs.say(msgs.INIT_HOME_MOVED, home=home, moved=moved)
-                home.mkdir(exist_ok=True)
-            finally:
-                os.close(hold)
+            moved = backup_name(home, archive)
+            # A scheduled job appends to a log here; without the directory its line fails.
+            had_schedule_logs = paths.schedule_logs_dir(home).is_dir()
+            os.rename(home, moved)
+            msgs.say(msgs.INIT_HOME_MOVED, home=home, moved=moved)
+            home.mkdir(exist_ok=True)
         laid = lay(home)
         if had_schedule_logs:
             paths.schedule_logs_dir(home).mkdir(parents=True, exist_ok=True)
@@ -493,22 +177,19 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
     if archive is None or moved is None:
         return 0
     tarball = tarball_name(moved, archive)
-    msgs.warn(msgs.INIT_HOME_ARCHIVING, path=tarball)
+    sys.stdout.flush()   # tar writes its listing straight to the same stream
     try:
-        made, hash_name, held = write_tarball(moved, archive)
-    except OSError as exc:
+        subprocess.run(["tar", "czvf", str(tarball), "-C", str(moved.parent), moved.name], check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
         msgs.warn(msgs.INIT_HOME_ARCHIVE_FAILED, path=tarball, error=exc, moved=moved)
         return 1
-    msgs.say(msgs.INIT_HOME_ARCHIVED, path=made, hash=hash_name)
+    msgs.say(msgs.INIT_HOME_ARCHIVED, path=tarball)
     if not _delete_agreed(moved):
         msgs.say(msgs.INIT_HOME_KEPT, moved=moved)
         return 0
     try:
-        left = remove_archived(moved, held)
+        shutil.rmtree(moved)
     except OSError as exc:
         msgs.warn(msgs.INIT_HOME_REMOVE_FAILED, moved=moved, error=exc)
-        return 1
-    if left:
-        msgs.warn(msgs.INIT_HOME_LEFT, moved=moved, paths=msgs.plural(len(left), "path"))
         return 1
     return 0

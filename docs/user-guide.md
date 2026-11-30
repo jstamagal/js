@@ -1116,12 +1116,11 @@ js init -a [DIR]         # -b, then ~/.js-YYYY-MM-DD.tar.gz, beside the home or 
 ```
 
 `-b` is a rename: sessions, logs, logins and everything else stay
-in the moved home, and a second one the same day gets `-2`, `-3`. `-a` writes
-the tarball, in DIR when one is named (it must be a writable directory outside
-the home, or nothing moves), under a temporary name, reads it back whole and
-compares every file byte for byte with the moved home, through `b3sum` when it
-is on PATH, else sha256. If any of that fails the tarball is removed, the moved
-home is left whole and `js init` exits 1. Once the tarball is good it asks
+in the moved home, and a second one the same day gets `-2`, `-3`. `-a` then
+runs `tar czvf` on the moved home, in DIR when one is named (it must be a
+writable directory outside the home, or nothing moves), and prints
+`*** created` with the tarball's path. When tar fails nothing is asked, the
+moved home stays and `js init` exits 1. Otherwise it asks
 `Delete ~/.js-YYYY-MM-DD? [y/N]`; only `y` or `yes` removes the moved home, and
 without a terminal it is kept. `--full` is for a project and is refused in the home; `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your
