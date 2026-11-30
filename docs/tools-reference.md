@@ -111,11 +111,12 @@ Parameters:
 - `from_held`
 - `append`
 
-Replacing an existing file requires a prior `read` of it; one page of the file
-is enough, and a read earlier in the session counts after a restart. The
-file's hash must still match the one the read saw, and the previous state is
-snapshotted for `undo`. With `WRITE_REQUIRE_OVERWRITE` on, the call must also
-set `overwrite=true`.
+Replacing an existing file requires a matching `expected_hash` or a prior
+`read` whose hash still matches. One page is enough, and a read earlier in
+the session counts after a restart. The previous state is snapshotted for
+`undo`. With `WRITE_REQUIRE_OVERWRITE` on, replacing a file also requires
+`overwrite=true`. Supplying `expected_hash` requires the target to exist
+and match that hash before an overwrite or append.
 
 A write that fails, before or after its arguments parse, keeps content of at
 least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's `~/.js/tmp` under

@@ -290,14 +290,14 @@ def named(folder: Path, name: str | Path) -> Path:
 
 def _child_dirs(directory: Path) -> list[Path]:
     """The directories in `directory`, live or only in its archive mirror
-    (`js.archive`), hidden names left out."""
+    (`js.archive`). Callers identify sessions by their record files."""
     names: set[str] = set()
     for place in (directory, archive.archive_base(directory)):
         if place is None:
             continue
         with contextlib.suppress(OSError):
             names.update(entry.name for entry in place.iterdir()
-                         if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith("."))
+                         if entry.is_dir() and not entry.is_symlink())
     return [directory / name for name in sorted(names)]
 
 
@@ -793,32 +793,52 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
     if recorded is not None:
         recorded.mkdir(parents=True, exist_ok=True)
         return recorded
-    name = display_name(Path(session_file))
+    chat.mkdir(parents=True, exist_ok=True)
+    while True:
+        fd = os.open(record, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            # A publisher replaces the record. Waiters on its old inode
+            # reopen it before reading or making another claim.
+            try:
+                named = record.stat()
+            except FileNotFoundError:
+                continue
+            opened = os.fstat(fd)
+            if (opened.st_dev, opened.st_ino) == (named.st_dev, named.st_ino):
+                return _claim_workspace(agent, Path(session_file), record)
+        finally:
+            os.close(fd)
+
+
+def _claim_workspace(agent: str, session_file: Path, record: Path) -> Path:
+    recorded = _recorded_workspace(record)
+    if recorded is not None:
+        recorded.mkdir(parents=True, exist_ok=True)
+        return recorded
+    name = display_name(session_file)
     # A chat outside the sessions directory is named by its own directory.
     if Path(name).is_absolute():
-        name = chat_label(Path(session_file))
+        name = chat_label(session_file)
     for number in range(1, _CLAIM_TRIES + 1):
         directory = paths.chat_work_dir(agent, name, number)
         directory.parent.mkdir(parents=True, exist_ok=True)
         if not _new_dir(directory):
             continue
-        chat.mkdir(parents=True, exist_ok=True)
-        text = directory.relative_to(paths.home()).as_posix() + "\n"
+        staged = record.with_name(f".{record.name}.{secrets.token_hex(4)}")
         try:
-            fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            taken = _recorded_workspace(record)
-            if taken is not None:
-                # Another process gave this chat its workspace first.
-                directory.rmdir()
-                return taken
-            # The record names no workspace of the layout: this claim replaces it.
-            staged = record.with_name(f".{record.name}.{secrets.token_hex(4)}")
-            staged.write_text(text, encoding="utf-8")
+            with staged.open("x", encoding="utf-8") as stream:
+                stream.write(directory.relative_to(paths.home()).as_posix() + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(staged, record)
-            return directory
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(text)
+        except OSError:
+            with contextlib.suppress(OSError):
+                directory.rmdir()
+            raise
+        finally:
+            with contextlib.suppress(OSError):
+                staged.unlink(missing_ok=True)
         return directory
     raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=paths.chat_work_dir(agent, name).parent))
 

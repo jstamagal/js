@@ -146,8 +146,8 @@ def _stream_download(
             return f"ERROR: {exc}"
         except OSError as exc:
             return f"ERROR: {type(exc).__name__}: {exc}"
-        context.snapshot(target)
-        os.replace(partial, target)
+        with context.snapshotting(target):
+            os.replace(partial, target)
     finally:
         partial.unlink(missing_ok=True)
     return (
@@ -545,7 +545,7 @@ def fetch(
                 timeout_s=context.download_timeout_s,
                 headers=normalized_headers,
                 max_bytes=_download_limit(context),
-                before_publish=lambda: context.snapshot(save_target),
+                publish_context=context.snapshotting(save_target),
             )
             remaining = context.download_timeout_s - (time.monotonic() - download_started)
             if remaining > 0:

@@ -43,7 +43,9 @@ File content to write or text to append.
 
 ### expected_hash
 
-The file's current hash, as a read or write result printed it. A match permits an overwrite without a prior read. An append checks the hash if supplied.
+The file's current hash, as a read or write result printed it. Supplying a
+hash requires an existing file with that hash for overwrites and appends.
+A match permits an overwrite without a prior read.
 
 ### file_path
 

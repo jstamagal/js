@@ -24,10 +24,11 @@ from typing import TYPE_CHECKING, Any
 
 from .. import jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
+from ..oslock import hold_edit_paths
 from . import reads as _reads
 from .presentation import Presentation
 from .reads import ReadLedger
-from .undo import UndoStore, session_directory
+from .undo import UndoEntry, UndoStore, session_directory
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -457,11 +458,24 @@ class ToolContext(_turn_settings.ContextSettings):
         `task` clears it when a subagent returns for the same reason."""
         self.search_cache.clear()
 
-    def snapshot(self, path: Path) -> None:
+    def snapshot(self, path: Path) -> UndoEntry:
         """Keep ``path``'s current state for undo, with what the model had
         seen of it; memoized searches go stale."""
         self.invalidate_search_cache()
-        self.undo.capture(path, self.reads.coverage(path))
+        return self.undo.capture(path, self.reads.coverage(path))
+
+    @contextmanager
+    def editing(self, *paths: Path):
+        """Hold paths before the chat index, from validation through the edit."""
+        with hold_edit_paths(*paths), self.undo.editing():
+            yield
+
+    @contextmanager
+    def snapshotting(self, path: Path):
+        """Capture the path and keep it locked through its edit."""
+        with self.editing(path):
+            self.snapshot(path)
+            yield
 
 
 def coerce_value(value: Any, schema_type: str | None) -> Any:

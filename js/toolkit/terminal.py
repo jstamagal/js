@@ -595,11 +595,11 @@ def terminal_snapshot(
         safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
         target = paths.terminal_snapshots_dir(context.chat_dir) / f"{safe_session}-{snapshot_n:02d}.png"
     try:
-        context.snapshot(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with state["changed"]:
-            state["previous_lines"] = _render_lines(state["screen"])
-            (_draw_screen if renderer is None else renderer)(state["screen"], target)
+        with context.snapshotting(target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with state["changed"]:
+                state["previous_lines"] = _render_lines(state["screen"])
+                (_draw_screen if renderer is None else renderer)(state["screen"], target)
     except Exception as exc:
         return f"ERROR: could not render terminal snapshot: {type(exc).__name__}: {exc}"
     state["snapshot_n"] = snapshot_n

@@ -21,6 +21,7 @@ from .path_hints import no_such_file
 from .reads import require_read
 from .results import truncate
 from .sanitize import int_or_default
+from .undo import UndoEntry
 from .wiki.helpers import run
 
 _TEXT_EXTS = {
@@ -78,11 +79,10 @@ def _trash_command() -> str | None:
     return None
 
 
-def _snapshot_remove_target(context: ToolContext, target: Path) -> None:
+def _snapshot_remove_target(context: ToolContext, target: Path) -> UndoEntry:
     if target.is_symlink():
-        context.undo.record(target, {"kind": "symlink", "target": os.readlink(target)})
-        return
-    context.snapshot(target)
+        return context.undo.record(target, {"kind": "symlink", "target": os.readlink(target)})
+    return context.snapshot(target)
 
 
 def _delete_target_no_follow(target: Path) -> None:
@@ -708,6 +708,8 @@ def write(file_path: str | None = None, content: str | None = None, overwrite: b
                              append=append and source is None)
     except jail.JailError as exc:
         result = jail.Refusal(f"ERROR: {exc}")
+    except OSError as exc:
+        result = f"ERROR: {exc}"
     if not result.startswith("ERROR"):
         if source is not None:
             held.release(source)
@@ -727,18 +729,27 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     if not raw_path:
         return "ERROR: file_path is required"
     target = context.resolve_path(raw_path, write=True)
-    if target.exists() and context.write_require_overwrite and not overwrite and not append:
+    with context.editing(target):
+        return _write_target(context, raw_path, target, content, overwrite=overwrite,
+                             expected_hash=expected_hash, append=append)
+
+
+def _write_target(context: ToolContext, raw_path: str, target: Path, content: str, *, overwrite: bool,
+                  expected_hash: str | None, append: bool) -> str:
+    replacing = target.exists()
+    if not replacing and expected_hash is not None:
+        return f"ERROR: {target} does not exist, so it cannot match the expected hash. Nothing was written."
+    if replacing and context.write_require_overwrite and not overwrite and not append:
         return (
             f'ERROR: {raw_path} already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.'
         )
-    replacing = target.exists()
     if replacing:
         try:
             current = file_bytes.read_regular_bytes(target)
         except OSError as exc:
             return f"ERROR: {exc}"
         current_hash = file_bytes.hash_bytes(current)
-        if expected_hash:
+        if expected_hash is not None:
             if expected_hash.strip() != current_hash:
                 return f'ERROR: {target} has hash {current_hash}, not the expected {expected_hash.strip()}; nothing was written. Read it, then retry.'
         elif not append:
@@ -789,33 +800,34 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
 def remove(path: str, permanent: bool | None = False, context: ToolContext | None = None) -> str:
     assert context is not None
     target = _resolve_path_no_follow(context, path, write=True)
-    if not target.exists() and not target.is_symlink():
-        return f"ERROR: no such path: {target}"
-    try:
-        maximum = int(_settings.knob_attr(context, "trash_bytes_max", "TRASH_BYTES_MAX"))
-        size = _path_size_no_follow(target, cap=maximum + 1)
-        permanent, refusal = policy.removal_decision(context, permanent=permanent, size=size)
-        if refusal is not None:
-            return refusal
-        if size > maximum:
-            # Past the trash limit the delete is permanent and confirmed; a
-            # snapshot would hold the whole tree in memory for the session.
-            context.undo.record(target, {"kind": "unavailable",
-                                         "reason": f"{target} was over TRASH_BYTES_MAX when removed"})
-        else:
-            _snapshot_remove_target(context, target)
-        if not permanent:
-            error = _trash_target(target, context)
-            if error:
-                context.undo.discard(target)
-                return error
-            _view(path=str(target), trashed=True)
-            return f"trashed {target}"
-        _delete_target_no_follow(target)
-    except OSError as exc:
-        return f"ERROR: {exc}"
-    _view(path=str(target), trashed=False)
-    return f"removed {target}"
+    with context.editing(target):
+        if not target.exists() and not target.is_symlink():
+            return f"ERROR: no such path: {target}"
+        try:
+            maximum = int(_settings.knob_attr(context, "trash_bytes_max", "TRASH_BYTES_MAX"))
+            size = _path_size_no_follow(target, cap=maximum + 1)
+            permanent, refusal = policy.removal_decision(context, permanent=permanent, size=size)
+            if refusal is not None:
+                return refusal
+            if size > maximum:
+                # Past the trash limit the delete is permanent and confirmed; a
+                # snapshot would hold the whole tree in memory for the session.
+                entry = context.undo.record(target, {"kind": "unavailable",
+                                                     "reason": f"{target} was over TRASH_BYTES_MAX when removed"})
+            else:
+                entry = _snapshot_remove_target(context, target)
+            if not permanent:
+                error = _trash_target(target, context)
+                if error:
+                    context.undo.discard(target, entry)
+                    return error
+                _view(path=str(target), trashed=True)
+                return f"trashed {target}"
+            _delete_target_no_follow(target)
+        except OSError as exc:
+            return f"ERROR: {exc}"
+        _view(path=str(target), trashed=False)
+        return f"removed {target}"
 
 
 def undo(path: str, context: ToolContext | None = None) -> str:
@@ -826,50 +838,52 @@ def undo(path: str, context: ToolContext | None = None) -> str:
     # write/patch key snapshots under resolve_path (follows symlinks); remove keys
     # under the no-follow abspath. Try both so undo finds the snapshot either laid it.
     target = context.resolve_path(path, write=True)
-    if not context.undo.count(target):
+    no_follow = None
+    with contextlib.suppress(jail.JailError):
         no_follow = _resolve_path_no_follow(context, path, write=True)
-        if context.undo.count(no_follow):
-            target = no_follow
-    try:
-        with context.undo.restoring(target) as (found, previous):
-            if not found:
-                return f"ERROR: no snapshot available for {target}"
-            if isinstance(previous, dict) and previous.get("kind") in {"corrupt", "unavailable"}:
-                reason = str(previous.get("reason", "snapshot data is unavailable"))
-                return f"ERROR: discarded unusable snapshot for {target}: {reason}; retry undo for an older entry"
-            if isinstance(previous, dict) and previous.get("kind") == "symlink":
-                _put_in_place(target, lambda aside: aside.symlink_to(previous["target"]))
-                return f"restored symlink {target}"
-            if isinstance(previous, dict) and previous.get("kind") == "directory":
-                _put_in_place(target, lambda aside: _build_tree(aside, previous))
-                return f"restored directory {target}"
-            if previous is None:
-                _put_in_place(target, None)
-                return f"restored deletion state for {target}"
-            mode = None
-            coverage = None
-            if isinstance(previous, dict):
-                mode = previous["mode"]
-                coverage = previous.get("read_coverage")
-                previous = previous["data"]
-            elif target.is_file() and not target.is_symlink():
-                mode = stat.S_IMODE(target.stat().st_mode)
-            data = previous
-            _put_in_place(target, lambda aside: _build_file(aside, data, mode))
-            content_hash = file_bytes.hash_bytes(previous)
-            # Legacy snapshots have no evidence of what was displayed. Never
-            # carry transformed coverage from the edited version across undo.
-            valid = isinstance(coverage, dict) and coverage.get("hash") == content_hash
-            context.reads.replace(
-                target, content_hash,
-                [tuple(span) for span in coverage["ranges"]] if valid else [],
-                len(previous.decode("utf-8", errors="replace").splitlines()),
-                whole_file=bool(valid and coverage["whole"]),
-            )
-            context.reads.remember_content(target, content_hash, previous)
-            return f"restored {target} (hash {content_hash})"
-    except OSError as exc:
-        return f"ERROR: {exc}"
+    with context.editing(target, no_follow or target):
+        try:
+            if not context.undo.count(target):
+                target = no_follow or _resolve_path_no_follow(context, path, write=True)
+            with context.undo.restoring(target) as (found, previous):
+                if not found:
+                    return f"ERROR: no snapshot available for {target}"
+                if isinstance(previous, dict) and previous.get("kind") in {"corrupt", "unavailable"}:
+                    reason = str(previous.get("reason", "snapshot data is unavailable"))
+                    return f"ERROR: discarded unusable snapshot for {target}: {reason}; retry undo for an older entry"
+                if isinstance(previous, dict) and previous.get("kind") == "symlink":
+                    _put_in_place(target, lambda aside: aside.symlink_to(previous["target"]))
+                    return f"restored symlink {target}"
+                if isinstance(previous, dict) and previous.get("kind") == "directory":
+                    _put_in_place(target, lambda aside: _build_tree(aside, previous))
+                    return f"restored directory {target}"
+                if previous is None:
+                    _put_in_place(target, None)
+                    return f"restored deletion state for {target}"
+                mode = None
+                coverage = None
+                if isinstance(previous, dict):
+                    mode = previous["mode"]
+                    coverage = previous.get("read_coverage")
+                    previous = previous["data"]
+                elif target.is_file() and not target.is_symlink():
+                    mode = stat.S_IMODE(target.stat().st_mode)
+                data = previous
+                _put_in_place(target, lambda aside: _build_file(aside, data, mode))
+                content_hash = file_bytes.hash_bytes(previous)
+                # Legacy snapshots have no evidence of what was displayed. Never
+                # carry transformed coverage from the edited version across undo.
+                valid = isinstance(coverage, dict) and coverage.get("hash") == content_hash
+                context.reads.replace(
+                    target, content_hash,
+                    [tuple(span) for span in coverage["ranges"]] if valid else [],
+                    len(previous.decode("utf-8", errors="replace").splitlines()),
+                    whole_file=bool(valid and coverage["whole"]),
+                )
+                context.reads.remember_content(target, content_hash, previous)
+                return f"restored {target} (hash {content_hash})"
+        except OSError as exc:
+            return f"ERROR: {exc}"
 
 
 _AT_FDCWD = -100
@@ -909,11 +923,7 @@ def _remove_entry(path: Path) -> None:
 
 
 def _put_in_place(target: Path, build) -> None:
-    """``target`` becomes what ``build(aside)`` makes at a name beside it
-    (nothing, with no ``build``), swapped in by a rename once it is built
-    and fsynced, so a stop at any point leaves the current entry or the
-    restored one whole. The parent's entries are fsynced before this
-    returns."""
+    """Stage a restore beside the target and publish it with one rename."""
     parent = target.parent
     parent.mkdir(parents=True, exist_ok=True)
     present = target.exists() or target.is_symlink()
@@ -927,24 +937,19 @@ def _put_in_place(target: Path, build) -> None:
         build(aside)
         if not aside.is_symlink():
             _fsync_path(aside)
-        if present and _exchange(aside, target):
-            _fsync_path(parent)
-            _remove_entry(aside)
-        elif present:
-            # No exchange here: the current entry is set aside first, so the
-            # restored one is renamed onto a free name; both stay whole.
-            old = parent / f".{target.name}.undo-old-{secrets.token_hex(4)}"
-            os.rename(target, old)
-            os.rename(aside, target)
-            _fsync_path(parent)
-            _remove_entry(old)
-        else:
-            os.rename(aside, target)
-        _fsync_path(parent)
+        exchanged = present and _exchange(aside, target)
+        if not exchanged:
+            # POSIX replacement works for files and empty directories of
+            # compatible types. A failed rename leaves the target in place.
+            os.replace(aside, target)
     except BaseException:
         with contextlib.suppress(OSError):
             _remove_entry(aside)
         raise
+    _fsync_path(parent)
+    if exchanged:
+        with contextlib.suppress(OSError):
+            _remove_entry(aside)
 
 
 def _build_file(path: Path, data: bytes, mode: int | None) -> None:
