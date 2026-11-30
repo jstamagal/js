@@ -958,10 +958,42 @@ def test_a_sharded_swarm_runs_under_the_one_cap_its_first_agent_has(tmp_path, mo
 
     # A cap of one is one runner: there is no second to hold a slot of it.
     agents[0]["opts"] = {"SWARM_ACTIVE_MAX": "1"}
-    ran: list[str] = []
-    monkeypatch.setattr(swarm_run, "run", lambda path: ran.append(path) or 0)
+    ran: list[int] = []
+    monkeypatch.setattr(swarm_run, "run", lambda path, *, slots: ran.append(slots) or 0)
     assert swarm_run.main(_spec(tmp_path, agents)) == 0
-    assert len(given) == 1 and len(ran) == 1
+    assert len(given) == 1 and ran == [1]
+
+
+@pytest.mark.parametrize("processes", [1, 2])
+def test_first_agents_cap_survives_a_failed_seat(tmp_path, monkeypatch, capsys, processes):
+    _agent_dir(tmp_path, monkeypatch)
+    monkeypatch.setenv("JS_SWARM_PROCESSES", str(processes))
+    monkeypatch.setenv("JS_SWARM_ACTIVE_MAX", "0")
+    room = swarm.Room(tmp_path / "bus")
+    active = peak = finished = 0
+
+    async def stream(**kwargs):
+        nonlocal active, peak, finished
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        active -= 1
+        finished += 1
+        if finished == 2:
+            room.send("steer", "*", "enough", kind="stop")
+        kwargs["on_text"]("ok")
+        return _text("ok")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    agents = [{"name": name, "agent": "voice", "opener": "go", "cwd": str(tmp_path)}
+              for name in ("first", "second", "third")]
+    agents[0].update(opts={"SWARM_ACTIVE_MAX": "1"}, seat_file=str(tmp_path / "missing-seat"))
+
+    assert swarm_run.main(_spec(tmp_path, agents)) == 1
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert {event["agent"] for event in events if event["type"] == "agent_start"} == {"second", "third"}
+    assert finished == 2
+    assert peak == 1
 
 
 def test_a_sharded_run_that_cannot_start_a_runner_ends_the_ones_it_started(tmp_path, monkeypatch):

@@ -226,13 +226,15 @@ def _replay_prompt(history: Sequence[dict], focus: str, guidance: str) -> str:
     return snippets.render('compaction-replay', TASK=task, HEADINGS=headings, EXTRA=extra)
 
 
-def _summary_text(result: Any) -> str | None:
+def _summary_text(result: Any, *, allow_incomplete_fallback: bool = False) -> str | None:
     """The summary in ``result``, or None when the reply is empty or calls a
-    tool; raises ValueError when it is cut short."""
+    tool. A cut-short reply raises ValueError unless the caller can fall back."""
     incomplete = (getattr(result, "incomplete_reason", None)
                   or provider_errors.incomplete_reason_from_metadata(getattr(result, "provider_metadata", None)))
     finish = str(getattr(result, "finish_reason", ""))
     if incomplete or finish.startswith("incomplete") or provider_errors.is_max_output_incomplete(finish):
+        if allow_incomplete_fallback:
+            return None
         raise ValueError(msgs.SUMMARY_RESPONSE_INCOMPLETE.words(value=incomplete or finish))
     text = result.text.strip()
     if not text or getattr(result, "tool_calls", None):
@@ -299,7 +301,7 @@ async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history:
                           overflow=provider_errors.is_context_overflow_error(exc))
         return None
     _record_response(result, model=cached.model, provider_id=cached.provider_id, cfg=cfg)
-    text = _summary_text(result)
+    text = _summary_text(result, allow_incomplete_fallback=True)
     if text is None or not all(f"## {heading}" in text for heading in _COMPACTION_HEADINGS):
         # The conversation's own system prompt is in force here, so a reply
         # can be the agent carrying on; only a checkpoint replaces history.

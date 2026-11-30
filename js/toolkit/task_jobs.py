@@ -32,6 +32,7 @@ import threading
 import time
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,13 @@ KEEP_FINISHED_JOBS = 5
 
 # How much of a subagent's latest text a poll shows.
 POLL_TEXT_CHARS = 600
+
+
+@dataclass(frozen=True)
+class WorkerFailure:
+    """A failed worker's display text, which may have been clipped."""
+
+    text: str
 
 
 class Worker:
@@ -305,7 +313,7 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
 
 def start(
     indexed_items: list[tuple[int, Any]],
-    coro_factory: Callable[[int, Any], Coroutine[Any, Any, str]],
+    coro_factory: Callable[[int, Any], Coroutine[Any, Any, str | WorkerFailure]],
     assemble: Callable[[list[str | None]], str],
     *,
     agent_id: str,
@@ -339,8 +347,13 @@ def start(
             worker._loop = asyncio.get_running_loop()
             worker.state, worker.started = "running", time.monotonic()
             try:
-                results[idx - 1] = await coro_factory(idx, item)
-                worker.state = "error" if str(results[idx - 1]).startswith("ERROR") else "done"
+                result = await coro_factory(idx, item)
+                if isinstance(result, WorkerFailure):
+                    results[idx - 1] = result.text
+                    worker.state = "error"
+                else:
+                    results[idx - 1] = result
+                    worker.state = "done"
             except asyncio.CancelledError:
                 if not worker.stopping:
                     worker.state = "stopped"

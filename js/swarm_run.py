@@ -549,10 +549,10 @@ def load_spec(path: str | os.PathLike[str]) -> tuple[Path, list[AgentSpec], int 
     return root, agents, None if slots is None else int(slots)
 
 
-def run(path: str | os.PathLike[str], out: TextIO | None = None, *, configure=None) -> int:
-    root, agents, slots = load_spec(path)
+def run(path: str | os.PathLike[str], out: TextIO | None = None, *, configure=None, slots: int | None = None) -> int:
+    root, agents, spec_slots = load_spec(path)
     control = json.loads(Path(path).read_text(encoding="utf-8")).get("control")
-    runner = Runner(root, agents, slots, out or sys.stdout, configure=configure,
+    runner = Runner(root, agents, spec_slots if slots is None else slots, out or sys.stdout, configure=configure,
                     control=None if control is None else int(control))
     return asyncio.run(runner.run())
 
@@ -806,13 +806,12 @@ def main(path: str) -> int:
         agents = len(raw.get("agents") or [])
         processes = raw["processes"] if "processes" in raw else _settings.live_value("SWARM_PROCESSES")
         slots = raw.get("slots")
-        if slots is None and processes_for(agents, processes) > 1:
-            # One cap for the whole swarm, dealt out over its runners.
-            slots = _first_agent_slots(raw)
-        count = processes_for(agents, processes, int(slots or 0))
+        # Resolve the cap before any runner tries to start its agents.
+        slots = _first_agent_slots(raw) if slots is None else int(slots)
+        count = processes_for(agents, processes, slots)
         if count > 1:
-            return run_sharded(path, count, raw={**raw, "slots": int(slots or 0)})
-        return run(path)
+            return run_sharded(path, count, raw={**raw, "slots": slots})
+        return run(path, slots=slots)
     except (OSError, ValueError) as exc:
         print(msgs.SWARM_RUN_FAILED.format(exc=exc), file=sys.stderr)
         return 2

@@ -87,18 +87,20 @@ Running, watching, stopping and talking to workers:
   it finishes when it makes none. A finished one answers it in a new turn
   on its own session, with everything it did before, started as a new task
   whose handle the call returns.
-- `action="wait", handle="t1", timeout=N` (only where results do not come to
-  you on their own): block up to N seconds, or until it ends without
-  `timeout`.
+- `action="wait", handle="t1", timeout=N` (when offered in the start line):
+  block up to N seconds, or until the task ends if you omit `timeout`.
 - `action="kill", handle="t1"`: stop the task. `handle="t1.2"` stops that
   worker alone; the others carry on.
 - `handle` defaults to your most recent running task. You see only the tasks
   you started; `tasks` and `agent_id` are needed only to start one.
-- When a task you have not polled finishes, its result comes to you in a
-  `<js-reminder>`: at your next tool call, with the next user message, or, if
-  you are idle, in a message of its own. It is also written to the file the
-  start line names. Do not poll in a loop to wait for it: carry on, or end
-  your turn if there is nothing else to do; the result starts a new one.
+- The start line names the result file. The REPL's main agent can receive an
+  unread result in a `<js-reminder>` at its next tool boundary or with the
+  next user message. A `-p` run can receive it at a tool boundary during
+  the turn, including for explicit background calls with `SUBAGENT_WAKE`
+  off. With wake on, an unread result can also start a separate turn.
+- Subagents and swarm agents retrieve background results with `poll` or
+  `wait`. In `-p` with wake off, use those actions if you need a result
+  before the run ends and it has yet to arrive at a tool boundary.
 
 Prompting guidance:
 - Include the expected output shape.
