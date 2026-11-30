@@ -215,6 +215,7 @@ class Scrollback:
         # Called after each change to the text (`Windows` asks for a redraw
         # with it, or marks the window active).
         self.changed: Callable[[], None] | None = None
+        self.lines_max: int | None = None
         # Whether its window is on screen now (`Windows` sets it for its own).
         self.on_screen: Callable[[], bool] = lambda: True
         # The replies streaming here, and the notices waiting for them to end.
@@ -528,7 +529,7 @@ class Scrollback:
         never pushes earlier text, or its own top, out of the scrollback, and
         folding it back gives the rows back. A span still replaceable is
         dropped whole or kept whole; other blocks are cut at a line."""
-        cap = int(fset.setting_value("SCROLLBACK_LINES_MAX"))
+        cap = int(fset.setting_value("SCROLLBACK_LINES_MAX")) if self.lines_max is None else self.lines_max
         if cap <= 0:
             return
         excess = self._newlines + 1 - cap - self._extra
@@ -568,6 +569,19 @@ class Scrollback:
 
     def flush(self) -> None:
         self._commit()
+
+    def clear(self) -> None:
+        """Drop every line and every block it holds."""
+        for block in self._blocks:
+            block.seq = -1
+        self._blocks.clear()
+        self._ends.clear()
+        self._spans.clear()
+        self._pending = ""
+        self._first = self._ends_from = self._newlines = self._extra = 0
+        self._run = self._answer = self._anchor = self.marked = None
+        self._fold_held = self._pinned = False
+        self._done()
 
     def reasoning(self, level: int) -> ReasoningBlock:
         self.flush()

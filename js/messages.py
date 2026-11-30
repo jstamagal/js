@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -169,6 +170,31 @@ class Message:
         """`text()` that keeps its entry, so a printer shows it with this
         entry's format."""
         return Said(self, fields)
+
+    def sample_fields(self, text: Callable[[int, str], str]) -> dict[str, Any]:
+        """A value for every field of the entry that its spec takes:
+        ``text(index, name)`` where the spec takes text, else a number (a
+        fraction under a `%` spec). A name a spec nests, as in `{tool:<{width}}`,
+        is 6."""
+        values: dict[str, Any] = {}
+        fields = self.fields()
+        for _name, spec, _conversion in fields:
+            for _literal, nested, _spec, _conv in _FORMATTER.parse(spec):
+                if nested is not None:
+                    values[nested] = 6
+        for index, (name, spec, conversion) in enumerate(fields):
+            if name in values:
+                continue
+            shaped = _FORMATTER.vformat(spec, (), values)
+            numbers = (0.42, 3) if shaped.endswith("%") else (1234, 3)
+            for candidate in (text(index, name), *numbers):
+                try:
+                    format(_FORMATTER.convert_field(candidate, conversion), shaped)
+                except (ValueError, TypeError):
+                    continue
+                values[name] = candidate
+                break
+        return values
 
 
 class Said(str):
@@ -353,8 +379,11 @@ def duration(seconds: float) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The entries. Grouped by where the operator meets them.
+# The entries. Grouped by where the operator meets them, each group under a
+# `# --- Name ---` line, which the gallery's headings read (`js.gallery`).
 # ---------------------------------------------------------------------------
+
+# --- Failures ----------------------------------------------------------------
 
 # Any failure whose text is already a whole sentence (an exception, a returned error).
 FAILED = Message("{error}")
@@ -626,6 +655,7 @@ AGENT_UNSAVED = Message("This chat is not saved, so window 1 has no new chat to 
 WINDOW_AGENT_BUSY = Message("Window {number} still runs {agent}; kill it or wait.")
 NO_JOB_TO_CANCEL = Message("No job {id}. /jobs lists the running ones.")
 NO_TURN_TO_CANCEL = Message("No turn is running.")
+WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what}; it runs no agent.")
 CANCELLING = Message("Cancelling {jobs}")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
 SKILL_IS_A_TURN = Message("skill {name}: a skill goes to the model as a turn, so only the input line runs it; type /skill {name} there.")
@@ -693,6 +723,7 @@ _HINT_ACTIONS = {
     "SESSIONS_QUERY_KEYS": {"enter": ("choose",), "esc": ("back",)},
     "SESSIONS_MESSAGES_KEYS": {"enter": ("choose",), "r": ("resume",), "esc": ("back",)},
     "SESSIONS_INFO_KEYS": {"enter": ("choose",), "esc": ("back",)},
+    "GALLERY_HINT": {"PgUp/PgDn": ("scroll_up", "scroll_down"), "^O": ("fold_toggle",)},
 }
 
 TURN_RUNNING = Message("Turn running. {command} would clobber its context. ^C to cancel, or wait.")
@@ -736,6 +767,7 @@ CMD_AGENT = Message("Bare, the agent of the window you are in; with NAME, the wi
                     "conversation with NAME (window 1: a new chat).")
 CMD_WINDOW = Message("ircII's /window: bare, the windows and who started each. /window help lists every op, "
                      "/window keys every key.")
+CMD_GALLERY = Message("Open a window drawing one of everything js shows, in the theme in force; a group name shows one group.")
 CMD_FLUSH = Message("Drop all prompts queued behind the active turn.")
 CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold them all when none is folded; "
                    "open unfolds them all, close folds them all.")
@@ -823,6 +855,7 @@ COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --res
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
 COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day on this machine.", banner=False)
 COMMAND_EXPAND = Message("Print a prompt file, or an agent's whole prompt, expanded as a run sends it.", banner=False)
+COMMAND_GALLERY = Message("Print one of everything js draws, in the theme and settings in force.", banner=False)
 
 SHORT_HELP = Message(
     'js — one agent, one terminal.\n'
@@ -1911,6 +1944,86 @@ SESSIONS_ALREADY_HERE = Message("Already in that session.")
 SESSIONS_SWITCHING = Message("Switching to session {name} in {dir}")
 SESSIONS_DIR_GONE = Message("The session's directory {dir} is gone. Resuming in {cwd}.")
 SESSIONS_BRANCHED = Message("Branched {parent} at {point} into {name}")
+
+# --- The gallery (/gallery, js gallery) --------------------------------------
+
+# A group's heading, a section's under it, and the label over one sample.
+GALLERY_GROUP = Message("━━ {group} ━━ {about}", banner=False)
+GALLERY_SECTION = Message("── {title}", banner=False)
+GALLERY_ITEM = Message("{label}", banner=False)
+GALLERY_HINT = Message("PgUp/PgDn page, ^O unfolds, a group name shows one group, all shows every group, "
+                       "q closes. /fset and /set redraw it.")
+GALLERY_UNKNOWN_GROUP = Message("No gallery group {group}. Groups: {groups}")
+GALLERY_OPT_GROUPS = Message("The groups to draw, in the gallery's order; all of them by default: {groups}.")
+GALLERY_OPT_OUTPUT = Message("Write it to FILE with its colours kept, whatever FILE is; - is stdout.")
+GALLERY_OPT_WIDTH = Message("Draw it N columns wide; the terminal's width by default.")
+GALLERY_OPT_THEME = Message("Draw it in theme NAME, as fset THEME NAME would.")
+GALLERY_WROTE = Message("Gallery written to {path}: {lines} lines. less -R shows its colours.")
+GALLERY_WINDOW = Message("the gallery", banner=False)
+GALLERY_ABOUT_CONVERSATION = Message("a user line, an answer in every Markdown element, reasoning, steering",
+                                     banner=False)
+GALLERY_ABOUT_TOOLS = Message("every tool at each TOOLS_DISPLAY level, each state, folds, diffs, the kernel",
+                              banner=False)
+GALLERY_ABOUT_NOTICES = Message("every *** line: subagents, compaction, retries, usage, then every message",
+                                banner=False)
+GALLERY_ABOUT_CHROME = Message("the status bar, a split screen, the window list, the spinner, the pickers",
+                               banner=False)
+GALLERY_ABOUT_COLOURS = Message("each COLOR_* entry and palette slot drawn in itself, the display settings",
+                                banner=False)
+GALLERY_USER = Message("user lines", banner=False)
+GALLERY_ANSWER = Message("an answer, MARKDOWN on", banner=False)
+GALLERY_ANSWER_PLAIN = Message("an answer, MARKDOWN off", banner=False)
+GALLERY_REASONING = Message("reasoning at REASONING_DISPLAY {level}", banner=False)
+GALLERY_STEERED = Message("a line typed during a turn, steering it", banner=False)
+GALLERY_TOOLS_EVERY = Message("every tool at TOOLS_DISPLAY {level}", banner=False)
+GALLERY_TOOLS_STATES = Message("each state at TOOLS_DISPLAY {level}", banner=False)
+GALLERY_TOOLS_QUIET = Message("quiet calls folded to one row a tool, at TOOLS_DISPLAY 1", banner=False)
+GALLERY_TOOLS_LONG = Message("a long result folded, at TOOLS_DISPLAY {level}", banner=False)
+GALLERY_TOOLS_NONE = Message("TOOLS_DISPLAY 0 draws no exchange at all.", banner=False)
+GALLERY_KERNEL = Message("the kernel at KERNEL_VERBOSITY {verbosity}", banner=False)
+GALLERY_STATE_LIVE = Message("running, its output live", banner=False)
+GALLERY_STATE_OK = Message("ok", banner=False)
+GALLERY_STATE_FAILED = Message("failed", banner=False)
+GALLERY_STATE_TRIES = Message("failed, with tries left", banner=False)
+GALLERY_STATE_CANCELLED = Message("cancelled: the turn interrupted, its command killed", banner=False)
+GALLERY_STATE_REFUSED = Message("refused before running", banner=False)
+GALLERY_STATE_TIMED_OUT = Message("timed out", banner=False)
+GALLERY_STATE_HANDLE = Message("still running: a handle back", banner=False)
+GALLERY_STATE_MALFORMED = Message("arguments that are not JSON", banner=False)
+GALLERY_STATE_IMAGE = Message("an image result", banner=False)
+GALLERY_STATE_AGENT = Message("a subagent call still running", banner=False)
+GALLERY_KINDS = Message("*** lines: info, warning, error", banner=False)
+GALLERY_RUN_LINE = Message("the run line", banner=False)
+GALLERY_SUBAGENTS = Message("subagents starting and ending", banner=False)
+GALLERY_COMPACTION = Message("compaction", banner=False)
+GALLERY_NETWORK = Message("retries and the network", banner=False)
+GALLERY_NET_LEVEL = Message("lines NET_DISPLAY {level} and up shows", banner=False)
+GALLERY_RETRIES = Message("retries, a repeated outage folded into one line, a recovery", banner=False)
+GALLERY_USAGE = Message("usage", banner=False)
+GALLERY_CONTINUE = Message("the Continue and Resume lines", banner=False)
+GALLERY_BACKGROUND = Message("a background task's result arriving", banner=False)
+GALLERY_ENTRIES = Message("message format samples: {section}", banner=False)
+GALLERY_STATUS = Message("the status bar and the input line", banner=False)
+GALLERY_BAR_IDLE = Message("idle", banner=False)
+GALLERY_BAR_TURN = Message("a turn streaming", banner=False)
+GALLERY_BAR_TOOL = Message("tools running", banner=False)
+GALLERY_BAR_COMPACTING = Message("compacting", banner=False)
+GALLERY_BAR_FIRST_BYTE = Message("waiting for the first byte", banner=False)
+GALLERY_BAR_RETRY = Message("waiting to retry", banner=False)
+GALLERY_BAR_WINDOWS = Message("in window 2, window 3 with output not seen", banner=False)
+GALLERY_BAR_WARM = Message("idle, the cache kept warm, a session spend", banner=False)
+GALLERY_BAR_NARROW = Message("too narrow for every field", banner=False)
+GALLERY_SPINNER = Message("the spinner, SPINNER_FRAMES", banner=False)
+GALLERY_SPLIT = Message("a split screen: three windows, two on screen", banner=False)
+GALLERY_WINDOW_LIST = Message("/window list", banner=False)
+GALLERY_PICKER_SKILLS = Message("the skill picker, /skills", banner=False)
+GALLERY_PICKER_MODELS = Message("the model picker, /pick-model", banner=False)
+GALLERY_PICKER_SESSIONS = Message("the session picker, /session", banner=False)
+GALLERY_THEME = Message("THEME {theme}  CODE_STYLE {style}  HOST_COLOR {host}", banner=False)
+GALLERY_ROLES = Message("COLOR_* entries", banner=False)
+GALLERY_PALETTE = Message("palette slots", banner=False)
+GALLERY_UNSET = Message("the terminal's own", banner=False)
+GALLERY_SETTINGS = Message("the display settings this is drawn under", banner=False)
 
 # --- The commit helper ---------------------------------------------------------
 

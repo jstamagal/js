@@ -903,7 +903,8 @@ SPINNER_FRAMES
 
 SCROLLBACK_LINES_MAX
     Lines the full-screen view keeps in scrollback, counted with folds closed.
-    An open fold adds its extra lines. 0 keeps the whole scrollback.
+    An open fold adds its extra lines. 0 keeps the whole scrollback. The /gallery
+    window keeps every line.
 
 SCREEN_REDRAWS_MAX
     Times a second the full-screen view redraws at most, however fast text

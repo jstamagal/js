@@ -36,7 +36,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
-import sys
 import time
 import weakref
 from collections.abc import Awaitable, Callable
@@ -137,14 +136,8 @@ class SubagentWindow(_Launched):
     def telemetry(self, debug_log: Any) -> Any:
         """A Telemetry whose answer, reasoning and tool exchanges draw in this window."""
 
-        loop, app, scrollback = self._owner.loop, self._owner.app, self.scrollback
-        out = screen._ScreenStdout(loop, scrollback, sys.__stdout__)
-        telemetry = runtime.Telemetry(debug_log=debug_log)
-        telemetry.reasoning_factory = lambda level: screen.ScreenReasoningDisplay(loop, scrollback, level)
-        telemetry.display_factory = lambda markdown: screen.reply_display(
-            loop, scrollback, app, markdown, out.write, out.flush)
-        telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
-        return telemetry
+        return screen.drawing_into(runtime.Telemetry(debug_log=debug_log), self._owner.loop, self.scrollback,
+                                   self._owner.app)
 
     @contextlib.contextmanager
     def writing(self):
@@ -186,6 +179,14 @@ class SubagentWindow(_Launched):
 
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
+
+    def state(self) -> str:
+        """What the window list says of it: running, new or finished."""
+        if self.busy():
+            return msgs.WINDOW_STATE_RUNNING.words()
+        if self.fresh:
+            return msgs.WINDOW_STATE_NEW.words()
+        return msgs.WINDOW_STATE_FINISHED.words()
 
     def send(self, text: str) -> None:
         """A line typed in the window: queued while a turn runs, else a new
@@ -322,7 +323,7 @@ class SubagentWindows:
         for number in self.windows.numbers():
             view = self.windows.view(number)
             owner = view.owner
-            if owner is None or number in self.windows.visible or view.name or not owner.ended_here():
+            if not isinstance(owner, SubagentWindow) or number in self.windows.visible or view.name or not owner.ended_here():
                 continue
             found.append(owner)
         return sorted(found, key=lambda owner: (owner.view.active, owner.ended))
@@ -339,7 +340,7 @@ class SubagentWindows:
         """Close every window whose agent has ended, on screen and named
         ones too; how many it closed."""
         ended = [view.owner for view in map(self.windows.view, self.windows.numbers())
-                 if view.owner is not None and view.owner.ended_here()]
+                 if isinstance(view.owner, SubagentWindow) and view.owner.ended_here()]
         for owner in ended:
             self.windows.close(owner.number)
         return len(ended)
@@ -362,12 +363,12 @@ class SubagentWindows:
             self.windows.close(owner.number)
 
     def _left(self, view: screen.View) -> None:
-        if view.owner is not None:
+        if isinstance(view.owner, SubagentWindow):
             self.settle(view.owner)
 
     def _closed(self, view: screen.View) -> None:
         owner = view.owner
-        if owner is None or (owner.launch is None and owner.ended is None):
+        if not isinstance(owner, SubagentWindow) or (owner.launch is None and owner.ended is None):
             return
         keep = max(1, self.windows.limit())
         self.closed_windows = [owner, *(kept for kept in self.closed_windows if kept is not owner)][:keep]
@@ -424,6 +425,8 @@ class SubagentWindows:
         view = self.windows.view(number)
         if view is None or view.owner is None:
             return msgs.NO_SUCH_WINDOW.said(number=number)
+        if not isinstance(view.owner, SubagentWindow):
+            return msgs.WINDOW_RUNS_NO_AGENT.said(number=number, what=view.owner.state())
         if view.owner.busy():
             return msgs.WINDOW_AGENT_BUSY.said(number=number, agent=view.owner.agent)
         owner = view.owner
@@ -454,7 +457,7 @@ class SubagentWindows:
         return None
 
     def _parent_number(self, view: screen.View) -> int | None:
-        if view.owner is None:
+        if not isinstance(view.owner, SubagentWindow):
             return None
         parent = self._shown_parent(view.owner)
         return parent.number if parent is not None else 1
@@ -475,6 +478,9 @@ class SubagentWindows:
             busy = bool(getattr(self.supervisor, "turn_active", lambda: False)())
             state = msgs.WINDOW_STATE_RUNNING.words(elapsed="").strip() if busy else msgs.WINDOW_STATE_IDLE.words()
             who = msgs.WINDOW_MAIN.words()
+        elif not isinstance(owner, SubagentWindow):
+            who = owner.state()
+            state = ""
         else:
             who = owner.who()
             task = owner.label()

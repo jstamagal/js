@@ -227,6 +227,11 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
         msgs.set_banner(str(settings.knob(state.settings, "BANNER")))
     for out in result.lines:
         print(out)
+    if result.changed:
+        from . import gallery
+
+        # An open gallery shows what the change looks like.
+        gallery.redraw(state)
     if result.error:
         return result.error
     if any(key.startswith("CONTEXT_SIZE") for key in keys):
