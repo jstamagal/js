@@ -39,7 +39,6 @@ class PromptSpec:
     secondary_model: str = ""    # backup model — reserved for a future (non-config) selection flag
     reasoning_effort: str | None = None  # child thinking default; None inherits parent/provider default
     max_output_tokens: int | None = None  # agent-default per-call cap from agent.yaml; None = provider/metadata default
-    skills: tuple[str, ...] = ()  # agent.yaml `skills:` entries, family:name or family:*
     # The assembled prompt files before directive expansion. `system` is what the
     # model is sent; for a spec that was never expanded the two are equal.
     source: str = ""
@@ -93,7 +92,7 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
     return tuple(AgentExchange(number, **numbered[number]) for number in sorted(numbered))
 
 
-_MANIFEST_KEYS = ("model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools", "skills", "models", "aliases")
+_MANIFEST_KEYS = ("model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools", "models", "aliases")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
@@ -124,20 +123,6 @@ def _refuse_legacy_manifest(md_files: list[Path]) -> None:
             and path.read_text(encoding="utf-8-sig").startswith("---")
         ):
             raise ValueError(msgs.AGENT_MANIFEST_FRONTMATTER_IN_IS_NO_LONGER_READ.format(path=path, _MIGRATE_HINT=_MIGRATE_HINT))
-
-
-def _coerce_skills(path: Path, raw: Any) -> tuple[str, ...]:
-    if raw is None:
-        return ()
-    if not isinstance(raw, list):
-        raise ValueError(msgs.AGENT_MANIFEST_SKILLS_IN_MUST_BE_A_LIST_OF.format(path=path))
-    out: list[str] = []
-    for item in raw:
-        family, sep, name = str(item).strip().partition(":") if isinstance(item, str) else ("", "", "")
-        if not sep or not family.strip() or not name.strip():
-            raise ValueError(msgs.AGENT_MANIFEST_SKILLS_ENTRY_IN_IS_NOT_FAMILY_NAME.format(item=item, path=path))
-        out.append(item.strip())
-    return tuple(out)
 
 
 def _frontmatter_source(path: Path, text: str) -> tuple[str, str]:
@@ -276,7 +261,6 @@ def load_agent_manifest(manifest_path: Path) -> PromptSpec:
         secondary_model=str(manifest.get("secondary_model") or "").strip(),
         reasoning_effort=model_profiles.coerce_reasoning_effort(manifest_path, manifest.get("reasoning")),
         max_output_tokens=_coerce_max_tokens(manifest_path, manifest.get("max_tokens")),
-        skills=_coerce_skills(manifest_path, manifest.get("skills")),
         models=model_profiles.parse_profiles(manifest.get("models"), f"{manifest_path} models"),
     )
 

@@ -1433,15 +1433,14 @@ PROVIDER_NOT_CONFIGURED = Message(
 
 # tools.yaml and tool-chain entries that cannot be resolved: exception text.
 POLICY_UNREADABLE = Message("{path}: tools.yaml not read: {error}")
-POLICY_NOT_A_MAPPING = Message("{path}: tools.yaml must be a mapping of tags, ban and skills.")
-POLICY_UNKNOWN_KEYS = Message("{path}: unknown keys {keys}. Allowed: tags, ban, skills.")
+POLICY_NOT_A_MAPPING = Message("{path}: tools.yaml must be a mapping of tags and ban.")
+POLICY_UNKNOWN_KEYS = Message("{path}: unknown keys {keys}. Allowed: tags, ban.")
 POLICY_TAGS_NOT_A_MAPPING = Message("{path}: tags must map a tag name to a list of entries.")
 POLICY_TAG_NAME_EMPTY = Message("{path}: tag name {name!r} must be a non-empty string.")
 POLICY_TAG_INTRINSIC = Message("{path}: tag {name!r} is intrinsic and cannot be redefined.")
 POLICY_TAG_NOT_A_LIST = Message("{path}: tags.{name} must be a list of noun:modifier entries.")
 POLICY_BAN_NOT_A_MAPPING = Message("{path}: ban must map a tool name to a list of argument patterns.")
 POLICY_BAN_NOT_A_LIST = Message("{path}: ban.{tool} must be a list of non-empty strings.")
-POLICY_SKILLS_NOT_A_LIST = Message("{path}: skills must be a list of family:name strings.")
 POLICY_ENTRY_NOT_A_STRING = Message("{where}: tool entry {entry!r} must be a string like read:eager.")
 POLICY_ENTRY_SHAPE = Message("{where}: tool entry {entry!r} is not noun:modifier, e.g. read:eager, shell:ban, tag:NAME.")
 POLICY_TAG_MODIFIER = Message("{where}: tool entry {entry!r}: only an intrinsic tag takes a modifier.")
@@ -2021,10 +2020,6 @@ AGENT_MANIFEST_YAML_MANIFEST_IN_MUST_BE_A_MAPPING = "YAML manifest in {path} mus
 AGENT_MANIFEST_IS_NO_LONGER_READ = "{legacy} is no longer read; {_MIGRATE_HINT}"
 
 AGENT_MANIFEST_FRONTMATTER_IN_IS_NO_LONGER_READ = "frontmatter in {path} is no longer read; {_MIGRATE_HINT}"
-
-AGENT_MANIFEST_SKILLS_IN_MUST_BE_A_LIST_OF = "skills in {path} must be a list of family:name entries"
-
-AGENT_MANIFEST_SKILLS_ENTRY_IN_IS_NOT_FAMILY_NAME = "skills entry {item!r} in {path} is not family:name or family:*"
 
 AGENT_MANIFEST_FRONTMATTER_IN_IS_MISSING_A_CLOSING = "frontmatter in {path} is missing a closing ---"
 
