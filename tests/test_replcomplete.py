@@ -153,6 +153,14 @@ def test_path_like_token_routes_to_filesystem(tmp_path):
     assert cands == [str(tmp_path / "alpha.txt")]
 
 
+def test_a_path_that_opens_the_line_completes_without_the_at_prefix(tmp_path):
+    (tmp_path / "alpha.txt").write_text("x", encoding="utf-8")
+    cands, n = _completer().candidates(str(tmp_path / "al"))
+    assert cands == [str(tmp_path / "alpha.txt")]
+    assert n == len(str(tmp_path / "al"))
+    assert "/set" in _completer().candidates("/se")[0]
+
+
 def test_at_path_preserves_at_prefix(tmp_path):
     (tmp_path / "notes.md").write_text("x", encoding="utf-8")
     token = "@" + str(tmp_path / "no")

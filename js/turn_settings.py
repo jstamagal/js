@@ -194,6 +194,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("deepseek_reasoning_tokens_max", "DEEPSEEK_REASONING_TOKENS_MAX", integer),
     TurnSetting("anthropic_output_tokens_max", "ANTHROPIC_OUTPUT_TOKENS_MAX", integer),
     TurnSetting("template_kwargs", "TEMPLATE_KWARGS", optional_text),
+    TurnSetting("attachment_inline_max", "ATTACHMENT_INLINE_MAX", integer),
     TurnSetting("compaction_consecutive_max", "COMPACTION_CONSECUTIVE_MAX", integer),
     TurnSetting("compaction_summary_request_tokens_max", "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX", integer),
     TurnSetting("compaction_hint_timeout", "COMPACTION_HINT_TIMEOUT", integer),

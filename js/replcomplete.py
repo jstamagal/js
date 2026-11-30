@@ -157,7 +157,11 @@ class JsCompleter(Completer):
         before = text_before_cursor[: len(text_before_cursor) - len(token)]
         table = self._commands()
         if before.strip() == "":  # nothing but whitespace before -> first word
-            return command_candidates(token, table, self._bare_words, command_prefix=self._command_prefix), len(token)
+            found = command_candidates(token, table, self._bare_words, command_prefix=self._command_prefix)
+            if not found and looks_like_path(token):
+                # A line may open with a path (`~/notes.md what is this`).
+                found = path_candidates(token)
+            return found, len(token)
         words = before.split()
         head = words[0].removeprefix(self._command_prefix).lower()
         paths = (self._path_completion(token) if self._path_completion is not None

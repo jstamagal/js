@@ -358,6 +358,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("COMPACTION_REATTACH_FILE_TOKENS_MAX", "int", group="compaction"),
     SettingSpec("COMPACTION_CHARS_PER_TOKEN", "float", group="compaction"),
     SettingSpec("ATTACHMENT_CONTEXT_MAX", "float", group="compaction"),
+    SettingSpec("ATTACHMENT_INLINE_MAX", "int", group="compaction"),
     SettingSpec("COMPACTION_EXTERNAL_MODEL", "str", group="compaction"),
     SettingSpec("COMPACTION_SUMMARY_TOKENS_MAX", "int", group="compaction"),
     SettingSpec("COMPACTION_SUMMARY_RESULT_CHARS_MAX", "int", group="compaction"),

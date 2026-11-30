@@ -757,6 +757,8 @@ cat img.png | js -p "describe this" -f -
 
 `-f`/`--file` is repeatable; `-f -` reads bytes from stdin. In the REPL, attach
 with an `@path` token in your line (quote spaces: `@"my file.png"`).
+Tab also completes paths at the start of the line, so you can mention a path
+in the prompt without attaching it.
 
 In the REPL, **Ctrl-V** pastes the image on the clipboard: `[image #N]` goes in
 the line at the cursor, and the image is sent with the line like an `@path`
@@ -771,13 +773,14 @@ on the Linux console, the key prints one line and the input line stays as it
 was. Placeholders count up for the whole run, so a line recalled from history
 still carries its image.
 
-- Text files inline into the prompt when they fit. The files of one message
-  share `ATTACHMENT_CONTEXT_MAX` (half by default) of the context left before
-  compaction starts. When a REPL `@path` exceeds the remaining attachment room,
-  js reports it and sends the file's path and size so the model can read
-  relevant portions with file tools or ask for an excerpt. That reference leaves
-  room for other files in the message. Headless text attachments are truncated
-  to fit and named on stderr.
+- Disk text files larger than `ATTACHMENT_INLINE_MAX` (65536 bytes by default)
+  become references. The files of one message also share
+  `ATTACHMENT_CONTEXT_MAX` (half by default) of the context left before
+  compaction starts. A REPL `@path` beyond the remaining room becomes a reference
+  as well. References give the model the path and size so it can read relevant
+  portions or ask for an excerpt, and leave room for other attachments.
+  Headless text within the per-file limit is truncated to fit the remaining
+  room and named on stderr.
 - Images attach as vision input when the active model supports vision; otherwise
   you get a note that vision is off and the bytes are not sent.
 - Other binaries that fit the attachment room get a short descriptor (path,
