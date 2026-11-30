@@ -1,0 +1,473 @@
+# JS Mark: the js benchmark
+
+The spec below is the owner's definition, copied in whole: its names,
+structure and formulas are fixed, and a problem with one is reported rather
+than changed. The implementation is `bench/jsmark` (`just jsmark`); how it is
+built, what it writes and what it could not build as written come after the
+spec.
+
+## The spec
+
+This replaces snap-spec.md. It is the definition the eval rig implements.
+Names, structure and formulas are fixed; report a problem with one rather
+than changing it.
+
+### The idea
+
+A mark is one part of js, blasted with every single thing that part can do.
+Not a chosen sample: every function, every command, every option, every
+mode, every refusal, each fired with real data, and timed. Change anything in
+that part and its mark moves.
+
+The cases are enumerated from js itself (the keymap, the command tables, the
+tool registry and each tool's schema, the task tool's actions, the argument
+parser, the inline subsystems). A test fails when something that part can do
+has no case, so a new key, command, tool, parameter or flag is covered the
+day it is added.
+
+### The marks
+
+#### REPL Mark
+The real REPL in the eval terminal, blasted with everything that happens in
+REPL mode:
+- every key binding in the keymap, and typing;
+- every slash command, with every op and every kind of argument it takes
+  (`/window` and each of its ops, `/set` and `/fset` showing, setting,
+  clearing and listing, `/agents`, `/help` on everything, and the rest);
+- everything the screen draws: an answer in every markdown element,
+  reasoning, each tool's exchange at each display level and in each state,
+  every kind of notice, the status bar's states, pickers;
+- folding, paging, scrolling, resizing, switching and splitting windows.
+The whole blast runs three times: with js idle, with js hammered (16
+scripted subagents streaming and running tools), and deep in a chat 100
+times the standard length. Time for a case: key in to frame out, taken as
+(p50 + p95) / 2.
+
+#### Tool Mark
+The tools themselves, called directly with no model, blasted with every way
+each can be used:
+- every tool in the registry;
+- for each, every parameter, every mode and every combination that changes
+  what the tool does. For `read`: a whole text file small and large, a line
+  range, a byte range, both together, very long lines, no line breaks, a
+  PDF, an image, a notebook, with and without line numbers, the same lines
+  read again, a file too large to read whole, a path that does not exist;
+- every refusal and error path;
+- real data through each: files from 1 KB to tens of megabytes, results
+  that hit the caps and spill, parallel batches of read-only calls.
+Time for a case: call to result. The whole mark runs in a few seconds.
+
+#### Agent Mark
+Subagents, with a scripted model, blasted with every action and shape:
+- one worker, 8, 32; nested to the depth limit; foreground and background;
+- every task action: run, list, poll, wait, send, pause, resume, kill, on a
+  worker, on a task and on a subtree;
+- agent-named tools; a worker that fails; a worker that is refused.
+Time for a case: action to its completion or acknowledgement, with the model
+time taken out.
+
+#### CLI Mark
+The command line, blasted with every way js is started and every command:
+- `-p`, pipes, `--json`, `--json-stream`, with a scripted model: start to
+  answer, with the model time taken out;
+- every flag and every `js` command, each against a prepared home (the
+  listings, `js expand`, `js migrate --dry-run`, `js init`, `js rotate`,
+  `js demo`, and the rest);
+- starting the REPL to its first prompt; resuming a standard chat and a deep
+  one.
+
+#### Prompt Mark
+Prompt assembly, blasted with every form:
+- every inline directive and subsystem, inline and fenced, every built-in
+  variable, every escape, a failing directive, a missing file;
+- loading an agent across layers, a nested agent, model profiles, message
+  files and control words, benchmark files.
+
+### Tests: what each mark is made of
+
+A mark on its own is too coarse to work on, so every mark is made of named
+tests, the way a CPU mark is made of integer math, compression and the rest.
+Every test has its own score, printed in the scorecard and targetable alone.
+The levels are: JS Mark, marks, tests, cases.
+
+A test's score is the geometric mean of its cases. A mark is the geometric
+mean of its tests (not of all its cases, so a test with many cases does not
+outweigh one with few).
+
+#### REPL Mark tests
+Each runs idle, hammered and deep; the test's score is the geometric mean of
+the three, and the scorecard shows the three beside it.
+
+| Test | Cases |
+|---|---|
+| Typing | characters appearing at typing speed |
+| Typing burst | a fast burst of characters; a held key |
+| Cursor | every cursor movement key: character, word, line, start, end |
+| Deleting | backspace, delete, kill word, kill line, yank |
+| Multi-line input | a prompt of many lines: newline, moving between lines, growing the input box |
+| Ex line | the vi `:` line and every editing-mode key |
+| Paste | bracketed paste of a line, a page and a very large block |
+| Image paste | an image pasted from the clipboard into the prompt |
+| Attach | `@path` and `-f` style attachments typed in a prompt |
+| Completion: commands | Tab on slash commands and their ops |
+| Completion: settings | Tab on setting and fset names and on their values |
+| Completion: names | Tab on paths, agents, models, sessions, skills |
+| History recall | previous and next prompt, through a long history |
+| History search | searching the prompt history |
+| Submit | Enter to the prompt being accepted and the turn starting |
+| Steering | a line typed while a turn runs, queued and delivered |
+| Interrupt | Esc and Ctrl-C on a running turn, a running tool, a streaming answer |
+| Help | /help on its own and on every command, setting and fset entry |
+| Settings | /set, /show, /save: showing one, setting, clearing, wildcard listing |
+| Fset and themes | /fset on every kind of entry, switching THEME and CODE_STYLE |
+| Session commands | /session, /name, /reset, /wipe, /turns, /cost, /copy |
+| Compaction | /compact in each form, and automatic compaction arriving |
+| Model commands | /model, /models, /provider, /baseurl, /apikey, /login, /logout |
+| Agent commands | /agent, /persona, /tools, /skill, /skills |
+| Job commands | /jobs, /cancel, /flush |
+| Shell commands | /cd, /add, /drop, /exec, /alias, /on |
+| Demo | /demo opened on each group, redrawn by a setting change, closed |
+| Window open and close | new, kill, kill_others, kill_finished, reopen |
+| Window switching | next, previous, back, goto, by number and by name |
+| Window splits | show, hide, hide_others, swap, grow, shrink, size, balance |
+| Window list | list, name, number, move, the overview with 32 windows |
+| Many windows | switching and listing with 100 windows open |
+| Fold reasoning | fold and unfold of reasoning blocks |
+| Fold results | fold and unfold of tool exchanges and long results |
+| Paging | page up and page down through the scrollback |
+| Scrolling | line scroll, jump to top, jump to bottom |
+| Resize | the terminal made smaller, larger, very narrow, very short |
+| Answer text | a streamed answer of plain paragraphs, at 20 and 100 chunks per second |
+| Answer structure | headings, lists, quotes, links, rules arriving in chunks |
+| Answer tables | narrow and wide tables arriving in chunks |
+| Answer code | fenced code with and without a language arriving in chunks |
+| Reasoning | streamed reasoning at each REASONING_DISPLAY level |
+| File tool rows | read, write, patch, search exchanges at each TOOLS_DISPLAY level |
+| Shell rows | a shell command with live output, a handle, a long result |
+| Kernel rows | a kernel cell with code, output, an error, at each KERNEL_VERBOSITY |
+| Tool row states | ok, an answer of no, failed, cancelled, refused, timed out |
+| Diffs | patch diffs small and large |
+| Images | an image result and an attached image drawn |
+| Notices | every kind of notice and message line arriving |
+| Subagent notices | start and end lines for 1, 8 and 32 subagents |
+| Status bar | every status bar state and the spinner |
+| Pickers | the session, model and skill pickers opened, moved through, closed |
+| Agents view | the agents pane opened, updating with 32 agents, acted on, closed |
+| Startup view | the banner, and a resumed chat being redrawn |
+
+#### Tool Mark tests
+One test per tool in the registry, named for the tool (Read, Write, Patch,
+Search, Remove, Undo, Shell, Kernel, Toolbox, Fetch, Browse, LSP, Notebook,
+Plan, Skill, Tool discovery, and every other one the registry holds), each
+covering every way that tool can be used as described above. Plus:
+
+| Test | Cases |
+|---|---|
+| Batches | read-only calls in parallel at every width up to PARALLEL_TOOLS_MAX; mixed batches |
+| Results | results at every size across the caps: inline, previewed, spilled to a file |
+| Refusals | every tool's refusal and error paths |
+
+#### Agent Mark tests
+
+| Test | Cases |
+|---|---|
+| Start | 1, 8 and 32 workers started; time to each one's first request |
+| Nesting | workers starting workers to the depth limit; the tree and children caps |
+| Background | background tasks, their results delivered |
+| Watching | list and poll on a worker, a task, a subtree, with 32 running |
+| Steering | send to a running worker, to a task, to a finished worker |
+| Pausing | pause and resume of a worker and a subtree |
+| Stopping | kill of a worker, a task, a subtree |
+
+#### CLI Mark tests
+
+| Test | Cases |
+|---|---|
+| Print | `-p` in every form: text, stdin, files attached, with each run option |
+| JSON | `--json` and `--json-stream` runs |
+| Listings | every `--list-*` in text and JSON, with every filter |
+| Commands | every `js` command with every option |
+| Start | the REPL to its first prompt, on an empty and on a full home |
+| Resume | resuming a standard chat and a deep chat, by name, by key and by `--last` |
+| Sessions | saving, listing, searching, renaming, compacting a chat |
+
+#### Prompt Mark tests
+
+| Test | Cases |
+|---|---|
+| Variables | every built-in variable and environment form, every escape |
+| Includes | file includes: present, missing, large |
+| Shell | sh and bash inlines, inline and fenced, succeeding and failing |
+| Code | python, node and c inlines |
+| Agents | loading an agent across layers, nested, with model profiles |
+| Messages | message files, fabricated turns, control words, benchmark files |
+
+### Scoring
+
+Each case has a reference time: what that case took at the reference commit
+on the reference machine, recorded once in a file in the repo.
+
+    case score = 100 * reference time / measured time
+
+A test is the geometric mean of its cases' scores and a mark is the geometric
+mean of its tests' scores, so no single fast case can hide a slow one. 100
+means "as fast as the reference". 400 means four times as fast.
+
+A case that produces the wrong result (the tool's output, the screen's
+content, the command's exit and output are checked against what is expected)
+scores 0, is named, and voids its mark: the mark prints VOID and why.
+
+JS Mark is the weighted geometric mean of the marks:
+
+| Mark | Weight |
+|---|---|
+| REPL Mark | 0.35 |
+| Tool Mark | 0.25 |
+| Agent Mark | 0.15 |
+| CLI Mark | 0.15 |
+| Prompt Mark | 0.10 |
+
+A void mark voids JS Mark.
+
+### Machine profiles
+
+The condition dials (cores, CPU quota, disk throughput, GPU or software
+rendering, terminal size) are not marks. A named profile sets them for a
+whole run and every mark is taken under it; the scorecard states the
+profile. Two profiles ship: `full` (the machine as it is) and `lowend` (one
+core at 50% quota, disk at 5 MB/s, software rendering). Reference times are
+recorded under `full`.
+
+### Running and reporting
+
+- One mark alone (`--mark tool`) or one test alone (`--test tool.read`,
+  `--test repl.folding`), with a target (`--test tool.read --target 400`
+  exits 0 only when met), a profile (`--profile lowend`), a saved baseline
+  and a comparison against it that shows each mark's change.
+- Tool Mark and Prompt Mark finish in seconds; any single mark in about two
+  minutes.
+- A mark prints as `Tool Mark 143 ±2`: the mean of 5 runs and their
+  standard deviation; a change within twice the spread is labelled noise.
+- Under each mark: every test with its score and spread (REPL tests with
+  their idle, hammered and deep scores), and under each test its lowest-
+  scoring cases with their time and reference time, since those are what to
+  work on.
+- The scorecard states the commit, the machine, the profile and the
+  reference it was scored against.
+
+## The implementation
+
+### Running it
+
+    just jsmark                                   # every mark, 5 runs, profile full
+    just jsmark --mark tool                       # one mark
+    just jsmark --test tool.read --target 400     # one test; exit 0 only when it scores 400 or more
+    just jsmark --test repl.folding               # both folding tests (a spec name for a group)
+    just jsmark --profile lowend                  # one core at 50%, disk at 5 MB/s, software rendering
+    just jsmark --commit B --against A            # measure A, then B, and compare them
+    just jsmark --save-baseline before            # keep this run's scorecard as a baseline
+    just jsmark --baseline before                 # compare this run against it
+    just jsmark --record-reference                # write each case's time as its reference
+    just jsmark --list                            # each mark's tests and case counts
+    just jsmark --gaps                            # what js can do that no case fires
+    just jsmark --probe                           # which profile dials work on this box
+    just jsmark --backend evalterm                # use the eval terminal for REPL Mark
+    just jsmark --condition idle                  # REPL Mark under one condition only
+
+### Where the code is
+
+`bench/jsmark/run.py` is the runner. The package `bench/jsmark/jsmark/` holds:
+
+| module | what |
+|---|---|
+| `score.py` | the arithmetic: case time, case score, geometric means, void, spread, noise |
+| `results.py` | the results directory, the reference file, baselines, the scorecard as data |
+| `report.py` | the scorecard and the comparison as text |
+| `cases.py` | a case and how the child samples it |
+| `child.py` | one run of Tool, Prompt or Agent Mark inside the js under test |
+| `marks/*.py` | each mark: its cases, its listing (what js can do) and its `gaps()` |
+| `complete.py` | Tool Mark's completeness rules |
+| `model.py` | the scripted model: an OpenAI-compatible server driven by `jsmark:` directives |
+| `launch.py` | js's own entry point with the search APIs and models.dev pointed at stand-ins |
+| `standins.py` | the stand-in web service, LSP server and Jev client |
+| `terminal.py` | the pty and eval-terminal backends REPL Mark drives |
+| `homes.py`, `data.py`, `chat.py` | the homes, files and chats the cases run against |
+| `profiles.py` | the machine profiles, as systemd scopes |
+
+### The js under test
+
+`--commit REV` exports that commit with `git archive` into
+`bench/jsmark/results/trees/<sha>`, so no worktree is registered; `--js-root
+DIR` names a checkout; with neither it is this checkout. The runner puts that
+root first on `sys.path` before importing js, so the enumeration of keys,
+commands, parsers and settings reads the js under test. `--against` measures
+the other commit in a process of its own (`run.py --commit A --json`) for the
+same reason.
+
+Every js process gets a home the benchmark builds, a private `HOME` with a git
+identity, and none of the caller's `JS_*` variables. js runs in a work directory
+outside any repository (`~/.cache/jsmark/work/<run>`, or `JSMARK_WORK`), linked
+from the run's results directory, so it never takes the bench checkout as its
+project and reads no `AGENTS.md` or `.js/` from it. Nothing reads or writes the
+operator's own js home.
+
+### Time
+
+A case's time in a run is (p50 + p95) / 2 of its samples. The spec gives that
+rule for REPL Mark; it is used for every mark. Model time is taken out with the
+scripted model's request log: each request is one line with its arrival and
+the end of its stream (CLOCK_MONOTONIC), and the union of the requests
+overlapping a case is subtracted. Each CLI Mark case slot has a model of its
+own, so its log holds only that case's requests. REPL Mark subtracts only the
+conversation's own requests (`agent: main`); the hammered condition's workers
+and a case's subagents are js's work going on meanwhile.
+
+REPL Mark times key in to frame out. On the pty backend that is the key
+written to the bytes after which the screen (pyte) shows the effect. On the
+eval terminal it is the key's `key_in` record to the `commit` of the frame
+whose dump first showed the effect, both from foot's timeline.
+
+A sample that is not a positive time is a wrong result, because a check that
+held before its key or a wait shorter than its model time cannot time
+anything. So is a case that produced no samples.
+
+### Checks
+
+A case whose result is wrong scores 0, is named, and voids its mark. Tool
+Mark checks each tool's output. CLI Mark checks the exit code and the output.
+Prompt Mark checks the expanded text, and Agent Mark checks each action's
+result. A REPL case checks the screen: what a command draws above the input
+(Enter clearing the line is not an effect), the input line for editing keys,
+and the cursor for movement. Each sample of a turn waits for a token of its own
+(`tag=uNNNN`, which the scripted model puts in its answer), so a later sample
+never finds an earlier one's text. Each timed command line is preceded by an
+untimed marker line, so an output that fills the screen the way the previous
+sample's did still reads as new. A timed command line must start at the
+prompt: one typed into a picker left open is wrong. After a wrong case the
+prompt is brought back, or the session is restarted, so one case cannot spoil
+the next.
+
+A turn is over when the prompt is drawn and the status bar's spinner has
+stopped. Under the hammered condition the workers keep the spinner going, so
+that wait is short and each case syncs on its own check; each hammered case
+also needs a hammer worker's request to have reached the scripted model during
+it, or it is wrong.
+
+A case runs from a state its key or command changes: enough windows for
+`Ctrl-W N`, a hidden window with a worker still streaming for `Ctrl-W +`, two
+windows with rows of output for the split ops, and scrollback for paging. A
+`/window` op that draws nothing (`name`) is timed to the prompt back and then
+checked in `/window list`. Every window case ends with the main conversation
+alone on screen, and `/window agent` runs in a window of its own, since it sets
+the current window's agent.
+
+### Scoring and the reference
+
+`bench/jsmark/reference.json` holds each case's reference time (a REPL case's
+key is `id@condition`), and the commit, machine, profile and run count it was
+recorded from. A reference is one commit. `--record-reference` refuses to run
+off profile `full`, with fewer than 5 runs, without all three REPL conditions,
+or when the js under test or the bench checkout has uncommitted changes. A run
+of every mark replaces the file, and a partial run can only add cases to a file
+of the same commit. The reference names its backend: REPL Mark is scored only
+on the backend its times were taken on (the eval terminal waits for a frame,
+the pty for bytes). JS Mark defaults to the reference's backend, or to a pty
+before the reference is recorded. Changing the reference's REPL backend
+requires a full run. `JSMARK_REFERENCE` names another file, for a trial
+reference that is not the recorded one.
+
+The reference is recorded on yoda, from integration, on the eval terminal,
+with nothing else running:
+
+    just jsmark --commit origin/integration --backend evalterm --record-reference
+
+A case with no reference is timed and listed as "without a reference". A test
+with such a case is not scored, and neither is its mark or JS Mark: a score
+over part of a test's cases is not that test's score. `--target` fails when the
+score it names is missing.
+
+### Conditions (REPL Mark)
+
+- idle: js at its prompt.
+- hammered: 16 scripted workers started with the task tool before the first
+  case, each streaming 20 chunks a second and running a shell call every
+  round, for longer than the session lasts. The session ends them when js
+  exits.
+- deep: js resumed on the deep chat, the standard chat 100 times over
+  (`chat.py`).
+
+### Completeness
+
+Each mark's listing is what the js under test can do, read from js itself:
+the registry and each tool's schema, the keymap (`keys.ACTIONS`), the REPL
+command table, `/window` ops, the settings registry and `/fset` entries, each
+command's completion kind, the main parser and each `js` command's parser,
+the task tool's actions, and the inline subsystems, variables, escapes and
+control words. Next to it is what each case covers. `gaps()` lists everything
+no case fires. `just jsmark --gaps` prints the gaps, and
+`tests/test_jsmark_complete.py` fails on any; it also checks that a listing
+missing a case reports it. `tests/test_jsmark_score.py` pins the arithmetic.
+
+### Profiles
+
+`full` is the machine as it is. `lowend` runs every js process in a transient
+`systemd-run --user` scope: one core (`AllowedCPUs`) at a 50% quota
+(`CPUQuota`), with read and write bandwidth at 5 MB/s on the block device the
+work directory is on, and pixman as the eval terminal's compositor renderer.
+The scripted model and the stand-ins run outside the scope, on the cores js is
+not given. `--probe` says which dials take effect on this box. Under a profile
+that limits cores, CLI Mark runs its cases one at a time.
+
+### Results
+
+Every run writes `bench/jsmark/results/<run-id>/` (gitignored):
+
+    rig.jsonl                    the live log: one JSON object per line
+    scorecard.json               the final scorecard, with every case
+    scorecard.txt                the scorecard as printed
+    runs/<mark>-<n>.jsonl        each child run's raw samples
+    cells/repl-<condition>-<n>/  REPL Mark: timeline.jsonl, screens/*.txt, and
+                                 foot-timeline.jsonl on the eval terminal
+    model.jsonl                  the scripted model's request log
+    work -> ~/.cache/jsmark/work/<run-id>   (deleted after the run unless --keep-work)
+
+Each `rig.jsonl` record has `t_ns` (CLOCK_MONOTONIC, the eval terminal's clock)
+and `ev`: `run` (commit, machine, profile, reference, marks), `cell_start` and
+`cell_end` (a mark, or a REPL condition), `result` (`cell`, `action` = case id,
+`run`, `n` samples, `time_ms`, `wrong`), `score` (`overall`, and per mark
+`group`, `label`, `mark`, `void`, `actions`) and `run_end`. A REPL timeline
+record is `{"t_ns", "ev": "start"|"key"|"pty_write"|"pty_read"|"resize"|"dump"|"mark", ...}`.
+`scorecard.json` is the scorecard as data (`results.scorecard`) plus `cases`,
+each test's cases pooled over the runs.
+
+### What could not be built as written
+
+- REPL Mark's Demo test has no cases: this js has no `/demo` command.
+- Tab completion of agent, model, session and skill names, and of `/window`
+  ops: no command declares that completion (`Command.complete`), so there is
+  nothing to time. Tab on `/provider` and `/login` completes provider and
+  login names, and those are cases.
+- `/help` on every command: `/help VERB` prints the whole command list (help
+  takes `set NAME`, `fset NAME` and `window`), so each of those cases checks
+  that the list shows the verb.
+- Paste on the eval terminal: the protocol has no paste request, so a
+  bracketed paste goes on the compositor's clipboard (`wl-copy`) and foot
+  pastes it with its own binding (Control+Shift+v).
+- Moving through the model picker: it lists the models of logged-in
+  providers. The bench home has none, and a login made for the case becomes
+  the session's provider, so the picker is opened and closed but not moved
+  through.
+- Model names in "Completion: names": `/provider` and `/login` complete
+  provider and login names; there is no model-name completion.
+- browse's fixed settle window (`_BROWSE_SETTLE_SECONDS`, 5 s, a constant) is
+  set to 0 in the child, because timed as written every browse case would
+  measure that sleep.
+- REPL Mark's home raises TURN_ROUNDS_MAX: a hammer worker is one turn of a
+  round a second, and at the stock 500 it ends a quarter of an hour into a
+  pass.
+- Agent Mark raises SUBAGENT_WORKERS_MAX to 96 and SUBAGENT_TREE_MAX to 64 so
+  32 workers fit in one call with the watched ones beside them; the depth and
+  children caps are js's own.
+- "Any single mark in about two minutes" does not hold for REPL Mark, which
+  has hundreds of cases under three conditions, five runs each (see the
+  report for the measured time).
