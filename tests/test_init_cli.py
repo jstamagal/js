@@ -177,13 +177,12 @@ def test_init_agent_makes_the_agent_in_the_home(project):
 def test_init_agent_flags_set_the_manifest_and_the_prompt(project):
     assert entry.main(["init", "agent", "-t", "shell:eager,kernel:eager", "-m", "some-model",
                        "--secondary-model", "small-model", "-r", "high", "--max-tokens", "900",
-                       "-s", "js:core", "-p", "Review diffs.", "dan"]) == 0
+                       "-p", "Review diffs.", "dan"]) == 0
     agent = paths.global_agents_dir() / "dan"
     spec = persona.load_agent_manifest(agent / "agent.yaml")
     assert spec.tool_selectors == ("shell:eager", "kernel:eager")
     assert (spec.model, spec.secondary_model, spec.reasoning_effort) == ("some-model", "small-model", "high")
     assert spec.max_output_tokens == 900
-    assert spec.skills == ("js:core",)
     assert (agent / "01-prompt.md").read_text() == "Review diffs.\n"
 
 

@@ -10,8 +10,8 @@ has: an empty `jsrc`, the `etc/agents/`, `etc/commands/`, `lib/skills/` and
 `bin/` directories, each kept in git by a `.gitkeep`, and the links
 `agents -> etc/agents` and `skills -> lib/skills`. `--full` adds a README.md, a LICENSE and a .gitignore.
 `js init agent NAME` makes `<home>/etc/agents/NAME/` with an agent.yaml and an
-empty 01-prompt.md. `-t`, `-m`, `--secondary-model`, `-r`, `--max-tokens` and
-`-s` set agent.yaml keys over the scaffold's, `-p` is the prompt, and `-j`
+empty 01-prompt.md. `-t`, `-m`, `--secondary-model`, `-r` and `--max-tokens`
+set agent.yaml keys over the scaffold's, `-p` is the prompt, and `-j`
 takes all of it as one JSON object.
 
 Nothing that exists is written to: a file is created with exclusive mode and
@@ -63,7 +63,6 @@ def agent_parser() -> argparse.ArgumentParser:
     p.add_argument("--secondary-model", metavar="MODEL", help=msgs.INIT_OPT_AGENT_SECONDARY_MODEL.words())
     p.add_argument("-r", "--reasoning", metavar="EFFORT", help=msgs.INIT_OPT_AGENT_REASONING.words())
     p.add_argument("--max-tokens", metavar="N", type=int, help=msgs.INIT_OPT_AGENT_MAX_TOKENS.words())
-    p.add_argument("-s", "--skills", metavar="LIST", help=msgs.INIT_OPT_AGENT_SKILLS.words())
     p.add_argument("-p", "--prompt", help=msgs.INIT_OPT_AGENT_PROMPT.words())
     p.add_argument("-j", "--json", metavar="JSON", help=msgs.INIT_OPT_AGENT_JSON.words())
     return p
@@ -71,7 +70,7 @@ def agent_parser() -> argparse.ArgumentParser:
 
 # `js init agent` flags that set an agent.yaml key, by argparse dest and key.
 _MANIFEST_FLAGS = (("tools", "tools"), ("model", "model"), ("secondary_model", "secondary_model"),
-                   ("reasoning", "reasoning"), ("max_tokens", "max_tokens"), ("skills", "skills"))
+                   ("reasoning", "reasoning"), ("max_tokens", "max_tokens"))
 
 
 def _split_list(text: str) -> list[str]:
@@ -105,8 +104,6 @@ def agent_order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[s
         keys = {key: getattr(args, dest) for dest, key in _MANIFEST_FLAGS if getattr(args, dest) is not None}
         if "tools" in keys:
             keys["tools"] = _tools_list(keys["tools"])
-        if "skills" in keys:
-            keys["skills"] = _split_list(keys["skills"])
         return args.name, keys, args.prompt or ""
     others = [flag for flag, dest in (("-p", "prompt"), *(("--" + d.replace("_", "-"), d) for d, _ in _MANIFEST_FLAGS))
               if getattr(args, dest) is not None]
@@ -131,8 +128,6 @@ def agent_order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[s
         p.error(msgs.INIT_AGENT_JSON_PROMPT_NOT_TEXT.text())
     if "tools" in keys:
         keys["tools"] = _tools_value(keys["tools"])
-    if isinstance(keys.get("skills"), str):
-        keys["skills"] = _split_list(keys["skills"])
     return name, keys, prompt
 
 

@@ -893,7 +893,6 @@ INIT_OPT_AGENT_MODEL = Message("The agent.yaml model.")
 INIT_OPT_AGENT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
 INIT_OPT_AGENT_REASONING = Message("The agent.yaml reasoning effort.")
 INIT_OPT_AGENT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call output cap.")
-INIT_OPT_AGENT_SKILLS = Message("The agent.yaml skills, comma separated family:name entries.")
 INIT_OPT_AGENT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
 INIT_OPT_AGENT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
                               "key (tools, model, secondary_model, reasoning, max_tokens, sampling, skills, models, "
