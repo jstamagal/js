@@ -29,7 +29,8 @@ from . import score
 HERE = Path(__file__).resolve().parent.parent
 RESULTS = HERE / "results"
 BASELINES = RESULTS / "baselines"
-REFERENCE = HERE / "reference.json"
+# JSMARK_REFERENCE names another reference file (a trial one, not the recorded reference)
+REFERENCE = Path(os.environ.get("JSMARK_REFERENCE") or HERE / "reference.json")
 FORMAT = 1
 # js runs in directories outside any repository: under this checkout, the
 # js under test would take the checkout as its project and read its
