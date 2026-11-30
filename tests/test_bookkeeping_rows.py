@@ -105,7 +105,7 @@ def test_each_task_action_is_one_row_naming_its_handle_with_its_result_folded(wo
     listed = subagents.task(action="list", context=ctx)
     assert LABEL in listed and LABEL not in _rows("task", {"action": "list"}, listed)[0]
     # A call that failed is one row too, marked as an error.
-    assert tool_output("task", subagents.task(action="poll", handle="t99", context=ctx)).failed
+    assert tool_output("task", subagents.task(action="poll", handle="t99.0", context=ctx)).failed
 
 
 def test_a_running_bookkeeping_call_is_one_row():
@@ -262,9 +262,9 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.2)
         seen["folded"] = text(main)
-        main.toggle_reasoning()
+        main.toggle_all()
         seen["unfolded"] = text(main)
-        main.toggle_reasoning()
+        main.toggle_all()
         seen["folded again"] = text(main)
 
     run_async(monkeypatch, from_env(), script, screen_parts=parts)

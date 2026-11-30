@@ -549,7 +549,7 @@ def draw_notices(stage: Stage) -> None:
         stage.emit("subagent_end", **_subagent(index, kind, None), outcome=outcome, elapsed_s=74.0 * index,
                    prompt_tokens=18234, output_tokens=2210, calls=index != 3)
     stage.section(msgs.GALLERY_COMPACTION)
-    stage.notice(msgs.AUTO_COMPACT_ARMED, fullness=0.82)
+    stage.notice(msgs.AUTO_COMPACT_ARMED, fullness=0.82, start=0.85)
     stage.emit("network", level=1, line=msgs.NET_COMPACTING.said(model="claude-haiku-4-5",
                                                                 url="https://api.anthropic.com"), fallback=False)
     stage.notice(msgs.SUMMARY_SPLIT, depth=1)

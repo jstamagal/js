@@ -562,6 +562,7 @@ normal mode. Fold actions bound to a key such as F5 also work in insert mode.
 `/window keys` lists the fold keys as they are bound now.
 
 The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THEME bitchx` picks a palette, from `~/.js/etc/themes/` first and then the built-ins; none is set by default.
+
 `/gallery` opens a window that draws one of everything js shows through the
 code a chat draws it with: the conversation, every tool at each
 `TOOLS_DISPLAY` level and in each state, every `***` line and every message,
@@ -576,8 +577,7 @@ closes it. Gallery draws stay in the window and out of the session transcript.
 draw it in another theme or width, and `--extra KEY=VALUE` under another
 setting. It calls no model.
 
-In
-a saved transcript every call is recorded on its own and its header starts
+In a saved transcript every call is recorded on its own and its header starts
 with `>`, so `grep '] > shell'` finds every shell call made at `TOOLS_DISPLAY` 1 or
 higher (the `]` keeps `<USER>` lines out). Tool output, tool arguments and
 model text are stripped of escape sequences and control bytes before the

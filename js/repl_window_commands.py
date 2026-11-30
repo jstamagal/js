@@ -548,6 +548,10 @@ def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     agent = arg.strip()
     if not agent:
         owner = _on_loop(lambda: state.windows.on_screen()) if state.windows is not None else None
+        from .gallery import GalleryWindow
+
+        if isinstance(owner, GalleryWindow):
+            return msgs.WINDOW_RUNS_NO_AGENT.said(number=number, what=owner.state())
         shown = owner.agent if owner is not None else state.config_for_turn(cfg).agent_id
         msgs.say(msgs.AGENT_OF_WINDOW, number=number, agent=shown)
         return None
