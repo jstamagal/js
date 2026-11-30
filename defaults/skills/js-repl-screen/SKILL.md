@@ -237,7 +237,8 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 - **Looking for in-app text search or mouse copy.** There is no `/lastlog` and
   no scrollback search: Ctrl-R searches input history. The app is full-screen
   with mouse support off. To get long text out, use `/copy [N]` (the Nth-last
-  answer to the clipboard) or read the chat's `screen.log`.
+  answer to the clipboard), `/view [N]` (that answer in the editor) or read
+  the chat's `screen.log`.
 - **Testing from `/tmp` without the conftest.** `tests/conftest.py` isolates
   HOME. A test outside `tests/` needs `-p conftest` and `PYTHONPATH=tests`, or it
   writes into the real `~/.js` (see `references/testing.md`).

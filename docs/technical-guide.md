@@ -64,7 +64,7 @@ persists each completed turn.
 | `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/demo`, the demo's window |
 | `js/demo.py`, `js/demo_cli.py` | the demo: one of everything js draws, through the console sink, the screen's surfaces and `screen.snapshot`, into a scrollback; its walks (every message, stock tool, colour, display setting and console event) recorded in `Stage.drawn`; the `/demo` window (`DemoWindow`), redrawn by a changed setting (`apply_settings_result`); `js demo`, the same printed |
 | `js/repl_model_commands.py` | `/model`, `/pick-model`, `/provider`, `/baseurl`, `/apikey`, `/login`, `/logout`, `/models`, `/refresh-model-catalog`; the model stamp a turn would write (`live_stamp`) |
-| `js/repl_session_commands.py` | `/reset`, `/wipe`, `/turns`, `/cost`, `/copy`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
+| `js/repl_session_commands.py` | `/reset`, `/wipe`, `/turns`, `/cost`, `/copy`, `/view`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
 | `js/repl_settings_commands.py` | `/set`, `/fset`, `/show`, `/save`, `/compact-auto`: the effective `/set` view, what `/save` compares against (`mark_saved`), and live state following a changed setting (`apply_settings_result`) |
 | `js/repl_workspace_commands.py` | `/cd`, `/add`, `/drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, the command-table row (`Command`), and carrying live settings into the route and tool registry |

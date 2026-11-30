@@ -247,7 +247,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | `js/session_query.py` | search grammar, hidden kinds, picker rows and last lines |
 | `js/session_picker.py` | the picker UI |
 | `js/resume_view.py`, `js/message_times.py` | redraw on resume; message timestamps |
-| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /reset /wipe /compact /turns /cost /copy /quit`, `/cd /add /drop` |
+| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /reset /wipe /compact /turns /cost /copy /view /quit`, `/cd /add /drop` |
 | `js/run_assembly.py` | what a resume restores (model, effort, prompt, chat mode) |
 | `js/prompt_run.py`, `js/repl.py`, `js/cli.py`, `js/config.py`, `js/command_line.py` | `-p` run and Continue line; REPL resume; picker launch; `locate_session_file`; flags |
 | `js/compaction.py`, `compaction_summary.py`, `compaction_settings.py`, `compaction_flight.py`, `microcompact.py` | compaction |

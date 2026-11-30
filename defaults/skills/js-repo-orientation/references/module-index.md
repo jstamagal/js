@@ -195,7 +195,7 @@ Two searches find most things faster than this index:
 | `js/repl_hook_commands.py` | `/on`, `/exec`. |
 | `js/repl_job_commands.py` | `/jobs`, `/cancel`, `/flush`. |
 | `js/repl_model_commands.py` | `/model`, `/pick-model`, `/provider`, `/baseurl`, `/apikey`, `/login`, `/logout`, `/models`, `/refresh-model-catalog`. |
-| `js/repl_session_commands.py` | `/reset`, `/wipe`, `/turns`, `/cost`, `/copy`, `/session`, `/name`, `/compact`, `/quit`. |
+| `js/repl_session_commands.py` | `/reset`, `/wipe`, `/turns`, `/cost`, `/copy`, `/view`, `/session`, `/name`, `/compact`, `/quit`. |
 | `js/repl_settings_commands.py` | `/set`, `/fset`, `/show`, `/save`, `/compact-auto`. |
 | `js/repl_window_commands.py` | `/window` (ircII window ops). |
 | `js/repl_workspace_commands.py` | `/cd`, `/add`, `/drop`. |

@@ -47,6 +47,7 @@ blocked (the old `--blocking` REPL is gone).
 | `/compact-auto on\|off` | `set COMPACTION_AUTO`. |
 | `/turns`, `/cost` | Message count; calls, tokens, cost by model. |
 | `/copy [N]` | Nth-last answer to the clipboard (`COPY_COMMAND`, wl-copy, xclip). |
+| `/view [N]` | Nth-last answer opened in the editor; nothing is sent or saved. |
 | `/persona`, `/tools` | First 2048 chars of the system prompt; the resolved tool table. |
 | `/skill [name [request]]`, `/skills` | List / run a skill as a turn; skill picker (`SKILLS_DISABLED`). |
 | `/jobs`, `/cancel [id]`, `/flush` | Background jobs and task handles; cancel the turn or a job; drop queued lines. |
@@ -77,7 +78,9 @@ The expanded body is sent as a normal turn.
   Ctrl-D on an empty line quits.
 - `EDITING_MODE emacs` (stock): Enter sends, one line. `vi`: multi-line,
   Esc then `:` for the ex line — `:x` send, `:w [file]`, `:wq`, `:q [note]`,
-  `:e [file]` edit in `$VISUAL`/`$EDITOR`, `:r file`, `:n text` (note).
+  `:e [file]` edit in the editor, `:r file`, `:n text` (note). The editor of
+  `:e`, `:n` and `/view` is `EDITOR_PROGRAM`, else `$VISUAL`, else `$EDITOR`,
+  else the first of nvim, vim, vi, nano on PATH.
 - Pastes over `PASTE_COLLAPSE_LINES`/`PASTE_COLLAPSE_CHARS` show as
   `[paste #N …]`; `PASTE_IMAGE_KEY` (c-v) pastes a clipboard image.
 - Keys: `KEYBINDS_FILE`, stock `<home>/etc/keybindings` (`bind KEY… ACTION`,
