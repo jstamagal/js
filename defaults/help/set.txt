@@ -765,10 +765,11 @@ SHELL_PIPEFAIL
 SHELL_ANSWER_EXITS
     Exits that are a command's answer, not a failure: a JSON object of
     commands, each a program or a program and its subcommand as "git diff",
-    to exit statuses and what each means. rg's 1 is "no match". The exit is
-    read from the last command it can come from that does not only pass its
-    input on: rg in `rg x | head` under pipefail. When that command is in a
-    pipeline or after `&&`, nothing may be on stderr. Such a call is drawn
+    to exit statuses and what each means. rg's 1 is "no match". A plain
+    pipeline can carry an answer when one stage explains the exit and
+    the other stages are recognized forms that diagnose their errors.
+    With pipefail off, the answer must come from the last stage. Pipelines
+    and command chains must have empty stderr. Such a call is drawn
     in COLOR_WARN, its row says what the exit means, and the model is told
     it is an answer. One more: set SHELL_ANSWER_EXITS.pytest.5 "no tests".
 

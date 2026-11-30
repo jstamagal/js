@@ -249,7 +249,7 @@ def test_a_repeated_error_steers_once_then_the_loop_continues(monkeypatch, tmp_p
 
 
 def _exit_line(command: str, code: int, stderr_bytes: int = 0) -> str:
-    return shell._exit_line(command, code, stderr_bytes, ToolContext().shell_answer_exits, True)
+    return shell._exit_line(command, code, stderr_bytes, ToolContext().shell_answer_exits)
 
 
 def test_sigpipe_from_an_early_reader_is_noted():
@@ -270,13 +270,14 @@ def test_shell_result_notes_sigpipe_and_keeps_the_exit(tmp_path):
 
 def test_grep_with_no_match_is_noted():
     assert _exit_line("cat f | grep zzz", 1)
+    assert _exit_line("cat f | grep zzz", 1, stderr_bytes=10) == ""
     assert _exit_line("rg zzz src", 1)
     assert _exit_line("grep zzz f", 2) == ""
     assert _exit_line("false", 1) == ""
 
 
 def test_shell_result_notes_grep_no_match(tmp_path):
-    command = "printf 'a\\n' | grep zzz"
+    command = "true && grep zzz /dev/null"
     result = str(shell.shell(command, context=ToolContext(cwd=tmp_path)))
     assert "\nexit=1\n" in result
     assert _exit_line(command, 1) in result
