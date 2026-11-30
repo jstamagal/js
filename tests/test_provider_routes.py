@@ -147,7 +147,7 @@ def _kinds(observed: dict) -> dict[str, str]:
             "AnthropicThinkingProtocol": "anthropic",
             "ResponsesProtocol": "responses",
             "ReasoningContentProtocol": "chat",
-            "OpenAIChatCompletionsProtocol": "chat",
+            "ChatCompletionsProtocol": "chat",
         }.get(resolved["protocol"], resolved["sdk"])
     route = observed["route"]
     kinds["route"] = ("anthropic" if route["anthropic_wire"]

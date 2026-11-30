@@ -780,6 +780,45 @@ def test_blocks_are_never_sent_off_cpa():
     assert assistant["reasoning_content"] == "plan"
 
 
+def test_content_sent_as_typed_chunks_streams_as_text_and_reasoning():
+    """Mistral reasoning sends `delta.content` as a list; the thinking chunk is
+    reasoning, the text chunks are the reply."""
+    import asyncio
+
+    import ai.types.events as events
+    from openai._models import construct_type
+    from openai.types.chat import ChatCompletionChunk
+
+    def chunk(content, finish=None):
+        # Built as the SDK builds a streamed chunk: unvalidated, so a list stays a list.
+        return construct_type(type_=ChatCompletionChunk, value={
+            "id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "m",
+            "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": finish}]})
+
+    chunks = [
+        chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "17*23"}]}]),
+        chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "=391"}], "closed": True},
+               {"type": "text", "text": "39"}]),
+        chunk("1", finish="stop"),
+    ]
+
+    async def drive():
+        async def create(**_kwargs):
+            async def gen():
+                for chunk in chunks:
+                    yield chunk
+            return gen()
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        model = ai.Model(id="m", provider=ai.get_provider("openai", base_url="http://x/v1", api_key="k"))
+        return [e async for e in stream_protocols.ChatCompletionsProtocol().stream(
+            client, model, [ai.user_message("go")], provider="openai")]
+
+    seen = asyncio.run(drive())
+    assert "".join(e.chunk for e in seen if isinstance(e, events.ReasoningDelta)) == "17*23=391"
+    assert "".join(e.chunk for e in seen if isinstance(e, events.TextDelta)) == "391"
+
+
 def test_the_reply_blocks_reach_the_stream_result(monkeypatch):
     chunks = [
         _cpa_chunk({"content": "hi", "reasoning_blocks": [{"index": 0, "type": "thinking", "thinking": "x"}]}),

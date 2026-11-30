@@ -2,7 +2,7 @@
  "alias, mixed case": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {
@@ -296,7 +296,7 @@
  "mimo": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {
@@ -315,7 +315,7 @@
  "mimo-token-plan": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {
@@ -430,7 +430,7 @@
  "ollama-cloud": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {
@@ -469,7 +469,7 @@
  "openai": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {
@@ -567,7 +567,7 @@
  "opencode-go": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {
@@ -606,7 +606,7 @@
  "openrouter": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {
@@ -683,7 +683,7 @@
  "registered id, upper case": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {
@@ -964,7 +964,7 @@
  "xai": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "OpenAIChatCompletionsProtocol",
+   "protocol": "ChatCompletionsProtocol",
    "sdk": "openai"
   },
   "route": {

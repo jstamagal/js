@@ -96,12 +96,60 @@ class _ObservedStream:
             yield chunk
 
 
+def _chunk_texts(parts: Any) -> str:
+    """The text of a list of `{"type": "text", "text": ...}` chunks."""
+    if isinstance(parts, str):
+        return parts
+    return "".join(_field(p, "text") or "" for p in parts or () if _field(p, "type") == "text")
+
+
+class _FlatContentStream:
+    """A chat-completions chunk stream whose `delta.content` is a list of typed
+    chunks (Mistral reasoning: `[{"type": "thinking", "thinking": [...]},
+    {"type": "text", ...}]`) turned into the string the SDK reads, with the
+    thinking moved to `reasoning_content`."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    async def __aiter__(self):
+        async for chunk in self._stream:
+            for choice in _field(chunk, "choices") or ():
+                delta = _field(choice, "delta")
+                content = _field(delta, "content")
+                if not isinstance(content, list):
+                    continue
+                thinking = "".join(_chunk_texts(_field(p, "thinking")) for p in content
+                                   if _field(p, "type") == "thinking")
+                delta.content = _chunk_texts(content) or None
+                if thinking:
+                    setattr(delta, "reasoning_content", (_field(delta, "reasoning_content") or "") + thinking)
+            yield chunk
+
+
+class ChatCompletionsProtocol(OpenAIChatCompletionsProtocol):
+    """Chat completions that also reads `content` sent as a list of typed chunks."""
+
+    protocol_class_id: Literal["js_chat_completions"] = "js_chat_completions"
+
+    def stream(self, client: Any, model: ai.Model, messages: list[ai.messages.Message], **kwargs: Any):
+        async def create(**api_kwargs: Any):
+            response = await client.chat.completions.create(**api_kwargs)
+            return _FlatContentStream(response) if hasattr(response, "__aiter__") else response
+
+        view = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        return super().stream(view, model, messages, **kwargs)
+
+
 def _stored_reasoning_blocks(message: ai.messages.Message) -> list[dict[str, Any]] | None:
     metadata = getattr(message, "provider_metadata", None) or {}
     return valid_reasoning_blocks((metadata.get(JS_METADATA_KEY) or {}).get("reasoning_blocks"))
 
 
-class ReasoningContentProtocol(OpenAIChatCompletionsProtocol):
+class ReasoningContentProtocol(ChatCompletionsProtocol):
     """Adapt the SDK's reasoning field for local/custom chat-completions APIs.
 
     llama.cpp parses ``reasoning_content`` before applying its chat template.

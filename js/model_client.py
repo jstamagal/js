@@ -28,7 +28,6 @@ import ai.types.tools
 import ai.types.usage
 from ai.models.core import params as ai_params
 from ai.providers.anthropic.provider import AnthropicCompatibleProvider
-from ai.providers.openai.protocol import OpenAIChatCompletionsProtocol
 from ai.providers.openai.provider import OpenAICompatibleProvider
 
 from . import (
@@ -182,7 +181,7 @@ def resolve_model(
             # takes them; a direct endpoint would not know the field.
             stream_protocols.ReasoningContentProtocol(reasoning_blocks=wire.transport == "cliproxyapi")
             if wire.reasoning_content
-            else OpenAIChatCompletionsProtocol()
+            else stream_protocols.ChatCompletionsProtocol()
         )
     route_headers = tuple(sorted((name.lower(), value) for name, value in headers.items()))
     client_key = wire.sdk, wire.provider_id, provider_base_url, provider_api_key, route_headers
