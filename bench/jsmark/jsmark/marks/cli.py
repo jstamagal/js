@@ -230,7 +230,7 @@ def json_cases() -> list[CliCase]:
     tool = lambda s: "jsmark:calls rounds=3 b64=" + model_mod.encode(  # noqa: E731
         {"name": "shell", "arguments": {"command": "echo jsmark-json"}})
     return [
-        CliCase(T, "json", run_prompt("--json"), contains='"jsmark-answer"'),
+        CliCase(T, "json", run_prompt("--json"), contains='"answer": "jsmark-answer'),
         CliCase(T, "json-stream", run_prompt("--json-stream"), contains="jsmark-answer"),
         CliCase(T, "json-tools", lambda s, slot, home: ["--json", "-p", tool(s)], contains="jsmark-done"),
         CliCase(T, "json-stream-tools", lambda s, slot, home: ["--json-stream", "-p", tool(s)], contains="tool_result"),
