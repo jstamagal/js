@@ -36,14 +36,12 @@ class Editor(Protocol):
 
 
 def editor_argv() -> list[str]:
-    configured = settings.live_value("EDITOR_PROGRAM") or os.environ.get("VISUAL") or os.environ.get("EDITOR")
-    if configured:
-        argv = shlex.split(configured)
-        if not argv:
-            raise ValueError(msgs.EDITOR_NOT_CONFIGURED.said())
-        if not shutil.which(argv[0]):
-            raise ValueError(msgs.EDITOR_NOT_FOUND.said(program=repr(argv[0])))
-        return argv
+    for configured in (settings.live_value("EDITOR_PROGRAM"), os.environ.get("VISUAL"), os.environ.get("EDITOR")):
+        argv = shlex.split(configured) if configured else []
+        if argv:
+            if not shutil.which(argv[0]):
+                raise ValueError(msgs.EDITOR_NOT_FOUND.said(program=repr(argv[0])))
+            return argv
     for name in ("nvim", "vim", "vi", "nano"):
         if program := shutil.which(name):
             return [program]

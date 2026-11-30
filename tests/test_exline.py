@@ -181,6 +181,16 @@ def test_editor_argv_prefers_setting_then_visual_then_editor(monkeypatch):
     assert exline.editor_argv() == ["editor"]
 
 
+def test_editor_argv_passes_over_a_blank_variable(monkeypatch):
+    monkeypatch.setattr(exline.shutil, "which", lambda name: f"/bin/{name}")
+    settings.bind_live_settings({})
+    monkeypatch.setenv("VISUAL", "   ")
+    monkeypatch.setenv("EDITOR", "editor -w")
+    assert exline.editor_argv() == ["editor", "-w"]
+    monkeypatch.setenv("EDITOR", " ")
+    assert exline.editor_argv() == ["/bin/nvim"]
+
+
 @pytest.mark.parametrize("missing", range(5))
 def test_editor_argv_probes_path_in_order(monkeypatch, missing):
     monkeypatch.delenv("VISUAL", raising=False)
