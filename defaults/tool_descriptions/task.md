@@ -82,6 +82,12 @@ Running, watching, stopping and talking to workers:
 - `action="poll", handle="t1"`: whether it is still running, and for each
   worker its state, the tools it has called, the text it last wrote and its
   session file; the result once it is done. `handle="t1.2"` shows one worker.
+  A well-formed handle that is unknown or has expired returns an unavailable
+  status without using the tool's failure retry budget. Malformed handles
+  and unavailable handles used with wait, kill or send return errors.
+  Each owner keeps its five most recently completed tasks among those
+  already read, noted or started by a subagent. Running tasks and tasks
+  still due a completion reminder are kept separately.
 - `action="send", handle="t1.2", message="..."`: talk to a worker. A running
   one reads it at its next tool call, or answers it in a further turn before
   it finishes when it makes none. A finished one answers it in a new turn
@@ -92,8 +98,9 @@ Running, watching, stopping and talking to workers:
   `timeout`.
 - `action="kill", handle="t1"`: stop the task. `handle="t1.2"` stops that
   worker alone; the others carry on.
-- `handle` defaults to your most recent running task. You see only the tasks
-  you started; `tasks` and `agent_id` are needed only to start one.
+- Omit `handle` to use your most recent running task. An explicit blank
+  handle is invalid. You see only the tasks you started. `tasks` and
+  `agent_id` are needed only to start one.
 - When a task you have not polled finishes, its result comes to you in a
   `<js-reminder>`: at your next tool call, with the next user message, or, if
   you are idle, in a message of its own. It is also written to the file the

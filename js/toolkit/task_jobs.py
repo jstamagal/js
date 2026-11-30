@@ -30,13 +30,17 @@ import os
 import secrets
 import threading
 import time
+import weakref
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import paths, snippets, supervisor
 from ..text_bytes import byte_size, cap_text
+
+if TYPE_CHECKING:
+    from .core import ToolContext
 
 # Finished jobs kept for a later poll once their result was delivered or noted.
 KEEP_FINISHED_JOBS = 5
@@ -154,9 +158,10 @@ def claim_worker() -> Worker | None:
 
 class TaskJob:
     def __init__(self, job_id: str, agent_id: str, count: int, depth: int, result_path: Path,
-                 owner: str = "") -> None:
+                 owner: str | ToolContext = "") -> None:
         self.id = job_id
-        self.owner = owner
+        self.owner = owner if isinstance(owner, str) else owner.task_owner
+        self._owner_context = None if isinstance(owner, str) else weakref.ref(owner)
         self.agent_id = agent_id
         self.count = count
         self.depth = depth
@@ -218,13 +223,21 @@ def _next_id() -> str:
         return f"t{_SEQ}"
 
 
-def _prune() -> None:
-    """Drop all but the newest KEEP_FINISHED_JOBS finished jobs that need
-    nothing more: read, noted, or started by a subagent (never noted)."""
+def _prune(owner: str) -> None:
+    """Reclaim completed jobs whose context has gone away. For the given
+    owner, keep the newest eligible completions: read, noted, or started
+    by a subagent (never noted)."""
     with _JOBS_LOCK:
-        settled = [job for job in _JOBS.values()
-                   if not job.running() and (job.delivered or job.noted or job.depth != 0)]
-        for stale in settled[:-KEEP_FINISHED_JOBS] if len(settled) > KEEP_FINISHED_JOBS else []:
+        settled = []
+        for job in list(_JOBS.values()):
+            if job.running():
+                continue
+            if job._owner_context is not None and job._owner_context() is None:
+                _JOBS.pop(job.id)
+            elif job.owner == owner and (job.delivered or job.noted or job.depth != 0):
+                settled.append(job)
+        settled.sort(key=lambda job: job.finished_at or 0.0)
+        for stale in settled[:-KEEP_FINISHED_JOBS]:
             _JOBS.pop(stale.id, None)
 
 
@@ -238,9 +251,8 @@ def find_worker(handle: str | None, owner: str) -> tuple[TaskJob | None, Worker 
     if job is None:
         return None, None
     if index:
-        if not index.isdigit():
-            return job, None
-        return job, next((w for w in job.workers if w.index == int(index)), None)
+        index = index.lstrip("0")
+        return job, next((w for w in job.workers if str(w.index) == index), None)
     return job, job.workers[0] if len(job.workers) == 1 else None
 
 
@@ -294,13 +306,18 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
             text = f"ERROR {type(error).__name__}: {error}" if error is not None else str(outcome.result())
             _save(job, text)
             job.future.set_result(text)
+    # A worker can change any file the owner has searched.
+    owner_context = job._owner_context() if job._owner_context is not None else None
+    if owner_context is not None:
+        with contextlib.suppress(Exception):
+            owner_context.invalidate_search_cache()
     if on_done is not None:
         with contextlib.suppress(Exception):
             on_done()
     if listener is not None:
         with contextlib.suppress(Exception):
             listener(job)
-    _prune()
+    _prune(job.owner)
 
 
 def start(
@@ -310,7 +327,7 @@ def start(
     *,
     agent_id: str,
     depth: int,
-    owner: str,
+    owner: str | ToolContext,
     results_dir: Path | None = None,
     on_done: Callable[[], None] | None = None,
     on_loop: bool = False,
@@ -323,6 +340,8 @@ def start(
     otherwise the caller is a thread off any loop. ``label`` names its
     supervisor job; "task tN (background)" by default. ``results_dir`` is
     where the job's result is kept, the chat's `tool-results/`.
+    Passing an owner context lets pruning reclaim its completed jobs once
+    that context is gone.
     """
     job_id = _next_id()
     result_path = (paths.tool_results_dir() if results_dir is None else results_dir) / f"task-{job_id}-{secrets.token_hex(4)}.txt"
@@ -553,5 +572,5 @@ def completion_notes(
         notes.append(
             snippets.render('background-task-finished', ID=job.id, AGENT=job.agent_id, COUNT=job.count, TASK_LABEL='task' if job.count == 1 else 'tasks', SECONDS=format(job.elapsed(), '.0f'), LOCATION=where, HANDLE=job.id, RESULT=result)
         )
-    _prune()
+    _prune(owner)
     return notes
