@@ -404,6 +404,49 @@ def _gated_search(gate: threading.Event):
     return search
 
 
+def test_picker_closes_while_full_text_search_is_still_running():
+    searching = threading.Event()
+    release = threading.Event()
+    closed = threading.Event()
+    reader_closed = threading.Event()
+    choices = []
+
+    def search(expression):
+        searching.set()
+        release.wait(5)
+        return {"a": -1.0}
+
+    class Lines:
+        def __call__(self, expression, scores):
+            return ()
+
+        def close(self):
+            reader_closed.set()
+
+    picker = _picker([_session("a")], search=search, lines=Lines())
+    picker.press("/")
+    picker.press("n")
+
+    def close():
+        choices.append(picker.press("c-c"))
+        picker.close()
+        closed.set()
+
+    closer = threading.Thread(target=close)
+    try:
+        assert searching.wait(2)
+        closer.start()
+        assert closed.wait(2)
+        assert choices == [session_picker.CLOSED]
+        assert not reader_closed.is_set()
+    finally:
+        release.set()
+        if closer.ident is not None:
+            closer.join(5)
+        picker.close()
+    assert reader_closed.wait(2)
+
+
 def test_the_list_of_a_typed_search_is_drawn_when_its_scores_come_without_another_key():
     gate = threading.Event()
     picker = _picker([_session("a", agent="alpha"), _session("b", agent="beta", started=_ts(2026, 9, 1, 8, 0))],

@@ -13,6 +13,43 @@ from test_acp_stdio import acp_provider as acp_provider
 from js import acp_turn, headless
 
 
+def test_steers_during_worker_attach_arrive_once_in_order():
+    async def run():
+        steers = acp_turn.TurnInput()
+        draining = asyncio.Event()
+        release = asyncio.Event()
+        received = []
+
+        class Stream:
+            def write(self, line):
+                received.append(json.loads(line))
+
+            async def drain(self):
+                if len(received) == 1:
+                    draining.set()
+                    await release.wait()
+
+        await steers.steer("first", ["a.txt"])
+        async with asyncio.timeout(5):
+            attach = asyncio.create_task(steers._attach(Stream()))
+            try:
+                await draining.wait()
+                await steers.steer("second", ["b.txt"])
+            finally:
+                release.set()
+                await attach
+        await steers.steer("third")
+        assert received == [
+            {"steer": "first", "files": ["a.txt"]},
+            {"steer": "second", "files": ["b.txt"]},
+            {"steer": "third", "files": []},
+        ]
+        steers._taken(2)
+        assert steers.take_waiting() == ("third", [])
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("limited", [False, True])
 def test_saved_literal_prompt_and_runtime_denial(tmp_path, monkeypatch, acp_provider, limited):
     base_url, requests = acp_provider

@@ -40,6 +40,7 @@ if [ -z "$JS_SECRET_PATTERNS" ]; then
 fi
 _cache=$JS_HOME/var/cache
 _bin=${ENVCTX_BIN:-$_cache/envctx.bin}
+case $_bin in *[/]*) ;; *) _bin=./$_bin ;; esac
 if [ ! -x "$_bin" ] || [ "$_src" -nt "$_bin" ]; then
   mkdir -p "${_bin%/*}"
   ${CC:-cc} -O2 -o "$_bin.$$" -x c "$_src" 2>/dev/null && mv -f "$_bin.$$" "$_bin" || {

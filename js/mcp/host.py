@@ -9,7 +9,7 @@ import hashlib
 import inspect
 import re
 import urllib.parse
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from .. import settings as _settings, snippets
@@ -383,7 +383,8 @@ class MCPHost:
             for server in self.config.servers
         )
 
-    async def discover(self, query: str = "", source: str = "", *, rank: bool = True) -> tuple[CatalogEntry, ...]:
+    async def discover(self, query: str = "", source: str = "", *, rank: bool = True,
+                       aliases: Mapping[str, str] | None = None) -> tuple[CatalogEntry, ...]:
         self._require_open()
         terms = search_tokens(query) - {"mcp"}
         servers = [
@@ -397,14 +398,22 @@ class MCPHost:
                 if source_scope in {server.name.casefold(), server.normalized_name.casefold()}
             ]
         elif terms:
-            matching = [
-                server for server in servers
+            metadata_matches = {
+                server.name for server in servers
                 if terms & search_tokens(f"{server.name} {server.normalized_name} {server.transport}")
-            ]
-            # A query for remote metadata cannot be resolved before connecting.
-            # Narrow only when configured server metadata identifies candidates.
-            if matching:
-                servers = matching
+            }
+            if metadata_matches:
+                alias_targets = tuple(
+                    canonical for canonical, public in (aliases or {}).items()
+                    if terms & search_tokens(public)
+                )
+                servers = [
+                    server for server in servers
+                    if server.name in metadata_matches or any(target.startswith((
+                        f"{server.normalized_name}__",
+                        f"{server.normalized_name[:MAX_PUBLIC_TOOL_NAME // 3]}__",
+                    )) for target in alias_targets)
+                ]
         for server in servers:
             try:
                 await self._ensure_server(server)
