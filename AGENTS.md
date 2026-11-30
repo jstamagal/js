@@ -21,17 +21,21 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
    recurring chore: bump them, relock, run the suites, bump the version. An
    upper bound needs the incompatibility it guards against named beside it.
 2. **Env feels broken? → `just sync`.** It is the real fix.
-3. **Make the change in a worktree.** The `~/js` checkout stays on main: the
-   `js` on PATH runs whatever it has checked out, so a branch left there
-   changes the js the owner uses. Work on a branch in its own worktree, in
-   the workspace of the agent doing the work under the js home's `home/`:
-   `git worktree add ~/.js/home/<agent>/js-<topic> -b <topic>`.
+3. **Small changes go straight on main; bigger ones in a worktree.** A few
+   lines, a doc or one file: commit it on main in `~/js` and push. Anything
+   bigger goes on a branch in its own worktree, in the workspace of the agent
+   doing the work under the js home's `home/`:
+   `git worktree add ~/.js/home/<agent>/js-<topic> -b <topic>`. The `~/js`
+   checkout itself never leaves main: the `js` on PATH runs whatever it has
+   checked out.
 4. **`just lint`** before calling it clean. ruff is the gate.
-5. **Work goes up as a pull request, and a second agent reviews it.** Push
-   the branch and open a pull request; an agent that did not write the change
-   reviews it before it is merged. Work that stops short of main, whether it
-   is waiting on the owner or was interrupted, is pushed with a pull request
-   that says what is done and what is left. No work stays on one machine only.
+5. **Whoever makes a branch settles it in the same run.** Before it ends, a
+   reviewer subagent that did not write the change reviews it, the branch is
+   merged into main and pushed, and its worktree, local branch, remote branch
+   and pull request are removed. Never leave a branch, worktree or pull
+   request open for later, whatever made it (a js agent, codex, T3 Code).
+   Work that cannot land is deleted, and the owner is told in one line what
+   was dropped and why. Commit once per change, not once per edit.
 6. **Done means merged, pushed and installed.** Merge the branch into main in
    `~/js`, push main to origin, then run `just install` there (it refuses to
    run from a worktree), so the `js` on PATH runs the change and the other
@@ -171,7 +175,7 @@ spec pointer and acceptance, `bd close <id>` when your work finishes one,
 `bd sync` after a batch. Never `bd delete` a child id (`js-x.N`) — it can
 take the parent epic with it. Do not file new beads. When the user is
 jstamagal, a bug, TODO or follow-up you find goes to a subagent that fixes it
-and opens a pull request: model `claude-opus-5-5`, reasoning `high`, unless
+and lands it on main as Workflow step 5 says: model `claude-opus-5-5`, reasoning `high`, unless
 the user names another. Design docs live in `~/.js/home/`.
 `.scratch/` is for a reproduction you are still building, not a backlog.
 Leave `toolsweep-*` artifacts alone unless explicitly asked to clean them up.
