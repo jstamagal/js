@@ -659,6 +659,8 @@ def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
     s.clear()
     s.type(prompt)
     s.term.send("\r", "submit")
+    # the turn accepted (the input empty) and under way before the key
+    s.term.wait(lambda sc: input_text(sc) == "", since=0, timeout=WAIT_S)
     time.sleep(0.4)
     s.term.drain()
     ms = s.key(key, shows(stopped))
