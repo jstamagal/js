@@ -68,8 +68,9 @@ below it stack as usual, over stock. js only reads markers; you `touch` and
 - A marker git tracks is ignored, and startup warns about it. Put `.isolate`
   in your global gitignore (`~/.config/git/ignore`).
 
-`--isolate` puts the border at the nearest project `.js/` for one run, and
-`--no-isolate` ignores every marker for one run; together they are an error.
+`--isolate` uses the nearest project `.js/` as a border if it is closer
+than any marker. `--no-isolate` ignores every marker for one run. The two
+flags are mutually exclusive.
 Neither touches a file. The REPL banner names the border and what set it.
 Under isolation `/save` writes the border layer's `jsrc`, the topmost one the
 run reads. `~/.js` still holds sessions, logins, `.env`, key bindings, state
