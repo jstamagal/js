@@ -88,7 +88,7 @@ from .repl_state import ReplState
 from .toolkit import subagents, task_jobs
 
 
-def print_resume_hint(cfg: Config, state: ReplState) -> None:
+def print_resume_hint(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
     """Print the command that reopens this session.
 
     Without it the name is only recoverable by hunting through the sessions
@@ -101,11 +101,17 @@ def print_resume_hint(cfg: Config, state: ReplState) -> None:
     stock = settings.default_value("DEFAULT_AGENT")
     named = cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock
     model = state.model
-    resume = command_line.argv(("--agent", cfg.agent_id if named else None),
-                               ("--model", model if isinstance(model, str) and model else None),
-                               ("--home", str(_paths.home()) if _paths.custom_home() else None),
-                               *command_line.isolate_argv(),
-                               ("--session", session_store.session_hint_arg(cfg)))
+    route = command_line.argv(("--model", model if isinstance(model, str) and model else None))
+    if explicit_endpoint:
+        turn_cfg = state.config_for_turn(cfg)
+        if turn_cfg.provider_base_url:
+            route = ["-u", run_assembly.endpoint_resume_url(turn_cfg)]
+    elif getattr(cfg, "literal_model", False) and model == cfg.model and state.provider_id == cfg.provider_id:
+        route = []
+    resume = [*command_line.argv(("--agent", cfg.agent_id if named else None)), *route,
+              *command_line.argv(("--home", str(_paths.home()) if _paths.custom_home() else None),
+                                 *command_line.isolate_argv(),
+                                 ("--session", session_store.session_hint_arg(cfg)))]
     msgs.say(msgs.RESUME_HINT, command=shlex.join(["js", *resume]))
 
 
@@ -1215,7 +1221,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     # already resolved is left alone: applying it as an explicit override would
     # put an otherwise fine launch through the login gate for a model it was
     # going to use anyway.
-    resumed = run_assembly.resume(cfg, args.model, args.reasoning)
+    resumed = run_assembly.resume(cfg, args.model, args.reasoning, explicit_endpoint=sources.explicit_endpoint)
     if resumed.from_stamp:
         args.model = resumed.model
         notices.append(msgs.line_for(msgs.RESUMED_MODEL, model=resumed.model))
@@ -1293,7 +1299,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         cfg, prompt_spec,
         messages=messages,
         system=system,
-        model=args.model,
+        model=None if cfg.literal_model and resumed.from_stamp else args.model,
         live_settings=live_settings,
         tool_registry=settled.registry,
     )
@@ -1318,6 +1324,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         owning_loop.run_owning_loop(session.run())
     finally:
         transcript_stack.close()
-    print_resume_hint(cfg, state)
+    print_resume_hint(cfg, state, explicit_endpoint=sources.explicit_endpoint)
     _queue_switch(state)
     return 0

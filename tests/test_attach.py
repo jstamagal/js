@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import ai
+import pytest
 from repl_driver import run_async, turn_stub
 from turn_driver import js
 
@@ -92,6 +93,51 @@ def test_prompt_file_text_attachment_inlines_content(monkeypatch, tmp_path, caps
     assert "alpha\nbeta" in seen[0]
     persisted = load_messages(cfg.session_file)
     assert persisted[0] == {"role": "user", "content": seen[0]}
+
+
+@pytest.mark.parametrize(("share", "keeps_prefix"), [(0.5, True), (0, False)])
+def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path, share, keeps_prefix):
+    note = tmp_path / "note.txt"
+    note.write_text("UNIQUE PREFIX\n" + "x" * 2_000 + "UNIQUE SUFFIX", encoding="utf-8")
+    cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
+        "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": 1_000},
+        "CONTEXT_SIZE_UNKNOWN": 100_000,
+        "COMPACTION_HEADROOM_TOKENS": 0,
+        "ATTACHMENT_CONTEXT_MAX": share,
+    })
+    seen = []
+
+    def stream_model_stub(**kwargs):
+        seen.append(kwargs["messages"][-1].parts[0].text)
+        return _fake_stream_result()
+
+    monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
+
+    assert js(monkeypatch, "--file", str(note), "-p", "summarize") == 0
+    [content] = seen
+    assert ("UNIQUE PREFIX" in content) is keeps_prefix
+    assert "UNIQUE SUFFIX" not in content
+
+
+def test_first_repl_attachment_uses_the_model_window(monkeypatch, tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_text("UNIQUE PREFIX\n" + "x" * 2_000 + "UNIQUE SUFFIX", encoding="utf-8")
+    cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
+        "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": 1_000},
+        "CONTEXT_SIZE_UNKNOWN": 100_000,
+        "COMPACTION_HEADROOM_TOKENS": 0,
+    })
+    seen = []
+
+    def turn(cfg, system, messages, *_args, **_kwargs):
+        seen.append(messages[-1]["content"])
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
+    run_async(monkeypatch, cfg, [f"summarize @{note}"], wait=True)
+    [content] = seen
+    assert "UNIQUE PREFIX" in content
+    assert "UNIQUE SUFFIX" not in content
 
 
 def test_prompt_at_path_attaches_the_file(monkeypatch, tmp_path, capsys):

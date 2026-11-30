@@ -78,7 +78,7 @@ def get_nonnegative_int(cfg: Config, key: str) -> int:
     return value
 
 
-def get_float(cfg: Config, key: str, *, max_value: float | None = None) -> float:
+def get_float(cfg: Config, key: str, *, max_value: float | None = None, allow_zero: bool = False) -> float:
     default = _settings.default_value(key)
     raw = get(cfg, key, default)
     if isinstance(raw, bool):
@@ -87,7 +87,7 @@ def get_float(cfg: Config, key: str, *, max_value: float | None = None) -> float
         value = float(raw)
     except (TypeError, ValueError):
         return default
-    if value <= 0:
+    if value < 0 or (value == 0 and not allow_zero):
         return default
     if max_value is not None and value > max_value:
         return default

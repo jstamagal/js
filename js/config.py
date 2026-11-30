@@ -168,6 +168,7 @@ class Config(_turn_settings.ConfigSettings):
     invocation_model: bool = False  # MODEL was set by a JS_* env var or --extra, not a jsrc file
     has_unscoped_api_key: bool = False  # settings["API_KEY"] was supplied without PROVIDER or BASE_URL
     vision_enabled: bool = False
+    literal_model: bool = False  # cfg.model is the downstream id of the settled route
     settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
     prompt_roots: tuple[Path, ...] = field(default_factory=tuple, compare=False)
     agents_files: tuple[Path, ...] = field(default_factory=tuple, compare=False)
@@ -400,6 +401,7 @@ class InvocationSources:
     presets: tuple[str, ...] = ()
     ignore_local_config: bool = False
     ignore_global_config: bool = False
+    explicit_endpoint: bool = False
 
 
 def _preset_config_paths(sources: InvocationSources, project_dir: Path) -> list[Path]:
@@ -599,6 +601,7 @@ def from_env(
             env=env,
             explicit_model=explicit_model,
             prefix_overrides_provider=invocation_explicit_model and not explicit_provider,
+            parse_prefix=not sources.explicit_endpoint,
         )
     except _routing.ProviderNotLoggedInError as exc:
         if assembly.missing_login is not None:
@@ -687,6 +690,7 @@ def from_env(
         session_file=session_file,
         history_file=history_file,
         vision_enabled=vision_enabled_for_model(model, js_root_settings),
+        literal_model=sources.explicit_endpoint,
         settings=js_root_settings,
         prompt_roots=prompt_roots,
         agents_files=instruction_files,

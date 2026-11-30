@@ -154,6 +154,12 @@ def provider_extra_params(cfg) -> dict | None:
     return dict(extra) if isinstance(extra, dict) else None
 
 
+def has_prefix_env_key(provider: providers.ProviderDef | None, env: Mapping[str, str]) -> bool:
+    """Whether this provider authorizes a model prefix via a dedicated env key."""
+    return (provider is not None and provider.env_key_routes_prefix
+            and providers.first_env(provider.api_key_env, env) is not None)
+
+
 def resolve_model_route(
     requested_model: str,
     *,
@@ -168,6 +174,7 @@ def resolve_model_route(
     use_saved_login: bool = True,
     login_lookup=None,
     prefix_allowed=None,
+    parse_prefix: bool = True,
 ) -> ModelRoute:
     """Resolve ``requested_model`` into a full route.
 
@@ -203,7 +210,9 @@ def resolve_model_route(
     source = os.environ if env is None else env
     configured_provider_id = providers.normalize_provider_id(configured_provider_id)
 
-    parsed_provider_id, parsed_model = providers.parse_model_prefix(str(requested_model))
+    parsed_provider_id, parsed_model = (
+        providers.parse_model_prefix(str(requested_model)) if parse_prefix else (None, requested_model)
+    )
     prefix_login = lookup_login(parsed_provider_id) if parsed_provider_id is not None else None
     prefix_provider = providers.get_provider(parsed_provider_id)
     bind_unscoped_key = explicit_model and bool(unscoped_api_key)
@@ -213,9 +222,7 @@ def resolve_model_route(
         or bind_unscoped_key
         or (
             (configured_provider_id is None or prefix_overrides_provider)
-            and prefix_provider is not None
-            and prefix_provider.env_key_routes_prefix
-            and providers.first_env(prefix_provider.api_key_env, source) is not None
+            and has_prefix_env_key(prefix_provider, source)
         )
     )
     if prefix_allowed is not None:

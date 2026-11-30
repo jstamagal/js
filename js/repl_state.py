@@ -121,6 +121,8 @@ class ReplState:
                 env=os.environ,
                 explicit_model=True,
                 use_saved_login=False,
+                parse_prefix=not (getattr(cfg, "literal_model", False) and model == cfg.model
+                                  and self.provider_id == cfg.provider_id),
             )
         except routing.ProviderNotLoggedInError:
             # A live `/model vendor/x` naming an un-logged-in provider with nothing

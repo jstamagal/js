@@ -60,7 +60,8 @@ class Resume:
     stamp: dict | None = None        # the newest stamp, read before this run records its own
     model: str | None = None         # the model the run names, else the stamp's
     from_stamp: bool = False         # ``model`` is the stamp's
-    unreachable: str | None = None   # provider/model of a stamp whose provider has no login
+    literal_model: bool = False      # a reachable stamp's model is a downstream id
+    unreachable: str | None = None   # provider/model of a stamp whose provider cannot route
     layer: dict = field(default_factory=dict)  # the resume layer: the stamp's effort
 
 
@@ -115,13 +116,13 @@ def stamped_effort(stamp: dict) -> str | None:
 
 
 def unreachable_stamp(stamp: dict, cfg: Any) -> str | None:
-    """``provider/model`` of a stamp whose provider is neither the configured
-    one nor logged in, else None. Such a session resumes on the configured model."""
+    """``provider/model`` of a stamp whose provider cannot route, else None."""
     model = stamp.get("model")
     provider = stamp.get("provider")
     if not isinstance(model, str) or not model or not isinstance(provider, str) or not provider:
         return None
-    if provider == cfg.provider_id or routing._saved_login(provider) is not None:
+    if (provider == cfg.provider_id or routing._saved_login(provider) is not None
+            or routing.has_prefix_env_key(providers.get_provider(provider), os.environ)):
         return None
     return f"{provider}/{model}"
 
@@ -130,11 +131,9 @@ def stamp_model(stamp: dict, cfg: Any) -> str | None:
     """The --model value that puts a resumed session back on its stamped model,
     or None when the configuration already resolves to it.
 
-    A stamp whose provider is neither the configured one nor logged in gives
-    None: the session continues on the configured model. The stamped provider
-    rides as a prefix when it parses as a known provider and is the configured
-    one or has a saved login. A stamp without a provider, or one whose prefix
-    does not parse, gives the model id alone."""
+    An unreachable stamp leaves the session on the configured model. A
+    reachable provider rides as a prefix when it parses as a known provider.
+    A stamp without a parseable prefix gives the model id alone."""
 
     model = stamp.get("model")
     if not isinstance(model, str) or not model:
@@ -145,13 +144,12 @@ def stamp_model(stamp: dict, cfg: Any) -> str | None:
     if unreachable_stamp(stamp, cfg) is not None:
         return None
     prefixed = f"{provider}/{model}"
-    if (provider and providers.parse_model_prefix(prefixed) == (provider, model)
-            and (provider == cfg.provider_id or routing._saved_login(provider) is not None)):
+    if provider and providers.parse_model_prefix(prefixed) == (provider, model):
         return prefixed
     return None if model == cfg.model else model
 
 
-def resume(cfg: Any, model: str | None, reasoning: str | None) -> Resume:
+def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpoint: bool = False) -> Resume:
     """What ``cfg``'s session resumes for a run that names ``model`` and
     ``reasoning``: the stamp's model when the run names none, and the stamp's
     effort as the resume layer when it names no effort. The effort is the
@@ -161,19 +159,23 @@ def resume(cfg: Any, model: str | None, reasoning: str | None) -> Resume:
         return Resume(model=model)
     unreachable = None
     from_stamp = False
-    if model is None:
+    literal_model = False
+    if model is None and not explicit_endpoint:
         unreachable = unreachable_stamp(stamp, cfg)
         model = stamp_model(stamp, cfg)
         from_stamp = model is not None
+        literal_model = unreachable is None and isinstance(stamp.get("model"), str) and bool(stamp["model"])
     effort = stamped_effort(stamp) if reasoning is None else None
-    return Resume(stamp=stamp, model=model, from_stamp=from_stamp, unreachable=unreachable,
+    return Resume(stamp=stamp, model=model, from_stamp=from_stamp, literal_model=literal_model, unreachable=unreachable,
                   layer={"EFFORT": effort} if effort else {})
 
 
-def route(cfg: Any, model: str | None, *, from_stamp: bool = False) -> Any:
+def route(cfg: Any, model: str | None, *, from_stamp: bool = False,
+          stamped_provider: str | None = None, literal_model: bool = False) -> Any:
     """Route to a model named by this run or its session stamp."""
     if model is None:
         return cfg
+    use_stamped_provider = bool(stamped_provider) and model.startswith(f"{stamped_provider}/")
     return config.apply_route(cfg, routing.resolve_model_route(
         model,
         configured_provider_id=cfg.provider_id,
@@ -183,8 +185,16 @@ def route(cfg: Any, model: str | None, *, from_stamp: bool = False) -> Any:
         configured_headers=getattr(cfg, "provider_headers", {}),
         env=os.environ,
         explicit_model=True,
-        prefix_overrides_provider=not getattr(cfg, "explicit_provider", False),
+        prefix_overrides_provider=use_stamped_provider or not getattr(cfg, "explicit_provider", False),
+        parse_prefix=(not literal_model or use_stamped_provider) and not getattr(cfg, "literal_model", False),
     ))
+
+
+def endpoint_resume_url(cfg: Any) -> str:
+    """The settled endpoint as a `-u` argument, with its credentials omitted."""
+    wire = routing.resolve_wire(cfg.provider_id).name
+    scheme, _, host = cfg.provider_base_url.partition("://")
+    return f"{wire}+{scheme}://{cfg.model}@{host}"
 
 
 def load_spec(cfg: Any) -> P.PromptSpec:
@@ -257,7 +267,11 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
     try:
         if resumed.stamp is None:
             cfg = P.apply_agent_model(cfg, prompt_spec, model, config_pins=config_pins)
-        cfg = route(cfg, model, from_stamp=resumed.from_stamp)
+        stamped_provider = (resumed.stamp or {}).get("provider") if resumed.from_stamp else None
+        cfg = route(cfg, model, from_stamp=resumed.from_stamp, stamped_provider=stamped_provider,
+                    literal_model=resumed.literal_model)
+        if resumed.literal_model:
+            cfg = replace(cfg, literal_model=True)
     except ValueError as exc:
         raise RunNotSettled(exc, loading=False) from exc
     prompt_spec = for_model(prompt_spec, cfg)

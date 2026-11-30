@@ -10,11 +10,12 @@ and pinning `PROVIDER` resolved base_url but handed the raw js id to the SDK
 from __future__ import annotations
 
 import json
+import shlex
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from repl_driver import record_turns, run_async, turn_stub
+from repl_driver import record_turns, run_async, stub_screen, turn_stub
 from turn_driver import js, one_turn
 
 from js import (
@@ -160,6 +161,133 @@ def test_openrouter_cli_routes_with_only_its_env_key(monkeypatch, tmp_path, mode
     assert call["model_override"] == model
     assert call["provider_base_url_override"] == "https://openrouter.ai/api/v1"
     assert call["provider_api_key_override"] == "openrouter-env-key"
+
+
+@pytest.mark.parametrize("headless", [True, False])
+def test_openrouter_env_only_session_resumes_on_its_stamped_route(monkeypatch, tmp_path, capsys, headless):
+    _isolate_config(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENROUTER_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-env-key")
+    model = "google/gemini-4-neon"
+    calls = []
+
+    def turn(cfg, system, messages, *_args, **kwargs):
+        calls.append((kwargs.get("provider_id_override", cfg.provider_id),
+                      kwargs.get("model_override", cfg.model),
+                      kwargs.get("provider_base_url_override", cfg.provider_base_url),
+                      kwargs.get("provider_api_key_override", cfg.provider_api_key)))
+        messages.append({"role": "assistant", "content": "ok"})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
+    assert js(monkeypatch, "--session", "kept", "-m", f"openrouter/{model}", "-p", "first") == 0
+    _, err = capsys.readouterr()
+    [command] = [line.split("Continue: ", 1)[1] for line in err.splitlines() if "Continue: " in line]
+
+    monkeypatch.setenv("JS_PROVIDER", "deepseek")
+    monkeypatch.setenv("JS_MODEL", "other-model")
+    monkeypatch.setenv("JS_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "other-provider-key")
+    if headless:
+        assert js(monkeypatch, "--session", "kept", "-p", "again") == 0
+    else:
+        monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+        stub_screen(monkeypatch, ["again"], wait=True)
+        assert cli.main(["--session", "kept"]) == 0
+
+    assert js(monkeypatch, *shlex.split(command)[1:], "-p", "via Continue") == 0
+    assert calls == [("openrouter", model, "https://openrouter.ai/api/v1", "openrouter-env-key")] * 3
+
+
+@pytest.mark.parametrize("headless", [True, False])
+def test_endpoint_beats_the_stamp_and_round_trips_through_the_resume_command(monkeypatch, tmp_path, capsys, headless):
+    _isolate_config(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _save_custom_login("testes")
+    monkeypatch.setattr(model_metadata, "probe_local_context_window", lambda *args, **kwargs: None)
+    # A saved provider whose name is also a segment of the endpoint's downstream model.
+    model = "testes/vendor-model"
+    monkeypatch.setenv("JS_API_KEY", "generic-client-key")
+    calls = []
+
+    def turn(cfg, system, messages, *_args, **kwargs):
+        calls.append((kwargs.get("provider_id_override", cfg.provider_id),
+                      kwargs.get("model_override", cfg.model),
+                      kwargs.get("provider_base_url_override", cfg.provider_base_url),
+                      kwargs.get("provider_api_key_override", cfg.provider_api_key)))
+        messages.append({"role": "assistant", "content": "ok"})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
+    assert js(monkeypatch, "--session", "kept", "-m", "testes/old", "-p", "first") == 0
+    capsys.readouterr()
+    endpoint = "http://proxy.test/v1"
+    args = ["--session", "kept", "-u", f"openai+http://{model}@proxy.test/v1"]
+    if headless:
+        assert js(monkeypatch, *args, "-p", "again") == 0
+    else:
+        monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+        stub_screen(monkeypatch, ["again"], wait=True)
+        assert cli.main(args) == 0
+
+    out = capsys.readouterr()
+    label = "Continue: " if headless else "Resume: "
+    [command] = [line.split(label, 1)[1] for line in (out.out + out.err).splitlines() if label in line]
+    assert "generic-client-key" not in command
+    assert js(monkeypatch, *shlex.split(command)[1:], "-p", "replay") == 0
+    assert calls[-2:] == [("openai-completions", model, endpoint, "generic-client-key")] * 2
+
+
+def test_plain_resume_keeps_the_gateway_for_a_downstream_id(monkeypatch, tmp_path):
+    _isolate_config(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _save_custom_login("testes")
+    _save_custom_login("gateway-test")
+    monkeypatch.setattr(model_metadata, "probe_local_context_window", lambda *args, **kwargs: None)
+    monkeypatch.setenv("JS_MODEL", "gateway-test/testes/downstream")
+    monkeypatch.setenv("JS_API_KEY", "generic-client-key")
+    calls = []
+
+    def turn(cfg, system, messages, *_args, **kwargs):
+        calls.append((cfg.provider_id, cfg.model, cfg.provider_api_key))
+        messages.append({"role": "assistant", "content": "ok"})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
+    assert js(monkeypatch, "--session", "kept", "-p", "first") == 0
+
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    stub_screen(monkeypatch, ["again"], wait=True)
+    assert cli.main(["--session", "kept"]) == 0
+
+    assert calls == [("gateway-test", "testes/downstream", "generic-client-key")] * 2
+
+
+def test_continue_keeps_the_explicit_url_even_when_it_matches_a_login(monkeypatch, tmp_path, capsys):
+    _isolate_config(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(model_metadata, "probe_local_context_window", lambda *args, **kwargs: None)
+    default_url = "https://default.invalid/v1"
+    explicit_url = "https://explicit.invalid/v1"
+    logins.save_login(Login(provider_id="openai-completions", sdk_provider_id="openai",
+                            provider_base_url=explicit_url, provider_api_key="login-key"))
+    monkeypatch.setenv("JS_PROVIDER", "openai-completions")
+    monkeypatch.setenv("JS_BASE_URL", default_url)
+    monkeypatch.setenv("JS_API_KEY", "generic-client-key")
+    calls = []
+
+    def turn(cfg, system, messages, *_args, **kwargs):
+        calls.append(kwargs["provider_base_url_override"])
+        messages.append({"role": "assistant", "content": "ok"})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
+    assert js(monkeypatch, "--session", "kept", "-p", "first") == 0
+    capsys.readouterr()
+    assert js(monkeypatch, "--session", "kept", "-u", "openai+https://model@explicit.invalid/v1",
+              "-p", "override") == 0
+    [command] = [line.split("Continue: ", 1)[1] for line in capsys.readouterr().err.splitlines()
+                 if "Continue: " in line]
+    assert "generic-client-key" not in command and "login-key" not in command
+    assert js(monkeypatch, *shlex.split(command)[1:], "-p", "replay") == 0
+    assert calls == [default_url, explicit_url, explicit_url]
 
 
 def test_openrouter_without_credentials_requires_login():

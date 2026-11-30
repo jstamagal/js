@@ -513,7 +513,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
             endpoint_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
                                              sources=sources)
             endpoint = endpoint_uri.parse(args.url, settings=endpoint_settings, env=os.environ)
-            sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras))
+            sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_URL_SPEC, error=exc)
             return 2

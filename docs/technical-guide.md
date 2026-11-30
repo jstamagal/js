@@ -175,9 +175,9 @@ error.
 #### The prompt in a user file
 
 `%%PROMPT%%` in a user file is the run's `-p` text; `-p -` reads it from
-stdin. When any user file names it, the prompt reaches the model inside that
-file, and the run sends no prompt turn of its own after the exchanges; the last
-exchange's answer is the run's answer. A run that attaches files (`-f`,
+stdin. When a user exchange uses it as message text and goes ahead, the run
+sends the prompt in that exchange. The last exchange's answer is the run's
+answer. A run that attaches files (`-f`,
 `@path`) still sends its prompt turn, because the attachments ride on it.
 `\%%PROMPT%%` and `` `%%PROMPT%%` `` stay literal and do not take the prompt.
 The value is substituted into inline code bodies too, unquoted: a script that
@@ -186,7 +186,7 @@ must not see raw prompt text reads it from `%%CURRENT_SESSION_FULLPATH%%`.
 ```
 cat seed | js -a maker -p -
 01-user.md   Write one character from this seed: %%PROMPT%%
-02-user.md   !{python3 extract.py '%%CURRENT_SESSION_FULLPATH%%'}
+02-user.md   !{sh python3 extract.py '%%CURRENT_SESSION_FULLPATH%%'}
              %%PASS%%
 ```
 
@@ -197,6 +197,11 @@ turns before it left: the saved session at `%%CURRENT_SESSION_FULLPATH%%`,
 files the model wrote. When the last line of the expanded text is a control
 word, the file is a control step: nothing of it is sent, and its agent file is
 not recorded. The word is written in the file or printed by its inline code.
+The final-line check treats text inserted from `%%PROMPT%%` as data. A shell
+directive can also forward the prompt with a literal format and one quoted
+argument, as in `!{sh printf 'Seed: %s' '%%PROMPT%%'}`. The format's own text
+can still supply a control line. For other shell scripts, stdout is treated
+as script output. A separate `-p` turn carries the prompt if no exchange took it.
 
 | Word | Effect |
 |---|---|
@@ -225,9 +230,10 @@ last repeat (see [headless-json.md](headless-json.md)).
 
 A fresh session of an agent with message files never opens the REPL. With no
 `-p` the exchanges are the whole run: the last one's answer is printed as a
-`-p` answer is, and js exits. With `-p` the prompt is sent after the last
-exchange, its answer printed, and js exits. A session that already has
-messages skips initialization, so resuming one opens the REPL.
+`-p` answer is, and js exits. With `-p` the run sends the prompt after the
+last exchange unless an exchange took it or a control word ended the run.
+A session that already has messages skips initialization, so resuming one
+opens the REPL.
 
 Message contents retain their whitespace and are expanded when reached, using
 the same [prompt expansion](inline-directives.md) as system text. In saved

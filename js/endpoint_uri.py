@@ -156,7 +156,10 @@ def parse(spec: str, *, settings: dict | None = None, env: Mapping[str, str] | N
     model = url.model or _env(env, "MODEL")
     if not model:
         raise EndpointSpecError(msgs.ENDPOINT_NO_MODEL.format(spec=shown(spec.strip())))
-    api_key = url.api_key or _env(env, "API_KEY") or _settings.knob(settings, "ENDPOINT_DEFAULT_KEY")
+    generic_key = None
+    if settings and not (settings.get("PROVIDER") or settings.get("BASE_URL")):
+        generic_key = settings.get("API_KEY")
+    api_key = url.api_key or _env(env, "API_KEY") or generic_key or _settings.knob(settings, "ENDPOINT_DEFAULT_KEY")
     return EndpointSpec(model=model, api_key=api_key, base_url=url.base_url, provider_id=url.provider_id)
 
 
