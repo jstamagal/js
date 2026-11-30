@@ -715,7 +715,9 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("model-commands", "baseurl", f"/baseurl {sf['base_url']}", c, covers={"command": ["baseurl"]}),
         L("model-commands", "apikey", "/apikey jsmark", c, covers={"command": ["apikey"]}),
         L("model-commands", "login", "/login", c, covers={"command": ["login"]}),
-        L("model-commands", "logout", "/logout zz-none", c, covers={"command": ["logout"]}),
+        # /logout of a name with no login clears the session's key and base URL: put them back
+        L("model-commands", "logout", "/logout zz-none", c, covers={"command": ["logout"]},
+          reset=lambda s: (s.line(f"/baseurl {sf['base_url']}", None), s.line("/apikey jsmark", None))),
         L("model-commands", "refresh-catalog", "/refresh-model-catalog", c, covers={"command": ["refresh-model-catalog"]}),
         L("agent-commands", "agent", "/agent", c, covers={"command": ["agent"]}),
         L("agent-commands", "persona", "/persona", c, covers={"command": ["persona"]}),
