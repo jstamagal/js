@@ -54,6 +54,19 @@ owner says remove, it is gone — deleted, not renamed, no compatibility alias.
    not choose: a real security threat, or data lost through nothing he did (a
    crash, a full disk, a bug in js). Do not protect him from his own command.
    When he tells js to do something, js does it, even when it is a mistake.
+5. **A fix changes the code at fault and nothing else.** None of these is a
+   fix, and none of them lands:
+   - a new file or directory that js then has to keep track of: a lock, a
+     marker, a pending or staging record, a recovery copy. Nothing in `/tmp`.
+   - extra work on every run of a normal operation to cover a rare failure:
+     more disk syncs per write, reading a file back after writing it,
+     comparing a copy with its original.
+   - checking the result of what the user asked for before going on to the
+     next step he asked for.
+   - code for a failure nobody has seen happen. Say how to make it happen in
+     normal use, or leave it out.
+   - a fix bigger than the defect. When it needs a new module, or more lines
+     than the code it repairs, stop and tell the owner what the defect is.
 
 ## Where the suite runs
 
