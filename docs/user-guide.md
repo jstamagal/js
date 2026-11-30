@@ -761,12 +761,17 @@ on the Linux console, the key prints one line and the input line stays as it
 was. Placeholders count up for the whole run, so a line recalled from history
 still carries its image.
 
-- Text files inline into the prompt, delimited. The files of one message share
-  `ATTACHMENT_CONTEXT_MAX` (half by default) of the context left before
-  compaction starts; the rest is the turn's. A file cut there is named on stderr.
+- Text files inline into the prompt when they fit. The files of one message
+  share `ATTACHMENT_CONTEXT_MAX` (half by default) of the context left before
+  compaction starts. When a REPL `@path` exceeds the remaining attachment room,
+  js reports it and sends the file's path and size so the model can read
+  relevant portions with file tools or ask for an excerpt. That reference leaves
+  room for other files in the message. Headless text attachments are truncated
+  to fit and named on stderr.
 - Images attach as vision input when the active model supports vision; otherwise
   you get a note that vision is off and the bytes are not sent.
-- Other binaries attach as a short descriptor (path, type, size).
+- Other binaries that fit the attachment room get a short descriptor (path,
+  type, size). Oversized REPL mentions use the path and size reference.
 
 The `fetch` tool covers the network side — methods, headers, raw/JSON body,
 `file://`, downloads to disk, binary descriptors, and image-for-vision.

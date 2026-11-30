@@ -1230,7 +1230,8 @@ def test_auto_compact_invalid_numeric_config_falls_back_to_defaults(monkeypatch,
 
     assert len(calls) == 2
     assert [call["forced"] for call in calls] == [False, False]
-    assert capsys.readouterr().out.count(msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.80)) == 2
+    out = capsys.readouterr().out
+    assert msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.80) not in out
 
 
 def test_auto_compact_string_false_values_disable_auto(monkeypatch, tmp_path, capsys):
@@ -1256,8 +1257,7 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
     # addressable input. 79k is 79% of the raw window (under the 0.80 trigger)
     # but ~90% of what can actually be filled, so compaction must fire. Before
     # this, the between-turn trigger measured against the raw window and
-    # disagreed with the in-turn budget check. The notice's percentage is of
-    # the raw model window.
+    # disagreed with the in-turn budget check.
     calls: list[dict] = []
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
     cfg = _auto_compact_cfg(
@@ -1271,7 +1271,7 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
 
     assert len(calls) == 1
     assert calls[0]["forced"] is False
-    assert msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.79) in capsys.readouterr().out
+    assert msgs.AUTO_COMPACT_ARMED.line(colour=False, fullness=0.79) not in capsys.readouterr().out
 
 
 def test_reply_reserve_cap_is_configurable(monkeypatch, tmp_path, capsys):

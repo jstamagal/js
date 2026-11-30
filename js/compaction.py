@@ -509,9 +509,6 @@ async def maybe_auto_compact_async(
         return out
     if ac.paused or auto_paused(cfg, context):
         return out
-    if fullness >= notify_at and not ac.notified:
-        out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness))
-        ac.notified = True
     out.forced = fullness >= force_at
     try:
         out.result = await _between_turn_compact(cfg, ac, context, system, messages, out.forced,
@@ -523,9 +520,12 @@ async def maybe_auto_compact_async(
         out.notices.append(msgs.COMPACTION_FAILED.said(error=f"{type(exc).__name__}: {exc}"))
         if (paused := record_auto_failure(cfg, context)) is not None:
             out.notices.append(paused)
-        return out
-    out.compacted = compacted(out.result)
+    else:
+        out.compacted = compacted(out.result)
     if not out.compacted:
+        if fullness >= notify_at and not ac.notified:
+            out.notices.insert(0, msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness))
+            ac.notified = True
         return out
     if tracker is not None:
         tracker.reset()

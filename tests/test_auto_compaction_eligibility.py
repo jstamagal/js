@@ -89,6 +89,20 @@ def test_armed_fullness_uses_raw_window_while_trigger_uses_input_budget(tmp_path
     assert calls.await_count == 1
 
 
+def test_successful_compaction_only_reports_the_pause(tmp_path, monkeypatch):
+    cfg = cfg_for(tmp_path, COMPACTION_CONSECUTIVE_MAX=1)
+    context = _context(tmp_path, 16000)
+    monkeypatch.setattr(compaction, "compact_now", AsyncMock(
+        return_value=msgs.COMPACTED.said(keep_from=1, total=2, model="fixture"),
+    ))
+    state = compaction.AutoCompactState()
+    messages = [{"role": "user", "content": "old " * 1000}, {"role": "user", "content": "new"}]
+    outcome = _auto(cfg, state, context, messages)
+    assert outcome.compacted
+    assert [notice.message for notice in outcome.notices] == [msgs.AUTO_COMPACT_PAUSED]
+    assert not state.notified
+
+
 def test_selection_keeps_the_forced_savings_policy(tmp_path):
     cfg = cfg_for(tmp_path, COMPACTION_KEEP_RECENT_TOKENS=1, COMPACTION_MIN_SAVINGS_TOKENS=100000)
     messages = [{"role": "user", "content": "old " * 1000}, {"role": "user", "content": "new"}]
