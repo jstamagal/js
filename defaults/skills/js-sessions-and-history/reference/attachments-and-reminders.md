@@ -33,15 +33,19 @@ What each target becomes (blocks joined with `\n\n`, prompt first):
 | target | becomes |
 |---|---|
 | text file | `Attached file: /abs/path (N bytes)[ [truncated to K bytes]]` + a fence lengthened until it does not occur in the text |
+| oversized REPL file (except images) | path and size, with guidance to read relevant portions through file tools or ask for an excerpt |
 | directory | `[User referred to directory /abs/path]`; nothing inlined |
 | image (by magic bytes) | `VISUAL_FILE /abs/path mime=<m> size=<n> bytes` + the bytes as `media` (vision on), or `… (vision disabled; image bytes not sent)` |
 | binary | `ATTACHED_BINARY_FILE <path> type=<mime> size=<n> bytes (content not inlined)` |
 | missing | REPL: warning + `[Attachment X not found: nothing was attached.]` in the text. `-p`: exit 2 |
 | fifo etc. | error `ATTACHMENT_NOT_A_FILE` |
 
-Size: all text attachments of one message share the attachment room
-(`ATTACHMENT_CONTEXT_MAX`, see `compaction-and-context.md`); a file past it is cut
-at a UTF-8 boundary with an `ATTACHMENT_TRUNCATED` warning.
+All text attachments of one message share the attachment room
+(`ATTACHMENT_CONTEXT_MAX`, see `compaction-and-context.md`). In the REPL,
+including steering, a disk file over the remaining room becomes a reference
+and leaves the room for other attachments. Images still use the vision path.
+Headless text attachments over the remaining room are cut at a UTF-8 boundary
+with an `ATTACHMENT_TRUNCATED` warning.
 
 **There is no reliable escape for a literal `@`.** `\@x` and `'@x'` are still
 attached (the shell-word parse removes the quoting). Keep `@` from starting the

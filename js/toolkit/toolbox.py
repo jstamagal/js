@@ -24,8 +24,8 @@ WHERE. A save of a name that exists revises the tool of that name the session
 loads, where it lives. A new name is local unless the save says `global`: it
 goes to the project the session is in, into that project's own `.js/bin`
 when the owner made one, otherwise onto the project's shelf in the home `bin/`,
-`<home>/bin/<project slug>/`, the slug being the one its sessions are filed
-under; a linked git worktree uses its repository's shelf. `scope=local` makes a
+`<home>/bin/.shelves/<project path hash>/`; a linked git worktree uses its
+repository's shelf. `scope=local` makes a
 local copy of an existing name on purpose. `global` saves go flat at the top of
 the home `bin/`. A session reads
 the global tools, then its own shelf, then each project `.js/bin` from the
@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import hashlib
 import json
 import re
 import time
@@ -51,11 +52,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import messages as msgs, paths as _paths, session_store
+from .. import messages as msgs, paths as _paths
 from . import python_kernel
 from .core import Tool, ToolContext
 from .descriptions import load_description
 from .presentation import Presentation
+from .python_kernel_client import external_names
 from .sanitize import int_or_default, text_or_default
 
 _HEADER = re.compile(r"^#\s*js-toolbox:\s*(\{.*?\})\s*$", re.MULTILINE)
@@ -84,6 +86,7 @@ _BUILTIN_NAMES = frozenset(dir(builtins))
 _SOURCE_PROBE = """
 def __js_src(target_name):
     import ast, builtins, inspect, json, sys, textwrap
+    from js_tools import external_names
 
     def _body():
         target = globals().get(target_name)
@@ -98,7 +101,8 @@ def __js_src(target_name):
                     return False
                 # A raw exec can borrow an older definition's __wrapped__.
                 inspect.findsource(wrapper.__code__)
-                return wrapper.__code__.co_name == target_name
+                # A top-level definition stays authoritative when rebound.
+                return wrapper.__code__.co_qualname == wrapper.__code__.co_name
             try:
                 definition = inspect.unwrap(target, stop=owns_definition)
                 subject = definition.__code__ if inspect.isfunction(definition) else definition
@@ -121,34 +125,6 @@ def __js_src(target_name):
                         start = min([node.lineno] + [d.lineno for d in node.decorator_list])
                         return ''.join(cell.splitlines(keepends=True)[start - 1:node.end_lineno])
         return ''
-
-    def _free(src):
-        try:
-            tree = ast.parse(src)
-        except SyntaxError:
-            return []
-        bound, used = {target_name}, []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name):
-                (used.append(node.id) if isinstance(node.ctx, ast.Load)
-                 else bound.add(node.id))
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                bound.add(node.name)
-            elif isinstance(node, ast.arg):
-                bound.add(node.arg)
-            elif isinstance(node, ast.alias):
-                bound.add((node.asname or node.name).split('.')[0])
-            elif isinstance(node, ast.ExceptHandler) and node.name:
-                bound.add(node.name)
-            elif isinstance(node, (ast.Global, ast.Nonlocal)):
-                bound.update(node.names)
-        seen, out = set(), []
-        for name in used:
-            if name in bound or name in seen:
-                continue
-            seen.add(name)
-            out.append(name)
-        return out
 
     def _from_imports(names):
         # A public re-export can live under a different name in its defining module.
@@ -180,7 +156,7 @@ def __js_src(target_name):
 
     source = _body()
     missing = object()
-    names = [name for name in _free(source) if name in globals()
+    names = [name for name in external_names(source) if name in globals()
              and globals()[name] is not vars(builtins).get(name, missing)]
     recorded = _from_imports(set(names))
     imports = []
@@ -224,13 +200,14 @@ del __js_src
 _LOAD_PROBE = """
 def __js_load(payload):
     import json
+    from js_tools import class_sources
     loaded, problems = [], []
     remaining = list(json.loads(payload))
     while remaining:
         failed = []
         for item_name, item_path, item_source in remaining:
             try:
-                exec(compile(item_source, item_path, 'exec'), globals())
+                exec(class_sources.compile(item_source, item_path), globals())
             except NameError as exc:
                 failed.append((item_name, item_path, item_source, str(exc)))
                 continue
@@ -270,15 +247,13 @@ class Layer:
 
 
 def shelf_dir(cwd: Path) -> Path:
-    """The home toolbox's directory for ``cwd``'s project: named by the slug its
-    sessions are filed under, or the home `bin/` itself for the user's home.
-    A linked git worktree shares its repository's shelf, so its tools outlive
-    the worktree."""
+    """The shelf keyed by the project's canonical path, shared by its worktrees."""
     namespace = _paths.project_namespace(Path(cwd))
     namespace = _paths.worktree_repository(namespace) or namespace
     if namespace == _paths.user_home().resolve(strict=False):
         return _paths.global_toolbox_dir()
-    return _paths.global_toolbox_dir() / session_store.slug(namespace)
+    identity = hashlib.sha256(bytes(namespace)).hexdigest()
+    return _paths.global_toolbox_dir() / ".shelves" / identity
 
 
 def layers(cwd: Path) -> tuple[Layer, ...]:
@@ -406,8 +381,12 @@ def _render_header(meta: dict) -> str:
 
 def discover(cwd: Path) -> dict[str, ToolRecord]:
     """Index every tool file. A file that will not parse is recorded, never raised."""
+    return _discover_layers(layers(cwd))
+
+
+def _discover_layers(visible: tuple[Layer, ...]) -> dict[str, ToolRecord]:
     found: dict[str, ToolRecord] = {}
-    for layer in layers(cwd):
+    for layer in visible:
         directory, scope = layer.directory, layer.label
         if not directory.is_dir():
             continue
@@ -600,42 +579,7 @@ def unbound_names(source: str) -> list[str]:
     already-saved tool is not a free name to the caller of this function: every
     tool file execs into one namespace at load, so callers filter those out.
     """
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return []
-    bound: set[str] = set()
-    used: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            if isinstance(node.ctx, ast.Load):
-                used.append(node.id)
-            else:
-                bound.add(node.id)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            bound.add(node.name)
-        elif isinstance(node, ast.arg):
-            bound.add(node.arg)
-        elif isinstance(node, ast.alias):
-            bound.add((node.asname or node.name).split(".")[0])
-        elif isinstance(node, ast.ExceptHandler) and node.name:
-            bound.add(node.name)
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            bound.update(node.names)
-        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
-            bound.add(node.name)
-        elif isinstance(node, ast.MatchMapping) and node.rest:
-            bound.add(node.rest)
-        elif isinstance(node, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple)):
-            bound.add(node.name)
-    seen: set[str] = set()
-    missing: list[str] = []
-    for name in used:
-        if name in bound or name in seen or name in _BUILTIN_NAMES:
-            continue
-        seen.add(name)
-        missing.append(name)
-    return missing
+    return [name for name in external_names(source) if name not in _BUILTIN_NAMES]
 
 
 def source_from_kernel(session: Any, name: str) -> Extracted:
@@ -788,14 +732,13 @@ def toolbox(
         if isinstance(destination, str):
             python_kernel.render_event(context, level, destination, style="COLOR_ERROR")
             return destination
-        # A global tool is loaded in every project, so it may lean only on
-        # other global tools, shadowed here or not.
-        global_dir = _paths.global_toolbox_dir()
-        if destination.directory == global_dir:
-            reachable = {path.stem for path in global_dir.glob("*.py")} if global_dir.is_dir() else set()
-        else:
-            reachable = set(discover(cwd))
-        provided = (reachable - {name}) | {"tools"}
+        # A tool can load from the directory that owns its layer, where
+        # narrower layers from the caller's directory may be absent.
+        visible = layers(cwd)
+        destination_layers = visible[:visible.index(destination) + 1] if destination in visible else ()
+        reachable = _discover_layers(destination_layers)
+        provided = {key for key, record in reachable.items() if key != name and not record.error}
+        provided.add("tools")
         missing = [free for free in unbound_names(body) if free not in provided]
         if missing and context.toolbox_require_bound_names:
             message = (

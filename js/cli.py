@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import os
 import re
 import sys
@@ -133,6 +134,7 @@ def enter_run_directory(cd: str | None) -> int | None:
     # a bare `js` on PATH the same keys. Every setting source is loaded before
     # the jail below is checked and built.
     dotenv.load(Path(cd).expanduser() if cd else None)
+    loop_controller.clear_session_env()
     if not cd:
         return None
     # -C is the jail: every tool that starts a process runs under
@@ -178,11 +180,17 @@ def _read_stdin_if_piped() -> str:
     if sys.stdin.isatty():
         return ""
     try:
-        text = sys.stdin.read()
+        buffer = getattr(sys.stdin, "buffer", None)
+        if buffer is None:
+            text = sys.stdin.read()
+            _stdin_read = text.encode("utf-8", errors="surrogateescape")
+            return text
+        _stdin_read = buffer.read()
+        with io.TextIOWrapper(io.BytesIO(_stdin_read), encoding=sys.stdin.encoding,
+                              errors=sys.stdin.errors, newline="") as replay:
+            return replay.read()
     except (OSError, ValueError):
         return ""
-    _stdin_read = text.encode("utf-8", errors="surrogateescape")
-    return text
 
 def _read_stdin_attachment_if_piped() -> bytes:
     global _stdin_read
@@ -279,8 +287,9 @@ def _commit(args: argparse.Namespace, setup: Setup) -> int:
 
 
 def _agent_bench(args: argparse.Namespace, setup: Setup) -> int | None:
-    """The run's agent runs its NN-benchmark.md cases when it has some and no
-    system prompt flag or chat mode replaces its prompt; None otherwise."""
+    """Launch a benchmark agent's suite when no chat or session is selected."""
+    if args.session is not None or os.environ.get("JS_SESSION"):
+        return None
     try:
         agent = _invocation_agent(args, setup.sources)
         agent_dir = _paths.agent_dirs(agent)
@@ -408,13 +417,20 @@ def _main(argv: list[str] | None = None) -> int:
     if args.bare and args.agent is not None:
         parser.error(msgs.BARE_WITH_AGENT.text())
     if args.loop is not None:
-        try:
-            loop_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
-                                         sources=invocation_sources(args))
-            return loop_controller.run(dispatch_argv, args.loop, bench=args.bench, prompt=args.prompt,
-                                       settings=loop_settings)
-        except (ValueError, OSError) as exc:
-            parser.error(str(exc))
+        def run_loop() -> int:
+            try:
+                loop_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
+                                             sources=invocation_sources(args))
+                return loop_controller.run(
+                    dispatch_argv, args.loop, bench=args.bench, prompt=args.prompt, settings=loop_settings,
+                    relay=None if headless.active is None else headless.active.relay,
+                )
+            except (ValueError, OSError) as exc:
+                parser.error(str(exc))
+
+        if _json_run_requested(args):
+            return headless.json_run(run_loop, stream=args.json_stream)
+        return run_loop()
     options = run_options(args)
 
     def run() -> int:
@@ -593,7 +609,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
             endpoint_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
                                              sources=sources)
             endpoint = endpoint_uri.parse(args.url, settings=endpoint_settings, env=os.environ)
-            sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras))
+            sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_URL_SPEC, error=exc)
             return 2
@@ -667,7 +683,8 @@ def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
             return 2
         args.session = derive_session_name(effective_agent, Path.cwd(), args.session_key)
     session_catalog.session_leases.caller_key = args.session_key
-    run_assembly.inherit_session_chat(args.session)
+    if not args.bench:
+        run_assembly.inherit_session_chat(args.session)
     if sources.presets:
         # Resolve against the now-final cwd (after any -C). A name that matches no
         # file anywhere is almost certainly a typo — say so rather than no-op.

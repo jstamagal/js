@@ -37,6 +37,14 @@ def run_envctx(home: Path, commands: list[str], **env: str) -> subprocess.Comple
                           timeout=60, cwd=home)
 
 
+@needs_cc
+def test_envctx_runs_with_a_bare_binary_filename(tmp_path):
+    result = run_envctx(tmp_path, [], ENVCTX_BIN="envctx.bin")
+    assert result.returncode == 0, result.stderr
+    binary = tmp_path / "envctx.bin"
+    assert binary.is_file() and os.access(binary, os.X_OK)
+
+
 def history(out: str) -> list[str]:
     lines = out.splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("recent_shell"))

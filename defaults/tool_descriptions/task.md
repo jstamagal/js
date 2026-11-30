@@ -134,7 +134,12 @@ Running, watching, stopping and talking to workers:
 - `action="poll", handle="t1"`: that task's whole tree unfolded while it
   runs; once it is done, a line saying what its tree did (how many, how
   each ended, tokens) and the result. `handle="t3.1"` shows one worker in
-  detail and the tree beneath it.
+  detail and the tree beneath it. A valid but unavailable poll handle does
+  not spend the failure retry budget. Malformed handles and unavailable
+  handles used with other actions return errors.
+- Each owner keeps its five most recently completed trees whose results
+  were read, noted or started by a subagent. Running trees and trees still
+  due a completion reminder are kept separately.
 - `action="send", handle="t3.1", message="..."`: talk to a worker. A running
   one reads it at its next tool call, or answers it in a further turn before
   it finishes when it makes none. A finished one answers it in a new turn
@@ -151,7 +156,8 @@ Running, watching, stopping and talking to workers:
 - `action="wait", handle="t1", timeout=N` (only where results do not come to
   you on their own): block up to N seconds, or until it ends without
   `timeout`.
-- `handle` defaults to your most recent running task. You reach the tasks
+- Omit `handle` to use your most recent running task. A blank handle is
+  invalid. You reach the tasks
   you started and everything beneath them; `tasks` and `agent_id` are
   needed only to start one.
 - When a task you have not polled finishes, its result comes to you in a
@@ -161,6 +167,10 @@ Running, watching, stopping and talking to workers:
   loop to wait for it: carry on, or end your turn if there is nothing else
   to do; the result starts a new one. To answer "how many are running" or
   "what is it doing", `list` is the answer: never guess from files.
+- Subagents and swarm agents retrieve background results with `poll` or
+  `wait`. With `SUBAGENT_WAKE` off, a `-p` run can receive an explicit
+  background result at a tool boundary during the turn. It can also use
+  `poll` or `wait` if it needs the result before the turn ends.
 
 Prompting guidance:
 - Include the expected output shape.

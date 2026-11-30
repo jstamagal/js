@@ -51,6 +51,23 @@ def test_find_answers_when_its_cache_is_cleared_under_it(tmp_path, monkeypatch):
     assert paths.find('themes/stock') == stock / 'themes/stock'
 
 
+def test_find_follows_isolation_marker_changes(tmp_path, monkeypatch):
+    stock, own = tmp_path / 'stock', tmp_path / 'own'
+    monkeypatch.setattr(paths, 'defaults_dir', lambda: stock)
+    monkeypatch.setattr(paths, 'home', lambda: own)
+    project = tmp_path / 'project'
+    (project / '.git').mkdir(parents=True)
+    monkeypatch.chdir(project)
+    stock_theme = _write(stock / 'themes/paper', 'stock')
+    home_theme = _write(own / 'etc/themes/paper', 'home')
+
+    assert paths.find('themes/paper') == home_theme
+    marker = _write(project / '.isolate', '')
+    assert paths.find('themes/paper') == stock_theme
+    marker.unlink()
+    assert paths.find('themes/paper') == home_theme
+
+
 def test_a_home_default_agent_replaces_the_stock_one_whole(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     own = paths.home()

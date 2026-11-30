@@ -302,6 +302,7 @@ def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said |
     """The ops of a /window line with their arguments, or why it does not
     parse. With no ``screen`` no word names a window."""
     steps: list[tuple[str, Any]] = []
+    named_in_chain: set[str] = set()
     i = 0
     while i < len(words):
         word = words[i]
@@ -309,7 +310,7 @@ def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said |
         op, matches = (word.lower(), [word]) if word.lower() in OPS else (None, [])
         if op is None:
             view = screen.find(word) if screen is not None else None
-            if view is not None or word.isdigit():
+            if view is not None or word.isdigit() or word in named_in_chain:
                 steps.append(("refnum", word))
                 continue
             op, matches = match_op(word)
@@ -333,6 +334,8 @@ def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said |
                 config_mod.validate_agent_id(arg)
             except ValueError as exc:
                 return steps, msgs.COMMAND_REFUSED.said(error=str(exc))
+        elif op == "name" and arg != "-":
+            named_in_chain.add(arg)
         steps.append((op, arg))
     return steps, None
 

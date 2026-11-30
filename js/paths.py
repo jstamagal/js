@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -135,9 +136,8 @@ def custom_home() -> bool:
 
 
 def _submodule_marker(marker: Path) -> bool:
-    """Whether the `.git` file ``marker`` is a submodule's: its gitdir sits in
-    another repository's `.git/modules/`. A worktree's `.git` file points into
-    `.git/worktrees/` and is a root of its own."""
+    """A submodule's gitdir sits under `modules/` in the superproject's
+    gitdir, including the per-worktree gitdir of a linked checkout."""
     try:
         text = marker.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -145,8 +145,19 @@ def _submodule_marker(marker: Path) -> bool:
     line = next((row for row in text.splitlines() if row.startswith("gitdir:")), "")
     if not line:
         return False
-    parts = (marker.parent / line[len("gitdir:"):].strip()).resolve(strict=False).parts
-    return any(parts[i:i + 2] == (".git", "modules") for i in range(len(parts) - 1))
+    gitdir = (marker.parent / line[len("gitdir:"):].strip()).resolve(strict=False)
+    parts = gitdir.parts
+    under_modules = any(
+        part == ".git" and (
+            parts[i + 1] == "modules"
+            or (parts[i + 1] == "worktrees" and parts[i + 3:i + 4] == ("modules",)
+                and len(parts) > i + 4)
+        )
+        for i, part in enumerate(parts[:-1])
+    )
+    # A linked worktree of a submodule also lives under modules/, with a
+    # commondir pointing back to the submodule's own gitdir.
+    return under_modules and not (gitdir / "commondir").is_file()
 
 
 def _git_root(current: Path) -> Path | None:
@@ -313,24 +324,20 @@ def isolation(cwd: Path | None = None) -> Isolation | None:
     repository a marker at or below the root borders there, and one above
     the root borders at the root, since nothing above the root is read.
     Outside a repository the marked directory is the root. --isolate borders
-    at the nearest existing project `.js/`, and --no-isolate ignores every
-    marker."""
+    at the nearest existing project `.js/` if it is closer than a marker,
+    and --no-isolate ignores every marker."""
     if _ISOLATE is False:
         return None
     current = (cwd or Path.cwd()).resolve(strict=False)
     root = _git_root(current)
     scanned = _scanned(current)
-    if _ISOLATE:
-        inside = scanned if root is None else tuple(d for d in scanned if d.is_relative_to(root))
-        nearest = next((directory for directory in inside if (directory / ".js").is_dir()), None)
-        return None if nearest is None else Isolation(nearest, None)
     for directory in scanned:
         marker = _marker_in(directory)
-        if marker is None:
-            continue
-        if root is not None and not directory.is_relative_to(root):
-            return Isolation(root, marker)
-        return Isolation(directory, marker)
+        inside = root is None or directory.is_relative_to(root)
+        if marker is not None:
+            return Isolation(directory if inside else root, marker)
+        if _ISOLATE and inside and (directory / ".js").is_dir():
+            return Isolation(directory, None)
     return None
 
 
@@ -475,36 +482,80 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
     return candidates
 
 
-def links_into_network_mount(link: Path) -> bool:
-    """Whether ``link`` points under a network filesystem's mount, told from
-    the link and the mount table, with the target left untouched: a host that
-    is asleep behind such a mount stalls whatever reads through it."""
+def _network_mount_points() -> set[Path]:
     from . import jail
 
-    target = os.path.normpath(os.path.join(link.parent, os.readlink(link)))
-    return any(target == str(mount.point) or target.startswith(str(mount.point).rstrip("/") + "/")
-               for mount in jail._mounts() if mount.fstype in jail.NETWORK_FS)
+    return {mount.point for mount in jail._mounts() if mount.fstype in jail.NETWORK_FS}
 
 
-def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = None) -> Iterator[tuple[str, Path]]:
+def links_into_network_mount(link: Path) -> bool:
+    """Check whether a link leads into a network mount without reading its target."""
+    return _network_status(link, _network_mount_points())[0]
+
+
+def _network_status(path: Path, network_mounts: set[Path]) -> tuple[bool, bool]:
+    """Whether resolving the path reaches a network mount and whether
+    its final component was reached as a symlink."""
+    if not network_mounts:
+        return False, False
+    absolute = path.absolute()
+    resolved = Path(absolute.anchor)
+    pending = deque(absolute.parts[1:])
+    links = 0
+    final_link = False
+    # Check each component before even reading its symlink metadata.
+    while pending and resolved not in network_mounts:
+        part = pending.popleft()
+        if part == "..":
+            resolved = resolved.parent
+            continue
+        candidate = resolved / part
+        if candidate in network_mounts:
+            return True, final_link
+        if not candidate.is_symlink():
+            resolved = candidate
+            continue
+        links += 1
+        if links > 40:
+            return False, final_link
+        if not pending:
+            final_link = True
+        target = candidate.readlink()
+        if target.is_absolute():
+            resolved = Path(target.anchor)
+            pending.extendleft(reversed(target.parts[1:]))
+        else:
+            pending.extendleft(reversed(target.parts))
+    return resolved in network_mounts, final_link
+
+
+def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = None,
+                    include_unverified_links: bool = True) -> Iterator[tuple[str, Path]]:
     """Discover flat agents and nested agents with source files, the same test
-    `agent_dirs` applies. Every top-level entry that is a directory or a
-    symlink is an agent, except a directory that only groups nested agents
-    (`is_namespace_only`); a top-level symlink is yielded before its target is
-    touched, and a failure to list that target is silent, so an unreachable
-    mount keeps its agent; one that points into a network mount is not read
-    through at all. Directory symlinks are followed below that, through the
-    link's own path; a directory already on the current descent is not
-    entered again."""
+    `agent_dirs` applies. Top-level links into known network mounts are
+    listed by name. Discovery skips traversal of known network mounts at
+    every depth. Other top-level links can be listed before checking their
+    targets. Directory identity prevents cycles on each descent."""
+    network_mounts = _network_mount_points()
+
     def visit(directory: Path, prefix: str, ancestors: frozenset[tuple[int, int]],
               report: Callable[[OSError], None] | None) -> Iterator[tuple[str, Path]]:
+        def local_source(path: Path) -> bool:
+            try:
+                network, _ = _network_status(path, network_mounts)
+                return not network and path.is_file()
+            except OSError as exc:
+                if report:
+                    report(exc)
+                return False
+
         try:
             status = directory.stat()
             identity = (status.st_dev, status.st_ino)
             if identity in ancestors:
                 return
             entries = sorted(directory.iterdir())
-            if ":" in prefix and agent_files.has_agent_source(entries):
+            if ":" in prefix and agent_files.has_agent_source(entries, is_file=local_source):
                 yield prefix, directory
         except OSError as exc:
             if report:
@@ -516,41 +567,44 @@ def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = 
                 continue
             agent_id = f"{prefix}:{entry.name}" if prefix else entry.name
             try:
-                if not prefix and entry.is_symlink():
+                network, linked = _network_status(entry, network_mounts)
+                if network:
+                    if not prefix and linked:
+                        yield agent_id, entry
+                elif not prefix and include_unverified_links and entry.is_symlink():
                     yield agent_id, entry
-                    if not links_into_network_mount(entry):
-                        yield from visit(entry, agent_id, ancestors, None)
+                    yield from visit(entry, agent_id, ancestors, None)
                 elif entry.is_dir():
                     if prefix:
                         yield from visit(entry, agent_id, ancestors, on_error)
                         continue
                     below = list(visit(entry, agent_id, ancestors, on_error))
-                    if not below or agent_files.has_agent_source(entry.iterdir()):
+                    if not below or agent_files.has_agent_source(entry.iterdir(), is_file=local_source):
                         yield agent_id, entry
                     yield from below
             except OSError as exc:
                 if on_error:
                     on_error(exc)
 
-    if root.is_dir():
+    network, _ = _network_status(root, network_mounts)
+    if not network and root.is_dir():
         yield from visit(root, "", frozenset(), on_error)
 
 
 def agent_names(roots: tuple[Path, ...] | None = None) -> list[str]:
     """Sorted qualified agent names across the selected roots."""
     return sorted({name for root in (agent_roots() if roots is None else roots)
-                   for name, directory in walk_agent_dirs(root) if not directory.is_symlink() or directory.is_dir()})
+                   for name, _ in walk_agent_dirs(root, include_unverified_links=False)})
 
 
 def _file_layers(rel: str | Path) -> tuple[Path, ...]:
     path = Path(rel)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"setup path must be relative: {rel}")
-    roots = layers()
     if path.parts and path.parts[0] in _PROJECT_SCOPES:
-        return roots
+        return layers()
     # Stock setup outside the project scopes is replaced from the home's etc/.
-    return (roots[0], etc_dir()) if uses_home() else roots[:1]
+    return (defaults_dir(), etc_dir()) if uses_home() else (defaults_dir(),)
 
 
 def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
@@ -560,10 +614,8 @@ def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
     return ", ".join(str(root / rel) for root in (_file_layers(rel) if roots is None else roots))
 
 
-# `find` of a path outside the project scopes, by the path, the stock and home
-# directories, the start directory, --isolate and the modification time of the
-# home's etc/ directory that would hold it. The stock copy never changes under a run,
-# so a file the home gains or loses changes the key.
+# `find` of a path outside the project scopes, keyed by the active roots and
+# the modification time of the directory that can hold a home override.
 _FOUND: dict[tuple, Path | None] = {}
 
 
@@ -588,19 +640,21 @@ def find(rel: str | Path) -> Path | None:
     """The highest layer's file at ``rel``, including a zero-byte file."""
     text, outside_project = _rel(rel)
     if outside_project:
-        selected = str(etc_dir())
-        try:
-            changed = os.stat(os.path.dirname(os.path.join(selected, text))).st_mtime_ns
-        except OSError:
-            changed = None
-        key = (text, str(defaults_dir()), selected, os.getcwd(), _ISOLATE, changed)
+        path = Path(text)
+        roots = _file_layers(path)
+        changed = None
+        if len(roots) > 1:
+            try:
+                changed = (roots[-1] / path).parent.stat().st_mtime_ns
+            except OSError:
+                pass
+        key = (text, roots, changed)
         # Read once: another thread may clear the cache between a store and a lookup.
         try:
             return _FOUND[key]
         except KeyError:
             pass
-        path = Path(text)
-        found = next((root / path for root in reversed(_file_layers(path)) if (root / path).is_file()), None)
+        found = next((root / path for root in reversed(roots) if (root / path).is_file()), None)
         if len(_FOUND) >= 256:
             _FOUND.clear()
         _FOUND[key] = found
@@ -742,8 +796,8 @@ def sessions_root() -> Path:
 
 
 def archive_root() -> Path:
-    """Where rotated files live (`js.archive`): `var/` mirrored, one
-    compressed file per original. Made by the first rotation."""
+    """Rotation mirrors `var/sessions/` and `var/log/` here. Cleanup
+    archives workspaces alongside them."""
     return var_dir() / "archive"
 
 
@@ -790,6 +844,10 @@ def prompt_history_file() -> Path:
 def logs_root() -> Path:
     """Logs that belong to no chat: an unsaved run's, and js's own."""
     return var_dir() / "log"
+
+
+def schedule_logs_dir(home_dir: Path) -> Path:
+    return home_dir / "var" / "log" / "schedule"
 
 
 def transcript_root() -> Path:

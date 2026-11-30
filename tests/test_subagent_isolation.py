@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +15,7 @@ from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_messages
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import ToolContext, call_tool, file_search, fs, patch
+from js.toolkit import ToolContext, call_tool, file_search, fs, patch, task_jobs
 from js.toolkit.registry import build_default_registry, select
 from js.toolkit.subagents import task
 
@@ -200,7 +201,11 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
                 asyncio.run(call)
         else:
             result = asyncio.run(call)
-            assert ("done" if outcome == "success" else "ERROR ValueError: failed turn") in result
+            if outcome == "success":
+                assert result == "done"
+            else:
+                assert isinstance(result, task_jobs.WorkerFailure)
+                assert "failed turn" in result.text
         assert len(processes) == 1
         assert not processes[0].isalive()
         assert processes[0].closed
@@ -786,3 +791,31 @@ def test_named_agent_tool_call_sets_the_subagent_model_and_reasoning(monkeypatch
     call_tool(tool, {"tasks": ["hi"], "model": "named-model", "reasoning": "LOW"}, ToolContext(cwd=tmp_path))
 
     assert seen == {"model": "named-model", "effort": "low"}
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_child_debug_events_go_to_its_own_log(monkeypatch, tmp_path, saved):
+    from js import paths
+    from js.config import events_log
+    from js.toolkit.subagents import _run_one_task_async
+
+    prompts = prompt_dir(tmp_path, "worker")
+    cfg = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    session_file = cfg.session_file if saved else Path(os.devnull)
+    cfg = replace(cfg, session_file=session_file, debug_log=events_log(session_file, cfg.agent_id))
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        telemetry.event("worker_probe")
+        messages.append({"role": "assistant", "content": "done"})
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    result = asyncio.run(_run_one_task_async(
+        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "worker", None))
+
+    assert "done" in result
+    if saved:
+        child_log, = (cfg.session_file.parent / "agents").rglob(paths.EVENTS_LOG)
+    else:
+        child_log = paths.logs_root() / "worker" / paths.EVENTS_LOG
+    assert "worker_probe" in child_log.read_text()
+    assert not cfg.debug_log.exists()

@@ -113,9 +113,13 @@
 #   example:  set BASE_URL http://vader:8999
 #set -BASE_URL
 
-# Force the API key. Unset: the key from your login or the provider's usual
-# environment variable. This file is plain text, so prefer `js login`.
-#   example:  set API_KEY sk-...
+# API_KEY (also JS_API_KEY or --extra API_KEY=...) is generic when PROVIDER
+# and BASE_URL are unset. It follows model choices from -m, JS_MODEL,
+# agent.yaml and /model. With a configured provider or URL it belongs to that route,
+# including model changes served by the same proxy. When API_KEY is unset,
+# js uses the selected provider's saved login or provider-specific variable.
+# This file is plain text, so prefer `js login` for provider credentials.
+#   example:  set API_KEY example-only
 #set -API_KEY
 
 # Request headers sent with every model call, on top of the login's own.
@@ -243,6 +247,9 @@
 # `/fset COLOR_STATUS_BACKGROUND #1e1e2e` changes one colour, and /save
 # writes your fset lines here.
 #   example:  fset HOST_COLOR #0000aa
+# The line drawn after each turn in the REPL: tight (a thin line, the
+# default), dotted, spaced (one blank row above it) or none.
+#   example:  fset TURN_RULE dotted
 
 
 # --- pasting ---

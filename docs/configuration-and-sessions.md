@@ -68,8 +68,9 @@ below it stack as usual, over stock. js only reads markers; you `touch` and
 - A marker git tracks is ignored, and startup warns about it. Put `.isolate`
   in your global gitignore (`~/.config/git/ignore`).
 
-`--isolate` puts the border at the nearest project `.js/` for one run, and
-`--no-isolate` ignores every marker for one run; together they are an error.
+`--isolate` uses the nearest project `.js/` as a border if it is closer
+than any marker. `--no-isolate` ignores every marker for one run. The two
+flags are mutually exclusive.
 Neither touches a file. The REPL banner names the border and what set it.
 Under isolation `/save` writes the border layer's `jsrc`, the topmost one the
 run reads. `~/.js` still holds sessions, logins, `.env`, key bindings, state
@@ -124,6 +125,10 @@ the value with the current one in brackets; `/help set NAME` and
 settings, and `<unset>` for settings that explicitly defer to provider defaults. With
 `PARANOID_MODE` `on`, a set secret setting (`API_KEY`, `ENDPOINT_DEFAULT_KEY`, `EXTRA_HEADERS`,
 `EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `TAVILY_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
+
+To keep screen masking after upgrading from `PARANOID_MODE extra`, change the
+jsrc line to `set PARANOID_MODE on` or replace `JS_PARANOID_MODE=extra` with
+`JS_PARANOID_MODE=on` in your environment.
 
 Under `js -C DIR`, `JAIL_HIDE` paths (by default `~/.js`, `~/.ssh`, `~/.gnupg`,
 `~/.netrc`, `~/.aws`, `~/.config/gh`) are empty in the jail. The `~/.js`
@@ -358,7 +363,7 @@ project.
   JS.local.md
   tools.yaml
   bin/                   # global tools flat at the top (*.py)
-    <project>/           # a project's shelf: its local saves, when it has no .js/bin
+    .shelves/<path hash>/ # project-local saves when there is no .js/bin
   etc/
     agents/<agent_id>/   # global agent prompts
     commands/            # markdown commands, /NAME
@@ -462,8 +467,18 @@ There are no lock files. A lock is the kernel's `flock` on what it guards
 (`js.oslock`): a chat's directory, held shared by each process in the chat
 and alone by a subagent or swarm worker and by `js rotate` (a chat is live
 while its directory is held); its `session.jsonl`, held alone by a writer;
-its `undo.jsonl`, held while an undo id is taken; and the home's `var/sessions/`,
-held shared by every process that starts a chat, for as long as it runs.
+its `undo.jsonl`, held through snapshot and edit or through selection, restore
+and consumption; its `workspace` record, held while an opener claims and publishes
+a workspace; and the home's `var/sessions/`, held shared by every process
+that starts a chat, for as long as it runs.
+File edits and undo lock each edited path exclusively and its ancestors
+shared through validation and mutation. This lets a directory restore wait
+for an edit inside it while edits in unrelated trees can proceed. The locks
+use a private per-user directory under `/tmp`, shared across chats and
+independent of the undo index.
+If js cannot open or lock `undo.jsonl`, it can record and restore a snapshot
+in memory. Only the process holding that snapshot can use it, and the index
+does not serialize those operations across processes.
 Deleting `var/cache/` at any time loses only what js rebuilds.
 
 `js init -b` and `-a` hold `var/sessions/` alone through the check and the move,
@@ -608,8 +623,8 @@ The assembled system prompt is run through inline-directive expansion
 Agent manifests are an `agent.yaml` beside the prompt files: `tools:`
 entries in `noun:modifier` form, and optional `description:` (one line on
 what job the agent suits, listed by `--list-agents` and the `task` tool),
-`model:`, `secondary_model:`,
-`models:`, `reasoning:`, `sampling:`, `max_tokens:` and `skills:`. Tags used by `tools:` live in
+`kind:`, `model:`, `secondary_model:`,
+`models:`, `reasoning:`, `sampling:`, `max_tokens:` and `aliases:`. Tags used by `tools:` live in
 `~/.js/tools.yaml`. See [tool-system.md](tool-system.md).
 
 ## Session Resolution
@@ -847,8 +862,8 @@ and the `.txt` shows the message's number. The start record is not
 conversation context and the message loader ignores it. A record names a
 path inside its own chat (a spilled tool result) as `$JS_CHAT/...`, read back
 as the chat's directory, so a moved or branched chat still names its own
-copy; a branch links the images and spilled results its copied records name
-into its own directory before it writes them.
+copy. A branch carries referenced images, spilled results, plans and captures
+into its own directory before writing the records that name them.
 
 Every assistant message record carries a `stamp`: the model, provider and
 reasoning level it was written under. `/model` appends a `model_switch` record
@@ -920,9 +935,10 @@ session above them. A call adds its input, output, cache-read, cache-write and
 reasoning tokens. `input_tokens` counts every prompt token, cache reads and
 writes included, for every provider.
 
-A call's cost comes from the models.dev catalog js caches (a lookup of a
-provider that is not built in starts the background refresh of a stale
-catalog, as any provider lookup does): fresh input, cache reads, cache writes and output each at
+A call's cost comes from the models.dev catalog js caches. Price lookups
+check for updates and can start a background refresh when the catalog is
+stale and `MODEL_CATALOG_AUTO_REFRESH` is on. The cost counts fresh input,
+cache reads, cache writes and output each at
 their own rate per million tokens, cache rates falling back to the input rate,
 and the price tier whose `min_context` the prompt reaches. A call that names a
 provider is priced only from that provider's catalog row, so a local
@@ -977,8 +993,10 @@ directory and its subagent runs' alone, and each of their records, from the
 first file to the last: a chat any process is in is skipped, and one opened
 while it rotates waits for it. Then it takes every file under `var/log/` whose
 own modification time falls in AGE, except a file already compressed and
-anything under `var/log/archive/`, each only while it can hold it alone: every
-log writer holds its log shared, so a log is never unlinked under a writer.
+anything under `var/log/archive/` or `var/log/schedule/`. Scheduled logs stay
+live for cron's append redirection. Rotation holds each selected log
+exclusively while moving it. A chat with files left live after a partial
+rotation is eligible for retry.
 In a home that holds sessions of the layout before one directory per chat,
 `js rotate` and `js cleanup` of the home's workspaces do nothing and say why
 in one line.
@@ -1004,9 +1022,11 @@ first and says so in one line on stderr, as does anything that loads or
 appends to the conversation; a rotated log is put back when it is next
 written.
 
-`js rotate --restore` puts every archived file back; `js rotate --restore
-SESSION` puts back every file of that chat's directory, its subagent runs'
-included. `--dry-run` lists what it would restore.
+`js rotate --restore` puts back rotated files from the `sessions/` and
+`log/` branches of the archive. `js rotate --restore SESSION` puts back
+files from a single chat and its subagent runs. A damaged archive stays in
+place and restore continues with the other files. `--dry-run` lists what it
+would restore.
 `js rotate --extra KEY=VALUE` sets `ROTATE_*` for one run, as `JS_ROTATE_AGE`
 and the other env names do.
 
@@ -1040,7 +1060,11 @@ and has a job of its own beside the default home's.
   machine that was off runs the job when it comes back; the service runs at
   `Nice=10` with idle IO priority. Output goes to the journal:
   `journalctl --user -u js-rotate`. A `js-rotate` pair already in that
-  directory is taken as the rotate job and replaced.
+  directory is taken as the rotate job and replaced. When `systemctl` is
+  available, `--remove` disables and stops the timer before deleting the
+  unit files, even if only the service file remains. It then reloads the
+  manager. A disable or stop error leaves the remaining files in place.
+  If reload fails after removal, run `--remove` again to retry the reload.
 - cron: one line in the crontab, tagged at its end with
   `# js schedule <job> <home>`. `--remove` and the listing find only lines
   carrying that tag; every other line is kept byte for byte. A crontab that

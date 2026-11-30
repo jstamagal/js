@@ -252,15 +252,12 @@ notification on completion, with native background subagents
 ([plugin README](https://github.com/kdcokenny/opencode-background-agents)).
 js keeps one `task` tool with actions, as its shell and kernel handles do.
 
-**Launch.** A `task` call (or a named-agent call) of the main agent starts its
-workers as a task job and returns at once. Where something hands the context
-a result it left running (`subagents._results_come_back`: depth 0 with
-`ToolContext.delivers_task_results`, the REPL's main agent and a `-p` run with
-`SUBAGENT_WAKE` on), every call runs in the background, whatever
-`background` says, and `action="wait"` is refused: a main agent parked in a
-wait could not hear the operator, whose lines reach it only at a tool
-boundary. Elsewhere (a swarm agent, a program on `Conversation`, a subagent)
-a call waits unless it passes `background=true`:
+**Launch.** The REPL's main agent and `-p` runs with `SUBAGENT_WAKE` on
+start every `task` or named-agent call in the background and get a handle at
+once. They receive results automatically and the tool rejects
+`action="wait"` so the caller can keep working. Other callers, including
+`-p` runs with wake off, wait for the result unless they pass
+`background=true`:
 
 ```text
 task t1 started: 2 subagents of agent `explore` (t1.1, t1.2), running while you work.
@@ -268,11 +265,9 @@ task t1 started: 2 subagents of agent `explore` (t1.1, t1.2), running while you 
 HANDLE t1 RUNNING
 ```
 
-`t1` is the job, `t1.K` its K-th worker. Where results do not come back on
-their own, `background=false` waits and returns the result: one task returns the worker's text verbatim, a fan-out one
-`TASK_RESULTS` string numbered in task order. A subagent's own calls wait
-unless they pass `background=true`, since a subagent's turn ends with its
-answer and nobody would hand it a later result.
+`t1` is the job, `t1.K` its K-th worker. When a call waits for its result,
+one task returns the worker's text verbatim. A fan-out returns a
+`TASK_RESULTS` string numbered in task order.
 
 **The tree.** Every fan-out is a job (`task_jobs.TaskJob`), foreground or
 background, at every depth: a call that waits for its workers is a job too.
@@ -361,23 +356,26 @@ workers, with keys and `/agents` ops to open a window, message, pause,
 resume and stop any of them by handle (user guide, "The agents view").
 `/jobs` gives the counts line.
 
-**Results.** When a job started by the main agent finishes and the model has
-not read its result through poll or kill, a `<js-reminder>` hands the
-model the result, after the line saying what its tree did. Each result is capped at `TOOL_RESULT_MAX`, and the results
-in one delivery share the model's remaining attachment budget. The file
-holds the full result. Delivery happens at whichever comes first:
+**Results.** The REPL's main agent and `-p` runs can receive unread job
+results in a `<js-reminder>` after the tree summary. Each result is capped
+at `TOOL_RESULT_MAX`, and the results in one delivery share the model's
+remaining attachment budget. The file holds the full result. Delivery
+happens at whichever comes first:
 
-- the main agent's next tool boundary, if a turn is running (the REPL's and
-  `-p`'s `steer`);
+- the main agent's next tool boundary during a turn (the REPL's and
+  `-p`'s `steer`), including when a `-p` run explicitly starts work with
+  `background=true` and `SUBAGENT_WAKE` is off;
 - the next user message (`repl._take_pending_notes`);
 - with `SUBAGENT_WAKE` on (default), a turn of its own: in the REPL, when the
   main agent is idle and nothing is queued (`task_jobs.listener`, the
   consumer's `_WAKE`); in `-p`, the run waits for every outstanding job after
   the prompt's turn and runs one turn per batch of results
   (`prompt_run._background_turns`), so the run's answer is the last of them.
-  With it off, `-p` ends with jobs still running and they end with the process.
+  With wake off, a `-p` run ends after its prompt's turn. Poll or wait during
+  the turn if you need a result that has yet to arrive.
 
-A job a subagent started gets no reminder; that subagent polls or waits on it.
+Callers without automatic delivery, including subagents and swarm agents,
+poll or wait for jobs they start in the background.
 
 Not implemented:
 

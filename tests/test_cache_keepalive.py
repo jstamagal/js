@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import ai
 import ai.types.usage
 import pytest
+from test_thinking_wire import _send, _Wire
 from test_turn_call import _done, _Turn
 
 from js import cache_keepalive, compaction, messages as msgs, model_client, settings, status_bar
@@ -96,10 +97,35 @@ def test_claude_routes_are_refreshed_and_others_are_not():
     assert cache_keepalive.not_replayable(_request(model="claude-sonnet-5-5", provider_id="anthropic")) is None
     assert cache_keepalive.not_replayable(_request(model="gpt-5.5", provider_id="cliproxyapi")) is not None
     assert cache_keepalive.not_replayable(_request(model="gpt-5.5", provider_id="openai")) is not None
+    assert cache_keepalive.not_replayable(_request(model="MiniMax-M2.7", provider_id="minimax")) is not None
 
 
 def test_a_request_whose_thinking_a_one_token_cap_would_change_is_not_refreshed():
     assert cache_keepalive.not_replayable(_request(thinking_budget=8000)) is not None
+
+
+_ENABLED_THINKING = {"type": "enabled", "budget_tokens": 2048}
+_DISABLED_THINKING = {"type": "disabled"}
+
+
+@pytest.mark.parametrize(("extra", "effective"), [
+    ({"thinking": _ENABLED_THINKING}, _ENABLED_THINKING),
+    ({"extra_body": {"thinking": _ENABLED_THINKING}}, _ENABLED_THINKING),
+    ({"thinking": _ENABLED_THINKING, "extra_body": {"thinking": _DISABLED_THINKING}}, _ENABLED_THINKING),
+    ({"thinking": _DISABLED_THINKING, "extra_body": {"thinking": _ENABLED_THINKING}}, _DISABLED_THINKING),
+])
+def test_idle_eligibility_uses_the_effective_raw_thinking_a_regular_turn_sends(monkeypatch, extra, effective):
+    model = "claude-opus-5-5"
+    normal = _send(monkeypatch, model=model, provider="anthropic", base="http://claude.test",
+                   effort="high", max_out=4096, extra=extra)
+    assert normal["max_tokens"] == 4096
+    assert normal["thinking"] == effective
+
+    request = replace(_request(model=model, provider_id="anthropic"), extra=extra)
+    idle = _Idle(request=request)
+    idle.route = (request.model, request.provider_id, request.base_url, request.api_key, {})
+    idle.at(DELAY)
+    assert bool(idle.sent) == (effective["type"] == "disabled")
 
 
 def test_the_anthropic_wire_with_caching_off_is_not_refreshed():
@@ -191,6 +217,20 @@ def test_a_refresh_that_misses_the_cache_stops_the_refreshing():
     assert len(idle.sent) == 1
 
 
+def test_cache_writes_count_toward_the_full_prompt_when_deciding_if_it_is_warm():
+    reply = _reply(prompt=2100, read=2000)
+    reply = replace(reply, usage=ai.types.usage.Usage(
+        input_tokens=2100, output_tokens=1, cache_read_tokens=2000, cache_write_tokens=12900,
+        raw={"cache_creation_input_tokens": 12900},
+    ))
+    idle = _Idle([reply])
+    idle.at(DELAY)
+    assert idle.keepalive.refreshes == 0
+    assert idle.context.last_request_at is None
+    idle.at(2 * DELAY)
+    assert len(idle.sent) == 1
+
+
 def test_a_failed_refresh_stops_the_refreshing():
     idle = _Idle([RuntimeError("502 bad gateway")])
     idle.at(DELAY)
@@ -199,11 +239,19 @@ def test_a_failed_refresh_stops_the_refreshing():
     assert len(idle.sent) == 1
 
 
-def test_a_cache_that_ran_out_while_the_machine_slept_is_not_refreshed():
+def test_a_cache_that_expires_during_sleep_still_compacts_at_the_idle_deadline():
     idle = _Idle()
     idle.at(TTL + 60)
     assert idle.sent == []
     assert len(idle.said) == 1
+    assert idle.keepalive.next_at is None
+    idle.at(3599)
+    assert idle.compactions == 0
+    idle.at(3600)
+    assert idle.compactions == 1
+    idle.at(3601)
+    assert idle.compactions == 1
+    assert idle.sent == []
 
 
 def test_a_model_switch_stops_the_refreshing():
@@ -214,14 +262,19 @@ def test_a_model_switch_stops_the_refreshing():
     assert idle.sent == []
 
 
-def test_a_new_turn_starts_a_new_idle_stretch():
+@pytest.mark.parametrize("cache_expired", [False, True])
+def test_a_new_turn_starts_a_new_idle_stretch(cache_expired):
     idle = _Idle(CACHE_KEEPALIVE_IDLE_MAX=600)
-    idle.at(DELAY)
+    if cache_expired:
+        idle.at(TTL + 60)
+    else:
+        idle.at(DELAY)
     idle.at(3 * DELAY)
     assert idle.compactions == 1
+    sent_before = len(idle.sent)
     idle.context.cached_request = _request(sent_at=1000.0 + 1000)
     idle.at(1000 + DELAY)
-    assert len(idle.sent) == 2
+    assert len(idle.sent) == sent_before + 1
     assert idle.sent[-1] is idle.context.cached_request
 
 
@@ -266,6 +319,26 @@ def test_a_turn_records_what_it_sent_and_the_refresh_resends_it_with_a_one_token
     for key in ("model_id", "provider_id", "reasoning_effort", "tools", "cache_key", "sampling",
                 "provider_extra", "provider_headers"):
         assert sent[0][key] == first[key], key
+
+
+@pytest.mark.parametrize("extra", [
+    {"max_tokens": 4096, "extra_body": {"metadata": {"user_id": "fixture"}}},
+    {"extra_body": {"max_tokens": 4096, "metadata": {"user_id": "fixture"}}},
+])
+def test_the_sdk_serializes_the_idle_cap_even_with_raw_output_overrides(monkeypatch, extra):
+    model = "claude-opus-5-5"
+    normal = _send(monkeypatch, model=model, provider="anthropic", base="http://claude.test",
+                   effort="high", max_out=32, extra=extra)
+    assert normal["max_tokens"] == 4096
+
+    wire = _Wire(model)
+    wire.install(monkeypatch)
+    request = replace(_request(model=model, provider_id="anthropic"), base_url="http://claude.test",
+                      api_key="fixture", extra=extra)
+    asyncio.run(cache_keepalive.replay(request))
+    assert wire.bodies[0]["max_tokens"] == 1
+    assert wire.bodies[0]["metadata"] == normal["metadata"]
+    assert extra.get("max_tokens", extra["extra_body"].get("max_tokens")) == 4096
 
 
 def test_the_status_bar_shows_the_next_refresh():

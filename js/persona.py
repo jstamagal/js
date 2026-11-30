@@ -47,7 +47,6 @@ class PromptSpec:
     secondary_model: str = ""    # backup model — reserved for a future (non-config) selection flag
     reasoning_effort: str | None = None  # child thinking default; None inherits parent/provider default
     max_output_tokens: int | None = None  # agent-default per-call cap from agent.yaml; None = provider/metadata default
-    skills: tuple[str, ...] = ()  # agent.yaml `skills:` entries, family:name or family:*
     # The assembled prompt files before directive expansion. `system` is what the
     # model is sent; for a spec that was never expanded the two are equal.
     source: str = ""
@@ -139,7 +138,7 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
 
 
 _MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools",
-                  "skills", "models", "aliases")
+                  "models", "aliases")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
@@ -170,20 +169,6 @@ def _refuse_legacy_manifest(md_files: list[Path]) -> None:
             and path.read_text(encoding="utf-8-sig").startswith("---")
         ):
             raise ValueError(msgs.AGENT_MANIFEST_FRONTMATTER_IN_IS_NO_LONGER_READ.format(path=path, _MIGRATE_HINT=_MIGRATE_HINT))
-
-
-def _coerce_skills(path: Path, raw: Any) -> tuple[str, ...]:
-    if raw is None:
-        return ()
-    if not isinstance(raw, list):
-        raise ValueError(msgs.AGENT_MANIFEST_SKILLS_IN_MUST_BE_A_LIST_OF.format(path=path))
-    out: list[str] = []
-    for item in raw:
-        family, sep, name = str(item).strip().partition(":") if isinstance(item, str) else ("", "", "")
-        if not sep or not family.strip() or not name.strip():
-            raise ValueError(msgs.AGENT_MANIFEST_SKILLS_ENTRY_IN_IS_NOT_FAMILY_NAME.format(item=item, path=path))
-        out.append(item.strip())
-    return tuple(out)
 
 
 def _frontmatter_source(path: Path, text: str) -> tuple[str, str]:
@@ -329,7 +314,12 @@ def config_roots(cfg) -> tuple[Path, ...]:
 
 def load_agent_manifest(manifest_path: Path) -> PromptSpec:
     """One agent.yaml as a PromptSpec with an empty system prompt."""
-    manifest = _load_yaml_manifest(manifest_path)
+    return manifest_spec(_load_yaml_manifest(manifest_path), manifest_path)
+
+
+def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
+    """An agent.yaml mapping as a PromptSpec with an empty system prompt;
+    ``manifest_path`` names it in the errors. ValueError on a bad key or value."""
     unknown = sorted(str(key) for key in manifest if key not in _MANIFEST_KEYS)
     if unknown:
         raise ValueError(
@@ -346,7 +336,6 @@ def load_agent_manifest(manifest_path: Path) -> PromptSpec:
         secondary_model=str(manifest.get("secondary_model") or "").strip(),
         reasoning_effort=model_profiles.coerce_reasoning_effort(manifest_path, manifest.get("reasoning")),
         max_output_tokens=_coerce_max_tokens(manifest_path, manifest.get("max_tokens")),
-        skills=_coerce_skills(manifest_path, manifest.get("skills")),
         models=model_profiles.parse_profiles(manifest.get("models"), f"{manifest_path} models"),
     )
 
@@ -412,6 +401,7 @@ def apply_agent_model(cfg, prompt_spec, model: str | None, *, config_pins: bool 
         configured_provider_id=cfg.provider_id,
         configured_base_url=cfg.provider_base_url,
         configured_api_key=cfg.provider_api_key,
+        unscoped_api_key=getattr(cfg, "unscoped_api_key", None),
         configured_headers=getattr(cfg, "provider_headers", {}),
         explicit_model=True,
         prefix_overrides_provider=not getattr(cfg, "explicit_provider", False),
@@ -555,6 +545,7 @@ def has_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> bool:
 
 
 def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *,
+                      variable_spans: dict[str, list[tuple[int, int]]] | None = None,
                       trace: list | None = None) -> str:
     """Expand trusted agent text with this session's built-ins and code policy.
     ``variables`` adds built-ins only this text sees, such as PROMPT.
@@ -581,6 +572,7 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         code_env=environ,
         timeout_s=timeout_s,
         max_output_bytes=max_output_bytes,
+        variable_spans=variable_spans,
         **({"trace": trace} if trace is not None else {}),
         **({"variables": session_variables(cfg) | (variables or {})} if "%%" in text else {}),
     )

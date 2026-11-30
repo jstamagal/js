@@ -61,6 +61,17 @@ def prompt() -> str:
     return user_speaker()[0]
 
 
+def turn_rule() -> str:
+    """The line the REPL draws after a turn (TURN_RULE), in COLOR_TURN_RULE,
+    as wide as a block fits in the terminal now, with its blank rows above it
+    and a newline after; "" for no line."""
+    rule = fset.turn_rule()
+    if rule is None:
+        return ""
+    glyph, blank_rows = rule
+    return "\n" * blank_rows + fset.paint("COLOR_TURN_RULE", glyph * block_width()) + "\n"
+
+
 def hang(text: str, mark: str, indent: int, *, first: bool = True) -> str:
     """``text`` with ``mark`` before its first row that shows a character
     (when ``first``) and ``indent`` spaces before every other row that draws

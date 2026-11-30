@@ -7,6 +7,7 @@ from pathlib import Path
 
 import ai
 import ai.types.usage
+import pytest
 
 from js import bench, cli, memory, paths, persona, run_assembly, session_store
 from js.config import InvocationSources
@@ -329,7 +330,7 @@ def test_bench_works_in_the_run_directory_by_default(tmp_path, monkeypatch):
     assert rc == 0
     assert list(work.iterdir()) == []
     assert rows[0]["prompt"] == f"one in {work.resolve()} {work.resolve()}"
-    assert expansions == 1
+    assert expansions == 2
     assert "directory" not in rows[0]
 
 
@@ -340,7 +341,7 @@ def test_bench_fresh_dir_run_shares_one_new_directory(tmp_path, monkeypatch):
     assert [row["directory"] for row in rows] == [str(run_dir.resolve())] * 2
     assert rows[0]["prompt"] == f"one in {run_dir.resolve()} {run_dir.resolve()}"
     assert systems == [f"system in {run_dir.resolve()}"] * 2
-    assert expansions == 1
+    assert expansions == 2
     assert Path.cwd() == work.resolve()
 
 
@@ -353,7 +354,7 @@ def test_bench_fresh_dir_benchmark_gives_each_benchmark_its_own(tmp_path, monkey
     assert [row["directory"] for row in rows] == [str(one), str(two)]
     assert rows[1]["prompt"] == f"two in {two} {two}"
     assert systems == [f"system in {one}", f"system in {two}"]
-    assert expansions == 3
+    assert expansions == 2
     assert Path.cwd() == work.resolve()
 
 
@@ -379,3 +380,178 @@ def test_a_setup_exchange_without_a_model_call_is_a_saved_setup_row(tmp_path, mo
     assert setup["calls"] == 0
     chat = session_store.project_folder(tmp_path) / setup["session"]
     assert [m["content"] for m in memory.load_replay_messages(chat / "session.jsonl")] == ["example", "example reply"]
+
+
+@pytest.mark.parametrize("launch", ["--bench", "--agent"])
+def test_benchmark_no_save_keeps_setup_and_cases_in_memory(tmp_path, monkeypatch, launch):
+    monkeypatch.chdir(tmp_path)
+    agent = _write_agent(tmp_path)
+    (agent / "01-user.md").write_text("setup")
+    calls = []
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub(calls))
+
+    assert cli.main([launch, "jokertest", "--no-save", "-q", "--stats-json", "stats.json"]) == 0
+
+    payload = json.loads((tmp_path / "stats.json").read_text())
+    assert len(calls) == 5
+    assert payload["setup"]["session"] is None
+    assert all(row["session"] is None for row in payload["benchmarks"])
+    assert not list(paths.sessions_root().rglob("session.jsonl"))
+    assert not list(paths.sessions_root().rglob("bench-*"))
+    assert not list(paths.logs_root().rglob("*.log"))
+
+
+@pytest.mark.parametrize("session_source", ["flag", "env"])
+def test_resume_benchmark_chat_runs_only_the_requested_turn(tmp_path, monkeypatch, session_source):
+    monkeypatch.chdir(tmp_path)
+    _write_agent(tmp_path)
+    calls = []
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub(calls))
+
+    assert cli.main(["-a", "jokertest", "-q", "--stats-json", "bench.json"]) == 0
+    assert len(calls) == 4
+    row = json.loads((tmp_path / "bench.json").read_text())["benchmarks"][0]
+    args = ["-a", "jokertest", "-p", "follow up", "-q"]
+    if session_source == "env":
+        monkeypatch.setenv("JS_SESSION", row["session"])
+    else:
+        args.extend(("--session", row["session"]))
+    assert cli.main(args) == 0
+
+    assert len(calls) == 5
+    chat = session_store.project_folder(tmp_path) / row["session"] / "session.jsonl"
+    assert [m["content"] for m in memory.load_replay_messages(chat) if m["role"] == "user"] == [
+        row["prompt"], "follow up",
+    ]
+
+
+def test_benchmark_prompt_and_tools_use_the_same_chat_workspace(tmp_path, monkeypatch):
+    from js.toolkit.core import ToolContext
+    from js.toolkit.shell import shell_environment
+
+    monkeypatch.chdir(tmp_path)
+    agent = _write_agent(tmp_path)
+    (agent / "02-prompt.md").write_text("system {{JS_WORK}}")
+    (agent / "01-user.md").write_text("setup %%JS_WORK%%")
+    (agent / "01-benchmark.md").write_text("case !{sh printenv JS_WORK}")
+    for path in agent.glob("0[234]-benchmark.md"):
+        path.unlink()
+    observed = []
+
+    async def turn(cfg, system, messages, telemetry, **kw):
+        context = kw.get("tool_context", ToolContext(cwd=Path.cwd()))
+        context.config = cfg
+        workspace = shell_environment(context)[1]["JS_WORK"]
+        observed.append((system, messages[-1]["content"], workspace, cfg.session_file))
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
+    assert cli.main(["--bench", "jokertest", "-q"]) == 0
+    assert len(observed) == 2
+    assert observed[0][2] != observed[1][2]
+    for (system, prompt, workspace, session), label in zip(observed, ("setup", "case"), strict=True):
+        assert system.rstrip().endswith(f"system {workspace}")
+        assert prompt == f"{label} {workspace}"
+        assert memory.load_system_prompt(session) == system
+
+
+def test_fresh_cases_write_relative_stats_from_the_run_start(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _write_agent(tmp_path)
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub([]))
+
+    assert cli.main(["--bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark",
+                     "--stats-json", "stats/results.json", "--stats-csv", "stats/results.csv"]) == 0
+
+    assert (tmp_path / "stats" / "results.json").is_file()
+    assert (tmp_path / "stats" / "results.csv").is_file()
+
+
+def test_fresh_cases_start_without_a_previous_directory_kernel(tmp_path, monkeypatch):
+    from js import runtime
+    from js.toolkit.core import ToolContext
+
+    monkeypatch.chdir(tmp_path)
+    _write_agent(tmp_path)
+    monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
+    started, stopped = [], []
+
+    class Kernel:
+        def __init__(self, cwd):
+            self.cwd = cwd
+
+        def shutdown(self):
+            stopped.append(self.cwd)
+
+    async def turn(cfg, system, messages, telemetry, **kw):
+        context = kw.get("tool_context", runtime.T.STOCK_CONTEXT)
+        if context.kernel_session is None:
+            started.append(context.cwd)
+            context.kernel_session = Kernel(context.cwd)
+        assert context.kernel_session.cwd == Path.cwd()
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    assert cli.main(["--bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark"]) == 0
+    assert len(set(started)) == 4
+    assert stopped == started
+
+
+def test_picker_resume_uses_the_fresh_case_directory(tmp_path, monkeypatch):
+    from js import session_index, session_picker, session_query
+    from js.toolkit.core import ToolContext
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli.runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
+    agent = _write_agent(tmp_path)
+    (agent / "01-benchmark.md").write_text("case !{sh touch case-fixture.txt}")
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub([]))
+    assert cli.main(["--bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark",
+                     "--stats-json", "bench.json"]) == 0
+    row = json.loads((tmp_path / "bench.json").read_text())["benchmarks"][0]
+    session = session_store.project_folder(tmp_path) / row["session"] / "session.jsonl"
+    summary = next(entry for entry in session_index.catalog() if entry["path"] == str(session))
+    choice = session_picker.Choice(session_picker.RESUME, session_query.Session.from_summary(summary))
+    monkeypatch.setattr(session_picker, "pick_session", lambda cwd: choice)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True)
+
+    def stream(**kwargs):
+        assert Path.cwd() == Path(row["directory"])
+        assert (cli.runtime.T.STOCK_CONTEXT.cwd / "case-fixture.txt").is_file()
+        return _stream_stub([])(**kwargs)
+
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", stream)
+    assert cli.main(["--session", "-p", "follow up", "-q"]) == 0
+
+
+def test_saved_benchmark_setup_can_read_previous_exchanges_without_duplicate_records(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    agent = _write_agent(tmp_path)
+    (agent / "01-user.md").write_text("example")
+    (agent / "01-agent.md").write_text("seeded reply")
+    (agent / "02-user.md").write_text("!{sh grep -q 'seeded reply' '%%CURRENT_SESSION_FULLPATH%%' "
+                                    "&& printf 'saw seed' || printf 'missing seed'}")
+    (agent / "03-user.md").write_text("!{sh grep -q 'ok answer' '%%CURRENT_SESSION_FULLPATH%%' "
+                                    "&& printf 'saw live reply' || printf 'missing live reply'}")
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub([]))
+
+    assert cli.main(["--bench", "jokertest", "-q", "--stats-json", "bench.json"]) == 0
+    row = json.loads((tmp_path / "bench.json").read_text())["setup"]
+    session = session_store.project_folder(tmp_path) / row["session"] / "session.jsonl"
+    records = [json.loads(line) for line in session.read_text().splitlines()]
+    assert [entry["message"]["content"] for entry in records if entry["kind"] == "message"] == [
+        "example", "seeded reply", "saw seed", "ok answer", "saw live reply", "ok answer",
+    ]
+
+
+@pytest.mark.parametrize("flags", [[], ["--no-save"]])
+def test_explicit_bench_ignores_stale_inherited_session(tmp_path, monkeypatch, flags):
+    monkeypatch.chdir(tmp_path)
+    _write_agent(tmp_path)
+    missing = tmp_path / "missing" / "session.jsonl"
+    monkeypatch.setenv("JS_SESSION", str(missing))
+    calls = []
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub(calls))
+
+    assert cli.main(["--bench", "jokertest", "-q", *flags]) == 0
+    assert len(calls) == 4
+    assert not missing.exists()

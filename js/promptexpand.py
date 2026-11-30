@@ -189,6 +189,44 @@ _DIRECTIVE = re.compile(
     re.DOTALL,
 )
 
+# A literal printf template identifies the exact stdout range of its argument.
+# Arbitrary shell code can read a built-in without putting it on stdout.
+_SHELL_ECHO = re.compile(r"""echo[ \t]+(?P<quote>['"])%%(?P<name>[A-Z][A-Z0-9_]*)%%(?P=quote)""")
+_SHELL_PRINTF = re.compile(
+    r"""printf[ \t]+(?P<format_quote>['"])(?P<format>(?:(?!(?P=format_quote))[^\n])*)(?P=format_quote)"""
+    r"""[ \t]+(?P<arg_quote>['"])%%(?P<name>[A-Z][A-Z0-9_]*)%%(?P=arg_quote)"""
+)
+_PRINTF_LITERAL = r"(?:[^\\%]|%%|\\[nrt\\])*"
+_PRINTF_FORMAT = re.compile(rf"({_PRINTF_LITERAL})%s({_PRINTF_LITERAL})")
+_PRINTF_ESCAPES = {r"\n": "\n", r"\r": "\r", r"\t": "\t", r"\\": "\\", "%%": "%"}
+_PRINTF_ESCAPE = re.compile(r"\\[nrt\\]|%%")
+
+
+def _shell_forwarded_span(body: str, stdout: str, variables: Mapping[str, str]) -> tuple[str, int, int] | None:
+    body = body.strip()
+    echo = _SHELL_ECHO.fullmatch(body)
+    if echo is not None:
+        value = variables.get(echo["name"], "")
+        if stdout and stdout == value.rstrip("\n"):
+            return echo["name"], 0, len(stdout)
+        return None
+    command = _SHELL_PRINTF.fullmatch(body)
+    if command is None or command["name"] not in variables:
+        return None
+    if command["format_quote"] == '"' and ("$" in command["format"] or "`" in command["format"]):
+        return None
+    fmt = _PRINTF_FORMAT.fullmatch(command["format"])
+    if fmt is None:
+        return None
+    before, after = (_PRINTF_ESCAPE.sub(lambda m: _PRINTF_ESCAPES[m[0]], part) for part in fmt.groups())
+    value = variables[command["name"]]
+    if value and stdout == (before + value + after).rstrip("\n"):
+        start = len(before)
+        end = min(start + len(value), len(stdout))
+        if end > start:
+            return command["name"], start, end
+    return None
+
 
 def expand_prompt(
     text: str,
@@ -197,6 +235,7 @@ def expand_prompt(
     env: dict | None = None,
     code_env: dict | None = None,
     variables: Mapping[str, str] | None = None,
+    variable_spans: dict[str, list[tuple[int, int]]] | None = None,
     timeout_s: int | None = None,
     max_output_bytes: int | None = None,
     on_error: str = "drop",
@@ -225,6 +264,8 @@ def expand_prompt(
 
     ``variables`` supplies the independent js built-ins, including substitutions
     in subsystem bodies. Unknown built-ins stay literal.
+    ``variable_spans`` collects direct built-in replacements and arguments
+    forwarded by a literal shell echo or printf template.
 
     ``timeout_s`` and ``max_output_bytes`` left None take the js/jsrc values of
     INLINE_CODE_TIMEOUT and SHELL_OUTPUT_MAX.
@@ -243,6 +284,7 @@ def expand_prompt(
     builtins = variables or {}
     warning = (lambda *_args, **_fields: None) if trace is not None and warn is None else (
         msgs.warn if warn is None else warn)
+    forwarded_span: tuple[str, int, int] | None = None
     def dispatch(*args):
         if subsystems is None:
             return _run_subsystem(*args)
@@ -261,6 +303,13 @@ def expand_prompt(
             if record is not None:
                 record.unknown = (*record.unknown, m.group(0))
         return _variable(m)
+
+    def _expand_body(name: str, body: str) -> str:
+        nonlocal forwarded_span
+        result = dispatch(name, _VARIABLE.sub(_body_variable, body), allow_code, environ, timeout_s, max_output_bytes)
+        if variable_spans is not None and name.lower() in {"sh", "bash"}:
+            forwarded_span = _shell_forwarded_span(body, result, builtins)
+        return result
 
     def _resolve(m: re.Match) -> str:
         if m.group("literal_span") is not None:
@@ -298,28 +347,14 @@ def expand_prompt(
                 # spaces in because it is nested in a list; dropping the indent
                 # pulls the expansion out of that list and changes the structure
                 # of the prompt the model reads.
-                return m.group("find") + dispatch(
-                    m.group("fsub"),
-                    _VARIABLE.sub(_body_variable, fbody),
-                    allow_code,
-                    environ,
-                    timeout_s,
-                    max_output_bytes,
-                )
+                return m.group("find") + _expand_body(m.group("fsub"), fbody)
             # A directive wrapped in a backtick code span is documentation, not a
             # request to run -- hand it back verbatim (backticks included).
             if m.group("itick") is not None or m.group("etick") is not None:
                 _note(status=LITERAL)
                 return m.group(0)
             if m.group("isub") is not None:
-                return dispatch(
-                    m.group("isub"),
-                    _VARIABLE.sub(_body_variable, (m.group("iargs") or "").strip()),
-                    allow_code,
-                    environ,
-                    timeout_s,
-                    max_output_bytes,
-                )
+                return _expand_body(m.group("isub"), (m.group("iargs") or "").strip())
             if m.group("variable") is not None:
                 if m.group("vbs") is None and m.group("vtick") is None and m.group("variable") not in builtins:
                     _note(status=UNKNOWN)
@@ -345,9 +380,10 @@ def expand_prompt(
 
     shift = 0
 
-    def _traced(m: re.Match) -> str:
-        nonlocal shift
-        record = _record_of(m)
+    def _resolve_with_metadata(m: re.Match) -> str:
+        nonlocal shift, forwarded_span
+        forwarded_span = None
+        record = _record_of(m) if trace is not None else None
         if record is None:
             out = _resolve(m)
         else:
@@ -364,13 +400,23 @@ def expand_prompt(
             if record.status == OK and not out:
                 record.status = EMPTY
             trace.append(record)
+        if variable_spans is not None:
+            start = m.start() + shift
+            name = m.group("variable")
+            if name in builtins and m.group("vbs") is None and m.group("vtick") is None:
+                variable_spans.setdefault(name, []).append((start, start + len(out)))
+            elif forwarded_span is not None:
+                name, left, right = forwarded_span
+                start += len(m.group("find") or "")
+                variable_spans.setdefault(name, []).append((start + left, start + right))
         shift += len(out) - (m.end() - m.start())
         return out
 
     token = _WARNING.set(warning)
     code_token = _CODE_ENV.set(code_env)
     try:
-        return _DIRECTIVE.sub(_resolve if trace is None else _traced, text)
+        resolve = _resolve if trace is None and variable_spans is None else _resolve_with_metadata
+        return _DIRECTIVE.sub(resolve, text)
     finally:
         _CODE_ENV.reset(code_token)
         _WARNING.reset(token)

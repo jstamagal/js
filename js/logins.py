@@ -837,14 +837,23 @@ async def _fetch_model_ids(login: Login) -> list[str]:
     endpoint_provider_def = provider_def or shape_provider_def
     if endpoint_provider_def is not None:
         providers.assert_endpoint_configured(endpoint_provider_def, login.provider_base_url)
+    sdk = login.effective_provider_id
+    # The shape selects a protocol for a new login. The login's own provider
+    # determines which environment credentials the endpoint can use.
+    api_key = providers.sdk_api_key(sdk, provider_def, login.provider_api_key)
     provider = ai.get_provider(
-        login.effective_provider_id,
+        sdk,
         base_url=login.provider_base_url,
-        api_key=login.provider_api_key,
+        api_key=api_key,
         headers=login.provider_headers or None,
     )
     try:
-        model_ids = await provider.list_models()
+        omissions = providers.sdk_keyless_headers(sdk, login.provider_headers) if api_key == "" else {}
+        if omissions:
+            page = await provider.sdk_client.models.list(extra_headers=omissions)
+            model_ids = sorted(model.id for model in page.data)
+        else:
+            model_ids = await provider.list_models()
     finally:
         aclose = getattr(provider, "aclose", None)
         if callable(aclose):

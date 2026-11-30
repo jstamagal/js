@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import os
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from js import cli, paths, schedule_cli
+from js import cli, entry, paths, schedule_cli
 
 MARKER = schedule_cli.LAUNCHER_MARKER.decode()
 
@@ -116,6 +117,105 @@ def test_systemd_listing_and_remove(machine, capsys):
     capsys.readouterr()
     assert _js() == 0
     assert "rotate" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("timer_missing", [False, True])
+def test_systemd_removal_clears_enablement_even_without_the_timer_file(machine, monkeypatch, timer_missing):
+    _systemd(machine)
+    timer = _units() / "js-rotate.timer"
+    enabled = _units() / "timers.target.wants" / timer.name
+    original = schedule_cli._run
+
+    def manage_enablement(argv, **kwargs):
+        result = original(argv, **kwargs)
+        if argv == ["systemctl", "--user", "enable", timer.name]:
+            enabled.parent.mkdir()
+            enabled.symlink_to(timer)
+        if argv == ["systemctl", "--user", "disable", "--now", timer.name]:
+            enabled.unlink()
+        return result
+
+    monkeypatch.setattr(schedule_cli, "_run", manage_enablement)
+    assert _js("rotate") == 0
+    assert enabled.is_symlink()
+    if timer_missing:
+        timer.unlink()
+        assert not enabled.exists()
+
+    calls = len(_calls(machine))
+    assert _js("--remove", "rotate") == 0
+    assert not enabled.is_symlink()
+    assert not timer.exists()
+    assert not timer.with_suffix(".service").exists()
+    assert _calls(machine)[calls:] == [
+        "--user disable --now js-rotate.timer",
+        "--user daemon-reload",
+    ]
+
+
+@pytest.mark.parametrize("enabled_at_start", [True, False])
+@pytest.mark.parametrize("stop_status", [0, 5, 1])
+def test_service_only_removal_retries_after_enablement_disappears(
+        machine, monkeypatch, enabled_at_start, stop_status):
+    _systemd(machine)
+    assert _js("rotate") == 0
+    timer = _units() / "js-rotate.timer"
+    service = timer.with_suffix(".service")
+    timer.unlink()
+    enabled = _units() / "timers.target.wants" / timer.name
+    if enabled_at_start:
+        enabled.parent.mkdir()
+        enabled.symlink_to(timer)
+
+    original = schedule_cli._run
+
+    def manager(argv, **kwargs):
+        if argv[2] == "disable":
+            if enabled.is_symlink():
+                enabled.unlink()
+                return subprocess.CompletedProcess(argv, 1, b"", b"implicit reload failed")
+            return subprocess.CompletedProcess(argv, 1, b"", b"unit file does not exist")
+        if argv[2] == "stop":
+            return subprocess.CompletedProcess(argv, stop_status, b"", b"stop result")
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(schedule_cli, "_run", manager)
+    if enabled_at_start:
+        assert _js("--remove", "rotate") == 1
+        assert service.exists() and not enabled.is_symlink()
+    assert _js("--remove", "rotate") == (1 if stop_status == 1 else 0)
+    assert service.exists() == (stop_status == 1)
+    if stop_status != 1:
+        assert _calls(machine)[-1] == "--user daemon-reload"
+
+
+@pytest.mark.parametrize("command", ["disable", "daemon-reload"])
+def test_systemd_remove_reports_manager_failure(machine, monkeypatch, capsys, command):
+    _systemd(machine)
+    assert _js("rotate") == 0
+    before = {unit.name: unit.read_bytes() for unit in _units().iterdir()}
+    original = schedule_cli._run
+
+    def fail_removal(argv, **kwargs):
+        if argv[:3] == ["systemctl", "--user", command]:
+            return subprocess.CompletedProcess(argv, 1, b"", b"manager refused the operation")
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(schedule_cli, "_run", fail_removal)
+    capsys.readouterr()
+    assert _js("--remove", "rotate") == 1
+    assert "manager refused the operation" in capsys.readouterr().err
+    if command == "disable":
+        assert {unit.name: unit.read_bytes() for unit in _units().iterdir()} == before
+    else:
+        assert not (_units() / "js-rotate.timer").exists()
+        assert not (_units() / "js-rotate.service").exists()
+        assert _js("--remove", "rotate") == 1
+    calls = len(_calls(machine))
+    monkeypatch.setattr(schedule_cli, "_run", original)
+    assert _js("--remove", "rotate") == 0
+    assert "--user daemon-reload" in _calls(machine)[calls:]
+    assert not list(_units().iterdir())
 
 
 def test_a_hand_made_pair_is_adopted(machine):
@@ -308,3 +408,44 @@ def test_a_cron_template_of_another_shape_is_listed_and_removed(machine, capsys)
 def test_the_line_to_add_by_hand_has_its_log_directory(machine):
     assert _js("rotate") == 1
     assert (paths.default_home() / "var" / "log" / "schedule").is_dir()
+
+
+@pytest.mark.parametrize("prefix", [b"#", b"  \t# "])
+def test_commented_cron_job_is_disabled(machine, prefix):
+    stored = _cron(machine)
+    assert _js("rotate") == 0
+    active = stored.read_bytes()
+    stored.write_bytes(prefix + active)
+    job = schedule_cli.Job("rotate", paths.default_home())
+
+    assert schedule_cli.cron_jobs() == []
+    assert not schedule_cli.cron_has(job)
+    assert _js() == 0
+    assert stored.read_bytes() == prefix + active
+
+
+@pytest.mark.parametrize("flag", ["-b", "-a"])
+@pytest.mark.parametrize("linked", [False, True])
+def test_existing_cron_command_can_write_its_log_after_home_replacement(machine, tmp_path, monkeypatch, flag, linked):
+    monkeypatch.chdir(tmp_path)
+    stored = _cron(machine)
+    _script(machine["bin"] / "nice", 'shift 2; exec "$@"')
+    _script(machine["js"], f'# {MARKER}\nprintf "%s\\n" "$*"')
+    home = paths.default_home()
+    if linked:
+        target = home / "cron-logs"
+        target.mkdir(parents=True)
+        log_dir = paths.schedule_logs_dir(home)
+        log_dir.parent.mkdir(parents=True)
+        log_dir.symlink_to(target, target_is_directory=True)
+    assert _js("rotate") == 0
+    line = stored.read_bytes()
+    job = schedule_cli.Job("rotate", home)
+    job.log().write_text("old log")
+
+    assert entry.main(["--home", str(home), "init", flag]) == 0
+
+    assert stored.read_bytes() == line
+    command = line.decode().split(None, 5)[5]
+    subprocess.run(["/bin/sh", "-c", command], check=True, capture_output=True)
+    assert job.log().read_text() == "rotate\n"

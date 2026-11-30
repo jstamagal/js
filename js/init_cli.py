@@ -9,16 +9,16 @@ is not inside one, and a `.js/` laid out like the home for the parts a project
 has: an empty `jsrc`, the `etc/agents/`, `etc/commands/`, `lib/skills/` and
 `bin/` directories, each kept in git by a `.gitkeep`, and the links
 `agents -> etc/agents` and `skills -> lib/skills`. `--full` adds a README.md, a LICENSE and a .gitignore.
-`js init agent NAME [--kind KIND] [--description TEXT]` makes
-`<home>/etc/agents/NAME/` with an agent.yaml declaring that kind and
-description (left blank when not given) and a 01-prompt.md.
+`js init agent NAME` creates an agent with an agent.yaml and an empty
+01-prompt.md. Flags set manifest keys and `-p` sets the prompt. `-j` takes
+the agent definition as one JSON object.
 
 Nothing that exists is written to: a file is created with exclusive mode and
 a directory with a plain mkdir, so a path that is already there (a dangling
 symlink included) is left as it is and reported as left alone. The texts
 written come from `defaults/scaffold/`, found through the setup layers, so a
-home `etc/scaffold/` file replaces the stock one. gitignore is copied as it
-is; agent.yaml, 01-prompt.md, README.md and LICENSE have `${...}` holes.
+home `etc/scaffold/` file replaces the stock one. agent.yaml, README.md and
+LICENSE have `${...}` holes. gitignore is copied as it is.
 """
 
 from __future__ import annotations
@@ -31,7 +31,9 @@ import subprocess
 from pathlib import Path
 from string import Template
 
-from . import agent_files, init_home, messages as msgs, paths
+import yaml
+
+from . import agent_files, init_home, messages as msgs, paths, persona
 
 # The directories of a project `.js/`, beside its jsrc.
 PROJECT_DIRS = tuple(str(rel) for rel in (paths.AGENTS_REL, paths.COMMANDS_REL, paths.SKILLS_REL, paths.BIN_REL))
@@ -50,20 +52,93 @@ def parser() -> argparse.ArgumentParser:
 
 
 def agent_parser() -> argparse.ArgumentParser:
-    """`js init agent NAME`."""
+    """`js init agent [-t TOOLS] [-m MODEL] ... [-p PROMPT] NAME`, or `js init agent -j JSON`."""
     p = msgs.ArgumentParser(prog="js init agent", allow_abbrev=False,
-                            description=msgs.INIT_AGENT_DESCRIPTION.words())
-    p.add_argument("name", metavar="NAME", help=msgs.INIT_OPT_AGENT_NAME.words())
+                            description=msgs.INIT_AGENT_DESCRIPTION.words(),
+                            epilog=msgs.INIT_AGENT_EPILOG.words())
+    p.add_argument("name", metavar="NAME", nargs="?", help=msgs.INIT_OPT_AGENT_NAME.words())
+    p.add_argument("-t", "--tools", metavar="LIST", help=msgs.INIT_OPT_AGENT_TOOLS.words())
+    p.add_argument("-m", "--model", help=msgs.INIT_OPT_AGENT_MODEL.words())
+    p.add_argument("--secondary-model", metavar="MODEL", help=msgs.INIT_OPT_AGENT_SECONDARY_MODEL.words())
+    p.add_argument("-r", "--reasoning", metavar="EFFORT", help=msgs.INIT_OPT_AGENT_REASONING.words())
+    p.add_argument("--max-tokens", metavar="N", type=int, help=msgs.INIT_OPT_AGENT_MAX_TOKENS.words())
+    p.add_argument("-p", "--prompt", help=msgs.INIT_OPT_AGENT_PROMPT.words())
+    p.add_argument("-j", "--json", metavar="JSON", help=msgs.INIT_OPT_AGENT_JSON.words())
     p.add_argument("--kind", choices=agent_files.AGENT_KINDS, help=msgs.INIT_OPT_AGENT_KIND.words())
     p.add_argument("--description", metavar="TEXT", help=msgs.INIT_OPT_AGENT_DESCRIPTION.words())
     return p
 
 
+# `js init agent` flags that set an agent.yaml key, by argparse dest and key.
+_MANIFEST_FLAGS = (("tools", "tools"), ("model", "model"), ("secondary_model", "secondary_model"),
+                   ("reasoning", "reasoning"), ("max_tokens", "max_tokens"))
+
+
+def _split_list(text: str) -> list[str]:
+    """`a:eager,b:eager` as its entries, blanks dropped."""
+    return [item.strip() for item in text.split(",") if item.strip()]
+
+
+def _tools_list(text: str) -> list[str]:
+    """`-t shell,kernel,patch:lazy` as agent.yaml entries: an entry without
+    a modifier, a name or a glob, is `:eager`; one with a colon is as typed."""
+    return [item if ":" in item else item + ":eager" for item in _split_list(text)]
+
+
+def _tools_value(raw):
+    """A JSON `tools` value as agent.yaml entries: a mapping of tool to
+    modifier (`{"shell": "eager"}`), or a list as it is. Every entry names
+    its modifier, as in agent.yaml."""
+    if isinstance(raw, dict):
+        return [f"{tool}:{modifier}" for tool, modifier in raw.items()]
+    return raw
+
+
+def agent_order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[str, dict, str]:
+    """The agent name, the agent.yaml keys to set and the prompt text a
+    `js init agent` command line asks for. `-j` carries the whole order: the
+    agent under `agent` (or NAME), the prompt under `prompt`, and agent.yaml
+    keys as they are; no other flag goes with it."""
+    if args.json is None:
+        if args.name is None:
+            p.error(msgs.INIT_AGENT_NAME_MISSING.text())
+        keys = {key: getattr(args, dest) for dest, key in _MANIFEST_FLAGS if getattr(args, dest) is not None}
+        if "tools" in keys:
+            keys["tools"] = _tools_list(keys["tools"])
+        return args.name, keys, args.prompt or ""
+    others = [flag for flag, dest in (("-p", "prompt"), ("--kind", "kind"), ("--description", "description"), *(("--" + d.replace("_", "-"), d) for d, _ in _MANIFEST_FLAGS))
+              if getattr(args, dest) is not None]
+    if others:
+        p.error(msgs.INIT_AGENT_JSON_ALONE.text(flags=", ".join(others)))
+    try:
+        order = json.loads(args.json)
+    except json.JSONDecodeError as exc:
+        p.error(msgs.INIT_AGENT_JSON_INVALID.text(error=exc))
+    if not isinstance(order, dict):
+        p.error(msgs.INIT_AGENT_JSON_NOT_OBJECT.text())
+    keys = dict(order)
+    name = keys.pop("agent", None)
+    if name is None:
+        name = args.name
+    elif args.name is not None and args.name != name:
+        p.error(msgs.INIT_AGENT_JSON_NAME_DIFFERS.text(name=args.name, agent=name))
+    if not isinstance(name, str) or not name:
+        p.error(msgs.INIT_AGENT_NAME_MISSING.text())
+    prompt = keys.pop("prompt", "")
+    if not isinstance(prompt, str):
+        p.error(msgs.INIT_AGENT_JSON_PROMPT_NOT_TEXT.text())
+    if "tools" in keys:
+        keys["tools"] = _tools_value(keys["tools"])
+    return name, keys, prompt
+
+
 def main(argv: list[str]) -> int:
-    """`js init [--full]`, or `js init agent NAME` when the first word is `agent`."""
+    """`js init [--full]`, or `js init agent ...` when the first word is `agent`."""
     if argv[:1] == ["agent"]:
-        args = agent_parser().parse_args(argv[1:])
-        return run_init_agent(args.name, kind=args.kind, description=args.description)
+        p = agent_parser()
+        args = p.parse_args(argv[1:])
+        name, keys, prompt = agent_order(args, p)
+        return run_init_agent(name, manifest=keys, prompt=prompt, kind=args.kind, description=args.description)
     p = parser()
     args = p.parse_args(argv)
     if in_home(Path.cwd()):
@@ -171,6 +246,9 @@ def _skeleton(report: _Report) -> None:
         report.made.append(".git/")
     layer = directory / ".js"
     fresh = _make_dir(layer)
+    if not fresh and layer.is_symlink():
+        report.kept.append(".js")
+        return
     inner = _Report(layer)
     inner.file("jsrc", "")
     for name in PROJECT_DIRS:
@@ -214,9 +292,29 @@ def run_init(*, full: bool) -> int:
     return 0
 
 
-def run_init_agent(name: str, *, kind: str | None = None, description: str | None = None) -> int:
-    """`js init agent NAME`: a new agent in the home's agents directory,
-    its agent.yaml declaring ``kind`` and ``description``."""
+def _agent_yaml(keys: dict, where: Path, *, kind: str | None, description: str | None) -> str:
+    """The new agent's agent.yaml: the scaffold as it is when ``keys`` is
+    empty, else the scaffold's mapping with ``keys`` set over it. Checked as
+    an agent.yaml is when an agent loads; ValueError naming ``where`` on a
+    bad key or value."""
+    text = _template("agent.yaml").safe_substitute(
+        kind=kind or "", description=json.dumps(" ".join(description.split())) if description else "")
+    if not keys:
+        return text
+    try:
+        manifest = yaml.safe_load(text) if text.strip() else {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{where}: {exc}") from exc
+    manifest = {**(manifest or {}), **keys}
+    persona.manifest_spec(manifest, where)
+    return yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True)
+
+
+def run_init_agent(name: str, *, manifest: dict | None = None, prompt: str = "",
+                   kind: str | None = None, description: str | None = None) -> int:
+    """`js init agent NAME`: a new agent in the home's agents directory, its
+    agent.yaml the scaffold with ``manifest`` set over it and its 01-prompt.md
+    holding ``prompt``, empty by default."""
     try:
         rel = paths.agent_path(name)
     except ValueError as exc:
@@ -227,10 +325,8 @@ def run_init_agent(name: str, *, kind: str | None = None, description: str | Non
         msgs.warn(msgs.INIT_AGENT_EXISTS, agent=name, path=target)
         return 1
     try:
-        # A JSON string is a YAML double-quoted scalar: any text stays one value.
-        yaml_text = _template("agent.yaml").safe_substitute(
-            kind=kind or "", description=json.dumps(" ".join(description.split())) if description else "")
-        prompt_text = _template("01-prompt.md").safe_substitute(name=name)
+        yaml_text = _agent_yaml(manifest or {}, target / "agent.yaml", kind=kind, description=description)
+        prompt_text = prompt if not prompt or prompt.endswith("\n") else prompt + "\n"
         if (paths.defaults_dir() / "agents" / rel).is_dir():
             msgs.warn(msgs.INIT_AGENT_SHADOWS_STOCK, agent=name)
         target.mkdir(parents=True)

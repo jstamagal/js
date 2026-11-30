@@ -1237,7 +1237,7 @@ def test_auto_compact_invalid_numeric_config_falls_back_to_defaults(monkeypatch,
 
     assert len(calls) == 2
     assert [call["forced"] for call in calls] == [False, False]
-    assert capsys.readouterr().out.count(msgs.AUTO_COMPACT_DUE.line(colour=False, fullness=0.80)) == 2
+    assert capsys.readouterr().out == ""
 
 
 def test_auto_compact_string_false_values_disable_auto(monkeypatch, tmp_path, capsys):
@@ -1263,8 +1263,7 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
     # addressable input. 79k is 79% of the raw window (under the 0.80 trigger)
     # but ~90% of what can actually be filled, so compaction must fire. Before
     # this, the between-turn trigger measured against the raw window and
-    # disagreed with the in-turn budget check. The notice's percentage is of
-    # the raw model window.
+    # disagreed with the in-turn budget check.
     calls: list[dict] = []
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
     cfg = _auto_compact_cfg(
@@ -1278,7 +1277,7 @@ def test_auto_compact_fullness_excludes_output_reserve_and_buffer(monkeypatch, t
 
     assert len(calls) == 1
     assert calls[0]["forced"] is False
-    assert msgs.AUTO_COMPACT_DUE.line(colour=False, fullness=0.79) in capsys.readouterr().out
+    assert capsys.readouterr().out == ""
 
 
 def test_reply_reserve_cap_is_configurable(monkeypatch, tmp_path, capsys):
@@ -1743,3 +1742,50 @@ def test_a_tools_entry_naming_no_tool_exits_2_before_any_request(monkeypatch, tm
     assert cli.main([*extra, "--tools", "read,nosuchtool", "-n", "-p", "hi"]) == 2
     assert requests == []
     assert "nosuchtool" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_named_no_save_keeps_chat_logs_intact(monkeypatch, tmp_path, interactive):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JS_DEBUG_LOG", "on")
+    monkeypatch.setenv("JS_TRANSCRIPT_LOG", "on")
+    monkeypatch.setattr(runtime.model_client, "stream_model_async",
+                        lambda **kwargs: _fake_stream_result("answer"))
+    assert js(monkeypatch, "--session", "saved", "-p", "original question") == 0
+    home = tmp_path / ".js"
+    session, = (home / "var" / "sessions").rglob("session.jsonl")
+    before = {file: file.read_bytes() for file in (
+        session, session.with_name(_paths.EVENTS_LOG), session.with_name(_paths.SCREEN_LOG),
+    )}
+
+    args = ("--session", "saved", "--no-save")
+    if interactive:
+        assert type_into_js(monkeypatch, ["disposable question"], *args) == 0
+    else:
+        assert js(monkeypatch, *args, "-p", "disposable question") == 0
+
+    assert {file: file.read_bytes() for file in before} == before
+    debug, = (home / "var" / "log").rglob(_paths.EVENTS_LOG)
+    assert debug.stat().st_size > 0
+    transcript, = (home / "var" / "log" / "transcript").rglob("*.log")
+    assert transcript.stat().st_size > 0
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_reports_settings_load_diagnostics_once(monkeypatch, tmp_path, capsys, interactive):
+    monkeypatch.chdir(tmp_path)
+    home = tmp_path / ".js"
+    home.mkdir()
+    (home / "jsrc").write_text("load missing-settings.rc\n", encoding="utf-8")
+    monkeypatch.setattr(runtime.model_client, "stream_model_async",
+                        lambda **kwargs: _fake_stream_result("answer"))
+
+    if interactive:
+        assert type_into_js(monkeypatch, [], "--no-save") == 0
+    else:
+        assert js(monkeypatch, "--no-save", "-p", "question") == 0
+
+    output = capsys.readouterr()
+    if not interactive:
+        assert output.out == "answer\n"
+    assert (output.out + output.err).count(str(home / "missing-settings.rc")) == 1

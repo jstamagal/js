@@ -20,7 +20,6 @@ agent's surface.
       code_editor: ["*:ban", read:eager]
     ban:                  # argument patterns refused before dispatch
       shell: ["rm -rf"]
-    skills: [...]         # validated; does not filter the skill catalog yet
 
 Intrinsic tags are computed from tool properties: `tag:read_only` matches
 every tool whose `read_only` is true. An intrinsic tag takes an optional
@@ -61,7 +60,6 @@ def tools_config_path() -> Path:
 class ToolsConfig:
     tags: Mapping[str, tuple[Any, ...]] = field(default_factory=dict)
     bans: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    skills: tuple[str, ...] = ()
     path: Path | None = None
 
     @property
@@ -82,7 +80,7 @@ def load_tools_config(path: Path | None = None) -> ToolsConfig:
         return ToolsConfig(path=path)
     if not isinstance(data, dict):
         raise ToolPolicyError(msgs.POLICY_NOT_A_MAPPING.said(path=path))
-    unknown = sorted(str(key) for key in data if key not in ("tags", "ban", "skills"))
+    unknown = sorted(str(key) for key in data if key not in ("tags", "ban"))
     if unknown:
         raise ToolPolicyError(msgs.POLICY_UNKNOWN_KEYS.said(path=path, keys=', '.join(unknown)))
 
@@ -107,11 +105,7 @@ def load_tools_config(path: Path | None = None) -> ToolsConfig:
         if not isinstance(patterns, list) or not all(isinstance(p, str) and p for p in patterns):
             raise ToolPolicyError(msgs.POLICY_BAN_NOT_A_LIST.said(path=path, tool=tool_name))
         bans[str(tool_name).strip().lower()] = tuple(patterns)
-
-    raw_skills = data.get("skills") or []
-    if not isinstance(raw_skills, list) or not all(isinstance(s, str) and s.strip() for s in raw_skills):
-        raise ToolPolicyError(msgs.POLICY_SKILLS_NOT_A_LIST.said(path=path))
-    return ToolsConfig(tags=tags, bans=bans, skills=tuple(s.strip() for s in raw_skills), path=path)
+    return ToolsConfig(tags=tags, bans=bans, path=path)
 
 
 @dataclass(frozen=True)

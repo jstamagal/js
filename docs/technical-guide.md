@@ -43,7 +43,7 @@ persists each completed turn.
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
 | `js/bench.py` | `--bench AGENT`: an agent over its benchmark cases, one row per case |
 | `js/commit_cli.py` | `--commit`: snapshot the worktree, then run the commit agent over it |
-| `js/init_cli.py` | `js init [--full]`, `js init agent NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/scaffold/`, never overwriting; in the home, `js.init_home` |
+| `js/init_cli.py` | `js init [--full]`, `js init agent [flags | -j JSON] NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/scaffold/`, never overwriting; in the home, `js.init_home` |
 | `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories and an empty jsrc, no stock files; `-a`'s tarball checked byte for byte before the moved home is removed |
 | `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/var/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
@@ -211,9 +211,9 @@ error.
 #### The prompt in a user file
 
 `%%PROMPT%%` in a user file is the run's `-p` text; `-p -` reads it from
-stdin. When any user file names it, the prompt reaches the model inside that
-file, and the run sends no prompt turn of its own after the exchanges; the last
-exchange's answer is the run's answer. A run that attaches files (`-f`,
+stdin. When a user exchange uses it as message text and goes ahead, the run
+sends the prompt in that exchange. The last exchange's answer is the run's
+answer. A run that attaches files (`-f`,
 `@path`) still sends its prompt turn, because the attachments ride on it.
 `\%%PROMPT%%` and `` `%%PROMPT%%` `` stay literal and do not take the prompt.
 The value is substituted into inline code bodies too, unquoted: a script that
@@ -222,7 +222,7 @@ must not see raw prompt text reads it from `%%CURRENT_SESSION_FULLPATH%%`.
 ```
 cat seed | js -a maker -p -
 01-user.md   Write one character from this seed: %%PROMPT%%
-02-user.md   !{python3 extract.py '%%CURRENT_SESSION_FULLPATH%%'}
+02-user.md   !{sh python3 extract.py '%%CURRENT_SESSION_FULLPATH%%'}
              %%PASS%%
 ```
 
@@ -233,6 +233,11 @@ turns before it left: the saved session at `%%CURRENT_SESSION_FULLPATH%%`,
 files the model wrote. When the last line of the expanded text is a control
 word, the file is a control step: nothing of it is sent, and its agent file is
 not recorded. The word is written in the file or printed by its inline code.
+The final-line check treats text inserted from `%%PROMPT%%` as data. A shell
+directive can also forward the prompt with a literal format and one quoted
+argument, as in `!{sh printf 'Seed: %s' '%%PROMPT%%'}`. The format's own text
+can still supply a control line. For other shell scripts, stdout is treated
+as script output. A separate `-p` turn carries the prompt if no exchange took it.
 
 | Word | Effect |
 |---|---|
@@ -241,9 +246,11 @@ not recorded. The word is written in the file or printed by its inline code.
 | `%%HALT%%` | end the run, and the loop it is in |
 
 A run that ends on `%%LOOP%%` or `%%HALT%%` does not send its `-p` prompt.
-Each repeat reads what the first run read from stdin, and leaves off
-`--session`, `--session-key` and `JS_SESSION`, so it runs its exchanges again
-in a new session. A loop started by `%%LOOP%%` goes on for as long as each run ends on `%%LOOP%%`;
+Each repeat reads what the first run read from stdin and starts a new session,
+independent of `--session`, `--session-key`, `--last`, and `JS_SESSION`.
+With `-lp`, the repeat keeps the prompt and starts a new session.
+A loop started by `%%LOOP%%` keeps the originating run's `--lock` for its duration
+and goes on for as long as each run ends on `%%LOOP%%`;
 `--loop N` and `--loop NM` cap it. In the REPL, `--bench` setup and subagents,
 `%%LOOP%%` and `%%HALT%%` end the remaining exchanges and nothing else. In an
 ACP turn either word ends the turn, which succeeds; nothing repeats. A run
@@ -261,9 +268,10 @@ last repeat (see [headless-json.md](headless-json.md)).
 
 A fresh session of an agent with message files never opens the REPL. With no
 `-p` the exchanges are the whole run: the last one's answer is printed as a
-`-p` answer is, and js exits. With `-p` the prompt is sent after the last
-exchange, its answer printed, and js exits. A session that already has
-messages skips initialization, so resuming one opens the REPL.
+`-p` answer is, and js exits. With `-p` the run sends the prompt after the
+last exchange unless an exchange took it or a control word ended the run.
+A session that already has messages skips initialization, so resuming one
+opens the REPL.
 
 Message contents retain their whitespace and are expanded when reached, using
 the same [prompt expansion](inline-directives.md) as system text. In saved
@@ -282,10 +290,11 @@ or `_benchmark.md` selects benchmark mode automatically for the resolved agent.
 `js --agent codebench` runs its benchmarks rather than entering the REPL; the
 explicit `js --bench codebench` form also works. Even an empty benchmark file
 selects this mode (and reports no runnable benchmarks rather than entering the
-REPL). Explicit maintenance modes such as `--commit` retain their own behavior.
+REPL). Selecting a session resumes it through the normal chat or prompt path.
+Explicit maintenance modes such as `--commit` retain their own behavior.
 
 The user/agent setup exchanges run once, before the first benchmark. Each
-benchmark then starts a fresh, unsaved conversation from a copy of that setup
+benchmark then starts a fresh conversation from a copy of that setup
 and sends the benchmark body as its user message, so every benchmark sees the
 same context, including the reply of any setup user file that ran a live model
 turn. Benchmark text expands after that setup. Conversations do not carry
@@ -293,7 +302,13 @@ across benchmarks. A benchmark's stats count only its own turn; when setup
 called the model, its calls are reported once as a `setup` row (and a `setup`
 key in `--stats-json`). Benchmark frontmatter may set `max_tokens`; `--max-out`
 overrides it. Timing and token statistics are printed, with `--stats-json` and
-`--stats-csv` available for reports.
+`--stats-csv` available for reports. The setup and each case have a saved chat by default.
+With `--no-save` the chats stay in memory and their JSON `session` fields are
+null. Relative stats paths resolve from the run's starting directory.
+
+System and user text expand against the same workspace that the shell tool
+receives for that chat. Setup and cases each get their own tool context and
+kernel lifetime.
 
 `BENCH_FRESH_DIR` picks where a bench works. `off` is the run's directory (DIR
 under `-C`). `run` makes `<time>-<agent>-<model>/` inside it and runs the setup
@@ -307,7 +322,8 @@ Each `--stats-json` row carries its `directory`.
 `js --loop 10`, `--loop 45M`, and `--loop 3H` repeat fresh invocations by
 completed turns or elapsed time; bare `--loop` runs until Ctrl-C. Time limits
 are checked between invocations, so an active turn finishes. Each child receives
-the original options and working directory, excluding `--loop`. Piped input is
+the original options and working directory, excluding `--loop`. After a child
+ends on `%%LOOP%%`, further children use fresh sessions as described above. Piped input is
 replayed for every child. Without a prompt or benchmark, the loop supplies a
 one-shot instruction to carry out the agent's assigned task, so it does not open
 an idle REPL. A child whose user files end it on `%%HALT%%` ends the loop. A
@@ -777,9 +793,10 @@ Both trigger paths use current provider-anchored input plus generated output;
 output-only usage falls back to estimation. Small windows share the same capped
 reserve and buffer calculation.
 
-The summary request is plain text, not JSON: one `[User]`, `[Assistant]`,
+When the summarizer reuses the cached request, it sends the original messages.
+The fallback builds a plain-text transcript with one `[User]`, `[Assistant]`,
 `[Assistant tool calls]` or `[Tool result name]` paragraph per message inside
-`<conversation>`. Tool results, tool-call arguments and reasoning longer than
+`<conversation>`. In this transcript, tool results, tool-call arguments and reasoning longer than
 `COMPACTION_SUMMARY_RESULT_CHARS_MAX` (default 2000, 0 = whole) keep their head
 and tail. When the prefix starts with an earlier `<compaction-summary>`, that
 summary goes in `<previous-summary>` and the model is asked to update it with
@@ -817,28 +834,31 @@ request was charged to, and prints `NET_CACHE_KEEPALIVE` at `NET_DISPLAY` 2.
 A refresh sets `last_request_at`, so compaction ordering sees a warm cache.
 The status bar shows the next refresh as `STATUS_KEEPALIVE`.
 
-Only Claude routes are refreshed: the Anthropic wire with
-`ANTHROPIC_PROMPT_CACHE` on, and a model whose id says claude behind any
-other wire. CLIProxyAPI adds the cache breakpoints itself to a translated
-Claude request (system block and last message) and, on an OAuth login, gives
+Only models whose ID contains `claude` are refreshed. On the Anthropic wire
+they also need `ANTHROPIC_PROMPT_CACHE` on. The replay drops raw output-cap
+overrides so the one-token cap reaches the endpoint. CLIProxyAPI adds the
+cache breakpoints itself to a translated Claude request (system block and
+last message) and, on an OAuth login, gives
 them the 1h ttl, so there `COMPACTION_CACHE_TTL 3600` matches what the
 provider does and costs one refresh an hour. A request with `THINKING_BUDGET`
-set is not replayed: a one-token cap changes the budget, and a thinking change
-invalidates the cached messages. OpenAI caches automatically, keeps entries
+or raw enabled thinking is not replayed: a one-token cap changes the budget,
+and a thinking change invalidates the cached messages. OpenAI caches automatically, keeps entries
 for a retention it decides, and its Responses API takes no output cap under
 16, so no GPT route is refreshed.
 
 Refreshing stops for the rest of the idle stretch when the session has been
 idle `CACHE_KEEPALIVE_IDLE_MAX` seconds (0: no refreshes), when a refresh reads
-less than half its prompt from the cache, when a refresh fails, when the cache
-had already run out (the machine slept), and silently when the live model or
-provider changed. A history rewrite (`compaction.history_rewritten`) forgets
+less than half its prompt from the cache (including cache writes in the total
+prompt size), when a refresh fails, when the cache had already run out (the
+machine slept), and silently when the live model or
+provider changed. If the cache expires before the idle limit, the original
+compaction deadline still applies. A history rewrite (`compaction.history_rewritten`) forgets
 the recorded request. A turn records a new one and starts a new stretch.
 
 At the idle limit, with `CACHE_KEEPALIVE_COMPACTION` on and the last
 context at least `CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN` tokens, the keepalive
 queues `conversation.idle_compact_async` on the turn queue, where it runs as a
 turn does (^C cancels it) and summarizes the history, so the request that ends
-the idle stretch writes a small prompt. The summary request is the plain-text
-`<conversation>` shape, not the conversation's own prefix, so it does not read
-the cache; it costs the same whether the cache is warm or not.
+the idle stretch writes a small prompt. With `COMPACTION_REUSE_CACHE` enabled and matching history and route, the
+summarizer can replay the conversation prefix. It uses a plain-text transcript
+when replay is unavailable. Cache expiry can change the cost of replay.

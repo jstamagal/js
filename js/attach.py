@@ -5,6 +5,7 @@ from __future__ import annotations
 import mimetypes
 import os
 import shlex
+import stat
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,6 +171,7 @@ def build_user_message(
     stdin_attachment: bytes | None = None,
     missing_ok: bool = False,
     room_bytes: int | None = None,
+    reference_oversized: bool = False,
 ) -> dict:
     """Build one user message with optional file attachments.
 
@@ -179,7 +181,8 @@ def build_user_message(
     ``missing_ok`` a file that does not exist becomes a note in the text, not
     an error. The text attachments share ``room_bytes``, by default the room
     `context_window.attachment_room_bytes` gives a fresh context; one past it
-    is cut there.
+    is cut there. With ``reference_oversized``, an oversized disk file other
+    than an image becomes a reference and leaves the room for other files.
     """
 
     paths = list(attachments or [])
@@ -197,6 +200,7 @@ def build_user_message(
             stdin_attachment=stdin_attachment if raw_path == "-" else None,
             missing_ok=missing_ok,
             cap=room,
+            reference_oversized=reference_oversized,
         )
         room = max(0, room - prepared.text_bytes)
         text_blocks.append(prepared.text)
@@ -228,6 +232,7 @@ def _prepare_attachment(
     stdin_attachment: bytes | None,
     missing_ok: bool = False,
     cap: int,
+    reference_oversized: bool,
 ) -> _PreparedAttachment:
     if raw_path == "-":
         if stdin_attachment is None:
@@ -239,39 +244,45 @@ def _prepare_attachment(
 
     path = _resolve_path(raw_path, cwd or Path.cwd())
     try:
-        stat = path.stat()
+        info = path.stat()
     except OSError as exc:
         if not missing_ok:
             raise AttachmentError(msgs.ATTACHMENT_NOT_FOUND.said(path=raw_path)) from exc
         msgs.warn(msgs.ATTACHMENT_NOT_FOUND, path=raw_path)
         return _PreparedAttachment(f'[Attachment {raw_path} not found: nothing was attached.]')
-    if path.is_dir():
+    if stat.S_ISDIR(info.st_mode):
         # A directory is a place the user points at, not content to inline.
         return _PreparedAttachment(f'[User referred to directory {path}]')
-    if not path.is_file():
+    if not stat.S_ISREG(info.st_mode):
         raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
     try:
-        with path.open("rb") as fh:
+        with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as fh:
+            opened = os.fstat(fh.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
             header = fh.read(16)
+            if mime := _image_mime(header):
+                data = header + fh.read()
+                return _prepare_image(str(path), mime, len(data), data, cfg)
+            if reference_oversized and opened.st_size > cap:
+                return _reference_attachment(path, opened.st_size, cap)
+            # Read one byte beyond the cap to catch growth since open. Keep
+            # enough of the head for text detection even with a tiny cap.
+            data = header + fh.read(max(cap, 16) + 1 - len(header))
+            if reference_oversized and len(data) > cap:
+                return _reference_attachment(path, max(len(data), os.fstat(fh.fileno()).st_size), cap)
     except OSError as exc:
         raise AttachmentError(msgs.ATTACHMENT_UNREADABLE.said(path=path, error=exc)) from exc
+    return _prepare_bytes(str(path), path, data, cfg, total_size=opened.st_size, cap=cap)
 
-    mime = _image_mime(header)
-    if mime:
-        try:
-            with path.open("rb") as fh:
-                data = fh.read()
-        except OSError as exc:
-            raise AttachmentError(msgs.ATTACHMENT_UNREADABLE.said(path=path, error=exc)) from exc
-        return _prepare_image(str(path), mime, len(data), data, cfg)
 
-    try:
-        with path.open("rb") as fh:
-            # Past the cap, enough of the head to tell text from binary.
-            data = fh.read(max(cap, 16) + 1)
-    except OSError as exc:
-        raise AttachmentError(msgs.ATTACHMENT_UNREADABLE.said(path=path, error=exc)) from exc
-    return _prepare_bytes(str(path), path, data, cfg, total_size=stat.st_size, cap=cap)
+def _reference_attachment(path: Path, size: int, cap: int) -> _PreparedAttachment:
+    msgs.warn(msgs.ATTACHMENT_REFERENCED, path=path, size=size, cap=cap)
+    return _PreparedAttachment(
+        f"Referenced file: {path} ({size} bytes). Its contents exceed the inline attachment budget. "
+        "Use available file tools to read the relevant portions, or ask the user for an excerpt "
+        "if you cannot access the file."
+    )
 
 
 def _prepare_bytes(

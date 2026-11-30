@@ -63,7 +63,6 @@ models:                       # per-model profiles: words matched in the model o
     reasoning: low
     prompt: other-agent       # take another agent's prompt text
 secondary_model: ""           # parsed, reserved; not used for fallback
-skills: []                    # family:name entries; validated and stored, not applied by the loop
 ```
 
 Notes that matter:

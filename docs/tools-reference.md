@@ -111,23 +111,43 @@ Parameters:
 - `from_held`
 - `append`
 
-Replacing an existing file requires a prior `read` of it; one page of the file
-is enough, and a read earlier in the session counts after a restart. The
-file's hash must still match the one the read saw, and the previous state is
-snapshotted for `undo`. With `WRITE_REQUIRE_OVERWRITE` on, the call must also
-set `overwrite=true`.
+Replacing an existing file requires a matching `expected_hash` or a prior
+`read` whose hash still matches. One page is enough, and a read earlier in
+the session counts after a restart. The previous state is snapshotted for
+`undo`. With `WRITE_REQUIRE_OVERWRITE` on, replacing a file also requires
+`overwrite=true`. Supplying `expected_hash` requires the target to exist
+and match that hash before an overwrite or append.
 
-A write that fails, before or after its arguments parse, keeps content of at
-least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's `~/.js/tmp` under
+A failed whole-file write keeps content of at least `HELD_WRITE_MIN` bytes in
+`~/.js/tmp/held` (the jail's `~/.js/tmp` under
 `-C`, mode 0600) and its ERROR names a held id, the call that finishes the
 write, and where the model is: agent, model, cwd, jail root and writable paths,
 and whether the target exists and was read. A jail refusal also names a path
 under the cwd. For an unread existing file, the recovery hint asks for a read
 before the retry. `from_held` writes the held content, through the same checks,
-and deletes it once written. Arguments cut off inside `content` hold the part
-that arrived; `from_held` with `append=true` adds `content` after it. `append`
-alone adds `content` to the end of the file without a prior read. Held content goes when js exits
-and after `HELD_TTL` seconds.
+and deletes it once written. Whole-file write arguments cut off inside
+`content` hold the part that arrived; `from_held` with `append=true` adds `content` after it. `append`
+alone adds `content` to the end of the file without a prior read. Resend the full content only after a refusal that wrote no bytes.
+After an I/O error, inspect the end of the file and append only what is missing. With `expected_hash`, the append requires
+an existing file with that hash before writing. The append uses the same open
+file it checked and verifies the path and bytes before appending. The undo
+entry is published once bytes have been appended. The result hash describes
+the bytes read back up to the file size observed after the append.
+Held content goes when js exits and after `HELD_TTL` seconds.
+
+Guarded appends hold the file edit lock through the undo index update, so
+concurrent js writes publish their undo entries in write order. The append
+and the index update are separate operations. If the process receives
+`SIGKILL` before its first successful append write, it leaves no new undo
+entry. If it dies after writing bytes and before a complete undo index
+record is available, the appended bytes may remain at EOF without a new
+undo entry. A snapshot copy written before the index record can remain
+unreferenced. Reopening leaves the file and older undo entries as they are.
+The index does not infer an undo from file contents or unreferenced copies.
+Once the index record is complete and synced, the new undo can restore the
+validated pre-append bytes. An undo spanning the intermediate crash window
+would require a recovery journal that can identify the interrupted append
+without treating later external edits as its result.
 
 ### `patch`
 
@@ -193,11 +213,15 @@ Parameters:
 - `path`
 - `permanent`: delete directly instead of trashing (default `false`)
 
-Default sends targets to `trash`/`trash-put`; targets over 512 MiB are refused
-unless `permanent=true`. `permanent=true` never touches the trash, so it works
-on a box with no trash command or trash directory. Symlinks are removed as
-symlinks (not followed). Both paths snapshot the prior file bytes or directory
-tree for `undo`.
+By default, sends targets up to the configured `TRASH_BYTES_MAX` to
+`trash`/`trash-put`. Confirm with the operator before setting `permanent=true`
+for a larger target, since that deletion cannot be undone. Permanent deletion
+works without a trash command or trash directory. Removal snapshots targets
+at or below the configured limit for `undo`. Symlinks are removed as symlinks.
+
+With `REMOVE_TRASH off`, every removal is direct, even with `permanent=false`.
+Targets above `TRASH_BYTES_MAX` are deleted without a restorable snapshot.
+Confirm with the operator before removing a target above that limit.
 
 ### `undo`
 
@@ -750,7 +774,7 @@ A new name is local unless the save says `global`, like `git config` against
 ```text
 save (new name)   -> the project the session is in:
                        its own .js/bin, when that directory exists
-                       otherwise <home>/bin/<project slug>/   (its shelf)
+                       otherwise <home>/bin/.shelves/<project path hash>/   (its shelf)
 save (known name) -> the tool of that name this session loads, where it lives
 save scope=local  -> the project, as for a new name; over a global name it
                      starts a local copy that shadows it here
@@ -759,9 +783,11 @@ save scope=global -> <home>/bin/
 
 The directory is the switch: making `<project>/.js/bin` moves that
 project's later saves into it; without one they go to the project's shelf in
-the home toolbox. The slug is the directory name the project's sessions are
-filed under (`paths.project_namespace`, `/` and `_` as `-`, e.g.
-`-home-me-js`), so two checkouts with the same basename get different shelves.
+the home toolbox. The shelf key is the SHA-256 of the canonical project
+path. Old slug-named shelves and their revision history remain on disk.
+Because several paths could produce the same old slug, confirm which
+project owns the files before moving them and their `.history/` into its
+new shelf. A successful local save reports the destination path.
 A linked git worktree uses its repository's shelf, not its own
 (`paths.worktree_repository` reads the worktree's `.git` file and the
 `commondir` it leads to), so a tool saved there is seen from the main checkout
@@ -778,9 +804,9 @@ the root down, nearer winning on a name; another project's shelf is never
 read. `list` labels each tool `[global]`, `[shelf]` or `[project]`. A
 `scope=local` save under a global tool's name starts a local copy that
 shadows it in this project, with its own revisions and `.history/`; the global
-file is untouched. Whatever is saved global, by `scope=global` or as the next
-revision of a global tool, may call only other global tools, since it loads
-where a local helper does not.
+file is untouched. A saved tool may depend on tools visible at its
+destination layer. A global tool can call global tools, and a shelf tool can
+call shelf and global tools.
 
 Under isolation (`.isolate`, `--isolate`) nothing in the home is read or
 written: the global tools and shelves are not listed, the shipped example is
@@ -920,8 +946,9 @@ The stock generated tools include:
 - `defaultagent`
 - `slim`
 
-Direct agent tools take `tasks` (required), and optional `model` and
-`reasoning`:
+Direct agent tools require `tasks` and accept optional `model`, `reasoning`
+and `background`. Set `background` to `true` to receive a task handle
+while the agent runs.
 
 ```json
 {"tasks":["one or more task strings"]}

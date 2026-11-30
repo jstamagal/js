@@ -45,9 +45,10 @@ class TurnInput:
                 [path for steer in waiting for path in steer["files"]])
 
     async def _attach(self, stdin) -> None:
-        self._stdin = stdin
+        # Steers received during drain join the same backlog.
         for steer in self.waiting:
             await _write_input(stdin, _json_line(steer))
+        self._stdin = stdin
 
     def _taken(self, count: int) -> None:
         del self.waiting[:count]

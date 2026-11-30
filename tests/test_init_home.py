@@ -5,15 +5,18 @@ into one checked tarball."""
 from __future__ import annotations
 
 import datetime
+import errno
 import io
 import os
+import stat
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
 import pytest
 
-from js import entry, init_home, paths
+from js import entry, init_home, oslock, paths
 
 
 @pytest.fixture
@@ -175,6 +178,7 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     moved = home.with_name(f"{home.name}-{datetime.date.today().isoformat()}")
     tarball = init_home.tarball_name(moved, home.parent)
     assert not moved.exists()
+    assert list(home.glob(".js-recovery-*")) == []
     held = _members(tarball)
     assert {name.removeprefix(moved.name + "/"): body for name, body in held.items()} == before
     with tarfile.open(tarball, "r:gz") as tar:
@@ -185,6 +189,61 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, hasher, monkeyp
     assert ("BLAKE3" if kind == "b3sum" else "sha256") in out
     # One process for the tarball's bytes, one for the moved home's.
     assert (log.read_text().count("run") if log.exists() else 0) == (2 if kind == "b3sum" else 0)
+
+
+def test_archive_is_private_before_tar_writes_and_after_publication(where, monkeypatch):
+    work, home = where
+    assert _init(home) == 0
+    target = init_home.tarball_name(_moved(home), work)
+    staged = work / f".{target.name}.partial"
+    add = tarfile.TarFile.add
+    staged_modes = []
+
+    def check_mode(tar, *args, **kwargs):
+        staged_modes.append(stat.S_IMODE(staged.stat().st_mode))
+        return add(tar, *args, **kwargs)
+
+    monkeypatch.setattr(tarfile.TarFile, "add", check_mode)
+    umask = os.umask(0o022)
+    try:
+        assert _init(home, "-a", str(work)) == 0
+    finally:
+        os.umask(umask)
+
+    assert staged_modes and set(staged_modes) == {0o600}
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_confirmation_preserves_changed_bytes_with_the_same_mode_size_and_mtime(where, monkeypatch, replace):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"old")
+    (home / "etc" / "unchanged").write_bytes(b"kept in archive")
+    moved = _moved(home)
+
+    class Confirm(_Terminal):
+        def readline(self, *args, **kwargs):
+            path = moved / "jsrc"
+            before = path.stat()
+            destination = moved / "replacement" if replace else path
+            destination.write_bytes(b"new")
+            destination.chmod(stat.S_IMODE(before.st_mode))
+            os.utime(destination, ns=(before.st_atime_ns, before.st_mtime_ns))
+            if replace:
+                destination.replace(path)
+            after = path.stat()
+            assert (after.st_mode, after.st_size, after.st_mtime_ns) == (
+                before.st_mode, before.st_size, before.st_mtime_ns
+            )
+            return "yes\n"
+
+    monkeypatch.setattr(sys, "stdin", Confirm())
+    assert _init(home, "-a") == 1
+    assert (moved / "jsrc").read_bytes() == b"new"
+    assert not (moved / "etc" / "unchanged").exists()
+    tarball = init_home.tarball_name(moved, home.parent)
+    assert _members(tarball)[f"{moved.name}/jsrc"] == b"old"
 
 
 @pytest.mark.parametrize("mode", ["fail", "garbage"])
@@ -416,3 +475,578 @@ def test_after_a_start_init_makes_only_the_jsrc(where):
     laid = init_home.lay(home)
     assert laid.made_files == ["jsrc"] and laid.made_dirs == []
     assert init_home._made(laid) == "jsrc"
+
+
+@pytest.mark.parametrize("change", ["unlink", "truncate", "replace", "overwrite"])
+def test_confirmation_keeps_entire_home_if_published_archive_changes(where, monkeypatch, change):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"old")
+    (home / "etc" / "other").write_bytes(b"also archived")
+    before = _files(home)
+    moved = _moved(home)
+    archive = init_home.tarball_name(moved, home.parent)
+
+    def confirm(_moved):
+        if change == "unlink":
+            archive.unlink()
+        elif change == "truncate":
+            archive.write_bytes(b"")
+        elif change == "replace":
+            info = archive.stat()
+            replacement = archive.with_suffix(".new")
+            replacement.write_bytes(archive.read_bytes())
+            replacement.chmod(stat.S_IMODE(info.st_mode))
+            os.utime(replacement, ns=(info.st_atime_ns, info.st_mtime_ns))
+            replacement.replace(archive)
+        else:
+            info = archive.stat()
+            with archive.open("r+b") as stream:
+                stream.write(b"bad!")
+            os.utime(archive, ns=(info.st_atime_ns, info.st_mtime_ns))
+        return True
+
+    monkeypatch.setattr(init_home, "_delete_agreed", confirm)
+    assert _init(home, "-a") == 1
+    assert _files(moved) == before
+    assert not list(home.glob(".js-recovery-*"))
+
+
+def test_archive_header_permissions_must_match_the_moved_file(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").chmod(0o600)
+    moved = _moved(home)
+    monkeypatch.setattr(init_home, "_written", lambda _staged: (moved / "jsrc").chmod(0o640))
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 1
+    assert stat.S_IMODE((moved / "jsrc").stat().st_mode) == 0o640
+    assert not init_home.tarball_name(moved, home.parent).exists()
+
+
+def test_archive_can_remove_both_names_of_a_hardlinked_symlink(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    first = home / "first-link"
+    first.symlink_to("missing-target")
+    os.link(first, home / "second-link", follow_symlinks=False)
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 0
+
+    moved = _moved(home)
+    assert not moved.exists()
+    with tarfile.open(init_home.tarball_name(moved, home.parent), "r:gz") as tar:
+        for name in ("first-link", "second-link"):
+            assert tar.getmember(f"{moved.name}/{name}").linkname == "missing-target"
+
+
+def test_startup_accepts_a_file_at_the_optional_schedule_log_path(where):
+    _work, home = where
+    assert _init(home) == 0
+    log_dir = paths.schedule_logs_dir(home)
+    log_dir.write_text("operator data")
+
+    assert _init(home) == 0
+    assert log_dir.read_text() == "operator data"
+
+
+@pytest.mark.parametrize("change", ["unlink", "overwrite", "replace"])
+@pytest.mark.parametrize("when", ["during cleanup", "after final read"])
+def test_archive_remains_recoverable_if_public_path_changes(where, monkeypatch, change, when):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"first file")
+    (home / "etc" / "other").write_bytes(b"other file")
+    before = _files(home)
+    moved = _moved(home)
+    archive = init_home.tarball_name(moved, home.parent)
+    unlink = Path.unlink
+    signature = init_home._archive_signature
+    _answer(monkeypatch, "yes\n")
+
+    def change_archive():
+        if change == "unlink":
+            unlink(archive)
+        elif change == "overwrite":
+            info = archive.stat()
+            with archive.open("r+b") as stream:
+                stream.write(b"bad!")
+            os.utime(archive, ns=(info.st_atime_ns, info.st_mtime_ns))
+        else:
+            replacement = archive.with_suffix(".new")
+            replacement.write_bytes(b"replacement")
+            replacement.replace(archive)
+
+    def change_archive_after_first_removal(path, *args, **kwargs):
+        unlink(path, *args, **kwargs)
+        if path.name == "other" and path.parent.parent == moved / "etc":
+            change_archive()
+
+    def change_archive_after_final_read(path, **kwargs):
+        result = signature(path, **kwargs)
+        if path == archive and not moved.exists() and result.digest == published.digest and not changed:
+            changed.append(True)
+            change_archive()
+        return result
+
+    changed = []
+    def confirm(_moved):
+        nonlocal published
+        published = signature(archive)
+        return True
+
+    published = None
+    if when == "during cleanup":
+        monkeypatch.setattr(Path, "unlink", change_archive_after_first_removal)
+    else:
+        monkeypatch.setattr(init_home, "_delete_agreed", confirm)
+        monkeypatch.setattr(init_home, "_archive_signature", change_archive_after_final_read)
+    assert _init(home, "-a") == (0 if change == "unlink" else 1)
+    assert not moved.exists()
+    recovery = list(home.glob(".js-recovery-*/verified.tar.gz"))
+    if change == "unlink":
+        independent, = recovery
+        assert independent.stat().st_ino != archive.stat().st_ino
+        assert independent.read_bytes() == archive.read_bytes()
+        verified = archive
+    else:
+        verified, = recovery
+        assert archive.read_bytes().startswith(b"bad!" if change == "overwrite" else b"replacement")
+    assert stat.S_IMODE(verified.stat().st_mode) == 0o600
+    assert {name.removeprefix(moved.name + "/"): body
+            for name, body in _members(verified).items()} == before
+
+
+@pytest.mark.parametrize("change_mtime", [False, True])
+def test_verify_compares_tar_mtime_at_pax_precision(where, monkeypatch, change_mtime):
+    _work, home = where
+    assert _init(home) == 0
+    path = home / "jsrc"
+    timestamp = 1_701_234_567_123_456_789
+    os.utime(path, ns=(timestamp, timestamp))
+    moved = _moved(home)
+    if change_mtime:
+        def change(_staged):
+            later = timestamp + 1_000_000_000
+            os.utime(moved / path.name, ns=(timestamp, later))
+
+        monkeypatch.setattr(init_home, "_written", change)
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == int(change_mtime)
+    assert moved.exists() == change_mtime
+    assert init_home.tarball_name(moved, home.parent).exists() != change_mtime
+
+
+def test_overwriting_restored_archive_cannot_change_recovery_copy(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"recover me")
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, home.parent)
+    remove = init_home.remove_archived
+    sync = init_home._sync_dir
+    _answer(monkeypatch, "yes\n")
+
+    def remove_and_unlink(*args):
+        result = remove(*args)
+        public.unlink()
+        return result
+
+    def sync_and_overwrite(directory):
+        if not moved.exists() and public.exists():
+            recovery, = home.glob(".js-recovery-*/verified.tar.gz")
+            assert public.stat().st_ino != recovery.stat().st_ino
+            public.write_bytes(b"overwritten")
+        sync(directory)
+
+    monkeypatch.setattr(init_home, "remove_archived", remove_and_unlink)
+    monkeypatch.setattr(init_home, "_sync_dir", sync_and_overwrite)
+    assert _init(home, "-a") == 1
+    assert not moved.exists()
+    assert public.read_bytes() == b"overwritten"
+    recovery, = home.glob(".js-recovery-*/verified.tar.gz")
+    assert _members(recovery)[f"{moved.name}/jsrc"] == b"recover me"
+
+
+def test_directory_mtime_changed_before_cleanup_is_preserved(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    directory = home / "empty"
+    directory.mkdir()
+    timestamp = 1_701_234_567_123_456_789
+    os.utime(directory, ns=(timestamp, timestamp))
+    moved = _moved(home)
+
+    def confirm(_moved):
+        os.utime(moved / directory.name, ns=(timestamp, timestamp + 1))
+        return True
+
+    monkeypatch.setattr(init_home, "_delete_agreed", confirm)
+    assert _init(home, "-a") == 1
+    assert (moved / directory.name).stat().st_mtime_ns == timestamp + 1
+    assert not (moved / "jsrc").exists()
+
+
+@pytest.mark.parametrize("kind", ["file", "symlink"])
+def test_replacement_after_archive_check_survives_cleanup(where, monkeypatch, kind):
+    work, home = where
+    assert _init(home) == 0
+    (home / "victim").write_bytes(b"archived")
+    victim = _moved(home) / "victim"
+    replacement = work / "replacement"
+    if kind == "symlink":
+        replacement.symlink_to("new target")
+    else:
+        replacement.write_bytes(b"unarchived")
+    check = init_home._still_archived
+    _answer(monkeypatch, "yes\n")
+
+    def replace_after_check(path, archived):
+        result = check(path, archived)
+        if path.name == victim.name:
+            assert result
+            replacement.replace(victim)
+        return result
+
+    monkeypatch.setattr(init_home, "_still_archived", replace_after_check)
+
+    result = _init(home, "-a")
+
+    if kind == "symlink":
+        assert os.readlink(victim) == "new target"
+    else:
+        assert victim.read_bytes() == b"unarchived"
+    assert result == 1
+
+
+@pytest.mark.parametrize("outcome", ["restore", "conflict", "check error", "restore error"])
+def test_entry_replaced_before_claim_is_restored_or_retained(where, monkeypatch, outcome):
+    work, home = where
+    assert _init(home) == 0
+    (home / "victim").write_bytes(b"archived")
+    moved = _moved(home)
+    victim = moved / "victim"
+    replacement = work / "replacement"
+    replacement.write_bytes(b"unarchived")
+    rename = Path.rename
+    check = init_home._still_archived
+    link = os.link
+    _answer(monkeypatch, "yes\n")
+
+    def replace_at_claim(path, destination):
+        if path == victim:
+            replacement.replace(victim)
+        return rename(path, destination)
+
+    def check_claimed(path, archived):
+        if path.name == victim.name:
+            if outcome == "conflict":
+                victim.symlink_to("new occupant")
+            if outcome == "check error":
+                raise OSError("claim read failed")
+        return check(path, archived)
+
+    def restore_claimed(src, dst, *args, **kwargs):
+        if dst == victim and outcome == "restore error":
+            raise PermissionError("claim restore failed")
+        return link(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "rename", replace_at_claim)
+    monkeypatch.setattr(init_home, "_still_archived", check_claimed)
+    monkeypatch.setattr(os, "link", restore_claimed)
+
+    assert _init(home, "-a") == 1
+
+    claims = list(moved.glob(".js-archive-*/victim"))
+    if outcome == "restore":
+        assert claims == []
+        assert victim.read_bytes() == b"unarchived"
+    else:
+        claimed, = claims
+        assert claimed.read_bytes() == b"unarchived"
+        if outcome == "conflict":
+            assert os.readlink(victim) == "new occupant"
+        else:
+            assert not victim.exists()
+
+
+def test_archive_removes_unchanged_fifo_after_claim(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    os.mkfifo(home / "pipe")
+    moved = _moved(home)
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 0
+    assert not moved.exists()
+    with tarfile.open(init_home.tarball_name(moved, home.parent), "r:gz") as tar:
+        assert tar.getmember(f"{moved.name}/pipe").isfifo()
+
+
+@pytest.mark.skipif(not Path("/proc/self/fdinfo").is_dir(), reason="requires Linux procfs descriptors")
+@pytest.mark.parametrize("owner", ["same process", "child"])
+@pytest.mark.parametrize("append", [False, True])
+def test_cleanup_preserves_file_with_open_writer(where, monkeypatch, owner, append):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "victim").write_bytes(b"old")
+    moved = _moved(home)
+    victim = moved / "victim"
+    check = init_home._still_archived
+    child = None
+    fd = None
+
+    def confirm(_moved):
+        nonlocal child, fd
+        if owner == "same process":
+            fd = os.open(victim, os.O_WRONLY | os.O_APPEND)
+        else:
+            child = subprocess.Popen(
+                [sys.executable, "-c", """
+import sys
+with open(sys.argv[1], "ab", buffering=0) as stream:
+    print("ready", flush=True)
+    if sys.stdin.buffer.read(1):
+        stream.write(b" new")
+        print("appended", flush=True)
+        sys.stdin.buffer.read(1)
+""", str(victim)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            )
+            assert child.stdout.readline() == b"ready\n"
+        return True
+
+    def append_after_check(path, archived):
+        matches = check(path, archived)
+        if path.name == victim.name:
+            assert matches
+            if append and child is not None:
+                child.stdin.write(b"w")
+                child.stdin.flush()
+                assert child.stdout.readline() == b"appended\n"
+            elif append:
+                os.write(fd, b" new")
+        return matches
+
+    monkeypatch.setattr(init_home, "_delete_agreed", confirm)
+    monkeypatch.setattr(init_home, "_still_archived", append_after_check)
+    try:
+        assert _init(home, "-a") == 1
+    finally:
+        if child is not None:
+            child.communicate(timeout=5)
+        if fd is not None:
+            os.close(fd)
+
+    assert victim.read_bytes() == (b"old new" if append else b"old")
+    archive = init_home.tarball_name(moved, home.parent)
+    assert _members(archive)[f"{moved.name}/victim"] == b"old"
+
+
+@pytest.mark.parametrize("change", ["unlink", "replace"])
+def test_public_archive_checked_after_recovery_name_is_retired(where, monkeypatch, change):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "victim").write_bytes(b"recover me")
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, home.parent)
+    rename = os.rename
+    _answer(monkeypatch, "yes\n")
+
+    def retire_recovery_then_change_public(path, destination, **kwargs):
+        result = rename(path, destination, **kwargs)
+        if destination == Path("verified.tar.gz"):
+            assert not moved.exists()
+            if change == "unlink":
+                public.unlink()
+            else:
+                replacement = public.with_suffix(".new")
+                replacement.write_bytes(b"replacement")
+                replacement.replace(public)
+        return result
+
+    monkeypatch.setattr(os, "rename", retire_recovery_then_change_public)
+    assert _init(home, "-a") == (0 if change == "unlink" else 1)
+
+    recovery, = home.glob(".js-recovery-*/verified.tar.gz")
+    assert recovery.stat().st_ino != public.stat().st_ino
+    assert _members(recovery)[f"{moved.name}/victim"] == b"recover me"
+    if change == "unlink":
+        assert public.read_bytes() == recovery.read_bytes()
+    else:
+        assert public.read_bytes() == b"replacement"
+
+
+def test_archive_preserves_a_staging_file_from_an_earlier_attempt(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"home data")
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, home.parent)
+    partial = public.with_name(f".{public.name}.partial")
+    partial.write_bytes(b"earlier staging data")
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 1
+    assert partial.read_bytes() == b"earlier staging data"
+    assert (moved / "jsrc").read_bytes() == b"home data"
+
+
+def test_archive_with_a_long_multibyte_home_name(where, monkeypatch):
+    _work, base = where
+    home = base.with_name("é" * 111)
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archive data")
+    _answer(monkeypatch, "yes\n")
+
+    assert _init(home, "-a") == 0
+    moved = _moved(home)
+    assert not moved.exists()
+    assert not list(home.glob(".js-recovery-*"))
+    assert _members(init_home.tarball_name(moved, home.parent))[f"{moved.name}/jsrc"] == b"archive data"
+
+
+def test_private_recovery_is_ready_in_the_new_home_before_cleanup(where, monkeypatch):
+    work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archive data")
+    destination = work / "archives"
+    destination.mkdir()
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, destination)
+    remove = init_home.remove_archived
+    _answer(monkeypatch, "yes\n")
+
+    def check_location(*args):
+        pending, = home.glob(".js-recovery-*/pending.tar.gz")
+        assert stat.S_IMODE(pending.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(pending.stat().st_mode) == 0o600
+        assert pending.stat().st_ino != public.stat().st_ino or pending.stat().st_dev != public.stat().st_dev
+        assert list(destination.iterdir()) == [public]
+        assert _members(pending)[f"{moved.name}/jsrc"] == b"archive data"
+        return remove(*args)
+
+    monkeypatch.setattr(init_home, "remove_archived", check_location)
+    assert _init(home, "-a", str(destination)) == 0
+    assert not list(home.glob(".js-recovery-*"))
+
+
+def test_failed_public_restoration_keeps_named_private_archive(where, monkeypatch, capsys):
+    work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archived")
+    public = work / "existing.tar.gz"
+    with tarfile.open(public, "w:gz") as tar:
+        tar.add(home / "jsrc", arcname="jsrc")
+    signature = init_home._archive_signature(public)
+    recovery = init_home._prepare_recovery(home, public, signature)
+    public.unlink()
+    copy = init_home._copy_verified
+
+    def public_directory_is_full(source, signature, directory, prefix, **kwargs):
+        if directory == work:
+            raise OSError(errno.ENOSPC, "archive destination is full")
+        return copy(source, signature, directory, prefix, **kwargs)
+
+    monkeypatch.setattr(init_home, "_copy_verified", public_directory_is_full)
+    try:
+        assert not init_home._finish_recovery(public, signature, recovery)
+    finally:
+        recovery.close()
+
+    retained, = home.glob(".js-recovery-*/verified.tar.gz")
+    assert _members(retained)["jsrc"] == b"archived"
+    assert str(retained) in capsys.readouterr().err
+    assert not public.exists()
+
+
+def test_empty_directory_is_rechecked_after_cleanup_preflight(where, monkeypatch):
+    _work, home = where
+    assert _init(home) == 0
+    empty = home / "empty"
+    empty.mkdir()
+    moved = _moved(home)
+    new_mtime = empty.stat().st_mtime_ns + 1
+    walk = os.walk
+    _answer(monkeypatch, "yes\n")
+
+    def walk_with_changed_mtime(top, *args, **kwargs):
+        if top == moved and kwargs.get("topdown") is False:
+            os.utime(moved / "empty", ns=(new_mtime, new_mtime))
+        return walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", walk_with_changed_mtime)
+    assert _init(home, "-a") == 1
+    assert (moved / "empty").stat().st_mtime_ns == new_mtime
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").is_file(), reason="requires Linux procfs")
+@pytest.mark.parametrize("readable", [True, False])
+def test_cleanup_requires_a_conclusive_descriptor_scan_without_a_lease(where, monkeypatch, readable):
+    _work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archive data")
+    _answer(monkeypatch, "yes\n")
+
+    def cannot_read(_pid):
+        raise PermissionError(errno.EACCES, "cannot inspect descriptors")
+
+    monkeypatch.setattr(oslock, "try_read_lease", lambda _fd: None)
+    monkeypatch.setattr(oslock, "_process_ids", lambda: [os.getpid()])
+    if not readable:
+        monkeypatch.setattr(oslock, "_descriptors", cannot_read)
+    assert _init(home, "-a") == int(not readable)
+    moved = _moved(home)
+    if readable:
+        assert not moved.exists()
+    else:
+        assert (moved / "jsrc").read_bytes() == b"archive data"
+
+
+@pytest.mark.parametrize("restore_public", [False, True])
+def test_archive_recovery_follows_renamed_replacement_home(where, monkeypatch, capsys, restore_public):
+    work, home = where
+    assert _init(home) == 0
+    (home / "jsrc").write_bytes(b"archived profile")
+    renamed_home = home.with_name("renamed-new-home")
+    moved = _moved(home)
+    public = init_home.tarball_name(moved, home.parent)
+    relocated_public = work / "relocated.tar.gz"
+    remove = init_home.remove_archived
+    readlink = os.readlink
+    _answer(monkeypatch, "yes\n")
+
+    def without_procfs(path, *args, **kwargs):
+        if os.fspath(path).startswith("/proc/self/fd/"):
+            raise FileNotFoundError(path)
+        return readlink(path, *args, **kwargs)
+
+    def move_new_home(*args):
+        pending, = home.glob(".js-recovery-*/pending.tar.gz")
+        home.rename(renamed_home)
+        substitute = home / pending.parent.name
+        substitute.mkdir(parents=True)
+        (substitute / pending.name).write_bytes(b"substitute pending")
+        (substitute / "verified.tar.gz").write_bytes(b"substitute verified")
+        if restore_public:
+            public.rename(relocated_public)
+        return remove(*args)
+
+    monkeypatch.setattr(init_home, "remove_archived", move_new_home)
+    monkeypatch.setattr(os, "readlink", without_procfs)
+
+    assert _init(home, "-a") == 0
+    assert not moved.exists()
+    assert _members(public)[f"{moved.name}/jsrc"] == b"archived profile"
+    substitute, = home.glob(".js-recovery-*")
+    assert (substitute / "pending.tar.gz").read_bytes() == b"substitute pending"
+    assert (substitute / "verified.tar.gz").read_bytes() == b"substitute verified"
+    if restore_public:
+        saved, = renamed_home.glob(".js-recovery-*/verified.tar.gz")
+        assert saved.read_bytes() == public.read_bytes() == relocated_public.read_bytes()
+        assert str(saved) in capsys.readouterr().out
+    else:
+        assert not list(renamed_home.glob(".js-recovery-*"))

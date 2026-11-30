@@ -89,18 +89,66 @@ def destinations(a):
     return fmt, outputs
 
 
+# GIF89a fixed-size headers for graphic control, plain text and application extensions.
+_GIF_EXTENSION_HEADERS = {0xF9: 4, 0x01: 12, 0xFF: 11}
+
+
+def _gif_blocks_complete(data: bytes) -> bool:
+    """Check block lengths and terminators through the GIF trailer."""
+    def color_table_size(flags: int) -> int:
+        return 3 * (2 << (flags & 7)) if flags & 0x80 else 0
+
+    if len(data) < 13:
+        return False
+    pos = 13 + color_table_size(data[10])
+    while pos < len(data):
+        block = data[pos]
+        if block == 0x3B:  # Trailer
+            return True
+        if block == 0x21 and pos + 2 < len(data):
+            label = data[pos + 1]
+            pos += 2
+            header_size = _GIF_EXTENSION_HEADERS.get(label)
+            if header_size is not None:
+                if data[pos] != header_size:
+                    return False
+                pos += 1 + header_size
+                if label == 0xF9 and data[pos:pos + 1] != b"\x00":
+                    return False
+        elif block == 0x2C and pos + 10 < len(data):  # Image descriptor
+            # Skip the descriptor, optional local color table and LZW code size.
+            pos += 11 + color_table_size(data[pos + 9])
+        else:
+            return False
+        while pos < len(data) and data[pos]:
+            pos += 1 + data[pos]
+        pos += 1  # Zero-length sub-block terminates this block.
+    return False
+
+
 def image_bytes(data, fmt):
     fmt = {"jpg": "JPEG"}.get(fmt, fmt.upper())
-    # Native encodings pass through, including on installations without Pillow.
-    magic = {"PNG": b"\x89PNG\r\n\x1a\n", "JPEG": b"\xff\xd8\xff", "GIF": b"GIF8"}
-    if (fmt in magic and data.startswith(magic[fmt])) or (
-            fmt == "WEBP" and data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
-        return data
-    from PIL import Image
+    from PIL import Image, ImageSequence
+
+    # Verify the container, then decode its frames before publishing the bytes.
+    source = io.BytesIO(data)
+    with Image.open(source) as img:
+        img.verify()
+        if img.format == "PNG":
+            # Pillow stops at the IEND header, before its checksum.
+            end = source.tell()
+            if data[end - 8:end + 4] != bytes.fromhex("00000000 49454e44 ae426082"):
+                raise ValueError("invalid PNG end chunk")
+    source.seek(0)
     out = io.BytesIO()
-    with Image.open(io.BytesIO(data)) as img:
+    with Image.open(source) as img:
+        for frame in ImageSequence.Iterator(img):
+            frame.load()
+        if img.format == "GIF" and not _gif_blocks_complete(data):
+            raise ValueError("invalid or incomplete GIF blocks")
         if img.format == fmt:
             return data
+        img.seek(0)
         img = img.convert("RGB") if fmt == "JPEG" else img
         img.save(out, format=fmt)
     return out.getvalue()
@@ -206,18 +254,21 @@ class Charged(ValueError):
         super().__init__(f"{first}\nthe provider reported charging {dollars(ticks)} for it")
 
 
-def refusal(data, where):
-    """Charged for a failure body that reports a cost, else None."""
-    ticks = cost_ticks(data)
-    if ticks is None:
-        return None
+def error_detail(data, context=None):
     error = data.get("error")
     if isinstance(error, dict):
         code, message = error.get("code") or data.get("code"), error.get("message")
     else:
         code, message = data.get("code"), error or data.get("message")
     parts = [str(part) for part in (code, message) if part]
-    return Charged(ticks, where, ": ".join(parts) if parts else json.dumps(data, ensure_ascii=False)[:2000])
+    detail = ": ".join(parts) if parts else json.dumps(data, ensure_ascii=False)[:2000]
+    return f"{context}: {detail}" if context else detail
+
+
+def refusal(data, where):
+    """Charged for a failure body that reports a cost, else None."""
+    ticks = cost_ticks(data)
+    return Charged(ticks, where, error_detail(data)) if ticks is not None else None
 
 
 def checked(response):

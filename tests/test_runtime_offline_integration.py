@@ -244,7 +244,8 @@ def test_scoped_model_factory_runs_tools_and_summary_compaction(tmp_path):
     replies = iter([
         _make_assistant_msg("", [ModelToolCall("observe-1", "observe", "{}")]),
         ai.assistant_message("observed"),
-        ai.assistant_message("\n".join(f"## {heading}\n-" for heading in compaction_summary._COMPACTION_HEADINGS)),
+        ai.assistant_message("\n".join(f"## {heading}" for heading in compaction_summary._COMPACTION_HEADINGS)
+                             + "\nReport the observation to the user."),
     ])
     calls, created, closed, ran = [], [], [], []
 

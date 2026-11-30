@@ -1002,8 +1002,7 @@ OPT_PRESET = Message(
 OPT_NO_LOCAL_CONFIG = Message("Ignore project .js/jsrc and .js/jsrc.local.")
 OPT_HOME = Message("Use DIR as the js home, holding all configuration, sessions and state; overrides JS_HOME.")
 OPT_NO_GLOBAL_CONFIG = Message("Ignore the home's jsrc and its presets.")
-OPT_ISOLATE = Message("Isolate config for this run at the nearest project .js/, "
-                      "as a .isolate marker there would.")
+OPT_ISOLATE = Message("Use the nearest project .js/ as an isolation border if it is closer than any marker.")
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
 ISOLATE_TRACKED = Message("{marker} is tracked by git, so it is ignored. A .isolate belongs in your "
                           "global gitignore, not in a commit.")
@@ -1056,8 +1055,32 @@ INIT_OPT_ARCHIVE = Message("For the home: what --backup does, then HOME-YYYY-MM-
                            "deleting the moved home.")
 INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then make a new, empty home. "
                           "Sessions, logs, logins and everything else stay in the old one.")
-INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory from the scaffold templates.")
-INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a.")
+INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory: an agent.yaml from the "
+                                 "scaffold template and an empty 01-prompt.md.")
+INIT_AGENT_EPILOG = Message("Examples: js init agent -t shell,kernel,toolbox -p \"You review diffs.\" "
+                            "reviewer; js init agent -j '{{\"agent\": \"reviewer\", \"tools\": {{\"shell\": \"eager\"}}, "
+                            "\"model\": \"...\", \"reasoning\": \"high\", \"prompt\": \"...\"}}'.")
+INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a. With -j it may come from the "
+                              "object's agent key instead.")
+INIT_OPT_AGENT_TOOLS = Message("The agent.yaml tools, comma separated, replacing the scaffold's. A tool or "
+                               "glob without a modifier is eager: shell,kernel,patch:lazy,read* writes "
+                               "shell:eager, kernel:eager, patch:lazy and read*:eager.")
+INIT_OPT_AGENT_MODEL = Message("The agent.yaml model.")
+INIT_OPT_AGENT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
+INIT_OPT_AGENT_REASONING = Message("The agent.yaml reasoning effort.")
+INIT_OPT_AGENT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call output cap.")
+INIT_OPT_AGENT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
+INIT_OPT_AGENT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
+                              "key (tools, model, secondary_model, reasoning, max_tokens, sampling, models, "
+                              "aliases). tools is an object of tool to modifier or a list of "
+                              "tool:modifier entries, every modifier named. "
+                              "Goes alone, without the other flags.")
+INIT_AGENT_NAME_MISSING = Message("the agent needs a NAME, or an agent key in the -j object")
+INIT_AGENT_JSON_ALONE = Message("-j carries the whole order; put {flags} in the JSON object instead")
+INIT_AGENT_JSON_INVALID = Message("-j is not JSON: {error}")
+INIT_AGENT_JSON_NOT_OBJECT = Message("-j must be a JSON object")
+INIT_AGENT_JSON_NAME_DIFFERS = Message("NAME {name} and the -j agent {agent} differ")
+INIT_AGENT_JSON_PROMPT_NOT_TEXT = Message("the -j prompt must be a string")
 INIT_OPT_AGENT_KIND = Message(
     "What the agent is written for, its agent.yaml kind: subagent, delegated to by another agent; "
     "chat, talking with you; benchmark, run with --bench; or stage, one step of a pipeline.")
@@ -1081,13 +1104,18 @@ INIT_HOME_ARCHIVE_DIR_IN_HOME = Message("{directory} is inside the home, which m
 INIT_HOME_DELETE_ASK = Message("Delete {path}? [y/N] ", banner=False)
 INIT_HOME_KEPT = Message("Kept {moved}; the tarball holds it too.")
 INIT_HOME_HASHER_FAILED = Message("b3sum failed: {error}; comparing with sha256 instead.")
-INIT_HOME_ARCHIVE_FAILED = Message("Could not write {path}, removed it: {error}. {moved} is as it was.")
+INIT_HOME_ARCHIVE_FAILED = Message("Could not finish publishing {path}: {error}. Kept {moved}.")
 INIT_HOME_ARCHIVE_INCOMPLETE = Message("the tarball does not hold {count} of the paths, {first} first")
 INIT_HOME_ARCHIVE_EXTRA = Message("the tarball holds {member}, which the moved home does not")
 INIT_HOME_ARCHIVE_DIFFERS = Message("the tarball's {member} differs from the moved home's")
 INIT_HOME_ARCHIVE_UNREADABLE = Message("the tarball does not read back: {error}")
-INIT_HOME_REMOVE_FAILED = Message("The tarball is complete, but removing {moved} stopped: {error}")
-INIT_HOME_LEFT = Message("Left {paths} in {moved} that the tarball does not hold.")
+INIT_HOME_ARCHIVE_CHANGED = Message("the tarball at {path} changed after it was written")
+INIT_HOME_REMOVE_UNVERIFIED = Message("Left {moved} in place: {error}")
+INIT_HOME_REMOVE_FAILED = Message("Removing {moved} stopped: {error}")
+INIT_HOME_ARCHIVE_RESTORED = Message("Restored the missing tarball at {path} and kept the independent copy at {recovery}.")
+INIT_HOME_RECOVERY_KEPT = Message("Kept the verified tarball at {path}: {error}")
+INIT_HOME_CLAIM_KEPT = Message("Kept the entry from {path} at {claimed}.")
+INIT_HOME_LEFT = Message("Left {paths} in {moved} during archive cleanup.")
 INIT_HOME_LIVE = Message("Not moving the home: {reason}.")
 INIT_HOME_HELD = Message("a js process holds it")
 INIT_HOME_CHAT_HELD = Message("chat {chat} is in use")
@@ -1199,6 +1227,7 @@ STDIN_ATTACHMENT_NOT_PIPED = Message("-f - requires piped stdin bytes.")
 # Raised as exception text and shown through FAILED.
 ATTACHMENT_NOT_FOUND = Message("Attachment not found: {path}")
 ATTACHMENT_TRUNCATED = Message("Attachment {path} cut to {cap} of {size} bytes: past ATTACHMENT_CONTEXT_MAX of the context left before compaction.")
+ATTACHMENT_REFERENCED = Message("Attachment {path} referenced by path ({size} bytes exceeds the {cap}-byte inline budget).")
 ATTACHMENT_NOT_A_FILE = Message("Attachment is not a regular file: {path}")
 ATTACHMENT_UNREADABLE = Message("Attachment {path} not read: {error}")
 # The paste-image key (js.clipimage): one line, and the input line is unchanged.
@@ -1832,15 +1861,14 @@ PROVIDER_NOT_CONFIGURED = Message(
 
 # tools.yaml and tool-chain entries that cannot be resolved: exception text.
 POLICY_UNREADABLE = Message("{path}: tools.yaml not read: {error}")
-POLICY_NOT_A_MAPPING = Message("{path}: tools.yaml must be a mapping of tags, ban and skills.")
-POLICY_UNKNOWN_KEYS = Message("{path}: unknown keys {keys}. Allowed: tags, ban, skills.")
+POLICY_NOT_A_MAPPING = Message("{path}: tools.yaml must be a mapping of tags and ban.")
+POLICY_UNKNOWN_KEYS = Message("{path}: unknown keys {keys}. Allowed: tags, ban.")
 POLICY_TAGS_NOT_A_MAPPING = Message("{path}: tags must map a tag name to a list of entries.")
 POLICY_TAG_NAME_EMPTY = Message("{path}: tag name {name!r} must be a non-empty string.")
 POLICY_TAG_INTRINSIC = Message("{path}: tag {name!r} is intrinsic and cannot be redefined.")
 POLICY_TAG_NOT_A_LIST = Message("{path}: tags.{name} must be a list of noun:modifier entries.")
 POLICY_BAN_NOT_A_MAPPING = Message("{path}: ban must map a tool name to a list of argument patterns.")
 POLICY_BAN_NOT_A_LIST = Message("{path}: ban.{tool} must be a list of non-empty strings.")
-POLICY_SKILLS_NOT_A_LIST = Message("{path}: skills must be a list of family:name strings.")
 POLICY_ENTRY_NOT_A_STRING = Message("{where}: tool entry {entry!r} must be a string like read:eager.")
 POLICY_ENTRY_SHAPE = Message("{where}: tool entry {entry!r} is not noun:modifier, e.g. read:eager, shell:ban, tag:NAME.")
 POLICY_TAG_MODIFIER = Message("{where}: tool entry {entry!r}: only an intrinsic tag takes a modifier.")
@@ -2140,6 +2168,7 @@ FSET_UNKNOWN = Message("Unknown /fset entry: {name}. /fset lists them.")
 # A refusal of a value for NAME, the reason worded by its own format.
 FSET_REFUSED = Message("{name}: {error}")
 FSET_NO_THEME = Message("{error}; searched {searched}")
+FSET_NO_TURN_RULE = Message("no turn rule {value!r}; TURN_RULE is one of {values}")
 FSET_MARK_MODIFIER = Message("a mark takes no variation selector or skin-tone modifier")
 FSET_THEME_NOT_PALETTE = Message("{path}: {name} is not a palette slot's #rrggbb; a theme sets PALETTE_00 to PALETTE_98")
 FSET_BAD_CODE = Message("{code!r} is not a format code: a format takes %Cnn, %C, %G, %%, $N, $N-, $* and $$")
@@ -2164,7 +2193,7 @@ KEEPALIVE_WHY_MISSED = Message("a refresh read {read} of {prompt} prompt tokens 
 KEEPALIVE_WHY_FAILED = Message("a refresh failed: {error}", banner=False)
 KEEPALIVE_WHY_CACHE_OFF = Message("ANTHROPIC_PROMPT_CACHE is off", banner=False)
 KEEPALIVE_WHY_NOT_CLAUDE = Message("{model} is not a Claude model", banner=False)
-KEEPALIVE_WHY_BUDGET = Message("THINKING_BUDGET is set", banner=False)
+KEEPALIVE_WHY_BUDGET = Message("request uses a fixed thinking budget", banner=False)
 
 CLEARING_OVERFLOW_START = Message("provider overflow; round={round_}; keeping newest {keep_recent} tool results", banner=False)
 
@@ -2523,10 +2552,6 @@ AGENT_MANIFEST_YAML_MANIFEST_IN_MUST_BE_A_MAPPING = "YAML manifest in {path} mus
 AGENT_MANIFEST_IS_NO_LONGER_READ = "{legacy} is no longer read; {_MIGRATE_HINT}"
 
 AGENT_MANIFEST_FRONTMATTER_IN_IS_NO_LONGER_READ = "frontmatter in {path} is no longer read; {_MIGRATE_HINT}"
-
-AGENT_MANIFEST_SKILLS_IN_MUST_BE_A_LIST_OF = "skills in {path} must be a list of family:name entries"
-
-AGENT_MANIFEST_SKILLS_ENTRY_IN_IS_NOT_FAMILY_NAME = "skills entry {item!r} in {path} is not family:name or family:*"
 
 AGENT_MANIFEST_FRONTMATTER_IN_IS_MISSING_A_CLOSING = "frontmatter in {path} is missing a closing ---"
 

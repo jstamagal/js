@@ -504,26 +504,60 @@ def test_unscoped_search_discovers_remote_tools(tmp_path, query):
     asyncio.run(drive())
 
 
-def test_agent_alias_can_find_load_and_call_a_remote_tool(tmp_path):
+@pytest.mark.parametrize("kind", ["", "mcp"])
+def test_agent_alias_can_find_load_and_call_a_remote_tool(tmp_path, kind):
     class RemoteClient(FakeClient):
         async def list_tools(self, *, timeout=None):
             return [{"name": "send", "inputSchema": {"type": "object"}}]
 
     async def drive():
         server = MCPServer("agentbus", "agentbus", "stdio", command="fake")
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=RemoteClient)
+        other = MCPServer("relay", "relay", "stdio", command="fake")
+        host = MCPHost(MCPConfiguration((other, server), MCPPolicy()), client_factory=RemoteClient)
         registry = build_default_registry().select([], tool_aliases={"agentbus__send": "relay"})
         surface = registry.lazy_surface(tmp_path, mcp_host=host)
-        found = json.loads(await surface.discover_async(query="relay", kind="mcp"))["results"]
-        entry, = found
+        found = json.loads(await surface.discover_async(query="relay", kind=kind))["results"]
+        entry, = (item for item in found if item["id"] == "mcp:agentbus__send")
         assert entry["name"] == "relay"
         assert json.loads(surface.discover(load=entry["id"]))["loaded"] == ["relay"]
         tool = surface.dispatch_registry().resolve("relay")
         await tool.handler()
         assert host.clients["agentbus"].calls == [("send", {})]
+        scoped = json.loads(await surface.discover_async(query="relay", source="relay"))["results"]
+        assert all(item["source"] == "relay" for item in scoped)
         await host.close()
 
     asyncio.run(drive())
+
+
+@pytest.mark.parametrize("kind", ["", "mcp"])
+def test_alias_match_preserves_first_search_fallback(tmp_path, monkeypatch, kind):
+    from js.mcp import host as host_module
+
+    monkeypatch.setattr(host_module, "transport_factory", lambda server, **_: server)
+
+    class Client(FakeClient):
+        def __init__(self, server, **kwargs):
+            super().__init__(server, **kwargs)
+            self.server = server
+
+        async def list_tools(self, *, timeout=None):
+            tool = "send" if self.server.name == "agentbus" else "dispatch"
+            return [{"name": tool, "inputSchema": {"type": "object"}}]
+
+    async def run():
+        servers = tuple(MCPServer(name, name, "stdio", command="fake")
+                        for name in ("agentbus", "mailer"))
+        host = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=Client)
+        try:
+            registry = build_default_registry().select([], tool_aliases={"agentbus__send": "dispatch"})
+            surface = registry.lazy_surface(tmp_path, mcp_host=host)
+            found = json.loads(await surface.discover_async(query="dispatch", kind=kind))["results"]
+            assert {"mcp:agentbus__send", "mcp:mailer__dispatch"} <= {item["id"] for item in found}
+        finally:
+            await host.close()
+
+    asyncio.run(run())
 
 
 def test_loading_remote_tool_returns_server_instructions(tmp_path):

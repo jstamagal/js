@@ -4,7 +4,9 @@ tree, compressed, and stay listed, searchable and resumable."""
 from __future__ import annotations
 
 import fcntl
+import gzip
 import hashlib
+import lzma
 import os
 import subprocess
 import sys
@@ -18,6 +20,7 @@ from js import (
     archive,
     cli,
     entry,
+    journal_tail,
     memory,
     paths,
     rotate,
@@ -81,6 +84,27 @@ def _rotate(age: str = "30d") -> rotate.Tally:
     return rotate.rotate(rotate.parse_age(age), "xz")
 
 
+@pytest.mark.parametrize("restore", [False, True])
+def test_journal_rotation_during_lock_wait(project, monkeypatch, restore):
+    session = _session(project, "lock-retry", "archived during open")
+    original = session.read_bytes()
+    flock = fcntl.flock
+
+    def rotate_before_lock(fd, operation):
+        monkeypatch.setattr(fcntl, "flock", flock)
+        archive.archive_file(session, "xz")
+        return flock(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", rotate_before_lock)
+    with session_store.journal(session, restore=restore):
+        assert session.exists() == restore
+        with archive.open_read(session, binary=True) as stream:
+            assert stream.read() == original
+    assert archive.is_archived(session) != restore
+    if restore:
+        assert session.read_bytes() == original
+
+
 # --- ages ---------------------------------------------------------------------
 
 
@@ -127,6 +151,23 @@ def test_a_rotated_session_keeps_its_bytes_and_its_place_in_the_mirror(project):
         assert _digest(live) == digest
         assert live.stat().st_mtime_ns == mtime_ns
     assert not archived.exists()
+
+
+def test_rotation_discards_an_uncommitted_tail(project):
+    session = _session(project, "interrupted", "committed question")
+    before = session.read_bytes()
+    journal_tail._checkpoint(session).write_text(str(len(before)))
+    with session.open("ab") as stream:
+        stream.write(b'{"kind":"mark","version":1,"marker":"rollback_to:0"}\n')
+    os.utime(session, (OLD, OLD))
+
+    tally = _rotate()
+
+    assert tally.failed == 0
+    assert not session.exists()
+    assert not journal_tail.pending(session)
+    assert archive.restore(session)
+    assert session.read_bytes() == before
 
 
 def test_a_rotated_session_is_listed_searched_and_read(project):
@@ -329,6 +370,117 @@ def test_restore_puts_everything_back_and_the_tree_matches(project):
 
 
 # --- stopping part way --------------------------------------------------------
+
+
+def test_bulk_restore_uses_only_rotation_namespaces(project):
+    root = paths.archive_root()
+    payload = b"earlier notes\n"
+    for relative in ("home/agent/study/notes.gz", "-external/study/notes.gz"):
+        packed = root / relative
+        packed.parent.mkdir(parents=True)
+        packed.write_bytes(gzip.compress(payload))
+    old_rotation = root / "log" / "old.log.xz"
+    old_rotation.parent.mkdir()
+    old_rotation.write_bytes(lzma.compress(payload))
+
+    assert entry.main(["rotate", "--restore"]) == 0
+
+    assert (paths.logs_root() / "old.log").read_bytes() == payload
+    for relative in ("home/agent/study/notes.gz", "-external/study/notes.gz"):
+        assert (root / relative).is_file()
+        assert not (paths.var_dir() / relative.removesuffix(".gz")).exists()
+
+
+def test_rotation_cannot_remove_a_log_while_restore_is_publishing(project, monkeypatch):
+    log = _log("run.log")
+    original = log.read_bytes()
+    archived = archive.archive_file(log, "xz").archive
+    original_sync = archive._fsync_dir
+    attempted = []
+
+    def rotate_after_link(directory):
+        if directory == log.parent:
+            attempted.append(_rotate())
+        original_sync(directory)
+
+    monkeypatch.setattr(archive, "_fsync_dir", rotate_after_link)
+    assert archive.restore(log)
+
+    assert len(attempted) == 1
+    assert (log.read_bytes() if log.is_file() else lzma.decompress(archived.read_bytes())) == original
+
+
+def test_rotation_retries_sidecars_after_its_record_was_archived(project, monkeypatch):
+    session = _session(project, "2026-09-01T1200-ab12", "stale")
+    log = _log(paths.SCREEN_LOG, root=session.parent)
+    original = log.read_bytes()
+    archive_file = archive.archive_file
+
+    def fail_sidecar(path, *args, **kwargs):
+        if path == log:
+            raise OSError(28, "No space left on device")
+        return archive_file(path, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(archive, "archive_file", fail_sidecar)
+        assert _rotate().failed == 1
+    assert archive.is_archived(session)
+    assert log.read_bytes() == original
+
+    assert _rotate().failed == 0
+    assert archive.is_archived(log)
+    assert archive.restore(log)
+    assert log.read_bytes() == original
+
+
+@pytest.mark.parametrize("corrupt", [lzma.compress(b"truncated")[:-4], b"invalid xz"])
+def test_corrupt_archive_does_not_interrupt_bulk_restore(project, corrupt):
+    bad = _log("a.log")
+    good = _log("z.log")
+    original = good.read_bytes()
+    bad_archive = archive.archive_file(bad, "xz").archive
+    archive.archive_file(good, "xz")
+    bad_archive.write_bytes(corrupt)
+
+    restored, _, failed = rotate.restore_all(rotate.archived_files())
+
+    assert restored == 1 and [path for path, _ in failed] == [bad]
+    assert bad_archive.read_bytes() == corrupt and not bad.exists()
+    assert good.read_bytes() == original
+
+
+@pytest.mark.parametrize("with_xz", [False, True])
+def test_corrupt_gzip_deflate_is_preserved_and_bulk_restore_continues(project, with_xz):
+    bad = _log("a.log")
+    good = _log("z.log")
+    original = bad.read_bytes()
+    good_bytes = good.read_bytes()
+    corrupt = bytes.fromhex("1f8b08000000000000ff07")
+    gzip_path = archive.archive_path(bad, "gz")
+    archive.archive_file(bad, "xz" if with_xz else "gz")
+    gzip_path.write_bytes(corrupt)
+    archive.archive_file(good, "xz")
+
+    restored, _, failed = rotate.restore_all(rotate.archived_files())
+
+    assert gzip_path.read_bytes() == corrupt
+    assert good.read_bytes() == good_bytes
+    if with_xz:
+        assert restored == 2 and not failed and bad.read_bytes() == original
+    else:
+        assert restored == 1 and [path for path, _ in failed] == [bad] and not bad.exists()
+
+
+def test_rotation_leaves_schedule_logs_available_for_cron_append(project):
+    log = _log("schedule/rotate.log")
+    original = log.read_bytes()
+    _rotate()
+    with log.open("ab") as out:
+        out.write(b"next run\n")
+    _rotate()
+
+    assert log.read_bytes() == original + b"next run\n"
+    assert not archive.archives_of(log)
 
 
 def test_a_rotation_that_fails_before_the_rename_leaves_the_original(project, monkeypatch):

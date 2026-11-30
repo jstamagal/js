@@ -118,11 +118,14 @@ class _Reader:
 
     def _interrupt(self) -> None:
         interrupt = getattr(self._read, "interrupt", None)
-        if self._running == "rows" and interrupt is not None:
+        if interrupt is not None and (self._running == "rows" or
+                                      (self._closed and self._running == "search")):
             interrupt()
 
     def _submit(self, job: tuple[Any, ...] | None) -> None:
         with self._ready:
+            if self._closed:
+                return
             self._generation += 1
             self._interrupt()
             self._job = None if job is None else (self._generation, *job)
@@ -161,13 +164,22 @@ class _Reader:
 
     def close(self) -> None:
         with self._ready:
+            if self._closed:
+                return
             self._closed = True
             self._generation += 1
             self._job = None
+            searching = self._running == "search"
             self._interrupt()
             self._ready.notify_all()
-        if self._thread is not None:
+        # A score query can still be blocked inside SQLite. Its thread closes
+        # the reader when the query returns.
+        if self._thread is None:
+            self._close_reader()
+        elif not searching:
             self._thread.join()
+
+    def _close_reader(self) -> None:
         close = getattr(self._read, "close", None)
         if close is not None:
             close()
@@ -181,7 +193,7 @@ class _Reader:
             with self._ready:
                 self._ready.wait_for(lambda: self._job is not None or self._closed)
                 if self._closed:
-                    return
+                    break
                 generation, kind, *job = self._job
                 self._job = None
                 self._running = kind
@@ -194,7 +206,9 @@ class _Reader:
                 with self._ready:
                     self._running = None
                     self._ready.notify_all()
-            self.changed()
+                    if not self._closed:
+                        self.changed()
+        self._close_reader()
 
     def _run_search(self, expression: str) -> None:
         try:
@@ -202,7 +216,8 @@ class _Reader:
         except Exception:  # noqa: BLE001 - a failed search lists nothing; it must not end the picker
             scores, whole = {}, False
         with self._ready:
-            self._searched = (expression, scores, whole)
+            if not self._closed:
+                self._searched = (expression, scores, whole)
 
     def _run_rows(self, generation: int, expression: str, scores: dict[str, float],
                   into: dict[str, HitLine], pending: set[str]) -> None:
@@ -747,13 +762,14 @@ def load(cwd: str | Path, query: str = "") -> SessionPicker:
     previews and token counts read from the index and the session files."""
 
     sessions = [Q.Session.from_summary(summary) for summary in session_index.catalog()]
+    reader = session_index.LineReader()
     return SessionPicker(
         sessions,
         cwd=cwd,
         home=paths.user_home(),
         query=query,
-        search=session_index.search,
-        lines=session_index.LineReader(),
+        search=reader.search,
+        lines=reader,
         rows=lambda path: session_text.rows(Path(path)),
         tokens=_tokens,
         messages=_messages,

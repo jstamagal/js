@@ -3,8 +3,12 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -119,7 +123,9 @@ def _stale_bundle(monkeypatch, tmp_path: Path, new_time: datetime):
     monkeypatch.setattr(model_metadata, "_refresh_claim_path", lambda: tmp_path / "refresh.claim")
 
     def fake_generate_database(*, output: Path, source: str = model_metadata.modelsdotdev_sync.API_URL):
-        _write_metadata_db(output, generated_at=new_time.isoformat(), source=source)
+        staged = output.with_suffix(".tmp")
+        _write_metadata_db(staged, generated_at=new_time.isoformat(), source=source)
+        staged.replace(output)
 
     monkeypatch.setattr(model_metadata, "_generate_database", fake_generate_database)
     return bundled, custom, status_path
@@ -157,6 +163,131 @@ def test_the_refresher_writes_the_catalog_and_lookups_then_read_it(monkeypatch, 
     assert os.environ["MODELDOTDEV_DATABASE_PATH"] == str(custom)
     assert json.loads(status_path.read_text(encoding="utf-8"))["refreshed_at"] is not None
     assert dropped
+
+
+@pytest.mark.parametrize("lookup_kind", ["image", "price"])
+def test_a_cached_lookup_sees_the_new_catalog_on_its_next_call(monkeypatch, tmp_path, lookup_kind):
+    now = datetime.now(tz=UTC)
+    _bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, now)
+    model_metadata.reset_caches()
+    started = []
+    monkeypatch.setattr(model_metadata, "_start_refresher", started.append)
+
+    def using_custom_db():
+        return os.environ["MODELDOTDEV_DATABASE_PATH"] == str(custom)
+
+    @cache
+    def rows():
+        return (model_metadata._ModelRow("openai", "test-model", 1000, 100, None,
+                                         image_input=using_custom_db()),)
+
+    def exact_model(name):
+        assert name == "openai:test-model"
+        return SimpleNamespace(cost=[SimpleNamespace(input=2 if using_custom_db() else 1, min_context=0)])
+
+    # Simulate the SDK reading whichever database the lookup has activated.
+    monkeypatch.setattr(model_metadata, "_all_models", rows)
+    monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", exact_model)
+
+    def lookup():
+        if lookup_kind == "image":
+            return model_metadata.accepts_image_input("test-model")
+        return model_metadata.model_prices("test-model", "openai")[0].input
+
+    old, new = (False, True) if lookup_kind == "image" else (1, 2)
+
+    assert lookup() == old
+    assert len(started) == 1
+    # A separate process replaces the database without clearing our caches.
+    _write_metadata_db(custom, generated_at=now.isoformat())
+    assert lookup() == new
+
+
+def test_the_worker_repairs_a_recent_catalog_without_release_dates(monkeypatch, tmp_path):
+    now = datetime.now(tz=UTC)
+    _bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, now)
+    _write_metadata_db(custom, generated_at=now.isoformat())
+    with closing(sqlite3.connect(custom)) as connection, connection:
+        connection.execute("DROP TABLE model_release_dates")
+    model_metadata.record_refreshed(custom, refreshed_at=now)
+    started = []
+    monkeypatch.setattr(model_metadata, "_start_refresher", started.append)
+
+    assert model_metadata.ensure_fresh_catalog().db_path == custom
+    assert len(started) == 1
+    assert model_metadata.refresh_if_older(started[0])
+    assert not model_metadata.catalog_is_stale(model_metadata.current_catalog_status())
+
+
+@pytest.mark.parametrize("lookup_kind", ["image", "price"])
+def test_an_overlapping_lookup_cant_cache_old_data_in_the_new_catalog(monkeypatch, tmp_path, lookup_kind):
+    now = datetime.now(tz=UTC)
+    _bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, now)
+    old_time = now - timedelta(days=1)
+    _write_metadata_db(custom, generated_at=old_time.isoformat())
+    model_metadata.reset_caches()
+    old_read, finish_old_read = Event(), Event()
+
+    def read_model():
+        path = Path(os.environ["MODELDOTDEV_DATABASE_PATH"])
+        new_catalog = model_metadata._status_from_db(path).generated_at == now
+        if not new_catalog:
+            old_read.set()
+            assert finish_old_read.wait(5)
+        return SimpleNamespace(
+            id="test-model", provider_id="openai",
+            modalities=SimpleNamespace(input=["text", "image"] if new_catalog else ["text"]),
+            cost=[SimpleNamespace(input=2 if new_catalog else 1, min_context=0)],
+        )
+
+    monkeypatch.setattr(model_metadata.modelsdotdev, "iter_models", lambda: iter([read_model()]))
+    monkeypatch.setattr(model_metadata.modelsdotdev, "get_model_by_id", lambda _name: read_model())
+
+    def lookup():
+        if lookup_kind == "image":
+            return model_metadata.accepts_image_input("test-model")
+        return model_metadata.model_prices("test-model", "openai")[0].input
+
+    assert model_metadata.ensure_fresh_catalog().generated_at == old_time
+    old, new = (False, True) if lookup_kind == "image" else (1, 2)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(lookup)
+        try:
+            assert old_read.wait(5)
+            replacement = custom.with_suffix(".tmp")
+            _write_metadata_db(replacement, generated_at=now.isoformat())
+            replacement.replace(custom)
+            assert model_metadata.ensure_fresh_catalog().generated_at == now
+        finally:
+            finish_old_read.set()
+        assert pending.result() == old
+    assert lookup() == new
+
+
+def test_concurrent_launchers_share_one_refresh_claim(monkeypatch, tmp_path):
+    claim = tmp_path / "refresh.claim"
+    monkeypatch.setattr(model_metadata, "_refresh_claim_path", lambda: claim)
+    started = []
+    monkeypatch.setattr(model_metadata, "_start_refresher", started.append)
+    first_touch, proceed = Event(), Event()
+    touch = Path.touch
+
+    def paused_touch(path, *args, **kwargs):
+        if path == claim and not first_touch.is_set():
+            first_touch.set()
+            assert proceed.wait(5)
+        return touch(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "touch", paused_touch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(model_metadata.refresh_in_background)
+        try:
+            assert first_touch.wait(5)
+            assert not model_metadata.refresh_in_background()
+        finally:
+            proceed.set()
+        assert first.result()
+    assert len(started) == 1
 
 
 def test_a_refresher_that_finds_another_at_work_leaves_it_to_it(monkeypatch, tmp_path: Path):

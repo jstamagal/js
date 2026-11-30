@@ -33,7 +33,7 @@ def _save(cwd: Path, name: str, body: str = "", **options) -> str:
 
 
 def _shelf(project: Path) -> Path:
-    return paths.global_toolbox_dir() / session_store.slug(project)
+    return tbmod.shelf_dir(project)
 
 
 @pytest.fixture
@@ -319,3 +319,47 @@ def test_a_main_checkout_and_a_submodule_are_not_worktrees(tmp_path):
 
     assert paths.worktree_repository(main) is None
     assert paths.worktree_repository(sub) is None
+
+
+def test_colliding_legacy_shelves_have_distinct_paths_and_keep_old_data(tmp_path):
+    first = _repo(tmp_path / "a_b")
+    second = _repo(tmp_path / "a-b")
+    assert session_store.slug(first) == session_store.slug(second)
+    legacy = paths.global_toolbox_dir() / session_store.slug(first)
+    history = legacy / ".history"
+    history.mkdir(parents=True)
+    old = "def shared(): return 'legacy'\n"
+    (legacy / "shared.py").write_text(old)
+    (history / "shared.r1.py").write_text(old)
+
+    assert not _save(first, "shared", "def shared(): return 'first'").startswith("ERROR")
+    assert "shared" not in tbmod.discover(second)
+    assert not _save(second, "shared", "def shared(): return 'second'").startswith("ERROR")
+
+    assert "return 'first'" in tbmod.discover(first)["shared"].path.read_text()
+    assert "return 'second'" in tbmod.discover(second)["shared"].path.read_text()
+    assert (legacy / "shared.py").read_text() == old
+    assert (history / "shared.r1.py").read_text() == old
+
+
+@pytest.mark.parametrize("own_toolbox", [False, True])
+def test_revision_can_only_use_helpers_visible_at_its_destination(projects, own_toolbox):
+    root, _ = projects
+    if own_toolbox:
+        (root / ".js" / "bin").mkdir(parents=True)
+    assert not _save(root, "caller").startswith("ERROR")
+    record = tbmod.discover(root)["caller"]
+    before = record.path.read_bytes()
+
+    child = root / "child"
+    (child / ".js" / "bin").mkdir(parents=True)
+    assert not _save(child, "helper").startswith("ERROR")
+    body = "def caller(): return helper()"
+    refused = _save(child, "caller", body)
+
+    assert refused.startswith("ERROR") and "helper" in refused
+    assert record.path.read_bytes() == before
+    assert not (record.path.parent / ".history").exists()
+    assert not _save(root, "helper").startswith("ERROR")
+    assert not _save(child, "caller", body).startswith("ERROR")
+    assert tbmod.discover(root)["caller"].revision == 2

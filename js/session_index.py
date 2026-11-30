@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import archive, oslock, paths, session_store, session_text
+from . import archive, journal_tail, oslock, paths, session_store, session_text
 
 _SCHEMA = 2  # Rebuild summaries written before model_switch stamps were parsed.
 _MARK_OPEN = "\x01"
@@ -270,15 +270,18 @@ def forget(session_file: Path) -> None:
             raise
 
 
-def _index_file(session_file: Path, info: os.stat_result) -> dict[str, Any] | None:
+def _index_file(session_file: Path) -> dict[str, Any] | None:
     try:
-        transcript = session_text.parse(session_file)
+        with session_store.journal(session_file, restore=False):
+            info = archive.stat(session_file)
+            size = journal_tail.committed_size(session_file, info.st_size)
+            transcript = session_text.parse(session_file)
+            summary = session_text._well_formed(transcript.summary())
+            store(session_file, summary, session_text._well_formed(transcript.search_lines()),
+                  size=size, mtime_ns=info.st_mtime_ns)
+            return summary
     except (OSError, EOFError):
         return None
-    summary = session_text._well_formed(transcript.summary())
-    store(session_file, summary, session_text._well_formed(transcript.search_lines()),
-          size=info.st_size, mtime_ns=info.st_mtime_ns)
-    return summary
 
 
 def _session_files(root: Path) -> list[Path]:
@@ -330,31 +333,34 @@ def _catalog(root: Path | None) -> list[dict[str, Any]]:
         connection = _connection()
         stored = {path: (size, mtime_ns, info) for path, size, mtime_ns, info in connection.execute(
             "SELECT path, size, mtime_ns, info FROM sessions WHERE substr(path, 1, ?) = ?", (len(prefix), prefix))}
-        found: list[dict[str, Any]] = []
-        for session_file in _session_files(root):
+    # Parse outside the database lock. Journal refreshes acquire the journal
+    # before taking the database lock to store their results.
+    found: list[dict[str, Any]] = []
+    for session_file in _session_files(root):
+        try:
+            info = archive.stat(session_file)
+            size = journal_tail.committed_size(session_file, info.st_size)
+        except OSError:
+            continue
+        key = _file_key(session_file)
+        known = stored.pop(key, None)
+        summary = None
+        if known is not None and known[0] == size and known[1] == info.st_mtime_ns:
             try:
-                info = archive.stat(session_file)
-            except OSError:
-                continue
-            key = _file_key(session_file)
-            known = stored.pop(key, None)
-            summary = None
-            if known is not None and known[0] == info.st_size and known[1] == info.st_mtime_ns:
-                try:
-                    summary = json.loads(known[2])
-                except json.JSONDecodeError:
-                    summary = None
-            if summary is None:
-                summary = _index_file(session_file, info)
-            if summary is None:
-                continue
-            entry = {**summary, "path": key, "mtime": info.st_mtime}
-            for link in ("branch_of", "parent"):
-                if isinstance(entry.get(link), str):
-                    entry[link] = _file_key(session_store.linked_file(entry[link]))
-            found.append(entry)
-        for gone in stored:
-            forget(Path(gone))
+                summary = json.loads(known[2])
+            except json.JSONDecodeError:
+                summary = None
+        if summary is None:
+            summary = _index_file(session_file)
+        if summary is None:
+            continue
+        entry = {**summary, "path": key, "mtime": info.st_mtime}
+        for link in ("branch_of", "parent"):
+            if isinstance(entry.get(link), str):
+                entry[link] = _file_key(session_store.linked_file(entry[link]))
+        found.append(entry)
+    for gone in stored:
+        forget(Path(gone))
     return found
 
 
@@ -407,19 +413,22 @@ def _best_line(highlighted: str, meta: list) -> tuple[int, str, tuple[tuple[int,
 def search(expression: str, root: Path | None = None) -> dict[str, float]:
     """Session path -> BM25 score for every session under `root` whose text
     matches the FTS5 `expression`. A lower score ranks higher."""
+    with _lock:
+        return _search(_connection(), expression, root)
+
+
+def _search(connection: sqlite3.Connection, expression: str, root: Path | None = None) -> dict[str, float]:
     root = Path(paths.sessions_root() if root is None else root)
     prefix = _file_key(root).rstrip("/") + "/"
-    with _lock:
-        connection = _connection()
-        try:
-            rows = connection.execute(
-                "SELECT sessions.path, bm25(docs) FROM docs JOIN sessions ON sessions.id = docs.rowid "
-                "WHERE docs MATCH ? AND substr(sessions.path, 1, ?) = ?",
-                (expression, len(prefix), prefix)).fetchall()
-        except sqlite3.OperationalError as exc:
-            if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
-                raise
-            return {}  # an expression FTS5 cannot parse matches nothing
+    try:
+        rows = connection.execute(
+            "SELECT sessions.path, bm25(docs) FROM docs JOIN sessions ON sessions.id = docs.rowid "
+            "WHERE docs MATCH ? AND substr(sessions.path, 1, ?) = ?",
+            (expression, len(prefix), prefix)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
+            raise
+        return {}  # an expression FTS5 cannot parse matches nothing
     return {path: score for path, score in rows}
 
 
@@ -463,20 +472,24 @@ def matching_lines(expression: str, scores: dict[str, float],
 
 
 class LineReader:
-    """`matching_lines` on a connection of its own, for a thread that reads
-    hits while this process's connection serves searches. `interrupt`, from
-    any thread, ends a read in progress with an `sqlite3.OperationalError`
-    whose code is SQLITE_INTERRUPT."""
+    """Picker searches and excerpts on a connection owned by the reader thread.
+    `interrupt`, from any thread, ends an active query with SQLITE_INTERRUPT."""
 
     def __init__(self) -> None:
         self._connection: sqlite3.Connection | None = None
 
+    def _connect(self) -> sqlite3.Connection:
+        if self._connection is None:
+            self._connection = sqlite3.connect(db_path(), timeout=5, isolation_level=None,
+                                               check_same_thread=False)
+        return self._connection
+
+    def search(self, expression: str) -> dict[str, float]:
+        return _search(self._connect(), expression)
+
     def __call__(self, expression: str, scores: dict[str, float]) -> Iterator[tuple[str, Hit]]:
         try:
-            if self._connection is None:
-                self._connection = sqlite3.connect(db_path(), timeout=5, isolation_level=None,
-                                                   check_same_thread=False)
-            yield from matching_lines(expression, scores, self._connection)
+            yield from matching_lines(expression, scores, self._connect())
         except sqlite3.Error as exc:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
                 raise

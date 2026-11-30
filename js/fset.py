@@ -15,6 +15,7 @@ entries are:
   HOST_COLOR this box's colour; `defaults/fset` points the prompt, the speaker
              marks and the status bar's accent at it.
   CODE_STYLE the Pygments style code is highlighted in.
+  TURN_RULE  the line the REPL draws after each turn, one of `TURN_RULES`.
 
 An entry is named in any case and spelling (`js.spelling`: COLOUR is COLOR),
 typed or in a file; `name_for` gives the name it is held, printed and saved
@@ -75,14 +76,24 @@ ROLES: tuple[str, ...] = (
     "COLOR_AGENT_MARK", "COLOR_WARN", "COLOR_ERROR", "COLOR_OK", "COLOR_TOOL",
     "COLOR_TOOL_OUTPUT", "COLOR_PANEL", "COLOR_ACCENT", "COLOR_ADDED", "COLOR_REMOVED", "COLOR_CODE",
     "COLOR_REASONING", "COLOR_SEPARATOR", "COLOR_STATUS_BACKGROUND", "COLOR_STATUS_TEXT",
-    "COLOR_STATUS_ACCENT",
+    "COLOR_STATUS_ACCENT", "COLOR_TURN_RULE",
 )
 
 THEME = "THEME"
 HOST_COLOR = "HOST_COLOR"
 CODE_STYLE = "CODE_STYLE"
+TURN_RULE = "TURN_RULE"
 # The entries that are neither a colour, a palette slot nor a format.
-FIXED: tuple[str, ...] = (THEME, HOST_COLOR, CODE_STYLE, "MARK_USER", "MARK_AGENT", "MARK_GAP")
+FIXED: tuple[str, ...] = (THEME, HOST_COLOR, CODE_STYLE, "MARK_USER", "MARK_AGENT", "MARK_GAP", TURN_RULE)
+
+# Each TURN_RULE value: the character the line is drawn with and the blank
+# rows above it, or None for no line.
+TURN_RULES: dict[str, tuple[str, int] | None] = {
+    "tight": ("─", 0),
+    "dotted": ("┄", 0),
+    "spaced": ("─", 1),
+    "none": None,
+}
 
 _PALETTE_NAME = re.compile(r"PALETTE_(\d\d)")
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
@@ -358,6 +369,8 @@ def check(name: str, value: str) -> str | None:
         choices = setting_choices.for_fset(CODE_STYLE)
         if value not in choices.values:
             return choices.refusal(value)
+    if name == TURN_RULE and value not in TURN_RULES:
+        return _msgs.FSET_NO_TURN_RULE.said(value=value, values=", ".join(TURN_RULES))
     if name == "MARK_GAP" and not _DIGITS.fullmatch(value):
         from . import setting_choices
 
@@ -623,6 +636,12 @@ def mark_gap() -> int:
     it is not a number."""
     gap = lookup("MARK_GAP") or ""
     return int(gap) if _DIGITS.fullmatch(gap) else 1
+
+
+def turn_rule() -> tuple[str, int] | None:
+    """What TURN_RULE draws (`TURN_RULES`): its character and the blank rows
+    above it, or None for no line, as when it is unset or not a value."""
+    return TURN_RULES.get(lookup(TURN_RULE) or "")
 
 
 def colour_on() -> bool:

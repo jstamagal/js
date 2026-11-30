@@ -76,6 +76,13 @@ _RESPONSES_SAMPLING = frozenset({"temperature", "top_p"})
 _CHAT_SAMPLING = frozenset({"temperature", "top_p", "presence_penalty"})
 
 
+def effective_extra_body(provider_extra: dict[str, Any] | None) -> dict[str, Any]:
+    """Flatten EXTRA_PARAMS, with top-level overrides winning nested values."""
+    extra = dict(provider_extra or {})
+    nested = extra.pop("extra_body", None)
+    return {**nested, **extra} if isinstance(nested, dict) else extra
+
+
 def build_request_params(
     *,
     model_id: str,
@@ -94,15 +101,7 @@ def build_request_params(
     sends none. The SDK translates each field to the provider's wire shape.
     ``wire`` is the route's `routing.Wire`, resolved here when not given.
     `wire_fields` reads back from it what went out."""
-    # EXTRA_PARAMS is free-form raw passthrough. In the structured model every
-    # raw kwarg rides extra_body, so fold a nested ``extra_body`` key up and carry
-    # any sibling keys alongside it.
-    extra_body: dict[str, Any] = {}
-    _provider_extra = dict(provider_extra or {})
-    _nested_extra_body = _provider_extra.pop("extra_body", None)
-    if isinstance(_nested_extra_body, dict):
-        extra_body.update(_nested_extra_body)
-    extra_body.update(_provider_extra)
+    extra_body = effective_extra_body(provider_extra)
     if wire is None:
         wire = routing.resolve_wire(provider_id, base_url=provider_base_url, model_id=model_id)
     model_name = model_id.lower()

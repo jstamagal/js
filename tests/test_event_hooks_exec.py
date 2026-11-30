@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from repl_driver import record_turns, stub_screen, turn_stub
@@ -390,6 +391,23 @@ def test_a_bad_rewrite_refuses_the_call(tmp_path, stdout, expected):
     assert ran == []
     first = results[0]["content"].splitlines()[0]
     assert first.startswith("ERROR") and expected in first
+
+
+def test_rewrite_decoder_failure_refuses_dispatch(monkeypatch, tmp_path):
+    state, cfg = _state(tmp_path)
+    _on(state, cfg, "tool_call exec true")
+    outcome = hookexec.ExecOutcome(hookexec.REWRITE_STATUS, "{}", "")
+
+    def fail_to_decode(_stdout):
+        raise RecursionError("stubbed decoder failure")
+
+    monkeypatch.setattr(hookexec, "run", lambda *args, **kwargs: outcome)
+    monkeypatch.setattr(hookexec, "json", SimpleNamespace(loads=fail_to_decode, dumps=json.dumps))
+
+    ran, results, _ = _run_one_tool_call_history(tmp_path, state)
+
+    assert not ran
+    assert results[0]["content"].startswith("ERROR")
 
 
 def test_exit_3_outside_tool_call_is_a_failure_not_a_rewrite(tmp_path):

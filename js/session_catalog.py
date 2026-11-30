@@ -230,14 +230,16 @@ def _metadata_stamp(record: dict[str, Any]) -> dict[str, Any]:
     return stamp
 
 
-# A path inside a chat as a record names it (`paths.CHAT_TOKEN`).
-_IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\]+)")
+# Chat-local artifacts named in records.
+_BRANCH_ARTIFACTS = (paths.TOOL_RESULTS_DIR, paths.PLANS_DIR, paths.PROBES_DIR)
+_ARTIFACT_REFERENCE = re.compile(
+    r"(?<!`)(`*)" + re.escape(f"{paths.CHAT_TOKEN}/")
+    + "(" + "|".join(map(re.escape, _BRANCH_ARTIFACTS)) + r")/([^\s\"'\\]+)"
+)
 
 
 def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None:
-    """Give a branch its own link of every image and every file inside the
-    parent chat (a spilled tool result) that the copied ``lines`` name,
-    before the lines are written: the branch holds what its records name."""
+    """Carry the images and artifacts named by ``lines`` before writing the records."""
     parts: list[dict] = []
     for line in lines:
         try:
@@ -249,16 +251,35 @@ def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str]) -> None
     if parts:
         media.link_into(branch_chat, parts, sources=[parent_chat])
     for line in lines:
-        for relative in _IN_CHAT.findall(line):
+        for ticks, artifact_dir, name in _ARTIFACT_REFERENCE.findall(line):
+            if ticks:
+                for run in re.finditer(r"`+", name):
+                    if run.group() == ticks:
+                        name = name[:run.start()]
+                        break
+            relative = Path(name)
+            if relative.is_absolute() or ".." in relative.parts:
+                continue
+            relative = artifact_dir / relative
             source = parent_chat / relative
             target = branch_chat / relative
-            if ".." in Path(relative).parts or not source.is_file() or target.exists():
+            stored = archive.located(source)
+            if target.exists() or stored is None:
+                continue
+            # Check both live and archived aliases before linking or copying.
+            owner = parent_chat if stored == source else archive.archive_base(parent_chat)
+            if owner is None or stored.resolve() != owner.resolve() / stored.relative_to(owner):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.link(source, target)
-            except OSError:
-                shutil.copy2(source, target)
+            if artifact_dir != paths.PLANS_DIR and stored == source:
+                try:
+                    os.link(source, target)
+                except OSError:
+                    pass
+                else:
+                    continue
+            with archive.open_read(source, binary=True) as data, target.open("wb") as out:
+                shutil.copyfileobj(data, out)
 
 
 def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: str | None = None,
@@ -267,7 +288,7 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     (`repl` for a named or subagent parent), holding the parent's records up
     to and including the message record whose id is `message`, with its branch
     point recorded. The copied records keep their ids, and the images and
-    spilled results they name are linked into the branch first
+    chat-local artifacts they name are carried into the branch first
     (`_carry_files`). Usage records are not copied: the branch's usage
     totals start at zero."""
     parent_file = Path(parent_file)

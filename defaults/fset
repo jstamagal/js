@@ -29,12 +29,16 @@ fset COLOR_SEPARATOR 93
 fset COLOR_STATUS_BACKGROUND 02
 fset COLOR_STATUS_TEXT 00
 fset COLOR_STATUS_ACCENT $HOST_COLOR|08
+fset COLOR_TURN_RULE $HOST_COLOR|$COLOR_SEPARATOR
 fset CODE_STYLE default
 
 # The speaker marks, alone in column 0, and the spaces before their text.
 fset MARK_USER ❯
 fset MARK_AGENT ●
 fset MARK_GAP 1
+
+# The line the REPL draws after each turn: tight, dotted, spaced or none.
+fset TURN_RULE tight
 
 # The mIRC 99-colour palette, each slot sent as 24-bit colour.
 fset PALETTE_00 #FFFFFF

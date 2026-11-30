@@ -18,6 +18,7 @@ import weakref
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
 
 import ai
@@ -26,7 +27,9 @@ import ai.types.messages
 import ai.types.tools
 import ai.types.usage
 from ai.models.core import params as ai_params
+from ai.providers.anthropic.provider import AnthropicCompatibleProvider
 from ai.providers.openai.protocol import OpenAIChatCompletionsProtocol
+from ai.providers.openai.provider import OpenAICompatibleProvider
 
 from . import (
     debug_trace,
@@ -134,6 +137,7 @@ def resolve_model(
     provider_base_url: str | None,
     provider_api_key: str | None,
     provider_headers: dict[str, str] | None = None,
+    request_defaults: dict[str, str] | None = None,
 ) -> ai.Model:
     """Return an `ai.Model`, optionally bound to an explicit js provider.
 
@@ -160,7 +164,8 @@ def resolve_model(
     if wire.provider is not None:
         providers.assert_endpoint_configured(wire.provider, provider_base_url)
 
-    headers = {**(wire.provider.headers if wire.provider is not None else {}), **(provider_headers or {})}
+    headers = with_extra_headers(wire.provider.headers if wire.provider is not None else None, provider_headers)
+    headers = _without_framing(headers)
     # ai>=0.2.1 flipped the openai SDK's default wire to the Responses API; every
     # chat-completions endpoint js targets through the openai SDK (opencode-go,
     # mimo, ollama, llama.cpp, custom OpenAI-compatible bases) 404s on /responses.
@@ -179,31 +184,31 @@ def resolve_model(
             if wire.reasoning_content
             else OpenAIChatCompletionsProtocol()
         )
+    route_headers = tuple(sorted((name.lower(), value) for name, value in headers.items()))
+    client_key = wire.sdk, wire.provider_id, provider_base_url, provider_api_key, route_headers
     provider = ai.get_provider(
         wire.sdk,
-        client=_shared_http_client(wire.sdk),
+        client=_shared_http_client(client_key),
         base_url=provider_base_url,
-        # With no provider a missing key goes out as "" (a keyless local
-        # server), never as the SDK's env key.
-        api_key=provider_api_key if provider_id is not None else provider_api_key or "",
-        headers=_without_framing(headers) or None,
+        api_key=providers.sdk_api_key(wire.sdk, wire.provider, provider_api_key),
+        headers=_without_framing(with_extra_headers(request_defaults, headers)) or None,
         protocol=protocol,
     )
     return ai.Model(id=model_id, provider=provider)
 
 
-# One HTTP client per event loop and SDK, shared by every model call on the
-# loop: its connections stay open between calls, and the TLS setup (reading
-# the CA bundle, several milliseconds) is done once instead of per call. Each
-# call's hooks reach only its own requests (`stream_transport.own_responses`).
-# A client is closed with its loop's `close_shared_http_clients`, or dropped
-# with the loop.
-_shared_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, Any]] = weakref.WeakKeyDictionary()
+# Each event loop reuses HTTP connections and cookies within a login route.
+# The route includes credential headers for logins that authenticate via headers.
+# Request hooks remain local to the call (stream_transport.own_responses).
+_HttpClientKey = tuple[str, str | None, str | None, str | None, tuple[tuple[str, str], ...]]
+_shared_clients: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[_HttpClientKey, Any]
+] = weakref.WeakKeyDictionary()
 
 
-def _shared_http_client(sdk: str) -> Any:
-    """The running loop's HTTP client for ``sdk``'s provider SDK; None off a
-    loop or for an SDK js builds no client for (the provider builds its own)."""
+def _shared_http_client(key: _HttpClientKey) -> Any:
+    """Return the running loop's HTTP client for the login route."""
+    sdk = key[0]
     if sdk not in ("openai", "anthropic"):
         return None
     try:
@@ -215,13 +220,13 @@ def _shared_http_client(sdk: str) -> Any:
     for closed in [known for known in _shared_clients if known.is_closed()]:
         _shared_clients.pop(closed, None)
     clients = _shared_clients.setdefault(loop, {})
-    client = clients.get(sdk)
+    client = clients.get(key)
     if client is None or client.is_closed:
         if sdk == "openai":
             from openai import DefaultAsyncHttpxClient
         else:
             from anthropic import DefaultAsyncHttpxClient
-        client = clients[sdk] = DefaultAsyncHttpxClient()
+        client = clients[key] = DefaultAsyncHttpxClient()
     return client
 
 
@@ -290,9 +295,6 @@ def _sdk_client(model: ai.Model) -> Any:
     """The OpenAI or Anthropic SDK client of ``model``'s provider, built on
     first use; None for any other provider. Building the first one in a
     process imports the provider SDK, about a second of blocking work."""
-    from ai.providers.anthropic.provider import AnthropicCompatibleProvider
-    from ai.providers.openai.provider import OpenAICompatibleProvider
-
     if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)):
         return model.provider.sdk_client
     return None
@@ -334,6 +336,13 @@ async def _open_stream(
         sdk_client = _sdk_client(model)
         if sdk_client is not None:
             sdk_client.max_retries = 0
+        if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)) and model.provider.api_key == "":
+            sdk = "openai" if isinstance(model.provider, OpenAICompatibleProvider) else "anthropic"
+            params = params or ai_params.InferenceRequestParams()
+            extra_headers = params.extra_headers or {}
+            omissions = providers.sdk_keyless_headers(sdk, (*model.provider.headers, *extra_headers))
+            if omissions:
+                params = replace(params, extra_headers={**extra_headers, **omissions})
         http_client = _http_client(model)
         if http_client is not None:
             headers = dict(getattr(model.provider, "headers", None) or {})
@@ -541,15 +550,14 @@ async def stream_model_async(
     ``stream_limits`` are the request's clocks (`retry.StreamLimits`; None:
     none): CONNECT_TIMEOUT, FIRST_BYTE_TIMEOUT and STREAM_IDLE_TIMEOUT.
     """
-    if (providers.normalize_provider_id(provider_id) or "") in request_params.OPENCODE_GO_PROVIDERS:
-        provider_headers = {
-            request_params.OPENCODE_SESSION_HEADER: cache_key or f"js-{uuid.uuid4().hex}",
-            **(provider_headers or {}),
-        }
     try:
-        factory = _model_factory.get()
-        if factory is None:
-            factory = resolve_model
+        factory = _model_factory.get() or resolve_model
+        if (providers.normalize_provider_id(provider_id) or "") in request_params.OPENCODE_GO_PROVIDERS:
+            session_header = {request_params.OPENCODE_SESSION_HEADER: cache_key or f"js-{uuid.uuid4().hex}"}
+            if factory is resolve_model:
+                factory = partial(resolve_model, request_defaults=session_header)
+            else:
+                provider_headers = with_extra_headers(session_header, provider_headers)
         model = factory(
             model_id,
             provider_id=provider_id,

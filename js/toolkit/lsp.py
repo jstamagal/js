@@ -5,8 +5,8 @@ file extensions it serves and the files that mark a workspace root. For a
 file, the first entry that serves its extension and whose command is on PATH
 is used.
 
-One server process runs per (entry, workspace root, jail) for the life of the
-js process; later calls reuse it. Each call sends the file's current content
+Later calls reuse a language server with the same entry, workspace root,
+jail and launch environment. Each call sends the file's current content
 from disk (didOpen, then didChange and didSave after it changed), so a call
 after an edit sees the edit. Under `js -C` the server runs in the jail.
 """
@@ -580,6 +580,8 @@ def server_for(spec: ServerSpec, executable: str, root: Path, context: ToolConte
     when there is none. Raises LspError when it cannot start."""
     jail = _jail.active()
     env = _server_env(context)
+    if jail is not None:
+        _jail.apply_environment_map(env, context.jail_env)
     configuration = context.lsp_configuration
     key = (spec, executable, str(root), tuple(sorted(env.items())),
            None if jail is None else str(jail.root),
@@ -596,7 +598,7 @@ def server_for(spec: ServerSpec, executable: str, root: Path, context: ToolConte
         # symlink on the way to the file it resolves to.
         command = Path(executable)
         argv = _jail.wrap([executable, *spec.command[1:]], context, cwd=root, env=env,
-                          extra_ro=(command.parent, command))
+                          extra_ro=(command.parent, command), map_env=False)
         try:
             process = subprocess.Popen(
                 argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

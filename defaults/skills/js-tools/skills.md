@@ -30,7 +30,7 @@ The roots are listed from the lowest layer to the highest. A higher layer replac
 | `disable-model-invocation` | `true` hides the skill from the model, so only the user loads it. Must be a boolean or `"true"`/`"false"`; anything else is an error |
 | `paths` | Globs, as a list or comma string, with `{a,b}` expansion. The first `read`, `write` or `patch` of a matching file starts its result with a one-time `<js-reminder>` offering the skill. `**` alone means no scoping |
 
-Other keys are **ignored silently**, with no unknown-key check: `argument-hint`, `allowed-tools`, `model`, `context`, `SOURCE` and so on. The `skills:` key in agent.yaml and tools.yaml is validated but has no effect on the catalog.
+Other keys are **ignored silently**, with no unknown-key check: `argument-hint`, `allowed-tools`, `model`, `context`, `SOURCE` and so on.
 
 ## How a skill is loaded
 

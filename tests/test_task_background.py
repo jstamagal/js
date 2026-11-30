@@ -6,19 +6,28 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import json
 import re
 import threading
 import time
 import types
+import weakref
 
 import pytest
 from repl_driver import record_turns, run_async as run_repl
+from test_agent_messages import _agent as _prompt_agent
 from test_runtime_offline_integration import offline_config
-from turn_driver import config as turn_config, run_async as run_turn_async, script as turn_script
+from turn_driver import (
+    config as turn_config,
+    js,
+    run_async as run_turn_async,
+    script as turn_script,
+)
 
 from js import (
     context_window,
+    repl_session_commands,
     runtime,
     supervisor,
 )
@@ -169,7 +178,7 @@ def test_kill_cancels_the_workers(workers, ctx):
     assert _notes(ctx) == []
 
 
-def test_handle_defaults_to_the_newest_running_task_and_unknown_is_an_error(workers, ctx):
+def test_poll_defaults_to_the_newest_running_task_and_rejects_malformed_handles(workers, ctx):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
     assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", context=ctx)
     assert subagents.task(action="poll", handle="nope", context=ctx).startswith("ERROR")
@@ -229,7 +238,9 @@ def test_each_context_sees_only_its_own_tasks(workers, ctx):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
     child = _subagent_ctx()
     # The subagent cannot reach the main agent's task, by handle or by default.
-    assert subagents.task(action="poll", handle=handle, context=child).startswith("ERROR")
+    unavailable = subagents.task(action="poll", handle="t999999999", context=child)
+    assert not unavailable.startswith("ERROR")
+    assert subagents.task(action="poll", handle=handle, context=child) == unavailable.replace("t999999999", handle)
     assert subagents.task(action="poll", context=child).startswith("ERROR")
     assert subagents.task(action="kill", handle=handle, context=child).startswith("ERROR")
     own = _handle(subagents.task(tasks=["beta"], agent_id="worker", background=True, context=child))
@@ -261,6 +272,156 @@ def test_finished_subagent_tasks_do_not_pile_up(workers, ctx):
         _job(handle, child).future.result(timeout=5)
     time.sleep(0.05)
     assert len(task_jobs._JOBS) <= task_jobs.KEEP_FINISHED_JOBS + 1
+
+
+def test_reset_retains_the_latest_completion_per_owner(ctx, loop_sup, monkeypatch, tmp_path):
+    loop, _sup = loop_sup
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+    cfg = offline_config(tmp_path)
+    registry = ToolRegistry(subagents.tools(), {})
+    other = _subagent_ctx()
+
+    async def exercise():
+        release = asyncio.Event()
+
+        async def worker(idx, total, item, *args, **kwargs):
+            if item == "old":
+                await release.wait()
+            return f"result of {item}"
+
+        monkeypatch.setattr(subagents, "_run_one_task_async", worker)
+
+        async def start(item, owner=ctx):
+            reply = await subagents.task_async(tasks=[item], agent_id="worker", background=True, context=owner)
+            return _job(_handle(reply), owner)
+
+        old = await start("old")
+        other_job = await start("other", other)
+        await task_jobs.wait_async(other_job, 5)
+        newer = []
+        for i in range(task_jobs.KEEP_FINISHED_JOBS):
+            job = await start(f"newer {i}")
+            await task_jobs.wait_async(job, 5)
+            newer.append(job)
+
+        state = types.SimpleNamespace(messages=[{"role": "user", "content": "before reset"}])
+        repl_session_commands._cmd_reset("", state, cfg)
+        assert state.messages == []
+        assert _job(old.id, ctx).running()
+        release.set()
+        await task_jobs.wait_async(old, 5)
+        assert _notes(ctx) == []
+
+        batches = [
+            [(str(i), "task", json.dumps({"action": "poll", "handle": handle}))]
+            for i, handle in enumerate([old.id, f"{old.id}.1", newer[0].id, f"{newer[0].id}.1", f"{old.id}.2"])
+        ]
+        turn = await run_turn_async(tmp_path, monkeypatch, registry, batches, context=ctx)
+        results = turn.results()
+        assert "result of old" in results["0"]
+        assert old.workers[0].name in results["1"]
+        assert old.workers[0].state == "done"
+        assert task_jobs.find(newer[0].id, ctx.task_owner) is None
+        assert _job(other_job.id, other) is other_job
+        assert len(results) == len(batches)
+        for key in ("2", "3", "4"):
+            assert not results[key].startswith("ERROR")
+            assert "<retry>" not in results[key]
+
+    _on_loop(loop, exercise())
+
+
+def test_poll_misses_do_not_use_the_tool_retry_budget(ctx, loop_sup, monkeypatch, tmp_path):
+    loop, _sup = loop_sup
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+    registry = ToolRegistry(subagents.tools(), {})
+    calls = [
+        (str(i), "task", json.dumps({"action": action, "handle": handle}))
+        for i, (action, handle) in enumerate(
+            [("poll", "t999.1")] * 4 + [("poll", "t999.x"), ("kill", "t999")]
+        )
+    ]
+    turn = _on_loop(loop, run_turn_async(tmp_path, monkeypatch, registry, [[call] for call in calls], context=ctx))
+    results = turn.results()
+    assert len(results) == len(calls)
+    for key in ("0", "1", "2", "3"):
+        assert "t999.1" in results[key]
+        assert "<retry>" not in results[key]
+    for key in ("4", "5"):
+        assert results[key].startswith("ERROR")
+        assert "<retry>" in results[key]
+
+
+def test_explicit_blank_handles_do_not_target_the_default(workers, ctx, loop_sup, monkeypatch, tmp_path):
+    loop, _sup = loop_sup
+    registry = ToolRegistry(subagents.tools(), {})
+    handle = _handle(subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx))
+    job = _job(handle, ctx)
+    args = [
+        {"action": "poll", "handle": ""},
+        {"action": "kill", "handle": " \t\n"},
+        {"action": "poll"},
+    ]
+    batches = [[(str(i), "task", json.dumps(arg))] for i, arg in enumerate(args)]
+    try:
+        results = _on_loop(loop, run_turn_async(tmp_path, monkeypatch, registry, batches, context=ctx)).results()
+        assert results["0"].startswith("ERROR")
+        assert results["1"].startswith("ERROR")
+        assert f"HANDLE {handle} RUNNING" in results["2"]
+    finally:
+        workers.release.set()
+        task_jobs.wait(job, 5)
+
+
+def test_pruning_reclaims_dead_owners_and_preserves_live_results(ctx, loop_sup, monkeypatch, tmp_path):
+    loop, _sup = loop_sup
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+    registry = ToolRegistry(subagents.tools(), {})
+
+    async def worker(idx, total, item, *args, **kwargs):
+        return f"result of {item}"
+
+    monkeypatch.setattr(subagents, "_run_one_task_async", worker)
+
+    sync_owner = _ctx()
+    sync_owner_ref = weakref.ref(sync_owner)
+    sync_handle = _handle(subagents.task(tasks=["sync"], agent_id="worker", background=True, context=sync_owner))
+    task_jobs.wait(_job(sync_handle, sync_owner), 5)
+    del sync_owner
+
+    async def dispatch(context, **args):
+        turn = await run_turn_async(tmp_path, monkeypatch, registry, [[("call", "task", json.dumps(args))]],
+                                    context=context)
+        return turn.results()["call"]
+
+    async def exercise():
+        async def finish(owner, item):
+            reply = await dispatch(owner, tasks=[item], agent_id="worker", background=True)
+            job = _job(_handle(reply), owner)
+            await task_jobs.wait_async(job, 5)
+            assert not job.running()
+            return job.id
+
+        recent = await finish(ctx, "recent")
+        assert "result of recent" in await dispatch(ctx, action="poll", handle=recent)
+        pending = await finish(ctx, "pending")
+
+        retired = _ctx()
+        owner_ref = weakref.ref(retired)
+        orphaned = await finish(retired, "orphaned")
+        assert _job(orphaned, retired) is not None
+        del retired
+        gc.collect()
+        assert owner_ref() is None and sync_owner_ref() is None
+
+        await finish(_subagent_ctx(), "unrelated")
+        assert orphaned not in task_jobs._JOBS
+        assert sync_handle not in task_jobs._JOBS
+        assert "result of recent" in await dispatch(ctx, action="poll", handle=recent)
+        assert pending in {job.id for job in task_jobs.outstanding(ctx.task_owner)}
+        assert any("result of pending" in note for note in _notes(ctx))
+
+    _on_loop(loop, exercise())
 
 
 def test_foreground_task_still_returns_the_result(workers):
@@ -542,6 +703,28 @@ def test_a_prompt_run_gives_the_agent_each_background_result_before_it_ends(work
     assert task_jobs.outstanding(ctx.task_owner) == []
 
 
+def test_a_prompt_run_can_pick_up_explicit_background_work_mid_turn_with_wake_off(workers, monkeypatch, tmp_path):
+    _prompt_agent(tmp_path, monkeypatch, {})
+    monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 100_000)
+    turns = []
+
+    async def turn(cfg, system, messages, telemetry, *, tool_context, steer, **kwargs):
+        turns.append(messages[-1]["content"])
+        assert not tool_context.delivers_task_results
+        started = await subagents.task_async(
+            tasks=["alpha"], agent_id="worker", background=True, context=tool_context)
+        job = _job(_handle(started), tool_context)
+        workers.release.set()
+        await asyncio.wait_for(asyncio.wrap_future(job.future), 5)
+        assert "result of alpha" in steer()["content"]
+        assert steer() is None
+        messages.append({"role": "assistant", "content": "done"})
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    assert js(monkeypatch, "-n", "--extra", "SUBAGENT_WAKE=off", "-p", "look") == 0
+    assert turns == ["look"]
+
+
 @pytest.mark.parametrize("has_room", [True, False], ids=["room", "full"])
 def test_a_prompt_run_limits_background_results_to_the_models_remaining_room(
     workers, ctx, monkeypatch, tmp_path, has_room,
@@ -817,6 +1000,43 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     assert len(result.encode()) <= 30 and result.endswith("answer to and beta") and result.startswith("answer to")
 
 
+@pytest.mark.parametrize("budget", [88, 256])
+def test_failed_followup_after_empty_reply_keeps_its_status(monkeypatch, tmp_path, loop_sup, budget):
+    loop, _sup = loop_sup
+    answering = threading.Event()
+    release = asyncio.Event()
+
+    async def turn(cfg, system, messages, telemetry, **kwargs):
+        prompt = messages[-1]["content"]
+        if prompt == "alpha":
+            answering.set()
+            await release.wait()
+            messages.append({"role": "assistant", "content": "", "reasoning": "thinking"})
+        elif prompt == "follow up":
+            raise RuntimeError("provider down " * 40)
+        else:
+            messages.append({"role": "assistant", "content": "ERROR in sibling data"})
+
+    main = _real_turns(monkeypatch, tmp_path, turn)
+    main.max_tool_result_bytes, main.subagent_result_share = budget, True
+
+    async def launch():
+        return await subagents.task_async(tasks=["alpha", "beta"], agent_id="worker", context=main)
+
+    handle = _handle(asyncio.run_coroutine_threadsafe(launch(), loop).result(timeout=10))
+    job = _job(handle, main)
+    assert answering.wait(10)
+    assert job.workers[0].send("follow up")
+    loop.call_soon_threadsafe(release.set)
+    assert "ERROR in sibling data" in job.future.result(timeout=10)
+    assert job.workers[0].state == "error"
+    assert job.workers[1].state == "done"
+    if budget == 256:
+        [note] = task_jobs.completion_notes(job.owner, result_max=budget)
+        assert "ERROR RuntimeError" in note
+        assert "ERROR in sibling data" in note
+
+
 def test_a_job_worker_is_claimed_once_and_not_by_what_that_turn_starts():
     seen: list = []
 
@@ -937,11 +1157,12 @@ def test_a_prompt_run_with_no_prompt_of_its_own_hands_back_what_its_exchanges_st
     async def exchanges(*_args, **_kwargs):
         subagents.task(tasks=["alpha"], agent_id="worker", background=True, context=ctx)
         threading.Timer(0.2, workers.release.set).start()
+        return agent_messages.Initialization()
 
     monkeypatch.setattr(agent_messages, "initialize", exchanges)
     prepared = types.SimpleNamespace(
-        cfg=cfg, messages=chat.messages, user_message=None, control=None,
-        inputs=types.SimpleNamespace(save=False, debug=False, debug_file=None, tool_context=ctx),
+        cfg=cfg, messages=chat.messages, user_message=None, control=None, prompt=None, attachments=[],
+        inputs=types.SimpleNamespace(save=False, debug=False, debug_file=None, tool_context=ctx, stdin_attachment=None),
         telemetry=runtime.Telemetry(debug_log=None),
         settled=types.SimpleNamespace(system="sys", prompt_spec=types.SimpleNamespace(exchanges=[object()])))
     prompt_run._turns(prepared, chat, None, {})

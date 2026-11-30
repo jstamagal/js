@@ -254,11 +254,13 @@ def collect_settings(
     extras: list[str] | None = None,
     *,
     reset_formats=None,
+    warnings: list[str] | None = None,
 ) -> dict:
     """Run precedence: defaults/jsrc < jsrc files (in order) < env < CLI extras.
 
     ``config_paths`` defaults to ``~/.js/jsrc``. ``js.config.from_env``
-    passes the global, project, and project-local files explicitly.
+    passes the global, project, and project-local files explicitly. If
+    supplied, ``warnings`` receives the jsrc loader diagnostics.
     """
     settings = seed_defaults()
 
@@ -266,7 +268,9 @@ def collect_settings(
     (fset.reset if reset_formats is None else reset_formats)()
 
     paths = config_paths if config_paths is not None else [_paths.global_config_file()]
-    load_jsrc_files(paths, settings)
+    diagnostics = load_jsrc_files(paths, settings)
+    if warnings is not None:
+        warnings.extend(diagnostics)
 
     apply_env_overrides(settings, env=env)
     if extras:

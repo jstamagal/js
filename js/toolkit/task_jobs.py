@@ -41,14 +41,18 @@ import os
 import secrets
 import threading
 import time
+import weakref
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import control_sequences, paths, session_store, snippets, supervisor
 from ..text_bytes import byte_size, cap_text
+
+if TYPE_CHECKING:
+    from .core import ToolContext
 
 # Finished top-level jobs kept per owner for a later look once their result
 # was delivered or noted.
@@ -119,6 +123,13 @@ class Usage:
 def _usage_of(tally: Any) -> Usage:
     return Usage(int(tally.calls), int(tally.input_tokens), int(tally.output_tokens),
                  float(tally.cost), int(tally.unpriced_calls))
+
+
+@dataclass(frozen=True)
+class WorkerFailure:
+    """A failed worker's display text, which may have been clipped."""
+
+    text: str
 
 
 class Worker:
@@ -348,7 +359,7 @@ class Worker:
 
     # -- running ---------------------------------------------------------------
 
-    async def run(self, coro: Coroutine[Any, Any, str]) -> str:
+    async def run(self, coro: Coroutine[Any, Any, str | WorkerFailure]) -> str:
         """Run ``coro`` as this subagent and return its result. A stop of
         this one alone returns a STOPPED result; any other cancellation is
         raised, as is a snippet failure."""
@@ -359,7 +370,10 @@ class Worker:
             self.begin()
         try:
             result = await coro
-            self.state = "error" if str(result).startswith("ERROR") else "done"
+            if isinstance(result, WorkerFailure):
+                self.state = "error"
+                return result.text
+            self.state = "done"
             return result
         except asyncio.CancelledError:
             self.state = "stopped"
@@ -407,9 +421,10 @@ def claim_worker() -> Worker | None:
 
 class TaskJob:
     def __init__(self, job_id: str, agent_id: str, count: int, depth: int, result_path: Path,
-                 owner: str = "", *, parent: Worker | None = None, background: bool = True) -> None:
+                 owner: str | ToolContext = "", *, parent: Worker | None = None, background: bool = True) -> None:
         self.id = job_id
-        self.owner = owner
+        self.owner = owner if isinstance(owner, str) else owner.task_owner
+        self._owner_context = None if isinstance(owner, str) else weakref.ref(owner)
         self.agent_id = agent_id
         self.count = count
         self.depth = depth
@@ -511,22 +526,25 @@ def _settled_root(job: TaskJob) -> bool:
 
 
 def _prune() -> None:
-    """Keep the newest KEEP_FINISHED_JOBS settled trees of each owner: a tree
-    whose jobs have all finished and whose result needs nothing more (read,
-    noted, or started by a subagent, never noted). A tree goes whole."""
+    """Keep the most recently completed settled trees for each live owner.
+    Reclaim completed trees whose root owner context is gone.
+    """
     with _JOBS_LOCK:
-        roots: dict[int, TaskJob] = {}
-        for job in _JOBS.values():
-            root = job.root()
-            roots.setdefault(id(root), root)
+        roots = {job.id: job for job in _JOBS.values() if job.parent is None}
         settled: dict[str, list[TaskJob]] = {}
+        stale = set()
         for root in roots.values():
-            if _settled_root(root):
+            if root.tree_running():
+                continue
+            if root._owner_context is not None and root._owner_context() is None:
+                stale.add(root.id)
+            elif _settled_root(root):
                 settled.setdefault(root.owner, []).append(root)
-        stale = {id(root) for kept in settled.values()
-                 for root in (kept[:-KEEP_FINISHED_JOBS] if len(kept) > KEEP_FINISHED_JOBS else [])}
+        for kept in settled.values():
+            kept.sort(key=lambda root: max(job.finished_at or 0.0 for job in root.subtree_jobs()))
+            stale.update(root.id for root in kept[:-KEEP_FINISHED_JOBS])
         if stale:
-            for job_id in [job_id for job_id, job in _JOBS.items() if id(job.root()) in stale]:
+            for job_id in [job_id for job_id, job in _JOBS.items() if job.root().id in stale]:
                 _JOBS.pop(job_id, None)
 
 
@@ -555,9 +573,8 @@ def find_worker(handle: str | None, owner: str) -> tuple[TaskJob | None, Worker 
     if job is None:
         return None, None
     if index:
-        if not index.isdigit():
-            return job, None
-        return job, next((w for w in job.workers if w.index == int(index)), None)
+        index = index.lstrip("0")
+        return job, next((w for w in job.workers if str(w.index) == index), None)
     return job, job.workers[0] if len(job.workers) == 1 else None
 
 
@@ -597,6 +614,11 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future,
             text = f"ERROR {type(error).__name__}: {error}" if error is not None else str(outcome.result())
             _save(job, text)
             job.future.set_result(text)
+    # A worker can change any file the owner has searched.
+    owner_context = job._owner_context() if job._owner_context is not None else None
+    if owner_context is not None:
+        with contextlib.suppress(Exception):
+            owner_context.invalidate_search_cache()
     if on_done is not None:
         with contextlib.suppress(Exception):
             on_done()
@@ -611,7 +633,7 @@ def open_job(
     *,
     agent_id: str,
     depth: int,
-    owner: str,
+    owner: str | ToolContext,
     parent: Worker | None = None,
     background: bool = True,
     results_dir: Path | None = None,
@@ -670,12 +692,12 @@ def finish(job: TaskJob, text: str | None) -> None:
 
 def start(
     indexed_items: list[tuple[int, Any]],
-    coro_factory: Callable[[int, Any], Coroutine[Any, Any, str]],
+    coro_factory: Callable[[int, Any], Coroutine[Any, Any, str | WorkerFailure]],
     assemble: Callable[[list[str | None]], str],
     *,
     agent_id: str,
     depth: int,
-    owner: str,
+    owner: str | ToolContext,
     results_dir: Path | None = None,
     on_done: Callable[[], None] | None = None,
     on_loop: bool = False,
@@ -691,6 +713,8 @@ def start(
     ``on_loop`` means the caller is a coroutine on the supervisor's loop;
     otherwise the caller is a thread off any loop. ``label`` names its
     supervisor job; "task tN (background)" by default.
+    Passing an owner context lets pruning reclaim its settled trees once
+    that context is gone.
     """
     job = open_job(indexed_items, agent_id=agent_id, depth=depth, owner=owner, parent=parent,
                    results_dir=results_dir, labels=labels, admit=admit, tree_max=tree_max)

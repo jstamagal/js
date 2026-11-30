@@ -12,6 +12,7 @@ import secrets
 import shutil
 import stat
 from pathlib import Path
+from typing import BinaryIO
 
 from .. import held, imagefit, jail, settings as _settings, tool_args as _tool_args
 from ..media import IMAGE_RESULT_PREFIX
@@ -21,6 +22,7 @@ from .path_hints import no_such_file
 from .reads import require_read
 from .results import truncate
 from .sanitize import int_or_default
+from .undo import UndoEntry
 from .wiki.helpers import run
 
 _TEXT_EXTS = {
@@ -78,11 +80,10 @@ def _trash_command() -> str | None:
     return None
 
 
-def _snapshot_remove_target(context: ToolContext, target: Path) -> None:
+def _snapshot_remove_target(context: ToolContext, target: Path) -> UndoEntry:
     if target.is_symlink():
-        context.undo.record(target, {"kind": "symlink", "target": os.readlink(target)})
-        return
-    context.snapshot(target)
+        return context.undo.record(target, {"kind": "symlink", "target": os.readlink(target)})
+    return context.snapshot(target)
 
 
 def _delete_target_no_follow(target: Path) -> None:
@@ -274,16 +275,12 @@ def format_numbered_lines(lines: list[str], start_line: int) -> str:
     return "\n".join(out)
 
 
-def _encode_preserving_existing_newlines(path: Path, content: str) -> bytes:
-    line_ending = "\n"
-    if path.exists():
-        try:
-            existing = path.read_bytes().decode("utf-8")
-            line_ending = file_bytes.detect_line_ending(existing)
-        except UnicodeDecodeError:
-            line_ending = "\n"
-    normalized = file_bytes.normalize_line_endings(content, line_ending)
-    return normalized.encode("utf-8")
+def _encode_preserving_existing_newlines(current: bytes, content: str) -> bytes:
+    try:
+        line_ending = file_bytes.detect_line_ending(current.decode("utf-8"))
+    except UnicodeDecodeError:
+        line_ending = "\n"
+    return file_bytes.normalize_line_endings(content, line_ending).encode("utf-8")
 
 
 def _utf8_char_start(buf: bytes, index: int) -> int:
@@ -710,6 +707,8 @@ def write(file_path: str | None = None, content: str | None = None, overwrite: b
                              append=append and source is None)
     except jail.JailError as exc:
         result = jail.Refusal(f"ERROR: {exc}")
+    except OSError as exc:
+        result = f"ERROR: {exc}"
     if not result.startswith("ERROR"):
         if source is not None:
             held.release(source)
@@ -729,18 +728,57 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     if not raw_path:
         return "ERROR: file_path is required"
     target = context.resolve_path(raw_path, write=True)
-    if target.exists() and context.write_require_overwrite and not overwrite and not append:
+    with context.editing(target):
+        if append and expected_hash is not None:
+            try:
+                flags = os.O_RDWR | os.O_APPEND | os.O_NONBLOCK
+                with os.fdopen(os.open(target, flags), "r+b") as stream:
+                    return _write_target(context, raw_path, target, content, overwrite=overwrite,
+                                         expected_hash=expected_hash, append=append, guarded_stream=stream)
+            except OSError as exc:
+                return f"ERROR: {exc}"
+        return _write_target(context, raw_path, target, content, overwrite=overwrite,
+                             expected_hash=expected_hash, append=append)
+
+
+def _check_append_target(fd: int, target: Path, expected: bytes) -> None:
+    """Recheck the opened file and its name immediately before appending."""
+    before = os.fstat(fd)
+    expected_view = memoryview(expected)
+    offset = 0
+    while offset < len(expected) and before.st_size == len(expected):
+        chunk = os.pread(fd, min(65536, len(expected) - offset), offset)
+        if not chunk or chunk != expected_view[offset:offset + len(chunk)]:
+            break
+        offset += len(chunk)
+    after = target.stat()
+    if not os.path.samestat(before, after):
+        raise OSError(f"{target} was replaced before append. Nothing was written. Read it, then retry.")
+    if offset != len(expected) or after.st_size != len(expected) or before.st_ctime_ns != after.st_ctime_ns:
+        raise OSError(f"{target} changed before append. Nothing was written. Read it, then retry.")
+
+
+def _write_target(context: ToolContext, raw_path: str, target: Path, content: str, *,
+                  overwrite: bool, expected_hash: str | None, append: bool,
+                  guarded_stream: BinaryIO | None = None) -> str:
+    replacing = guarded_stream is not None or target.exists()
+    if not replacing and expected_hash is not None:
+        return f"ERROR: {target} does not exist, so it cannot match the expected hash. Nothing was written."
+    if replacing and context.write_require_overwrite and not overwrite and not append:
         return (
             f'ERROR: {raw_path} already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.'
         )
-    replacing = target.exists()
+    current = b""
     if replacing:
         try:
-            current = file_bytes.read_regular_bytes(target)
+            if guarded_stream is None:
+                current = file_bytes.read_regular_bytes(target)
+            else:
+                current = file_bytes.read_regular_fd(guarded_stream.fileno(), target)
         except OSError as exc:
             return f"ERROR: {exc}"
         current_hash = file_bytes.hash_bytes(current)
-        if expected_hash:
+        if expected_hash is not None:
             if expected_hash.strip() != current_hash:
                 return f'ERROR: {target} has hash {current_hash}, not the expected {expected_hash.strip()}; nothing was written. Read it, then retry.'
         elif not append:
@@ -752,31 +790,64 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
             if guard:
                 return guard
     try:
-        data = _encode_preserving_existing_newlines(target, content)
-    except (OSError, UnicodeEncodeError) as exc:
+        data = _encode_preserving_existing_newlines(current, content)
+    except UnicodeEncodeError as exc:
         return f"ERROR: {exc}"
-    appending = append and replacing
-    written = current + data if appending else data
     try:
-        context.snapshot(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if append:
-            with target.open("ab") as stream:
+        if guarded_stream is not None:
+            fd = guarded_stream.fileno()
+            mode = stat.S_IMODE(os.fstat(fd).st_mode)
+            _check_append_target(fd, target, current)
+            appended = 0
+            pending = memoryview(data)
+            try:
+                while appended < len(pending):
+                    count = os.write(fd, pending[appended:])
+                    if count == 0:
+                        raise OSError(f"could not append to {target}: write returned zero bytes")
+                    appended += count
+            finally:
+                # The preimage is already in memory. Publish it only once
+                # the append has changed the file, including a partial write.
+                if appended:
+                    context.snapshot(target, file_state=(current, mode))
+        elif append:
+            context.snapshot(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            flags = os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK | os.O_CREAT
+            with os.fdopen(os.open(target, flags, 0o666), "ab") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise OSError(f"not a regular file: {target}")
                 stream.write(data)
         else:
-            target.write_bytes(written)
+            context.snapshot(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
     except OSError as exc:
         return f"ERROR: {exc}"
+    written = data
+    if append:
+        try:
+            if guarded_stream is None:
+                written = file_bytes.read_regular_bytes(target, observed_size=True)
+            else:
+                fd = guarded_stream.fileno()
+                os.lseek(fd, 0, os.SEEK_SET)
+                written = file_bytes.read_regular_fd(fd, target, observed_size=True)
+        except OSError as exc:
+            # The append already succeeded. A retry would add the data again.
+            return f"appended {len(data)} bytes to {target} (hash unavailable: {exc})"
     _view(path=str(target), before=current.decode("utf-8", errors="replace") if replacing else None,
          after=written.decode("utf-8", errors="replace"), bytes=len(written))
     content_hash = file_bytes.hash_bytes(written)
-    if appending:
-        # Carry coverage forward when it describes the bytes we appended to.
+    if append and (replacing or written != data):
+        # Carry coverage forward only when readback confirms the old bytes
+        # and this append account for the entire observed file.
         coverage = context.reads.coverage(target)
-        if coverage.content_hash == current_hash:
+        if replacing and written == current + data and coverage.content_hash == current_hash:
             total = len(written.decode("utf-8", errors="replace").splitlines())
             old_total = len(current.decode("utf-8", errors="replace").splitlines())
-            if data and old_total < total:
+            if old_total < total:
                 coverage.ranges.append((old_total + 1, total))
             context.reads.replace(target, content_hash, coverage.ranges, total, whole_file=coverage.whole)
             context.reads.remember_content(target, content_hash, written)
@@ -791,33 +862,34 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
 def remove(path: str, permanent: bool | None = False, context: ToolContext | None = None) -> str:
     assert context is not None
     target = _resolve_path_no_follow(context, path, write=True)
-    if not target.exists() and not target.is_symlink():
-        return f"ERROR: no such path: {target}"
-    try:
-        maximum = int(_settings.knob_attr(context, "trash_bytes_max", "TRASH_BYTES_MAX"))
-        size = _path_size_no_follow(target, cap=maximum + 1)
-        permanent, refusal = policy.removal_decision(context, permanent=permanent, size=size)
-        if refusal is not None:
-            return refusal
-        if size > maximum:
-            # Past the trash limit the delete is permanent and confirmed; a
-            # snapshot would hold the whole tree in memory for the session.
-            context.undo.record(target, {"kind": "unavailable",
-                                         "reason": f"{target} was over TRASH_BYTES_MAX when removed"})
-        else:
-            _snapshot_remove_target(context, target)
-        if not permanent:
-            error = _trash_target(target, context)
-            if error:
-                context.undo.discard(target)
-                return error
-            _view(path=str(target), trashed=True)
-            return f"trashed {target}"
-        _delete_target_no_follow(target)
-    except OSError as exc:
-        return f"ERROR: {exc}"
-    _view(path=str(target), trashed=False)
-    return f"removed {target}"
+    with context.editing(target):
+        if not target.exists() and not target.is_symlink():
+            return f"ERROR: no such path: {target}"
+        try:
+            maximum = int(_settings.knob_attr(context, "trash_bytes_max", "TRASH_BYTES_MAX"))
+            size = _path_size_no_follow(target, cap=maximum + 1)
+            permanent, refusal = policy.removal_decision(context, permanent=permanent, size=size)
+            if refusal is not None:
+                return refusal
+            if size > maximum:
+                # Past the trash limit the delete is permanent and confirmed; a
+                # snapshot would hold the whole tree in memory for the session.
+                entry = context.undo.record(target, {"kind": "unavailable",
+                                                     "reason": f"{target} was over TRASH_BYTES_MAX when removed"})
+            else:
+                entry = _snapshot_remove_target(context, target)
+            if not permanent:
+                error = _trash_target(target, context)
+                if error:
+                    context.undo.discard(target, entry)
+                    return error
+                _view(path=str(target), trashed=True)
+                return f"trashed {target}"
+            _delete_target_no_follow(target)
+        except OSError as exc:
+            return f"ERROR: {exc}"
+        _view(path=str(target), trashed=False)
+        return f"removed {target}"
 
 
 def undo(path: str, context: ToolContext | None = None) -> str:
@@ -828,50 +900,52 @@ def undo(path: str, context: ToolContext | None = None) -> str:
     # write/patch key snapshots under resolve_path (follows symlinks); remove keys
     # under the no-follow abspath. Try both so undo finds the snapshot either laid it.
     target = context.resolve_path(path, write=True)
-    if not context.undo.count(target):
+    no_follow = None
+    with contextlib.suppress(jail.JailError):
         no_follow = _resolve_path_no_follow(context, path, write=True)
-        if context.undo.count(no_follow):
-            target = no_follow
-    try:
-        with context.undo.restoring(target) as (found, previous):
-            if not found:
-                return f"ERROR: no snapshot available for {target}"
-            if isinstance(previous, dict) and previous.get("kind") in {"corrupt", "unavailable"}:
-                reason = str(previous.get("reason", "snapshot data is unavailable"))
-                return f"ERROR: discarded unusable snapshot for {target}: {reason}; retry undo for an older entry"
-            if isinstance(previous, dict) and previous.get("kind") == "symlink":
-                _put_in_place(target, lambda aside: aside.symlink_to(previous["target"]))
-                return f"restored symlink {target}"
-            if isinstance(previous, dict) and previous.get("kind") == "directory":
-                _put_in_place(target, lambda aside: _build_tree(aside, previous))
-                return f"restored directory {target}"
-            if previous is None:
-                _put_in_place(target, None)
-                return f"restored deletion state for {target}"
-            mode = None
-            coverage = None
-            if isinstance(previous, dict):
-                mode = previous["mode"]
-                coverage = previous.get("read_coverage")
-                previous = previous["data"]
-            elif target.is_file() and not target.is_symlink():
-                mode = stat.S_IMODE(target.stat().st_mode)
-            data = previous
-            _put_in_place(target, lambda aside: _build_file(aside, data, mode))
-            content_hash = file_bytes.hash_bytes(previous)
-            # Legacy snapshots have no evidence of what was displayed. Never
-            # carry transformed coverage from the edited version across undo.
-            valid = isinstance(coverage, dict) and coverage.get("hash") == content_hash
-            context.reads.replace(
-                target, content_hash,
-                [tuple(span) for span in coverage["ranges"]] if valid else [],
-                len(previous.decode("utf-8", errors="replace").splitlines()),
-                whole_file=bool(valid and coverage["whole"]),
-            )
-            context.reads.remember_content(target, content_hash, previous)
-            return f"restored {target} (hash {content_hash})"
-    except OSError as exc:
-        return f"ERROR: {exc}"
+    with context.editing(target, no_follow or target):
+        try:
+            if not context.undo.count(target):
+                target = no_follow or _resolve_path_no_follow(context, path, write=True)
+            with context.undo.restoring(target) as (found, previous):
+                if not found:
+                    return f"ERROR: no snapshot available for {target}"
+                if isinstance(previous, dict) and previous.get("kind") in {"corrupt", "unavailable"}:
+                    reason = str(previous.get("reason", "snapshot data is unavailable"))
+                    return f"ERROR: discarded unusable snapshot for {target}: {reason}; retry undo for an older entry"
+                if isinstance(previous, dict) and previous.get("kind") == "symlink":
+                    _put_in_place(target, lambda aside: aside.symlink_to(previous["target"]))
+                    return f"restored symlink {target}"
+                if isinstance(previous, dict) and previous.get("kind") == "directory":
+                    _put_in_place(target, lambda aside: _build_tree(aside, previous))
+                    return f"restored directory {target}"
+                if previous is None:
+                    _put_in_place(target, None)
+                    return f"restored deletion state for {target}"
+                mode = None
+                coverage = None
+                if isinstance(previous, dict):
+                    mode = previous["mode"]
+                    coverage = previous.get("read_coverage")
+                    previous = previous["data"]
+                elif target.is_file() and not target.is_symlink():
+                    mode = stat.S_IMODE(target.stat().st_mode)
+                data = previous
+                _put_in_place(target, lambda aside: _build_file(aside, data, mode))
+                content_hash = file_bytes.hash_bytes(previous)
+                # Legacy snapshots have no evidence of what was displayed. Never
+                # carry transformed coverage from the edited version across undo.
+                valid = isinstance(coverage, dict) and coverage.get("hash") == content_hash
+                context.reads.replace(
+                    target, content_hash,
+                    [tuple(span) for span in coverage["ranges"]] if valid else [],
+                    len(previous.decode("utf-8", errors="replace").splitlines()),
+                    whole_file=bool(valid and coverage["whole"]),
+                )
+                context.reads.remember_content(target, content_hash, previous)
+                return f"restored {target} (hash {content_hash})"
+        except OSError as exc:
+            return f"ERROR: {exc}"
 
 
 _AT_FDCWD = -100
@@ -911,11 +985,7 @@ def _remove_entry(path: Path) -> None:
 
 
 def _put_in_place(target: Path, build) -> None:
-    """``target`` becomes what ``build(aside)`` makes at a name beside it
-    (nothing, with no ``build``), swapped in by a rename once it is built
-    and fsynced, so a stop at any point leaves the current entry or the
-    restored one whole. The parent's entries are fsynced before this
-    returns."""
+    """Stage a restore beside the target and publish it with one rename."""
     parent = target.parent
     parent.mkdir(parents=True, exist_ok=True)
     present = target.exists() or target.is_symlink()
@@ -929,24 +999,19 @@ def _put_in_place(target: Path, build) -> None:
         build(aside)
         if not aside.is_symlink():
             _fsync_path(aside)
-        if present and _exchange(aside, target):
-            _fsync_path(parent)
-            _remove_entry(aside)
-        elif present:
-            # No exchange here: the current entry is set aside first, so the
-            # restored one is renamed onto a free name; both stay whole.
-            old = parent / f".{target.name}.undo-old-{secrets.token_hex(4)}"
-            os.rename(target, old)
-            os.rename(aside, target)
-            _fsync_path(parent)
-            _remove_entry(old)
-        else:
-            os.rename(aside, target)
-        _fsync_path(parent)
+        exchanged = present and _exchange(aside, target)
+        if not exchanged:
+            # POSIX replacement works for files and empty directories of
+            # compatible types. A failed rename leaves the target in place.
+            os.replace(aside, target)
     except BaseException:
         with contextlib.suppress(OSError):
             _remove_entry(aside)
         raise
+    _fsync_path(parent)
+    if exchanged:
+        with contextlib.suppress(OSError):
+            _remove_entry(aside)
 
 
 def _build_file(path: Path, data: bytes, mode: int | None) -> None:

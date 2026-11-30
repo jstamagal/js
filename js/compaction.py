@@ -498,22 +498,19 @@ async def maybe_auto_compact_async(
             ac.consecutive = 0
             ac.paused = False
         return out
+    # The trigger as a share of the model's window, as the notice counts.
+    start = trigger_at * effective_window / window if window > 0 else trigger_at
     if fullness < trigger_at:
         ac.consecutive = 0
         ac.paused = False
         if fullness < notify_at:
             ac.notified = False
         elif not ac.notified:
-            # The trigger as a share of the model's window, as the notice counts.
-            start = trigger_at * effective_window / window if window > 0 else trigger_at
             out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness, start=start))
             ac.notified = True
         return out
     if ac.paused or auto_paused(cfg, context):
         return out
-    if fullness >= notify_at and not ac.notified:
-        out.notices.append(msgs.AUTO_COMPACT_DUE.said(fullness=window_fullness))
-        ac.notified = True
     out.forced = fullness >= force_at
     try:
         out.result = await _between_turn_compact(cfg, ac, context, system, messages, out.forced,
@@ -525,9 +522,12 @@ async def maybe_auto_compact_async(
         out.notices.append(msgs.COMPACTION_FAILED.said(error=f"{type(exc).__name__}: {exc}"))
         if (paused := record_auto_failure(cfg, context)) is not None:
             out.notices.append(paused)
-        return out
-    out.compacted = compacted(out.result)
+    else:
+        out.compacted = compacted(out.result)
     if not out.compacted:
+        if fullness >= notify_at and not ac.notified:
+            out.notices.insert(0, msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness, start=start))
+            ac.notified = True
         return out
     if tracker is not None:
         tracker.reset()

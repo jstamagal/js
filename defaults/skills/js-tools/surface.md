@@ -96,7 +96,7 @@ When you see "matched no tool":
 
 **Location.** `policy.tools_config_path()` uses `paths.find("tools.yaml")`. The nearest of `~/.js/tools.yaml` and each project `.js/tools.yaml` from the root down **wins whole**, with no merge. Under `.isolate` the home copy is skipped. No `tools.yaml` ships in `defaults/`. A missing file means an empty config. js reads this file and never creates it.
 
-**Keys.** Only `tags`, `ban` and `skills` are allowed. Anything else gives `<path>: unknown keys bogus. Allowed: tags, ban, skills.`
+**Keys.** Only `tags` and `ban` are allowed. Anything else gives `<path>: unknown keys bogus. Allowed: tags, ban.`
 
 ```yaml
 tags:
@@ -106,7 +106,6 @@ tags:
 ban:
   shell: ["rm -rf", "git push*"]                # per tool, lowercased key
   fetch: ["*://internal.example.com/*"]
-skills: []                                       # validated, currently has no effect
 ```
 
 **Bans** are checked before dispatch against every string value in the arguments, recursively and ignoring case.

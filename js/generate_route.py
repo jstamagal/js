@@ -28,9 +28,10 @@ def resolve(*, url, explicit_model, default_model, values, missing, media=False)
     if media and model.startswith("elevenlabs/") and not logins.get_login("elevenlabs"):
         return routing.ModelRoute(model.split("/", 1)[1], "elevenlabs", "https://api.elevenlabs.io/v1",
                                   os.getenv("ELEVENLABS_API_KEY"), headers=extra_headers)
-    route = routing.resolve_model_route(model, configured_provider_id=values.get("PROVIDER"),
-                                        configured_base_url=values.get("BASE_URL"),
-                                        configured_api_key=values.get("API_KEY"),
+    provider_id, base_url, api_key = (values.get(name) for name in ("PROVIDER", "BASE_URL", "API_KEY"))
+    route = routing.resolve_model_route(model, configured_provider_id=provider_id,
+                                        configured_base_url=base_url, configured_api_key=api_key,
+                                        unscoped_api_key=api_key if not (provider_id or base_url) else None,
                                         explicit_model=True, prefix_overrides_provider=True)
     if route.base_url and endpoint_uri.is_endpoint_form(route.base_url):
         endpoint = endpoint_uri.split(route.base_url)

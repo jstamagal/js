@@ -144,7 +144,8 @@ PARANOID_MODE
     /set shows a secret as <set>, js --login shows a key's ends only.
     In either mode compaction logs drop keys, search and MCP output to the
     model carry [REDACTED], and every model request carries X-JS-Scrub: on
-    for the CLIProxyAPI secret-scrub plugin.
+    for the CLIProxyAPI secret-scrub plugin. Replace the retired extra value
+    with on in jsrc or JS_PARANOID_MODE to keep screen masking.
 
 EXTRA_PARAMS
     Free-form extra params passed through to the provider SDK.
@@ -462,7 +463,8 @@ COMPACTION_CHARS_PER_TOKEN
 ATTACHMENT_CONTEXT_MAX
     Share, 0 to 1, of the context left before compaction starts that the files
     attached to one message may fill together; the rest is left for the
-    turn's tool calls. A file past it is cut and named on stderr.
+    turn's tool calls. Oversized REPL @files are referenced by path and size
+    (images still use vision). Headless text attachments are cut to fit.
 
 COMPACTION_EXTERNAL_MODEL
     Model used to write the compaction summary; 'same' = active model.

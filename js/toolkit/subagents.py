@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager, nullcontext
@@ -337,12 +338,15 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_lat
         sessions_dir = parent_chat / paths.AGENTS_DIR
         session_file = (_session_file_for_id(agent_dir, sessions_dir, session_id, write_latest=write_latest) if session_id
                         else _reserve_worker_session(agent_dir, parent_chat, agent, write_latest=write_latest))
+    debug_enabled = _settings.live_bool_setting(
+        parent_cfg.settings, ("DEBUG_LOG",), parent_cfg.debug_log is not None)
     return replace(
         parent_cfg,
         agent_id=agent,
         agent_dir=agent_dir,
         sessions_dir=sessions_dir,
         session_file=session_file,
+        debug_log=config.events_log(session_file, agent) if debug_enabled else None,
         prompts_dir=paths.agent_dirs(agent, P.config_roots(parent_cfg)),
         mcp=resolve_mcp(parent_cfg.settings, agent),
     )
@@ -359,7 +363,7 @@ async def _run_one_task_async(
     global_session_id: str | None,
     model: str = "",
     reasoning: str = "",
-) -> str:
+) -> str | task_jobs.WorkerFailure:
     from .. import agent_messages, persona as P, run_assembly
     from ..conversation import Conversation
     from ..runtime import Telemetry
@@ -367,7 +371,7 @@ async def _run_one_task_async(
     assembly = parent_context.subagent_assembly or SubagentAssembly()
     prompt = _task_text(item)
     if not prompt:
-        return "ERROR task is empty"
+        return task_jobs.WorkerFailure("ERROR task is empty")
 
     agent = agent_id
     task_session_id = global_session_id
@@ -378,19 +382,19 @@ async def _run_one_task_async(
     try:
         prompt_spec = run_assembly.load_spec(replace(parent_cfg, agent_id=agent, prompts_dir=prompts_dir))
     except run_assembly.RunNotSettled as exc:
-        return f"ERROR could not load agent {agent!r}: {exc}"
+        return task_jobs.WorkerFailure(f"ERROR could not load agent {agent!r}: {exc}")
     chosen, model_from = choose_model(parent_cfg, prompt_spec, model)
     routed = parent_cfg
     if chosen and chosen != parent_cfg.model:
         try:
             routed = run_assembly.route(parent_cfg, chosen)
         except Exception as exc:  # noqa: BLE001 - a model that does not route is this subagent's error
-            return f"ERROR could not run agent {agent!r} on {chosen!r} (model from {model_from}): {exc}"
+            return task_jobs.WorkerFailure(f"ERROR could not run agent {agent!r} on {chosen!r} (model from {model_from}): {exc}")
     try:
         # The child's tools and persona follow its own model, not the parent's.
         prompt_spec = run_assembly.for_model(prompt_spec, replace(routed, agent_id=agent, prompts_dir=prompts_dir))
     except run_assembly.RunNotSettled as exc:
-        return f"ERROR could not load agent {agent!r}: {exc}"
+        return task_jobs.WorkerFailure(f"ERROR could not load agent {agent!r}: {exc}")
 
     cfg = _agent_cfg(routed, agent, task_session_id, write_latest=assembly.write_latest)
     # Effort, the first of: the main agent's task call `reasoning` (the turn
@@ -560,8 +564,8 @@ async def _run_one_task_async(
                 window.finished(resume, outcome)
 
     earlier = [answer for answer in answered if answer]
-    if error is not None and not earlier:
-        return error
+    if error is not None and not answered:
+        return task_jobs.WorkerFailure(error)
 
     # Give each child a FAIR SHARE of the aggregate budget, not the whole thing.
     # The parent's dispatch layer re-clips the joined TASK_RESULTS at
@@ -580,7 +584,7 @@ async def _run_one_task_async(
         # as one that failed and the cap keeps the error; the answers before
         # it follow.
         final = "\n\n".join([error, *earlier])
-        return cap_text(final, cap, marker) if cap else final
+        return task_jobs.WorkerFailure(cap_text(final, cap, marker) if cap else final)
     last = chat.answer().strip() or "(no final response)"
     before = "\n\n".join(earlier)
     if cap:
@@ -798,7 +802,7 @@ def _prepare_fan_out(
     fan_out = _FanOut()
 
     def _coro(idx: int, item: Any):
-        async def _gated() -> str:
+        async def _gated() -> str | task_jobs.WorkerFailure:
             _LAUNCH.set(_Launch(kind, labelled[idx - 1][1], fan_out))
             node = task_jobs.CURRENT_WORKER.get()
             if node is not None:
@@ -879,11 +883,7 @@ def _job_action(action: Any) -> str:
 ACTIONS = ("run", "list", "poll", "wait", "kill", "pause", "resume", "send")
 
 
-def _find_job(action: str, handle: Any, context: ToolContext) -> tuple[str | None, task_jobs.TaskJob | None]:
-    job = task_jobs.find(str(text_or_default(handle) or "").partition(".")[0] or None, context.task_owner)
-    if job is None:
-        return f"ERROR: no task{' ' + str(handle) if handle else ''} to {action}", None
-    return None, job
+_TASK_HANDLE = re.compile(r"t[1-9][0-9]*(?:\.0*[1-9][0-9]*)?")
 
 
 def _wait_limit(timeout: Any) -> float | None:
@@ -906,11 +906,8 @@ def _start_background(indexed_items, coro_factory, agent_id: str, session_id: st
             lambda results: _assemble_task_results(results, agent_id, session_id),
             agent_id=agent_id,
             depth=context.task_depth,
-            owner=context.task_owner,
+            owner=context,
             results_dir=context.tool_results_dir,
-            # A subagent can write anything, so the parent's memoized fs_search
-            # results are stale once it is done.
-            on_done=context.invalidate_search_cache,
             on_loop=on_loop,
             parent=context.task_worker,
             labels=labels,
@@ -1035,12 +1032,17 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
         return ("ERROR: wait is for subagents. Your tasks' results come to you on their own: "
                 f"a finished task's result reaches you at your next tool call, or {_when_idle(context)}. "
                 "If you have nothing else to do, end your turn; the operator can talk to you meanwhile.")
-    error, job = _find_job(action, handle, context)
-    if job is None:
-        return error
     wanted = str(text_or_default(handle) or "").strip()
-    _job, worker = task_jobs.find_worker(wanted or job.id, context.task_owner)
+    if handle is not None and (not isinstance(handle, str) or not _TASK_HANDLE.fullmatch(wanted)):
+        return "ERROR: expected a task handle (t1) or worker handle (t1.2)"
+    job, worker = task_jobs.find_worker(wanted or None, context.task_owner)
+    if job is None:
+        if action == "poll" and wanted:
+            return f"no task status available for {wanted}"
+        return f"ERROR: no task{' ' + wanted if wanted else ''} to {action}"
     if "." in wanted and worker is None:
+        if action == "poll":
+            return f"no task status available for {wanted}"
         return f"ERROR: task {job.id} has no subagent {wanted}"
     if action == "send":
         text = str(text_or_default(message) or "").strip()
@@ -1065,7 +1067,7 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
 def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: list[str]) -> task_jobs.TaskJob:
     """The job of a call that waits for its subagents, in the caller's tree."""
     return task_jobs.open_job(indexed_items, agent_id=agent_id, depth=context.task_depth,
-                              owner=context.task_owner, parent=context.task_worker, background=False,
+                              owner=context, parent=context.task_worker, background=False,
                               results_dir=context.tool_results_dir, labels=labels,
                               **_budget(context, len(indexed_items)))
 

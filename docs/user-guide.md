@@ -330,6 +330,14 @@ in truecolor on every terminal, including the Linux console. With more than
 one window open the bar shows the window on screen after the clock, `[2]`,
 and `[Act: 3,5]` names the windows with output you have not seen.
 
+Each turn ends with a line across the scrollback, drawn when the turn is done,
+cancelled or failed, so turns read apart: `/fset TURN_RULE tight` (the
+default) is a thin `─` line, `dotted` draws it with `┄`, `spaced` puts one
+blank row above it and `none` draws nothing. It is as wide as the terminal was
+when it was drawn, in `COLOR_TURN_RULE`, which is the host colour
+(`HOST_COLOR`), else `COLOR_SEPARATOR`. `js -p`, `--json` and a pipe never
+draw it.
+
 ### Windows
 
 The scrollback is window 1, the main conversation. Each subagent a turn
@@ -730,10 +738,12 @@ A benchmark always shows complete reasoning, tool calls and results, and raw
 markdown. Each benchmark still starts from a clean context, and each is saved
 as a chat of its own, `bench-YYYY-MM-DD-HH-MM[-N]` in the start directory's
 project, with its `session.jsonl`, `screen.log` and `debug.log`; an agent's
-setup exchange is one more such chat, the `setup` row of the JSON, whether or not it made a model call. `--list-sessions` lists them, and
-`--session NAME` resumes one. Its JSON keeps its existing metrics and adds
+setup exchange is one more such chat, the `setup` row of the JSON. `--list-sessions`
+lists them, and `--session NAME` selects one for a follow-up. `--no-save` runs
+setup and cases in memory and still writes requested stats. Its JSON keeps its existing metrics and adds
 `tools`, in call order, with repeats (unknown tool names have a `?` prefix),
-and `session`, the chat's name. `--bench AGENT --json`
+and `session`, the chat name or null with `--no-save`. Relative stats paths
+resolve from the run directory. `--bench AGENT --json`
 prints that object alone; `--json-stream` streams events and ends with it.
 
 `--debug` streams the trace to stdout. `--debug-file` writes the rich trace to a
@@ -893,12 +903,17 @@ on the Linux console, the key prints one line and the input line stays as it
 was. Placeholders count up for the whole run, so a line recalled from history
 still carries its image.
 
-- Text files inline into the prompt, delimited. The files of one message share
-  `ATTACHMENT_CONTEXT_MAX` (half by default) of the context left before
-  compaction starts; the rest is the turn's. A file cut there is named on stderr.
+- Text files inline into the prompt when they fit. The files of one message
+  share `ATTACHMENT_CONTEXT_MAX` (half by default) of the context left before
+  compaction starts. When a REPL `@path` exceeds the remaining attachment room,
+  js reports it and sends the file's path and size so the model can read
+  relevant portions with file tools or ask for an excerpt. That reference leaves
+  room for other files in the message. Headless text attachments are truncated
+  to fit and named on stderr.
 - Images attach as vision input when the active model supports vision; otherwise
   you get a note that vision is off and the bytes are not sent.
-- Other binaries attach as a short descriptor (path, type, size).
+- Other binaries that fit the attachment room get a short descriptor (path,
+  type, size). Oversized REPL mentions use the path and size reference.
 
 The `fetch` tool covers the network side — methods, headers, raw/JSON body,
 `file://`, downloads to disk, binary descriptors, and image-for-vision.
@@ -956,9 +971,11 @@ follows the operation and the target model's family; `WRITERS` in
 
 Any other target gets the general `media-writer`. Use `-a` to pick another
 agent, including a colon-qualified name. Agent instructions can include trusted
-prompt files using normal js inline directives. The writer receives the
-input pictures themselves, in order, when its model takes images, and their
-names alone when it does not. For speech, the input script
+prompt files using normal js inline directives. The writer receives an ordered
+list of picture sources, with local image files attached when its model supports
+vision. URL references are listed by URL. Video keyframes are listed and
+submitted in timestamp order, with flag order preserved for equal timestamps.
+For speech, the input script
 stays verbatim and the writer supplies delivery instructions to endpoints that
 accept them. Native Grok and ElevenLabs speech take delivery cues in the
 script and reject `--enhance` and the writer overrides. For music with
@@ -983,7 +1000,8 @@ only retrieves an existing job. Gradio can expire or consume events, so save
 the finished artifact while it is available.
 
 Downloads of image and video artifacts are checked before publication.
-A response of the wrong media kind leaves an existing output in place.
+Image validation and conversion require Pillow. An image that fails validation
+or a response of the wrong media kind leaves an existing output in place.
 Artifact downloads from public endpoints connect directly to
 checked public addresses on every hop. An endpoint reached on the local
 network can also return artifacts on the local network.
@@ -1027,6 +1045,8 @@ js generate --stt -m mistral/voxtral-mini-latest --audio-file line.mp3 --diarize
 js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
 js init agent NAME       # a new agent in the home
+js init agent -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
+js init agent -j '{"agent": "NAME", "tools": {"shell": "eager"}, "prompt": "..."}'
 ```
 
 In the js home, in the directory that holds it as `.js` (`~` for `~/.js`), or
@@ -1047,10 +1067,27 @@ in the moved home, and a second one the same day gets `-2`, `-3`. `-a` writes
 the tarball, in DIR when one is named (it must be a writable directory outside
 the home, or nothing moves), under a temporary name, reads it back whole and
 compares every file byte for byte with the moved home, through `b3sum` when it
-is on PATH, else sha256. If any of that fails the tarball is removed, the moved
-home is left whole and `js init` exits 1. Once the tarball is good it asks
-`Delete ~/.js-YYYY-MM-DD? [y/N]`; only `y` or `yes` removes the moved home, and
-without a terminal it is kept. `--full` is for a project and is refused in the home; `-b` and
+is on PATH, else sha256. On failure, js removes any staging file it created
+for this attempt, keeps the moved home whole, and exits 1. A published tarball
+can remain if syncing its directory fails. Once the tarball is good it asks
+`Delete ~/.js-YYYY-MM-DD? [y/N]`. Cleanup requires a terminal and a `y` or `yes`.
+
+After confirmation, js checks the public tarball and copies it to a private
+directory in the replacement home. If the public tarball is missing or has
+changed before that copy is ready, js keeps the moved home whole and exits 1.
+During cleanup, the verified recovery archive stays named in the private
+directory. If the public tarball disappears, js restores it and reports both
+paths. If the public file changed or restoration fails, js reports the private
+recovery path and exits 1. Healthy completion removes the private copy after
+the final public check. Allow room for both compressed copies while the moved
+home still exists.
+
+Cleanup uses a Linux read lease where available. Otherwise it checks open
+descriptors visible through procfs. It keeps the file if it finds a writer
+or cannot inspect a process that may share your user ID. Writers under other
+accounts can be invisible to this check.
+
+`--full` is for a project and is refused in the home. `-b` and
 `-a` are for the home and are refused in a project. A project `js init` in your
 own home directory, when its `.js` is not the js home, is refused.
 
@@ -1070,19 +1107,30 @@ that is unset), and a `.gitignore` for secrets (`.env`, `.env.*` but not
 build output and logs.
 
 `js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
-apply) with an `agent.yaml` and a starter `01-prompt.md`. A nested name such as
-`meta:child` makes `etc/agents/meta/child/`. `--kind KIND` and `--description
-TEXT` fill the new agent.yaml's `kind:` and `description:`; without them both
-are left blank. It refuses an invalid name, an unknown kind or an agent
+apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAME`
+right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
+keys over the scaffold's: `-t` the tools (comma separated, replacing the
+scaffold's list; a tool or glob without a modifier is `:eager`, so
+`-t shell,read*,patch:lazy` writes `shell:eager`, `read*:eager`, `patch:lazy`), `-m` the model, `--secondary-model`,
+`-r` the reasoning effort, and `--max-tokens` the output cap. `--kind KIND`
+and `--description TEXT` set the kind and description. `-p TEXT` supplies the
+prompt. `-j JSON` takes the
+whole order as one object instead of the flags: `agent` the name (or give NAME),
+`prompt`, and any agent.yaml key as it is, with `tools` also accepted as an
+object of tool to modifier (`{"shell": "eager"}`). In `-j` every tool names its
+modifier, as in agent.yaml. The result is
+checked as agent.yaml is when an agent loads; a bad key or entry makes nothing.
+A nested name such as
+`meta:child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent
 the home already has. It warns, then goes ahead, when NAME shadows a stock
 agent.
 
 In a project, none of the three overwrites anything. A path that is already
 there, including a symlink, is left alone, and the output names what was made
-and what was left alone. Running one twice is harmless.
+and what was left alone. Project init skips the scaffold when `.js` is a
+symlink. Running one twice is harmless.
 
-The texts come from `defaults/scaffold/`: `agent.yaml`, `01-prompt.md`,
-`README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
+The texts come from `defaults/scaffold/`: `agent.yaml`, `README.md`, `LICENSE` and `gitignore`. Like every stock file, a file at the
 same path in the home's `etc/` replaces it, so `~/.js/etc/scaffold/agent.yaml` sets the tools
 every new agent starts with. In agent.yaml `${kind}` and `${description}` are
 filled in, and `$$` is a `$`.
@@ -1129,25 +1177,48 @@ js cleanup --no-model          # the rules only
 
 `set CLEANUP_DIRS ["~/.js/home/*", "~/inbox/agents/*"]` names the workspaces; `DIR/*`
 is each directory in DIR, so each harness directory of `~/inbox/agents` is a
-workspace of its own. Each directory at the top of a workspace is one piece of
-work, and its age is the time since its newest file was modified (or, while it
-is live, arrived: a tree copied in with old times counts from the copy):
+workspace of its own. Cleanup leaves workspaces recorded by open chats under
+the home's sessions directory in place. Each directory at the top of a
+workspace is one piece of work. Its age is the time since its newest file
+was modified, or since it arrived while live. A tree copied in with old
+timestamps counts from the copy.
 
 | age | stage | example |
 |-----|-------|---------|
 | under `CLEANUP_ARCHIVE_AGE_MAX` (30 days) | live, untouched | `~/.js/home/ape/repl-2026-11-01-09-30/` |
-| 30 days | archived: moved out of the workspace, junk removed | `~/.js/var/archive/work/ape/repl-2026-11-01-09-30/` |
+| 30 days | archived: moved out of the workspace, junk removed | `~/.js/var/archive/home/ape/repl-2026-11-01-09-30/` |
 | `CLEANUP_GZIP_AGE_MAX` (60 days) | each file gzipped in place, every name gaining `.gz` (`x.gz` becomes `x.gz.gz`) | `…/repl-2026-11-01-09-30/fa_v2.hip.gz` |
-| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/var/archive/work/ape/repl-2026-11-01-09-30.tar` |
+| `CLEANUP_TAR_AGE_MAX` (90 days) | one tar, for good | `~/.js/var/archive/home/ape/repl-2026-11-01-09-30.tar` |
 
 The archive area is outside the workspace, so old work stays out of agents'
-context: `~/.js/var/archive/work/<agent>/` for an agent's work directory, beside the session
+context: `~/.js/var/archive/home/<agent>/` for an agent's work directory, beside the session
 archive, and `~/.js/var/archive/<path with dashes>/` for any other workspace.
+Cleanup verifies gzip copies against the source. If it detects a difference
+after publication, it restores the original directory and keeps the published
+copy in a separate `*-gzip-recovery` archive.
+
+Gzip conversion, tar creation, and worktree retirement move the original
+directory by rename into a private `.cleanup-pending/` directory in the archive area, or
+in the workspace when the archive is on another filesystem. On the next
+cleanup, unchanged originals with no visible open handles are removed
+automatically. Changed originals go to `.cleanup-recovery/` for manual
+recovery. Originals stay pending while a visible handle remains open or
+when cleanup cannot check for open handles. A failed reclaim resumes on a
+later run if the remaining files still match. The log records each move.
+Freed bytes count file data unlinked on that run, once per inode whose
+last link was removed. The estimate uses the same last-link accounting.
+
+Keep editors and build jobs stopped during cleanup. Published gzip files,
+tarballs, patches, and retained build outputs reflect snapshots. Cleanup
+can detect changes across runs and open handles it can see on Linux.
+Filesystem writers outside that visibility or writers that deliberately
+access private staging can race reclamation.
 
 What archiving removes and keeps:
 
-- Text is kept, binary is junk. Text means no NUL byte in the first 8 KiB, git's
-  rule. Binaries go whatever they are (objects, libraries, programs, renders,
+- Text is kept, binary is junk. Cleanup treats files with no NUL byte in the
+  first 8 KiB as text. It also keeps UTF-16 or UTF-32 text marked with a
+  byte-order mark. Binaries go whatever they are (objects, libraries, programs, renders,
   images, dumps, downloads, data arrays), except `perf.data`, which is left and
   listed.
 - `node_modules`, `__pycache__`, virtualenvs, `.triton-cache`, `.cache`, `cache`
@@ -1160,14 +1231,31 @@ What archiving removes and keeps:
   the piece. The rest of it goes, text or not. A directory that also holds
   `CMakeLists.txt`, `configure`, `meson.build` or `.git` is a source tree built
   in place, not a build directory.
-- A linked git worktree whose repository is elsewhere is compared with that
-  repository. What the repository lacks (commits on no other branch,
-  uncommitted changes, untracked text) is written to `<name>-worktree.patch` in
-  the piece, then the worktree is retired with `git worktree remove`. Branches are
-  never deleted. A clone, a worktree with submodules, or one the rules cannot
-  compare keeps its piece live, its build and dependency directories still
-  removed; the agent is asked about it once, and again only when it changes.
-- Files the workspace's own git repository tracks never move or go.
+- A linked Git worktree whose repository is elsewhere is compared with that
+  repository. Cleanup writes changes to `<name>-worktree.patch` in the piece,
+  including tracked and untracked binary files outside the regenerable trees.
+  To recover, check out the revision on the patch's `Base-commit` line in a
+  disposable checkout and run
+  `git apply --allow-empty --whitespace=nowarn <name>-worktree.patch`.
+  If there is a matching `-staged.patch`, apply it with
+  `git apply --cached --whitespace=nowarn` at that patch's own base revision
+  to recover the staged version. If a retirement fails and the worktree
+  changes before retry, cleanup saves the newer snapshot with a numbered
+  suffix and keeps the earlier patch.
+  Cleanup verifies the recovered file bytes before retiring the worktree.
+  It moves the worktree aside before removing its Git registration and stages
+  the original for reconciliation on the next run. Branches are kept.
+  If Git retirement fails and the worktree is returned to its live path,
+  cleanup can try again once the Git error clears and the piece is eligible.
+  If retirement hands off the original but stops before archiving the piece,
+  the next run can finish immediately. A nonempty `.cleanup-worktree` staging
+  directory indicates an unfinished handoff and needs operator review.
+  Clones, worktrees with submodules or sparse exclusions,
+  detached worktrees with unique commits, and checkouts that cleanup cannot
+  compare or patch stay live for review.
+- Files tracked by the workspace's Git repository stay live. If cleanup
+  cannot discover the repository or read its index, it reports the error
+  and leaves live files in place.
 - Loose files at the top of a workspace go to `loose-<date>/` pieces by the day
   they were last modified, binaries removed.
 
@@ -1230,9 +1318,8 @@ at any depth. A top-level directory with no agent file of its own that only
 groups agents, such as `benchmarks/` holding `benchmarks:web-art`, is a
 namespace and not an agent itself. A symlinked directory is read like a real one: a symlinked
 group lists the agents beneath it, and a nested symlink is an agent only
-when its target holds agent files. A top-level symlink into a network mount
-is still an agent, but the listing does not read through it, so a host that
-is asleep does not stall a start.
+when its target holds agent files. Discovery skips known network mounts at
+every depth. Top-level links into those mounts still appear by name.
 
 js looks up each full agent name in stock `defaults/agents/`, home `etc/agents/`,
 and project `.js/etc/agents/`. The nearest matching agent supplies all its files.
