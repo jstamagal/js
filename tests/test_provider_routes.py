@@ -57,7 +57,7 @@ ROWS: list[tuple[str, str | None, str | None, str]] = [
     ("alias, mixed case", "Grok", "https://api.x.ai/v1", "test-model"),
     ("catalog, gateway transport", "vercel", None, "test-model"),
     ("catalog, openai transport", "meta", "https://api.meta.ai/v1", "test-model"),
-    ("catalog, anthropic transport", "kimi-for-coding", "https://api.kimi.com/coding/v1", "test-model"),
+    ("catalog, anthropic transport", "thinkingmachines", "https://tinker.thinkingmachines.dev/services/tinker-prod/anthropic/api/v1", "test-model"),
     ("catalog, openai_compatible transport", "huggingface", "https://router.huggingface.co/v1", "test-model"),
     ("saved login, openai sdk", "mybox", BASE, "test-model"),
     ("saved login, anthropic sdk", "mybox-claude", BASE, "test-model"),

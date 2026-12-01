@@ -62,7 +62,7 @@
   "decoder_keeps_reasoning": false,
   "resolve_model": {
    "protocol": null,
-   "sdk": "kimi-for-coding"
+   "sdk": "thinkingmachines"
   },
   "route": {
    "anthropic_wire": false,
@@ -70,12 +70,12 @@
    "deepseek_wire": false,
    "explicit_provider": true,
    "minimax": false,
-   "provider_name": "kimi-for-coding",
+   "provider_name": "thinkingmachines",
    "responses_wire": false,
-   "sdk_provider_name": "kimi-for-coding",
+   "sdk_provider_name": "thinkingmachines",
    "transport": "anthropic"
   },
-  "wire_name": "kimi-for-coding"
+  "wire_name": "thinkingmachines"
  },
  "catalog, gateway transport": {
   "decoder_keeps_reasoning": false,

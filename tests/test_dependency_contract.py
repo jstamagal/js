@@ -18,10 +18,10 @@ def test_installed_provider_stack_matches_project_constraints():
     dependencies = set(project["project"]["dependencies"])
 
     expected = {
-        "ai": "0.9.0",
-        "openai": "3.52.0",
+        "ai": "0.10.1",
+        "openai": "3.61.0",
         "anthropic": "1.17.0",
-        "httpx": "0.28.1",
+        "httpx": "0.29.0",
     }
     for package, version in expected.items():
         assert any(
