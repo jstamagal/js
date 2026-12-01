@@ -930,7 +930,7 @@ def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None 
     lines = [f'task {job.id} started: {job.count} {plural} of agent `{job.agent_id}` ({handles}), running while you work.']
     if pollable:
         wait = "" if comes_back is not None else f'; action="wait", handle="{job.id}" blocks for it'
-        lines.append(f'With the task tool: action="list" shows all your tasks with every subagent beneath them; action="poll", handle="{job.id}" shows this one\'s tree; action="send", handle="{job.workers[0].handle}", message="..." talks to one; action="kill" stops a task or any subagent by its handle, with everything beneath it{wait}.')
+        lines.append(f'With the task tool: action="list" shows all your tasks with every subagent beneath them; action="poll", handle="{job.id}" shows this one\'s tree; action="send", handle="{job.workers[0].handle}", message="..." talks to one; action="kill" stops a task or any subagent by its handle, with everything beneath it; action="pause" holds one at its next tool call until action="resume"{wait}.')
     if comes_back is not None:
         lines.append(f'When it finishes its result comes to you in a <js-reminder>: it reaches you at your next tool call, or {comes_back}. Do not wait for it; if you have nothing else to do, end your turn. It is also written to {job.result_path}.')
     else:
