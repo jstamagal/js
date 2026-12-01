@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import time
 from dataclasses import replace
 from types import SimpleNamespace
@@ -246,6 +247,26 @@ def test_a_turn_over_budget_on_its_own_summarizes_itself_keeping_a_tail(tmp_path
     assert len(calls) == 1
     assert calls[0]["preserve_from"] is None
     assert 0 < calls[0]["tail_tokens"] <= compaction_settings.get_int(setup.cfg, "COMPACTION_KEEP_RECENT_TOKENS")
+
+
+def test_a_turn_shorter_than_the_kept_tail_still_summarizes_half_of_itself(tmp_path, monkeypatch):
+    # One short prompt, then large tool-call arguments (a file written whole):
+    # over budget, yet shorter than COMPACTION_KEEP_RECENT_TOKENS, so a full
+    # tail would leave only the prompt to summarize.
+    calls = _summaries(monkeypatch)
+    turn = [{"role": "user", "content": "draw a pelican"}]
+    for index in range(10):
+        turn += [{"role": "assistant", "content": "", "tool_calls": [{"id": f"w{index}", "type": "function",
+                  "function": {"name": "write", "arguments": "y" * 4000}}]},
+                 {"role": "tool", "tool_call_id": f"w{index}", "name": "write", "content": "ok"}]
+    setup = _Setup(tmp_path, turn, warm=True)
+    keep = compaction_settings.get_int(setup.cfg, "COMPACTION_KEEP_RECENT_TOKENS")
+    history_tokens = len(json.dumps(turn)) // 4
+    assert history_tokens < keep
+    before = len(turn)
+    setup.fit(phase="midturn")
+    assert calls and calls[-1]["tail_tokens"] <= history_tokens // 2
+    assert before - len(setup.messages) >= before // 3
 
 
 def test_a_failed_summary_is_not_retried_in_the_same_check(tmp_path, monkeypatch):
