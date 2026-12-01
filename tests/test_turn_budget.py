@@ -254,7 +254,7 @@ def test_a_turn_shorter_than_the_kept_tail_still_summarizes_half_of_itself(tmp_p
     # over budget, yet shorter than COMPACTION_KEEP_RECENT_TOKENS, so a full
     # tail would leave only the prompt to summarize.
     calls = _summaries(monkeypatch)
-    turn = [{"role": "user", "content": "draw a pelican"}]
+    turn = [{"role": "user", "content": "write the file"}]
     for index in range(10):
         turn += [{"role": "assistant", "content": "", "tool_calls": [{"id": f"w{index}", "type": "function",
                   "function": {"name": "write", "arguments": "y" * 4000}}]},
