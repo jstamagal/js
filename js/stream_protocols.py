@@ -220,6 +220,34 @@ class _RedactedThinkingStream:
             yield event
 
 
+class _OpenedRawStream:
+    """The raw Anthropic events with a `message_start` ahead of them when the
+    server sent none. llama-server sends it only with the first generated
+    token, and holds a token back while it ends inside a UTF-8 character, so
+    a reply that opens with an emoji streams without one; the SDK then has no
+    message to build on and fails at the end of the reply."""
+
+    def __init__(self, raw: Any) -> None:
+        self._raw = raw
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._raw, name)
+
+    async def __aiter__(self):
+        opened = False
+        async for event in self._raw:
+            if not opened and event.type != "message_start":
+                from anthropic.types import RawMessageStartEvent
+
+                yield RawMessageStartEvent.model_validate({
+                    "type": "message_start", "message": {
+                        "id": "", "type": "message", "role": "assistant", "model": "", "content": [],
+                        "stop_reason": None, "stop_sequence": None,
+                        "usage": {"input_tokens": 0, "output_tokens": 0}}})
+            opened = True
+            yield event
+
+
 class AnthropicThinkingProtocol(AnthropicMessagesProtocol):
     """Round-trip redacted thinking blocks and expose reported thinking tokens."""
 
@@ -273,6 +301,7 @@ class AnthropicThinkingProtocol(AnthropicMessagesProtocol):
                     message["content"] = [redacted.get(block.get("signature"), block)
                                           if block.get("type") == "thinking" else block for block in content]
             async with client.messages.stream(**api_kwargs) as stream:
+                stream._raw_stream = _OpenedRawStream(stream._raw_stream)
                 yield _RedactedThinkingStream(stream, pending)
 
         view = SimpleNamespace(messages=SimpleNamespace(stream=open_message))

@@ -291,3 +291,25 @@ def test_anthropic_inference_uses_only_its_route_key(monkeypatch, provider, key,
     assert request.headers.get("x-api-key") == expected
     if provider == "test-proxy":
         assert "authorization" not in request.headers
+
+
+def test_an_anthropic_stream_without_message_start_still_completes(monkeypatch):
+    # llama-server sends no message_start when the reply opens with an emoji.
+    events = [
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "🦍 ok"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+         "usage": {"output_tokens": 3}},
+        {"type": "message_stop"},
+    ]
+
+    def respond(_request):
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"},
+            content="".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events),
+        )
+
+    result = _stream(monkeypatch, "anthropic-custom", respond, [ai.user_message("ping")])
+    assert result.text == "🦍 ok"
+    assert result.usage.output_tokens == 3
