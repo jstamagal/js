@@ -177,7 +177,11 @@ set MCP_AGENT_POLICY {"defaultagent":{"servers":{"allow":["Local *"],"deny":["*P
 An absent `allow` permits everything not denied; an empty `allow` permits
 nothing. The resolved policy is also applied defensively during discovery, so a
 denied server is never connected. MCP tools reach an agent through the
-canonical `tool_discovery` tool; remote names are not `agent.yaml` entries.
+canonical `tool_discovery` tool, and only those its `agent.yaml` tools chain
+makes eager or lazy: `ptyd__*:lazy` for every tool of server `ptyd`,
+`ptyd__term_start:lazy` for one, `mcp_*:lazy` for the resource and prompt
+controls. A server no entry can name is never connected, and an agent whose
+chain names no MCP tool (no `agent.yaml` at all, say) gets no MCP.
 
 MCP connections are lazy. Merely configuring servers starts no subprocess and
 opens no HTTP connection. An MCP-scoped `tool_discovery` call initializes the

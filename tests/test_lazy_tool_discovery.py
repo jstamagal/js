@@ -282,7 +282,7 @@ def test_discovery_loaded_state_is_kind_aware_for_native_skill_and_mcp(tmp_path,
     )
     host = MCPHost(MCPConfiguration((), MCPPolicy()))
     surface = build_default_registry().select(
-        ["skill:lazy", "terminal_session:lazy"]
+        ["skill:lazy", "terminal_session:lazy", "mcp_*:lazy"]
     ).lazy_surface(tmp_path, mcp_host=host)
 
     surface.discover(load="native:terminal_session")

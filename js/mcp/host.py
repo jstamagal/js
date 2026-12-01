@@ -14,6 +14,7 @@ from typing import Any
 
 from .. import settings as _settings, snippets
 from ..mcp_config import MCPConfiguration, MCPServer
+from ..toolkit import policy
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
 from ..toolkit.descriptions import load_description
 from ..toolkit.discovery import ranked_entries, schema_search_text, search_tokens
@@ -344,6 +345,21 @@ class MCPHost:
         self._reserved_public_names: set[str] = set()
         self._reported_public_collisions: set[str] = set()
         self._closed = False
+        # The turn's agent chain (`ToolRegistry.rules`); None leaves the
+        # MCP_AGENT_POLICY to decide alone.
+        self.rules: tuple[policy.Rule, ...] | None = None
+
+    def _allows(self, name: str) -> bool:
+        return self.config.allows_tool(name) and (self.rules is None or policy.admits(self.rules, name))
+
+    def _allows_server(self, server: MCPServer) -> bool:
+        return (self.config.policy.allows_server(server.name, server.normalized_name)
+                and (self.rules is None or policy.admits_server(self.rules, server.normalized_name)))
+
+    def reachable(self) -> bool:
+        """Whether the turn may reach any server or MCP control tool."""
+        return (any(self._allows_server(server) for server in self.config.servers)
+                or any(self._allows(name) for name, _ in self.control_tools()))
 
     def _secrets(self, server: MCPServer) -> tuple[str, ...]:
         """A server's configured credentials, which results, errors and
@@ -372,7 +388,7 @@ class MCPHost:
         return tuple(
             CatalogEntry(f"mcp:{name}", name, description, "mcp", "mcp")
             for name, description in self.control_tools()
-            if self.config.allows_tool(name) and not self._public_name_reserved(name)
+            if self._allows(name) and not self._public_name_reserved(name)
         )
 
     def is_server_source(self, source: str) -> bool:
@@ -389,7 +405,7 @@ class MCPHost:
         terms = search_tokens(query) - {"mcp"}
         servers = [
             server for server in self.config.servers
-            if self.config.policy.allows_server(server.name, server.normalized_name)
+            if self._allows_server(server)
         ]
         source_scope = str(source).strip().casefold()
         if source_scope and source_scope != "mcp":
@@ -428,7 +444,7 @@ class MCPHost:
                 (item for item in self.config.servers if item.name == server_name),
                 None,
             )
-            if server is None or not self.config.policy.allows_server(server.name, server.normalized_name):
+            if server is None or not self._allows_server(server):
                 continue
             entries.append(CatalogEntry(
                 f"mcp:server-error:{server.normalized_name}",
@@ -629,7 +645,7 @@ class MCPHost:
             if len(candidates) == 1:
                 remote, safe_raw, _component = candidates[0]
                 if (
-                    self.config.allows_tool(public)
+                    self._allows(public)
                     and not self._public_name_reserved(public)
                 ):
                     replacement[public] = (server_name, remote, safe_raw)
@@ -649,7 +665,7 @@ class MCPHost:
                     server.normalized_name, component, remote, occurrence
                 )
                 if (
-                    not self.config.allows_tool(disambiguated)
+                    not self._allows(disambiguated)
                     or self._public_name_reserved(disambiguated)
                 ):
                     continue
@@ -721,7 +737,7 @@ class MCPHost:
                             break
                         occurrence += 1
                     if (
-                        not self.config.allows_tool(alias)
+                        not self._allows(alias)
                         or self._public_name_reserved(alias)
                     ):
                         continue
@@ -772,7 +788,7 @@ class MCPHost:
         if self._closed:
             return None
         name = item_id.removeprefix("mcp:")
-        if not self.config.allows_tool(name) or self._public_name_reserved(name):
+        if not self._allows(name) or self._public_name_reserved(name):
             return None
         if name in dict(self.control_tools()) or name in self.remote_tools:
             return [name]
@@ -783,7 +799,7 @@ class MCPHost:
             return ()
         available = {
             name for name in set(dict(self.control_tools())) | set(self.remote_tools)
-            if self.config.allows_tool(name) and not self._public_name_reserved(name)
+            if self._allows(name) and not self._public_name_reserved(name)
         }
         return tuple(self._make_tool(name) for name in sorted(set(loaded) & available))
 
@@ -797,7 +813,7 @@ class MCPHost:
 
             async def call(**kwargs: Any) -> ToolResult:
                 current = self.remote_tools.get(name)
-                if self._closed or current is None or not self.config.allows_tool(name):
+                if self._closed or current is None or not self._allows(name):
                     return ToolResult.text(f'ERROR: MCP tool {name!r} is no longer available', is_error=True)
                 client = self.clients[current[0]]
                 server_config = next(item for item in self.config.servers if item.name == current[0])

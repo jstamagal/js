@@ -61,6 +61,9 @@ def test_async_mcp_results_are_bounded(tmp_path):
         def reserve_public_names(self, names):
             pass
 
+        def reachable(self):
+            return True
+
         async def discover(self, **kwargs):
             return tuple(CatalogEntry(f'mcp:tool-{i}', f'tool-{i}', 'search ' + '長' * 5000, 'mcp', 'server') for i in range(100))
 
@@ -113,7 +116,7 @@ def test_mcp_host_token_matching_preserves_partial_results(tmp_path):
     async def drive():
         server = MCPServer('Tools', 'tools', 'stdio', command='unused')
         host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=Client)
-        surface = build_default_registry().select([]).lazy_surface(tmp_path, mcp_host=host)
+        surface = build_default_registry().select(["*__*:lazy", "mcp_*:lazy"]).lazy_surface(tmp_path, mcp_host=host)
         results = json.loads(await surface.discover_async(query='kill process unknown', kind='mcp'))['results']
         assert [item['id'] for item in results] == ['mcp:tools__kill_process']
 

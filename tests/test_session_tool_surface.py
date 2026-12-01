@@ -175,7 +175,7 @@ def test_cancelled_mcp_restore_closes_owned_host(tmp_path, monkeypatch):
     async def run():
         try:
             await runtime.run_turn_async(cfg, 'system', [{'role': 'user', 'content': 'hi'}], runtime.Telemetry(None),
-                tool_registry=build_default_registry().select(['shell:lazy']), tool_context=ToolContext(cwd=tmp_path))
+                tool_registry=build_default_registry().select(['shell:lazy', 'example__*:lazy']), tool_context=ToolContext(cwd=tmp_path))
         except asyncio.CancelledError:
             pass
         else:
@@ -195,20 +195,20 @@ def test_mcp_restore_reconnects_loaded_sources_and_obeys_policy(tmp_path):
                MCPServer('Unused', 'unused', 'stdio', command='fake'))
     async def run():
         host = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=FakeClient)
-        surface = build_default_registry().select(['shell:lazy']).lazy_surface(tmp_path, mcp_host=host)
+        surface = build_default_registry().select(['shell:lazy', *["*__*:lazy", "mcp_*:lazy"]]).lazy_surface(tmp_path, mcp_host=host)
         await surface.discover_async(source='Alpha')
         name = sorted(host.remote_tools)[0]
         surface.discover(load=f'mcp:{name}')
         state = surface.snapshot()
         await host.close()
         replacement = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=FakeClient)
-        resumed = build_default_registry().select(['shell:lazy']).lazy_surface(tmp_path, mcp_host=replacement)
+        resumed = build_default_registry().select(['shell:lazy', *["*__*:lazy", "mcp_*:lazy"]]).lazy_surface(tmp_path, mcp_host=replacement)
         await resumed.restore(state)
         assert resumed.resolve(name) is not None
         assert set(replacement.clients) == {'Alpha'}
         await replacement.close()
         denied = MCPHost(MCPConfiguration(servers, MCPPolicy(server_deny=('Alpha',))), client_factory=FakeClient)
-        restricted = build_default_registry().select(['shell:lazy']).lazy_surface(tmp_path, mcp_host=denied)
+        restricted = build_default_registry().select(['shell:lazy', *["*__*:lazy", "mcp_*:lazy"]]).lazy_surface(tmp_path, mcp_host=denied)
         await restricted.restore(state)
         assert restricted.resolve(name) is None
         assert not denied.clients

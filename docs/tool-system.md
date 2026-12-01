@@ -141,7 +141,10 @@ js has no built-in policy; the chain is what the files say. `/tools` in the
 REPL prints every tool with its state and the entry that decided it.
 
 `tool_discovery` is published only when the surface has lazy tools, skills,
-or MCP servers. Its native catalog is exactly the agent's lazy set.
+or an MCP server the chain can name a tool of. Its native catalog is exactly
+the agent's lazy set. An MCP tool is decided by the same chain under its
+`server__tool` name; eager and lazy both make it loadable through
+`tool_discovery`.
 
 An entry that is not `noun:modifier`, an unknown tag, or a tag cycle fails
 the agent load with one line. An exact noun that names no tool prints one

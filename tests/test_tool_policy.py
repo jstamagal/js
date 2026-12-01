@@ -347,3 +347,30 @@ def test_live_resync_keeps_the_surface_when_tools_yaml_stops_resolving(tmp_path,
 
     assert state.tool_registry is before
     assert len([line for line in capsys.readouterr().out.splitlines() if line.strip()]) == 1
+
+
+def test_the_chain_decides_mcp_tools_and_servers():
+    rules = policy.expand(["ptyd__term_start:lazy", "other__*:eager", "other__drop:ban", "mcp_*:lazy"],
+                          policy.ToolsConfig(), "test")
+    assert policy.admits(rules, "ptyd__term_start")
+    assert not policy.admits(rules, "ptyd__term_do")
+    assert policy.admits(rules, "other__send")
+    assert not policy.admits(rules, "other__drop")
+    assert policy.admits(rules, "mcp_resource_read")
+    assert policy.admits_server(rules, "ptyd") and policy.admits_server(rules, "other")
+    assert not policy.admits_server(rules, "third")
+    assert policy.admits_server(policy.expand(["*:lazy"], policy.ToolsConfig(), "test"), "third")
+    assert not policy.admits_server(policy.expand(["pi_*:eager"], policy.ToolsConfig(), "test"), "ptyd")
+
+
+def test_a_chain_naming_no_mcp_tool_gets_no_mcp_and_no_discovery(tmp_path):
+    from js.mcp.host import MCPHost
+    from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+    host = MCPHost(MCPConfiguration((MCPServer("ptyd", "ptyd", "stdio", command="unused"),), MCPPolicy()))
+    for chain in ([], ["read:eager"]):
+        surface = build_default_registry().select(chain).lazy_surface(tmp_path, mcp_host=host)
+        assert surface.mcp_host is None
+        assert "tool_discovery" not in {tool.name for tool in surface.tools}
+    surface = build_default_registry().select(["ptyd__*:lazy"]).lazy_surface(tmp_path, mcp_host=host)
+    assert surface.mcp_host is host
+    assert "tool_discovery" in {tool.name for tool in surface.tools}
