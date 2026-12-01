@@ -48,6 +48,7 @@ def _pre_hook_command(cfg: Config) -> str:
 _CHECKPOINT_MARKDOWN = MarkdownIt("commonmark")
 _COMPACTION_HEADINGS = (
     'Goal',
+    'What the user asked for and said',
     'Decisions and rationale',
     'Files and code',
     'Commands and outcomes',
@@ -290,7 +291,7 @@ async def _summarize_replayed(cfg: Config, cached: Any, replayed: list, history:
                               focus: str, guidance: str) -> str | None:
     """The summary from ``replayed`` plus the instructions, sent as ``cached``
     went out but for its output cap; None when the provider refuses the
-    request or its reply is not a checkpoint under the six headings."""
+    request or its reply is not a checkpoint under the checkpoint headings."""
     prompt = _replay_prompt(history, focus, guidance)
     if (flight := ACTIVE_FLIGHT.get()) is not None:
         flight.record("summary_replay", model=cached.model, replayed_messages=len(replayed), prompt=prompt)
