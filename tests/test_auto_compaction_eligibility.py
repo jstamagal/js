@@ -121,14 +121,14 @@ def test_successful_compaction_only_reports_the_pause(tmp_path, monkeypatch):
     assert not state.notified
 
 
-def test_selection_keeps_the_forced_savings_policy(tmp_path):
+def test_a_forced_summary_also_needs_the_minimum_savings(tmp_path):
     cfg = cfg_for(tmp_path, COMPACTION_KEEP_RECENT_TOKENS=1, COMPACTION_MIN_SAVINGS_TOKENS=100000)
     messages = [{"role": "user", "content": "old " * 1000}, {"role": "user", "content": "new"}]
     regular = compaction._summary_selection(cfg, "", messages)
     forced = compaction._summary_selection(cfg, "", messages, forced=True)
     assert regular.keep_from == forced.keep_from > 0
     assert regular.skipped is not None
-    assert forced.skipped is None
+    assert forced.skipped is not None
 
 
 @pytest.mark.parametrize("phase", ["between-turn", "preflight", "midturn"])

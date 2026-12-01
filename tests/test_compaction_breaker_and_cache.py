@@ -148,7 +148,7 @@ def test_a_successful_summary_resumes_paused_compaction(monkeypatch, tmp_path):
 
 def test_between_turn_compaction_pauses_after_three_failures(monkeypatch, tmp_path):
     cfg = _config(tmp_path, {"CONTEXT_SIZE": 100, "COMPACTION_HEADROOM_TOKENS": 0,
-                             "COMPACTION_KEEP_RECENT_TOKENS": 1})
+                             "COMPACTION_KEEP_RECENT_TOKENS": 1, "COMPACTION_MIN_SAVINGS_TOKENS": 1})
     context = ToolContext(cwd=tmp_path)
     context.last_prompt_tokens = 95
     failing = AsyncMock(side_effect=RuntimeError("summarizer down"))

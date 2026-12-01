@@ -23,7 +23,8 @@ def read_flight(cfg):
 @pytest.mark.parametrize("failure", [None, RuntimeError("summary failed"), asyncio.CancelledError()])
 def test_flight_persists_before_after_and_terminal_outcome(monkeypatch, tmp_path, capsys, failure):
     cfg = replace(_compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"),
-                                               "COMPACTION_KEEP_RECENT_TOKENS": 1}), paranoid_mode="off")
+                                               "COMPACTION_KEEP_RECENT_TOKENS": 1,
+                                               "COMPACTION_MIN_SAVINGS_TOKENS": 1}), paranoid_mode="off")
     cfg.settings["API_KEY"] = "private-key"
     original = [{"role": "user", "content": "old content " * 100}, {"role": "user", "content": "new content"}]
     messages = list(original)
@@ -130,7 +131,8 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
 
 def test_summary_request_and_response_are_recorded(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), "COMPACTION_KEEP_RECENT_TOKENS": 1})
+    cfg = _compact_test_cfg(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), "COMPACTION_KEEP_RECENT_TOKENS": 1,
+                                       "COMPACTION_MIN_SAVINGS_TOKENS": 1})
 
     async def stream(**kwargs):
         assert kwargs["trace_request"] is True

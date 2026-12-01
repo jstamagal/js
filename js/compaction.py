@@ -289,7 +289,7 @@ def _summary_selection(cfg: Config, system: str, messages: list[dict], *, contex
     skipped = None
     if keep_from <= 0 or not microcompact.prefix_worth_summarizing(messages, keep_from):
         skipped = msgs.COMPACT_SKIPPED_NO_PREFIX.said()
-    elif not forced and original_est - tail_est < min_savings:
+    elif original_est - tail_est < min_savings:
         skipped = msgs.COMPACT_SKIPPED_SAVINGS.said(savings=original_est - tail_est, required=min_savings)
     return _SummarySelection(chars_per_token, tail_tokens, min_savings, keep_from,
                              original_est, tail_est, skipped)

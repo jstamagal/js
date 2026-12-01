@@ -245,7 +245,7 @@ def test_a_turn_over_budget_on_its_own_summarizes_itself_keeping_a_tail(tmp_path
     assert kinds.index("context_clearing_deferred") < kinds.index("context_results_cleared")
     assert len(calls) == 1
     assert calls[0]["preserve_from"] is None
-    assert calls[0]["tail_tokens"] == compaction_settings.get_int(setup.cfg, "COMPACTION_KEEP_RECENT_TOKENS")
+    assert 0 < calls[0]["tail_tokens"] <= compaction_settings.get_int(setup.cfg, "COMPACTION_KEEP_RECENT_TOKENS")
 
 
 def test_a_failed_summary_is_not_retried_in_the_same_check(tmp_path, monkeypatch):

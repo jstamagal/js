@@ -183,7 +183,7 @@ def test_a_config_built_in_code_runs_a_turn_and_a_compaction_with_an_empty_home(
 
     monkeypatch.setattr(model_client, "_open_stream", open_stream)
     cfg = Config(model="deepseek-chat", provider_id="deepseek", provider_api_key="test-key",
-                 settings={"COMPACTION_KEEP_RECENT_TOKENS": 1})
+                 settings={"COMPACTION_KEEP_RECENT_TOKENS": 1, "COMPACTION_MIN_SAVINGS_TOKENS": 1})
 
     messages = [{"role": "user", "content": "old content " * 100}]
     asyncio.run(runtime.run_turn_async(cfg, "SYSTEM", messages, runtime.Telemetry(None),

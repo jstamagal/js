@@ -259,16 +259,19 @@ class TurnBudget:
         if clearing_deferred and self._clear(check):
             return True
         # 4. The current turn alone is over budget: summarize it too, keeping
-        #    its most recent tail so the model can carry on from the summary.
-        #    A provider rejection (force) says the request did not fit no matter
-        #    what the budget believed, so keep half as much tail each round.
-        #    A summary that already failed in this check is not retried here.
+        #    at most half of the history as its tail so the summary always has
+        #    something to replace. A provider rejection (force) says the request
+        #    did not fit no matter what the budget believed, so keep half as
+        #    much tail each round. A summary that already failed in this check
+        #    is not retried here.
         if check.summary_failed:
             return check.changed
         tail_tokens = compaction_settings.get_int(cfg, "COMPACTION_KEEP_RECENT_TOKENS")
+        history_tokens = int(context_window.history_chars(messages) / check.chars_per_token)
         if force:
-            history_tokens = int(context_window.history_chars(messages) / check.chars_per_token)
             tail_tokens = min(tail_tokens, history_tokens) // 2 ** overflow_round
+        else:
+            tail_tokens = min(tail_tokens, history_tokens // 2)
         keep_from = compaction.tail_start(messages, tail_tokens, check.chars_per_token)
         if keep_from > 0 and microcompact.prefix_worth_summarizing(messages, keep_from):
             await self._summarize(check, None, f"{phase} context budget: current turn over budget",

@@ -164,7 +164,7 @@ def test_a_run_that_saves_nothing_does_not_compact(tmp_path, monkeypatch):
     compact = AsyncMock(return_value=msgs.COMPACTED.said(keep_from=1, total=2, model="fixture"))
     monkeypatch.setattr(compaction, "compact_now", compact)
     window = ["--extra", 'CONTEXT_SIZE_PER_MODEL={"offline-test-model": 200000}',
-              "--extra", "COMPACTION_KEEP_RECENT_TOKENS=1"]
+              "--extra", "COMPACTION_KEEP_RECENT_TOKENS=1", "--extra", "COMPACTION_MIN_SAVINGS_TOKENS=1"]
 
     assert js(monkeypatch, *window, "-n", "-p", "look") == 0
     assert compact.await_count == 0

@@ -76,7 +76,8 @@ def test_the_check_after_the_turn_reads_the_window_context_size_per_model_sets(t
 
     assert js(monkeypatch, "--session", "kept",
               "--extra", 'CONTEXT_SIZE_PER_MODEL={"offline-test-model": 200000}',
-              "--extra", "COMPACTION_KEEP_RECENT_TOKENS=1", "-p", "look") == 0
+              "--extra", "COMPACTION_KEEP_RECENT_TOKENS=1", "--extra", "COMPACTION_MIN_SAVINGS_TOKENS=1",
+              "-p", "look") == 0
     assert compact.await_count == 1
 
 

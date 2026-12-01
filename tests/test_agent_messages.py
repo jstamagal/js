@@ -235,7 +235,7 @@ def test_headless_attachment_uses_room_left_after_startup(tmp_path, monkeypatch)
     note = tmp_path / "note.txt"
     note.write_text("ATTACHMENT CONTENT", encoding="utf-8")
     requests = _model(monkeypatch, ["ok"])
-    assert js(monkeypatch, "--extra", "CONTEXT_SIZE=1000", "--no-save",
+    assert js(monkeypatch, "--extra", "CONTEXT_SIZE=1000", "--extra", "COMPACTION_AUTO=off", "--no-save",
               "--file", str(note), "-p", "seed") == 0
     [request] = requests
     assert request[-1][0] == "user"
