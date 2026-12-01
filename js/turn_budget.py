@@ -266,7 +266,7 @@ class TurnBudget:
         #    is not retried here.
         if check.summary_failed:
             return check.changed
-        tail_tokens = compaction_settings.get_int(cfg, "COMPACTION_KEEP_RECENT_TOKENS")
+        tail_tokens = compaction_settings.keep_recent_tokens(cfg, window)
         history_tokens = int(context_window.history_chars(messages) / check.chars_per_token)
         if force:
             tail_tokens = min(tail_tokens, history_tokens) // 2 ** overflow_round

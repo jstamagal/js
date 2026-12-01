@@ -356,6 +356,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("COMPACTION_HEADROOM_TOKENS", "int", group="compaction"),
     SettingSpec("COMPACTION_REPLY_RESERVE_TOKENS", "int", group="compaction"),
     SettingSpec("COMPACTION_KEEP_RECENT_TOKENS", "int", group="compaction"),
+    SettingSpec("COMPACTION_KEEP_RECENT_SHARE", "float", group="compaction"),
     SettingSpec("COMPACTION_MIN_SAVINGS_TOKENS", "int", group="compaction"),
     SettingSpec("COMPACTION_KEEP_TOOL_RESULTS", "int", group="compaction"),
     SettingSpec("COMPACTION_REATTACH_FILES_MAX", "int", group="compaction"),

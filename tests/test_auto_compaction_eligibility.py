@@ -10,7 +10,7 @@ import pytest
 from test_config_compaction_layers import _compact_test_cfg
 from test_turn_budget import _Setup
 
-from js import compaction, media, messages as msgs, microcompact
+from js import compaction, compaction_settings, media, messages as msgs, microcompact
 from js.toolkit import ToolContext
 
 
@@ -183,3 +183,11 @@ def test_budget_clearing_publishes_only_when_something_can_clear(tmp_path, keep_
     assert bool(cleared) is expect_clear
     assert bool(emitted) is expect_clear
     assert (tmp_path / "flights").exists() is expect_clear
+
+
+@pytest.mark.parametrize(("window", "share", "expected"), [
+    (65536, "0.125", 8192), (32768, "0.125", 4096), (200000, "0.125", 16384), (65536, "0", 16384), (None, "0.125", 16384),
+])
+def test_the_kept_tail_is_held_to_a_share_of_the_window(tmp_path, window, share, expected):
+    cfg = cfg_for(tmp_path, COMPACTION_KEEP_RECENT_TOKENS=16384, COMPACTION_KEEP_RECENT_SHARE=share)
+    assert compaction_settings.keep_recent_tokens(cfg, window) == expected

@@ -159,6 +159,7 @@ _SETTING_BOUNDS: dict[str, Bound] = {
     # Fractions of the context window.
     **dict.fromkeys(("COMPACTION_WARN_AT", "COMPACTION_START_AT", "COMPACTION_FORCE_AT"),
                     Bound(low=0, high=1, above=True)),
+    "COMPACTION_KEEP_RECENT_SHARE": Bound(low=0, high=1),
     # Sampling.
     "TEMPERATURE": _NONNEGATIVE,
     "TOP_P": _FRACTION,

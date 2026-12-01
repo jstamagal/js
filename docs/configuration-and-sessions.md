@@ -966,8 +966,10 @@ the same offline. On load, the mark rebuilds in-memory context as:
 
 1. the unchanged system prompt,
 2. one user message containing `<compaction-summary>...`,
-3. a recent tail (`COMPACTION_KEEP_RECENT_TOKENS`, default `16384`) whose boundary backs up so an
-assistant `tool_calls` message is not separated from its tool results.
+3. a recent tail (`COMPACTION_KEEP_RECENT_TOKENS`, default `16384`, held to
+`COMPACTION_KEEP_RECENT_SHARE` of the context window, default `0.125`, so 8k at 64k)
+whose boundary backs up so an assistant `tool_calls` message is not separated from its
+tool results.
 
 The summary model is `COMPACTION_EXTERNAL_MODEL`; literal `same` uses the active session
 model. `/compact -m <model>` overrides it for that one manual compaction.

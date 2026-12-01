@@ -94,6 +94,17 @@ def get_float(cfg: Config, key: str, *, max_value: float | None = None, allow_ze
     return value
 
 
+def keep_recent_tokens(cfg: Config, window: int | None) -> int:
+    """The kept tail: COMPACTION_KEEP_RECENT_TOKENS, held to
+    COMPACTION_KEEP_RECENT_SHARE of the context ``window`` when one is known,
+    so a small window keeps room after compacting."""
+    tokens = get_int(cfg, "COMPACTION_KEEP_RECENT_TOKENS")
+    share = get_float(cfg, "COMPACTION_KEEP_RECENT_SHARE", max_value=1.0, allow_zero=True)
+    if share > 0 and window and window > 0:
+        return max(1, min(tokens, int(window * share)))
+    return tokens
+
+
 def get_model(cfg: Config) -> str:
     raw = get(cfg, "COMPACTION_EXTERNAL_MODEL")
     if not isinstance(raw, str):

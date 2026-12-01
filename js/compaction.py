@@ -276,10 +276,10 @@ class _SummarySelection:
 
 def _summary_selection(cfg: Config, system: str, messages: list[dict], *, context: Any = None,
                        forced: bool = False, tail_tokens: int | None = None,
-                       preserve_from: int | None = None) -> _SummarySelection:
+                       preserve_from: int | None = None, window: int | None = None) -> _SummarySelection:
     chars_per_token = context_window.calibrated_chars_per_token(cfg, system, messages, context)
     if tail_tokens is None:
-        tail_tokens = compaction_settings.get_int(cfg, "COMPACTION_KEEP_RECENT_TOKENS")
+        tail_tokens = compaction_settings.keep_recent_tokens(cfg, window)
     min_savings = compaction_settings.get_int(cfg, "COMPACTION_MIN_SAVINGS_TOKENS")
     keep_from = _safe_tail_start(messages, tail_tokens, chars_per_token)
     if preserve_from is not None:
@@ -324,7 +324,9 @@ async def compact_now(
     writes none. A skip in an automatic phase returns at once, with no
     flight log or notice."""
     selection = _summary_selection(cfg, system, messages, context=context, forced=forced,
-                                   tail_tokens=tail_tokens, preserve_from=preserve_from)
+                                   tail_tokens=tail_tokens, preserve_from=preserve_from,
+                                   window=(trigger or {}).get("context_window")
+                                   or compaction_settings.get_int(cfg, "CONTEXT_SIZE", 0))
     automatic = (trigger or {}).get("phase") in _AUTOMATIC_PHASES
     if automatic and not (trigger or {}).get("forced_recovery") and selection.skipped is not None:
         return selection.skipped
@@ -492,7 +494,8 @@ async def maybe_auto_compact_async(
     window_fullness = (prompt_tokens / window) if window > 0 else 0.0
     notify_at, trigger_at, force_at = context_window.thresholds(cfg)
     # A history with nothing to summarize stays as it is, silently, until it has.
-    if _summary_selection(cfg, system, messages, context=context, forced=fullness >= force_at).skipped is not None:
+    if _summary_selection(cfg, system, messages, context=context, forced=fullness >= force_at,
+                          window=window).skipped is not None:
         ac.notified = False
         if fullness < trigger_at:
             ac.consecutive = 0
