@@ -2465,6 +2465,8 @@ AGENT_MANIFEST_REASONING_IN = "reasoning in {path}: {error}"
 
 AGENT_MANIFEST_MAX_TOKENS_IN_MUST_BE_AN_INTEGER = "max_tokens in {path} must be an integer"
 
+AGENT_MANIFEST_MCP_MUST_BE_TRUE_OR_FALSE = "mcp in {path} must be true or false"
+
 AGENT_MANIFEST_SAMPLING_FRONTMATTER_IN_MUST_BE_A_MAPPING = "sampling frontmatter in {path} must be a mapping"
 
 AGENT_MANIFEST_UNKNOWN_SAMPLING_KEY_IN_ALLOWED = "unknown sampling key '{key}' in {path}; allowed: {value}"

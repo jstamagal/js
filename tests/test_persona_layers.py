@@ -57,3 +57,14 @@ def test_project_wording_override_still_wins(layers):
     (layers[2] / "x" / "01-prompt.md").write_text("PROJECT SYSTEM\n", encoding="utf-8")
     spec = _spec(layers)
     assert spec.system == "PROJECT SYSTEM\n" and spec.model == ""
+
+
+def test_mcp_reaches_an_agent_with_tools_unless_its_agent_yaml_says_mcp_false(tmp_path):
+    from js.persona import PromptSpec, manifest_spec
+    path = tmp_path / "agent.yaml"
+    assert manifest_spec({"tools": ["read:eager"]}, path).reaches_mcp
+    assert not manifest_spec({"tools": ["read:eager"], "mcp": False}, path).reaches_mcp
+    assert not manifest_spec({}, path).reaches_mcp
+    assert not PromptSpec(system="", tool_selectors=()).reaches_mcp
+    with pytest.raises(ValueError):
+        manifest_spec({"mcp": "no"}, path)

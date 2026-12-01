@@ -218,36 +218,9 @@ def resolve(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Decision, ...
     return tuple(decisions)
 
 
-def admits(rules: Sequence[Rule], name: str) -> bool:
-    """Whether the chain makes the MCP tool ``name`` (`server__tool`, or an
-    `mcp_*` control) eager or lazy: names first, then globs, as `resolve`."""
-    name = name.lower()
-    leaves = [rule for rule in rules if rule.entry.noun != "tag"]
-    rule = next((rule for rule in leaves if not rule.entry.is_glob and rule.entry.noun == name), None) or next(
-        (rule for rule in leaves if rule.entry.is_glob and fnmatchcase(name, rule.entry.noun)), None)
-    return rule is not None and rule.entry.modifier != "ban"
-
-
-def admits_server(rules: Sequence[Rule], server: str) -> bool:
-    """Whether an eager or lazy entry can name a tool of MCP server ``server``
-    (its normalized name): an exact `server__tool`, or a glob whose literal
-    head and `server__` agree."""
-    prefix = f"{server.lower()}__"
-    for rule in rules:
-        if rule.entry.noun == "tag" or rule.entry.modifier == "ban":
-            continue
-        noun = rule.entry.noun
-        head = noun[:min((noun.find(ch) for ch in _GLOB_CHARS if ch in noun), default=len(noun))]
-        if head.startswith(prefix) or (rule.entry.is_glob and prefix.startswith(head)):
-            return True
-    return False
-
-
 def unmatched(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Rule, ...]:
-    """The rules whose exact noun names no tool at all. A `server__tool`
-    noun names an MCP tool, which is not in ``tools``."""
+    """The rules whose exact noun names no tool at all."""
     return tuple(rule for rule in rules if rule.entry.noun != "tag" and not rule.entry.is_glob
-                 and "__" not in rule.entry.noun
                  and not any(rule.matches(tool) for tool in tools))
 
 
@@ -263,7 +236,6 @@ class Selection:
     eager: frozenset[str]
     lazy: frozenset[str]
     decisions: tuple[Decision, ...]
-    rules: tuple[Rule, ...] = ()
 
 
 def select(
@@ -283,7 +255,6 @@ def select(
         eager=frozenset(d.tool.name for d in decisions if d.modifier == "eager"),
         lazy=frozenset(d.tool.name for d in decisions if d.modifier == "lazy"),
         decisions=decisions,
-        rules=rules,
     )
 
 

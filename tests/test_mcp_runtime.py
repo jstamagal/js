@@ -474,7 +474,7 @@ def test_turn_surface_exact_server_source_connects_only_that_server(tmp_path, so
             MCPConfiguration((alpha, beta), MCPPolicy()),
             client_factory=FakeClient,
         )
-        surface = build_default_registry().select(["*__*:lazy", "mcp_*:lazy"]).lazy_surface(tmp_path, mcp_host=host)
+        surface = build_default_registry().select([]).lazy_surface(tmp_path, mcp_host=host)
 
         found = json.loads(await surface.discover_async(source=source))["results"]
 
@@ -496,7 +496,7 @@ def test_unscoped_search_discovers_remote_tools(tmp_path, query):
 
         server = MCPServer("agentbus", "agentbus", "stdio", command="fake")
         host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=IRCClient)
-        surface = build_default_registry().select(["*__*:lazy", "mcp_*:lazy"]).lazy_surface(tmp_path, mcp_host=host)
+        surface = build_default_registry().select([]).lazy_surface(tmp_path, mcp_host=host)
         found = json.loads(await surface.discover_async(query=query))["results"]
         assert any(entry["id"] == "mcp:agentbus__send" for entry in found)
         await host.close()
@@ -514,7 +514,7 @@ def test_agent_alias_can_find_load_and_call_a_remote_tool(tmp_path, kind):
         server = MCPServer("agentbus", "agentbus", "stdio", command="fake")
         other = MCPServer("relay", "relay", "stdio", command="fake")
         host = MCPHost(MCPConfiguration((other, server), MCPPolicy()), client_factory=RemoteClient)
-        registry = build_default_registry().select(["*__*:lazy", "mcp_*:lazy"], tool_aliases={"agentbus__send": "relay"})
+        registry = build_default_registry().select([], tool_aliases={"agentbus__send": "relay"})
         surface = registry.lazy_surface(tmp_path, mcp_host=host)
         found = json.loads(await surface.discover_async(query="relay", kind=kind))["results"]
         entry, = (item for item in found if item["id"] == "mcp:agentbus__send")
@@ -550,7 +550,7 @@ def test_alias_match_preserves_first_search_fallback(tmp_path, monkeypatch, kind
                         for name in ("agentbus", "mailer"))
         host = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=Client)
         try:
-            registry = build_default_registry().select(["*__*:lazy", "mcp_*:lazy"], tool_aliases={"agentbus__send": "dispatch"})
+            registry = build_default_registry().select([], tool_aliases={"agentbus__send": "dispatch"})
             surface = registry.lazy_surface(tmp_path, mcp_host=host)
             found = json.loads(await surface.discover_async(query="dispatch", kind=kind))["results"]
             assert {"mcp:agentbus__send", "mcp:mailer__dispatch"} <= {item["id"] for item in found}
@@ -572,7 +572,7 @@ def test_loading_remote_tool_returns_server_instructions(tmp_path):
 
         server = MCPServer("agentbus", "agentbus", "stdio", command="fake")
         host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=IRCClient)
-        surface = build_default_registry().select(["*__*:lazy", "mcp_*:lazy"]).lazy_surface(tmp_path, mcp_host=host)
+        surface = build_default_registry().select([]).lazy_surface(tmp_path, mcp_host=host)
         await surface.discover_async(query="agentbus")
         loaded = json.loads(surface.discover(load="mcp:agentbus__send"))
         assert loaded["server_instructions"] == {"agentbus": "Silence is the default."}
@@ -703,7 +703,7 @@ def test_runtime_reuses_borrowed_host_across_turns_and_closes_owned_host(monkeyp
             session_file=tmp_path / "session.jsonl", prompts_dir=tmp_path,
             settings={}, mcp=config,
         )
-        registry = __import__("js.toolkit.registry", fromlist=["build_default_registry"]).build_default_registry().select(["*__*:lazy", "mcp_*:lazy"])
+        registry = __import__("js.toolkit.registry", fromlist=["build_default_registry"]).build_default_registry().select([])
         await host.discover(query="mcp")
         client = FakeClient.instances[0]
 
@@ -751,7 +751,7 @@ def test_mcp_loaded_tools_are_scoped_to_one_turn(config, tmp_path):
 
         from js.toolkit.registry import build_default_registry
 
-        allowed = build_default_registry().select(["*__*:lazy", "mcp_*:lazy"])
+        allowed = build_default_registry().select([])
         first = allowed.lazy_surface(tmp_path, mcp_host=host)
         assert "alpha_server__read_file" not in first.by_name
         first.discover(load="mcp:alpha_server__read_file")
@@ -893,7 +893,7 @@ def test_runtime_delivers_all_mcp_events_through_strict_hooks(monkeypatch, confi
             session_file=tmp_path / "session.jsonl", prompts_dir=tmp_path,
             settings={}, mcp=config,
         )
-        registry = __import__("js.toolkit.registry", fromlist=["build_default_registry"]).build_default_registry().select(["*__*:lazy", "mcp_*:lazy"])
+        registry = __import__("js.toolkit.registry", fromlist=["build_default_registry"]).build_default_registry().select([])
         await runtime.run_turn_async(
             cfg, "system", [{"role": "user", "content": "events"}], telemetry,
             tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), mcp_host=host,
@@ -1270,7 +1270,7 @@ def test_cross_server_collisions_expose_loadable_aliases_and_status(tmp_path):
             MCPConfiguration((first, second), MCPPolicy()),
             client_factory=CrossServerClient,
         )
-        surface = build_default_registry().select(["*__*:lazy", "mcp_*:lazy"]).lazy_surface(
+        surface = build_default_registry().select([]).lazy_surface(
             tmp_path,
             mcp_host=host,
         )

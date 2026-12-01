@@ -99,7 +99,7 @@ def test_a_runner_ends_an_agent_whose_entry_matches_no_tool(tmp_path, monkeypatc
 
 
 def test_a_listed_agent_has_no_mcp_servers(tmp_path, monkeypatch):
-    _agent_dir(tmp_path, monkeypatch)
+    _agent_dir(tmp_path, monkeypatch, "tools:\n  - read:eager\n")
     servers = object()
     real = swarm_run._agent_config
     monkeypatch.setattr(swarm_run, "_agent_config", lambda spec, **kw: replace(real(spec, **kw), mcp=servers))

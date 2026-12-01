@@ -643,7 +643,7 @@ def test_one_failing_parallel_worker_does_not_sink_siblings(monkeypatch, tmp_pat
 
 
 def test_subagent_reresolves_mcp_policy_and_cannot_see_parent_server(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools: []\n")
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - shell:ban\n")
     settings = {
         "MCP_SERVERS": {"parent-only": {"command": "never-started"}}, "MCP_AGENT_POLICY": {
                 "parent": {"servers": {"allow": ["parent-only"]}},

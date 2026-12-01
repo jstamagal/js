@@ -177,11 +177,10 @@ set MCP_AGENT_POLICY {"defaultagent":{"servers":{"allow":["Local *"],"deny":["*P
 An absent `allow` permits everything not denied; an empty `allow` permits
 nothing. The resolved policy is also applied defensively during discovery, so a
 denied server is never connected. MCP tools reach an agent through the
-canonical `tool_discovery` tool, and only those its `agent.yaml` tools chain
-makes eager or lazy: `ptyd__*:lazy` for every tool of server `ptyd`,
-`ptyd__term_start:lazy` for one, `mcp_*:lazy` for the resource and prompt
-controls. A server no entry can name is never connected, and an agent whose
-chain names no MCP tool (no `agent.yaml` at all, say) gets no MCP.
+canonical `tool_discovery` tool; remote names are not `agent.yaml` entries.
+Every agent with tools gets every server; one with no tools (no `agent.yaml`,
+or no `tools:` in it) gets none, and `mcp: false` in an `agent.yaml` keeps
+them from that agent.
 
 MCP connections are lazy. Merely configuring servers starts no subprocess and
 opens no HTTP connection. An MCP-scoped `tool_discovery` call initializes the
@@ -505,7 +504,8 @@ Agent manifests are an `agent.yaml` beside the prompt files: `tools:`
 entries in `noun:modifier` form, and optional `description:` (one line on
 what job the agent suits, listed by `--list-agents` and the `task` tool),
 `kind:`, `model:`, `secondary_model:`,
-`models:`, `reasoning:`, `sampling:`, `max_tokens:` and `aliases:`. Tags used by `tools:` live in
+`models:`, `reasoning:`, `sampling:`, `max_tokens:`, `aliases:` and `mcp:`
+(false: no MCP servers). Tags used by `tools:` live in
 `~/.js/tools.yaml`. See [tool-system.md](tool-system.md).
 
 ## Session Resolution
