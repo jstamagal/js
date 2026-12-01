@@ -1,5 +1,7 @@
 """Content-bearing tool results retain value semantics through runtime limits."""
 
+import copy
+
 import pytest
 
 from js import paths, result_caps, tool_errors
@@ -80,6 +82,15 @@ def test_repeated_spill_caps_keep_pointer_even_under_tiny_budget(budget, tmp_pat
         assert len(first.encode()) <= budget
     assert isinstance(first, Output)
     assert isinstance(second, Output)
+
+
+@pytest.mark.parametrize("result", [Output("ERROR é\n" * 1000), "plain text\n" * 1000])
+def test_a_spilled_result_survives_a_copy_of_the_history(result, tmp_path):
+    spilled = result_caps.spill_oversized_result(result, 1000, spill_dir=tmp_path)
+    [copied] = copy.deepcopy([spilled])
+    assert copied == spilled
+    assert copied.restart_notice == spilled.restart_notice
+    assert type(copied) is type(spilled)
 
 
 def test_actual_error_still_counts():

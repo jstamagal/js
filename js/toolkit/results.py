@@ -57,6 +57,9 @@ class _SpilledResult(str):
         value.restart_notice = restart_notice
         return value
 
+    def __getnewargs__(self) -> tuple[str, str]:
+        return str(self), self.restart_notice
+
 
 class _SpilledOutput(_SpilledResult, Output):
     pass
