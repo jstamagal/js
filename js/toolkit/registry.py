@@ -71,6 +71,8 @@ class ToolRegistry:
     # tools.yaml `ban:` argument patterns, by lowercased tool name.
     arg_bans: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     public_aliases: dict[str, str] = field(default_factory=dict)
+    # Whether MCP servers reach this surface (`policy.mcp_allowed`).
+    mcp: bool = True
 
     def resolve(self, name: str) -> Tool | None:
         trimmed = str(name).strip()
@@ -175,6 +177,7 @@ class ToolRegistry:
         return replace(
             _registry_from_tools(selected, known_names=known_names),
             lazy=chosen.lazy,
+            mcp=chosen.mcp,
             unavailable_errors=dict(self.unavailable_errors),
             arg_bans=dict(config.bans),
         ).with_public_aliases(tool_aliases or {}, strict=True)
@@ -275,7 +278,7 @@ class TurnToolSurface:
     ) -> None:
         self.allowed = allowed
         self.on_change: Callable[[dict], None] | None = None
-        self.mcp_host = mcp_host
+        self.mcp_host = mcp_host if allowed.mcp else None
         self.aliases = {
             alias: canonical
             for alias, canonical in allowed.aliases.items()

@@ -347,3 +347,13 @@ def test_live_resync_keeps_the_surface_when_tools_yaml_stops_resolving(tmp_path,
 
     assert state.tool_registry is before
     assert len([line for line in capsys.readouterr().out.splitlines() if line.strip()]) == 1
+
+
+def test_mcp_reaches_an_agent_with_tools_unless_its_chain_bans_it():
+    def allowed(chain):
+        return policy.mcp_allowed(policy.expand(chain, policy.ToolsConfig(), "test"))
+    assert not allowed([])
+    assert allowed(["read:eager"])
+    assert not allowed(["read:eager", "mcp:ban"])
+    assert not allowed(["*:ban", "read:eager"])
+    assert allowed(["*:ban", "mcp:lazy"])

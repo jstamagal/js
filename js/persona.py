@@ -60,13 +60,6 @@ class PromptSpec:
     kind: str = ""         # agent.yaml `kind:`, one of agent_files.AGENT_KINDS; "" when undeclared
     # The pieces `source` was joined from, in order, each as it stands in it.
     parts: tuple[PromptPart, ...] = ()
-    mcp: bool = True       # agent.yaml `mcp:`; false keeps MCP_SERVERS from this agent
-
-    @property
-    def reaches_mcp(self) -> bool:
-        """Whether the agent gets the MCP_SERVERS servers: it has tools and
-        its agent.yaml does not say `mcp: false`."""
-        return self.mcp and bool(self.tool_selectors)
 
     def __post_init__(self) -> None:
         if not self.source:
@@ -145,7 +138,7 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
 
 
 _MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools",
-                  "models", "aliases", "mcp")
+                  "models", "aliases")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
@@ -260,14 +253,6 @@ def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
 
 
 
-def _coerce_mcp(path: Path, raw: Any) -> bool:
-    if raw is None:
-        return True
-    if not isinstance(raw, bool):
-        raise ValueError(msgs.AGENT_MANIFEST_MCP_MUST_BE_TRUE_OR_FALSE.format(path=path))
-    return raw
-
-
 def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
     parts: list[PromptPart] = []
     for path in paths:
@@ -352,7 +337,6 @@ def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
         reasoning_effort=model_profiles.coerce_reasoning_effort(manifest_path, manifest.get("reasoning")),
         max_output_tokens=_coerce_max_tokens(manifest_path, manifest.get("max_tokens")),
         models=model_profiles.parse_profiles(manifest.get("models"), f"{manifest_path} models"),
-        mcp=_coerce_mcp(manifest_path, manifest.get("mcp")),
     )
 
 

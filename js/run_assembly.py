@@ -283,8 +283,6 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
             cfg = replace(cfg, mcp=None)
         else:
             registry = registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases)
-            if not prompt_spec.reaches_mcp:
-                cfg = replace(cfg, mcp=None)
     except policy.ToolPolicyError as exc:
         raise RunNotSettled(exc, loading=True) from exc
     effort = reasoning

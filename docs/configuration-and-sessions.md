@@ -179,8 +179,8 @@ nothing. The resolved policy is also applied defensively during discovery, so a
 denied server is never connected. MCP tools reach an agent through the
 canonical `tool_discovery` tool; remote names are not `agent.yaml` entries.
 Every agent with tools gets every server; one with no tools (no `agent.yaml`,
-or no `tools:` in it) gets none, and `mcp: false` in an `agent.yaml` keeps
-them from that agent.
+or no `tools:` in it) gets none, and an `mcp:ban` entry in `tools:` keeps
+them from that agent, as `skill:ban` does skills; a `*:ban` glob does too.
 
 MCP connections are lazy. Merely configuring servers starts no subprocess and
 opens no HTTP connection. An MCP-scoped `tool_discovery` call initializes the
@@ -504,8 +504,7 @@ Agent manifests are an `agent.yaml` beside the prompt files: `tools:`
 entries in `noun:modifier` form, and optional `description:` (one line on
 what job the agent suits, listed by `--list-agents` and the `task` tool),
 `kind:`, `model:`, `secondary_model:`,
-`models:`, `reasoning:`, `sampling:`, `max_tokens:`, `aliases:` and `mcp:`
-(false: no MCP servers). Tags used by `tools:` live in
+`models:`, `reasoning:`, `sampling:`, `max_tokens:` and `aliases:`. Tags used by `tools:` live in
 `~/.js/tools.yaml`. See [tool-system.md](tool-system.md).
 
 ## Session Resolution

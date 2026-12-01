@@ -427,8 +427,6 @@ async def _run_one_task_async(
 
         registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
                                         tool_aliases=prompt_spec.tool_aliases)
-        if not prompt_spec.reaches_mcp:
-            cfg = replace(cfg, mcp=None)
         if depth >= _depth_cap(parent_context):
             registry = _without_fan_out(registry)
         # Its system prompt opens with where it stands, so the agent's own

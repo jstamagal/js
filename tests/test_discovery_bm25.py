@@ -115,7 +115,7 @@ def test_mcp_input_schema_is_searched(tmp_path):
     async def drive():
         server = MCPServer('Ops', 'ops', 'stdio', command='unused')
         host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=Client)
-        surface = build_default_registry().select([]).lazy_surface(tmp_path, mcp_host=host)
+        surface = build_default_registry().select(["shell:ban"]).lazy_surface(tmp_path, mcp_host=host)
         results = json.loads(await surface.discover_async(query='frankfurt', kind='mcp'))['results']
         assert [row['id'] for row in results] == ['mcp:ops__ship']
         error = surface.dispatch_registry().unavailable_error('ops__ship')

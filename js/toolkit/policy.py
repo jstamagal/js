@@ -219,9 +219,19 @@ def resolve(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Decision, ...
 
 
 def unmatched(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Rule, ...]:
-    """The rules whose exact noun names no tool at all."""
-    return tuple(rule for rule in rules if rule.entry.noun != "tag" and not rule.entry.is_glob
+    """The rules whose exact noun names no tool at all; `mcp` names the MCP servers."""
+    return tuple(rule for rule in rules if rule.entry.noun not in ("tag", "mcp") and not rule.entry.is_glob
                  and not any(rule.matches(tool) for tool in tools))
+
+
+def mcp_allowed(rules: Sequence[Rule]) -> bool:
+    """Whether the MCP_SERVERS servers reach the agent: an `mcp` entry, else
+    the first glob matching `mcp`, decides; nothing naming it allows them.
+    An empty chain is an agent with no tools, and gets none."""
+    leaves = [rule for rule in rules if rule.entry.noun != "tag"]
+    rule = next((rule for rule in leaves if rule.entry.noun == "mcp"), None) or next(
+        (rule for rule in leaves if rule.entry.is_glob and fnmatchcase("mcp", rule.entry.noun)), None)
+    return rule.entry.modifier != "ban" if rule is not None else bool(rules)
 
 
 def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule], agent_id: str | None = None) -> None:
@@ -236,6 +246,7 @@ class Selection:
     eager: frozenset[str]
     lazy: frozenset[str]
     decisions: tuple[Decision, ...]
+    mcp: bool = True
 
 
 def select(
@@ -255,6 +266,7 @@ def select(
         eager=frozenset(d.tool.name for d in decisions if d.modifier == "eager"),
         lazy=frozenset(d.tool.name for d in decisions if d.modifier == "lazy"),
         decisions=decisions,
+        mcp=mcp_allowed(rules),
     )
 
 
