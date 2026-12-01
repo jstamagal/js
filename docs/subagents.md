@@ -14,9 +14,13 @@ declaring `tools:` (`noun:modifier` entries, see
 `reasoning:` and `max_tokens:`.
 
 `description:` is one line on what job the agent suits. The `task` tool's
-description lists every agent that has one (`registry.agent_catalog`), and
+description lists every agent that has one (`registry.described_agents`), and
 `js --list-agents` prints it beside the name; an agent without one is not
-offered for delegated work.
+offered for delegated work. With `SUBAGENT_AGENTS_DIR` naming a directory of
+the agent roots that holds agents (e.g. `subagents` for
+`etc/agents/subagents/`), the list is every agent in it instead, by its name
+within it (`coder` for `subagents:coder`), described or not, and a `task`
+call's `agent_id` that is such a name runs that agent.
 
 ## Generic `task`
 

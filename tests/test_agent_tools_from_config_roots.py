@@ -525,3 +525,79 @@ def test_an_unlistable_symlinked_agent_target_stays_a_tool_silently(tmp_path, mo
 
     assert names == ["research"] and tools == {"research"}
     assert capsys.readouterr().err == ""
+
+
+def _bucket_root(tmp_path: Path) -> Path:
+    root = tmp_path / "agents"
+    _agent_dir(root, "reviewer")
+    (root / "reviewer" / "agent.yaml").write_text("description: Reviews a change.\n", encoding="utf-8")
+    _agent_dir(root, "subagents/coder")
+    (root / "subagents" / "coder" / "agent.yaml").write_text("description: Writes code.\n", encoding="utf-8")
+    _agent_dir(root, "subagents/triage")
+    _agent_dir(root, "subagents/worker")
+    _agent_dir(root, "subagents/research/deep")
+    return root
+
+
+def _offered(root: Path, agents_dir: str | None) -> tuple[tuple[str, str], ...]:
+    from js.toolkit.registry import _agent_directories, described_agents
+
+    return described_agents(_agent_directories(root), agents_dir)
+
+
+def test_agents_dir_offers_only_its_agents_by_short_name(tmp_path):
+    root = _bucket_root(tmp_path)
+
+    assert _offered(root, "subagents") == (
+        ("coder", "Writes code."), ("research:deep", ""), ("triage", ""), ("worker", ""))
+
+
+def test_agents_dir_unset_or_without_agents_offers_described_agents(tmp_path):
+    root = _bucket_root(tmp_path)
+    (root / "empty").mkdir()
+    for agents_dir in ("", None, "empty", "missing"):
+        assert _offered(root, agents_dir) == (("reviewer", "Reviews a change."), ("subagents:coder", "Writes code."))
+
+
+def test_agents_dir_setting_reaches_the_task_description(tmp_path):
+    from js import turn_settings
+
+    root = _bucket_root(tmp_path)
+    assert turn_settings.project({"SUBAGENT_AGENTS_DIR": "subagents"})["subagent_agents_dir"] == "subagents"
+    assert turn_settings.project({})["subagent_agents_dir"] is None
+
+    cfg = SimpleNamespace(prompt_roots=(root,), lock_subagent_model=False, subagent_agents_dir="subagents")
+    bucketed = run_assembly.registry_for(cfg).resolve("task").description
+    plain = run_assembly.registry_for(_cfg((root,))).resolve("task").description
+
+    assert "triage" in bucketed and "triage" not in plain
+
+
+def _task_agent(root: Path, agents_dir: str | None, **args) -> str:
+    async def worker(idx, total, item, context, cfg, tools, agent_id, *rest):
+        return agent_id
+
+    registry = registry_for_roots((root,))
+    ctx = ToolContext()
+    ctx.config = _cfg((root,))
+    ctx.subagent_agents_dir = agents_dir
+    ctx.subagent_agent = "worker"
+    ctx.subagent_assembly = subagents.SubagentAssembly(
+        registry_factory=lambda *a, **kw: registry, worker=worker)
+    return asyncio.run(subagents.dispatch_fan_out_async(registry.resolve("task"), {"tasks": ["test"], **args}, ctx))
+
+
+def test_agents_dir_resolves_a_short_agent_id(tmp_path):
+    root = _bucket_root(tmp_path)
+
+    assert _task_agent(root, "subagents", agent_id="coder") == "subagents:coder"
+    assert _task_agent(root, "subagents", agent_id="subagents:coder") == "subagents:coder"
+    assert _task_agent(root, "subagents", agent_id="reviewer") == "reviewer"
+    assert _task_agent(root, "subagents", agent_id="research:deep") == "subagents:research:deep"
+    assert _task_agent(root, None, agent_id="coder") == "coder"
+
+
+def test_agents_dir_leaves_the_default_agent_alone(tmp_path):
+    root = _bucket_root(tmp_path)
+
+    assert _task_agent(root, "subagents") == "worker"

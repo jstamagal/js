@@ -203,8 +203,8 @@ def _changed_provider_key(keys: list[str]) -> bool:
     return any(key in {"PROVIDER", "BASE_URL", "API_KEY"} for key in keys)
 
 
-def _changed_lock_subagent_model_key(keys: list[str]) -> bool:
-    return "SUBAGENT_MODEL_LOCK" in keys
+def _changed_registry_key(keys: list[str]) -> bool:
+    return any(key in {"SUBAGENT_MODEL_LOCK", "SUBAGENT_AGENTS_DIR"} for key in keys)
 
 
 def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: Config) -> str | None:
@@ -221,7 +221,7 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
                 record_model_switch(session, stamp=stamp, previous=previous)
     if _changed_provider_key(keys):
         repl_state.sync_provider_from_live_settings(state, keys)
-    if _changed_lock_subagent_model_key(keys):
+    if _changed_registry_key(keys):
         repl_state.sync_tool_registry_from_live_settings(cfg, state)
     if "BANNER" in keys:
         msgs.set_banner(str(settings.knob(state.settings, "BANNER")))

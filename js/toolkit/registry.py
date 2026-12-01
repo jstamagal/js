@@ -638,12 +638,20 @@ def _agent_directories(prompts_root: Path | Sequence[Path]) -> dict[str, Path]:
 NOT_DELEGATED = frozenset({"chat", "benchmark", "stage"})
 
 
-def described_agents(by_id: dict[str, Path]) -> tuple[tuple[str, str], ...]:
-    """(agent id, description) of every agent whose agent.yaml describes it
-    and whose kind is not one of `NOT_DELEGATED`, sorted by id: the agents
-    the task tool offers for delegated work (`agent_catalog.about`)."""
+def described_agents(by_id: dict[str, Path], agents_dir: str = "") -> tuple[tuple[str, str], ...]:
+    """(agent id, description) of the agents the task tool offers for
+    delegated work, sorted by id (`agent_catalog.about`). With
+    ``agents_dir`` (SUBAGENT_AGENTS_DIR, `subagents.bucket`) naming a
+    directory that holds agents, every agent under it, by its id within it,
+    and "" for one its agent.yaml does not describe. Otherwise every agent
+    whose agent.yaml describes it and whose kind is not one of
+    `NOT_DELEGATED`."""
     from .. import agent_catalog  # agent_catalog reads this registry
 
+    prefix = f"{agents_dir}:"
+    if agents_dir and (bucket := sorted((agent_id.removeprefix(prefix), directory)
+                                        for agent_id, directory in by_id.items() if agent_id.startswith(prefix))):
+        return tuple((name, agent_catalog.about(directory)[0]) for name, directory in bucket)
     about = ((agent_id, *agent_catalog.about(directory)) for agent_id, directory in by_id.items())
     return tuple(sorted((agent_id, text) for agent_id, text, kind in about if text and kind not in NOT_DELEGATED))
 
@@ -692,13 +700,14 @@ def _rendered_description(description: str, present: frozenset[str], tool: str) 
 
 
 @cache
-def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...]) -> ToolRegistry:
-    return build_default_registry(prompt_roots or None, flags=flags)
+def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...], agents_dir: str) -> ToolRegistry:
+    return build_default_registry(prompt_roots or None, flags=flags, agents_dir=agents_dir)
 
 
 def registry_for_roots(
     prompt_roots: Sequence[Path] | None,
     flags: tuple[str, ...] = ("model_override",),
+    agents_dir: Any = "",
 ) -> ToolRegistry:
     """Registry for one config's prompt roots, built once per distinct root set.
 
@@ -710,9 +719,10 @@ def registry_for_roots(
     "tool selector 'reviewer' matched no tool; ignoring".
 
     Building is not free — it walks every root and reads every description file — so
-    results are cached on the exact inputs that determine them.
+    results are cached on the exact inputs that determine them, SUBAGENT_AGENTS_DIR
+    (``agents_dir``) among them.
     """
-    return _cached_registry(tuple(prompt_roots or ()), tuple(flags))
+    return _cached_registry(tuple(prompt_roots or ()), tuple(flags), subagents.bucket(agents_dir))
 
 
 def _swarm_tools() -> tuple[Tool, ...]:
@@ -726,8 +736,10 @@ def build_default_registry(
     flags: tuple[str, ...] = ("model_override",),
     *,
     suites: Sequence[tuple[str, Sequence[Tool]]] | None = None,
+    agents_dir: Any = "",
 ) -> ToolRegistry:
-    """Assemble the supplied suites and agent roots, using the stock surface by default."""
+    """Assemble the supplied suites and agent roots, using the stock surface by
+    default. ``agents_dir`` is SUBAGENT_AGENTS_DIR (`described_agents`)."""
     roots = _default_prompts_root() if prompts_root is None else prompts_root
     by_id = _agent_directories(roots)
     if suites is None:
@@ -739,7 +751,7 @@ def build_default_registry(
             ("jev", jev.tools()),
             ("terminal", terminal.tools()),
             ("browser", browser.tools()),
-            ("meta", plan.tools() + skill.tools() + subagents.tools(flags, agents=described_agents(by_id))),
+            ("meta", plan.tools() + skill.tools() + subagents.tools(flags, agents=described_agents(by_id, subagents.bucket(agents_dir)))),
             ("wiki", wiki.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),

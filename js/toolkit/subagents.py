@@ -796,7 +796,8 @@ def _prepare_fan_out(
     parent_cfg = context.config or config_factory(save_session=True, chat_kind="task")
     # The registry the new subagents select from. Their task and agent tools
     # offer no model or reasoning: only the main agent's do (`offers_model`).
-    full_registry = registry_factory(getattr(parent_cfg, "prompt_roots", None), flags=())
+    full_registry = registry_factory(getattr(parent_cfg, "prompt_roots", None), flags=(),
+                                     agents_dir=getattr(context, "subagent_agents_dir", None))
     total = len(normalized_items)
     limit = _subagent_worker_cap(context)
     fan_out = _FanOut()
@@ -836,6 +837,28 @@ def default_agent(context: ToolContext) -> str:
     if not isinstance(raw, str):
         raw = _settings.default_value("SUBAGENT_AGENT")
     return str(raw or "").strip()
+
+
+def bucket(raw: Any) -> str:
+    """SUBAGENT_AGENTS_DIR as an agent id prefix: `subagents` or `a/b` as
+    `a:b`; "" when unset."""
+    return str(raw or "").strip().strip("/").replace("/", ":")
+
+
+def _in_bucket(agent_id: str, context: ToolContext) -> str:
+    """``agent_id`` as a task call means it: a name of an agent within the
+    SUBAGENT_AGENTS_DIR directory (`coder`, `group:leaf`) is that agent's
+    full id; any other id is itself."""
+    prefix = bucket(getattr(context, "subagent_agents_dir", None))
+    if not prefix or not agent_id:
+        return agent_id
+    full = f"{prefix}:{agent_id}"
+    roots = tuple(getattr(context.config, "prompt_roots", None) or ()) or None
+    try:
+        found = paths.agent_dirs(full, roots)
+    except ValueError:
+        return agent_id
+    return full if len(found) == 1 and found[0].is_dir() else agent_id
 
 
 def offers_model(context: ToolContext) -> bool:
@@ -1126,7 +1149,10 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
             return _kill_reply(answer)
         task_jobs.wait(answer.target, _wait_limit(timeout))
         return _wait_reply(answer, detail=_flag(detail))
-    agent_id = str(agent_id or "").strip() or default_agent(context)
+    agent_id = str(agent_id or "").strip()
+    if launch == "task":
+        agent_id = _in_bucket(agent_id, context)
+    agent_id = agent_id or default_agent(context)
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
     error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind, labels)
@@ -1202,7 +1228,10 @@ async def task_async(
             async with nullcontext() if answer.target.future.done() else subagent_gate.lend_slot():
                 await task_jobs.wait_async(answer.target, limit)
         return _wait_reply(answer, detail=_flag(detail))
-    agent_id = str(agent_id or "").strip() or default_agent(context)
+    agent_id = str(agent_id or "").strip()
+    if launch == "task":
+        agent_id = _in_bucket(agent_id, context)
+    agent_id = agent_id or default_agent(context)
     in_background = _in_background(background, context)
     kind = "background" if in_background else launch
     error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind, labels)
@@ -1332,14 +1361,14 @@ def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
     """The task description's list of the agents for delegated work."""
     if not agents:
         return "No agent has a description; leave `agent_id` unset."
-    return "\n".join(f"- `{agent_id}`: {text}" for agent_id, text in agents)
+    return "\n".join(f"- `{agent_id}`: {text}" if text else f"- `{agent_id}`" for agent_id, text in agents)
 
 
 def tools(flags: tuple[str, ...] = ("model_override",),
           agents: tuple[tuple[str, str], ...] = ()) -> tuple[Tool, ...]:
     """The task tool. ``agents`` is (agent id, description) of each agent
-    whose agent.yaml describes it (`registry.described_agents`), listed in its
-    description as the agents for delegated work."""
+    for delegated work (`registry.described_agents`), listed in its
+    description; an agent with no description is listed by id alone."""
     text = snippets.substitute(load_description("task", flags=flags), {"AGENT_LIST": _agent_list(agents)})
     return (
         Tool(

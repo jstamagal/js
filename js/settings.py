@@ -378,6 +378,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
                 empty=EMPTY_NONE, group="compaction"),
     # --- subagents ---
     SettingSpec("SUBAGENT_AGENT", "str", group="subagents"),
+    SettingSpec("SUBAGENT_AGENTS_DIR", "str",
+                empty=EMPTY_NONE, group="subagents"),
     SettingSpec("SUBAGENT_INHERIT_MODEL", "bool",
                 empty=EMPTY_OFF, group="subagents"),
     SettingSpec("SUBAGENT_MODEL_LOCK", "bool",

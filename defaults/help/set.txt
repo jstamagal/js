@@ -539,6 +539,12 @@ SUBAGENT_AGENT
     Agent a task call runs when it names no agent_id. Stock: worker, a lean
     agent for one delegated job.
 
+SUBAGENT_AGENTS_DIR
+    Directory of the agent roots holding the agents for delegated work, e.g.
+    subagents. When it holds agents, the task tool lists only those, by
+    their name within it, and a task agent_id that names one of them runs
+    it. Empty: the task tool lists every agent with a description.
+
 SUBAGENT_INHERIT_MODEL
     Which model a subagent runs on when the task call names none. off: its
     agent.yaml model: when it names one, else the model of the agent that

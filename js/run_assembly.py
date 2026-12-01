@@ -98,7 +98,8 @@ class SettledRun:
 
 def registry_for(cfg: Any) -> Any:
     """Every tool ``cfg``'s agent roots and tool policy offer."""
-    return registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
+    return registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg),
+                              agents_dir=getattr(cfg, "subagent_agents_dir", None))
 
 
 def check_effort(raw: str) -> tuple[str | None, str | None]:

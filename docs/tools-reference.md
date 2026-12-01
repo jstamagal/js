@@ -582,7 +582,8 @@ Parameters:
 - `tasks`: list of strings; required to start workers
 - `agent_id`: worker agent id; without it the call runs `SUBAGENT_AGENT`
   (stock `worker`). The description lists the agents whose `agent.yaml` has a
-  `description:`
+  `description:`, or, with `SUBAGENT_AGENTS_DIR` set, the agents of that
+  directory by their name within it, which `agent_id` then accepts
 - `session_id`: optional child session id
 - `model`, `reasoning`: optional model and effort for the workers and what
   they start; only on the main agent's tool, and absent when

@@ -37,7 +37,10 @@ prose of a task.
 
 The tool's description lists the agents whose `agent.yaml` has a
 `description:` (`js/agent_catalog.py`, which `--list-agents` and `--verify`
-read too); `agent_id` is still a plain string. An unknown id returns
+read too); `agent_id` is still a plain string. With `SUBAGENT_AGENTS_DIR`
+naming a directory of the agent roots that holds agents (e.g. `subagents`),
+it lists those agents instead, by their name within it, and `agent_id` takes
+that name. An unknown id returns
 `ERROR could not load agent 'NAME': unknown agent 'NAME'; searched <paths>`
 before anything starts. Separately, every agent in the roots is also a
 direct tool named after it (`:` becomes `__`, so `relay:critic` is
@@ -237,6 +240,7 @@ job id `/jobs` shows.
 | Setting | Default | Effect |
 |---|---|---|
 | `SUBAGENT_AGENT` | worker | the agent a call with no `agent_id` runs |
+| `SUBAGENT_AGENTS_DIR` | (empty) | directory of the agent roots whose agents the task tool lists, by short name |
 | `SUBAGENT_DEPTH_MAX` | 2 | deepest worker level |
 | `SUBAGENT_TREE_MAX` | 12 | subagents in one tree (one main-agent call and all below it) |
 | `SUBAGENT_CHILDREN_MAX` | 2 | subagents one subagent starts over its run |
