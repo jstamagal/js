@@ -246,6 +246,8 @@ class ModelCaller:
                     continue
                 return reply
             except ai.ProviderAPIError as e:
+                # Reply text the failed attempt already put on the screen.
+                partial_shown = self._sink.shown
                 # Finish any partially streamed text before we retry or abort,
                 # so the next attempt's output starts on its own line.
                 self._sink.close()
@@ -315,6 +317,11 @@ class ModelCaller:
                         self._fail(e, retryable=True)
                         raise
                     delay = wait if wait is not None else _backoff(transport_retries, limits.retry)
+                    if partial_shown:
+                        # Printed text cannot be taken back: say that the cut
+                        # reply above is dropped, so the retry's full reply
+                        # under it does not read as a second answer.
+                        stream_transport.say_or_print_for_caller(1, msgs.RETRY_DROPS_PARTIAL_REPLY.said())
                     transport_retries += 1
                     await retry.wait(transport_retries, limits.retry, delay, e)
                 else:

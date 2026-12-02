@@ -1270,6 +1270,7 @@ THINKING_TURN_RESTARTED = Message(
 MAX_OUTPUT_RESUMING = Message("Reply hit its output cap; asking the model to resume, {n} of {limit}.")
 RETRY_WAIT = Message("Retry {n}/{of} in {seconds:.1f}s: {failure}")
 RETRY_GAVE_UP = Message("Gave up after {n} retries: {failure}")
+RETRY_DROPS_PARTIAL_REPLY = Message("The reply above was cut off mid-stream and is dropped; the retry's reply follows.")
 RETRY_COUNTDOWN = Message("Retry {n}/{of} in {seconds:.0f}s")
 FIRST_BYTE_COUNTER = Message("Waiting for first byte {waited}")
 STEERED = Message("Steered.")
