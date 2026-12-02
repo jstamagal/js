@@ -87,6 +87,8 @@ def resolve_wire(provider_id: str | None, *, base_url: str | None = None, model_
     provider_name = canonical_id or ""
     sdk_provider_name = sdk if provider_id is not None else ""
     explicit_provider = provider_id is not None
+    # A login that is another key to a known provider behaves as that provider.
+    kind = provider.kind_id if provider is not None else provider_name
     operator_endpoint = provider is not None and (provider.local or not provider.established)
     return Wire(
         provider=provider,
@@ -97,7 +99,7 @@ def resolve_wire(provider_id: str | None, *, base_url: str | None = None, model_
         explicit_provider=explicit_provider,
         provider_name=provider_name,
         sdk_provider_name=sdk_provider_name,
-        anthropic=sdk_provider_name == "anthropic" or provider_name == "anthropic",
+        anthropic=sdk_provider_name == "anthropic" or kind == "anthropic",
         responses=responses,
         chat_completions=sdk == "openai" and not responses,
         reasoning_content=(operator_endpoint or transport == "custom_openai"
@@ -106,9 +108,9 @@ def resolve_wire(provider_id: str | None, *, base_url: str | None = None, model_
         # model is a DeepSeek model: `nvidia/deepseek-ai/deepseek-v4-pro-0813`
         # is one hosted elsewhere, and DeepSeek's private extras there are a 400.
         # With no provider the model id is the only signal there is.
-        deepseek=provider_name == "deepseek" or sdk_provider_name == "deepseek" or (
+        deepseek=kind == "deepseek" or sdk_provider_name == "deepseek" or (
             not explicit_provider and "deepseek" in model_id.lower()),
-        minimax=provider_name == "minimax",
+        minimax=kind == "minimax",
     )
 
 

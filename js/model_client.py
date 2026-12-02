@@ -515,6 +515,13 @@ async def _stream_async(
     )
 
 
+def _provider_kind(provider_id: str | None) -> str | None:
+    """The provider a request is really going to: a login named `go01` that
+    is another opencode-go key answers `opencode-go`."""
+    provider = providers.get_provider(provider_id)
+    return provider.kind_id if provider is not None else providers.normalize_provider_id(provider_id)
+
+
 async def stream_model_async(
     *,
     model_id: str,
@@ -551,8 +558,8 @@ async def stream_model_async(
     """
     try:
         factory = _model_factory.get() or resolve_model
-        if (providers.normalize_provider_id(provider_id) or "") in request_params.OPENCODE_GO_PROVIDERS:
-            session_header = {request_params.OPENCODE_SESSION_HEADER: cache_key or f"js-{uuid.uuid4().hex}"}
+        if request_params.is_opencode_go(_provider_kind(provider_id), provider_base_url):
+            session_header = request_params.opencode_go_headers(cache_key, f"js-{uuid.uuid4().hex}")
             if factory is resolve_model:
                 factory = partial(resolve_model, request_defaults=session_header)
             else:

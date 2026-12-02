@@ -13,7 +13,7 @@ import time
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import modelsdotdev
@@ -59,10 +59,19 @@ class ProviderDef:
     # login at 127.0.0.1 on a box where nothing is listening there.
     local: bool = False
     env_key_routes_prefix: bool = False
+    # The provider this one is another login to, under its own name: `go01`
+    # and `go02` for two opencode-go keys. None for a provider that is itself.
+    kind: str | None = None
 
     @property
     def effective_sdk_provider_id(self) -> str | None:
         return self.sdk_provider_id or self.id
+
+    @property
+    def kind_id(self) -> str:
+        """The provider this really is, whatever the login is called. Behavior
+        that belongs to a provider keys on this, not on `id`."""
+        return self.kind or self.id
 
     def default_effort(self, settings: dict | None = None) -> str | None:
         """The provider default when the run supplies no EFFORT."""
@@ -593,18 +602,40 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
     SDK shape picks the transport; the stored base URL and key are defaults, so
     explicit /set or env values still win. A missing or corrupt login store
     reads as no logins (``logins.load_logins``).
+
+    A login that is another key to a known provider (its stored shape names
+    one, or its base URL is that provider's own endpoint) is that provider
+    under the login's name: same headers, effort default and request behavior,
+    with the login's own URL and key and none of the provider's environment
+    variables, so two keys never borrow each other's.
     """
 
     login = _logins.load_logins().get(provider_id)
     if login is None:
         return None
     sdk = (login.sdk_provider_id or "openai").strip().lower()
+    shape = _login_shape(login, sdk)
+    if shape is not None:
+        return replace(
+            shape,
+            id=provider_id,
+            display_name=provider_id,
+            sdk_provider_id=sdk,
+            default_base_url=login.provider_base_url or shape.default_base_url,
+            default_api_key=login.provider_api_key,
+            default_model=None,
+            api_key_env=(),
+            base_url_env=(),
+            model_env=(),
+            aliases=(),
+            requires_api_key=False,
+            env_key_routes_prefix=False,
+            # Still an operator's own login: its chat history replays
+            # `reasoning_content`, as every saved login's always has.
+            established=False,
+            kind=shape.kind_id,
+        )
     transport: Transport = "custom_anthropic" if sdk == "anthropic" else "custom_openai"
-    shape_id = getattr(login, "shape_provider_id", None)
-    if shape_id:
-        shape = _builtin_by_id().get(normalize_provider_id(shape_id) or shape_id)
-        if shape is not None:
-            transport = shape.transport
     return _p(
         provider_id,
         provider_id,
@@ -615,6 +646,29 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
         established=False,
         requires_api_key=False,
     )
+
+
+def _login_shape(login: Any, sdk: str) -> ProviderDef | None:
+    """The known provider a saved login is another key to: the shape it was
+    stored with, else the one provider whose own endpoint its base URL is."""
+    builtin = _builtin_by_id()
+    catalog = {p.id: p for p in _dynamic_login_providers()}
+    shape_id = getattr(login, "shape_provider_id", None)
+    if shape_id:
+        shape_id = normalize_provider_id(shape_id) or shape_id
+        return builtin.get(shape_id) or catalog.get(shape_id)
+    base = (login.provider_base_url or "").rstrip("/")
+    if not base:
+        return None
+    # js's own providers first, so a catalog entry on the same URL cannot make
+    # a login ambiguous.
+    for known in (builtin.values(), catalog.values()):
+        matches = [p for p in known
+                   if not p.local and p.default_base_url and p.default_base_url.rstrip("/") == base
+                   and (p.effective_sdk_provider_id or "openai") == sdk]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+    return None
 
 
 def get_provider(provider_id: str | None) -> ProviderDef | None:

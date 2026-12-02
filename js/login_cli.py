@@ -83,6 +83,8 @@ def _dialect_map(provider_id: str) -> dict[str, str]:
     except Exception:  # noqa: BLE001 - annotation is cosmetic; never block login
         return {}
     canonical = providers.normalize_provider_id(provider_id) or provider_id
+    provider = providers.get_provider(canonical)
+    canonical = provider.kind_id if provider is not None else canonical
     candidates = {canonical}
     if canonical.startswith("opencode"):
         candidates |= {"opencode", "opencode-go"}

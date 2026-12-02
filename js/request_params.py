@@ -269,15 +269,47 @@ _CACHE_KEY_HOSTS = frozenset({"api.openai.com", "api.deepseek.com"})
 _CACHE_KEY_VENDORS = frozenset({"openai", "openai-completions", "openai-responses", "deepseek"})
 
 
-# opencode-go routes and caches by conversation, keyed on this header. Its
-# Anthropic endpoint refuses a request without it: 400 MissingSessionID,
-# "Request is missing x-opencode-session and cannot be routed efficiently".
-# A request with no session key (a session-less run, a compaction summary)
-# gets a one-off id.
+# opencode-go routes and caches by conversation, keyed on this header. Both of
+# its endpoints refuse a request without it: 400 "Request is missing
+# x-opencode-session and cannot be routed efficiently". It also asks a client to
+# name itself in User-Agent rather than send the SDK's. A request with no
+# session key (a session-less run, a compaction summary) gets a one-off id.
 OPENCODE_GO_PROVIDERS = frozenset({"opencode-go", "opencode-go-anthropic"})
 
 
 OPENCODE_SESSION_HEADER = "x-opencode-session"
+
+
+# Where opencode-go answers. A login can carry any name (`go01`, `go02` for two
+# keys), so the endpoint is what says a request is going to opencode-go.
+_OPENCODE_GO_HOST = "opencode.ai"
+_OPENCODE_GO_PATHS = ("/zen/go", "/inference/go")
+
+
+def is_opencode_go(provider_id: str | None, base_url: str | None) -> bool:
+    """Is this request going to opencode-go, under whatever name the login has?"""
+    if (provider_id or "") in OPENCODE_GO_PROVIDERS:
+        return True
+    if not base_url:
+        return False
+    try:
+        parts = urlsplit(base_url)
+    except ValueError:
+        return False
+    path = parts.path.rstrip("/")
+    return ((parts.hostname or "").lower() == _OPENCODE_GO_HOST
+            and any(path == p or path.startswith(p + "/") for p in _OPENCODE_GO_PATHS))
+
+
+def opencode_go_headers(cache_key: str | None, session_id: str) -> dict[str, str]:
+    """The per-request headers opencode-go asks of a client: a stable session id
+    per conversation, and a User-Agent naming js."""
+    try:
+        from importlib.metadata import version
+        agent = f"js/{version('js')}"
+    except Exception:
+        agent = "js"
+    return {OPENCODE_SESSION_HEADER: cache_key or session_id, "User-Agent": agent}
 
 
 def accepts_prompt_cache_key(

@@ -197,6 +197,19 @@ provider_api_key = "..."
 (`custom_openai`, `custom_responses`, `custom_anthropic`, `cliproxyapi`). It
 has `established=False` and `requires_api_key=False`.
 
+A login that is another key to a known provider is that provider under the
+login's name (`go01`, `go02` for two opencode-go keys). It counts as one when
+its `shape_provider_id` names the provider, or, with no shape, when its base
+URL is exactly one provider's own endpoint (builtins first). It gets the
+provider's whole `ProviderDef` with `kind` set to the provider's id, its own
+URL and key, and none of the provider's environment variables, so two keys
+never borrow each other's. It keeps `established=False`.
+`ProviderDef.kind_id` (`kind or id`) is what provider-specific behavior keys
+on: the deepseek, minimax and anthropic wire flags, catalog model limits, and
+the opencode-go headers. opencode-go also counts by host: any request to
+`opencode.ai` under `/zen/go` or `/inference/go` carries `x-opencode-session`
+(the session's cache key) and `User-Agent: js/<version>`.
+
 ### Commands
 
 | Command | Effect |

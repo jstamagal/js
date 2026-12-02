@@ -256,6 +256,9 @@ def _provider_candidates(provider_id: str | None, *, include_sdk: bool = True) -
         if include_sdk and provider is not None and provider.effective_sdk_provider_id:
             candidates.append(provider.effective_sdk_provider_id)
         candidates.append(normalized)
+        # A login that is another key to a catalog provider has its models.
+        if provider is not None and provider.kind:
+            candidates.append(provider.kind)
     seen: set[str] = set()
     ordered: list[str] = []
     for item in candidates:
