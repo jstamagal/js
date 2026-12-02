@@ -72,7 +72,7 @@ def test_closed_sets_and_numeric_bounds_match_handler_contracts():
         "markdown", "text", "html", "links", "original", "assets", "cookies",
     }
     assert set(properties["terminal_session"]["action"]["enum"]) == {
-        "start", "send", "look", "stop", "list",
+        "start", "send", "look", "resize", "stop", "list",
     }
     assert set(properties["wiki_write"]["kind"]["enum"]) == {
         "source", "entity", "concept", "synthesis",
@@ -83,7 +83,7 @@ def test_closed_sets_and_numeric_bounds_match_handler_contracts():
     assert (properties["exa_search"]["num"]["minimum"], properties["exa_search"]["num"]["maximum"]) == (1, 100)
     assert properties["exa_search"]["text_chars"]["minimum"] == 100
     assert properties["docs_search"]["tokens"]["minimum"] == 500
-    assert (properties["terminal_session"]["wait_ms"]["minimum"], properties["terminal_session"]["wait_ms"]["maximum"]) == (0, 10_000)
+    assert (properties["terminal_session"]["wait_ms"]["minimum"], properties["terminal_session"]["wait_ms"]["maximum"]) == (0, 120_000)
     assert (properties["terminal_session"]["cols"]["minimum"], properties["terminal_session"]["cols"]["maximum"]) == (1, 400)
     assert (properties["terminal_session"]["rows"]["minimum"], properties["terminal_session"]["rows"]["maximum"]) == (1, 200)
     assert (properties["terminal_snapshot"]["wait_ms"]["minimum"], properties["terminal_snapshot"]["wait_ms"]["maximum"]) == (0, 10_000)

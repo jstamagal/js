@@ -114,12 +114,46 @@ def _render_lines(screen: Any) -> list[str]:
     return [line.rstrip() for line in screen.display]
 
 
+_HIGHLIGHTS_MAX = 40
+
+
+def _highlighted(screen: Any) -> list[dict[str, Any]]:
+    """Runs of text drawn in reverse video or on a coloured background: the
+    selected item of a menu, list or dialog, which plain lines cannot show."""
+    runs: list[dict[str, Any]] = []
+    for y in range(screen.lines):
+        row = screen.buffer[y]
+        x = 0
+        while x < screen.columns:
+            char = row[x]
+            mark = (char.reverse, char.bg) if char.reverse or char.bg != "default" else None
+            if mark is None:
+                x += 1
+                continue
+            start = x
+            while x < screen.columns and (row[x].reverse, row[x].bg) == mark:
+                x += 1
+            text = "".join(row[col].data for col in range(start, x)).strip()
+            # Whole-width bars (a status line, a dialog's backdrop) are layout, not a selection.
+            if text and x - start < screen.columns:
+                runs.append({"row": y, "col": start, "text": text})
+                if len(runs) >= _HIGHLIGHTS_MAX:
+                    return runs
+    return runs
+
+
 def _report(payload: dict[str, Any], context: ToolContext) -> str:
     return truncate(json.dumps(payload, indent=2), context)
 
 
+_ALT_SCREEN_MODES = {"47", "1047", "1049"}
+
+
 class _TerminalStream:
-    """Preserve secondary DA queries which pyte treats as primary DA."""
+    """Preserve secondary DA queries which pyte treats as primary DA, and give
+    the screen the alternate buffer pyte lacks: DECSET 1049 (47, 1047) saves
+    the main screen and clears it, DECRST puts it back, so a TUI that exits
+    (vim :q, less, fzf) leaves the shell screen it found."""
 
     def __init__(self, screen: Any) -> None:
         import pyte
@@ -127,6 +161,43 @@ class _TerminalStream:
         self.screen = screen
         self.stream = pyte.Stream(screen)
         self.pending = ""
+        self.saved_main: tuple[dict[int, dict[int, Any]], Any] | None = None
+
+    def _alt_screen(self, enter: bool) -> None:
+        screen = self.screen
+        if enter:
+            if self.saved_main is None:
+                rows = {y: dict(row) for y, row in screen.buffer.items()}
+                self.saved_main = (rows, (screen.cursor.x, screen.cursor.y))
+            screen.erase_in_display(2)
+        elif self.saved_main is not None:
+            rows, (x, y) = self.saved_main
+            self.saved_main = None
+            screen.buffer.clear()
+            for row_index, row in rows.items():
+                if row_index < screen.lines:
+                    screen.buffer[row_index].update(
+                        {col: char for col, char in row.items() if col < screen.columns})
+            screen.cursor_position(min(y, screen.lines - 1) + 1, min(x, screen.columns - 1) + 1)
+        screen.dirty.update(range(screen.lines))
+
+    def _private_mode(self, sequence: str, output: list[str]) -> bool:
+        """Handle a complete ``ESC [ ? Pm h|l``: alternate-screen modes here,
+        the rest passed on to pyte. False when it is not such a sequence."""
+        final = sequence[-1]
+        params = sequence[3:-1]
+        if final not in "hl" or not params or not all(c in "0123456789;" for c in params):
+            return False
+        modes = [mode for mode in params.split(";") if mode]
+        if not any(mode in _ALT_SCREEN_MODES for mode in modes):
+            return False
+        self.stream.feed("".join(output))
+        output.clear()
+        rest = [mode for mode in modes if mode not in _ALT_SCREEN_MODES]
+        self._alt_screen(final == "h")
+        if rest:
+            self.stream.feed(f"\x1b[?{';'.join(rest)}{final}")
+        return True
 
     def feed(self, text: str) -> None:
         output = []
@@ -138,8 +209,14 @@ class _TerminalStream:
                     output.append(char)
                 continue
             self.pending += char
-            if self.pending in {"\x1b[", "\x1b[>"}:
+            if self.pending in {"\x1b[", "\x1b[>", "\x1b[?"}:
                 continue
+            if self.pending.startswith("\x1b[?") and len(self.pending) < 64:
+                if char in "0123456789;":
+                    continue
+                if self._private_mode(self.pending, output):
+                    self.pending = ""
+                    continue
             if self.pending.startswith("\x1b[>"):
                 params = self.pending[3:]
                 if len(params) < 128 and params and all(c in "0123456789;" for c in params):
@@ -221,17 +298,23 @@ def _read_terminal(state: dict[str, Any]) -> None:
             _LIVE_STATES.pop(id(state["child"]), None)
 
 
-def _drain(state: dict[str, Any], wait_ms: int) -> None:
+def _drain(state: dict[str, Any], wait_ms: int, wait_for: re.Pattern[str] | None = None) -> None:
+    """Let output arrive for ``wait_ms``; with ``wait_for``, stop as soon as
+    the screen shows a match."""
     # Only the reader thread touches the PTY or incremental decoder.
     deadline = time.monotonic() + max(0, wait_ms) / 1000.0
     changed = state["changed"]
+
+    def shown() -> bool:
+        return wait_for is not None and bool(wait_for.search("\n".join(_render_lines(state["screen"]))))
+
     with changed:
         generation = state["read_generation"]
         changed.wait_for(
             lambda: state["reader_done"] or state["read_generation"] != generation,
             timeout=0.15,
         )
-        while not state["reader_done"]:
+        while not state["reader_done"] and not shown():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
@@ -239,9 +322,10 @@ def _drain(state: dict[str, Any], wait_ms: int) -> None:
 
 
 def _observe(
-    state: dict[str, Any], session: str, did: str, wait_ms: int, context: ToolContext
+    state: dict[str, Any], session: str, did: str, wait_ms: int, context: ToolContext,
+    wait_for: re.Pattern[str] | None = None,
 ) -> str:
-    _drain(state, wait_ms)
+    _drain(state, wait_ms, wait_for)
     child = state["child"]
     with state["changed"]:
         screen = state["screen"]
@@ -254,6 +338,14 @@ def _observe(
             "cursor": [screen.cursor.y, screen.cursor.x],
             "still_running": child.isalive(),
         }
+        highlighted = _highlighted(screen)
+        if highlighted:
+            payload["highlighted"] = highlighted
+        if state["stream"].saved_main is not None:
+            payload["alternate_screen"] = True
+        if wait_for is not None:
+            payload["wait_for"] = {"pattern": wait_for.pattern, "matched": bool(
+                wait_for.search("\n".join(lines)))}
         previous = state.get("previous_lines")
         if previous is not None:
             changed = sum(1 for before, after in zip(previous, lines, strict=False) if before != after)
@@ -339,6 +431,7 @@ def terminal_session(
     rows: int | None = None,
     context: ToolContext | None = None,
     text: str | None = "",
+    wait_for: str | None = "",
 ) -> str:
     """Start, drive, inspect, stop, or list a persistent PTY session."""
     if context is None:
@@ -354,15 +447,21 @@ def terminal_session(
     command = text_or_default(command)
     keys = text_or_default(keys)
     text = text_or_default(text)
-    wait = min(int_or_default(wait_ms, 700, minimum=0), 10_000)
+    pattern = text_or_default(wait_for)
+    try:
+        wait_re = re.compile(pattern, re.MULTILINE) if pattern else None
+    except re.error as exc:
+        return f"ERROR: wait_for is not a valid regular expression: {exc}"
+    # Waiting for text may take long (a build, an install); a plain wait stays short.
+    wait = min(int_or_default(wait_ms, 700, minimum=0), 120_000 if wait_re else 10_000)
     cols_supplied = cols is not None
     rows_supplied = rows is not None
     width = min(int_or_default(cols, context.terminal_cols, minimum=1), 400)
     height = min(int_or_default(rows, context.terminal_rows, minimum=1), 200)
     sessions = context.terminal_sessions
 
-    if action != "start" and (cols_supplied or rows_supplied):
-        return "ERROR: cols and rows apply only to action=start"
+    if action not in ("start", "resize") and (cols_supplied or rows_supplied):
+        return "ERROR: cols and rows apply only to action=start and action=resize"
 
     if action == "list":
         return _report(
@@ -444,7 +543,7 @@ def terminal_session(
         if old is not None:
             _stop_state(old)
         sessions[session] = replacement
-        return _observe(sessions[session], session, f"started {command}", wait, context)
+        return _observe(sessions[session], session, f"started {command}", wait, context, wait_re)
 
     state = sessions.get(session)
     if state is None:
@@ -461,7 +560,21 @@ def terminal_session(
         return _report({"session": session, "stopped": True}, context)
 
     if action == "look":
-        return _observe(state, session, "looked", wait, context)
+        return _observe(state, session, "looked", wait, context, wait_re)
+
+    if action == "resize":
+        if not (cols_supplied or rows_supplied):
+            return "ERROR: action=resize requires cols, rows or both"
+        if not state["child"].isalive():
+            return f"ERROR: terminal session {session!r} has exited"
+        with state["changed"]:
+            screen = state["screen"]
+            new_cols = width if cols_supplied else screen.columns
+            new_rows = height if rows_supplied else screen.lines
+            screen.resize(new_rows, new_cols)
+            # The PTY's size changes too; the kernel sends the program SIGWINCH.
+            state["child"].setwinsize(new_rows, new_cols)
+        return _observe(state, session, f"resized to {new_cols}x{new_rows}", wait, context, wait_re)
 
     if action == "send":
         if not state["child"].isalive():
@@ -484,9 +597,9 @@ def terminal_session(
                 state["send"](value.encode("utf-8"))
             sent.append(raw_token)
             time.sleep(0.06)
-        return _observe(state, session, f"sent {sent}", wait, context)
+        return _observe(state, session, f"sent {sent}", wait, context, wait_re)
 
-    return f"ERROR: action must be one of start, send, look, stop, list; got {action!r}"
+    return f"ERROR: action must be one of start, send, look, resize, stop, list; got {action!r}"
 
 
 def _draw_screen(
@@ -613,13 +726,14 @@ def tools() -> tuple[Tool, ...]:
             load_description("terminal_session"),
             terminal_session,
             {
-                "action": {"type": "string", "enum": ["start", "send", "look", "stop", "list"]},
+                "action": {"type": "string", "enum": ["start", "send", "look", "resize", "stop", "list"]},
                 "session": {"type": "string", "default": "main"},
                 "command": {"type": "string"},
                 "keys": {"type": "string"},
                 "text": {"type": "string"},
                 "cwd": {"type": "string"},
-                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 10_000, "default": 700},
+                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 120_000, "default": 700},
+                "wait_for": {"type": "string"},
                 "cols": {"type": "integer", "minimum": 1, "maximum": 400},
                 "rows": {"type": "integer", "minimum": 1, "maximum": 200},
             },

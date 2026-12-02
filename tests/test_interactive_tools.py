@@ -81,7 +81,7 @@ def test_registry_exposes_only_canonical_interactive_tool_names():
     browser = registry.resolve("browser_probe")
     assert terminal.required == ("action",)
     assert set(terminal.params) == {
-        "action", "session", "command", "keys", "text", "cwd", "wait_ms", "cols", "rows"
+        "action", "session", "command", "keys", "text", "cwd", "wait_ms", "wait_for", "cols", "rows"
     }
     assert snapshot.required == ()
     assert set(snapshot.params) == {"session", "output_path", "wait_ms"}
@@ -448,7 +448,7 @@ def test_terminal_dimensions_are_rejected_outside_start(tmp_path):
             action="look", session="main", cols=120, rows=50, context=context
         )
 
-        assert result == "ERROR: cols and rows apply only to action=start"
+        assert result == "ERROR: cols and rows apply only to action=start and action=resize"
     finally:
         close_terminal_sessions(context)
 

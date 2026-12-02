@@ -16,9 +16,21 @@ the arrows, `home`, `end`, `pgup`, `pgdn`, `backspace`, `delete`, `ctrl-a` to
 (`alt-x`, `alt-enter`, `alt-left`); a single letter preserves its case.
 Anything else is typed verbatim, and `comma` types a comma. Whitespace inside
 a token is sent as typed. Use `text` for literal text containing commas.
-`cols` and `rows` are accepted with `start` only.
+`cols` and `rows` set the size with `start`; `resize` changes it for a
+running session (the program gets SIGWINCH).
+
+`wait_for` is a regular expression: the call returns as soon as the screen
+matches it, or when `wait_ms` runs out (up to 120000 with `wait_for`, 10000
+without). `^` and `$` match at each screen line. The typed command line is on
+the screen too, so match text the output shows and the command does not
+(`wait_for="^DONE"` for a command that ends `echo DONE`). The result's
+`wait_for.matched` says which.
 
 Each result has the rendered screen, cursor position, and process state.
+`highlighted` lists text drawn in reverse video or on a coloured background
+(the selected item of a menu, list or dialog) with its row and column.
+`alternate_screen` is true while a full-screen program has the alternate
+screen; when it leaves, the screen it covered comes back.
 `lines_changed` and `screen_responded` compare against the previous
 observation: after `send`, change during the wait window after the keys (not
 proof the keys caused it); after `look`, passive change since last time.
