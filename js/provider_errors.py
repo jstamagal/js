@@ -150,7 +150,15 @@ def error_status(exc: BaseException) -> int | None:
     if not isinstance(status, int):
         return None
     if status < 400:
-        return _ERROR_TYPE_STATUS.get(_error_detail(exc).get("type"), status)
+        # The event names its failure by type (Anthropic) or by code (OpenAI
+        # and the proxies that relay an upstream rate limit mid-stream).
+        detail = _error_detail(exc)
+        for table, name in ((_ERROR_TYPE_STATUS, detail.get("type")),
+                            (_ERROR_CODE_STATUS, detail.get("code")),
+                            (_ERROR_CODE_STATUS, getattr(exc, "code", None))):
+            if isinstance(name, str) and name in table:
+                return table[name]
+        return status
     return status
 
 
