@@ -103,6 +103,9 @@ class _ShellJob:
         self.keep_ansi = keep_ansi
         self.cap = cap
         self.delivered = (0, 0)     # bytes of (stdout, stderr) already handed to the model
+        # True once the model has been given the finished result (exit code
+        # and the last of the output). Until then the job is never pruned.
+        self.result_returned = False
 
     def running(self) -> bool:
         return self.process.running()
@@ -111,7 +114,9 @@ class _ShellJob:
 def _register_job(job: _ShellJob) -> None:
     with _JOBS_LOCK:
         _JOBS[job.id] = job
-        finished = [j for j in _JOBS.values() if not j.running()]
+        # Only a job whose finished result the model already has may go: one
+        # that exited on its own behind a handle still holds unread output.
+        finished = [j for j in _JOBS.values() if not j.running() and j.result_returned]
         for stale in finished[:-KEEP_FINISHED_JOBS] if len(finished) > KEEP_FINISHED_JOBS else []:
             _JOBS.pop(stale.id, None)
             _DROPPED[stale.id] = stale.owner
@@ -548,6 +553,7 @@ def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any, *
 def _render_finished(job: _ShellJob, result: CappedProcessResult, description: str | None,
                      allowed: set[str], safe_env: dict[str, str], context: Any, *,
                      since_last: bool, preface: str = "") -> str | ToolOutput:
+    job.result_returned = True
     parts = [preface] if preface else []
     parts += [f'shell={job.shell_path}', f'exit={result.returncode}']
     note = _exit_line(job.command, result.returncode, job.process.stream("stderr").total,
