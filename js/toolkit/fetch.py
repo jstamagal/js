@@ -12,6 +12,7 @@ import re
 import secrets
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
@@ -501,6 +502,29 @@ def _fetch_file_url(
     )
 
 
+# How much of an error response's body the model sees: an API's JSON error
+# (which field, which limit) is short; an HTML error page gets cut here.
+_ERROR_BODY_MAX = 16 * 1024
+
+
+def _http_error_text(exc: urllib.error.HTTPError) -> str:
+    """An HTTP error status as the model reads it: the status, the
+    Retry-After when the server sent one, and the body the server sent with
+    it, which is what says why the request failed."""
+    head = f"ERROR: HTTP {exc.code} {exc.reason or ''}".rstrip()
+    retry_after = exc.headers.get("Retry-After") if exc.headers is not None else None
+    if retry_after:
+        head += f" (Retry-After: {retry_after})"
+    try:
+        raw = exc.read(_ERROR_BODY_MAX + 1) or b""
+    except Exception:  # noqa: BLE001 - the status alone is still worth returning
+        raw = b""
+    body = raw[:_ERROR_BODY_MAX].decode("utf-8", errors="replace").strip()
+    if len(raw) > _ERROR_BODY_MAX:
+        body += f"\n[error body cut at {_ERROR_BODY_MAX} bytes]"
+    return f"{head}\n{body}" if body else f"{head}; the server sent no body"
+
+
 def fetch(
     url: str,
     raw: bool | None = False,
@@ -639,6 +663,8 @@ def fetch(
         return f"ERROR: fetch timed out after {context.fetch_timeout_s} seconds"
     except DownloadError as exc:
         return f"ERROR: {exc}"
+    except urllib.error.HTTPError as exc:
+        return _http_error_text(exc)
     except Exception as exc:  # noqa: BLE001
         return f"ERROR: {type(exc).__name__}: {exc}"
 
