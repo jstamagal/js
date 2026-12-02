@@ -683,65 +683,72 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
     owns_mcp_host = mcp_host is None
     if owns_mcp_host and ceiling is None and getattr(cfg, "mcp", None) is not None and getattr(cfg.mcp, "servers", ()):
         mcp_host = mcp_hosts.MCPHost(cfg.mcp, telemetry=telemetry)
-    # A fresh registry rechecks current policy and aliases while restoring the
-    # session's visibility. Marks survive compaction and process restarts.
-    # A tool that cannot run here is left off the surface the model sees.
-    runnable_registry, left_out = base_registry.runnable(active_context)
-    for name, reason in left_out.items():
-        telemetry.event("tool_unpublished", tool=name, reason=reason)
-    active_registry = runnable_registry.lazy_surface(
-        active_context.cwd, mcp_host=mcp_host, disabled_skills=cfg.skills_disabled,
-        skill_catalog=skill_catalog)
-    active_context.skill_catalog = skill_catalog
-    surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
-                             cwd=active_context.cwd, registry=active_registry)
-    token_state = _prepare_turn_context(active_context, cfg, request, active_registry, event_hooks, approve)
-    turn_approval = active_context.tool_approval
-    turn_status = active_context.turn_status
+    try:
+        # A fresh registry rechecks current policy and aliases while restoring the
+        # session's visibility. Marks survive compaction and process restarts.
+        # A tool that cannot run here is left off the surface the model sees.
+        runnable_registry, left_out = base_registry.runnable(active_context)
+        for name, reason in left_out.items():
+            telemetry.event("tool_unpublished", tool=name, reason=reason)
+        active_registry = runnable_registry.lazy_surface(
+            active_context.cwd, mcp_host=mcp_host, disabled_skills=cfg.skills_disabled,
+            skill_catalog=skill_catalog)
+        active_context.skill_catalog = skill_catalog
+        surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
+                                 cwd=active_context.cwd, registry=active_registry)
+        token_state = _prepare_turn_context(active_context, cfg, request, active_registry, event_hooks, approve)
+        turn_approval = active_context.tool_approval
+        turn_status = active_context.turn_status
 
-    events = TurnEvents(event_hooks, event_sink, telemetry, model=model, provider_id=provider_id)
-    if mcp_host is not None:
-        mcp_host.telemetry = telemetry
-        mcp_host.event_sink = events.emit
-    events.start(len(messages))
+        events = TurnEvents(event_hooks, event_sink, telemetry, model=model, provider_id=provider_id)
+        if mcp_host is not None:
+            mcp_host.telemetry = telemetry
+            mcp_host.event_sink = events.emit
+        events.start(len(messages))
 
-    # TRACE holds for the whole turn: whether it draws its exchanges at all.
-    # Without an override it is the operator's TRACE as the turn starts, when
-    # one is bound, else the turn's own.
-    trace = (trace_override if trace_override is not None
-             else _settings.display_value({"TRACE": cfg.trace}, "TRACE") is True)
-    resolve_window = functools.partial(context_window.resolve_context_window, model, provider_id, request.base_url)
-    if trace:
-        _trace_banner(telemetry, request, active_context, active_registry, resolve_window)
+        # TRACE holds for the whole turn: whether it draws its exchanges at all.
+        # Without an override it is the operator's TRACE as the turn starts, when
+        # one is bound, else the turn's own.
+        trace = (trace_override if trace_override is not None
+                 else _settings.display_value({"TRACE": cfg.trace}, "TRACE") is True)
+        resolve_window = functools.partial(context_window.resolve_context_window, model, provider_id, request.base_url)
+        if trace:
+            _trace_banner(telemetry, request, active_context, active_registry, resolve_window)
 
-    sink = StreamSink(telemetry, turn_status, events, settings=getattr(cfg, "settings", None),
-                      suppress_output=suppress_output)
-    budget = TurnBudget(
-        replace(cfg, model=model, provider_id=provider_id,
-                provider_base_url=request.base_url, provider_api_key=request.api_key),
-        convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
-        emit=events.emit, resolve_window=resolve_window, max_out=request.max_out,
-    )
-    limits = CallLimits.from_settings(getattr(cfg, "settings", None))
-    caller = ModelCaller(
-        request, limits, convo=convo, budget=budget, sink=sink, events=events, telemetry=telemetry,
-        context=active_context, turn_status=turn_status, registry=active_registry,
-        alias=functools.partial(tool_calls.aliased_tool_specs, alias_map=alias_map), mcp_host=mcp_host,
-        call_stats=call_stats, trace=trace, suppress_output=suppress_output,
-    )
-    error_tracker = tool_errors.ToolErrorTracker.from_settings(getattr(cfg, "settings", None))
+        sink = StreamSink(telemetry, turn_status, events, settings=getattr(cfg, "settings", None),
+                          suppress_output=suppress_output)
+        budget = TurnBudget(
+            replace(cfg, model=model, provider_id=provider_id,
+                    provider_base_url=request.base_url, provider_api_key=request.api_key),
+            convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
+            emit=events.emit, resolve_window=resolve_window, max_out=request.max_out,
+        )
+        limits = CallLimits.from_settings(getattr(cfg, "settings", None))
+        caller = ModelCaller(
+            request, limits, convo=convo, budget=budget, sink=sink, events=events, telemetry=telemetry,
+            context=active_context, turn_status=turn_status, registry=active_registry,
+            alias=functools.partial(tool_calls.aliased_tool_specs, alias_map=alias_map), mcp_host=mcp_host,
+            call_stats=call_stats, trace=trace, suppress_output=suppress_output,
+        )
+        error_tracker = tool_errors.ToolErrorTracker.from_settings(getattr(cfg, "settings", None))
 
-    output_token = output.set_sink(output.sink_of(telemetry))
-    net_role_token = stream_transport.set_role(
-        active_context.net_label, agent=cfg.agent_id, status=turn_status, retries=True,
-    )
-    net_output_token = stream_transport.set_output(
-        lambda level, line, fallback: console.emit_event(telemetry, "network", level=level, line=line, fallback=fallback))
-    usage_token = usage_mod.start(usage_mod.Meter(
-        (usage_mod.session_key(getattr(cfg, "session_file", None), active_context),
-         *getattr(active_context, "usage_chain", ())),
-        on_call=events.on_usage,
-    ))
+        output_token = output.set_sink(output.sink_of(telemetry))
+        net_role_token = stream_transport.set_role(
+            active_context.net_label, agent=cfg.agent_id, status=turn_status, retries=True,
+        )
+        net_output_token = stream_transport.set_output(
+            lambda level, line, fallback: console.emit_event(telemetry, "network", level=level, line=line, fallback=fallback))
+        usage_token = usage_mod.start(usage_mod.Meter(
+            (usage_mod.session_key(getattr(cfg, "session_file", None), active_context),
+             *getattr(active_context, "usage_chain", ())),
+            on_call=events.on_usage,
+        ))
+    except BaseException:
+        # Setup failed before the turn's own try: the host it owns (and
+        # every MCP server process it started) is closed here instead.
+        if owns_mcp_host and mcp_host is not None:
+            await mcp_host.close()
+        raise
     try:
         await surface.restore()
         _note_user_skill(messages, active_registry)
