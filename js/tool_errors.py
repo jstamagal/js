@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from typing import Any
 
 from . import (
     jail as _jail,
     settings as _settings,
 )
-from .toolkit.core import Output
+from .toolkit.core import Output, ToolResult
 
 # Quoted text, paths and numbers vary between two failures that are the same
 # mistake; `_error_signature` blanks them.
@@ -58,21 +59,37 @@ class ToolErrorTracker:
     def from_settings(cls, settings: dict | None) -> ToolErrorTracker:
         return cls(limit=int(_settings.knob(settings, "TOOL_ERRORS_MAX")))
 
-    def record(self, tool_name: str, result: str) -> str:
+    def record(self, tool_name: str, result: Any) -> Any:
+        """``result`` with its retry note when it is an error: an ``ERROR``
+        string, or a ToolResult marked ``is_error`` (an MCP tool's failure)."""
         if isinstance(result, _jail.Refusal):
             return result
-        with self._lock:
-            if isinstance(result, Output) or not result.startswith("ERROR"):
-                self.errors.pop(tool_name, None)
+        if isinstance(result, ToolResult):
+            if not result.is_error:
+                with self._lock:
+                    self.errors.pop(tool_name, None)
                 return result
-            signature = _error_signature(result)
+            text = "\n".join(str(block.get("text", "")) for block in result.blocks
+                             if block.get("type") == "text")
+            note = self._count(tool_name, text)
+            return replace(result, blocks=[*result.blocks, {"type": "text", "text": note}])
+        if not isinstance(result, str) or isinstance(result, Output) or not result.startswith("ERROR"):
+            with self._lock:
+                self.errors.pop(tool_name, None)
+            return result
+        return f"{result}\n{self._count(tool_name, result)}"
+
+    def _count(self, tool_name: str, error: str) -> str:
+        """Count ``error`` against ``tool_name``'s streak; the retry note."""
+        with self._lock:
+            signature = _error_signature(error)
             streak = self.errors.get(tool_name)
             if streak is not None and streak.signature == signature:
                 streak.count += 1
             else:
                 streak = self.errors[tool_name] = _ErrorStreak(signature)
             attempts_left = max(self.limit - streak.count, 0)
-            return f'{result}\n<retry>attempts_left={attempts_left}, allowed_max_attempts={self.limit}</retry>'
+            return f'<retry>attempts_left={attempts_left}, allowed_max_attempts={self.limit}</retry>'
 
     def steer_due(self) -> list[tuple[str, int]]:
         """(tool, repeats) for each tool whose same error reached the limit

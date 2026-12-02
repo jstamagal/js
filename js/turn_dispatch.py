@@ -205,7 +205,7 @@ def _finish_call(tool: Any, args: dict, result: Any, *, view: dict | None, opene
     result = produced.model
     # The tracker counts the whole error, and the cap is the last cut: an
     # error over the cap loses its retry note with the rest of its tail.
-    if error_tracker is not None and isinstance(result, str):
+    if error_tracker is not None:
         result = error_tracker.record(tool.name, result)
     capped = result_caps.cap_result(result, cap_bytes, context=context)
     if way.reconcile_reads:
