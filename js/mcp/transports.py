@@ -93,12 +93,24 @@ class StdioTransportError(ConnectionError):
     """A safe-to-display stdio transport failure."""
 
 
+_TAIL_BYTES = 4096
+
+
+def _keep_tail(buffer: bytearray, data: bytes) -> None:
+    """Append ``data`` to ``buffer`` and keep only its last _TAIL_BYTES."""
+    buffer.extend(data)
+    if len(buffer) > _TAIL_BYTES:
+        del buffer[: len(buffer) - _TAIL_BYTES]
+
+
 class StdioTransport:
     """Newline-delimited JSON-RPC over a directly spawned child process.
 
     The child inherits the current environment, with configured values overlaid.
-    Its stderr is always drained but is deliberately not surfaced: MCP server
-    stderr is untrusted and may contain configured credentials.
+    Its stderr is drained; the last few KiB are kept, redacted, and put in the
+    error the agent sees when the server fails, so a crash says why. Lines on
+    stdout that are not JSON-RPC (banners, log lines) are skipped and kept the
+    same way instead of killing the connection.
     """
 
     def __init__(
@@ -124,6 +136,8 @@ class StdioTransport:
         self._process: asyncio.subprocess.Process | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._stdout_buffer = bytearray()
+        self._stderr_tail = bytearray()
+        self._stdout_noise = bytearray()
         self._start_lock = asyncio.Lock()
         self._read_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
@@ -155,8 +169,9 @@ class StdioTransport:
                 )
             except asyncio.CancelledError:
                 raise
-            except (OSError, ValueError):
-                raise StdioTransportError(self._diagnostic("could not be started")) from None
+            except (OSError, ValueError) as exc:
+                reason = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+                raise StdioTransportError(self._diagnostic(f"could not be started: {reason}")) from None
             self._process = process
             self._stderr_task = asyncio.create_task(
                 self._drain_stderr(process), name="mcp-stdio-stderr"
@@ -169,7 +184,7 @@ class StdioTransport:
         if process is None or process.stdin is None:
             raise StdioTransportError(self._diagnostic("has no stdin"))
         if process.returncode is not None:
-            raise self._death_error(process)
+            raise await self._death(process)
         try:
             payload = json.dumps(
                 message, ensure_ascii=False, separators=(",", ":"), allow_nan=False
@@ -184,40 +199,39 @@ class StdioTransport:
                 raise
             except (BrokenPipeError, ConnectionError, OSError):
                 await self._refresh_returncode(process)
-                raise self._death_error(process) from None
+                raise await self._death(process) from None
 
     async def receive(self) -> dict[str, Any] | None:
         await self.start()
         process = self._process
         if process is None or process.stdout is None:
             raise StdioTransportError(self._diagnostic("has no stdout"))
-        try:
-            async with self._read_lock:
-                line = await self._readline(process.stdout)
-        except asyncio.CancelledError:
-            raise
-        except (ConnectionError, OSError):
-            error = StdioTransportError(self._diagnostic("stdout failed"))
-            await self._abort()
-            raise error from None
-        if not line:
-            if self._closed:
-                return None
-            await self._refresh_returncode(process)
-            error = self._death_error(process)
-            await self._abort()
-            raise error
-        try:
-            message = json.loads(line)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            error = StdioTransportError(self._diagnostic("wrote non-protocol data to stdout"))
-            await self._abort()
-            raise error from None
-        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
-            error = StdioTransportError(self._diagnostic("wrote non-protocol data to stdout"))
-            await self._abort()
-            raise error
-        return message
+        while True:
+            try:
+                async with self._read_lock:
+                    line = await self._readline(process.stdout)
+            except asyncio.CancelledError:
+                raise
+            except (ConnectionError, OSError):
+                error = StdioTransportError(self._diagnostic("stdout failed"))
+                await self._abort()
+                raise error from None
+            if not line:
+                if self._closed:
+                    return None
+                await self._refresh_returncode(process)
+                error = await self._death(process)
+                await self._abort()
+                raise error
+            try:
+                message = json.loads(line)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                message = None
+            if isinstance(message, dict) and message.get("jsonrpc") == "2.0":
+                return message
+            if line.strip():
+                # A banner or log line on stdout: skip it, keep it for errors.
+                _keep_tail(self._stdout_noise, line)
 
     async def close(self) -> None:
         # Wait for an in-flight spawn before deciding that there is no child to reap.
@@ -297,8 +311,8 @@ class StdioTransport:
         if stream is None:
             return
         try:
-            while await stream.read(65536):
-                pass
+            while chunk := await stream.read(65536):
+                _keep_tail(self._stderr_tail, chunk)
         except (ConnectionError, OSError):
             pass
 
@@ -314,17 +328,34 @@ class StdioTransport:
             return False
         return True
 
-    def _death_error(self, process: asyncio.subprocess.Process) -> StdioTransportError:
+    async def _death(self, process: asyncio.subprocess.Process) -> StdioTransportError:
         if process.returncode is None:
             detail = "connection closed unexpectedly"
         else:
             detail = f"exited with status {process.returncode}"
+            # The child is gone: let the drain read what it wrote last.
+            task = self._stderr_task
+            if task is not None and not task.done():
+                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                    await asyncio.wait_for(asyncio.shield(task), 0.5)
         return StdioTransportError(self._diagnostic(detail))
+
+    def output_tail(self) -> str:
+        """What the server last wrote to stderr and, outside the protocol, to
+        stdout: redacted, a few KiB at most, empty when it wrote nothing."""
+        parts = []
+        for label, tail in (("stderr", self._stderr_tail), ("stdout (not JSON-RPC)", self._stdout_noise)):
+            text = bytes(tail).decode("utf-8", errors="replace").strip()
+            if text:
+                parts.append(f"--- server {label}, last lines ---\n{self._redact(text)}")
+        return "\n".join(parts)
 
     def _diagnostic(self, detail: str) -> str:
         server = self._redact(self._name)
         executable = self._redact(self._command)
-        return f"MCP stdio server {server!r} (executable {executable!r}) {detail}"
+        message = f"MCP stdio server {server!r} (executable {executable!r}) {detail}"
+        tail = self.output_tail()
+        return f"{message}\n{tail}" if tail else message
 
     def _redact(self, value: str) -> str:
         if self._redactor is None:

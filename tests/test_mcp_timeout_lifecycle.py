@@ -63,7 +63,7 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
                 call = client.call_tool("slow", {}, timeout=0.05)
             else:
                 call = client.list_prompts(timeout=0.05)
-            with pytest.raises(MCPClientError, match="TimeoutError"):
+            with pytest.raises(MCPClientError, match="timed out"):
                 await call
             assert client.peer is original_peer
             assert client.initialized

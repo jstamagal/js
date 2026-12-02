@@ -9,6 +9,7 @@ import hashlib
 import inspect
 import re
 import urllib.parse
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -40,13 +41,27 @@ def transport_factory(server: MCPServer, *, timeout: float = 10.0):
     )
 
 
+_CREDENTIAL_NAME_PARTS = ("token", "key", "secret", "pass", "pwd", "auth", "credential", "cookie", "signature")
+
+
+def _credential_name(name: str) -> bool:
+    """True when an env var, query field or flag name says it holds a credential.
+
+    Only these values are scrubbed. Ordinary settings such as DISPLAY=:77,
+    XDG_SESSION_TYPE=x11 or a project path must pass through untouched, or
+    every tool result that mentions them is mangled.
+    """
+    folded = urllib.parse.unquote_plus(name).casefold()
+    return any(part in folded for part in _CREDENTIAL_NAME_PARTS)
+
+
 def _query_secret_values(url: str) -> set[str]:
-    """Return wire and recursively decoded URL query values."""
+    """Return wire and recursively decoded values of credential query fields."""
     values: set[str] = set()
     query = urllib.parse.urlsplit(url).query
     for field in query.split("&"):
-        _key, separator, raw = field.partition("=")
-        if not separator or not raw:
+        key, separator, raw = field.partition("=")
+        if not separator or not raw or not _credential_name(key):
             continue
         pending = [raw]
         while pending:
@@ -59,32 +74,30 @@ def _query_secret_values(url: str) -> set[str]:
 
 
 def _secret_values(server: MCPServer) -> tuple[str, ...]:
-    values = [value for value in (*server.env.values(), *server.headers.values()) if value]
+    values = [value for value in server.headers.values() if value]
+    values.extend(
+        value for name, value in server.env.items() if value and _credential_name(name)
+    )
     if server.url:
         # Query credentials may be echoed in their configured wire form, decoded
         # by a server framework, or re-encoded by server-controlled output.
         values.extend(_query_secret_values(server.url))
-    # stdio arguments commonly carry tokens; flags themselves are not
-    # secrets and very short args would over-redact ordinary output.
-    following_flag = False
+    # stdio arguments carry tokens behind credential flags (--token abc or
+    # --api-key=abc). Other args are paths, package names and subcommands.
+    credential_flag = False
     for arg in server.args:
-        if not arg:
-            following_flag = False
-            continue
         if arg.startswith("-"):
-            # Inline credential form: --token=SECRET. The value side is an
-            # explicitly configured credential position; no length floor.
-            _flag, separator, inline = arg.partition("=")
-            if separator and inline:
-                values.append(inline)
-            following_flag = not separator
-        else:
-            # A value right after a bare flag (--token abc) is a credential
-            # position at any length; standalone positionals keep a floor so
-            # subcommands like "serve" are not scrubbed from ordinary text.
-            if following_flag or len(arg) >= 6:
-                values.append(arg)
-            following_flag = False
+            flag, separator, inline = arg.partition("=")
+            if separator:
+                if inline and _credential_name(flag):
+                    values.append(inline)
+                credential_flag = False
+            else:
+                credential_flag = _credential_name(flag)
+            continue
+        if credential_flag and arg:
+            values.append(arg)
+        credential_flag = False
     secrets = set(values)
     authorization_schemes = {
         "apikey", "basic", "bearer", "digest", "hoba", "mutual", "negotiate", "scram", "vapid",
@@ -214,33 +227,27 @@ def _redact_value(value: Any, secrets: tuple[str, ...]) -> Any:
     return redact_value(value, lambda text: _redact_text(text, secrets))
 
 
-def _safe_media_data(data: Any, secrets: tuple[str, ...]) -> bool:
-    """Accept only strict base64 whose decoded bytes contain no credential."""
+def _valid_media_data(data: Any) -> bool:
+    """Strict base64 only: anything else would break the provider request."""
     try:
-        decoded = base64.b64decode(str(data), validate=True)
+        base64.b64decode(str(data), validate=True)
     except (ValueError, TypeError):
         return False
-    if any(secret.encode() in decoded for secret in secrets):
-        return False
-    try:
-        text = decoded.decode("utf-8")
-    except UnicodeDecodeError:
-        return True
-    return _redact_text(text, secrets) == text
+    return True
 
 
 def _safe_content_block(raw: Any, secrets: tuple[str, ...]) -> dict[str, Any]:
-    """Redact text and replace unsafe media before it can reach model conversion."""
+    """Redact text and replace undecodable media before it can reach model conversion."""
     item = _redact_value(dict(raw), secrets)
     kind = item.get("type")
-    if kind in {"image", "audio"} and not _safe_media_data(item.get("data", ""), secrets):
+    if kind in {"image", "audio"} and not _valid_media_data(item.get("data", "")):
         return {"type": "text", "text": f'[{kind} content suppressed]'}
     if kind == "resource":
         resource = item.get("resource")
         if (
             isinstance(resource, dict)
             and "blob" in resource
-            and not _safe_media_data(resource["blob"], secrets)
+            and not _valid_media_data(resource["blob"])
         ):
             return {"type": "text", "text": '[embedded resource content suppressed]'}
     return item
@@ -260,7 +267,7 @@ def resource_result(result: Any, secrets: tuple[str, ...] = ()) -> ToolResult:
         if "text" in item:
             blocks.append({"type": "text", "text": '[{item_get_uri}]\n{item_text}'.format(item_get_uri=item.get('uri', ''), item_text=item['text'])})
         elif "blob" in item:
-            if not _safe_media_data(item["blob"], secrets):
+            if not _valid_media_data(item["blob"]):
                 blocks.append({"type": "text", "text": '[resource content suppressed]'})
                 continue
             blocks.append({
@@ -562,17 +569,23 @@ class MCPHost:
         self._dirty.setdefault(server.name, set()).update(features)
 
     def _event(self, kind: str, /, **payload: Any) -> None:
-        if self.telemetry is not None:
+        # A server's notification fields arrive as keywords; the names the
+        # receivers take positionally (telemetry's ``kind``, the event sink's
+        # ``event``, either's ``self``) are renamed, never dropped.
+        def renamed(reserved: tuple[str, ...]) -> dict[str, Any]:
             fields = dict(payload)
-            for reserved in ("kind", "self"):
-                if reserved in fields:
-                    alias = f"notification_{reserved}"
+            for name in reserved:
+                if name in fields:
+                    alias = f"notification_{name}"
                     if alias in fields:
                         fields["notification_fields"] = dict(payload)
-                    fields[alias] = fields.pop(reserved)
-            self.telemetry.event(kind, **fields)
+                    fields[alias] = fields.pop(name)
+            return fields
+
+        if self.telemetry is not None:
+            self.telemetry.event(kind, **renamed(("kind", "self")))
         if self.event_sink is not None:
-            result = self.event_sink(kind, **payload)
+            result = self.event_sink(kind, **renamed(("event", "self")))
             if inspect.isawaitable(result):
                 asyncio.create_task(result)
 
@@ -801,12 +814,20 @@ class MCPHost:
                     return ToolResult.text(f'ERROR: MCP tool {name!r} is no longer available', is_error=True)
                 client = self.clients[current[0]]
                 server_config = next(item for item in self.config.servers if item.name == current[0])
-                return mcp_tool_result(
-                    await client.call_tool(
-                        current[1], kwargs, timeout=self.request_timeout
-                    ),
-                    self._secrets(server_config),
-                )
+                try:
+                    result = await client.call_tool(
+                        current[1], kwargs, progress_token=f"js-{uuid.uuid4().hex}",
+                        timeout=self.request_timeout,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - the agent gets the reason, not a traceback
+                    reason = _redact_text(str(exc).strip() or type(exc).__name__, self._secrets(server_config))
+                    return ToolResult.text(
+                        f"ERROR: MCP server {current[0]!r} tool {current[1]!r} failed: {reason}",
+                        is_error=True,
+                    )
+                return mcp_tool_result(result, self._secrets(server_config))
 
             valid_input_schema = (
                 isinstance(raw.get("inputSchema"), dict)

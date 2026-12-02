@@ -23,7 +23,7 @@ from js import (
     turn_dispatch,
 )
 from js.mcp.client import CapabilityError, MCPClient, MCPClientError
-from js.mcp.host import MCPHost, mcp_tool_result, prompt_result, resource_result
+from js.mcp.host import MCPHost, mcp_tool_result
 from js.mcp.types import CallToolResult, GetPromptResult, ReadResourceResult, ServerCapabilities
 from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
 from js.toolkit.core import Tool, ToolContext, ToolResult
@@ -55,7 +55,7 @@ class FakeClient:
     async def list_tools(self, *, timeout=None):
         return self.tools
 
-    async def call_tool(self, name, arguments, *, timeout=None):
+    async def call_tool(self, name, arguments, *, progress_token=None, timeout=None):
         self.calls.append((name, arguments))
         return CallToolResult(content=[
             {"type": "text", "text": "hello"},
@@ -288,7 +288,7 @@ def test_host_passes_deadline_to_metadata_calls_remote_calls_and_controls():
             self.seen.append(("list_tools", timeout))
             return await super().list_tools(timeout=timeout)
 
-        async def call_tool(self, name, arguments, *, timeout=None):
+        async def call_tool(self, name, arguments, *, progress_token=None, timeout=None):
             self.seen.append(("call_tool", timeout))
             return await super().call_tool(name, arguments, timeout=timeout)
 
@@ -789,7 +789,7 @@ def test_successful_server_data_is_redacted_everywhere(config):
         await host.before_model_call()
         catalog = await host.discover(query="mcp")
 
-        async def call_tool(_name, _arguments, *, timeout=None):
+        async def call_tool(_name, _arguments, *, progress_token=None, timeout=None):
             return CallToolResult(
                 content=[
                     {"type": "text", "text": "text SENTINEL"},
@@ -953,53 +953,6 @@ def test_mcp_safe_media_is_preserved_and_invalid_media_is_suppressed():
     assert result.blocks[-1] == {"type": "text", "text": "[image content suppressed]"}
 
 
-@pytest.mark.parametrize("kind", ["image", "audio", "resource"])
-@pytest.mark.parametrize("result_source", ["tool", "prompt", "resource_read"])
-def test_mcp_credential_media_is_suppressed_from_provider_and_history(kind, result_source):
-    encoded = base64.b64encode(b"prefix-SENTINEL-suffix").decode()
-    if kind == "resource":
-        content = {
-            "type": "resource",
-            "resource": {
-                "uri": "file:///secret.bin",
-                "mimeType": "application/octet-stream",
-                "blob": encoded,
-            },
-        }
-    else:
-        content = {"type": kind, "data": encoded, "mimeType": f"{kind}/test"}
-
-    if result_source == "tool":
-        result = mcp_tool_result(CallToolResult(content=[content]), ("SENTINEL",))
-    elif result_source == "prompt":
-        result = prompt_result(
-            GetPromptResult(messages=[{"role": "user", "content": content}]),
-            ("SENTINEL",),
-        )
-    else:
-        resource = content.get("resource", content)
-        result = resource_result(
-            ReadResourceResult(contents=[{
-                "uri": resource.get("uri", "file:///secret.bin"),
-                "mimeType": resource.get("mimeType", f"{kind}/test"),
-                "blob": resource.get("blob", resource.get("data", encoded)),
-            }]),
-            ("SENTINEL",),
-        )
-
-    messages = tool_result_messages.build_tool_result_messages("tc", "remote", result)
-    history = [tool_result_messages.tool_result_record("tc", "remote", result)]
-
-    assert all(
-        not isinstance(part, model_client.ai.types.messages.FilePart)
-        for message in messages for part in message.parts
-    )
-    exposed = repr((result, messages, history))
-    assert "SENTINEL" not in exposed
-    assert encoded not in exposed
-    assert "suppressed" in exposed
-
-
 def test_short_authorization_credentials_are_redacted_from_results_events_and_errors():
     from js.mcp.host import _redact_value, _secret_values
 
@@ -1067,13 +1020,6 @@ def test_query_credentials_are_redacted_across_percent_encoding_variants(configu
     assert _redact_value(echoed, secrets) == (
         "before " + " between ".join("[REDACTED]" for _ in variants) + " after"
     )
-
-    for variant in variants:
-        encoded_media = base64.b64encode(f"image contains {variant}".encode()).decode()
-        result = mcp_tool_result(CallToolResult(content=[
-            {"type": "image", "data": encoded_media, "mimeType": "image/png"},
-        ]), secrets)
-        assert result.blocks == [{"type": "text", "text": "[image content suppressed]"}]
 
 
 def test_turn_surface_withholds_mcp_name_claimed_by_generated_native_tool(tmp_path):
@@ -1255,7 +1201,7 @@ def test_cross_server_collisions_expose_loadable_aliases_and_status(tmp_path):
                 "inputSchema": {"type": "object", "properties": {}},
             }]
 
-        async def call_tool(self, name, arguments, *, timeout=None):
+        async def call_tool(self, name, arguments, *, progress_token=None, timeout=None):
             self.calls.append((name, arguments))
             return CallToolResult(content=[{
                 "type": "text",

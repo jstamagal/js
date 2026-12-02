@@ -20,7 +20,7 @@ set MCP_AGENT_POLICY {"reviewer": {"servers": {"deny": ["remote"]}, "tools": {"a
 
 **Layering.** The setting follows the normal jsrc chain: home `jsrc` < each project `.js/jsrc` < `.js/jsrc.local` < env `JS_MCP_SERVERS` < `--extra`. A higher layer **replaces the whole object**; servers are not merged across layers.
 
-**`MCP_TIMEOUT`** (default 10 s) bounds initialize and every request. A timed-out request is cancelled.
+**`MCP_TIMEOUT`** (default 10 s) bounds initialize and every request. Each tool call carries a progress token, and every progress report from the server restarts the clock. A request that goes that long with neither a response nor a progress report is cancelled; its error names MCP_TIMEOUT and carries the server's last output.
 
 **`MCP_AGENT_POLICY`** holds per-agent-id `servers` and `tools` allow/deny globs.
 - Matching is case-sensitive, and deny wins.
@@ -37,8 +37,8 @@ set MCP_AGENT_POLICY {"reviewer": {"servers": {"deny": ["remote"]}, "tools": {"a
 
 **stdio**
 - The server is spawned directly, with no shell, in its own session. Its environment is js's environment plus `env`.
-- Messages are newline-delimited JSON. stderr is drained and discarded.
-- Non-protocol output on stdout kills the server.
+- Messages are newline-delimited JSON. stderr is drained; its last 4 KiB is kept, redacted, and put in every error the server causes (exit, start failure, timeout).
+- Lines on stdout that are not JSON-RPC (banners, log lines) are skipped and kept the same way.
 - On close: stdin is closed, then SIGTERM, then SIGKILL.
 
 **streamable HTTP**
@@ -113,16 +113,16 @@ The server's `instructions` ride along. The tool is callable from the next model
 
 ## Redaction (always on)
 
-**What counts as secret**
-- every `env` and `headers` value
-- URL query values
-- `--flag=VALUE` values, and the argument after a bare `--flag`
-- any positional argument of 6 or more characters
+**What counts as secret.** Only values configured as credentials. A name counts as a credential name when it contains token, key, secret, pass, pwd, auth, credential, cookie or signature.
+- every `headers` value
+- an `env` value whose variable has a credential name
+- a URL query value whose field has a credential name
+- the value of a credential flag: `--api-key=VALUE`, or the argument after a bare `--token`
 - credentials after `Bearer`, `Basic` and similar schemes
 
-**Where it is applied.** Matches are replaced with `[REDACTED]` in descriptions, schemas, results, resources, prompts, errors and notifications. Media containing a secret is suppressed.
+Ordinary settings (`DISPLAY=:77`, `DISABLE_TELEMETRY=true`, paths, package names, `?format=json`) are not secrets and pass through untouched.
 
-**Side effect.** Because long positional arguments count as secrets, a server's own package name or script path (e.g. `mcp-server-filesystem`) shows as `[REDACTED]` wherever it appears.
+**Where it is applied.** Matches are replaced with `[REDACTED]` in descriptions, schemas, results, resources, prompts, errors and notifications. Media bytes are not searched: images, audio and blobs reach the model whole. Only media that is not valid base64 is replaced by a notice.
 
 ## Events
 

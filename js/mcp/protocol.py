@@ -73,6 +73,7 @@ class JSONRPCPeer:
         self.transport = transport
         self._ids = itertools.count(1)
         self._pending: dict[JSONRPCId, asyncio.Future[Any]] = {}
+        self._progress_deadlines: dict[Any, Callable[[], None]] = {}
         self._incoming: dict[JSONRPCId, asyncio.Task[Any]] = {}
         self._request_handlers: dict[str, RequestHandler] = {"ping": lambda _params: {}}
         self._notification_handlers: dict[str, list[NotificationHandler]] = {}
@@ -126,18 +127,38 @@ class JSONRPCPeer:
         message: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
         if params is not None:
             message["params"] = dict(params)
+        meta = message.get("params", {}).get("_meta")
+        token = meta.get("progressToken") if isinstance(meta, dict) else None
         try:
-            async with asyncio.timeout(timeout):
+            async with asyncio.timeout(timeout) as deadline:
+                if token is not None and timeout is not None:
+                    # A server that reports progress is working: each report
+                    # restarts the clock, so a long render is not cut off.
+                    loop = asyncio.get_running_loop()
+                    self._progress_deadlines[token] = (
+                        lambda: deadline.reschedule(loop.time() + timeout)
+                    )
                 await self._send(message)
                 return await asyncio.shield(future)
-        except (TimeoutError, asyncio.CancelledError):
+        except (TimeoutError, asyncio.CancelledError) as exc:
             if not future.done() and not self._closed:
                 with contextlib.suppress(Exception):
                     async with asyncio.timeout(_CANCEL_SEND_TIMEOUT_S):
                         await self._send_cancelled(request_id)
+            if isinstance(exc, TimeoutError) and timeout is not None:
+                quiet = "without a response or progress report" if token is not None else "without a response"
+                detail = (
+                    f"{method} timed out: the server went {timeout:g} s {quiet} "
+                    "(MCP_TIMEOUT), so js cancelled the request"
+                )
+                tail = getattr(self.transport, "output_tail", None)
+                text = tail() if callable(tail) else ""
+                raise TimeoutError(f"{detail}\n{text}" if text else detail) from None
             raise
         finally:
             self._pending.pop(request_id, None)
+            if token is not None:
+                self._progress_deadlines.pop(token, None)
             if not future.done():
                 future.cancel()
 
@@ -246,6 +267,11 @@ class JSONRPCPeer:
                     return
                 self._start_incoming_request(request_id, method, params)
             else:
+                if method == "notifications/progress":
+                    with contextlib.suppress(TypeError):
+                        restart = self._progress_deadlines.get(params.get("progressToken"))
+                        if restart is not None:
+                            restart()
                 self._dispatch_notification(method, params)
             return
         if "id" in message:
