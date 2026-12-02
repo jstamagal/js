@@ -189,6 +189,35 @@ def _messages_fingerprint(messages: list[Any] | tuple[Any, ...]) -> str:
     return hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
 
 
+# What providers bill for one image as js sends it (imagefit caps the long
+# edge at 2000 px): Anthropic ~1.6k after its own downscale, OpenAI high
+# detail ~1.1k, Gemini ~260. The budget takes the top so compaction runs
+# before a screenshot-heavy turn overflows the window. Text-only history is
+# not touched by this.
+IMAGE_TOKENS = 1600
+# A PDF page goes in as an image plus its text.
+PDF_PAGE_TOKENS = 2000
+_PDF_PAGE = re.compile(rb"/Type\s*/Page(?![a-zA-Z])")
+# Without the bytes a PDF's pages can't be counted; ~50 KB a page is typical.
+_PDF_BYTES_PER_PAGE = 50_000
+
+
+def media_tokens(mime: str, data: Any) -> int:
+    """Tokens one media part costs: ``data`` is its bytes, or its size when
+    only that is known."""
+    mime = mime.lower()
+    if mime.startswith("image/"):
+        return IMAGE_TOKENS
+    size = data if isinstance(data, int) else len(data) if isinstance(data, (bytes, bytearray, str)) else 0
+    if mime == "application/pdf":
+        if isinstance(data, (bytes, bytearray)):
+            pages = len(_PDF_PAGE.findall(data))
+        else:
+            pages = -(-size // _PDF_BYTES_PER_PAGE)
+        return PDF_PAGE_TOKENS * max(1, pages)
+    return estimate_text_tokens(f"{mime} {size} bytes")
+
+
 def _part_tokens(part: Any, *, chars_per_token: float) -> int:
     if isinstance(part, str):
         return estimate_text_tokens(part, chars_per_token=chars_per_token)
@@ -213,9 +242,7 @@ def _part_tokens(part: Any, *, chars_per_token: float) -> int:
         )
     if kind == "file":
         data = getattr(part, "data", None)
-        data_len = len(data) if isinstance(data, (bytes, bytearray, str)) else 0
-        media = getattr(part, "media_type", "")
-        return estimate_text_tokens(f"{media} {data_len} bytes", chars_per_token=chars_per_token)
+        return media_tokens(str(getattr(part, "media_type", "") or ""), data)
     return estimate_text_tokens(_jsonish(part), chars_per_token=chars_per_token)
 
 
@@ -234,8 +261,7 @@ def estimate_message_tokens(message: Any, *, chars_per_token: float = 4.0) -> in
         # Media parts (`js.media`) go to the model as file parts.
         for part in message.get("media") or []:
             if isinstance(part, dict):
-                total += estimate_text_tokens(f"{part.get('mime', '')} {part.get('size', 0)} bytes",
-                                              chars_per_token=chars_per_token)
+                total += media_tokens(str(part.get("mime", "") or ""), int(part.get("size", 0) or 0))
         blocks = message.get("reasoning_blocks")
         reasoning = message.get("reasoning_content")
         if blocks:
