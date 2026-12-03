@@ -211,7 +211,8 @@ def standalone(line: str) -> Command | None:
     return command if command is not None and command.stands_alone else None
 
 
-def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0) -> tuple[bool, str | None]:
+def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
+                window=None) -> tuple[bool, str | None]:
     """Dispatch one command line (leading `/` optional) through COMMANDS and
     aliases. Returns ``(handled, error)``; ``handled`` is False for a verb that
     is neither."""
@@ -229,8 +230,10 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0) -> tup
         # The body's $NAMEs expand once; the typed arguments never do.
         body = setcmd.expand_line(body, state.settings)
         expanded = body.replace("$*", arg) if "$*" in body else f"{body} {arg}".strip()
-        handled, error = run_command(expanded, state, cfg, depth + 1)
+        handled, error = run_command(expanded, state, cfg, depth + 1, window=window)
         return True, error if handled else msgs.ALIAS_UNKNOWN_COMMAND.said(name=verb, verb=expanded.split()[0])
+    if window is not None and command is repl_session_commands.COMMANDS["compact"]:
+        return True, repl_session_commands.compact_window(arg, state, window)
     if repl_state.repl_assembly(state).guard_turn_state and command.turn_state and (sup := supervisor.get_current()) is not None and sup.turn_active():
         return True, repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command=f"/{verb}")
     return True, command.run(arg, state, cfg)
@@ -256,7 +259,7 @@ def commands(state: ReplState | None) -> Mapping[str, Command]:
     return COMMANDS if supplied is None else supplied
 
 
-def handle_command(line: str, state: ReplState, cfg: Config) -> bool:
+def handle_command(line: str, state: ReplState, cfg: Config, *, window=None) -> bool:
     """Return True if `line` was a command (already handled), False otherwise."""
     if line in repl_state.repl_assembly(state).quit_words:
         state.running = False
@@ -264,7 +267,7 @@ def handle_command(line: str, state: ReplState, cfg: Config) -> bool:
     if not line.startswith("/") or is_skill_invocation(line, state):
         return False
     with repl_state.LIVE_STATE_LOCK:
-        handled, error = run_command(line, state, cfg)
+        handled, error = run_command(line, state, cfg, window=window)
     if not handled and repl_state.repl_assembly(state).refuse_unknown and is_unknown_command(line):
         handled, error = True, msgs.UNKNOWN_SLASH_COMMAND.said(verb=line.split(maxsplit=1)[0])
     if isinstance(error, msgs.Said):

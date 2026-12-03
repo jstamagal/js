@@ -232,9 +232,9 @@ One-shot forms remain available: `js --login <id>`, `js --logout <id>`, and
 
 ## Compaction
 
-`/compact [focus]`, `/compact -m <model> [focus]`, `/compact up to here`, and
-`js --compact <session>` append compaction marks to JSONL instead of rewriting
-history.
+`/compact [-m <model>] [focus]` and `/compact up to here` compact the focused
+chat while it is idle (a worker window needs a saved chat). `js --compact <session>`
+selects a chat offline. Compaction appends a mark to JSONL instead of rewriting history.
 
 ## Verification
 

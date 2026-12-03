@@ -47,7 +47,7 @@
 | `/cost` | `cost` | session tokens and cost, total and per model | `repl_session_commands._cmd_cost` |
 | `/copy` | `copy [N]` | Nth-last answer to the clipboard: `COPY_COMMAND`, else `wl-copy` (Wayland), else `xclip` (X11) | `repl_session_commands._cmd_copy` |
 | `/view` | `view [N]` | Nth-last answer in a temporary file under the home's `tmp/`, opened in the editor (`exline.editor_argv`) with the screen suspended; nothing is sent or saved, the file is removed after | `repl_session_commands._cmd_view` |
-| `/compact` | `compact [-m model] [focus]` | compact now; the focus text `up to here` forces it | `repl_session_commands._cmd_compact` |
+| `/compact` | `compact [-m model] [focus]` | compact the focused idle chat (workers need a saved chat); the focus text `up to here` forces it | `repl_session_commands._cmd_compact`, `compact_window` |
 | `/compact-auto` | `compact-auto on\|off` | sets `COMPACTION_AUTO` | `repl_settings_commands._cmd_compact_auto` |
 | `/quit` | `quit [note]` | quit; a note is appended to the last user message for the next launch | `repl_session_commands._cmd_quit` |
 | `/persona` | `persona` | the system prompt (first 2048 characters) | `repl_agent_commands._cmd_persona` |

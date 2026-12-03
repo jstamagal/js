@@ -412,6 +412,7 @@ COMPACTED = Message("Compacted. Kept the tail from message {keep_from}/{total}. 
 COMPACT_SKIPPED_NO_PREFIX = Message("Compaction skipped: no new prefix to summarize.")
 COMPACT_SKIPPED_SAVINGS = Message("Compaction skipped: saves {savings} tokens, needs {required}.")
 COMPACTION_DONE = Message("{result}")
+WINDOW_COMPACT_NO_CHAT = Message("This window has no saved chat to compact.")
 AUTO_COMPACT_ARMED = Message("Context {fullness:.0%} full; auto-compaction starts at {start:.0%}.")
 AUTO_COMPACT_DUE = Message("Context {fullness:.0%} full; auto-compacting.")
 AUTO_COMPACT_PAUSED = Message(
@@ -779,7 +780,9 @@ CMD_DEMO = Message("Open a window drawing one of everything js shows, in the the
 CMD_FLUSH = Message("Drop all prompts queued behind the active turn.")
 CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold them all when none is folded; "
                    "open unfolds them all, close folds them all.")
-CMD_COMPACT = Message("Summarize older messages now to free context; -m picks the summary model, words after it give the summary a focus. The session log keeps every message.")
+CMD_COMPACT = Message("Summarize older messages in the focused chat while it is idle. A worker needs a saved chat. "
+                      "-m picks the summary model; the remaining words give the summary a focus. "
+                      "The session log keeps every message.")
 CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
 CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now.")
 CMD_QUIT = Message("Quit. A note after it reaches the model when this session is resumed.")

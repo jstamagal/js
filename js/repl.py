@@ -60,6 +60,7 @@ from . import (
     providers,
     repl_benchmark,
     repl_commands,
+    repl_session_commands,
     repl_settings_commands,
     repl_state,
     repl_workspace_commands,
@@ -1039,15 +1040,23 @@ class Repl:
                 return
             shown = child_windows.on_screen()
             if shown is not None:
-                # In a subagent's window a command runs as anywhere, its output
-                # in that window; any other line is the subagent's.
+                # Reserve the focused chat before yielding to another input.
+                parsed = jsrc_line.split_command(line) if line.startswith("/") else None
+                if (parsed is not None
+                        and repl_commands.commands(state).get(parsed[0]) is repl_session_commands.COMMANDS["compact"]
+                        and not repl_commands.is_skill_invocation(line, state)):
+                    with screen.writing(shown.scrollback):
+                        if error := repl_session_commands.compact_window(parsed[1], state, shown):
+                            msgs.say_said(error)
+                    return
                 if _is_turn_state_command(line, state) and sup.turn_active():
                     with screen.writing(shown.scrollback):
                         msgs.say(repl_state.repl_hint(msgs.TURN_RUNNING, state), command=line.split()[0])
                     return
                 command = contextvars.copy_context()
                 command.run(screen.writing_to.set, shown.scrollback)
-                handled = await loop.run_in_executor(None, command.run, repl_commands.handle_command, line, state, cfg)
+                handle = functools.partial(repl_commands.handle_command, line, state, cfg, window=shown)
+                handled = await loop.run_in_executor(None, command.run, handle)
                 if handled:
                     _sync_telemetry_from_live_settings(cfg, state, telemetry)
                     if not state.running:

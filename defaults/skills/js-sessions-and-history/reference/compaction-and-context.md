@@ -76,11 +76,13 @@ the rest is left for the turn's tool calls.
    context ≥ `CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN` (50000), an unforced idle
    compaction. `COMPACTION_AUTO` does not gate it.
 5. **Manual**: `/compact [-m MODEL] [focus]` (unforced; may be skipped for low
-   savings), `/compact up to here` (forced, empty focus), and offline
-   `js --compact SESSION [-p FOCUS | -p -] [-m MODEL]` (forced, on an existing
-   session file). It builds the config without resuming the session, so `same`
-   means the configured model of `--agent`/`DEFAULT_AGENT`, not the session's
-   last model: pass `-m` (and `--agent`). `/compact-auto on|off` sets
+   savings) or `/compact up to here` (forced, empty focus) targets the focused
+   chat while it is idle. A worker uses its own config and saved journal;
+   input waits for compaction before continuing there. Offline,
+   `js --compact SESSION [-p FOCUS | -p -] [-m MODEL]` forces it on an existing
+   session file. The offline command builds the config without resuming the
+   session, so `same` means the configured model of `--agent`/`DEFAULT_AGENT`,
+   not the session's last model: pass `-m` (and `--agent`). `/compact-auto on|off` sets
    `COMPACTION_AUTO`.
    Between-turn compaction runs after REPL turns, after a saved `-p` run that
    printed an answer, and in `Conversation.ask()` (swarm); subagent runs do not

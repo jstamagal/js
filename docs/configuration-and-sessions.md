@@ -987,7 +987,10 @@ the same offline. On load, the mark rebuilds in-memory context as:
 whose boundary backs up so an assistant `tool_calls` message is not separated from its
 tool results.
 
-The summary model is `COMPACTION_EXTERNAL_MODEL`; literal `same` uses the active session
-model. `/compact -m <model>` overrides it for that one manual compaction.
-Optional focus text and `COMPACTION_HINT_COMMAND` stdout are supplied as guidance.
+In a worker window, `/compact` reconstructs the worker's saved history before
+compacting. Only that window must be idle; the main chat is unaffected. The
+summary model is the target chat's `COMPACTION_EXTERNAL_MODEL`; literal `same`
+uses that chat's model. `/compact -m <model>` overrides it for that one manual
+compaction. Optional focus text and `COMPACTION_HINT_COMMAND` stdout are supplied
+as guidance.
 Hook failures warn but do not block compaction.

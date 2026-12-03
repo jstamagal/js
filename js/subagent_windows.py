@@ -36,15 +36,29 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import os
 import time
 import weakref
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from . import fset, messages as msgs, runtime, screen, screen_scrollback, status_bar
+from . import (
+    compaction,
+    fset,
+    memory,
+    messages as msgs,
+    runtime,
+    screen,
+    screen_scrollback,
+    status_bar,
+    stream_transport,
+)
 from .toolkit import subagents, task_jobs
+
+if TYPE_CHECKING:
+    from .conversation import Conversation
 
 # What a window's run ended as: subagent_end's outcomes.
 OK, ERROR, CANCELLED = "ok", "error", "cancelled"
@@ -99,6 +113,7 @@ class SubagentWindow(_Launched):
         self.task: asyncio.Task | None = None
         # Runs one turn on the subagent's session; set once its task has ended.
         self._resume: Callable[[str], Awaitable[None]] | None = None
+        self._chat: Conversation | None = None
         # The task it was given, and when what runs here started and ended
         # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
         self.benchmark_dirs: tuple[Path, ...] = ()
@@ -172,12 +187,16 @@ class SubagentWindow(_Launched):
         self.inbox.clear()
         return {"role": "user", "content": text}
 
-    def finished(self, resume: Callable[[str], Awaitable[None]], outcome: str = OK) -> None:
+    def finished(self, resume: Callable[[str], Awaitable[None]], outcome: str = OK, *,
+                 chat: Conversation | None = None) -> None:
         """The subagent's task has ended as ``outcome``; ``resume`` runs a
         turn on its session. Lines still queued run as that turn."""
         self.task = None
-        self._resume = resume
+        self._resume, self._chat = resume, chat
         self.ended, self.outcome = time.monotonic(), outcome
+        self._resume_or_settle()
+
+    def _resume_or_settle(self) -> None:
         if self.inbox:
             self._start(self.steer()["content"])
         else:
@@ -185,6 +204,38 @@ class SubagentWindow(_Launched):
 
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
+
+    def start_compact(self, model: str | None, focus: str, forced: bool, *, busy: msgs.Said) -> msgs.Said | None:
+        """Reserve the window on the REPL loop before a new line can start a turn."""
+        if self.busy():
+            return busy
+        chat = self._chat
+        if chat is None or chat.cfg.session_file == Path(os.devnull):
+            return msgs.WINDOW_COMPACT_NO_CHAT.said()
+        self.task = self._owner.supervisor.spawn(self._compact(chat, model, focus, forced),
+                                                kind="subagent", label=f"compact window {self.number}").task
+        return None
+
+    async def _compact(self, chat: Conversation, model: str | None, focus: str, forced: bool) -> None:
+        cfg = chat.cfg
+        with self.writing():
+            try:
+                with subagents.worker_session(cfg.session_file), stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
+                    # The journal may have advanced since this window's last turn.
+                    chat.messages = memory.load_replay_messages(cfg.session_file)
+                    if (worker := chat.context.task_worker) is not None:
+                        worker.messages = chat.messages
+                    emit, skipped = compaction.track_compact_skips(compaction.printing())
+                    result = await compaction.compact_now(
+                        cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
+                        context=chat.context, emit=emit, log_dir=compaction.flight_log_dir(cfg))
+                if result not in skipped:
+                    msgs.say(msgs.COMPACTION_DONE, result=result)
+            except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
+                msgs.say(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+            finally:
+                self.task = None
+                self._resume_or_settle()
 
     def send(self, text: str) -> None:
         """A line typed in the window: queued while a turn runs, else a new

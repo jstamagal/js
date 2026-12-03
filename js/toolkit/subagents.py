@@ -561,7 +561,7 @@ async def _run_one_task_async(
 
                 # Called before the session lock is let go; a turn it starts
                 # runs as its own job, after this one has returned.
-                window.finished(resume, outcome)
+                window.finished(resume, outcome, chat=chat)
 
     earlier = [answer for answer in answered if answer]
     if error is not None and not answered:

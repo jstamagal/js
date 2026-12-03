@@ -224,7 +224,7 @@ class _Window:
     def steer(self) -> None:
         return None
 
-    def finished(self, resume, outcome: str = "ok") -> None:
+    def finished(self, resume, outcome: str = "ok", *, chat=None) -> None:
         self.resume = resume
 
 

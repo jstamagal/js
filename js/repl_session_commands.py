@@ -30,8 +30,10 @@ from . import (
     usage_display,
 )
 from .config import Config
+from .repl_job_commands import _on_loop
 from .repl_state import Command, ReplState
 from .session_catalog import append_title, session_title
+from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
 
 
@@ -213,27 +215,33 @@ def start_new_chat(state: ReplState, cfg: Config, agent: str) -> tuple[Path, Pat
     return left, fresh
 
 
-def _split_compact_model(arg: str) -> tuple[str | None, str, bool]:
-    """Pull a leading ``-m <model>`` (or ``--model``) off a /compact argument.
-
-    Returns ``(model, focus, ok)``; ``ok`` is False when the flag carries no
-    value. The flag is leading-only because focus is free text.
-    """
+def _compact_options(arg: str, state: ReplState) -> tuple[str | None, str, bool] | None:
+    """Model, focus and force. The model flag goes first because focus is free text."""
+    model, focus = None, arg.strip()
     tokens = arg.split(maxsplit=2)
     if tokens and tokens[0] in ("-m", "--model"):
         if len(tokens) < 2:
-            return None, "", False
-        return tokens[1], tokens[2].strip() if len(tokens) > 2 else "", True
-    return None, arg.strip(), True
+            return None
+        model, focus = tokens[1], tokens[2].strip() if len(tokens) > 2 else ""
+    forced = focus == repl_state.repl_assembly(state).compact_force_focus
+    return model, "" if forced else focus, forced
+
+
+def compact_window(arg: str, state: ReplState, window) -> str | None:
+    options = _compact_options(arg, state)
+    if options is None:
+        return msgs.USAGE.said(usage="/compact [-m model] [focus]")
+    if not isinstance(window, SubagentWindow):
+        return msgs.WINDOW_COMPACT_NO_CHAT.said()
+    busy = repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/compact")
+    return _on_loop(lambda: window.start_compact(*options, busy=busy))
 
 
 def _cmd_compact(arg: str, state: ReplState, cfg: Config) -> str | None:
-    model, focus, ok = _split_compact_model(arg)
-    if not ok:
+    options = _compact_options(arg, state)
+    if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus]")
-    forced = focus == repl_state.repl_assembly(state).compact_force_focus
-    if forced:
-        focus = ""
+    model, focus, forced = options
     try:
         compact_cfg = state.config_for_turn(cfg)
         hooks = compaction.compact_hooks(state, compact_cfg)

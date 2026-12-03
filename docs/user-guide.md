@@ -199,9 +199,10 @@ error stops the file and names the file and line.
   before its turns.
 - `session_end`: the REPL is closing, after the last turn; `-p` fires it
   before the Continue line.
-- `pre_compact`: a compaction is about to summarize the history (`/compact`,
-  between turns, or mid-turn). A compaction that finds nothing worth
-  summarizing fires neither this nor `post_compact`.
+- `pre_compact`: a main-chat compaction is about to summarize the history
+  (`/compact`, between turns, or mid-turn). Worker compaction does not run
+  the main chat's hooks. A skip before summarization fires neither this nor
+  `post_compact`.
 - `post_compact`: the summary replaced the history.
 
 Handler text runs through the same table when the event fires. Handler errors
@@ -1460,8 +1461,13 @@ The memory layer is append-only JSONL plus control marks:
 - `/wipe`: leaves the chat whole and continues in a new one.
 
 Use `/compact [focus]` in the REPL or `js --compact <session>` offline to append
-a compaction mark without rewriting the JSONL file. `/compact -m <model>` makes
-that one compaction with the named summarizer instead of `COMPACTION_EXTERNAL_MODEL`.
+a compaction mark without rewriting the JSONL file. In the REPL, `/compact`
+acts on the focused chat. An idle worker can compact its own saved chat while
+the main chat is running. The worker uses its own compaction settings and
+model. Prompts typed while it compacts wait, then continue from the summary
+if compaction succeeded. A worker without a saved chat has nothing to compact.
+`/compact -m <model>` picks a summarizer for that one compaction instead of
+`COMPACTION_EXTERNAL_MODEL`.
 Automatic cache-aware compaction is controlled by `set COMPACTION_AUTO` and the
 other `COMPACTION_*` settings (`/set compaction` lists them) in `~/.js/jsrc` or
 project `.js/jsrc`.

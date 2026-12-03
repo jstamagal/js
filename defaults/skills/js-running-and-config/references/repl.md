@@ -43,7 +43,7 @@ blocked (the old `--blocking` REPL is gone).
 | `/agent [NAME]` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/wipe` is). |
 | `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
-| `/compact [-m model] [focus]` | Compact now; focus `up to here` forces it. |
+| `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |
 | `/compact-auto on\|off` | `set COMPACTION_AUTO`. |
 | `/turns`, `/cost` | Message count; calls, tokens, cost by model. |
 | `/copy [N]` | Nth-last answer to the clipboard (`COPY_COMMAND`, wl-copy, xclip). |
