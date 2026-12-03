@@ -1,4 +1,5 @@
-# description: Defects in a change (diff, branch, pull request) before it merges. Reads, traces and runs it. Changes nothing.
+description: "Defects in a change (diff, branch, pull request) before it merges. Reads, traces and runs it. Changes nothing."
+kind: subagent
 model: cpa/claude-opus-5-5
 reasoning: high
 tools:

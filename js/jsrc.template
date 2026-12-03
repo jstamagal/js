@@ -357,14 +357,6 @@
 # In js -p the run keeps going until every background result is in.
 #set SUBAGENT_WAKE on
 
-# The agent a task call runs when the model names none.
-#set SUBAGENT_AGENT worker
-
-# The directory of the agent roots that holds the agents for delegated work,
-# e.g. subagents for etc/agents/subagents/. The task tool then lists only
-# those agents, by their short name, and an agent_id names one of them.
-#set -SUBAGENT_AGENTS_DIR
-
 # Subagents run on the model of the agent that started them even when
 # their own agent names a model.
 #set SUBAGENT_INHERIT_MODEL off

@@ -580,10 +580,10 @@ Runs one or more subagent tasks.
 Parameters:
 
 - `tasks`: list of strings; required to start workers
-- `agent_id`: worker agent id; without it the call runs `SUBAGENT_AGENT`
-  (stock `worker`). The description lists the agents whose `agent.yaml` has a
-  `description:`, or, with `SUBAGENT_AGENTS_DIR` set, the agents of that
-  directory by their name within it, which `agent_id` then accepts
+- `agent_id`: required to run tasks; an agent under `subagents/`, by its
+  name there (`coder`) or whole (`subagents/coder`). The description lists
+  every agent under `subagents/` with its `description:`. A missing name, or
+  any other agent, is refused with an ERROR that lists them
 - `session_id`: optional child session id
 - `model`, `reasoning`: optional model and effort for the workers and what
   they start; only on the main agent's tool, and absent when
@@ -596,9 +596,36 @@ Parameters:
 
 Tasks inside one call run concurrently. Results are returned in input order.
 Workers inherit the parent turn's effective configuration and shared instruction
-files, subject to worker persona and model-selection rules. A missing agent
-returns an error naming it without starting a worker or creating/resuming its
-session.
+files, subject to worker persona and model-selection rules. An agent outside
+`subagents/`, or a missing one, returns an error naming it without starting a
+worker or creating/resuming its session.
+
+### `generate`
+
+Generates media through `js generate`'s own pipeline (`js/generate_cli.py`:
+`read_args`, then `run`): images, video, speech, transcripts, music and sound
+effects. Each parameter is one `js generate` option and a call is that
+command line, so it checks and routes as the command does. Relative paths
+are read from the call's directory, and the default output is `out.<ext>`
+there.
+
+Parameters: `operation` (`t2i`, `i2i`, `t2v`, `i2v`, `r2v`, `v2v`,
+`extend-video`, `tts`, `stt`, `music`, `sfx`), `prompt`, `model`, `url`,
+`space`, `api_name`, `params`, `output`, `format`, `count`, `dry_run`,
+`enhance`, `writer`, `enhance_model`, `enhance_url`, `image`, `ref`, `mask`,
+`markup`, `size`, `quality`, `background`, `aspect_ratio`, `resolution`,
+`video`, `first_frame`, `last_frame`, `keyframe`, `audio`, `duration`,
+`submit_only`, `resume`, `audio_file`, `timestamps`, `diarize`,
+`list_voices`, `voice`, `instructions`, `language`, `composition_plan`,
+`lyrics`, `instrumental`, `loop`.
+
+It returns each file written (one absolute path per line), `job ID` for
+`submit_only`, the text of a transcript or voice list without `output`, or
+the request as JSON with `dry_run`; then `cost $X` when the provider reports
+a cost, as the command prints it. `writer` names a prompt writer under
+`media-agents/` (`h3-image` or `media-agents/h3-image`); any other agent is
+refused. Without `writer`, `enhance` picks the stock writer for the target
+(`generate_writer.stock_writer`).
 
 ## Persistent Kernel Tools
 
@@ -707,7 +734,7 @@ against the schema and the tools.yaml argument bans, and the handler runs with
 the live ToolContext. Jail confinement, read-before-write and read coverage are
 therefore the same: a file a cell read counts as read for a later `patch`.
 `kernel` and `toolbox` (they run cells in the busy kernel), fan-out tools
-(`task` and agent tools) and async handlers (MCP tools, `tool_discovery`) are
+(`task`) and async handlers (MCP tools, `tool_discovery`) are
 refused from a cell. A kernel driven without a dispatch registry — a direct
 `kernel()` call from Python — refuses every tool call. A relative path in a
 cell's tool call resolves against the ToolContext's cwd, as a direct call's
@@ -922,24 +949,3 @@ Calling an unloaded tool returns its exact discovery load instruction without
 spending the execution retry budget. A load cannot authorize a sibling call in
 the same response: load first, then call on the next model iteration. Request
 trace headers and prompt events include `tool_names` for the published schema set.
-
-## Generated Agent Tools
-
-Top-level agents have tools named after their directories. Nested agents use
-`__` between directory names in direct tools, as in `meta__workflow-creator`.
-The stock generated tools include:
-
-- `commit`
-- `defaultagent`
-- `slim`
-
-Direct agent tools require `tasks` and accept optional `model`, `reasoning`
-and `background`. Set `background` to `true` to receive a task handle
-while the agent runs.
-
-```json
-{"tasks":["one or more task strings"]}
-```
-
-Whether a model can see a generated tool depends on the active agent's
-`agent.yaml` `tools:` entries.

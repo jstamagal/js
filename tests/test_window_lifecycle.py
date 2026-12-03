@@ -232,13 +232,13 @@ def _repl(monkeypatch, tmp_path, script, child):
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
     for name in ("worker", "helper"):
-        agent = tmp_path / ".js" / "etc" / "agents" / name
+        agent = tmp_path / ".js" / "etc" / "agents" / "subagents" / name
         agent.mkdir(parents=True)
         (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
         (agent / "01-prompt.md").write_text(f"{name.upper()}\n", encoding="utf-8")
 
     async def turn(cfg, system, messages, telemetry, **kwargs):
-        if cfg.agent_id in ("worker", "helper"):
+        if cfg.agent_id in ("subagents/worker", "subagents/helper"):
             await child(cfg, messages)
             return
         text = str(messages[-1]["content"])
@@ -264,7 +264,7 @@ def test_a_nested_fan_out_gets_a_window_for_every_agent_and_they_close_once_ende
 
     async def child(cfg, messages):
         print(f"{cfg.agent_id} working")
-        if cfg.agent_id == "worker":
+        if cfg.agent_id == "subagents/worker":
             context = ToolContext(cwd=tmp_path)
             context.config = cfg
             context.subagent_max_workers = 64
@@ -281,8 +281,8 @@ def test_a_nested_fan_out_gets_a_window_for_every_agent_and_they_close_once_ende
         # A row names its agent as its subagent lines do: its handle, then
         # the run's path.
         path = {row["number"]: row["who"].split()[-1] for row in rows}
-        worker_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("worker")]
-        helper_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("helper")]
+        worker_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("subagents__worker")]
+        helper_rows = [row for row in rows if path[row["number"]].rsplit("/", 1)[-1].startswith("subagents__helper")]
         assert len(worker_rows) == workers and len(helper_rows) == workers * helpers
         assert all(row["parent"] == 1 for row in worker_rows)
         assert all(path[row["number"]].startswith(path[row["parent"]] + "/") for row in helper_rows)
@@ -307,7 +307,7 @@ def test_a_window_names_its_agent_as_its_subagent_lines_do(monkeypatch, tmp_path
 
     async def child(cfg, messages):
         sessions[cfg.agent_id] = cfg.session_file
-        if cfg.agent_id == "worker":
+        if cfg.agent_id == "subagents/worker":
             context = contexts["worker"] = ToolContext(cwd=tmp_path)
             context.config = cfg
             await subagents.task_async(tasks=["check the lexer\nin detail"], labels=["lexer audit"],
@@ -323,9 +323,9 @@ def test_a_window_names_its_agent_as_its_subagent_lines_do(monkeypatch, tmp_path
         helper = next(row for row in rows.values() if row["parent"] not in (None, 1))
         handle = windows.windows.view(helper["number"]).owner.launch["handle"]
         assert handle.startswith("t")
-        assert helper["who"] == task_jobs.agent_name(handle, session_store.run_path(Path(sessions["helper"])))
+        assert helper["who"] == task_jobs.agent_name(handle, session_store.run_path(Path(sessions["subagents/helper"])))
         assert helper["who"].endswith(rows[helper["parent"]]["who"].split()[-1] + "/"
-                                      + Path(sessions["helper"]).parent.name)
+                                      + Path(sessions["subagents/helper"]).parent.name)
         assert helper["task"] == "lexer audit"
         assert rows[helper["parent"]]["task"] == task_jobs.task_label("audit the screen")
         line = windows.windows.label(windows.windows.view(helper["number"]))
@@ -495,7 +495,7 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
 
     async def script(on_line, owner):
         windows = owner.windows
-        await on_line("/agent worker")
+        await on_line("/agent subagents/worker")
         assert windows.main.number == 2
         await on_line("first")
         await _until(lambda: windows.view(1).owner.ended_here())
@@ -513,7 +513,7 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
         assert windows.view() is replacement
         await on_line(f"/window reopen {handle}")
         assert windows.view() is worker.view
-        await on_line("/agent helper")
+        await on_line("/agent subagents/helper")
         await on_line("/window 2")
         await on_line(f"/agents open {handle}")
         assert windows.view() is windows.main

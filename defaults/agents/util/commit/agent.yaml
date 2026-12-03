@@ -1,0 +1,10 @@
+description: Turns a directory's uncommitted work into a clean, well-split git history without pushing, and returns its git log. Run by `js --commit`, on its own model.
+kind: stage
+model: deepseek/deepseek-v4-flash   # commitbot floor — a weak local default once reverted files mid-split and lost work
+tools:
+  - read:eager
+  - write:eager
+  - fs_search:eager
+  - patch:eager
+  - undo:eager
+  - shell:eager

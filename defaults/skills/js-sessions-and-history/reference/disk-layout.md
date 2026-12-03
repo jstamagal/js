@@ -130,11 +130,11 @@ built, so the project is DIR's. The chat still lives in the home's
 
 ## Subagent and swarm directories
 
-- `paths.subagent_dir(parent_chat, agent, n)` = `<parent>/agents/<agent, ':' → '-'>-<NN>`;
+- `paths.subagent_dir(parent_chat, agent, n)` = `<parent>/agents/<paths.agent_slug(agent)>-<NN>` (`/` → `__`, `:` → `+`);
   two digits minimum, numbered from 01 per agent name within the parent, keeps
-  growing past 99. `meta:creator` run 3 → `agents/meta-creator-03`.
+  growing past 99. `subagents/coder` run 3 → `agents/subagents__coder-03`.
 - A subagent's own subagents go into **its** run directory:
-  `…/agents/defaultagent-01/agents/coder-02/`. Nesting has no depth limit.
+  `…/agents/subagents__planner-01/agents/subagents__coder-02/`. Nesting has no depth limit.
 - The child's start record names its parent as `parent_session` (path relative
   to `var/sessions`).
 - A parent that saves nothing has children that save nothing. A subagent with no

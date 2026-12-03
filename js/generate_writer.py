@@ -12,10 +12,14 @@ from . import config, generate_route, imagefit, model_client, paths, persona, re
 from .cli_options import RunOptions, invocation
 from .generate_request import keyframes
 
-# The stock writer for each media kind and model family: the first row whose
-# kind matches and whose pattern is found in the target's last path segment.
-# Music and sound effects go out in ElevenLabs's request shape whatever the
-# target, so those kinds have one writer each.
+# The agents that write media prompts: those under `media-agents/`, which
+# only `js generate` and the generate tool run.
+MEDIA_AGENTS = "media-agents"
+# The stock writer for each media kind and model family, by its name under
+# MEDIA_AGENTS: the first row whose kind matches and whose pattern is found in
+# the target's last path segment. Music and sound effects go out in
+# ElevenLabs's request shape whatever the target, so those kinds have one
+# writer each.
 WRITERS = [
     ("image", r"h3-image", "h3-image"),
     ("image", r"gpt-image", "gpt-image"),
@@ -32,8 +36,18 @@ WRITERS = [
 
 def stock_writer(kind, target):
     name = target.lower().rsplit("/", 1)[-1]
-    return next((agent for k, pattern, agent in WRITERS if k == kind and re.search(pattern, name)),
-                "media-writer")
+    agent = next((agent for k, pattern, agent in WRITERS if k == kind and re.search(pattern, name)),
+                 "media-writer")
+    return f"{MEDIA_AGENTS}{paths.AGENT_SEP}{agent}"
+
+
+def media_writer(name):
+    """The full id of the writer ``name`` names under MEDIA_AGENTS, given by
+    its name there (`h3-image`) or whole (`media-agents/h3-image`); a
+    ValueError for a name no agent under MEDIA_AGENTS has."""
+    if full := paths.agent_within(MEDIA_AGENTS, name):
+        return full
+    raise ValueError(f"the writer must be one of the agents under {MEDIA_AGENTS}/, and {name!r} is not")
 
 
 def pictures(a):

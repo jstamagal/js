@@ -106,7 +106,7 @@ refuses (`EXEC_TIMEOUT`). `hookexec.py`, `repl_hook_commands.py`.
 
 ```text
 classify each call (skipping unresolvable/invalid):
-  fan_out      = subagents.is_fan_out_handler(tool.handler)   # task, named agents
+  fan_out      = subagents.is_fan_out_handler(tool.handler)   # task
   async_leaves = inspect.iscoroutinefunction(tool.handler)    # MCP, tool_discovery
   sync leaves  = the rest
 

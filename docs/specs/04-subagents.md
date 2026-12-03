@@ -4,7 +4,7 @@
 
 **State:** six written by hand on 2026-11-29 in `~/.js/agents/subagents/`. One prompt each. Not split by model family.
 
-`subagents:reader`, `subagents:coder`, `subagents:reviewer`, `subagents:research`, `subagents:triage`, `subagents:writer`. Each prompt is addressed to a parent agent and ends with what to hand back. None has the `task` tool, so none can spawn. All pin `model: cpa/claude-opus-5-5` (the owner said to leave the pin; it should become `model: opus` once short names exist).
+`subagents/reader`, `subagents/coder`, `subagents/reviewer`, `subagents/research`, `subagents/triage`, `subagents/writer`. Each prompt is addressed to a parent agent and ends with what to hand back. None has the `task` tool, so none can spawn. All pin `model: cpa/claude-opus-5-5` (the owner said to leave the pin; it should become `model: opus` once short names exist).
 
 Why a namespace: `--list-agents` gave 150 bare names, the main agent picked `defaultagent` (a large personal persona) for sixteen workers, and they copied it for their helpers. Also found: the agent 22 others list as the tool `research` is a persona that talks to the human; the real research subagent was `research2`.
 

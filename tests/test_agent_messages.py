@@ -85,10 +85,10 @@ def test_cli_selects_parent_and_child_prompts_independently(tmp_path, monkeypatc
     (child / "01-prompt.md").write_text("CHILD %%CURRENT_SESSION_AGENT%%")
     requests = _model(monkeypatch, ["first", "second"])
 
-    for agent in ("voice", "voice:workflow-creator"):
+    for agent in ("voice", "voice/workflow-creator"):
         assert js(monkeypatch, "-a", agent, "--no-save", "-p", "hello") == 0
     assert [request[0] for request in requests] == [
-        ("system", "SYSTEM\n"), ("system", "CHILD voice:workflow-creator\n"),
+        ("system", "SYSTEM\n"), ("system", "CHILD voice/workflow-creator\n"),
     ]
 
 
@@ -348,10 +348,11 @@ def test_failed_startup_persists_its_prompt_without_sending_the_cli_prompt(tmp_p
     assert [message["content"] for message in memory.load_replay_messages(_saved(tmp_path))] == ["opening"]
 
 
-@pytest.mark.parametrize("agent_id", ["worker", "team:worker"])
+@pytest.mark.parametrize("agent_id", ["worker", "team/worker"])
 def test_task_agents_initialize_their_own_session(tmp_path, monkeypatch, agent_id):
     directory = _agent(tmp_path, monkeypatch, {})
-    worker = directory.parent.joinpath(*agent_id.split(":"))
+    full = f"subagents/{agent_id}"
+    worker = directory.parent.joinpath(*full.split("/"))
     worker.mkdir(parents=True)
     (worker / "01-user.md").write_text("%%CURRENT_SESSION_AGENT%%", encoding="utf-8")
     (worker / "01-agent.md").write_text("%%CURRENT_SESSION%%", encoding="utf-8")
@@ -363,8 +364,8 @@ def test_task_agents_initialize_their_own_session(tmp_path, monkeypatch, agent_i
     assert "done" in result
     [child_session] = list((session_store.chat_of(cfg.session_file) / "agents").glob("*/session.jsonl"))
     name = session_store.display_name(child_session)
-    assert requests[0][1:3] == [("user", agent_id), ("assistant", name)]
-    assert [message["content"] for message in memory.load_replay_messages(child_session)][:2] == [agent_id, name]
+    assert requests[0][1:3] == [("user", full), ("assistant", name)]
+    assert [message["content"] for message in memory.load_replay_messages(child_session)][:2] == [full, name]
 
 
 def test_benchmarks_use_examples_in_each_fresh_context(tmp_path, monkeypatch):

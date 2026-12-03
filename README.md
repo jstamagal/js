@@ -59,7 +59,7 @@ Start here:
 - [docs/technical-guide.md](docs/technical-guide.md): architecture and runtime internals.
 - [docs/tool-system.md](docs/tool-system.md): registry, schemas, dispatch, and descriptions.
 - [docs/tools-reference.md](docs/tools-reference.md): all public tools.
-- [docs/subagents.md](docs/subagents.md): `task`, generated agent tools, creating global/project agents, `agent.yaml`, isolation, and limits.
+- [docs/subagents.md](docs/subagents.md): `task`, which agents may call which (`subagents/`, `media-agents/`, `util/`), creating global/project agents, `agent.yaml`, isolation, and limits.
 - [docs/inline-directives.md](docs/inline-directives.md): `{{VAR}}` / `!{sub}` / `` ```!lang `` expansion and the inline-code flag.
 - [docs/configuration-and-sessions.md](docs/configuration-and-sessions.md): config precedence, full key reference, env vars, sessions, memory, and compaction.
 - [docs/models-and-providers.md](docs/models-and-providers.md): ai-python routing, proxies, Claude naming, reasoning, vision.
@@ -157,9 +157,10 @@ scripts/install-js-skills claude-code codex opencode
 Stock files live under `defaults/`. A file such as `~/.js/etc/themes/paper`
 shadows the stock file `defaults/themes/paper`, even when empty: a file in the
 home's `etc/` replaces the stock file of the same relative path.
-Agents and skills replace a whole directory by name. Nested agents use colons
-between directory names, so `js -a meta:workflow-creator` selects
-`etc/agents/meta/workflow-creator/`. Names in listings are the union of the layers.
+Agents and skills replace a whole directory by name. Nested agents use `/`
+between directory names, so `js -a meta/workflow-creator` selects
+`etc/agents/meta/workflow-creator/`. The `task` tool runs only the agents
+under a `subagents/` directory (`js init agent subagents/NAME` makes one). Names in listings are the union of the layers.
 Project `.js/` overrides agents (`.js/etc/agents`), skills (`.js/lib/skills`),
 commands (`.js/etc/commands`), tools (`.js/bin`) and jsrc.
 Themes, tool descriptions, help, snippets and scaffold templates use stock and home.

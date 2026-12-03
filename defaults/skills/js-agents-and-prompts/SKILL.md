@@ -121,7 +121,8 @@ message with the facts already in it.
     REPL, a worker or bench setup they only end the exchanges.
 11. **Workers get only their task text.** No parent history, `%%PROMPT%%`
     empty, task text verbatim as a user message, their own `agent.yaml`
-    tools. A call with no `agent_id` runs `SUBAGENT_AGENT` (stock `worker`).
+    tools. Every call names its `agent_id`, one of the agents under
+    `subagents/`; there is no default agent.
     Model, strongest first: the call's `model` (only the main agent's call
     may set it or `reasoning`; elsewhere the call is refused), then the
     worker's `model:` unless `SUBAGENT_INHERIT_MODEL` is on, then the
@@ -211,7 +212,7 @@ checkout), `JS_SHELL` and the full process environment.
 | `js/run_assembly.py` | settling a run: agent model, route, tool surface, prompt expansion, resume |
 | `js/paths.py` | `agent_roots`, `agent_dirs`, `agent_path` (`foo:bar`), `walk_agent_dirs`, project chain, isolation, chat and workspace paths |
 | `js/bench.py` | `--bench`: setup, cases, fresh dirs, stats |
-| `js/toolkit/subagents.py` | `task` and agent-named tools, worker runs, model/effort choice, results, `session_id` |
+| `js/toolkit/subagents.py` | `task`, `callable_agent` (only `subagents/`), worker runs, model/effort choice, results, `session_id` |
 | `js/toolkit/task_jobs.py` | background jobs, handles, poll/wait/send/kill, reminders, result files |
 | `js/toolkit/subagent_gate.py` | `SUBAGENT_WORKERS_MAX` pool |
 | `js/toolkit/policy.py`, `js/model_profiles.py` | tool entries and `tools.yaml`; `models:` profiles |

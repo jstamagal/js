@@ -37,7 +37,7 @@ def _ctx(worker=_echo) -> ToolContext:
 
 def _task(context: ToolContext, tasks: list[str], session_id: str | None = None) -> str:
     """What the task tool returns for ``tasks`` run as `worker` agents."""
-    return asyncio.run(subagents.task_async(tasks=tasks, agent_id="worker", session_id=session_id, context=context))
+    return asyncio.run(subagents.task_async(tasks=tasks, agent_id="coder", session_id=session_id, context=context))
 
 
 def test_session_id_with_multiple_tasks_is_rejected():
@@ -76,11 +76,11 @@ def test_worker_cap_never_exceeds_configured_width():
     ctx = _ctx(probe)
     ctx.subagent_max_workers = 3
     results = asyncio.run(
-        subagents.task_async(tasks=[f"t{n}" for n in range(10)], agent_id="worker", context=ctx)
+        subagents.task_async(tasks=[f"t{n}" for n in range(10)], agent_id="coder", context=ctx)
     )
 
     assert peak <= 3
-    assert "TASK_RESULTS agent=worker" in results
+    assert "TASK_RESULTS agent=subagents/coder" in results
     assert results.count(". done") == 10
 
 
@@ -99,7 +99,7 @@ def test_worker_cap_defaults_below_the_dispatch_pool():
         return f"{idx}. done"
 
     ctx = _ctx(probe)  # no override -> the js/jsrc SUBAGENT_WORKERS_MAX
-    asyncio.run(subagents.task_async(tasks=[f"t{n}" for n in range(20)], agent_id="worker", context=ctx))
+    asyncio.run(subagents.task_async(tasks=[f"t{n}" for n in range(20)], agent_id="coder", context=ctx))
 
     assert peak <= settings.default_value("SUBAGENT_WORKERS_MAX")
 
@@ -119,7 +119,7 @@ def _nested_probe(cap: int, depth_max: int, width: int, seen: list[int]):
         seen.append(subagent_gate.GATE.running)
         await asyncio.sleep(0.005)
         if child.task_depth < depth_max:
-            await subagents.task_async(tasks=[f"t{n}" for n in range(width)], agent_id="worker", context=child)
+            await subagents.task_async(tasks=[f"t{n}" for n in range(width)], agent_id="coder", context=child)
         seen.append(subagent_gate.GATE.running)
         return "done"
 
@@ -141,7 +141,7 @@ def test_worker_cap_holds_across_the_whole_tree():
     seen: list[int] = []
     context = _tree_ctx(4, 4, _nested_probe(4, 4, 4, seen))
 
-    asyncio.run(subagents.task_async(tasks=[f"t{n}" for n in range(4)], agent_id="worker", context=context))
+    asyncio.run(subagents.task_async(tasks=[f"t{n}" for n in range(4)], agent_id="coder", context=context))
 
     # 4 + 16 + 64 + 256 subagents ran, two samples each.
     assert len(seen) == 2 * (4 + 16 + 64 + 256)
@@ -157,7 +157,7 @@ def test_parent_waiting_on_children_lends_its_slot():
 
     async def run():
         return await asyncio.wait_for(
-            subagents.task_async(tasks=["a", "b"], agent_id="worker", context=context), 10)
+            subagents.task_async(tasks=["a", "b"], agent_id="coder", context=context), 10)
 
     assert asyncio.run(run()).count("done") == 2
     assert max(seen) <= 1
@@ -215,7 +215,7 @@ def test_a_background_job_that_fails_hands_back_every_slot():
         return "slow"
 
     ctx = _tree_ctx(2, 3, probe)
-    started = subagents.task(tasks=["boom", "slow", "slower"], agent_id="worker", background=True, context=ctx)
+    started = subagents.task(tasks=["boom", "slow", "slower"], agent_id="coder", background=True, context=ctx)
     handle = started.rsplit("HANDLE ", 1)[1].split()[0]
     job = subagents.task_jobs.find(handle, ctx.task_owner)
     with pytest.raises(snippets.SnippetError):
@@ -240,7 +240,7 @@ def test_a_timed_wait_returns_on_time_while_its_job_is_queued():
         child.subagent_max_workers = 1
         child.task_max_depth = 3
         child.task_depth = 1
-        started = await subagents.task_async(tasks=["child"], agent_id="worker", background=True, context=child)
+        started = await subagents.task_async(tasks=["child"], agent_id="coder", background=True, context=child)
         handle = started.rsplit("HANDLE ", 1)[1].split()[0]
         await asyncio.sleep(0.1)  # the child is queued behind this slot
         began = time.monotonic()
@@ -250,7 +250,7 @@ def test_a_timed_wait_returns_on_time_while_its_job_is_queued():
         return "parent done"
 
     result = asyncio.run(asyncio.wait_for(
-        subagents.task_async(tasks=["parent"], agent_id="worker", context=_tree_ctx(1, 3, probe)), 10))
+        subagents.task_async(tasks=["parent"], agent_id="coder", context=_tree_ctx(1, 3, probe)), 10))
 
     assert result == "parent done"
     assert waited and waited[0] < 0.3

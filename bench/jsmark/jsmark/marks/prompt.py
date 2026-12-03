@@ -132,7 +132,7 @@ def _write(path: Path, text: str) -> None:
 
 
 def _agent(root: Path, agent_id: str, prompt: str, yaml: str = "", files: dict | None = None) -> None:
-    directory = root.joinpath(*agent_id.split(":"))
+    directory = root.joinpath(*agent_id.split("/"))
     _write(directory / "01-prompt.md", prompt)
     _write(directory / "agent.yaml", yaml or "description: a JS Mark agent.\nkind: subagent\ntools:\n  - read:eager\n")
     for name, text in (files or {}).items():
@@ -152,11 +152,11 @@ def layout(px: Prompt) -> dict:
     project_agents = project / ".js" / "etc" / "agents"
     stock = paths.defaults_dir() / "agents"
     # the home layer shadows a stock agent whole
-    _agent(home_agents, "worker", "jsmark home worker prompt %%CURRENT_SESSION_AGENT%%\n")
+    _agent(home_agents, "slim", "jsmark home slim prompt %%CURRENT_SESSION_AGENT%%\n")
     _agent(home_agents, "jsmark-home", "jsmark home agent\n!{sh echo jsmark-home-sh}\n")
     _agent(project_agents, "jsmark-project", "jsmark project agent in %%CURRENT_PROJECT%%\n")
     _agent(project_agents, "jsmark-home", "jsmark project shadows home\n")
-    _agent(home_agents, "jsmark-group:jsmark-nested", "jsmark nested agent\n")
+    _agent(home_agents, "jsmark-group/jsmark-nested", "jsmark nested agent\n")
     _agent(home_agents, "jsmark-profiled", "jsmark profiled base\n",
            "description: profiled.\nkind: subagent\ntools:\n  - read:eager\nmodels:\n"
            "  - match: fake\n    mode: replace\n    tools: [shell:eager]\n    prompt: jsmark-persona\n"
@@ -309,7 +309,7 @@ def agent_cases(px: Prompt, made: dict) -> list[PromptCase]:
                               else "empty system prompt", {"agent": agent}))
     out += [
         PromptCase("agents", "default", lambda: system(None), lambda t: "" if t.strip() else "empty", {"layer": "default"}),
-        PromptCase("agents", "home-shadows-stock", lambda: system("worker"), contains("jsmark home worker prompt worker"),
+        PromptCase("agents", "home-shadows-stock", lambda: system("slim"), contains("jsmark home slim prompt slim"),
                    {"layer": "home"}),
         PromptCase("agents", "home", lambda: system("jsmark-home"), contains("jsmark home agent", "jsmark-home-sh"),
                    {"layer": "home-own"}),
@@ -317,7 +317,7 @@ def agent_cases(px: Prompt, made: dict) -> list[PromptCase]:
                    contains("jsmark project agent in project"), {"layer": "project"}),
         PromptCase("agents", "project-shadows-home", lambda: system("jsmark-home", made["project"]),
                    contains("jsmark project shadows home"), {"layer": "project-over-home"}),
-        PromptCase("agents", "nested", lambda: system("jsmark-group:jsmark-nested"), contains("jsmark nested agent"),
+        PromptCase("agents", "nested", lambda: system("jsmark-group/jsmark-nested"), contains("jsmark nested agent"),
                    {"layer": "nested"}),
         PromptCase("agents", "model-profile", lambda: system("jsmark-profiled"), contains("jsmark persona prompt"),
                    {"layer": "model-profile"}),

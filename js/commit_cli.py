@@ -22,6 +22,9 @@ from .config import (
 )
 from .toolkit import ToolContext
 
+# The agent `js --commit` runs.
+AGENT = "util/commit"
+
 
 def _commit_backup_root() -> Path:
     return _paths.commit_backups_dir()
@@ -141,7 +144,7 @@ def run_commit(target: str | None,
         model=model,
         debug=debug,
         debug_file=debug_file,
-        agent="commit",
+        agent=AGENT,
         session=session,
         save=save,
         resume_prefix=f"js --commit {target_dir}",

@@ -10,7 +10,6 @@ import json
 import pytest
 
 from js import agent_catalog, cli, config, logins, paths, persona, providers
-from js.toolkit import descriptions, subagents
 from js.toolkit.registry import registry_for_roots
 
 
@@ -32,7 +31,7 @@ def home(tmp_path, monkeypatch):
 
 
 def _agent(root, name, prompt="You are a test agent.", manifest=None):
-    directory = root.joinpath(*name.split(":"))
+    directory = root.joinpath(*name.split("/"))
     directory.mkdir(parents=True, exist_ok=True)
     if prompt is not None:
         _write(directory / "01-prompt.md", prompt)
@@ -64,9 +63,18 @@ def test_an_unknown_kind_or_a_description_that_is_not_text_does_not_load(tmp_pat
 
 
 def test_every_stock_agent_declares_what_it_is_for_and_its_kind():
-    for directory in sorted((paths.defaults_dir() / "agents").iterdir()):
+    found = dict(paths.walk_agent_dirs(paths.defaults_dir() / "agents"))
+    assert {"defaultagent", "slim", "subagents/coder", "util/cleanup", "util/commit",
+            "media-agents/media-writer"} <= set(found)
+    for name, directory in found.items():
         spec = persona.load_agent_manifest(directory / "agent.yaml")
-        assert spec.description and spec.kind, directory.name
+        assert spec.description and spec.kind, name
+
+
+def test_the_stock_agents_under_subagents_are_subagents_and_no_other_is():
+    for name, directory in paths.walk_agent_dirs(paths.defaults_dir() / "agents"):
+        kind = persona.load_agent_manifest(directory / "agent.yaml").kind
+        assert (kind == "subagent") == name.startswith("subagents/"), name
 
 
 def test_stock_agents_have_no_problem_but_an_unrouted_model(home):
@@ -78,15 +86,15 @@ def test_stock_agents_have_no_problem_but_an_unrouted_model(home):
 # --- what is an agent --------------------------------------------------------
 
 def test_a_directory_that_only_groups_agents_is_a_namespace_not_an_agent(home):
-    _agent(home, "bench:web-art")
-    _agent(home, "bench:games")
+    _agent(home, "bench/web-art")
+    _agent(home, "bench/games")
     _write(home / "bench" / "README.txt", "what these are")
     _agent(home, "meta", manifest="kind: chat\n")
-    _agent(home, "meta:child")
+    _agent(home, "meta/child")
     roots = paths.agent_roots()
 
     names = set(paths.agent_names(roots))
-    assert {"bench:web-art", "bench:games", "meta", "meta:child"} <= names
+    assert {"bench/web-art", "bench/games", "meta", "meta/child"} <= names
     assert "bench" not in names
     assert "bench" not in _entries()
     assert "bench" not in {tool.name for tool in registry_for_roots(roots).tools}
@@ -98,7 +106,7 @@ def test_a_directory_that_only_groups_agents_is_a_namespace_not_an_agent(home):
 def test_a_namespace_in_a_higher_layer_does_not_replace_a_lower_agent(home, tmp_path):
     lower = tmp_path / "lower"
     _agent(lower, "group")
-    _agent(home, "group:child")
+    _agent(home, "group/child")
     assert paths.agent_dirs("group", (lower, home)) == (lower / "group",)
 
 
@@ -169,16 +177,6 @@ def test_a_tool_entry_that_selects_no_tool_is_a_tool_problem(home):
 def test_an_unknown_tag_is_a_tool_problem(home):
     _agent(home, "tagged", manifest="tools: ['tag:missing']\n")
     assert _codes(_entries()["tagged"]) == ["tool"]
-
-
-def test_a_tool_entry_that_runs_an_agent_of_another_kind_is_a_tool_kind_problem(home):
-    _agent(home, "persona", manifest="description: Talks with the owner.\nkind: chat\n")
-    _agent(home, "helper", manifest="kind: subagent\n")
-    _agent(home, "undeclared")
-    _agent(home, "lead", manifest="tools: [persona:eager, helper:eager, undeclared:lazy, 'persona:ban']\n")
-    entry = _entries()["lead"]
-    assert _codes(entry) == ["tool-kind"]
-    assert "persona" in entry.problems[0].detail
 
 
 def test_benchmark_files_make_a_benchmark_by_its_files(home):
@@ -259,25 +257,25 @@ def catalog(home):
     _agent(home, "persona", manifest="kind: chat\n")
     _agent(home, "plain")
     (home / "blank").mkdir()
-    _agent(home, "suite:one", manifest="kind: subagent\n")
-    _agent(home, "suite:deep:two")
+    _agent(home, "suite/one", manifest="kind: subagent\n")
+    _agent(home, "suite/deep/two")
     return _entries()
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("subagent", {"worker", "suite:one"}),
-    ("subagent,chat", {"worker", "suite:one", "persona"}),
+    ("subagent", {"worker", "suite/one"}),
+    ("subagent,chat", {"worker", "suite/one", "persona"}),
     ("none,unhealthy", {"blank"}),
-    ("suite:", {"suite:one", "suite:deep:two"}),
-    ("suite:deep:", {"suite:deep:two"}),
-    ("suite:,subagent", {"suite:one"}),
+    ("suite/", {"suite/one", "suite/deep/two"}),
+    ("suite/deep/", {"suite/deep/two"}),
+    ("suite/,subagent", {"suite/one"}),
     ("p*", {"persona", "plain"}),
     ("unhealthy", {"blank"}),
 ])
 def test_a_filter_keeps_the_agents_every_named_sort_admits(catalog, text, expected):
     terms = agent_catalog.parse_filter(text)
     kept = {name for name, entry in catalog.items() if agent_catalog.matches(entry, terms)}
-    assert kept & {"worker", "persona", "plain", "blank", "suite:one", "suite:deep:two"} == expected
+    assert kept & {"worker", "persona", "plain", "blank", "suite/one", "suite/deep/two"} == expected
 
 
 # --- --list-agents -------------------------------------------------------------
@@ -285,9 +283,9 @@ def test_a_filter_keeps_the_agents_every_named_sort_admits(catalog, text, expect
 def test_list_agents_json_carries_the_catalog(catalog, capsys):
     assert cli.main(["--list-agents", "subagent", "--json"]) == 0
     agents = {agent["name"]: agent for agent in json.loads(capsys.readouterr().out)["agents"]}
-    assert {"worker", "suite:one"} <= set(agents)
+    assert {"worker", "suite/one"} <= set(agents)
     assert all(agent["kind"] == "subagent" for agent in agents.values())
-    assert agents["suite:one"]["namespace"] == "suite"
+    assert agents["suite/one"]["namespace"] == "suite"
     assert set(agents["worker"]) >= {"description", "kind", "kind_declared", "healthy", "problems", "layer", "path"}
 
 
@@ -300,33 +298,23 @@ def test_list_agents_text_shows_each_problem_with_its_agent(catalog, capsys):
 
 
 def test_list_agents_with_a_filter_nothing_matches_exits_one(catalog, capsys):
-    assert cli.main(["--list-agents", "stage,suite:"]) == 1
+    assert cli.main(["--list-agents", "stage,suite/"]) == 1
 
 
 # --- the model reads the catalog --------------------------------------------
 
-def test_a_named_agent_tool_leads_with_its_description_and_kind(home):
+def test_the_task_tool_lists_the_agents_under_subagents_and_no_agent_is_a_tool(home):
     _agent(home, "persona", manifest="description: Talks with the owner about books.\nkind: chat\n")
-    _agent(home, "undeclared")
-    tools = {tool.name: tool for tool in registry_for_roots(paths.agent_roots()).tools}
-    base = subagents.named_agent_tool("undeclared").description
-    assert tools["undeclared"].description == base
-    persona_text = tools["persona"].description
-    assert persona_text.startswith("Talks with the owner about books.")
-    assert persona_text.endswith(subagents.named_agent_tool("persona").description)
-    assert len(persona_text) > len("Talks with the owner about books.\n\n") + len(
-        subagents.named_agent_tool("persona").description)
-
-
-@pytest.mark.parametrize("kind", ["subagent", "chat", "benchmark", "stage"])
-def test_every_kind_renders_in_the_named_agent_description(kind):
-    descriptions.reset_cache()
-    text = subagents.named_agent_tool("x", about="About x.", kind=kind).description
-    assert text.startswith("About x.") and "{{" not in text and "<!--" not in text
+    _agent(home, "subagents/helper", manifest="description: Helps with one job.\nkind: subagent\n")
+    registry = registry_for_roots(paths.agent_roots())
+    text = registry.resolve("task").description
+    assert "`helper`: Helps with one job." in text and "Talks with the owner" not in text
+    assert "`coder`: " in text
+    assert not {"persona", "subagents__helper", "helper"} & {tool.name for tool in registry.tools}
 
 
 def test_a_run_of_a_namespace_is_an_unknown_agent(home):
-    _agent(home, "bench:web-art")
+    _agent(home, "bench/web-art")
     with pytest.raises(ValueError, match="unknown agent 'bench'"):
         cfg = config.from_env(agent_id="bench", save_session=False)
         persona.load_configured_prompt_spec(cfg, expand=False)

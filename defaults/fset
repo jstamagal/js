@@ -270,9 +270,6 @@ fset INSTALL_MODEL_UNSET %C07%G%C No default model is set
 fset URLLIB_FALLBACK %C07%G%C aria2c unavailable. $0- falls back to urllib: no segmented transfer, no resume across attempts.
 fset SESSION_RECORDS_SKIPPED %C07%G%C $0: skipped $1 from an incompatible schema version. No migration to $2- yet. History may be incomplete.
 fset AGENT_DIR_UNREADABLE %C07%G%C Agent directory $0 not read: $1-. Its agents are left out.
-fset AGENT_NAME_IS_TOOL %C07%G%C Agent $0: name collides with a builtin tool. Not exposed as a tool. Rename $1/$2-.
-fset AGENT_TOOL_COLLISION %C07%G%C Agent $0 is not offered as tool $1-: another tool or agent has that name. task with agent_id=$0 still runs it.
-fset AGENT_TOOL_NAME_TOO_LONG %C07%G%C Agent $0 is not offered as a tool: its tool name $1- is over 64 characters. task with agent_id=$0 still runs it.
 fset TOOL_ENTRY_UNMATCHED %C07%G%C Tool entry $0 in $1- names no tool; ignored.
 fset DESCRIPTION_PROBLEM %C07%G%C $0-
 fset ENV_SETTING_IGNORED %C07%G%C $0: $1-. Ignored.

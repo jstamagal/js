@@ -8,8 +8,8 @@ come from `registry.build_default_registry` of that js, so a tool added to it
 is a test with no case until one is written here, and the completeness test
 fails until then.
 
-The subagent tools (`task` and the agent-named tools) are Agent Mark's: it
-fires them with a scripted model. Every other registry tool is a test here,
+The subagent tool (`task`) is Agent Mark's: it fires it with a scripted
+model. Every other registry tool is a test here,
 named for the tool (``tool.read``), plus ``tool.batches``, ``tool.results``
 and ``tool.refusals``.
 """
@@ -33,7 +33,7 @@ AGENT_MARK_TOOLS = ("task",)
 
 
 def agent_mark_tool(tool) -> bool:
-    return tool.name in AGENT_MARK_TOOLS or tool.source == "agent"
+    return tool.name in AGENT_MARK_TOOLS
 
 
 @dataclass
@@ -977,8 +977,68 @@ def _bus_context(env: Env) -> dict:
 
 # ------------------------------------------------------------------ all
 
+def generate_cases(env: Env) -> list[ToolCase]:
+    """generate: every call a dry run, so the request is built through the
+    `js generate` pipeline and checked, and nothing is sent or paid for."""
+    url = "http://127.0.0.1:9/v1"
+
+    def at(model: str) -> str:
+        return url.replace("//", f"//{model}@", 1)
+
+    def inputs(e, _ctx) -> None:
+        media = e.ws / "media"
+        media.mkdir(exist_ok=True)
+        for name in ("a.png", "b.png", "mask.png", "markup.png"):
+            (media / name).write_bytes(data.png())
+        (media / "clip.mp4").write_bytes(b"\0" * 16)
+        (media / "talk.mp3").write_bytes(b"\0" * 16)
+        (media / "plan.json").write_text('{"sections": []}', encoding="utf-8")
+
+    def case(name: str, args: dict, expect: str = "ok", contains: str = "") -> ToolCase:
+        return ToolCase("generate", name, lambda e: [("generate", {**args, "dry_run": True})], expect=expect,
+                        contains=contains, prepare=inputs)
+
+    return [
+        case("t2i-writer", {"operation": "t2i", "prompt": "owl", "model": "gpt-image-1.5", "url": url,
+                            "output": "media/out.png", "format": "png", "count": 2, "size": "1024x1024",
+                            "quality": "high", "background": "opaque", "params": {"seed": 7}, "enhance": True,
+                            "writer": "gpt-image", "enhance_model": "m", "enhance_url": url},
+             contains="media-agents/gpt-image"),
+        case("i2i-mask", {"operation": "i2i", "prompt": "owl", "url": at("gpt-image-1.5"), "image": "media/a.png",
+                          "ref": ["media/b.png"], "mask": "media/mask.png"}),
+        case("i2i-markup", {"operation": "i2i", "prompt": "owl", "url": at("gpt-image-1.5"), "image": "media/a.png",
+                            "markup": "media/markup.png"}),
+        case("t2v-submit", {"operation": "t2v", "prompt": "owl", "url": at("grok-imagine-video"), "aspect_ratio": "16:9",
+                            "resolution": "720p", "duration": 4, "audio": True, "submit_only": True}),
+        case("i2v", {"operation": "i2v", "prompt": "owl", "url": at("grok-imagine-video"), "first_frame": "media/a.png",
+                     "last_frame": "media/b.png", "keyframe": ["1=media/b.png"]}),
+        case("r2v", {"operation": "r2v", "prompt": "owl", "url": at("grok-imagine-video"), "ref": ["media/a.png"]}),
+        case("v2v", {"operation": "v2v", "prompt": "owl", "url": at("grok-imagine-video"), "video": "media/clip.mp4"}),
+        case("extend-video", {"operation": "extend-video", "prompt": "owl", "url": at("grok-imagine-video"),
+                              "video": "media/clip.mp4"}),
+        case("tts", {"operation": "tts", "prompt": "hello", "model": "gpt-4o-mini-tts", "url": url, "voice": "coral",
+                     "instructions": "calm", "language": "en"}),
+        case("voices", {"list_voices": True, "url": at("eleven")}),
+        case("stt", {"operation": "stt", "url": at("whisper-1"), "audio_file": "media/talk.mp3", "timestamps": True,
+                     "diarize": True, "language": "en"}),
+        case("music", {"operation": "music", "prompt": "rain", "url": at("music_v1"), "lyrics": "la la",
+                       "duration": 10}),
+        case("music-plan", {"operation": "music", "url": at("music_v1"), "composition_plan": "media/plan.json"}),
+        case("music-instrumental", {"operation": "music", "prompt": "rain", "url": at("music_v1"),
+                                    "instrumental": True}),
+        case("sfx", {"operation": "sfx", "prompt": "rain", "url": at("eleven_text_to_sound_v2"), "loop": True,
+                     "duration": 3}),
+        case("resume", {"resume": "job1", "url": at("grok-imagine-video")}),
+        case("space", {"operation": "t2i", "prompt": "owl", "space": "owner/space", "api_name": "/generate"}),
+        case("no-first-frame", {"operation": "i2v", "prompt": "owl", "url": at("grok-imagine-video")},
+             expect="error"),
+        case("writer-outside-media-agents", {"operation": "t2i", "prompt": "owl", "url": at("gpt-image-1.5"),
+                                             "writer": "defaultagent"}, expect="error"),
+    ]
+
+
 BUILDERS = (file_cases, search_cases, shell_cases, pi_cases, web_cases, meta_cases, kernel_cases, toolbox_cases,
-            lsp_cases, terminal_cases, wiki_cases, swarm_cases, batch_cases, result_cases)
+            lsp_cases, terminal_cases, wiki_cases, swarm_cases, batch_cases, result_cases, generate_cases)
 
 
 def tool_cases(env: Env) -> list[ToolCase]:

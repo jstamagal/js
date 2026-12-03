@@ -31,13 +31,9 @@ When not to use:
 - Simple tasks that you can complete with one or two direct tool calls.
 
 Which agent:
-- Leave `agent_id` unset for ordinary delegated work: the worker is then the
-  agent the SUBAGENT_AGENT setting names, stock `worker`, a lean agent built
-  for one delegated job that reports back to you.
-- Name another agent only when its description below fits the job better.
-  Do not pass your own agent id: an agent written for a chat with the
-  operator is the wrong persona for a worker.
-- The agents described for delegated work:
+- `agent_id` is required: name the agent below whose description fits the
+  job. These are the only agents a task call runs; a call without
+  `agent_id`, or naming any other agent, is refused:
 
 {{AGENT_LIST}}
 
@@ -91,7 +87,7 @@ Prompting guidance:
 
 ### agent_id
 
-Worker agent ID; leave unset for the stock worker (SUBAGENT_AGENT). Name one of the agents described above only when it fits the job better. Use the full name for a nested agent, e.g. `meta:workflow-creator`.
+The agent to run, by its name in the list above (`coder`). Required to run tasks; a missing name or one outside the list is refused. The other actions ignore it.
 
 ### background
 

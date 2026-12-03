@@ -113,7 +113,7 @@ persists each completed turn.
 | `js/headless.py` | `js -p --json-stream`: typed runtime events as JSON Lines (docs/headless-json.md); `json_run` wraps a run so stdout ends with its result |
 | `js/messages.py` | every string the operator reads, as named entries; the banner slot; each entry's default format |
 | `js/persona.py` | prompt-directory concatenation and `agent.yaml` |
-| `js/agent_catalog.py` | the agent catalog: each agent's description, kind, layer and health, for `--list-agents`, `--verify` and the named-agent tools |
+| `js/agent_catalog.py` | the agent catalog: each agent's description, kind, layer and health, for `--list-agents`, `--verify` and the task tool's list |
 | `js/events.py` | event names, `on` handler table, handler refusals, the approval a program passes to `run_turn_async` |
 | `js/hookexec.py` | `exec`: runs a command for the command layer; event JSON on stdin, exit 2 refuses |
 | `js/prompt_commands.py` | `~/.js/etc/commands/NAME.md` as `/NAME`, argument placeholders |
@@ -130,7 +130,7 @@ persists each completed turn.
 | `js/toolkit/fetch.py` | fetch tool: http, https and file:// requests, read inline or saved with `save=` |
 | `js/toolkit/plan.py` | plan tool |
 | `js/toolkit/skill.py` | skill tool |
-| `js/toolkit/subagents.py` | task and generated agent tools |
+| `js/toolkit/subagents.py` | the task tool; `callable_agent` holds a task call to the agents under `subagents/` |
 | `js/toolkit/results.py` | tool results: the adapters output sinks share, and the spill and cut that bound what a model gets |
 | `js/toolkit/outcome.py` | how a call came out (ok, an answer of no, an error), the rule for every tool, read by the row, the fold, `--json-stream` and toolstats |
 | `js/toolkit/presentation.py` | how the screen shows a tool (`Presentation`), and its result parsed for drawing |
@@ -174,15 +174,17 @@ delegates to it and reads its reply), `chat` (it talks with the operator),
 `benchmark` (its `*benchmark.md` turns run with `--bench`) or `stage` (one step
 of a pipeline js or a script runs, such as the `js generate` writers). Another
 value fails the load. Neither key changes how the agent runs: `--list-agents`
-shows them, and the agent's named-agent tool description leads with the
-description and a line for any kind but `subagent`.
+shows them, and the task tool lists each agent under `subagents/` with its
+description. What may call an agent is its directory, not its kind:
+`subagents/` for the task tool, `media-agents/` for `js generate` and the
+`generate` tool, `util/` for the js commands that name it (docs/subagents.md).
 
 ### The agent catalog
 
 `js/agent_catalog.py` lists every agent of the layers with the directory a run
 of it loads, its layer (`stock`, `home`, `project`) and the lower directories it
 shadows. A top-level directory with no agent file of its own that holds nested
-agents is a namespace (`benchmarks` for `benchmarks:web-art`), not an agent:
+agents is a namespace (`benchmarks` for `benchmarks/web-art`), not an agent:
 the listing, the tool registry and `-a` all skip it. An agent with no `kind` and
 benchmark files is a benchmark by its files.
 
@@ -192,8 +194,7 @@ named), `link` (a symlink to nothing), `unreadable`, `load` (the files or
 `agent.yaml` do not load, as a run would fail), `kind` (`kind: benchmark` with
 no benchmark), `model` (the pinned model routes to a provider with no login, or
 to one whose cached model list lacks it), `tool` (an entry selects no tool, or
-names an unknown tag) and `tool-kind` (an entry runs an agent that declares a
-kind other than `subagent`). The model check reads the saved logins and the
+names an unknown tag). The model check reads the saved logins and the
 cached model lists, not the network: a provider with no cached list is a note.
 `js --verify` reports the same problems.
 
@@ -351,12 +352,14 @@ toolbox.py        toolbox
 lsp.py            lsp
 notebook.py       notebook editing
 js/swarm.py       swarm tools
-generated prompt-directory agent tools
+generate.py       generate (js generate's pipeline, js/generate_cli.py)
 ```
 
 The nearest layer defining a full agent ID supplies its whole directory.
-Generated tool names use `__` for each `:` in a nested agent ID. Built-in
-tools and top-level agents keep their names in a collision.
+An agent is no tool: the task tool runs the agents under `subagents/`.
+Where an agent ID names a file or directory (its cache directory, its
+subagent run directories, its workspace and log directories),
+`paths.agent_slug` turns each `/` into `__` and `:` into `+`.
 
 ## Tool Context
 
@@ -607,11 +610,11 @@ Image result shape (`history_record.history_to_ai_messages`):
 ## Built-In Modes
 
 `--commit` (`js/commit_cli.py`) is a convenience wrapper around the
-prompt-directory `commit` agent: it snapshots the worktree, then runs the agent.
+prompt-directory `util/commit` agent: it snapshots the worktree, then runs the agent.
 
 ## Commit Helper
 
-`js.commit_helper` is a standalone CLI the `commit` agent shells out to for the
+`js.commit_helper` is a standalone CLI the `util/commit` agent shells out to for the
 deterministic parts of committing: surveying repo state and splitting one file
 across commits. These belong in code, not the model
 (`js/commit_helper.py:1`). Its subcommands are `survey`, `stage` and `commit`;
@@ -706,8 +709,7 @@ carries a paren aside or one of `error:`, `warning:`, `js:`, `note:`, `(no `,
 
 This project intentionally does not preserve old tool aliases. The canonical
 surface is the contract: the tools `build_default_registry()` assembles, each
-with its model-facing text in `defaults/tool_descriptions/<name>.md`, plus the
-generated prompt-directory agent tools (`commit`, `defaultagent`, ...).
+with its model-facing text in `defaults/tool_descriptions/<name>.md`.
 
 `multi_patch`, `sem_search`, `followup` and the `artifact` suite were removed
 outright; `multi_patch`'s batch form now lives in `patch` as its `edits`

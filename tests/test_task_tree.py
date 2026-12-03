@@ -67,12 +67,12 @@ class Model:
         if prompt == "lead":
             tool_context.turn_status.tool_begin(["task"])
             inner = await subagents.task_async(tasks=["dig a", "dig b"], labels=["dig at a", "dig at b"],
-                                               agent_id="worker", context=tool_context)
+                                               agent_id="coder", context=tool_context)
             tool_context.turn_status.tool_end()
             messages.append({"role": "assistant", "content": f"lead saw {inner}"})
             return
         if prompt == "spawner":
-            await subagents.task_async(tasks=["orphan"], agent_id="worker", background=True, context=tool_context)
+            await subagents.task_async(tasks=["orphan"], agent_id="coder", background=True, context=tool_context)
             messages.append({"role": "assistant", "content": "spawned"})
             return
         messages.append({"role": "assistant", "content": f"working on {prompt}",
@@ -128,7 +128,7 @@ def main(monkeypatch, tmp_path):
 
 def _start(loop, context, tasks, **kwargs) -> task_jobs.TaskJob:
     started = asyncio.run_coroutine_threadsafe(
-        subagents.task_async(tasks=tasks, agent_id="worker", context=context, **kwargs), loop).result(timeout=10)
+        subagents.task_async(tasks=tasks, agent_id="coder", context=context, **kwargs), loop).result(timeout=10)
     job = task_jobs.find(_handle(started), context.task_owner)
     assert job is not None
     return job
@@ -144,7 +144,7 @@ def _by_title(job: task_jobs.TaskJob) -> dict[str, task_jobs.Worker]:
 
 def _open(owner, *, parent=None, depth=0, background=False):
     return task_jobs.open_job(
-        [(1, "synthetic worker")], agent_id="worker", depth=depth,
+        [(1, "synthetic worker")], agent_id="coder", depth=depth,
         owner=owner, parent=parent, background=background, results_dir=owner.cwd,
     )
 
@@ -399,7 +399,7 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
             executed.append(prompt)
             return prompt
 
-        job = task_jobs.start([(1, "stop"), (2, "keep")], run, str, agent_id="worker",
+        job = task_jobs.start([(1, "stop"), (2, "keep")], run, str, agent_id="coder",
                               depth=0, owner="early-worker-kill", results_dir=tmp_path, on_loop=True)
         stopped, sibling = job.workers
         kill = task_jobs.kill_tree(stopped)
@@ -426,7 +426,7 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
             executed.append(prompt)
             return prompt
 
-        job = task_jobs.start([(1, "one"), (2, "two")], run, str, agent_id="worker",
+        job = task_jobs.start([(1, "one"), (2, "two")], run, str, agent_id="coder",
                               depth=0, owner="early-job-kill", results_dir=tmp_path, on_loop=True)
         if cancel_at == "supervisor":
             assert sup.cancel_kind("subagent") == 1
@@ -489,7 +489,7 @@ def test_cancel_waited_job_before_workers_bind(main, monkeypatch, cancel_parent)
         else:
             monkeypatch.setattr(sup, "spawn", spawn_cancelled)
 
-        run = subagents.task_async(tasks=["one", "two"], agent_id="worker", background=False, context=main)
+        run = subagents.task_async(tasks=["one", "two"], agent_id="coder", background=False, context=main)
         if cancel_parent:
             with pytest.raises(asyncio.CancelledError):
                 await run
@@ -548,7 +548,7 @@ def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, loop_sup, monkeyp
         slot = subagent_gate.Slot(1)
         token = subagent_gate.SLOT.set(slot)
         try:
-            started = await _dispatch_task(main, tasks=["child"], agent_id="worker", background=True)
+            started = await _dispatch_task(main, tasks=["child"], agent_id="coder", background=True)
             job = task_jobs.find(_handle(started), main.task_owner)
             child = job.workers[0]
             immediate = await _dispatch_task(main, action="wait", handle=child.handle, timeout=0)

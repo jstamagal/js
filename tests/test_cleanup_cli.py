@@ -53,7 +53,7 @@ def agent_runs(monkeypatch):
 
 
 def test_the_cleanup_agent_loads_with_its_tool_surface():
-    spec = persona.load_prompt_spec(paths.agent_dirs("cleanup"))
+    spec = persona.load_prompt_spec(paths.agent_dirs("util/cleanup"))
     registry = build_default_registry().select(spec.tool_selectors)
 
     assert set(registry.by_name) == {"read", "fs_search", "shell", "write"}
@@ -114,7 +114,7 @@ def test_an_archived_piece_without_a_description_starts_the_agent_kept_in_the_wo
     [argv] = agent_runs
     area = cleanup.archive_area(workspace.resolve())
     assert argv[argv.index("-C") + 1] == str(workspace.resolve())
-    assert argv[argv.index("-a") + 1] == "cleanup"
+    assert argv[argv.index("-a") + 1] == "util/cleanup"
     # The last -m is the agent's model; the first is `python -m js`.
     assert argv[len(argv) - argv[::-1].index("-m")] == "deepseek/deepseek-v4-flash"
     extras = [argv[i + 1] for i, word in enumerate(argv) if word == "--extra"]

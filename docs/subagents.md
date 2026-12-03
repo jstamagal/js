@@ -1,11 +1,10 @@
 # Subagents
 
-Subagents in `js` are implemented by the `task` tool and generated
-prompt-directory tools. They are parallel worker turns. The main agent's call
-starts them and returns their handles at once; it lists, polls, kills and
-sends messages to them through the `task` tool, and a finished result comes
-back to it on its own. It never waits on them, so the operator can talk to it
-while they run.
+Subagents in `js` are implemented by the `task` tool. They are parallel
+worker turns. The main agent's call starts them and returns their handles at
+once; it lists, polls, kills and sends messages to them through the `task`
+tool, and a finished result comes back to it on its own. It never waits on
+them, so the operator can talk to it while they run.
 
 Agents are created using prompt directories under `defaults/agents/` (for bundled agents)
 or `.js/etc/agents/` (for project/global agents), with an `agent.yaml` manifest
@@ -13,14 +12,26 @@ declaring `tools:` (`noun:modifier` entries, see
 [tool-system.md](tool-system.md)) and optional `description:`, `model:`,
 `reasoning:` and `max_tokens:`.
 
-`description:` is one line on what job the agent suits. The `task` tool's
-description lists every agent that has one (`registry.described_agents`), and
-`js --list-agents` prints it beside the name; an agent without one is not
-offered for delegated work. With `SUBAGENT_AGENTS_DIR` naming a directory of
-the agent roots that holds agents (e.g. `subagents` for
-`etc/agents/subagents/`), the list is every agent in it instead, by its name
-within it (`coder` for `subagents:coder`), described or not, and a `task`
-call's `agent_id` that is such a name runs that agent.
+## Who may call which agent
+
+An agent's place decides who runs it:
+
+- `subagents/` (stock `defaults/agents/subagents/`, and a `subagents/`
+  directory in the home's or a project's agents) holds the only agents
+  another agent may start. A `task` call runs one of these and no other
+  (`subagents.callable_agent`); naming any other agent is refused with an
+  ERROR. The `task` tool's description lists each of them by its name within
+  `subagents/` with its `description:` (`registry.described_agents`).
+- `media-agents/` holds the prompt writers of media generation. Only
+  `js generate` and the `generate` tool run them.
+- `util/` holds the agents js commands run by name: `util/cleanup` (`js
+  cleanup`) and `util/commit` (`js --commit`).
+- Every other agent (`defaultagent`, `slim`, the home's personas and
+  benchmarks) is for the operator: `js -a`, `/agent`, `js --bench`. No agent
+  is a tool.
+
+The operator's own launches are not limited: `/agent NAME` and `/window new
+agent NAME` run any agent in a window.
 
 ## Generic `task`
 
@@ -29,19 +40,20 @@ Schema:
 ```json
 {
   "tasks": ["inspect the runtime loop", "inspect the registry"],
-  "agent_id": "worker",
+  "agent_id": "coder",
   "session_id": "optional-session"
 }
 ```
 
 Rules:
 
-- `agent_id` is optional: a call without one runs the agent `SUBAGENT_AGENT`
-  names, stock `worker` (`defaults/agents/worker/`), a lean agent for one
-  delegated job that answers the agent that started it and has no tool to
-  start subagents. With `SUBAGENT_AGENT` empty the call is refused.
+- `agent_id` is required to run tasks: an agent under `subagents/`, by its
+  name there (`coder`, `group/leaf`) or whole (`subagents/coder`). There is
+  no default agent. A call without it, or naming any other agent, is refused
+  with an ERROR that lists the agents under `subagents/`. The other actions
+  ignore it.
 - Each directory name in an agent ID uses letters, digits, underscores and
-  hyphens. Join nested names with a colon, e.g. `"agent_id": "meta:workflow-creator"`.
+  hyphens, joined with `/`.
 - `tasks` must be a list of strings.
 - Empty task strings are ignored; an all-empty list is an error.
 - `session_id` is optional, takes a single task, and resumes that worker agent
@@ -50,34 +62,8 @@ Rules:
 - Depth: the main agent is depth 0 and the workers it starts depth 1. A
   context at depth N may start subagents while N is below
   `SUBAGENT_DEPTH_MAX` (stock 2), so stock lets the main agent's workers start
-  subagents once. A subagent at the deepest level gets no `task` or agent
-  tools (`subagents._without_fan_out`).
-
-## Direct Agent Tools
-
-The `slim` agent can be called directly as a tool.
-
-```json
-{
-  "tool": "slim",
-  "arguments": {
-    "tasks": ["implement this focused fix and report tests"]
-  }
-}
-```
-
-Direct tools call the same task implementation with the agent id fixed. They
-expose `tasks` and `background`, and `model` and `reasoning` where the `task`
-tool does (the main agent, `SUBAGENT_MODEL_LOCK` off); they do not expose
-`agent_id` or `session_id`.
-
-For nested agents, use a double underscore between directory names in the
-tool name. An `agent.yaml` entry of `meta__workflow-creator:eager` exposes
-the `meta:workflow-creator` agent as the tool `meta__workflow-creator`.
-For a name collision or a generated tool name over 64 characters, use
-`task` with the colon-separated ID. Top-level agents keep their tool names.
-
-The stock `defaultagent` selects the `task` tool and the direct `commit` tool.
+  subagents once. A subagent at the deepest level gets no `task` tool
+  (`subagents._without_fan_out`).
 
 ## Parallelism
 
@@ -231,14 +217,12 @@ What exists today:
 - `task`: generic subagent runner.
 - prompt-directory agents under stock `defaults/agents/`, global
   `~/.js/etc/agents/` and project `.js/etc/agents/`.
-- generated direct tools for prompt directories.
-- bundled prompt dirs in `defaults/agents/`: `worker` (the stock
-  `SUBAGENT_AGENT`), `cleanup`, `commit`, `defaultagent`, `slim`, and the
-  media prompt writers used by `js generate`.
-- built-in CLI mode: commit, exposed as a prompt-directory agent and a
-  `js --commit` wrapper.
-- `js cleanup` runs its rules as code, then the `cleanup` agent only to describe
-  archived work and settle the checkouts the rules left.
+- bundled prompt dirs in `defaults/agents/`: `defaultagent` and `slim` at the
+  top; `subagents/` (the agents `task` runs); `media-agents/` (the media prompt writers of `js
+  generate` and the `generate` tool); `util/` (`util/commit` for `js
+  --commit`, `util/cleanup` for `js cleanup`).
+- `js cleanup` runs its rules as code, then the `util/cleanup` agent only to
+  describe archived work and settle the checkouts the rules left.
 
 ## Launch, Watch, Stop, Talk
 
@@ -257,14 +241,14 @@ notification on completion, with native background subagents
 js keeps one `task` tool with actions, as its shell and kernel handles do.
 
 **Launch.** The REPL's main agent and `-p` runs with `SUBAGENT_WAKE` on
-start every `task` or named-agent call in the background and get a handle at
+start every `task` call in the background and get a handle at
 once. They receive results automatically and the tool rejects
 `action="wait"` so the caller can keep working. Other callers, including
 `-p` runs with wake off, wait for the result unless they pass
 `background=true`:
 
 ```text
-task t1 started: 2 subagents of agent `explore` (t1.1, t1.2), running while you work.
+task t1 started: 2 subagents of agent `subagents/research` (t1.1, t1.2), running while you work.
 ...
 HANDLE t1 RUNNING
 ```
@@ -403,7 +387,7 @@ from env, a flag or `/set` ("env", "flag", "set"); its `agent.yaml`
 parent's turn runs with ("parent"). The parent's effort is the child's
 agent-layer `EFFORT`, which its `agent.yaml` replaces.
 
-Only the main agent's `task` and agent tools offer `model` and `reasoning`,
+Only the main agent's `task` tool offers `model` and `reasoning`,
 and only with `SUBAGENT_MODEL_LOCK` off; elsewhere a call that passes one is
 refused. So a tree under one call runs on the model and effort that call
 chose, or the main agent's own, except where an `agent.yaml` names its own.
@@ -441,7 +425,7 @@ only. In those three a configured non-default `MODEL` also leaves the
 manifest model unused.
 
 `SUBAGENT_MODEL_LOCK = true` (`Config.lock_subagent_model`) removes the
-`model` and `reasoning` parameters of the `task` and agent tools from both the
+`model` and `reasoning` parameters of the `task` tool from both the
 model-facing description and the JSON schema. The child can still use its own
 manifest `model:`; the parent model just cannot override it through a tool
 call.

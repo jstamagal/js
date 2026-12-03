@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -128,10 +127,10 @@ def execute(client, req, a):
         job = res.json().get("event_id")
         if not isinstance(job, str) or not job:
             raise ValueError("Space did not return an event_id")
+        a.job = job
         if a.submit_only:
-            print(job, flush=True)
             return []
-        print(f"event_id={job}", file=sys.stderr, flush=True)
+        a.say(f"event_id={job}")
     url = root + "/call/" + name + "/" + quote(job, safe="")
     with client.stream("GET", url, headers=headers) as response:
         if not response.is_success:

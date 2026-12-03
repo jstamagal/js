@@ -16,7 +16,7 @@ non-blank task):
 | Parameter | Type | Meaning |
 |---|---|---|
 | `action` | `run` (default), `list`, `poll`, `wait`, `kill`, `send` | |
-| `agent_id` | string | the worker agent, full id for nested ones (`meta:workflow-creator`); unset is `SUBAGENT_AGENT` (stock `worker`, a lean agent for one delegated job with no tool to start subagents) |
+| `agent_id` | string | an agent under `subagents/`, by its name there (`coder`, `group/leaf`) or whole (`subagents/coder`); any other is refused; required to run tasks: there is no default agent |
 | `tasks` | array of strings | one worker per string, run in parallel |
 | `labels` | array of strings | what each task is for, shown on its subagent lines, window and tree row; unset is the task's first line cut to 48 columns |
 | `detail` | boolean | a poll that shows each worker's tool calls and last text |
@@ -28,27 +28,21 @@ non-blank task):
 | `model` | string | the worker's model, same string as `--model` |
 | `reasoning` | string | the worker's effort (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`; any one word is accepted) |
 
-Only the main agent's `task` and named-agent tools offer `model` and
+Only the main agent's `task` tool offers `model` and
 `reasoning`, and not while `SUBAGENT_MODEL_LOCK` is on; a call passing one
 anywhere else is refused (`ERROR: model and reasoning cannot be set here:
 ...`). The description tells the model to set them only when the operator
 names a model or effort, and to put routing in the fields, never in the
 prose of a task.
 
-The tool's description lists the agents whose `agent.yaml` has a
-`description:` (`js/agent_catalog.py`, which `--list-agents` and `--verify`
-read too); `agent_id` is still a plain string. With `SUBAGENT_AGENTS_DIR`
-naming a directory of the agent roots that holds agents (e.g. `subagents`),
-it lists those agents instead, by their name within it, and `agent_id` takes
-that name. An unknown id returns
-`ERROR could not load agent 'NAME': unknown agent 'NAME'; searched <paths>`
-before anything starts. Separately, every agent in the roots is also a
-direct tool named after it (`:` becomes `__`, so `relay:critic` is
-`relay__critic`), selectable in `tools:` like any tool, taking `tasks`,
-`model`, `reasoning` and `background`. A top-level agent whose name equals a
-built-in tool is not exposed that way (a notice says to rename it), nor is a
-nested one whose generated name collides or is over 64 characters (use
-`task` with its full id).
+The tool's description lists every agent under a `subagents/` directory of
+the agent roots, by its name there, with its `agent.yaml` `description:`
+(`registry.described_agents`, read through `js/agent_catalog.py`). Those are
+the only agents a task call runs (`subagents.callable_agent`): an id naming
+any other agent, or none, returns
+`ERROR: task runs only the agents under subagents/, and 'NAME' is not one of them. ...`
+before anything starts. No agent is a tool. The operator's `/agent NAME` and
+`/window new agent NAME` run any agent in a window.
 
 ## What a worker is
 
@@ -119,7 +113,7 @@ Its end line: `*** Subagent t1.1 defaultagent-02/mr-map-01 (1 of 6) ok: map the 
   empty). Several return:
 
   ```text
-  TASK_RESULTS agent=mr:map
+  TASK_RESULTS agent=subagents/mr/map
 
   1. <answer of task 1>
 
@@ -152,7 +146,7 @@ polled.
 Background start reply (seen in a run):
 
 ```text
-task t1 started: 3 subagents of agent `crew:hand` (t1.1, t1.2, t1.3), running while you work.
+task t1 started: 3 subagents of agent `subagents/crew/hand` (t1.1, t1.2, t1.3), running while you work.
 With the task tool: action="poll", handle="t1" shows how each is doing; action="send", handle="t1.1", message="..." talks to one; action="kill" stops the task, or one subagent by its handle; action="wait", handle="t1" blocks for it.
 When it finishes its result is written to <chat>/tool-results/task-t1-978a3536.txt; poll or wait on it to read it.
 HANDLE t1 RUNNING
@@ -239,15 +233,13 @@ job id `/jobs` shows.
 
 | Setting | Default | Effect |
 |---|---|---|
-| `SUBAGENT_AGENT` | worker | the agent a call with no `agent_id` runs |
-| `SUBAGENT_AGENTS_DIR` | (empty) | directory of the agent roots whose agents the task tool lists, by short name |
 | `SUBAGENT_DEPTH_MAX` | 2 | deepest worker level |
 | `SUBAGENT_TREE_MAX` | 12 | subagents in one tree (one main-agent call and all below it) |
 | `SUBAGENT_CHILDREN_MAX` | 2 | subagents one subagent starts over its run |
 | `SUBAGENT_WORKERS_MAX` | 8 | concurrent workers, process-wide |
 | `SUBAGENT_WAKE` | on | deliver results to the top-level agent (and make its calls background) |
 | `SUBAGENT_INHERIT_MODEL` | off | workers run on the parent's model, ignoring their `model:` |
-| `SUBAGENT_MODEL_LOCK` | off | no call sets `model` or `reasoning`, the named-agent tools included |
+| `SUBAGENT_MODEL_LOCK` | off | no call sets `model` or `reasoning` |
 | `SUBAGENT_RESULT_SHARE` | on | split the result budget among a call's workers |
 | `WINDOW_MAX`, `WINDOW_CLOSE` | 100, ended | REPL windows |
 

@@ -4,7 +4,7 @@ You write the documents agents read, with the guidance above: a js agent, a skil
 
 ## How js reads an agent
 
-An agent is a directory under `~/.js/etc/agents/`; `subagents:coder` is `subagents/coder/`.
+An agent is a directory under `~/.js/etc/agents/`; `subagents/coder` is `subagents/coder/`. Only the agents under `subagents/` can be delegated to with `task`.
 
 - **Prompt files**: only `.md` files whose name ends in `-prompt` or `-env` reach the system prompt, in filename order. Any other name is skipped without a word, so a misnamed prompt is a missing prompt.
 - **`agent.yaml`**: `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`. Any other key fails the load. `tools` is a list of `name:eager`, `name:lazy` or `name:ban`.

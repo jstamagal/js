@@ -437,9 +437,9 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
     try:
         before_turn_model = repl_state.model_from_live_settings(state.settings)
         before_turn_provider = repl_state.provider_from_live_settings(state.settings)
-        before_turn_lock = (settings.live_bool_setting(
+        before_turn_lock = settings.live_bool_setting(
             state.settings, ("SUBAGENT_MODEL_LOCK",), cfg.lock_subagent_model
-        ), settings.knob(state.settings, "SUBAGENT_AGENTS_DIR"))
+        )
         await runtime.run_turn_async(
             turn_cfg,
             state.system,
@@ -462,9 +462,9 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
             repl_state.sync_model_from_live_settings(state)
         after_turn_provider = repl_state.provider_from_live_settings(state.settings)
         _sync_provider_delta_from_live_settings(state, before_turn_provider, after_turn_provider)
-        after_turn_lock = (settings.live_bool_setting(
+        after_turn_lock = settings.live_bool_setting(
             state.settings, ("SUBAGENT_MODEL_LOCK",), cfg.lock_subagent_model
-        ), settings.knob(state.settings, "SUBAGENT_AGENTS_DIR"))
+        )
         if after_turn_lock != before_turn_lock:
             repl_state.sync_tool_registry_from_live_settings(cfg, state)
         _sync_telemetry_from_live_settings(cfg, state, telemetry)

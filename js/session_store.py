@@ -754,7 +754,7 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
     own `home/<agent>/`."""
     agent = agent_id or "none"
     if session_file is None or Path(session_file) == Path(os.devnull):
-        directory = paths.work_dir() / agent.replace(":", "-")
+        directory = paths.work_dir() / paths.agent_slug(agent)
         directory.mkdir(parents=True, exist_ok=True)
         return directory
     chat = chat_of(Path(session_file))

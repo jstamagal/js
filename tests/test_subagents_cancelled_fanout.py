@@ -29,8 +29,8 @@ def test_sync_fanout_cancelled_results_match_async(items, monkeypatch):
             raise ValueError("worker failed")
         return f"completed {index}"
 
-    assembled = subagents.task(tasks=items, agent_id="test-agent", context=_context(worker))
-    expected = asyncio.run(subagents.task_async(tasks=items, agent_id="test-agent", context=_context(worker)))
+    assembled = subagents.task(tasks=items, agent_id="coder", context=_context(worker))
+    expected = asyncio.run(subagents.task_async(tasks=items, agent_id="coder", context=_context(worker)))
     assert isinstance(assembled, str)
     assert assembled == expected
     assert "CancelledError" in assembled
@@ -48,4 +48,4 @@ def test_sync_fanout_control_flow_propagates(exception, monkeypatch):
         raise exception()
 
     with pytest.raises(exception):
-        subagents.task(tasks=["control flow"], agent_id="test-agent", context=_context(worker))
+        subagents.task(tasks=["control flow"], agent_id="coder", context=_context(worker))

@@ -306,9 +306,9 @@ def test_init_agent_respects_the_home_flag(project, tmp_path):
 
 
 def test_init_agent_makes_a_nested_agent(project):
-    assert init_cli.run_init_agent("meta:child") == 0
+    assert init_cli.run_init_agent("meta/child") == 0
     assert (paths.global_agents_dir() / "meta/child/agent.yaml").is_file()
-    assert "meta:child" in paths.agent_names()
+    assert "meta/child" in paths.agent_names()
 
 
 def test_init_agent_refuses_an_existing_agent(project):

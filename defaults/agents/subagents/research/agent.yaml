@@ -1,4 +1,5 @@
-# description: Find out from outside the machine: docs, specs, changelogs, upstream source, papers, what others measured. Answers with dated sources. Changes nothing.
+description: "Find out from outside the machine: docs, specs, changelogs, upstream source, papers, what others measured. Answers with dated sources. Changes nothing."
+kind: subagent
 model: cpa/claude-opus-5-5
 reasoning: medium
 tools:

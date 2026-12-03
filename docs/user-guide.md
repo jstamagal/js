@@ -1007,7 +1007,8 @@ Set them in jsrc, with `/set`, or with a `JS_` environment variable.
 `--enhance-model` and `--enhance-url` each enable it. A CLI writer route wins,
 then the agent's model, then the normal js text model. The stock writer
 follows the operation and the target model's family; `WRITERS` in
-`js/generate_writer.py` is the table:
+`js/generate_writer.py` is the table, each writer an agent under
+`defaults/agents/media-agents/` (`media-agents/h3-image`):
 
 | Operation | Target | Writer |
 | --- | --- | --- |
@@ -1022,8 +1023,10 @@ follows the operation and the target model's family; `WRITERS` in
 | music | any | `elevenlabs-music` |
 | sound effects | any | `elevenlabs-sfx` |
 
-Any other target gets the general `media-writer`. Use `-a` to pick another
-agent, including a colon-qualified name. Agent instructions can include trusted
+Any other target gets the general `media-agents/media-writer`. Use `-a` to
+pick another agent by its full name (`-a media-agents/gpt-image`). The model
+can generate media the same way with the `generate` tool, whose `writer`
+names one of the agents under `media-agents/` and no other. Agent instructions can include trusted
 prompt files using normal js inline directives. The writer receives an ordered
 list of picture sources, with local image files attached when its model supports
 vision. URL references are listed by URL. Video keyframes are listed and
@@ -1156,7 +1159,7 @@ object of tool to modifier (`{"shell": "eager"}`). In `-j` every tool names its
 modifier, as in agent.yaml. The result is
 checked as agent.yaml is when an agent loads; a bad key or entry makes nothing.
 A nested name such as
-`meta:child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent
+`meta/child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent
 the home already has. It warns, then goes ahead, when NAME shadows a stock
 agent.
 
@@ -1188,7 +1191,7 @@ Semantics:
 - `js --commit <dir>` targets that directory.
 - `-p "text"` adds operator context.
 - `-p -` reads operator context from stdin.
-- `--commit` always uses the built-in `commit` agent and rejects `--agent`.
+- `--commit` always uses the built-in `util/commit` agent and rejects `--agent`.
 - `-m`, `--session`, `--no-save`, `--debug-file`, `--reasoning`, and
   `--max-out` still work.
 
@@ -1199,7 +1202,7 @@ when needed, and not push.
 ## Cleanup
 
 `js cleanup` keeps agent workspaces on a clock. The rules are plain code and call
-no model; the stock `cleanup` agent runs afterwards only when something needs
+no model; the stock `util/cleanup` agent runs afterwards only when something needs
 reading. It is meant for a daily cron line:
 
 ```bash
@@ -1294,7 +1297,7 @@ Native tools keep conversion, page schema/dedup, and ingest close-out determinis
 
 ## Prompt-Directory Agents
 
-Use a colon between directory names to select a nested agent. For example,
+Use `/` between directory names to select a nested agent. For example,
 both of these agents can live under `~/.js/etc/agents/meta/`.
 
 ```text
@@ -1306,12 +1309,12 @@ both of these agents can live under `~/.js/etc/agents/meta/`.
     └── agent.yaml
 ```
 
-`js -a meta` loads the parent. `js -a meta:workflow-creator` loads the
+`js -a meta` loads the parent. `js -a meta/workflow-creator` loads the
 child. Each uses the prompt files and `agent.yaml` directly in its own
 directory. js recognizes a nested agent by its `agent.yaml` or an agent
 file such as `01-prompt.md`. Intermediate directories can group children
 at any depth. A top-level directory with no agent file of its own that only
-groups agents, such as `benchmarks/` holding `benchmarks:web-art`, is a
+groups agents, such as `benchmarks/` holding `benchmarks/web-art`, is a
 namespace and not an agent itself. A symlinked directory is read like a real one: a symlinked
 group lists the agents beneath it, and a nested symlink is an agent only
 when its target holds agent files. Discovery skips known network mounts at
@@ -1320,14 +1323,21 @@ every depth. Top-level links into those mounts still appear by name.
 js looks up each full agent name in stock `defaults/agents/`, home `etc/agents/`,
 and project `.js/etc/agents/`. The nearest matching agent supplies all its files.
 
+Where an agent sits decides who may run it. The `task` tool runs only the
+agents under a `subagents/` directory (stock `defaults/agents/subagents/`, or
+`etc/agents/subagents/` in the home or a project) and refuses any other; its
+description lists them. `media-agents/` holds the prompt writers only `js
+generate` and the `generate` tool run, and `util/` the agents js commands run
+by name (`util/commit`, `util/cleanup`). Every other agent is yours to run
+with `-a`, `/agent` or `--bench`; no agent is a tool.
+
 `js --list-agents` is the agent catalog: every agent across those layers, grouped
 by namespace, with its kind, its layer, what it is for and whether it works.
 Under an agent that does not work, each `!` line is a reason: an empty
 directory, no prompt (naming the `.md` files js does not read), a symlink to
 nothing, files that do not load, a pinned model that is not logged in or that
 its provider does not list (from the cached lists `js --list-models` shows), a
-`tools:` entry that selects nothing, or one that runs an agent written for
-another kind than `subagent`. A `?` line is what could not be checked. A kind
+or a `tools:` entry that selects nothing. A `?` line is what could not be checked. A kind
 in parentheses comes from the agent's benchmark files, not its agent.yaml.
 `--json` gives the same as `{"agents": [...]}`, each with `name`, `namespace`,
 `layer`, `path`, `description`, `kind`, `kind_declared`, `model`, `tools`,
@@ -1337,12 +1347,12 @@ the same problems as errors.
 ```bash
 js --list-agents subagent,healthy   # what to delegate to
 js --list-agents unhealthy          # what is broken, and why
-js --list-agents benchmarks:        # one namespace and those below it
+js --list-agents benchmarks/        # one namespace and those below it
 js --list-agents 'troop-*' --json
 ```
 
 The filter is comma-separated terms: a kind (`subagent`, `chat`, `benchmark`,
-`stage`, or `none` for an agent with no kind), `healthy` or `unhealthy`, `NS:`
+`stage`, or `none` for an agent with no kind), `healthy` or `unhealthy`, `NS/`
 for a namespace, or a glob over names. Terms of one sort are alternatives; an
 agent must pass every sort named. A filter nothing matches exits 1.
 

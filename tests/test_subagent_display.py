@@ -89,7 +89,7 @@ def test_a_tool_call_draws_in_the_window_of_the_turn_that_made_it(monkeypatch):
 
 
 def _worker(tmp_path) -> None:
-    agent = tmp_path / ".js" / "etc" / "agents" / "worker"
+    agent = tmp_path / ".js" / "etc" / "agents" / "subagents" / "worker"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("WORKER\n", encoding="utf-8")
@@ -109,7 +109,7 @@ def test_a_subagents_kernel_cell_never_draws_in_window_1(monkeypatch, tmp_path, 
     seen: dict = {}
 
     async def turn(cfg, system, messages, telemetry, **kwargs):
-        if cfg.agent_id == "worker":
+        if cfg.agent_id == "subagents/worker":
             seen["child_session"] = cfg.session_file
             await _run_cell(telemetry, kwargs.get("tool_context") or ToolContext(cwd=tmp_path))
             messages.append({"role": "assistant", "content": "child done"})

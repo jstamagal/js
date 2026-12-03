@@ -120,7 +120,7 @@ _ON_THREAD = _CallWay(_call_on_this_thread, hold_unknown_write=True)
 _ON_LOOP = _CallWay(call_tool_async)
 
 
-# A fan-out (task / named-agent) handler awaited on the loop.
+# A fan-out (task) handler awaited on the loop.
 _FAN_OUT = _CallWay(_call_fan_out, scoped=False, reconcile_reads=False)
 
 
@@ -256,7 +256,7 @@ async def _dispatch_fan_out_async(
     tool_context: ToolContext,
     trace_together: bool = False,
 ) -> tuple[PendingToolCall, dict, str]:
-    """Execute ONE fan-out (task / named-agent) tool call by awaiting its child
+    """Execute ONE fan-out (task) tool call by awaiting its child
     turns on the current loop (never a dispatch thread)."""
     args, result = await _run_call(
         _FAN_OUT, pc.name, pc.arguments(), call_id=pc.id, called_name=pc.called_name,

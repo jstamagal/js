@@ -305,7 +305,7 @@ def config_roots(cfg) -> tuple[Path, ...]:
     if roots:
         return roots
     first = cfg.prompts_dir if isinstance(cfg.prompts_dir, Path) else cfg.prompts_dir[0]
-    if ":" in getattr(cfg, "agent_id", ""):
+    if paths.AGENT_SEP in getattr(cfg, "agent_id", ""):
         parts = paths.agent_path(cfg.agent_id).parts
         if first.parts[-len(parts):] == parts:
             return (first.parents[len(parts) - 1],)
@@ -472,8 +472,7 @@ def _with_model_profile(spec: PromptSpec, cfg, persona_of) -> PromptSpec:
     if options.tools is None and not options.zero_tools:
         config = policy.load_tools_config()
         chain = profile.chain(spec.tool_selectors, config)
-        registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg),
-                                      agents_dir=getattr(cfg, "subagent_agents_dir", None))
+        registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
         chosen = policy.select(registry.tools, options.selectors(chain), config, warn=False)
         if not (chosen.eager or chosen.lazy):
             model_profiles.warn_empty(profile)
@@ -513,8 +512,7 @@ def _finish_configured_spec(spec: PromptSpec, cfg, expand: bool) -> PromptSpec:
     if options.tools is not None:
         # The registry the run's surface is selected from; tool entries never
         # select MCP tools, which come only through tool_discovery.
-        registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg),
-                                      agents_dir=getattr(cfg, "subagent_agents_dir", None))
+        registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
         unmatched = options.unmatched_tools(registry.tools)
         if unmatched:
             raise ValueError(msgs.TOOLS_ENTRY_MATCHES_NOTHING.text(entry=unmatched[0]))

@@ -169,7 +169,7 @@ surface, with the bus tools added; `[]` is the bus tools alone. It replaces
 the agent.yaml chain, and neither a `models:` profile nor `TOOL_PROFILES`
 changes it, nor do the core entries a `replace` profile adds. A profile's
 `prompt:`, sampling and reasoning still apply. The agent has no MCP servers,
-and a subagent it starts, through `task` or an agent tool, runs within the
+and a subagent it starts through `task` runs within the
 same tools. An entry other than a tag that matches no tool ends the agent at
 start with an `error` event. A recruit and a `restart` keep the list. Left
 out or `null`, the agent's own chain is its surface. A list does not contain

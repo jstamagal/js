@@ -12,7 +12,6 @@ tools:
   - plan:eager
   - skill:eager
   - task:eager
-  - commit:eager
   - lsp:lazy
   - notebook_edit:lazy
   - jev:lazy

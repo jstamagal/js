@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from js import agent_messages, cli, logins, memory, output, paths, persona, runtime, settings
+from js import agent_messages, cli, logins, memory, output, paths, persona, runtime
 from js.config import from_env
 from js.logins import Login
 from js.toolkit import ToolContext, subagent_budget, subagents, task_jobs, task_tree
-from js.toolkit.registry import _agent_tools, build_default_registry
+from js.toolkit.registry import build_default_registry
 
 # --------------------------------------------------------------------------
 # Fixtures: a layered parent Config on a logged-in test provider, and child
@@ -24,7 +24,7 @@ from js.toolkit.registry import _agent_tools, build_default_registry
 
 
 def _agents(root: Path, worker_yaml: str) -> Path:
-    for name, yaml in (("parent", "tools: []\n"), ("worker", worker_yaml)):
+    for name, yaml in (("parent", "tools: []\n"), ("subagents/worker", worker_yaml)):
         (root / name).mkdir(parents=True, exist_ok=True)
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text(f"{name.upper()} PROMPT\n", encoding="utf-8")
@@ -105,29 +105,36 @@ def _first_record(session_file: Path) -> dict:
 # --------------------------------------------------------------------------
 
 
-def test_the_stock_subagent_agent_is_a_described_leaf_worker():
-    # A call that names no agent runs `worker`: described for delegated work,
-    # and without the tools that start subagents, so the stock tree is one level.
-    name = settings.default_value("SUBAGENT_AGENT")
-    spec = persona.load_agent_prompt_spec(name, (paths.defaults_dir() / "agents",))
-    surface = build_default_registry().select(spec.tool_selectors)
+def test_every_stock_subagent_is_described_and_starts_no_subagents():
+    # The task tool names no default agent: each call picks one of these by
+    # its description, and none of them starts subagents, so the stock tree
+    # is one level.
+    root = paths.defaults_dir() / "agents"
+    names = subagents.callable_names((root,))
+    assert "coder" in names and "worker" not in names
+    for name in names:
+        spec = persona.load_agent_prompt_spec(f"subagents/{name}", (root,))
+        surface = build_default_registry().select(spec.tool_selectors)
+        assert spec.description, name
+        assert not any(subagents.is_fan_out_handler(tool.handler) for tool in surface.tools), name
 
-    assert name == "worker"
-    assert spec.description
-    assert {"read", "shell", "patch"} <= {tool.name for tool in surface.tools}
-    assert not any(subagents.is_fan_out_handler(tool.handler) for tool in surface.tools)
+
+def test_agent_id_is_required_by_the_task_schema():
+    assert build_default_registry().resolve("task").openai_spec()["function"]["parameters"]["required"] == ["agent_id"]
 
 
-def test_the_task_tool_lists_the_agents_that_describe_themselves(tmp_path):
-    for name, yaml in (("described", "description: Reviews a diff.\ntools: []\n"), ("plain", "tools: []\n")):
-        (tmp_path / name).mkdir()
+def test_the_task_tool_lists_the_agents_under_subagents_and_their_descriptions(tmp_path):
+    for name, yaml in (("subagents/described", "description: Reviews a diff.\ntools: []\n"),
+                       ("subagents/plain", "tools: []\n"), ("outside", "description: Talks.\ntools: []\n")):
+        (tmp_path / name).mkdir(parents=True)
         (tmp_path / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (tmp_path / name / "01-prompt.md").write_text("PROMPT\n", encoding="utf-8")
 
     description = build_default_registry(tmp_path).resolve("task").description
 
     assert "`described`: Reviews a diff." in description
-    assert "`plain`" not in description
+    assert "- `plain`\n" in description + "\n"
+    assert "outside" not in description and "Talks." not in description
 
 
 def test_an_agent_description_that_is_not_text_fails_its_load(tmp_path):
@@ -153,17 +160,18 @@ def test_list_agents_shows_a_description_in_text_and_json(tmp_path, monkeypatch,
     assert entry["description"] == "Reviews a diff."
 
 
-def test_the_task_tool_leaves_out_agents_whose_kind_is_not_for_delegation(tmp_path):
-    for name, kind in (("helper", "subagent"), ("persona", "chat"), ("bench", "benchmark"), ("plain", "")):
-        (tmp_path / name).mkdir()
+def test_the_task_tool_lists_by_directory_not_by_kind(tmp_path):
+    for name, kind in (("helper", "subagent"), ("subagents/persona", "chat"), ("subagents/inside", ""),
+                       ("outside", "subagent")):
+        (tmp_path / name).mkdir(parents=True)
         yaml = f"description: The {name} agent.\n" + (f"kind: {kind}\n" if kind else "") + "tools: []\n"
         (tmp_path / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (tmp_path / name / "01-prompt.md").write_text("PROMPT\n", encoding="utf-8")
 
     description = build_default_registry(tmp_path).resolve("task").description
 
-    assert "`helper`" in description and "`plain`" in description
-    assert "`persona`" not in description and "`bench`" not in description
+    assert "`persona`" in description and "`inside`" in description
+    assert "`helper`" not in description and "`outside`" not in description
 
 
 # --------------------------------------------------------------------------
@@ -244,18 +252,7 @@ def test_a_model_that_does_not_route_starts_no_session(parent_cfg, child_turns, 
 
     assert result.startswith("ERROR")
     assert child_turns == []
-    assert not list((tmp_path / "parent" / "agents").glob("worker-*"))
-
-
-def test_agent_tools_offer_a_model_only_with_the_model_override_flag(tmp_path):
-    _agents(tmp_path, "tools: []\n")
-
-    def properties(flags):
-        tool = next(tool for tool in _agent_tools(tmp_path, set(), flags) if tool.name == "worker")
-        return set(tool.openai_spec()["function"]["parameters"]["properties"])
-
-    assert {"model", "reasoning"} <= properties(("model_override",))
-    assert not {"model", "reasoning"} & properties(())
+    assert not list((tmp_path / "parent" / "agents").glob("subagents__worker-*"))
 
 
 # --------------------------------------------------------------------------
@@ -321,14 +318,14 @@ def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
         if child.task_depth == 1:
             roots.append(child.task_worker.job.root())
             for width in (3, 2, 1):
-                await subagents.task_async(tasks=["help"] * width, agent_id="worker", context=child)
+                await subagents.task_async(tasks=["help"] * width, agent_id="coder", context=child)
             helpers.append(child.task_worker.started_count())
         return "done"
 
     main = _context(0)
     main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": None})()
     main.subagent_assembly = subagents.SubagentAssembly(worker=worker)
-    asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="worker", context=main))
+    asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="coder", context=main))
 
     assert len(helpers) == 5
     assert max(helpers) <= 2
@@ -372,13 +369,13 @@ def test_a_background_jobs_report_carries_what_its_workers_started():
         child.subagent_assembly = context.subagent_assembly
         child.config = context.config
         if child.task_depth == 1:
-            await subagents.task_async(tasks=["help", "help"], agent_id="worker", context=child)
+            await subagents.task_async(tasks=["help", "help"], agent_id="coder", context=child)
         return "done"
 
     main = _context(0)
     main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": None})()
     main.subagent_assembly = subagents.SubagentAssembly(worker=worker)
-    started = subagents.task(tasks=["job"], agent_id="worker", background=True, context=main)
+    started = subagents.task(tasks=["job"], agent_id="coder", background=True, context=main)
     job = task_jobs.find(started.rsplit("HANDLE ", 1)[1].split()[0], main.task_owner)
     task_jobs.wait(job, 10)
 

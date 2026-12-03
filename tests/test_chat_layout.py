@@ -76,7 +76,7 @@ def test_the_mapping_names_paths_and_touches_nothing(tmp_path):
     assert paths.chat_dir(project, "repl", STARTED) == home / "var" / "sessions" / "-home-me-my-proj" / "repl-2026-11-28-15-35"
     assert paths.chat_dir(project, "prompt", STARTED, 3).name == "prompt-2026-11-28-15-35-3"
     chat = paths.chat_dir(project, "repl", STARTED)
-    assert paths.subagent_dir(chat, "meta:creator", 2) == chat / "agents" / "meta-creator-02"
+    assert paths.subagent_dir(chat, "meta/creator", 2) == chat / "agents" / "meta__creator-02"
     login = paths.user_home() / "js" / "js" / "login.py"
     assert paths.undo_copy_path(chat, login, STARTED) == chat / "undo" / "js" / "js" / "login.py" / "15.35.49.py"
     assert paths.undo_copy_path(chat, Path("/etc/hosts"), STARTED, 2) == chat / "undo" / "@" / "etc" / "hosts" / "15.35.49-2"

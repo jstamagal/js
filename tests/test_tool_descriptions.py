@@ -30,11 +30,6 @@ CORE_TOOL_NAMES = {
 }
 
 
-def _prompt_agent_names() -> set[str]:
-    prompts_root = paths.defaults_dir() / "agents"
-    return {path.name for path in prompts_root.iterdir() if path.is_dir() and any(path.glob("*.md"))}
-
-
 def test_description_loader_rejects_missing_and_accepts_empty_files(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "defaults_dir", lambda root=tmp_path: root)
     tmp_path = tmp_path / "tool_descriptions"
@@ -55,13 +50,11 @@ def test_registered_tools_and_description_files_match():
     registry = build_default_registry()
     registered = {tool.name for tool in registry.tools}
     files = {path.stem for path in descriptions.description_dir().glob("*.md")}
-    generated_agent_tools = _prompt_agent_names() - files
     from js.mcp.host import MCPHost
-    turn_scoped_tools = {"tool_discovery", "named_agent",
-                         *(name for name, _ in MCPHost.control_tools())}
+    turn_scoped_tools = {"tool_discovery", *(name for name, _ in MCPHost.control_tools())}
 
     assert CORE_TOOL_NAMES.issubset(registered)
-    assert files - turn_scoped_tools == registered - generated_agent_tools
+    assert files - turn_scoped_tools == registered
     for tool in registry.tools:
         assert tool.description.strip()
         if tool.name in files:
@@ -132,8 +125,10 @@ def test_core_tool_schemas_match_canonical_surface_names():
     assert not {"-A", "-B", "-C", "-i", "-n", "type"} & set(search.params)
     assert plan.required == ("plan_name", "version", "content")
     assert set(plan.params) == {"plan_name", "version", "content", "overwrite"}
-    # poll, wait and kill of a background handle take neither tasks nor agent_id.
-    assert task.required == ()
+    # The schema requires agent_id; a call that leaves it out (poll, wait and
+    # kill do not need it) reaches the handler with it blank.
+    assert task.required == ("agent_id",)
+    assert task.prepare_args({"action": "poll"}) == {"action": "poll", "agent_id": ""}
     assert set(task.params) == {"tasks", "labels", "agent_id", "session_id", "model", "reasoning", "background",
                                 "action", "message", "detail",
                                 "handle", "timeout"}
@@ -153,20 +148,12 @@ def test_tools_reference_fs_search_section_matches_the_published_schema():
     assert modes.issubset(set(re.findall(r"`([a-z_]+)`", section)))
 
 
-def test_named_agent_tools_are_generated_from_prompt_dirs():
+def test_no_agent_directory_is_a_tool():
     registry = build_default_registry()
-    # discover real agent dirs so adding/removing a prompt agent never snaps this test.
-    prompt_agents = sorted(p.name for p in (paths.defaults_dir() / "agents").iterdir() if p.is_dir())
+    agents = [name for name, _ in paths.walk_agent_dirs(paths.defaults_dir() / "agents")]
 
-    assert prompt_agents, "prompts/ should expose at least one agent dir"
-    for name in prompt_agents:
-        tool = registry.resolve(name)
-        assert tool is not None, name
-        assert tool.name == name
-        assert tool.required == ("tasks",), name
-        assert set(tool.params) == {"tasks", "model", "reasoning", "background", "labels"}, name
-
-    assert [tool.name for tool in registry.select([f"{name}:eager" for name in prompt_agents]).tools] == prompt_agents
+    assert agents
+    assert not [name for name in agents if registry.resolve(name.replace("/", "__")) or registry.resolve(name)]
 
 
 def test_wiki_tool_params_have_descriptions():

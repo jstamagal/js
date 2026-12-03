@@ -409,10 +409,14 @@ def agent_roots(cwd: Path | None = None) -> tuple[Path, ...]:
 
 
 _AGENT_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
+# The separator of a nested agent id's parts, as in `subagents/coder`: the
+# directories of its prompt directory below an agent root.
+AGENT_SEP = "/"
 
 
 def validate_agent_id(agent_id: str) -> str:
-    if not isinstance(agent_id, str) or not all(_AGENT_COMPONENT.fullmatch(part) for part in agent_id.split(":")):
+    if not isinstance(agent_id, str) or not all(_AGENT_COMPONENT.fullmatch(part)
+                                                for part in agent_id.split(AGENT_SEP)):
         from . import messages as msgs
 
         raise ValueError(msgs.CONFIG_AGENT_ID_MUST_CONTAIN_ONLY_LETTERS_NUMBERS)
@@ -421,7 +425,15 @@ def validate_agent_id(agent_id: str) -> str:
 
 def agent_path(agent_id: str) -> Path:
     """The prompt directory relative to an agent root, e.g. meta/creator."""
-    return Path(*validate_agent_id(agent_id).split(":"))
+    return Path(*validate_agent_id(agent_id).split(AGENT_SEP))
+
+
+def agent_slug(agent_id: str) -> str:
+    """``agent_id`` as one file name, for every place an agent id names a
+    file or directory: `/` becomes `__` (`subagents/coder` is
+    `subagents__coder`) and `:` becomes `+`, so an id never makes nested
+    directories."""
+    return agent_id.replace(AGENT_SEP, "__").replace(":", "+")
 
 
 def _holds_agent(directory: Path, ancestors: frozenset[tuple[int, int]] = frozenset(),
@@ -460,7 +472,7 @@ def _holds_agent(directory: Path, ancestors: frozenset[tuple[int, int]] = frozen
 def is_namespace_only(directory: Path, entries: Iterable[Path]) -> bool:
     """Whether ``directory``, listed as ``entries``, only groups agents: it has
     no agent file of its own and holds a nested agent. It is a namespace, such
-    as `benchmarks` for `benchmarks:web-art`, and not an agent itself."""
+    as `benchmarks` for `benchmarks/web-art`, and not an agent itself."""
     return not agent_files.has_agent_source(entries) and _holds_agent(directory)
 
 
@@ -481,7 +493,7 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
             if candidate.is_dir():
                 entries = tuple(candidate.iterdir())
                 if agent_files.has_agent_source(entries) or (
-                        ":" not in agent_id and not is_namespace_only(candidate, entries)):
+                        AGENT_SEP not in agent_id and not is_namespace_only(candidate, entries)):
                     selected = candidate
                 else:
                     found_non_agent = True
@@ -494,6 +506,19 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
     if found_non_agent:
         raise ValueError(f"unknown agent {agent_id!r}; searched " + searched(roots=candidates))
     return candidates
+
+
+def agent_within(namespace: str, name: str, roots: tuple[Path, ...] | None = None) -> str:
+    """The full id of the agent ``name`` names under directory ``namespace``
+    of ``roots`` (`agent_dirs`), given by its name there (`coder`) or whole
+    (`subagents/coder`); "" when no agent under ``namespace`` has that name."""
+    prefix = namespace + AGENT_SEP
+    full = name if name.startswith(prefix) else prefix + name
+    try:
+        found = agent_dirs(full, roots)
+    except ValueError:
+        return ""
+    return full if len(found) == 1 and found[0].is_dir() else ""
 
 
 def _network_mount_points() -> set[Path]:
@@ -569,7 +594,7 @@ def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = 
             if identity in ancestors:
                 return
             entries = sorted(directory.iterdir())
-            if ":" in prefix and agent_files.has_agent_source(entries, is_file=local_source):
+            if AGENT_SEP in prefix and agent_files.has_agent_source(entries, is_file=local_source):
                 yield prefix, directory
         except OSError as exc:
             if report:
@@ -579,7 +604,7 @@ def walk_agent_dirs(root: Path, *, on_error: Callable[[OSError], None] | None = 
         for entry in entries:
             if not _AGENT_COMPONENT.fullmatch(entry.name):
                 continue
-            agent_id = f"{prefix}:{entry.name}" if prefix else entry.name
+            agent_id = f"{prefix}{AGENT_SEP}{entry.name}" if prefix else entry.name
             try:
                 network, linked = _network_status(entry, network_mounts)
                 if network:
@@ -880,7 +905,7 @@ def cache_root() -> Path:
 
 def agent_cache_dir(agent_id: str) -> Path:
     """Agent ``agent_id``'s `latest.json` (for --last) and `run.lock`."""
-    return cache_root() / "agents" / agent_id
+    return cache_root() / "agents" / agent_slug(agent_id)
 
 
 def jail_private_root() -> Path:
@@ -1013,8 +1038,8 @@ def chat_dir(project: Path | str, kind: str, started: datetime, number: int = 1)
 
 def subagent_dir(parent_chat: Path, agent: str, number: int) -> Path:
     """Where the ``number``-th run of subagent ``agent`` started by the chat in
-    ``parent_chat`` lives. A `:` of a nested agent's name becomes `-`."""
-    return Path(parent_chat) / AGENTS_DIR / f"{agent.replace(':', '-')}-{number:02d}"
+    ``parent_chat`` lives, named by `agent_slug`."""
+    return Path(parent_chat) / AGENTS_DIR / f"{agent_slug(agent)}-{number:02d}"
 
 
 def swarm_member_dir(swarm_chat: Path, session: str) -> Path:
@@ -1075,7 +1100,7 @@ def chat_work_dir(agent: str, chat_name: str, number: int = 1) -> Path:
     in chat ``chat_name`` (the chat's name under its project, subagent path
     included): `-number` from the second, for a name another chat took.
     The one a chat got is recorded in its `WORKSPACE_FILE`."""
-    directory = work_dir() / agent.replace(":", "-") / chat_name
+    directory = work_dir() / agent_slug(agent) / chat_name
     return directory if number == 1 else directory.with_name(f"{directory.name}-{number}")
 
 

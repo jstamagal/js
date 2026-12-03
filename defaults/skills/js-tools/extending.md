@@ -18,10 +18,10 @@
 2. **A description file**, `defaults/tool_descriptions/<name>.md`. It holds the contract prose, a line `<!--parameters-->`, and then a `### <param>` heading per parameter. Nested parameters use dotted paths, such as `### questions.items.options`. `load_description(name)` returns the text above the marker, and `load_parameter_description(name, param)` returns one section.
    - A missing file raises `FileNotFoundError: missing tool description: …` when the registry is built.
    - A missing heading raises `ValueError: missing parameter description 'x' in …`.
-3. **Registration.** Import the module in `js/toolkit/registry.py` and add `mod.tools()` to a suite in `build_default_registry`. The suite name becomes `Tool.source`, the label `tool_discovery` shows. Suites are assembled in this order: pi, fs, shell, search, jev, terminal, browser, meta, wiki, kernel, toolbox, lsp, notebook, swarm. Generated agent tools are added after the suites, and a name that collides with a built-in is not exposed.
+3. **Registration.** Import the module in `js/toolkit/registry.py` and add `mod.tools()` to a suite in `build_default_registry`. The suite name becomes `Tool.source`, the label `tool_discovery` shows. Suites are assembled in this order: pi, fs, shell, search, jev, terminal, browser, meta, media, wiki, kernel, toolbox, lsp, notebook, swarm. No agent is a tool.
 4. **Selection.** Nothing selects a new tool automatically. Add `<name>:eager` or `:lazy` to the agents that should have it, for example `defaults/agents/defaultagent/agent.yaml` and `defaults/scaffold/agent.yaml`.
 5. **Tests.**
-   - `tests/test_tool_descriptions.py` requires the set of `.md` stems to equal the registered tool names. The exceptions are `tool_discovery`, `named_agent`, the MCP controls and generated agent tools.
+   - `tests/test_tool_descriptions.py` requires the set of `.md` stems to equal the registered tool names. The exceptions are `tool_discovery` and the MCP controls.
    - The same file pins core schemas, and pins the `fs_search` section of `docs/tools-reference.md` to the schema.
    - Run `just test-tools`, then `just lint`.
 6. **Optional extras:**
@@ -93,7 +93,7 @@ In `registry.py`, add `line_count` to the imports and put `line_count.tools()` i
 **Templating, resolved when the description is built:**
 - `<!--if:FLAG-->…<!--endif-->`: build flags. The only flag is `model_override`, which keeps the `model`/`reasoning` prose in `task.md`. It is removed when `SUBAGENT_MODEL_LOCK` is on.
 - `{{#if read fs_search}}…{{/if}}` / `{{#unless read}}…{{/unless}}`: kept when any (or none) of the named tools are on the same surface. These are single-pass and cannot nest. A leading `\` or a backtick span keeps a block literal.
-- `{{NAME}}` holes in parameter prose are filled by keyword arguments to `load_parameter_description`. For example, `named_agent.md` uses `{{AGENT_ID}}`.
+- `{{NAME}}` holes are filled by `snippets.substitute`. For example, `task.md` holds `{{AGENT_LIST}}`, the agents under `subagents/`.
 
 ## Changing behaviour that every tool shares
 
@@ -107,7 +107,7 @@ In `registry.py`, add `line_count` to the imports and put `line_count.tools()` i
 | Screen display of calls and results | `js/tool_display.py`, `js/toolkit/tool_screen.py`, `Presentation` |
 | Tool statistics | `js/toolstats.py` |
 
-**Parallelism.** Within one model response, consecutive calls whose tool is `read_only` (or whose `read_only_when(args)` is true) run together on a thread pool of up to `PARALLEL_TOOLS_MAX` (8). Every other call runs alone, after the calls before it have finished. `read, read, patch, read` runs as `[read, read]`, `[patch]`, `[read]`. Subagent fan-outs from `task` and the agent tools are started separately and run concurrently (see the js-runtime-loop skill).
+**Parallelism.** Within one model response, consecutive calls whose tool is `read_only` (or whose `read_only_when(args)` is true) run together on a thread pool of up to `PARALLEL_TOOLS_MAX` (8). Every other call runs alone, after the calls before it have finished. `read, read, patch, read` runs as `[read, read]`, `[patch]`, `[read]`. Subagent fan-outs from `task` are started separately and run concurrently (see the js-runtime-loop skill).
 
 ## A tool without changing js
 

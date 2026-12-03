@@ -86,9 +86,7 @@ def call_kind(name: str, args: dict | None, settings: Any = None) -> str:
 def bookkeeping_row(name: str, args: dict | None, output: ScreenResult | None = None) -> Row | None:
     """What the one row of a bookkeeping call says after the tool's name
     (`Presentation.row`), running (``output`` None) or finished; a failed
-    call's outcome is its error. None when the call is not bookkeeping. A
-    named agent's tool starts subagents as the `task` tool does, and has its
-    row."""
+    call's outcome is its error. None when the call is not bookkeeping."""
     args = args if isinstance(args, dict) else {}
     if output is not None and output.bookkeeping is not None and output.bookkeeping.row is not None:
         return output.bookkeeping.row

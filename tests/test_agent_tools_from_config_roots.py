@@ -1,4 +1,4 @@
-"""Agents living in the operator's config dirs must become tools.
+"""The agents of the operator's config roots reach the task tool.
 
 Regression for: `js -p "foo"` printing
 
@@ -7,6 +7,8 @@ Regression for: `js -p "foo"` printing
 for every agent under ~/.config/js/agents. The run's registry was a module-level
 registry built with NO prompt roots, so only the js repo's own prompts/ dir was ever
 scanned; cfg.prompt_roots reached the builder solely on the lock_subagent_model branch.
+Agents are no longer tools; the same roots now give the task tool its list of the
+agents under `subagents/`, and these tests check that list.
 
 These tests go through run_assembly.registry_for rather than calling build_default_registry with
 an explicit path — a test that passes the path directly cannot catch this bug, because
@@ -22,9 +24,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import run_assembly
+from js import paths, run_assembly
 from js.toolkit import ToolContext, subagents
-from js.toolkit.registry import registry_for_roots
+from js.toolkit.registry import _agent_directories, described_agents, registry_for_roots
 
 
 def _agent_dir(root: Path, name: str) -> Path:
@@ -34,131 +36,77 @@ def _agent_dir(root: Path, name: str) -> Path:
     return agent
 
 
+def _described(root: Path, name: str, description: str) -> Path:
+    agent = _agent_dir(root, name)
+    (agent / "agent.yaml").write_text(f"description: {description}\n", encoding="utf-8")
+    return agent
+
+
 def _cfg(roots: tuple[Path, ...], *, lock: bool = False) -> SimpleNamespace:
     return SimpleNamespace(prompt_roots=roots, lock_subagent_model=lock)
 
 
-def test_agent_in_a_config_root_becomes_a_selectable_tool(tmp_path):
+def _task_text(registry) -> str:
+    return registry.resolve("task").description
+
+
+def test_a_subagent_in_a_config_root_is_in_the_task_list_and_no_agent_is_a_tool(tmp_path):
     root = tmp_path / "agents"
-    _agent_dir(root, "reviewer")
+    _described(root, "subagents/reviewer", "Reviews a change.")
+    _described(root, "chatty", "Talks to the operator.")
 
     registry = run_assembly.registry_for(_cfg((root,)))
 
-    assert registry.resolve("reviewer") is not None
-    assert "reviewer" in registry.select(["reviewer:lazy"]).by_name
-
-
-def _dispatched_agent(registry, tool_name, **args):
-    async def worker(idx, total, item, context, cfg, tools, agent_id, *rest):
-        return agent_id
-
-    ctx = ToolContext()
-    ctx.config = _cfg(())
-    ctx.subagent_assembly = subagents.SubagentAssembly(
-        registry_factory=lambda *a, **kw: registry, worker=worker)
-    tool = registry.resolve(tool_name)
-    return asyncio.run(subagents.dispatch_fan_out_async(tool, {"tasks": ["test"], **args}, ctx))
-
-
-def test_nested_agent_tool_selects_and_dispatches_its_qualified_id(tmp_path):
-    _agent_dir(tmp_path, "meta")
-    _agent_dir(tmp_path, "meta/workflow-creator")
-    registry = registry_for_roots((tmp_path,)).select(["meta:eager", "meta__workflow-creator:eager"])
-
-    assert _dispatched_agent(registry, "meta") == "meta"
-    child = registry.resolve("meta__workflow-creator")
-    assert child.openai_spec()["function"]["name"] == "meta__workflow-creator"
-    assert _dispatched_agent(registry, child.name) == "meta:workflow-creator"
-
-
-def test_flat_agent_keeps_a_tool_name_shared_with_a_nested_agent(tmp_path, capsys):
-    _agent_dir(tmp_path, "meta__worker")
-    _agent_dir(tmp_path, "meta/worker")
-    registry = registry_for_roots((tmp_path,))
-
-    assert _dispatched_agent(registry, "meta__worker") == "meta__worker"
-    assert _dispatched_agent(registry, "task", agent_id="meta:worker") == "meta:worker"
-    assert "meta:worker" in capsys.readouterr().err
-
-
-def test_ambiguous_nested_tool_name_is_available_only_via_task(tmp_path, capsys):
-    _agent_dir(tmp_path, "one/two__three")
-    _agent_dir(tmp_path, "one__two/three")
-    registry = registry_for_roots((tmp_path,))
-
-    assert registry.resolve("one__two__three") is None
-    warning = capsys.readouterr().err
-    for agent_id in ("one:two__three", "one__two:three"):
-        assert agent_id in warning
-        assert _dispatched_agent(registry, "task", agent_id=agent_id) == agent_id
-
-
-def test_nested_tool_names_fit_the_provider_limit(tmp_path, capsys):
-    fits = "w" * 58
-    _agent_dir(tmp_path, f"meta/{fits}")
-    _agent_dir(tmp_path, f"meta/{fits}x")
-    registry = registry_for_roots((tmp_path,))
-
-    assert registry.resolve(f"meta__{fits}") is not None
-    assert registry.resolve(f"meta__{fits}x") is None
-    assert f"meta:{fits}x" in capsys.readouterr().err
-
-
-def test_selector_for_a_config_agent_does_not_warn(tmp_path, capsys):
-    root = tmp_path / "agents"
-    _agent_dir(root, "triage")
-
-    run_assembly.registry_for(_cfg((root,))).select(["triage:lazy"])
-
-    assert capsys.readouterr().err == ""
+    assert "`reviewer`: Reviews a change." in _task_text(registry)
+    assert "chatty" not in _task_text(registry)
+    assert registry.resolve("reviewer") is None and registry.resolve("chatty") is None
+    assert not [tool for tool in registry.tools if tool.source == "agent"]
 
 
 def test_locked_subagent_model_still_sees_config_agents(tmp_path):
     """The locked branch already passed prompt_roots; it must keep doing so."""
     root = tmp_path / "agents"
-    _agent_dir(root, "coder")
+    _agent_dir(root, "subagents/coder")
 
     registry = run_assembly.registry_for(_cfg((root,), lock=True))
 
-    assert registry.resolve("coder") is not None
+    assert "`coder`" in _task_text(registry)
     assert "model" not in registry.resolve("task").params
 
 
 def test_later_roots_shadow_earlier_ones(tmp_path):
     early, late = tmp_path / "early", tmp_path / "late"
-    _agent_dir(early, "research")
-    _agent_dir(late, "research")
+    _described(early, "subagents/research", "Early research.")
+    _described(late, "subagents/research", "Late research.")
 
-    registry = run_assembly.registry_for(_cfg((early, late)))
+    text = _task_text(run_assembly.registry_for(_cfg((early, late))))
 
-    assert len([t for t in registry.tools if t.name == "research"]) == 1
+    assert "Late research." in text and "Early research." not in text
 
 
 def test_cache_does_not_leak_between_different_roots(tmp_path):
     one, two = tmp_path / "one", tmp_path / "two"
-    _agent_dir(one, "alpha_agent")
-    _agent_dir(two, "beta_agent")
+    _agent_dir(one, "subagents/alpha_agent")
+    _agent_dir(two, "subagents/beta_agent")
 
     first = registry_for_roots((one,))
     second = registry_for_roots((two,))
 
     assert first is not second
-    assert first.resolve("alpha_agent") is not None
-    assert first.resolve("beta_agent") is None
-    assert second.resolve("beta_agent") is not None
-    assert second.resolve("alpha_agent") is None
+    assert "alpha_agent" in _task_text(first) and "beta_agent" not in _task_text(first)
+    assert "beta_agent" in _task_text(second) and "alpha_agent" not in _task_text(second)
 
 
 def test_cache_returns_the_same_registry_for_the_same_roots(tmp_path):
     root = tmp_path / "agents"
-    _agent_dir(root, "stable_agent")
+    _agent_dir(root, "subagents/stable_agent")
 
     assert registry_for_roots((root,)) is registry_for_roots((root,))
 
 
 def test_flags_are_part_of_the_cache_key(tmp_path):
     root = tmp_path / "agents"
-    _agent_dir(root, "flagged_agent")
+    _agent_dir(root, "subagents/flagged_agent")
 
     with_override = registry_for_roots((root,), flags=("model_override",))
     without = registry_for_roots((root,), flags=())
@@ -166,18 +114,6 @@ def test_flags_are_part_of_the_cache_key(tmp_path):
     assert with_override is not without
     assert "model" in with_override.resolve("task").params
     assert "model" not in without.resolve("task").params
-
-
-def test_agent_shadowing_a_builtin_tool_name_warns(tmp_path, capsys):
-    """A directory named after a builtin can never be selected; say so out loud."""
-    root = tmp_path / "agents"
-    _agent_dir(root, "read")
-
-    registry = registry_for_roots((root,))
-
-    assert registry.resolve("read").name == "read"
-    warning = capsys.readouterr().err
-    assert "read" in warning and str(root) in warning
 
 
 def test_every_directory_in_a_root_is_an_agent(tmp_path):
@@ -189,11 +125,7 @@ def test_every_directory_in_a_root_is_an_agent(tmp_path):
     (root / "empty").mkdir(parents=True)
     (root / "plainfile").write_text("not a directory\n", encoding="utf-8")
 
-    registry = registry_for_roots((root,))
-    assert registry.resolve("notesonly") is not None
-    assert registry.resolve("manifestonly") is not None
-    assert registry.resolve("empty") is not None
-    assert registry.resolve("plainfile") is None
+    assert set(_agent_directories(root)) == {"notesonly", "manifestonly", "empty"}
 
 
 def test_unreachable_agent_dir_is_skipped_not_fatal(tmp_path, monkeypatch, capsys):
@@ -217,15 +149,14 @@ def test_unreachable_agent_dir_is_skipped_not_fatal(tmp_path, monkeypatch, capsy
 
     monkeypatch.setattr(Path, "is_dir", is_dir)
 
-    registry = run_assembly.registry_for(_cfg((root,)))
-
-    assert registry.resolve("alive") is not None
-    assert registry.resolve("asleep") is None
+    run_assembly.registry_for(_cfg((root,)))
     assert "asleep" in capsys.readouterr().err
 
+    assert set(_agent_directories(root)) == {"alive"}
 
-def test_symlinked_agent_is_a_tool_before_its_target_is_checked(tmp_path, monkeypatch, capsys):
-    """A top-level agent symlink is named a tool before its target is touched,
+
+def test_symlinked_agent_is_found_before_its_target_is_checked(tmp_path, monkeypatch, capsys):
+    """A top-level agent symlink is found before its target is touched,
     so an unreachable target costs only the agents nested beneath it.
 
     Seen live: sheape lists `research` (-> ~/darkstar/..., lid closed).
@@ -249,16 +180,12 @@ def test_symlinked_agent_is_a_tool_before_its_target_is_checked(tmp_path, monkey
     monkeypatch.setattr(Path, "is_dir", is_dir)
     monkeypatch.setattr(Path, "glob", glob)
 
-    from js.toolkit.registry import _agent_tools
-
-    names = [tool.name for tool in _agent_tools(root, set())]
-
-    assert names == ["research"]
+    assert list(_agent_directories(root)) == ["research"]
     assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("hops", ["direct", "chain", "parent"])
-def test_a_symlinked_agent_on_a_network_mount_is_a_tool_and_is_not_read_through(tmp_path, monkeypatch, hops):
+def test_a_symlinked_agent_on_a_network_mount_is_listed_and_is_not_read_through(tmp_path, monkeypatch, hops):
     """Seen live: an agent linked to a host with its lid closed stalled every run 5s."""
     from js import jail, paths
 
@@ -378,11 +305,10 @@ def test_unreadable_nested_agent_manifest_does_not_hide_descendants(tmp_path, mo
 
     monkeypatch.setattr(Path, "is_file", is_file)
     errors = []
-    assert dict(paths.walk_agent_dirs(root, on_error=errors.append)) == {"meta:group:leaf": leaf}
+    assert dict(paths.walk_agent_dirs(root, on_error=errors.append)) == {"meta/group/leaf": leaf}
     assert [error.filename for error in errors] == [str(manifest)]
-    names, tools = _listed_and_tools(root)
-    assert "meta:group:leaf" in names
-    assert "meta__group__leaf" in tools
+    names, found = _listed(root)
+    assert "meta/group/leaf" in names and "meta/group/leaf" in found
 
 
 @pytest.mark.parametrize("filename", ["agent.yaml", "01-prompt.md"])
@@ -395,7 +321,7 @@ def test_dangling_nested_agent_source_does_not_shadow_the_lower_layer(tmp_path, 
     broken.mkdir(parents=True)
     (broken / filename).symlink_to("missing")
 
-    assert paths.agent_dirs("group:child", (stock, project)) == (working,)
+    assert paths.agent_dirs("group/child", (stock, project)) == (working,)
     assert paths.agent_names((project,)) == ["group"]
 
 
@@ -445,33 +371,26 @@ def test_an_unlistable_project_agent_does_not_fall_back(tmp_path):
         project_agent.chmod(0o700)
 
 
-def _listed_and_tools(root: Path) -> tuple[list[str], set[str]]:
-    from js import paths
-    from js.toolkit.registry import _agent_tools
-
-    return paths.agent_names((root,)), {tool.name for tool in _agent_tools(root, set())}
+def _listed(root: Path) -> tuple[list[str], set[str]]:
+    """What `--list-agents` lists and what the registry finds, which must agree."""
+    return paths.agent_names((root,)), set(_agent_directories(root))
 
 
-def test_an_agent_beneath_a_symlinked_group_is_listed_and_a_tool(tmp_path):
-    """Discovery agrees with lookup: what `js -a meta:writer` runs is listed and has a tool."""
-    from js import paths
-
+def test_an_agent_beneath_a_symlinked_group_is_listed_and_found(tmp_path):
+    """Discovery agrees with lookup: what `js -a meta/writer` runs is listed."""
     root = tmp_path / "agents"
     root.mkdir()
     writer = _agent_dir(tmp_path / "somewhere" / "meta", "writer")
     (root / "meta").symlink_to(writer.parent)
 
-    names, tools = _listed_and_tools(root)
+    names, found = _listed(root)
 
-    assert paths.agent_dirs("meta:writer", (root,)) == (root / "meta" / "writer",)
-    assert "meta:writer" in names
-    assert "meta__writer" in tools
+    assert paths.agent_dirs("meta/writer", (root,)) == (root / "meta" / "writer",)
+    assert "meta/writer" in names and "meta/writer" in found
 
 
 def test_a_nested_symlink_to_a_directory_without_agent_files_is_not_an_agent(tmp_path):
     """Below the top level a symlinked directory passes the test a real one does."""
-    from js import paths
-
     root = tmp_path / "agents"
     (root / "meta").mkdir(parents=True)
     docs = tmp_path / "docs"
@@ -482,13 +401,13 @@ def test_a_nested_symlink_to_a_directory_without_agent_files_is_not_an_agent(tmp
     _agent_dir(group, "leaf")
     (root / "meta" / "group").symlink_to(group)
 
-    names, tools = _listed_and_tools(root)
+    names, found = _listed(root)
 
-    assert "meta:docs" not in names and "meta__docs" not in tools
-    assert "meta:group" not in names and "meta__group" not in tools
-    assert "meta:group:leaf" in names and "meta__group__leaf" in tools
+    assert "meta/docs" not in names and "meta/docs" not in found
+    assert "meta/group" not in names and "meta/group" not in found
+    assert "meta/group/leaf" in names and "meta/group/leaf" in found
     with pytest.raises(ValueError):
-        paths.agent_dirs("meta:docs", (root,))
+        paths.agent_dirs("meta/docs", (root,))
 
 
 def test_a_symlink_back_up_the_tree_ends_discovery(tmp_path):
@@ -497,14 +416,14 @@ def test_a_symlink_back_up_the_tree_ends_discovery(tmp_path):
     (leaf / "loop").symlink_to(root / "meta")
     (root / "back").symlink_to(root)
 
-    names, _ = _listed_and_tools(root)
+    names, _ = _listed(root)
 
-    assert names == ["back", "meta:leaf"]
+    assert names == ["back", "meta/leaf"]
 
 
-def test_an_unlistable_symlinked_agent_target_stays_a_tool_silently(tmp_path, monkeypatch, capsys):
+def test_an_unlistable_symlinked_agent_target_stays_found_silently(tmp_path, monkeypatch, capsys):
     """Listing a top-level link's target looks for nested agents only; a
-    sleeping mount behind it keeps the agent's tool and prints nothing."""
+    sleeping mount behind it keeps the agent and prints nothing."""
     import errno
 
     root = tmp_path / "agents"
@@ -521,83 +440,49 @@ def test_an_unlistable_symlinked_agent_target_stays_a_tool_silently(tmp_path, mo
 
     monkeypatch.setattr(Path, "iterdir", iterdir)
 
-    names, tools = _listed_and_tools(root)
+    names, found = _listed(root)
 
-    assert names == ["research"] and tools == {"research"}
+    assert names == ["research"] and found == {"research"}
     assert capsys.readouterr().err == ""
 
 
-def _bucket_root(tmp_path: Path) -> Path:
+def _subagents_root(tmp_path: Path) -> Path:
     root = tmp_path / "agents"
-    _agent_dir(root, "reviewer")
-    (root / "reviewer" / "agent.yaml").write_text("description: Reviews a change.\n", encoding="utf-8")
-    _agent_dir(root, "subagents/coder")
-    (root / "subagents" / "coder" / "agent.yaml").write_text("description: Writes code.\n", encoding="utf-8")
+    _described(root, "reviewer", "Reviews a change.")
+    _described(root, "subagents/coder", "Writes code.")
     _agent_dir(root, "subagents/triage")
     _agent_dir(root, "subagents/worker")
     _agent_dir(root, "subagents/research/deep")
     return root
 
 
-def _offered(root: Path, agents_dir: str | None) -> tuple[tuple[str, str], ...]:
-    from js.toolkit.registry import _agent_directories, described_agents
+def test_the_task_list_is_every_agent_under_subagents_by_its_name_there(tmp_path):
+    root = _subagents_root(tmp_path)
 
-    return described_agents(_agent_directories(root), agents_dir)
-
-
-def test_agents_dir_offers_only_its_agents_by_short_name(tmp_path):
-    root = _bucket_root(tmp_path)
-
-    assert _offered(root, "subagents") == (
-        ("coder", "Writes code."), ("research:deep", ""), ("triage", ""), ("worker", ""))
+    assert described_agents(_agent_directories(root)) == (
+        ("coder", "Writes code."), ("research/deep", ""), ("triage", ""), ("worker", ""))
 
 
-def test_agents_dir_unset_or_without_agents_offers_described_agents(tmp_path):
-    root = _bucket_root(tmp_path)
-    (root / "empty").mkdir()
-    for agents_dir in ("", None, "empty", "missing"):
-        assert _offered(root, agents_dir) == (("reviewer", "Reviews a change."), ("subagents:coder", "Writes code."))
-
-
-def test_agents_dir_setting_reaches_the_task_description(tmp_path):
-    from js import turn_settings
-
-    root = _bucket_root(tmp_path)
-    assert turn_settings.project({"SUBAGENT_AGENTS_DIR": "subagents"})["subagent_agents_dir"] == "subagents"
-    assert turn_settings.project({})["subagent_agents_dir"] is None
-
-    cfg = SimpleNamespace(prompt_roots=(root,), lock_subagent_model=False, subagent_agents_dir="subagents")
-    bucketed = run_assembly.registry_for(cfg).resolve("task").description
-    plain = run_assembly.registry_for(_cfg((root,))).resolve("task").description
-
-    assert "triage" in bucketed and "triage" not in plain
-
-
-def _task_agent(root: Path, agents_dir: str | None, **args) -> str:
+def _task_agent(root: Path, **args) -> str:
     async def worker(idx, total, item, context, cfg, tools, agent_id, *rest):
         return agent_id
 
     registry = registry_for_roots((root,))
     ctx = ToolContext()
     ctx.config = _cfg((root,))
-    ctx.subagent_agents_dir = agents_dir
-    ctx.subagent_agent = "worker"
     ctx.subagent_assembly = subagents.SubagentAssembly(
         registry_factory=lambda *a, **kw: registry, worker=worker)
     return asyncio.run(subagents.dispatch_fan_out_async(registry.resolve("task"), {"tasks": ["test"], **args}, ctx))
 
 
-def test_agents_dir_resolves_a_short_agent_id(tmp_path):
-    root = _bucket_root(tmp_path)
+def test_a_task_agent_id_is_a_name_under_subagents_or_its_full_id(tmp_path):
+    root = _subagents_root(tmp_path)
 
-    assert _task_agent(root, "subagents", agent_id="coder") == "subagents:coder"
-    assert _task_agent(root, "subagents", agent_id="subagents:coder") == "subagents:coder"
-    assert _task_agent(root, "subagents", agent_id="reviewer") == "reviewer"
-    assert _task_agent(root, "subagents", agent_id="research:deep") == "subagents:research:deep"
-    assert _task_agent(root, None, agent_id="coder") == "coder"
-
-
-def test_agents_dir_leaves_the_default_agent_alone(tmp_path):
-    root = _bucket_root(tmp_path)
-
-    assert _task_agent(root, "subagents") == "worker"
+    assert _task_agent(root, agent_id="coder") == "subagents/coder"
+    assert _task_agent(root, agent_id="subagents/coder") == "subagents/coder"
+    assert _task_agent(root, agent_id="research/deep") == "subagents/research/deep"
+    refused = _task_agent(root)
+    assert refused.startswith("ERROR: task needs agent_id")
+    assert "coder, research/deep, triage, worker" in refused
+    for outside in ("reviewer", "subagents", "research", "coder:specific"):
+        assert _task_agent(root, agent_id=outside).startswith("ERROR"), outside

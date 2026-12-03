@@ -439,13 +439,13 @@ def test_a_tool_call_guard_vets_a_subagents_calls(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime.model_metadata, "accepts_image_input", lambda *a, **k: False)
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
     monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
-    worker = tmp_path / "prompts" / "worker"
+    worker = tmp_path / "prompts" / "subagents" / "worker"
     worker.mkdir(parents=True)
     (worker / "agent.yaml").write_text("tools:\n  - write:lazy\n", encoding="utf-8")
     (worker / "01-body.md").write_text("WORKER\n", encoding="utf-8")
 
     def from_env_stub(*, save_session: bool = True, **_kwargs):
-        cfg = make_cfg(tmp_path, "defaultagent", worker.parent / "defaultagent")
+        cfg = make_cfg(tmp_path, "defaultagent", worker.parent.parent / "defaultagent")
         cfg.sessions_dir.mkdir(parents=True, exist_ok=True)
         return cfg
 
@@ -489,8 +489,8 @@ def test_a_tool_call_guard_vets_a_subagents_calls(monkeypatch, tmp_path):
         return stub(**kwargs) if is_parent else child(**kwargs)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
-    registry = build_default_registry(prompts_root=worker.parent)
-    parent_cfg = make_cfg(tmp_path, "parent", worker.parent / "defaultagent")
+    registry = build_default_registry(prompts_root=worker.parent.parent)
+    parent_cfg = make_cfg(tmp_path, "parent", worker.parent.parent / "defaultagent")
     messages = [{"role": "user", "content": "root"}]
     state.pending_notes = []
 

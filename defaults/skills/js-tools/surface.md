@@ -42,7 +42,7 @@ aliases:                   # canonical -> name the model sees
 - `ban`: the tool is never available, even by discovery or a skill's `tools:`.
 
 **Noun**
-- A tool name. It is matched case-insensitively against `Tool.name` and its aliases. Generated agent tools count, so `commit:eager` selects the commit agent tool, and a nested agent `meta:workflow-creator` becomes the tool `meta__workflow-creator`.
+- A tool name. It is matched case-insensitively against `Tool.name` and its aliases. An agent is no tool: an entry naming one matches nothing.
 - A glob containing `*`, `?` or `[`, matched with `fnmatchcase`. Quote it in YAML when it starts with `*`.
 - `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, pi_read, fs_search, the search tools, jev, skill, lsp, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
 - There is **no `mcp:` noun**. MCP tools are never selected from agent.yaml; they only arrive through `tool_discovery`.
@@ -70,7 +70,7 @@ These are exact strings:
 When you see "matched no tool":
 - Check the spelling against the tool table in SKILL.md.
 - An MCP tool name will never match.
-- A generated agent tool only exists when that agent directory is on the run's agent roots. Those are `defaults/agents`, `~/.js/etc/agents`, then each project `.js/etc/agents` from the repository root down to the cwd.
+- An entry naming an agent matches nothing: agents are reached with `task` (the ones under `subagents/`), not as tools.
 - `just migrate-agents` drops entries that match nothing.
 
 ### `--tools`, `--no-tools`, `--pi`, `--no-skills`, `--no-mcp`

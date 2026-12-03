@@ -176,7 +176,7 @@ def _agent_of(path: Path) -> str | None:
             candidate = root.resolve().joinpath(*relative.parts[:depth])
             try:
                 if agent_files.has_agent_source(candidate.iterdir()):
-                    return config.validate_agent_id(":".join(relative.parts[:depth]))
+                    return config.validate_agent_id("/".join(relative.parts[:depth]))
             except (OSError, ValueError):
                 continue
     return None

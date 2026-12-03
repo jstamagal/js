@@ -29,7 +29,7 @@ class _Events:
 
 def _agents(tmp_path, worker_yaml: str):
     root = tmp_path / "agents"
-    for name, yaml in (("parent", "tools: []\n"), ("worker", worker_yaml)):
+    for name, yaml in (("parent", "tools: []\n"), ("subagents/worker", worker_yaml)):
         (root / name).mkdir(parents=True)
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
@@ -102,7 +102,7 @@ def test_the_start_event_carries_the_childs_own_model_effort_and_tools(parent_cf
 
     assert "2. done" in result
     (start,) = events.named("subagent_start")
-    assert start["agent"] == "worker"
+    assert start["agent"] == "subagents/worker"
     assert (start["index"], start["total"]) == (2, 3)
     assert start["model"] == child_cfg.model == "child-model"
     assert start["provider"] == "testes"
@@ -152,7 +152,7 @@ def test_a_child_turn_that_raises_ends_as_an_error(parent_cfg, monkeypatch, tmp_
     assert end["outcome"] == "error"
 
 
-@pytest.mark.parametrize(("handler", "kind"), [("task", "task"), ("named", "agent"), ("background", "background")])
+@pytest.mark.parametrize(("handler", "kind"), [("task", "task"), ("background", "background")])
 def test_the_launch_kind_names_how_the_subagent_was_started(monkeypatch, handler, kind):
     from js.toolkit import task_jobs
 
@@ -168,17 +168,14 @@ def test_the_launch_kind_names_how_the_subagent_was_started(monkeypatch, handler
     context.config = from_env(save_session=False)
 
     async def go():
-        if handler == "named":
-            tool = subagents.named_agent_tool("worker")
-            return await subagents.dispatch_fan_out_async(tool, {"tasks": ["t"]}, context)
         if handler == "background":
-            text = await subagents.task_async(tasks=["t"], agent_id="worker", background=True, context=context)
+            text = await subagents.task_async(tasks=["t"], agent_id="coder", background=True, context=context)
             for _ in range(50):
                 if kinds:
                     break
                 await asyncio.sleep(0.01)
             return text
-        return await subagents.task_async(tasks=["t"], agent_id="worker", context=context)
+        return await subagents.task_async(tasks=["t"], agent_id="coder", context=context)
 
     asyncio.run(go())
     assert kinds == [kind]

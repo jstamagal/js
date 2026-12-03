@@ -29,7 +29,12 @@ what it is for. The same start reads now `*** Subagent <chat>/mr-map-01 (1 of
 low` (subagents.md has the format). Every agent here names its model and
 effort in its `agent.yaml` and every call names its `agent_id`, so they run
 as shown under today's rules (only the main agent's call may set `model` or
-`reasoning`; a call with no `agent_id` runs `SUBAGENT_AGENT`).
+`reasoning`; every call names its `agent_id`).
+
+A task call runs only the agents under `subagents/`, and agent ids join
+directory names with `/`; the agents the examples delegate to sit under
+`.js/etc/agents/subagents/` and are named by their path there (`mr/map`).
+The recorded transcripts keep their session names from before that rule.
 
 Paths in the outputs are shortened; `<chat>` is the run's chat directory
 under `var/sessions/<project>/`.
@@ -608,12 +613,12 @@ their workers (see subagents.md).
 .js/etc/agents/route/01-user.md
 .js/etc/agents/route/02-user.md
 .js/etc/agents/route/agent.yaml
-.js/etc/agents/route/table/01-prompt.md
-.js/etc/agents/route/table/agent.yaml
-.js/etc/agents/route/prose/01-prompt.md
-.js/etc/agents/route/prose/agent.yaml
-.js/etc/agents/route/code/01-prompt.md
-.js/etc/agents/route/code/agent.yaml
+.js/etc/agents/subagents/route/table/01-prompt.md
+.js/etc/agents/subagents/route/table/agent.yaml
+.js/etc/agents/subagents/route/prose/01-prompt.md
+.js/etc/agents/subagents/route/prose/agent.yaml
+.js/etc/agents/subagents/route/code/01-prompt.md
+.js/etc/agents/subagents/route/code/agent.yaml
 ```
 
 `.js/etc/agents/route/01-prompt.md`
@@ -637,9 +642,9 @@ OUT="$JS_WORK/route"
 rm -rf "$OUT"; mkdir -p "$OUT"
 for f in "$ROOT"/data/mixed/*; do
   case "$f" in
-    *.csv|*.tsv)      agent=route:table ;;
-    *.py|*.sh|*.js)   agent=route:code ;;
-    *)                agent=route:prose ;;
+    *.csv|*.tsv)      agent=route/table ;;
+    *.py|*.sh|*.js)   agent=route/code ;;
+    *)                agent=route/prose ;;
   esac
   echo "DISPATCH $agent $f $OUT/$(basename "$f").md"
 done
@@ -689,7 +694,7 @@ tools:
   - write:eager
 ````
 
-`.js/etc/agents/route/table/01-prompt.md`
+`.js/etc/agents/subagents/route/table/01-prompt.md`
 
 ````markdown
 You describe tabular data: the columns, the number of rows, and the largest and smallest value of each numeric column.
@@ -698,7 +703,7 @@ Read the file you are given, write your description (at most 80 words) to
 the path you are given, and reply with the same text.
 ````
 
-`.js/etc/agents/route/table/agent.yaml`
+`.js/etc/agents/subagents/route/table/agent.yaml`
 
 ````yaml
 model: cpa/gpt-5.6-luna
@@ -708,7 +713,7 @@ tools:
   - write:eager
 ````
 
-`.js/etc/agents/route/prose/01-prompt.md`
+`.js/etc/agents/subagents/route/prose/01-prompt.md`
 
 ````markdown
 You describe prose: its subject, its claims in one sentence each, and anything it asserts without a source.
@@ -717,7 +722,7 @@ Read the file you are given, write your description (at most 80 words) to
 the path you are given, and reply with the same text.
 ````
 
-`.js/etc/agents/route/prose/agent.yaml`
+`.js/etc/agents/subagents/route/prose/agent.yaml`
 
 ````yaml
 model: cpa/gpt-5.6-luna
@@ -727,7 +732,7 @@ tools:
   - write:eager
 ````
 
-`.js/etc/agents/route/code/01-prompt.md`
+`.js/etc/agents/subagents/route/code/01-prompt.md`
 
 ````markdown
 You describe source code: what each function computes, its inputs and outputs, and one edge case it does not handle.
@@ -736,7 +741,7 @@ Read the file you are given, write your description (at most 80 words) to
 the path you are given, and reply with the same text.
 ````
 
-`.js/etc/agents/route/code/agent.yaml`
+`.js/etc/agents/subagents/route/code/agent.yaml`
 
 ````yaml
 model: cpa/gpt-5.6-luna
@@ -755,10 +760,10 @@ JS_SUBAGENT_WAKE=off js -a route -p "Describe the mixed data directory."
 What happened:
 
 ```text
-▌ …  task  route:code   (tasks=["Describe .../data/mixed/convert.py. ..."])
-*** Subagent 1 of 1 started: route:code (task)  cpa/gpt-5.6-luna  effort low  2 tools  session route-code-01
-▌ …  task  route:prose  ...   session route-prose-01
-▌ …  task  route:table  ...   session route-table-01
+▌ …  task  route/code   (tasks=["Describe .../data/mixed/convert.py. ..."])
+*** Subagent 1 of 1 started: route/code (task)  cpa/gpt-5.6-luna  effort low  2 tools  session route-code-01
+▌ …  task  route/prose  ...   session route-prose-01
+▌ …  task  route/table  ...   session route-table-01
 ▌ ✓  write  .../home/route/<chat>/route/report.md  11 lines
 user file 2: PASS
 /home/.../home/route/<chat>/route/report.md
@@ -773,7 +778,7 @@ the prompt asks for one turn, but the model decides.
 ## 7. mr: map-reduce with checks between stages
 
 Three user files, three stages. `01-user.md` plans the map and the model
-fans out one `mr:map` worker per river in a single `task` call (parallel).
+fans out one `mr/map` worker per river in a single `task` call (parallel).
 `02-user.md` is expanded only after that turn ends, so its Python block can
 validate every JSON the workers wrote and print the exact next instruction
 (rerun only the bad items, then merge). `03-user.md` checks the table and
@@ -786,10 +791,10 @@ top of everything the stages left in the history.
 .js/etc/agents/mr/02-user.md
 .js/etc/agents/mr/03-user.md
 .js/etc/agents/mr/agent.yaml
-.js/etc/agents/mr/map/01-prompt.md
-.js/etc/agents/mr/map/agent.yaml
-.js/etc/agents/mr/merge/01-prompt.md
-.js/etc/agents/mr/merge/agent.yaml
+.js/etc/agents/subagents/mr/map/01-prompt.md
+.js/etc/agents/subagents/mr/map/agent.yaml
+.js/etc/agents/subagents/mr/merge/01-prompt.md
+.js/etc/agents/subagents/mr/merge/agent.yaml
 ```
 
 `.js/etc/agents/mr/01-prompt.md`
@@ -815,7 +820,7 @@ for f in "$ROOT"/data/rivers/*.txt; do
 done
 ```
 
-Make one task call with agent_id mr:map and one task per ITEM line
+Make one task call with agent_id mr/map and one task per ITEM line
 (ITEM NAME SOURCE):
 
     Read SOURCE. Write MAP_DIR/NAME.json.
@@ -849,9 +854,9 @@ print("MAP_OK %d: %s" % (len(ok), " ".join(ok)))
 for name, src, why in bad:
     print("MAP_BAD %s %s (%s)" % (name, src, why))
 if bad:
-    print("\nFirst rerun mr:map for the MAP_BAD items only, with the same task text.")
+    print("\nFirst rerun mr/map for the MAP_BAD items only, with the same task text.")
 print("\n## Reduce stage\n")
-print("Make one task call with agent_id mr:merge and this single task:\n")
+print("Make one task call with agent_id mr/merge and this single task:\n")
 print("    Read every .json file in %s and write %s." % (MR / "map", MR / "table.md"))
 print("\nWhen it returns, reply \"merged\".")
 ```
@@ -869,7 +874,7 @@ rows=$(( ${rows:-0} - 1 ))   # minus the header row
 if [ "$rows" -eq "$want" ]; then
   echo "%%PASS%%"
 else
-  echo "TABLE $T has $rows river rows, expected $want. Call mr:merge again to fix it."
+  echo "TABLE $T has $rows river rows, expected $want. Call mr/merge again to fix it."
 fi
 ```
 ````
@@ -884,7 +889,7 @@ tools:
   - read:eager
 ````
 
-`.js/etc/agents/mr/map/01-prompt.md`
+`.js/etc/agents/subagents/mr/map/01-prompt.md`
 
 ````markdown
 You extract one record from one river note. Read the note, then write the
@@ -896,7 +901,7 @@ length_km is an integer. Use only what the note says; an unnamed value is
 an empty list. Reply with the path you wrote.
 ````
 
-`.js/etc/agents/mr/map/agent.yaml`
+`.js/etc/agents/subagents/mr/map/agent.yaml`
 
 ````yaml
 model: cpa/gpt-5.6-luna
@@ -906,7 +911,7 @@ tools:
   - write:eager
 ````
 
-`.js/etc/agents/mr/merge/01-prompt.md`
+`.js/etc/agents/subagents/mr/merge/01-prompt.md`
 
 ````markdown
 You merge per-river JSON records into one markdown table. Columns: River,
@@ -915,7 +920,7 @@ longest first. After the table, one paragraph comparing the rivers. Write
 the result to the path you are given and reply with that path.
 ````
 
-`.js/etc/agents/mr/merge/agent.yaml`
+`.js/etc/agents/subagents/mr/merge/agent.yaml`
 
 ````yaml
 model: cpa/gpt-6.1-terra
@@ -935,10 +940,10 @@ JS_SUBAGENT_WAKE=off js -a mr -p "Which river is longest, by the table? Answer i
 What happened:
 
 ```text
-*** Subagent 1 of 6 started: mr:map (task)  cpa/gpt-5.6-luna  effort low  2 tools  session mr-map-01
+*** Subagent 1 of 6 started: mr/map (task)  cpa/gpt-5.6-luna  effort low  2 tools  session mr-map-01
 ... 6 of 6 started, all ok in 7-9 s
-▌ ✓  task  mr:map   TASK_RESULTS agent=mr:map  1. .../map/amazon.json  2. ...
-*** Subagent 1 of 1 started: mr:merge (task)  cpa/gpt-6.1-terra  effort medium  3 tools  session mr-merge-01
+▌ ✓  task  mr/map   TASK_RESULTS agent=subagents/mr/map  1. .../map/amazon.json  2. ...
+*** Subagent 1 of 1 started: mr/merge (task)  cpa/gpt-6.1-terra  effort medium  3 tools  session mr-merge-01
 user file 3: PASS
 The Nile is the longest river in the table, at 6,650 km.
 ```
@@ -960,8 +965,8 @@ and a worker not told to wait just carries on, which is not a stall.
 .js/etc/agents/crew/01-user.md
 .js/etc/agents/crew/02-user.md
 .js/etc/agents/crew/agent.yaml
-.js/etc/agents/crew/hand/01-prompt.md
-.js/etc/agents/crew/hand/agent.yaml
+.js/etc/agents/subagents/crew/hand/01-prompt.md
+.js/etc/agents/subagents/crew/hand/agent.yaml
 ```
 
 `.js/etc/agents/crew/01-prompt.md`
@@ -994,7 +999,7 @@ echo "OUT $W"
 
 Use the paths from the setup lines in place of SLOW, STALL and OUT.
 
-1. Start one task with background=true, agent_id crew:hand, and three
+1. Start one task with background=true, agent_id crew/hand, and three
    tasks, in this order:
    - Run sh SLOW with the shell tool. Then write OUT/nile.txt holding one sentence about the Nile. Reply DONE.
    - Run sh SLOW with the shell tool. Then write OUT/danube.txt holding one sentence about the Danube. Reply DONE.
@@ -1004,7 +1009,7 @@ Use the paths from the setup lines in place of SLOW, STALL and OUT.
 3. Wait on the task with timeout=60, then poll it.
 4. When the first two workers are finished, the third is stalled: kill it
    by its worker handle.
-5. Start one more crew:hand task in the foreground (no background) for the
+5. Start one more crew/hand task in the foreground (no background) for the
    Volga, without the STALL step.
 6. Reply with one line per river: the handle that produced it and how it
    ended (finished, steered, killed, replaced).
@@ -1032,7 +1037,7 @@ tools:
   - task:eager
 ````
 
-`.js/etc/agents/crew/hand/01-prompt.md`
+`.js/etc/agents/subagents/crew/hand/01-prompt.md`
 
 ````markdown
 You are a worker. Do the steps of your task in order, with your tools, and
@@ -1040,7 +1045,7 @@ reply DONE when the last one is done. If a message from your supervisor
 arrives while you work, follow it.
 ````
 
-`.js/etc/agents/crew/hand/agent.yaml`
+`.js/etc/agents/subagents/crew/hand/agent.yaml`
 
 ````yaml
 model: cpa/gpt-5.6-luna
@@ -1059,8 +1064,8 @@ JS_SUBAGENT_WAKE=off js -a crew -p "Run the protocol."
 What happened:
 
 ```text
-▌ ✓  task  crew:hand  (background=true, ...)
-     task t1 started: 3 subagents of agent `crew:hand` (t1.1, t1.2, t1.3), running while you work.
+▌ ✓  task  crew/hand  (background=true, ...)
+     task t1 started: 3 subagents of agent `subagents/crew/hand` (t1.1, t1.2, t1.3), running while you work.
      ... When it finishes its result is written to <chat>/tool-results/task-t1-978a3536.txt
      HANDLE t1 RUNNING
 ▌ ✓  task  (action=send, handle=t1.2, message=Also name one city on the Danube ...)
@@ -1073,8 +1078,8 @@ What happened:
 ▌ ✓  task  (action=poll, handle=t1)      (same report, 65 s)
 ▌ ✓  task  (action=kill, handle=t1.3)
      stopping t1.3; the rest of task t1 carries on
-*** Subagent 3 of 3 cancelled: crew:hand  1m 06s
-▌ ✓  task  crew:hand  (tasks=["Write .../volga.txt ..."])      foreground, waits
+*** Subagent 3 of 3 cancelled: crew/hand  1m 06s
+▌ ✓  task  crew/hand  (tasks=["Write .../volga.txt ..."])      foreground, waits
 ▌ ✓  task  (action=list)
      t1 [finished] ... t1.1 [done]  t1.2 [done]  t1.3 [stopped]
 user file 2: PASS
@@ -1093,20 +1098,20 @@ process, so the second job was `t2`.
 ## 9. relay: namespaced agents on three models and efforts, two levels deep
 
 `relay` (terra, high) drafts a paragraph with one planted wrong number and
-hands it to `relay:critic` (luna, low), which starts one `relay:fact` (luna,
+hands it to `relay/critic` (luna, low), which starts one `relay/fact` (luna,
 minimal) per number to check it against the source. Each agent's model and
 effort come from its own agent.yaml; nothing in the prompts names a model.
-This is depth 2, the deepest `SUBAGENT_DEPTH_MAX=2` allows: `relay:fact` has
+This is depth 2, the deepest `SUBAGENT_DEPTH_MAX=2` allows: `relay/fact` has
 no `task` tool, and could not start a worker if it had one.
 
 ```text
 .js/etc/agents/relay/01-prompt.md
 .js/etc/agents/relay/01-user.md
 .js/etc/agents/relay/agent.yaml
-.js/etc/agents/relay/critic/01-prompt.md
-.js/etc/agents/relay/critic/agent.yaml
-.js/etc/agents/relay/fact/01-prompt.md
-.js/etc/agents/relay/fact/agent.yaml
+.js/etc/agents/subagents/relay/critic/01-prompt.md
+.js/etc/agents/subagents/relay/critic/agent.yaml
+.js/etc/agents/subagents/relay/fact/01-prompt.md
+.js/etc/agents/subagents/relay/fact/agent.yaml
 ```
 
 `.js/etc/agents/relay/01-prompt.md`
@@ -1124,7 +1129,7 @@ Source (%%CURRENT_PROJECT_ROOT%%/data/rivers/%%PROMPT%%.txt):
 
 1. Draft three sentences about this river that use at least three numbers or
    names from the source, and add one number that is NOT in the source.
-2. Call the task tool once with agent_id relay:critic and a single task
+2. Call the task tool once with agent_id relay/critic and a single task
    holding the source path above and your draft.
 3. Reply with the critic's verdict, then the draft corrected by it.
 ````
@@ -1138,17 +1143,17 @@ tools:
   - task:eager
 ````
 
-`.js/etc/agents/relay/critic/01-prompt.md`
+`.js/etc/agents/subagents/relay/critic/01-prompt.md`
 
 ````markdown
 You check a draft paragraph against a source file without reading the file
 yourself. List every number in the draft. Make one task call with agent_id
-relay:fact and one task per number: "Does FILE state NUMBER? Quote it."
+relay/fact and one task per number: "Does FILE state NUMBER? Quote it."
 Then reply with one line per number, SUPPORTED or UNSUPPORTED, from the
 fact checkers' answers.
 ````
 
-`.js/etc/agents/relay/critic/agent.yaml`
+`.js/etc/agents/subagents/relay/critic/agent.yaml`
 
 ````yaml
 model: cpa/gpt-5.6-luna
@@ -1157,14 +1162,14 @@ tools:
   - task:eager
 ````
 
-`.js/etc/agents/relay/fact/01-prompt.md`
+`.js/etc/agents/subagents/relay/fact/01-prompt.md`
 
 ````markdown
 Read the file you are given and answer the question in one line: YES with
 the quoted sentence, or NO.
 ````
 
-`.js/etc/agents/relay/fact/agent.yaml`
+`.js/etc/agents/subagents/relay/fact/agent.yaml`
 
 ````yaml
 model: cpa/gpt-5.6-luna
@@ -1182,10 +1187,10 @@ JS_SUBAGENT_WAKE=off js -a relay -p mekong
 What happened:
 
 ```text
-*** Subagent 1 of 1 started: relay:critic (task)  cpa/gpt-5.6-luna  effort low  1 tools  session relay-critic-01
-*** Subagent 1 of 2 started: relay:fact (task)  cpa/gpt-5.6-luna  effort minimal  1 tools  session relay-fact-01
-*** Subagent 2 of 2 started: relay:fact (task)  cpa/gpt-5.6-luna  effort minimal  1 tools  session relay-fact-02
-▌ ✓  task  relay:critic    4,900 — SUPPORTED
+*** Subagent 1 of 1 started: relay/critic (task)  cpa/gpt-5.6-luna  effort low  1 tools  session relay-critic-01
+*** Subagent 1 of 2 started: relay/fact (task)  cpa/gpt-5.6-luna  effort minimal  1 tools  session relay-fact-01
+*** Subagent 2 of 2 started: relay/fact (task)  cpa/gpt-5.6-luna  effort minimal  1 tools  session relay-fact-02
+▌ ✓  task  relay/critic    4,900 — SUPPORTED
                            3,045 — UNSUPPORTED
 **Critic's verdict:** 4,900 is supported; 3,045 is unsupported.
 ```
@@ -1195,14 +1200,14 @@ The chats nest the same way the calls did:
 
 The depth limit, probed with an agent that calls itself:
 
-`.js/etc/agents/deep/01-prompt.md`
+`.js/etc/agents/subagents/deep/01-prompt.md`
 
 ````markdown
 Call the task tool once with agent_id deep and the single task "go deeper".
 Then reply with exactly what it returned, or the exact error text.
 ````
 
-`.js/etc/agents/deep/agent.yaml`
+`.js/etc/agents/subagents/deep/agent.yaml`
 
 ````yaml
 model: cpa/gpt-5.6-luna
@@ -1211,7 +1216,7 @@ tools:
   - task:eager
 ````
 
-`js -a deep -p start` started `deep` at depth 1, which started `deep` at
+`js -a subagents/deep -p start` started `deep` at depth 1, which started `deep` at
 depth 2, whose own `task` call returned
 `ERROR: task recursion depth limit reached (2)`; that text came back up the
 chain as the answers.

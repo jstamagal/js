@@ -1,5 +1,5 @@
 """`js cleanup [DIR ...]`: run the rules of `js.cleanup` over each workspace,
-then, only where something needs reading, the stock `cleanup` agent: it
+then, only where something needs reading, the stock `util/cleanup` agent: it
 describes the pieces of work archived without a description, and settles
 the source checkouts the rules could not. The agent runs as `js -C DIR`,
 kept in the workspace, with the workspace's archive area shown read-write
@@ -19,7 +19,7 @@ from pathlib import Path
 from . import cleanup, home, jail, messages as msgs, paths as _paths, settings, snippets
 from .config import run_settings
 
-AGENT = "cleanup"
+AGENT = "util/cleanup"
 
 
 def parser():

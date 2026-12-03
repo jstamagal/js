@@ -61,12 +61,12 @@ model at all: `js generate: set JS_IMAGE_MODEL or pass -m MODEL`.
 ## `--enhance` (a prompt writer model)
 
 - **Turning it on.** `-a AGENT`, `--enhance-model M` or `--enhance-url URL` each turn it on.
-- **Which writer agent.** `-a`, else the first `generate_writer.WRITERS` row matching the kind and the model's last path segment, else `media-writer`:
+- **Which writer agent.** `-a` (a full agent name), else the first `generate_writer.WRITERS` row matching the kind and the model's last path segment, else `media-writer`. The stock writers are the agents under `defaults/agents/media-agents/` (`media-agents/h3-image`); only `js generate` and the `generate` tool run them, and the tool's `writer` takes no other agent:
   - image: `h3-image`, `gpt-image`, `^grok-` → grok-image, `gemini-*image` / `nano-banana` → gemini-image, `^imagen-` → imagen-image;
   - video: `^grok-` → grok-video, `hailuo` / `minimax-h3` → h3-video;
   - tts: `^gpt-*tts` → gpt-speech;
   - music → elevenlabs-music; sfx → elevenlabs-sfx.
-- **Which model writes.** `--enhance-model`, else the model in `--enhance-url`, else the agent's `model:`, else `MODEL`. The stock writers have no `agent.yaml`, so by default they run on `MODEL`.
+- **Which model writes.** `--enhance-model`, else the model in `--enhance-url`, else the agent's `model:`, else `MODEL`. The stock writers name no `model:`, so by default they run on `MODEL`.
 - **The call.** One tool-free call. The reply replaces the prompt (for tts it becomes `--instructions`). The run fails unless the reply finishes with `stop`.
 - **Refused** for ElevenLabs tts, native Grok TTS and `--composition-plan`.
 

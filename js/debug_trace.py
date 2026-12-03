@@ -133,7 +133,7 @@ def debug_autolog_path(cfg: Config, live_settings: dict) -> Path | None:
     override = settings.live_optional_str_setting(
         live_settings, ("REQUEST_LOG_DIR",), getattr(cfg, "debug_autolog_dir", None)
     )
-    return chat_log_path(cfg, _paths.DEBUG_LOG, override, _paths.logs_root() / cfg.agent_id)
+    return chat_log_path(cfg, _paths.DEBUG_LOG, override, _paths.logs_root() / _paths.agent_slug(cfg.agent_id))
 
 
 def open_debug_trace_sink(paths: list[Path]) -> DebugTraceSink | None:

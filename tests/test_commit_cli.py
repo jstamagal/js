@@ -72,7 +72,7 @@ def test_run_commit_auto_inits_non_repo_and_injects_survey(tmp_path, monkeypatch
     assert "?? work.txt" in prompt
     assert "python -m js.commit_helper -C" in prompt
     assert "stage <file> <hunks|all>" in prompt
-    assert calls[0]["kwargs"]["agent"] == "commit"
+    assert calls[0]["kwargs"]["agent"] == "util/commit"
     assert calls[0]["kwargs"]["tool_context"].cwd == target.resolve(strict=False)
 
 
