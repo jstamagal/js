@@ -193,7 +193,7 @@ def test_anything_but_yes_keeps_the_moved_home(where, monkeypatch, capsys, answe
     assert _files(moved) == before
     assert init_home.tarball_name(moved, home.parent).is_file()
     out = capsys.readouterr().out
-    assert str(init_home.tarball_name(moved, home.parent)) in out and f"Delete {moved}?" in out
+    assert str(init_home.tarball_name(moved, home.parent)) in out and f"Delete: {moved} [y/N]" in out
 
 
 def test_without_a_terminal_nobody_is_asked_and_the_moved_home_stays(where, capsys):

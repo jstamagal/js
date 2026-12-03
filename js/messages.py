@@ -703,7 +703,7 @@ SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title."
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
 CD_NOT_A_DIR = Message("/cd: not a directory: {path}")
-CD_OUTSIDE_JAIL = Message("/cd: {path} is outside the jail at {root}; /add it first.")
+CD_OUTSIDE_JAIL = Message("/cd: outside the jail, /add it first. Jail: {root} Path: {path}")
 NO_JAIL = Message("There is no jail; /{verb} works under js -C DIR.")
 ADD_BAD = Message("/add: {error}")
 ADD_MISSING = Message("/add: no such path: {path}")
@@ -712,7 +712,7 @@ ADD_DONE = Message(
     "terminal session sees it after a restart.")
 DROP_ROOT = Message("/drop: {path} is the -C root and cannot be dropped.")
 DROP_UNKNOWN = Message("/drop: {path} was not added with /add.")
-DROP_CWD = Message("/drop: the working directory is inside {path}; /cd out of it first.")
+DROP_CWD = Message("/drop: the working directory is inside it, /cd out of it first: {path}")
 DROP_DONE = Message("{path} is no longer visible in the jail.")
 NO_QUEUED_PROMPTS = Message("No queued prompts.")
 ALIAS_TOO_DEEP = Message("alias {name}: expands more than {max} aliases deep, so one probably leads back to itself.")
@@ -1107,29 +1107,29 @@ INIT_OPT_AGENT_KIND = Message(
     "What the agent is written for, its agent.yaml kind: subagent, delegated to by another agent; "
     "chat, talking with you; benchmark, run with --bench; or stage, one step of a pipeline.")
 INIT_OPT_AGENT_DESCRIPTION = Message("What the agent is for, in one line: its agent.yaml description.")
-INIT_MADE = Message("Made {made} in {directory}.")
-INIT_MADE_LEFT_ALONE = Message("Made {made} in {directory}; left alone: {kept}.")
-INIT_NOTHING_MADE = Message("Nothing to make in {directory}; already there: {kept}.")
+INIT_MADE = Message("Made {made} in {directory}")
+INIT_MADE_LEFT_ALONE = Message("Made {made}, left alone: {kept}. In: {directory}")
+INIT_NOTHING_MADE = Message("Nothing to make, already there: {kept}. In: {directory}")
 INIT_IN_USER_HOME = Message("Not here: {directory} is your home directory, and its .js is not the js home. "
                             "Run js init there with --home naming the js home to set that up.")
 INIT_FULL_IN_HOME = Message("--full is for a project; in the js home, js init makes the home's directories and an empty jsrc.")
 INIT_HOME_ONLY = Message("{flag} is for the js home; in a project, js init never replaces anything.")
-INIT_HOME_MADE = Message("Made {made} in {home}.")
-INIT_HOME_MADE_REST_THERE = Message("Made {made} in {home}; the other {kept} of the layout were already there.")
-INIT_HOME_NOTHING_MADE = Message("Nothing to make in {home}; left alone {kept} already there.")
+INIT_HOME_MADE = Message("Made {made} in {home}")
+INIT_HOME_MADE_REST_THERE = Message("Made {made}; the other {kept} of the layout were already there. In: {home}")
+INIT_HOME_NOTHING_MADE = Message("Nothing to make; left alone {kept} already there. In: {home}")
 INIT_HOME_MOVED = Message("Moved {home} to {moved}.")
 INIT_HOME_ARCHIVED = Message("created {path}")
 INIT_HOME_ARCHIVE_DIR_MISSING = Message("{directory} is not a directory; nothing moved")
 INIT_HOME_ARCHIVE_DIR_READ_ONLY = Message("{directory} is not writable; nothing moved")
 INIT_HOME_ARCHIVE_DIR_IN_HOME = Message("{directory} is inside the home, which moves; nothing moved")
-INIT_HOME_DELETE_ASK = Message("Delete {path}? [y/N] ", banner=False)
+INIT_HOME_DELETE_ASK = Message("Delete: {path} [y/N] ", banner=False)
 INIT_HOME_KEPT = Message("Kept {moved}.")
 INIT_HOME_ARCHIVE_FAILED = Message("tar did not finish {path}: {error}. {moved} is as it was.")
 INIT_HOME_REMOVE_FAILED = Message("Removing {moved} stopped: {error}")
 INIT_TEMPLATE_MISSING = Message("Scaffold template missing: {path}")
-INIT_AGENT_EXISTS = Message("Agent {agent} already exists at {path}; nothing made.")
+INIT_AGENT_EXISTS = Message("Agent {agent} already exists, nothing made: {path}")
 INIT_AGENT_SHADOWS_STOCK = Message("Agent {agent} shadows the stock agent of that name.")
-INIT_AGENT_MADE = Message("Made agent {agent} at {path}.")
+INIT_AGENT_MADE = Message("Made agent {agent} at {path}")
 OPT_IM_A_PUSSY = Message(
     "Opt out of inline-code execution for this run: !{{sh|python|c|node ...}} directives and ```!lang fences "
     "stay as written instead of running. Inline code runs by default. Set INLINE_CODE off or "
@@ -1445,7 +1445,7 @@ TOOL_DIR = Message("Tool directory: {path}")
 TOOL_PRESENT_BREW = Message("Present: {name} from Homebrew at {path}")
 TOOL_PRESENT = Message("Present: {name} {version} at {path}, sha256 {sha}")
 TOOL_DOWNLOAD = Message("Download: {name} {version}, {asset}\n  {url}")
-TOOL_INSTALLED = Message("{state}: {path}. Asset sha256 {asset_sha}, executable sha256 {sha}")
+TOOL_INSTALLED = Message("{state}: {path} (asset sha256 {asset_sha}, executable sha256 {sha})")
 TOOL_INSTALL_FAILED = Message("Tool install failed: {error}")
 URLLIB_FALLBACK = Message(
     "aria2c unavailable. {purpose} falls back to urllib: no segmented transfer, no resume across attempts.")
@@ -1454,9 +1454,9 @@ URLLIB_FALLBACK = Message(
 
 HOME_OLD_LAYOUT = Message("{home} has sessions in the old layout, which js no longer reads.")
 HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}.")
-HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js does not read: {dirs}. "
-                               "js init -b starts a new home instead.")
-HOME_PREVIOUS_LAYOUT_STOP = Message("Not starting: js does not read {home}.")
+HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js does not read. "
+                               "js init -b starts a new home instead. Old directories: {dirs}")
+HOME_PREVIOUS_LAYOUT_STOP = Message("Not starting: js does not read {home}")
 # Old-layout directories with files in them, in a home of the current layout.
 HOME_STRAY_DIRS = Message("js starts, but does not read the files in {dirs}: {what} of the layout before etc/ and "
                           "var/, in a home of the current one.")
@@ -1479,7 +1479,7 @@ AGENT_MIGRATE_ZERO_MD = Message(
 AGENT_MIGRATE_BAD_YAML = Message("{file}: invalid YAML: {error}")
 AGENT_MIGRATE_NOT_A_MAPPING = Message("{file} is not a mapping")
 AGENT_MIGRATE_UNKNOWN_KEYS = Message("{file}: unknown keys {keys}")
-AGENT_MIGRATE_RESTORED = Message("restored {file}; agent.yaml did not load: {error}")
+AGENT_MIGRATE_RESTORED = Message("restored {file} (agent.yaml did not load: {error})")
 AGENT_MIGRATE_SYMLINK = Message("symlink to {target}; convert it where it lives")
 
 # --- Session files -----------------------------------------------------------
@@ -1569,8 +1569,8 @@ SCHEDULE_TEMPLATE_EMPTY = Message("Schedule template is empty: {path}")
 SCHEDULE_TEMPLATE_BAD = Message("Schedule template {path}: {error}")
 SCHEDULE_COMMAND_FAILED = Message("{command} failed: {error}")
 SCHEDULE_NO_BACKEND = Message("No systemd user manager and no crontab here. Add this line to whatever runs your daily jobs:")
-SCHEDULE_DONE_SYSTEMD = Message("js {job} runs every day at {at}: systemd timer {unit} in {directory}; output goes to the journal (journalctl --user -u {unit}).")
-SCHEDULE_DONE_CRON = Message("js {job} runs every day at {at}: a line in your crontab; output goes to {log}.")
+SCHEDULE_DONE_SYSTEMD = Message("js {job} runs every day at {at}: systemd timer {unit}, output in the journal (journalctl --user -u {unit}). Timer directory: {directory}")
+SCHEDULE_DONE_CRON = Message("js {job} runs every day at {at}: a line in your crontab. Output goes to: {log}")
 SCHEDULE_REMOVED = Message("js {job} is no longer scheduled.")
 SCHEDULE_NOT_SCHEDULED = Message("js {job} was not scheduled.")
 SCHEDULE_REMOVE_NEEDS_JOB = Message("--remove needs a JOB: rotate or cleanup.")
@@ -1584,7 +1584,7 @@ SESSION_RECORDS_SKIPPED = Message(
 
 # --- The ex line -------------------------------------------------------------
 
-BUFFER_WRITTEN = Message("Buffer written to {path}. Not sent.")
+BUFFER_WRITTEN = Message("Not sent. Buffer written to: {path}")
 EX_UNKNOWN = Message("Not an editor command, js command or program: {verb}")
 EX_FAILED = Message(":{verb}: {error}")
 
@@ -1631,7 +1631,7 @@ DIRECTIVE_TIMED_OUT = Message("{label}: timed out after {seconds}s")
 DIRECTIVE_EXITED = Message("{label}: exited {code}: {stderr}")
 DIRECTIVE_EXITED_SILENT = Message("{label}: exited {code}. No stderr")
 DIRECTIVE_EXITED_OUTPUT_USED = Message("{label}: exited {code}. Its output was used")
-FLIGHT_AUTOLOG_FAILED = Message("Compaction not noted in the chat's debug.log: {error}. Its flight log is {path}.")
+FLIGHT_AUTOLOG_FAILED = Message("Compaction not noted in the chat's debug.log: {error}. Its flight log: {path}")
 FLIGHT_NOTICE = Message("Compaction {stage} {id}: operation={operation} {detail} Flight log: {path}")
 
 # --- Settings verbs ----------------------------------------------------------
@@ -1916,7 +1916,7 @@ SESSIONS_INFO_KIND = Message("kind", banner=False)
 SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. Name a session: --session NAME.")
 SESSIONS_ALREADY_HERE = Message("Already in that session.")
 SESSIONS_SWITCHING = Message("Switching to session {name} in {dir}")
-SESSIONS_DIR_GONE = Message("The session's directory {dir} is gone. Resuming in {cwd}.")
+SESSIONS_DIR_GONE = Message("The session's directory is gone: {dir} Resuming in: {cwd}")
 SESSIONS_BRANCHED = Message("Branched {parent} at {point} into {name}")
 
 # --- The demo (/demo, js demo) --------------------------------------
@@ -2059,8 +2059,8 @@ STAGE_UNTRACKED = Message(
     "{path} is untracked. Use `stage {path} all`. Hunk specs work only for tracked text diffs.")
 STAGE_BAD_SPEC = Message("Hunks must be comma-separated numbers or all. Got {spec!r}.")
 STAGE_NO_HUNKS = Message(
-    "No unstaged text hunks in {path}. A binary, rename or mode change, or already staged: "
-    "use `stage {path} all`.")
+    "No unstaged text hunks (a binary, rename or mode change, or already staged); "
+    "use `stage {path} all`. File: {path}")
 STAGE_OUT_OF_RANGE = Message("Hunks {bad} out of range. {path} has {count}.")
 STAGE_APPLY_FAILED = Message("{detail}\nFallback: `stage {path} all`")
 GIT_APPLY_FAILED = Message("git apply failed")
@@ -2488,7 +2488,7 @@ AGENT_MANIFEST_MAX_TOKENS_IN_MUST_BE_AN_INTEGER = "max_tokens in {path} must be 
 
 AGENT_MANIFEST_SAMPLING_FRONTMATTER_IN_MUST_BE_A_MAPPING = "sampling frontmatter in {path} must be a mapping"
 
-AGENT_MANIFEST_UNKNOWN_SAMPLING_KEY_IN_ALLOWED = "unknown sampling key '{key}' in {path}; allowed: {value}"
+AGENT_MANIFEST_UNKNOWN_SAMPLING_KEY_IN_ALLOWED = "unknown sampling key '{key}' (allowed: {value}) in {path}"
 
 AGENT_MANIFEST_SAMPLING_IN_MUST_BE_A_NUMBER = "sampling.{key} in {path} must be a number"
 
@@ -2508,7 +2508,7 @@ MODEL_PROFILE_CORE = "core in {where} must be true or false"
 
 MODEL_PROFILE_PROMPT = "prompt in {where}: {error}"
 
-AGENT_MANIFEST_UNKNOWN_KEY_S_IN_ALLOWED = "unknown key(s) {value} in {manifest_path}; allowed: {value2}"
+AGENT_MANIFEST_UNKNOWN_KEY_S_IN_ALLOWED = "unknown key(s) {value} (allowed: {value2}) in {manifest_path}"
 
 CATALOG_EMPTY = "the directory is empty"
 
