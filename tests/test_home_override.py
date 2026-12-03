@@ -48,7 +48,7 @@ def test_full_prompt_turn_does_not_touch_default_profile(tmp_path, monkeypatch, 
     sentinel.mkdir(parents=True)
     (sentinel / 'sentinel').write_text('unchanged')
     (sentinel / 'jsrc').write_text('set MODEL must-not-read-this-model\n')
-    shared = user / '.agents/skills/private'
+    shared = sentinel / 'lib/skills/private'
     shared.mkdir(parents=True)
     (shared / 'SKILL.md').write_text('---\nname: private\ndescription: real profile only\n---\nSECRET')
     legacy = user / '.config/js'

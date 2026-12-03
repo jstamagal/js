@@ -235,7 +235,7 @@ def test_skill_restore_retains_activated_native_tools_without_rereading_body(tmp
     import asyncio
 
     from test_lazy_tool_discovery import _skill_file
-    path = _skill_file(tmp_path / '.agents' / 'skills', 'inspect')
+    path = _skill_file(tmp_path / '.js' / 'lib' / 'skills', 'inspect')
     path.write_text('---\ndescription: Inspect\ntools:\n  - shell\n---\nDo inspection.\n')
     registry = build_default_registry().select(['skill:lazy', 'shell:lazy'])
     surface = registry.lazy_surface(tmp_path)

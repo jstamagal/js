@@ -237,12 +237,16 @@ def test_nearer_skill_replaces_and_the_rest_are_inherited(mono, monkeypatch, tmp
     monkeypatch.setattr(skills, "BUILTIN_SKILLS_DIR", tmp_path / "no-builtin")
     _skill(root / ".js" / "lib" / "skills", "style", "root style")
     _skill(root / ".js" / "lib" / "skills", "rooty", "root only")
+    # A project's .agents/skills is read only through a link in .js/lib/skills.
     _skill(root / ".agents" / "skills", "shared", "root shared")
+    _skill(root / ".agents" / "skills", "unlinked", "other harnesses only")
+    (root / ".js" / "lib" / "skills" / "shared").symlink_to(root / ".agents" / "skills" / "shared")
     _skill(package / ".js" / "lib" / "skills", "style", "pkg style")
     catalog = skills.discover_skills(package)
     assert catalog.get("style").description == "pkg style"
     assert catalog.get("rooty") is not None
     assert catalog.get("shared") is not None
+    assert catalog.get("unlinked") is None
 
 
 def test_commands_layer_through_the_chain(mono):

@@ -14,16 +14,15 @@ def _write_skill(root: Path, name: str, text: str) -> Path:
     return path
 
 
-def test_skill_loads_local_skill_from_agents_skills_dir(tmp_path):
-    # Project skills live in ./.agents/skills/<name>/SKILL.md.
+def test_skill_loads_skill_with_its_directory(tmp_path):
     context = ToolContext(cwd=tmp_path)
-    _write_skill(tmp_path / ".agents" / "skills", "deploy", "# Deploy\n\nrun the thing\n")
+    _write_skill(tmp_path / ".js" / "lib" / "skills", "deploy", "# Deploy\n\nrun the thing\n")
 
     result = skill.skill("deploy", context=context)
 
     assert result.startswith('<skill_content name="deploy">\n')
     assert "# Deploy\n\nrun the thing\n" in result
-    assert f"Skill directory: {tmp_path / '.agents' / 'skills' / 'deploy'}\n" in result
+    assert f"Skill directory: {tmp_path / '.js' / 'lib' / 'skills' / 'deploy'}\n" in result
 
 
 def test_skill_loads_from_native_js_skills_dir(tmp_path):
@@ -54,7 +53,7 @@ def test_skill_with_declared_tools_is_unchanged_for_plain_registry(tmp_path):
     context = ToolContext(cwd=tmp_path)
     context.tool_registry = select(["shell:lazy"])
     _write_skill(
-        tmp_path / ".agents" / "skills",
+        tmp_path / ".js" / "lib" / "skills",
         "legacy",
         "---\ntools: [shell, missing]\n---\nlegacy instructions",
     )
@@ -65,7 +64,7 @@ def test_skill_with_declared_tools_is_unchanged_for_plain_registry(tmp_path):
 def test_skill_invocation_activates_declared_tools_and_still_returns_instructions(tmp_path):
     context = ToolContext(cwd=tmp_path)
     _write_skill(
-        tmp_path / ".agents" / "skills",
+        tmp_path / ".js" / "lib" / "skills",
         "deploy",
         "---\ntools: [shell, browser, absent]\n---\n# Deploy\n\nrun it\n",
     )

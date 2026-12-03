@@ -144,7 +144,7 @@ def test_loading_native_tool_changes_only_current_surface(tmp_path):
 def test_skill_load_returns_instructions_and_activates_allowed_requirements(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     _without_builtin_skills(monkeypatch, tmp_path)
-    skills = tmp_path / ".agents" / "skills"
+    skills = tmp_path / ".js" / "lib" / "skills"
     skills.mkdir(parents=True)
     _skill_file(skills, "inspect").write_text(
         "---\ndescription: Inspect a rendered page\ntools:\n  - browser_probe\n---\n"
@@ -179,7 +179,7 @@ def test_turn_and_skill_tool_use_supplied_catalog(tmp_path, monkeypatch):
     )
     catalog = skills_mod.SkillCatalog.discover(
         project, builtin_dir=tmp_path / "builtin-skills",
-        global_dir=tmp_path / "assembly-skills", user_dir=tmp_path / "user-skills",
+        global_dir=tmp_path / "assembly-skills",
     )
     registry = build_default_registry().select(["skill:eager", "read:lazy"])
     context = ToolContext(cwd=project)
@@ -223,7 +223,7 @@ def test_user_only_skill_is_absent_from_catalog_and_not_loadable(tmp_path):
 
 
 def test_skill_load_distinguishes_denied_and_missing_requirements(tmp_path):
-    skills = tmp_path / ".agents" / "skills"
+    skills = tmp_path / ".js" / "lib" / "skills"
     skills.mkdir(parents=True)
     _skill_file(skills, "inspect").write_text(
         "---\ndescription: Inspect with unavailable tools\ntools:\n"
@@ -241,7 +241,7 @@ def test_skill_load_distinguishes_denied_and_missing_requirements(tmp_path):
 
 
 def test_skill_catalog_is_metadata_only_and_instructions_load_from_disk(tmp_path):
-    skills = tmp_path / ".agents" / "skills"
+    skills = tmp_path / ".js" / "lib" / "skills"
     skills.mkdir(parents=True)
     path = _skill_file(skills, "notes")
     path.write_text("---\ndescription: Take notes\n---\nOriginal body.\n", encoding="utf-8")
@@ -254,7 +254,7 @@ def test_skill_catalog_is_metadata_only_and_instructions_load_from_disk(tmp_path
 def test_explicit_skill_kind_is_not_hijacked_by_mcp_query_word(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     _without_builtin_skills(monkeypatch, tmp_path)
-    skills = tmp_path / ".agents" / "skills"
+    skills = tmp_path / ".js" / "lib" / "skills"
     skills.mkdir(parents=True)
     _skill_file(skills, "mcp").write_text(
         "---\ndescription: Work with MCP-related project notes\n---\nInstructions.\n",
@@ -274,7 +274,7 @@ def test_explicit_skill_kind_is_not_hijacked_by_mcp_query_word(tmp_path, monkeyp
 def test_discovery_loaded_state_is_kind_aware_for_native_skill_and_mcp(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     _without_builtin_skills(monkeypatch, tmp_path)
-    skills = tmp_path / ".agents" / "skills"
+    skills = tmp_path / ".js" / "lib" / "skills"
     skills.mkdir(parents=True)
     _skill_file(skills, "terminal_session").write_text(
         "---\ndescription: Skill sharing a native name\n---\nInstructions.\n",
@@ -307,7 +307,7 @@ def test_discovery_loaded_state_is_kind_aware_for_native_skill_and_mcp(tmp_path,
 def test_repeated_skill_requirements_warn_without_breaking_valid_discovery(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     _without_builtin_skills(monkeypatch, tmp_path)
-    skills = tmp_path / ".agents" / "skills"
+    skills = tmp_path / ".js" / "lib" / "skills"
     skills.mkdir(parents=True)
     _skill_file(skills, "inspect").write_text(
         "---\ndescription: Inspect files and pages\ntools:\n  - read\n  - read\n  - browser_probe\n---\n"

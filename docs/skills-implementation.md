@@ -9,7 +9,7 @@ reference implementation, not as the target.
 
 | Stage | Spec | js now |
 |---|---|---|
-| Discover | `<root>/<name>/SKILL.md` across project + user roots | Same. Layers, lowest first: built-in `defaults/skills/` (ships in the package), global `~/.agents/skills` then `~/.js/lib/skills`, project `./.agents/skills` then `./.js/lib/skills`. A project dir that resolves to a global dir (js run from `$HOME`) is skipped, so those skills keep the `global` source and are scanned once. Native wins within a layer; a higher layer shadows a lower one by name. |
+| Discover | `<root>/<name>/SKILL.md` across project + user roots | Same. Layers, lowest first: built-in `defaults/skills/` (ships in the package), global `~/.js/lib/skills`, project `./.js/lib/skills` in each chain directory. `.agents/skills` belongs to other harnesses and is not read; a project symlinks a skill from it into `.js/lib/skills`. A project dir that resolves to the global dir (js run from `$HOME`) is skipped, so those skills keep the `global` source and are scanned once. A higher layer shadows a lower one by name. |
 | Parse | frontmatter `name`, `description`; body kept on disk | Same, plus `tools`, `disable-model-invocation` and `paths`. `js/skills.py` indexes metadata only; bodies read at activation. |
 | Disclose | name + description of every skill visible to the model at session start | The `skill` tool includes an `<available_skills>` block and a name enum when they fit within 8 KiB. Larger catalogs use `tool_discovery` for descriptions. Built per turn after applying `SKILLS_DISABLED`, user-only skills and agent tool policy. No loadable skill: no block and no `skill` tool. |
 | Activate | dedicated tool or file read; returns body, strips frontmatter | Model: `skill(name)` tool and `tool_discovery load=skill:<name>`; user: `/skill <name> [request]`. All three return one `<skill_content name="...">` block: body, `Skill directory: <dir>` with the relative-path rule, `<skill_resources>` listing up to 50 bundled files (not read), and the declared-tool outcome. `/skill` in the REPL lists every skill, user-only ones marked. |
@@ -134,7 +134,7 @@ bodies are re-injected, each truncated to 5000 tokens, 25 000 tokens total.
 
 | | js | Claude Code |
 |---|---|---|
-| Roots | `~/.agents/skills`, `~/.js/lib/skills`, then `.agents/skills` and `.js/lib/skills` in each directory from the repository root down to the cwd | `~/.claude/skills`, `.claude/skills` walking cwd→git root. No `.agents`. |
+| Roots | `~/.js/lib/skills`, then `.js/lib/skills` in each directory from the repository root down to the cwd. No `.agents`. | `~/.claude/skills`, `.claude/skills` walking cwd→git root. No `.agents`. |
 | Layout | `<root>/<name>/SKILL.md`, exact case | Same |
 | Where the catalog goes | `<available_skills>` at the end of the `skill` tool description | first-turn user message in `<system-reminder>`, plus rules in the tool description |
 | When | every turn, with the tool set | once per process; deltas for late-added skills; suppressed on resume |
@@ -165,8 +165,6 @@ Where js is sharper:
   and it is cached with the tool set on every provider. Claude Code's
   user-message injection is a workaround for its attachment pipeline, not a
   design goal.
-- **`.agents/skills`** support is the cross-client convention the spec
-  recommends; Claude Code ignores it.
 - **`tool_discovery`** also searches and loads skills, beside tools and MCP.
 
 ## How js does it

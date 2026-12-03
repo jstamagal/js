@@ -17,7 +17,7 @@ def test_changed_skill_load_is_clean_and_does_not_activate(tmp_path, broken, rai
     path.parent.mkdir(parents=True)
     path.write_text(VALID)
     catalog = skills.discover_skills(tmp_path, builtin_dir=tmp_path / "none",
-                                     global_dir=root, user_dir=tmp_path / "user")
+                                     global_dir=root)
     surface = build_default_registry().select(["skill:eager", "read:lazy"]).lazy_surface(
         tmp_path, skill_catalog=catalog)
     context = ToolContext(cwd=tmp_path)

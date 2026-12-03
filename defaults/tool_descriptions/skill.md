@@ -21,9 +21,9 @@ A skill is a directory holding a `SKILL.md` (the Agent Skills format):
 `<root>/<name>/SKILL.md`, where `name` in its frontmatter matches the
 directory. Roots, lowest layer to highest:
 - built-in: `defaults/skills/` (shipped with js)
-- global: `~/.agents/skills/`, then `~/.js/lib/skills/`
+- global: `~/.js/lib/skills/`
 - project: each directory from the repository root down to the working
-  directory, its `.agents/skills/` then its `.js/lib/skills/`
+  directory, its `.js/lib/skills/`
 
 A nearer layer's skill replaces a farther one of the same name.
 

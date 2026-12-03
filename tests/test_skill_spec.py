@@ -17,7 +17,7 @@ def _write(root, name, text):
 def _catalog(tmp_path, project=None):
     return skills.discover_skills(
         project or tmp_path / "project", builtin_dir=tmp_path / "builtin",
-        global_dir=tmp_path / "global", user_dir=tmp_path / "user")
+        global_dir=tmp_path / "global")
 
 
 def _skill_spec(surface):
@@ -28,7 +28,7 @@ def _skill_spec(surface):
 def test_stock_skill_descriptions_fit_the_model_catalog(tmp_path):
     project = tmp_path / "project"
     catalog = skills.discover_skills(
-        project, global_dir=tmp_path / "global", user_dir=tmp_path / "user")
+        project, global_dir=tmp_path / "global")
     surface = build_default_registry().select(["skill:eager"]).lazy_surface(
         project, skill_catalog=catalog)
     description = _skill_spec(surface)["description"]
@@ -44,7 +44,7 @@ def test_skill_tool_lists_every_loadable_skill_with_its_description(tmp_path):
     _write(tmp_path / "global", "off", "---\nname: off\ndescription: switched off\n---\nbody\n")
     catalog = skills.discover_skills(
         tmp_path / "project", builtin_dir=tmp_path / "builtin", global_dir=tmp_path / "global",
-        user_dir=tmp_path / "user", disabled=["off"])
+        disabled=["off"])
     surface = build_default_registry().select(["skill:eager"]).lazy_surface(
         tmp_path / "project", skill_catalog=catalog)
 

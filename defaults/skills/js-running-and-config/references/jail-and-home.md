@@ -109,8 +109,7 @@ prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.
 
 `--home DIR` > `JS_HOME` > `~/.js`, resolved once to an absolute path,
 created when missing, exported as `JS_HOME`. A custom home adds `--home` to
-every Continue line, and its cross-client skills dir is
-`<home>/.agents/skills`.
+every Continue line.
 
 ```
 <home>/
@@ -194,8 +193,7 @@ files.
   in a nearer layer replaces lower ones whole.
 - **What uses the chain**: `jsrc`, `jsrc.local`, presets `jsrc.NAME`,
   agents (`.js/etc/agents`), commands (`.js/etc/commands`), toolbox
-  (`.js/bin`), skills (`.js/lib/skills` and `<dir>/.agents/skills` for every
-  chain dir), `tools.yaml`, instruction files. **Not**: themes, help, fset,
+  (`.js/bin`), skills (`.js/lib/skills`), `tools.yaml`, instruction files. **Not**: themes, help, fset,
   snippets, scaffold, secret-patterns (stock, then the home's `etc/`), and
   logins, `.env`, keybindings, sessions, logs, cache, tmp (always the home).
 - **Project `.js/` layout**: `jsrc jsrc.local JS.md JS.local.md tools.yaml

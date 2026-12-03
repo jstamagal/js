@@ -271,7 +271,7 @@ def test_skill_discovery_warning_is_an_event(monkeypatch, tmp_path, capsys):
     with output.using_sink(SimpleNamespace(emit=events.append)):
         for _ in range(2):
             skills.discover_skills(tmp_path, builtin_dir=tmp_path / "none",
-                                   global_dir=tmp_path / "skills", user_dir=tmp_path / "user")
+                                   global_dir=tmp_path / "skills")
     assert len(events) == 1
     assert str(broken) in dict(events[0].fields)["fields"]["error"]
     assert capsys.readouterr() == ("", "")

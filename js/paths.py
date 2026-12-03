@@ -371,21 +371,9 @@ def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
     return tuple(found)
 
 
-def project_skill_dirs(cwd: Path | None = None) -> tuple[tuple[Path, ...], ...]:
-    """Each project directory's skill roots, root first: its cross-client
-    `.agents/skills`, then its `.js/lib/skills`. `$HOME/.agents/skills` is the
-    shared global root (`shared_skills_dir`), so a chain through `$HOME`
-    leaves it out."""
-    setup = {directory.parent: directory for directory in project_dirs(cwd)}
-    user = user_home().resolve(strict=False)
-    layers_found = []
-    for directory in project_chain(cwd):
-        roots = [] if directory == user else [directory / ".agents" / "skills"]
-        if directory in setup:
-            roots.append(setup[directory] / SKILLS_REL)
-        if roots:
-            layers_found.append(tuple(roots))
-    return tuple(layers_found)
+def project_skill_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
+    """Each project `.js/lib/skills`, root first."""
+    return tuple(directory / SKILLS_REL for directory in project_dirs(cwd))
 
 
 def defaults_dir() -> Path:
@@ -704,13 +692,6 @@ def global_agents_dir() -> Path:
 
 def global_skills_dir() -> Path:
     return home() / SKILLS_REL
-
-
-def shared_skills_dir() -> Path:
-    """Cross-client skills: ~/.agents/skills, isolated inside a custom profile."""
-    if custom_home():
-        return home() / ".agents" / "skills"
-    return user_home() / ".agents" / "skills"
 
 
 def global_commands_dir() -> Path:

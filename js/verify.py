@@ -68,9 +68,8 @@ def verify(agent: str | None = None) -> list[str]:
     for entry in agent_catalog.entries(roots, names=agent_ids, provider=provider):
         errors.extend(f'{entry.directory}: {problem.detail}' for problem in entry.problems)
 
-    global_skills = (paths.global_skills_dir(), paths.shared_skills_dir()) if paths.uses_home(project) else ()
-    skill_roots = (skills.BUILTIN_SKILLS_DIR, *global_skills,
-                   *(root for layer in paths.project_skill_dirs(project) for root in layer))
+    global_skills = (paths.global_skills_dir(),) if paths.uses_home(project) else ()
+    skill_roots = (skills.BUILTIN_SKILLS_DIR, *global_skills, *paths.project_skill_dirs(project))
     for root in skill_roots:
         for path in skills._skill_paths(root):
             check(path, lambda path=path: skills._index_skill(path, 'verify'))

@@ -7,14 +7,12 @@ A skill is a directory holding a `SKILL.md`, in the Agent Skills format: `<root>
 The roots are listed from the lowest layer to the highest. A higher layer replaces a lower one **by name** (the comparison ignores case).
 
 1. **builtin:** `defaults/skills/`.
-2. **global** (skipped under `.isolate`): `~/.agents/skills/`, then `~/.js/lib/skills/`. Under a custom `--home`/`JS_HOME`, the first root becomes `<home>/.agents/skills`.
-3. **project:** each directory from the repository root down to the working directory. In each one, its `.agents/skills/` is read, then its `.js/lib/skills/`. A chain directory equal to `$HOME` skips its `.agents/skills/`, because that root is already the global one.
+2. **global** (skipped under `.isolate`): `~/.js/lib/skills/` (`<home>/lib/skills` under `--home`/`JS_HOME`).
+3. **project:** each directory from the repository root down to the working directory: its `.js/lib/skills/`.
 
-**Not read:** `.claude/skills/`. A project that wants a skill visible to Claude Code and js keeps the real directory in `.agents/skills/` and symlinks it into `.claude/skills/` and `.js/lib/skills/`. js does not count a directory symlinked into both of its roots as a collision.
+**Not read:** `.agents/skills/` (home or project) and `.claude/skills/`; those belong to other harnesses. A project that wants a skill visible to other harnesses and js keeps the real directory in `.agents/skills/` and symlinks it into `.claude/skills/` and `.js/lib/skills/`.
 
-**When the same name appears more than once**
-- In two roots of one layer, the js-native root wins, with the warning `Skill 'x' at …/.js/lib/skills/x/SKILL.md is used in place of …/.agents/skills/x/SKILL.md`.
-- Twice in one root, it is reported as a duplicate.
+**When the same name appears twice in one root**, the second is reported as a duplicate and skipped.
 
 **Turning skills off**
 - `SKILLS_DISABLED` (a JSON list) removes skills from the catalog. The REPL `/skills` picker edits it.
@@ -86,7 +84,7 @@ Body: instructions. Put deep reference in sibling files and link them by relativ
 **Where to put it**
 - Stock: `defaults/skills/<name>/`.
 - Personal: `~/.js/lib/skills/<name>/`.
-- Shared with other harnesses: `.agents/skills/<name>/`.
+- Shared with other harnesses: `.agents/skills/<name>/`, symlinked into `.js/lib/skills/`.
 - One project only: `<project>/.js/lib/skills/<name>/`.
 
 Discovery re-indexes a file when its size or mtime changes.
