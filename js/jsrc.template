@@ -532,7 +532,7 @@
 # How long one of those may run, in seconds.
 #set INLINE_CODE_TIMEOUT 300
 
-# Where `js --bench AGENT` works. Under `js -C DIR` the jail stays DIR, so
+# Where `js --bench SELECTOR` works. Under `js -C DIR` the jail stays DIR, so
 # tools and downloads kept there are shared by every run.
 #   off        in the run's directory itself
 #   run        in a new directory inside it for each bench run

@@ -784,17 +784,39 @@ The Continue command carries the effective route, effort, samplers, home and
 prompt/tool options; endpoint keys are omitted. Resuming a chat session keeps
 chat mode without needing to repeat `--chat`.
 
+`--bench` takes a selector: comma-separated `AGENT[:PICK]` items, and the flag
+may be repeated. Everything runs one after another, in the order given:
+
+```bash
+js --bench codebench3                          # every benchmark of one agent
+js --bench codebench:03..06                    # its benchmarks 03 to 06
+js --bench "benchmarks/web*"                   # every agent of the bucket whose name starts web
+js --bench "benchmarks/*:01"                   # the first benchmark of every agent in the bucket
+js --bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" --bench codebench3
+```
+
+A glob skips the agents it matches that have no benchmark files. A pick is
+`NN` or `NN..MM` by file number (`03-06` is refused); one that matches no file
+names the numbers the agent has.
+
 A benchmark always shows complete reasoning, tool calls and results, and raw
 markdown. Each benchmark still starts from a clean context, and each is saved
-as a chat of its own, `bench-YYYY-MM-DD-HH-MM[-N]` in the start directory's
-project, with its `session.jsonl`, `screen.log` and `debug.log`; an agent's
-setup exchange is one more such chat, the `setup` row of the JSON. `--list-sessions`
-lists them, and `--session NAME` selects one for a follow-up. `--no-save` runs
-setup and cases in memory and still writes requested stats. Its JSON keeps its existing metrics and adds
-`tools`, in call order, with repeats (unknown tool names have a `?` prefix),
-and `session`, the chat name or null with `--no-save`. Relative stats paths
-resolve from the run directory. `--bench AGENT --json`
-prints that object alone; `--json-stream` streams events and ends with it.
+as a chat of its own inside the run's directory, `bench-YYYY-MM-DD-HH-MM[-N]`
+in the start directory's project, named `<agent>-<file stem>` (`/` in the agent
+written `__`), with its `session.jsonl`, `screen.log` and `debug.log`; an
+agent's setup exchange is one more such chat, the `setup` row of the JSON.
+`--list-sessions` lists them, and `--session bench-.../NAME` selects one for a
+follow-up. A run that stops early (Ctrl-C, a crash, a provider error) prints
+`Resume: js --bench ... --session bench-...`; running it skips the benchmarks
+that finished, continues the interrupted one from its chat and runs the rest.
+A continued benchmark's row says `resumed: true`, and its line says
+`(resumed)`. `--no-save` runs setup and cases in memory and still writes
+requested stats. Its JSON keeps its existing metrics and adds `tools`, in call
+order, with repeats (unknown tool names have a `?` prefix), `agent`,
+`resumed`, and `session`, the chat name or null with `--no-save`; the object's
+own `session` names the run. Relative stats paths resolve from the run
+directory. `--bench SELECTOR --json` prints that object alone; `--json-stream`
+streams events and ends with it.
 
 `--debug` streams the trace to stdout. `--debug-file` writes the rich trace to a
 file and keeps stdout clean. They are mutually exclusive. With `TRACE`

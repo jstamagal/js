@@ -35,6 +35,10 @@ ROW_FIELDS = (
     "error",
 )
 
+# A --bench row's CSV columns: the agent it ran and whether it continued a
+# benchmark an earlier run of the same run left unfinished.
+BENCH_ROW_FIELDS = (*ROW_FIELDS, "agent", "resumed")
+
 
 def _round(value: float | None) -> float | None:
     return round(value, 4) if isinstance(value, (int, float)) else None
@@ -89,21 +93,23 @@ def write_json(path: str | Path, payload: dict) -> None:
         temporary.write_text(json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8")
 
 
-def write_csv(path: str | Path, rows: list[dict]) -> None:
+def write_csv(path: str | Path, rows: list[dict], fields: tuple[str, ...] = ROW_FIELDS) -> None:
     with _staging(path) as temporary:
         with open(temporary, "w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=list(ROW_FIELDS), extrasaction="ignore")
+            writer = csv.DictWriter(f, fieldnames=list(fields), extrasaction="ignore")
             writer.writeheader()
             for row in rows:
-                writer.writerow({k: row.get(k) for k in ROW_FIELDS})
+                writer.writerow({k: row.get(k) for k in fields})
 
 
-def write_requested(json_path, csv_path, payload, rows, *, announce: bool = False) -> bool:
-    """``payload`` written to ``json_path`` and ``rows`` to ``csv_path``,
-    each when it is set; a file that cannot be written is reported on stderr.
-    False when one was not written."""
+def write_requested(json_path, csv_path, payload, rows, *, announce: bool = False,
+                    fields: tuple[str, ...] = ROW_FIELDS) -> bool:
+    """``payload`` written to ``json_path`` and ``rows`` to ``csv_path`` in
+    the columns ``fields``, each when it is set; a file that cannot be written
+    is reported on stderr. False when one was not written."""
     ok = True
-    for path, writer, data in ((json_path, write_json, payload), (csv_path, write_csv, rows)):
+    for path, writer, data in ((json_path, write_json, payload),
+                               (csv_path, lambda path, rows: write_csv(path, rows, fields), rows)):
         if not path:
             continue
         try:

@@ -30,7 +30,7 @@ moving; the references hold the detail:
 | [references/examples.md](references/examples.md) | ten complete agents, from one inline to a supervisor and a three-model relay, each run, with what happened |
 | [references/subagents.md](references/subagents.md) | the `task` tool contract, model/effort precedence, inheritance, results, handles, worker chats, windows, swarm |
 | [references/agents.md](references/agents.md) | files that count, agent.yaml keys, layers, `foo:bar`, tool entries, flags, old names |
-| [references/bench.md](references/bench.md) | `--bench`: setup exchange, cases, saved chats, stats files |
+| [references/bench.md](references/bench.md) | `--bench`: selectors, setup exchange, cases, saved runs and resume, stats files |
 
 ## An agent in one screen
 

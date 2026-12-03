@@ -52,7 +52,7 @@ def _fresh_argv(argv: list[str], *, lock_held: bool = False) -> list[str]:
     return fresh
 
 
-def after_run(code: int, argv: list[str], *, bench: str | None, prompt: str | None,
+def after_run(code: int, argv: list[str], *, bench: list[str] | None, prompt: str | None,
               settings: Callable[[], dict], stdin: bytes | None = None,
               relay: Callable[[Iterable[str]], None] | None = None) -> int:
     """The exit code of a run that ended with ``code``. A run a controller
@@ -118,7 +118,7 @@ def _stop_child(child: subprocess.Popen) -> None:
     child.wait()
 
 
-def run(argv: list[str], limit: str, *, bench: str | None, prompt: str | None,
+def run(argv: list[str], limit: str, *, bench: list[str] | None, prompt: str | None,
         child_command: list[str] | None = None, settings: dict | None = None,
         while_looping: bool = False, stdin_data: bytes | None = None,
         relay: Callable[[Iterable[str]], None] | None = None) -> int:

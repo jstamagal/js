@@ -60,7 +60,7 @@ in `references/`; the map of source files is at the end.
 | Interactive | `js` | REPL; `/help`. |
 | Editor/IDE client | `js --acp` | ACP over stdio, each prompt a fresh worker. |
 | Commit work | `js --commit [DIR] [-p context]` | Built-in commit agent; never pushes. |
-| Benchmark an agent | `js --bench AGENT --stats-json out.json` | Runs its `NN-benchmark.md`. |
+| Benchmark agents | `js --bench AGENT[:NN..MM],... --stats-json out.json` | Runs their `NN-benchmark.md`; globs like `benchmarks/*`; `--session RUN` finishes a stopped run. |
 | Media | `js generate --t2i -p "…" -o x.png` | Own parser: `js generate --help`. |
 | Check config | `js --verify [AGENT] [--json]` | Read-only. |
 

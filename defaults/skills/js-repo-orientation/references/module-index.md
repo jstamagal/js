@@ -41,7 +41,7 @@ Two searches find most things faster than this index:
 |---|---|
 | `js/prompt_run.py` (~690) | A `-p` run: one prompt (or the agent's startup exchanges) to an answer, stdout or JSON events, and the Continue line. Holds `PromptClient` for protocol-client input. |
 | `js/headless.py` | `--json` final object and `--json-stream` JSON Lines. |
-| `js/bench.py` | `js --bench AGENT`: an agent's benchmark cases, one row each; each case, and the setup when the agent has setup exchanges, is a saved chat. |
+| `js/bench.py` | `js --bench SELECTOR`: the benchmark cases a selector (`AGENT[:NN..MM]`, globs, repeated flags) names, one after another, one row each; each case, and the setup when the agent has setup exchanges, is a saved chat in the run's `bench-…` directory; `--session RUN` finishes an interrupted run. |
 | `js/stats.py` | Turn-stat aggregation, JSON/CSV for `--bench` and `--stats-json/--stats-csv`. |
 | `js/commit_cli.py` | `js --commit [DIR]`: snapshot the worktree, survey, run the commit agent. |
 | `js/commit_helper.py` | `python -m js.commit_helper -C DIR survey\|stage <file> <hunks\|all>\|commit <msgfile>`: the deterministic staging the commit agent drives. |

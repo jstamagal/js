@@ -88,7 +88,7 @@ def parser() -> argparse.ArgumentParser:
     groups['WHAT THE MODEL GETS'].add_argument('--no-mcp', action='store_true', help=msgs.OPT_NO_MCP.words())
     groups['WHAT THE MODEL GETS'].add_argument('--bare', action='store_true', help=msgs.OPT_BARE.words())
     groups['MODES'].add_argument('--verify', nargs='?', const='', metavar='AGENT', help=msgs.OPT_VERIFY.words())
-    groups['MODES'].add_argument("--bench", metavar="AGENT", help=msgs.OPT_BENCH.words())
+    groups['MODES'].add_argument("--bench", action="append", metavar="SELECTOR", help=msgs.OPT_BENCH.words())
     groups['MODES'].add_argument("--loop", nargs="?", const="", metavar="N|NM|NH", help=msgs.OPT_LOOP.words())
     groups['MODES'].add_argument("--lock", action="store_true", help=msgs.OPT_LOCK.words())
     groups['OUTPUT & DEBUG'].add_argument("--stats-json", dest="stats_json", metavar="PATH", help=msgs.OPT_STATS_JSON.words())

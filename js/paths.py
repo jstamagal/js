@@ -990,8 +990,8 @@ AGENTS_DIR = "agents"
 WORKSPACE_FILE = "workspace"
 
 # The kinds a chat's name starts with: `js -p`, the REPL, piped stdin, a
-# subagent run with no parent chat, a swarm run, and the setup exchange or
-# one benchmark of `js --bench`.
+# subagent run with no parent chat, a swarm run, and a `js --bench` run (a
+# directory holding a chat per setup exchange and per benchmark).
 CHAT_KINDS = ("prompt", "repl", "pipe", "task", "swarm", "bench")
 
 

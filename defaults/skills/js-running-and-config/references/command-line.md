@@ -144,7 +144,7 @@ name for this run).
 | Option | Meaning |
 |---|---|
 | `--verify [AGENT]` | Read-only check of tools.yaml, every jsrc and preset, agents, skills. Exit 1 on errors; `--json` → `{ok, errors}`. |
-| `--bench AGENT` | Run AGENT's `NN-benchmark.md` turns, each on a clean slate and saved as its own `bench-…` chat. |
+| `--bench SELECTOR` | Run the `NN-benchmark.md` turns SELECTOR names (comma-separated `AGENT[:NN]` or `AGENT[:NN..MM]`, AGENT an id or a glob like `benchmarks/*`; repeatable, run in order), each on a clean slate and saved as its own chat in the run's `bench-…` directory. With `--session RUN`, finish that run: finished benchmarks are skipped, an interrupted one is continued. |
 | `--loop [N\|NM\|NH]` | Repeat fresh invocations: count, minutes `45M`, hours `3H`, bare = until ^C. |
 | `--lock` | Refuse to start while another `--lock` run of the same agent runs. |
 | `--acp` | Agent Client Protocol over stdio. |

@@ -726,7 +726,14 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
 
     if args.lock:
         try:
-            agent_lock.acquire(args.bench and validate_agent_id(args.bench) or _invocation_agent(args, sources))
+            if args.bench:
+                from . import bench
+
+                locked = bench.selected_agents(args.bench)
+            else:
+                locked = [_invocation_agent(args, sources)]
+            for agent in locked:
+                agent_lock.acquire(agent)
         except (ValueError, agent_lock.Busy, OSError) as e:
             msgs.warn(msgs.FAILED, error=e)
             return 2
