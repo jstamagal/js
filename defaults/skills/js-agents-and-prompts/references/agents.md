@@ -174,7 +174,7 @@ files.
 | `--bare` | the `slim` agent without env context, skills or MCP |
 | `--im-a-pussy` | inline code off (`INLINE_CODE off`) |
 | `-C DIR` | run in DIR (inline code too) and jail tools to it |
-| `--bench AGENT` | benchmark mode (bench.md) |
+| `--bench SELECTOR` | benchmark mode: agents, globs, picks (bench.md) |
 | `--loop N\|Nm\|Nh` | repeat fresh runs (control-flow.md §3) |
 | `--verify [AGENT]` | load and check setup without running prompts |
 | `--lock` | an exclusive lock on running this agent |

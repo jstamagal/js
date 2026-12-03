@@ -1,10 +1,11 @@
 # `--bench`: benchmark agents end to end
 
-Code: `js/bench.py` (the whole mode), `js/command_line.py` (the flag),
+Code: `js/bench.py` (the whole mode: selectors, runs, resume), `js/command_line.py` (the flag),
 `js/cli.py` (dispatch, implicit bench), `js/persona.py`
 (`load_benchmarks`, `has_benchmarks`), `js/agent_messages.py` (the setup
 exchange), `js/run_assembly.py` (settling model, tools and prompt),
-`js/stats.py` (JSON/CSV), `js/headless.py` (`--json`).
+`js/stats.py` (JSON/CSV), `js/headless.py` (`--json`), `js/session_store.py`
+(`find_run`, run directories), `js/memory.py` (`record_bench_result`).
 
 ## What makes a benchmark agent
 
@@ -26,11 +27,16 @@ benchmark agent. No runnable case: `Agent 'X' has no NN-benchmark.md files.`
 js --bench AGENT                      # explicit
 js -a AGENT                           # implicit: an agent with benchmark files runs them
 js --bench benchmarks/web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
+js --bench codebench:03..06           # benchmarks 03 to 06 of one agent
+js --bench "benchmarks/*:01"           # the first benchmark of every agent in a bucket
+js --bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" --bench codebench3
 ```
 
-- `--bench` takes the agent name (nested names work) and cannot be combined
-  with `-a`, `--commit` or `--compact`:
-  `--bench is its own mode. Name the agent as --bench AGENT, without --agent or a built-in mode.`
+- `--bench` takes a SELECTOR and cannot be combined with `-a`, `--commit` or
+  `--compact`:
+  `--bench is its own mode. Name the agents as --bench SELECTOR, without --agent or a built-in mode.`
+- `--session RUN` with `--bench` names an earlier run to finish (below);
+  without it every run is new.
 - Implicit bench wins even over `-p`; `--chat`, `--system-prompt`,
   `--system-prompt-file` or `--you-are` turn it off. `-p`, `-f` and stdin are
   not benchmark input. Selecting a session uses the normal prompt or REPL path.
@@ -38,6 +44,55 @@ js --bench benchmarks/web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
 - Used with it: `-m`, `-r`, `--max-out`, sampling flags, `-C DIR`, `--loop`
   (one suite is one count), `--json`/`--json-stream`, `-q`, `--stats-json`,
   `--stats-csv`, `--no-save`.
+
+## Selectors
+
+A selector is comma-separated items, each `AGENT[:PICK]`; `--bench` may be
+repeated. Everything runs one after another in the order given, never in
+parallel, with the same model and flags.
+
+- AGENT: an agent id (`codebench3`, `benchmarks/web-art`; `:` is never part
+  of an id) or a glob (`*`, `?`, `[...]`) matched against agent ids part by
+  part between the `/`s, so `benchmarks/*` is every agent directly in the
+  bucket, mixes included, in name order. Matched agents with no benchmark
+  files are skipped; a glob that leaves none is an error. A named agent
+  without benchmarks is an error.
+- PICK: `NN` or `NN..MM`, inclusive, by the number the benchmark's file name
+  starts with (`07-tiny-planetarium-benchmark.md` is 07; `7` and `07` are the
+  same). `..` is the only range form: `03-06` is refused with the `03..06`
+  spelling. A pick that matches no file names the agent and the numbers it
+  has. An agent with two files of one number cannot be picked from.
+- An item right after one of the same agent joins it: one setup exchange.
+- Every item is resolved before anything runs, so a bad item costs nothing.
+
+## Runs and resuming
+
+A saved run is a directory in `<home>/var/sessions/<project>/`,
+`bench-YYYY-MM-DD-HH-MM[-N]`, holding one chat per setup exchange
+(`<agent>-setup`) and per benchmark (`<agent>-<file stem>`; `/` in the agent
+is `__`; a benchmark named twice gets `-2`). Each chat ends with a
+`bench_result:` mark holding its stats row.
+
+A run that ends with a benchmark interrupted (Ctrl-C), failed (a provider
+error, a crash) or never reached prints, on stderr:
+
+```text
+*** Resume: js --bench 'benchmarks/mix1:01' -m cpa/claude-haiku-5-5 --session bench-2026-12-02-22-40
+```
+
+It is the same command line with the run named. Running it:
+
+- skips each benchmark whose last result is ok, reusing its row in the stats;
+- continues each one that has a chat but no ok result from that chat: its
+  saved history and system prompt, in the directory it worked in; when the
+  history ends on an assistant message, a `bench-resume` reminder ("this
+  benchmark was interrupted ... carry on") is the next user message;
+- runs the rest fresh, in the run's `BENCH_FRESH_DIR` directory.
+
+A continued benchmark's row has `resumed: true` (JSON and CSV) and its line
+reads `NAME (resumed): ...`: its stats count only the calls after the
+resume, so it is not a clean run. `--session` with a selector that names more
+than the run had adds the new benchmarks to that run.
 
 ## What runs, in order
 
@@ -77,23 +132,24 @@ separates files between cases; it is not a sandbox.
 
 ## What is saved
 
-- Chats in `<home>/var/sessions/<project>/`: the setup (when there are
-  exchanges) and one chat per case, each claiming the next free
-  `bench-YYYY-MM-DD-HH-MM[-N]` name.
+- Chats in the run's directory, `<home>/var/sessions/<project>/bench-YYYY-MM-DD-HH-MM[-N]/`:
+  the setup (when there are exchanges) and one chat per case, named as above.
   Each case chat holds the setup messages, then its own turn; metadata
   records `"mode": "bench"`, the agent, model, command line and each chat's
   working directory. The session picker uses that directory when resuming.
   With `--no-save` the setup and cases stay in memory and `session` is null
   in the stats.
-- `--stats-json PATH`: `{agent, model, provider, benchmarks: [...], setup: {...}}`.
-  Each case row: `name`, `prompt` (expanded), `max_tokens`, `ok`, `error`,
-  `tools` (names in call order), `session`, `calls`, `ttft_s`, `wall_s`,
+- `--stats-json PATH`: `{agent, model, provider, session, benchmarks: [...], setup: {...}}`;
+  `agent` is the selector (repeated `--bench` comma-joined), `session` the
+  run's directory name. Each case row: `name`, `agent`, `prompt` (expanded),
+  `max_tokens`, `ok`, `error`, `tools` (names in call order), `resumed`,
+  `session` (`bench-.../<chat>`), `calls`, `ttft_s`, `wall_s`,
   `stream_s`, `output_tokens`, `prompt_tokens`, `cached_tokens`,
   `tok_per_s`, `finish_reason`, and `directory` under `BENCH_FRESH_DIR`.
-  `setup` has `name: "setup"`, `ok`, `tools`, `session` and the same
-  metrics.
+  `setup` has `name: "setup"`, `agent`, `ok`, `tools`, `session` and the same
+  metrics; a run that set up several agents has a `setups` list instead.
 - `--stats-csv PATH`: case rows only, columns
-  `name,prompt,max_tokens,ok,calls,ttft_s,wall_s,stream_s,output_tokens,prompt_tokens,cached_tokens,tok_per_s,finish_reason,error`.
+  `name,prompt,max_tokens,ok,calls,ttft_s,wall_s,stream_s,output_tokens,prompt_tokens,cached_tokens,tok_per_s,finish_reason,error,agent,resumed`.
 - Without either stats flag, a pretty JSON payload is printed on stdout after
   the cases (with `--json`/`--json-stream`, the payload comes in their
   envelope instead).
@@ -102,14 +158,16 @@ separates files between cases; it is not a sandbox.
 
 stderr shows per case `bench NAME: <first line of prompt>` and
 `NAME: N tok  T tok/s  ttft Xms  wall Ys` (or `NAME: <error>`), and
-`Stats: PATH`.
+`Stats: PATH`. NAME is `AGENT NAME` when the run has several agents, with
+` (resumed)` for a continued case; a skipped case shows
+`bench NAME: finished in <chat>, skipped`.
 
 `ok` means the case ran without an exception. It says nothing about whether
 the answer is right: judge the answers yourself (read the case chats, or run
 a judge agent over them; the stats row's `session` names each chat).
 
 Exit codes: 0 all cases ran; 1 setup failed, a case raised, or stats could
-not be written; 2 usage or load errors; 130 interrupted.
+not be written; 2 usage, selector or load errors; 130 interrupted.
 
 ## Reading results
 
@@ -120,8 +178,9 @@ less "$JS_HOME/var/sessions/<project>/<session>/session.txt"
 ```
 
 `--list-sessions --json` records carry `name`, `folder`, `path`, `agent`,
-`model`, `mode`, `cwd`, `user_turns`, `title`, `mtime`. To continue a case
-chat, use `js -a AGENT --session NAME` or choose the chat in the session picker.
+`model`, `mode`, `cwd`, `user_turns`, `title`, `mtime`. To follow up on a case
+chat, use `js -a AGENT --session bench-.../CHAT` or choose the chat in the
+session picker; to finish a run, use its Resume line.
 
 ## Shape of a good benchmark agent
 

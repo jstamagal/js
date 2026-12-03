@@ -86,7 +86,7 @@ def test_bench_flag_runs_the_named_agent(monkeypatch):
     monkeypatch.setattr(bench, "run_bench", lambda agent, **kwargs: calls.append((agent, kwargs["quiet"], kwargs["stats_json"])) or 0)
 
     assert cli.main(["--bench", "jokertest", "-q", "--stats-json", "out.json"]) == 0
-    assert calls == [("jokertest", True, "out.json")]
+    assert calls == [(["jokertest"], True, "out.json")]
 
 
 def test_run_bench_writes_stats_and_resolves_max_tokens(tmp_path, monkeypatch):
@@ -125,14 +125,18 @@ def test_run_bench_writes_stats_and_resolves_max_tokens(tmp_path, monkeypatch):
     assert rows["02-benchmark"]["tok_per_s"] == 40.0
     assert rows["02-benchmark"]["ttft_s"] == 0.05
     assert rows["02-benchmark"]["ok"] is True
-    # Each benchmark is a chat of its own, kind bench, in the start
-    # directory's project, holding only its own prompt: none sees another.
+    # Each benchmark is a chat of its own in the run's directory, kind bench,
+    # in the start directory's project, holding only its own prompt: none
+    # sees another.
+    run = session_store.project_folder(tmp_path) / payload["session"]
+    assert session_store.chat_kind(run.name) == "bench"
     chats = {row["session"]: session_store.project_folder(tmp_path) / row["session"] for row in rows.values()}
     assert len(chats) == 4
     for row in rows.values():
         chat = chats[row["session"]]
-        assert chat.parent == session_store.project_folder(tmp_path)
-        assert session_store.chat_kind(chat.name) == "bench"
+        assert chat.parent == run
+        assert chat.name == f"jokertest-{row['name']}"
+        assert memory.bench_result(chat / "session.jsonl") == json.loads(json.dumps(row))
         assert {"session.jsonl", "screen.log", "debug.log"} <= {entry.name for entry in chat.iterdir()}
         users = [message["content"] for message in memory.load_replay_messages(chat / "session.jsonl")
                  if message["role"] == "user"]
@@ -205,10 +209,10 @@ def test_bench_tools_keep_telemetry_order_and_unknown_marker(tmp_path, monkeypat
     payload = json.loads(out[out.index('{'):])
     row = payload["benchmarks"][0]
     assert row["tools"] == ["read", "write", "write", "?shell", "invalid", "refused"]
-    assert {"agent", "model", "provider", "benchmarks"} == payload.keys()
-    assert {"name", "prompt", "max_tokens", "ok", "error", "calls", "prompt_tokens", "output_tokens",
+    assert {"agent", "model", "provider", "session", "benchmarks"} == payload.keys()
+    assert {"name", "agent", "prompt", "max_tokens", "ok", "error", "calls", "prompt_tokens", "output_tokens",
             "cached_tokens", "ttft_s", "stream_s", "tok_per_s", "wall_s", "finish_reason", "tools",
-            "session"} == row.keys()
+            "resumed", "session"} == row.keys()
 
 
 def test_plain_bench_json_and_json_stream_share_payload(tmp_path, monkeypatch, capsys):
@@ -226,6 +230,8 @@ def test_plain_bench_json_and_json_stream_share_payload(tmp_path, monkeypatch, c
     end = events[-1]
     assert end.pop("type") == "end"
     for payload in (plain, final, end):
+        # Each run is a run directory of its own.
+        payload.pop("session")
         for row in payload["benchmarks"]:
             row.pop("wall_s")
             # Each run saves its benchmarks as chats of its own.

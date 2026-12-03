@@ -885,7 +885,7 @@ SHORT_HELP = Message(
     '  js expand --agent NAME --trace       Show the prompt a run sends, each directive\n'
     '                                       and what it produced.\n'
     '  js expand FILE                       Print one prompt file expanded.\n'
-    '  js --bench AGENT                     Run an agent benchmark.\n'
+    '  js --bench AGENT[:NN..MM],...        Run benchmarks: agents, globs, picks.\n'
     '  js --acp                             Serve Agent Client Protocol over stdio.\n'
     '  js --commit                          Run the commit agent.\n'
     '  js -p "task" --json                  Print one final JSON object.\n'
@@ -993,8 +993,11 @@ OPT_NO_MCP = Message("Disable MCP servers.")
 OPT_BARE = Message("Run the slim agent with no envctx, skills or MCP.")
 OPT_VERIFY = Message("Validate configuration, agents, and reachable skills without executing prompts.")
 OPT_BENCH = Message(
-    "Benchmark mode: run AGENT's NN-benchmark.md turns each on a clean slate and saved as a chat "
-    "of its own, measuring TTFT, tok/s and turn time. Pair with --stats-json or --stats-csv.")
+    "Benchmark mode: run NN-benchmark.md turns each on a clean slate and saved as a chat "
+    "of its own, measuring TTFT, tok/s and turn time. SELECTOR is comma-separated AGENT[:PICK]: "
+    "AGENT an agent or a glob such as benchmarks/*, PICK NN or NN..MM by file number. "
+    "Repeat --bench to queue more; all run one after another. --session RUN finishes an "
+    "interrupted run. Pair with --stats-json or --stats-csv.")
 OPT_LOCK = Message("Refuse to start while another --lock run of the same agent is running. Works with --bench, --agent, or a bare run.")
 OPT_LOOP = Message(
     "Repeat fresh invocations: a count, minutes as 45M, hours as 3H, or bare until Ctrl-C. "
@@ -1163,6 +1166,18 @@ CONTINUE_HINT = Message("Continue: {command}")
 # --- Benchmarks --------------------------------------------------------------
 
 NO_BENCHMARKS = Message("Agent {agent!r} has no NN-benchmark.md files.")
+BENCH_SELECTOR_EMPTY = Message("--bench {selector!r}: an item is empty; items are comma-separated AGENT[:PICK]")
+BENCH_PICK_INVALID = Message("--bench {item!r}: PICK is NN or NN..MM, not {pick!r}")
+BENCH_PICK_DASH = Message("--bench {item!r}: a range is written NN..MM, so {pick!r} is {range}")
+BENCH_PICK_BACKWARDS = Message("--bench {item!r}: the range {pick} ends before it starts")
+BENCH_PICK_NONE = Message("--bench {item!r}: {agent} has no benchmark in that pick; its numbers are {numbers}")
+BENCH_PICK_DUPLICATE = Message(
+    "--bench {item!r}: {agent} has more than one benchmark numbered {number} ({files}), so a pick is ambiguous")
+BENCH_GLOB_NONE = Message("--bench {item!r}: no agent matching {pattern} has benchmark files")
+BENCH_RUN_NOT_FOUND = Message("--bench --session {session}: no bench run has that name")
+BENCH_SKIPPED = Message("bench {name}: finished in {session}, skipped")
+BENCH_CONTINUE = Message("bench {name}: continuing {session}")
+BENCH_RESUMED = Message("{name} (resumed)", banner=False)
 BENCH_START = Message("bench {name}: {prompt}")
 BENCH_DIRECTORY = Message("bench {name}: working in {directory}")
 BENCH_FRESH_DIR_VALUES = Message("BENCH_FRESH_DIR is one of {values}, not {value!r}")
@@ -1212,7 +1227,7 @@ NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume ye
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
 MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")
 FILE_NEEDS_PROMPT_MODE = Message("-f/--file works only with a prompt or a pipe. Use @path in the REPL.")
-BENCH_EXCLUSIVE = Message("--bench is its own mode. Name the agent as --bench AGENT, without --agent or a built-in mode.")
+BENCH_EXCLUSIVE = Message("--bench is its own mode. Name the agents as --bench SELECTOR, without --agent or a built-in mode.")
 COMMIT_WITH_AGENT = Message("--commit always uses the built-in commit agent. Omit --agent.")
 STDIN_TWICE = Message("stdin cannot be both the prompt and an attachment.")
 STDIN_ATTACHMENT_NOT_PIPED = Message("-f - requires piped stdin bytes.")

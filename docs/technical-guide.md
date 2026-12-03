@@ -41,7 +41,7 @@ persists each completed turn.
 | `js/prompt_run.py` | the `-p` run (`run`): its steps from the prompt to the printed answer, its `on` handlers, its stats, the Continue line (`say_continue`) |
 | `js/command_line.py` | the argument parser, and argv read the way it reads it |
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
-| `js/bench.py` | `--bench AGENT`: an agent over its benchmark cases, one row per case |
+| `js/bench.py` | `--bench SELECTOR`: the benchmark cases a selector names, one after another, one row per case; a run's directory of chats and its resume |
 | `js/commit_cli.py` | `--commit`: snapshot the worktree, then run the commit agent over it |
 | `js/init_cli.py` | `js init [--full]`, `js init agent [flags | -j JSON] NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/scaffold/`, never overwriting; in the home, `js.init_home` |
 | `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories and an empty jsrc, no stock files; `-b` is a rename, `-a` adds `tar czvf` and asks before removing the moved home |
@@ -294,6 +294,33 @@ selects this mode (and reports no runnable benchmarks rather than entering the
 REPL). Selecting a session resumes it through the normal chat or prompt path.
 Explicit maintenance modes such as `--commit` retain their own behavior.
 
+`--bench` takes a selector: comma-separated items, each `AGENT[:PICK]`. AGENT
+is an agent id or a glob over ids matched part by part between the `/`s
+(`benchmarks/*`, `benchmarks/web*`): every agent it matches that has benchmark
+files, in name order; matched agents without any are skipped, and a glob that
+leaves none is an error, as is a named agent without benchmarks. PICK is `NN`
+or `NN..MM` (inclusive) by the number a benchmark's file name starts with;
+`..` is the only range form, `03-06` is refused. A pick that matches no file,
+or an agent whose files share a number, is an error. `--bench` may be given
+more than once; every item runs one after another in the order given, with
+the same model and flags, and an item after one of the same agent joins its
+setup. The whole selector is resolved before anything runs (`bench.select`).
+
+A saved run is a directory of its own in the start directory's project,
+`bench-YYYY-MM-DD-HH-MM[-N]`, like a swarm run's (`session_store.RUN_KINDS`):
+one chat per setup exchange and per benchmark, `<agent slug>-<file stem>`
+(`-2` for a benchmark named again). Each chat ends with a `bench_result:` mark
+holding its stats row (`memory.record_bench_result`). A run that ends with a
+benchmark interrupted, failed or not reached prints
+`Resume: js --bench SELECTOR ... --session bench-...`: the same command line,
+the run named. Under `--session RUN` a benchmark whose last result is ok is
+skipped and its row reused, one that has a chat without an ok result is
+continued from that chat (its saved history and system prompt, in the
+directory it worked in, with a `bench-resume` reminder when the history ends
+on an assistant message), and the rest run fresh; under `BENCH_FRESH_DIR` the
+run's directory is the one its chats worked in. A continued row has
+`resumed: true`: its stats count only the calls made after the resume.
+
 The user/agent setup exchanges run once, before the first benchmark. Each
 benchmark then starts a fresh conversation from a copy of that setup
 and sends the benchmark body as its user message, so every benchmark sees the
@@ -301,9 +328,10 @@ same context, including the reply of any setup user file that ran a live model
 turn. Benchmark text expands after that setup. Conversations do not carry
 across benchmarks. A benchmark's stats count only its own turn; when setup
 called the model, its calls are reported once as a `setup` row (and a `setup`
-key in `--stats-json`). Benchmark frontmatter may set `max_tokens`; `--max-out`
+key in `--stats-json`, or a `setups` list when the run set up several agents). Benchmark frontmatter may set `max_tokens`; `--max-out`
 overrides it. Timing and token statistics are printed, with `--stats-json` and
-`--stats-csv` available for reports. The setup and each case have a saved chat by default.
+`--stats-csv` available for reports (the CSV adds `agent` and `resumed`
+columns). The setup and each case have a saved chat by default.
 With `--no-save` the chats stay in memory and their JSON `session` fields are
 null. Relative stats paths resolve from the run's starting directory.
 

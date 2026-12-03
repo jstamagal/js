@@ -15,11 +15,12 @@ chat's start record holds the directory it started in. A generated name is
 `<kind>-YYYY-MM-DD-HH-MM` in local time, `-2`, `-3` for later chats of that
 kind in that minute; js claims it by creating the directory. A name a caller
 gives (`--session NAME`, a swarm spec's `session`) is the directory's name
-as given. A swarm run has a directory of its own, kind `swarm`, holding one
-directory per member.
+as given. A swarm run and a `js --bench` run each have a directory of their
+own, kind `swarm` or `bench`, holding one directory per member and no record
+of its own (`RUN_KINDS`).
 
 A name resolves in the project's directory first, then in the start
-directory's own, then in every project's; in each, a swarm run's members are
+directory's own, then in every project's; in each, a run's members are
 found by their own names too. A name found in more than one other place is
 refused with the paths.
 
@@ -323,16 +324,27 @@ def with_runs(chat: Path) -> list[Path]:
     return found
 
 
+# The kinds of a run directory: one that holds a chat per member.
+RUN_KINDS = ("swarm", "bench")
+
+
+def _is_run(entry: Path) -> bool:
+    """Whether `entry` is a run directory: a generated name of a run kind,
+    and no record of its own (a chat of kind `bench` from before bench runs
+    had directories has one)."""
+    return chat_kind(entry.name) in RUN_KINDS and not archive.exists(session_file_of(entry))
+
+
 def chats_in(folder: Path) -> list[Path]:
     """The record of each top-level chat in the project directory `folder`
-    and of each member of its swarm runs, live or rotated, without their
+    and of each member of its runs, live or rotated, without their
     subagent runs."""
     found: list[Path] = []
     for entry in _child_dirs(folder):
         record = session_file_of(entry)
         if archive.exists(record):
             found.append(record)
-        elif entry.name.startswith("swarm-") and is_generated(entry.name):
+        elif chat_kind(entry.name) in RUN_KINDS:
             found.extend(session_file_of(member) for member in _child_dirs(entry)
                          if archive.exists(session_file_of(member)))
     return found
@@ -341,7 +353,7 @@ def chats_in(folder: Path) -> list[Path]:
 def chats(root: Path | None = None) -> list[Path]:
     """The record of every chat under the sessions directory `root`
     (default: the home's), live or rotated, in exactly the shapes js makes:
-    `<project>/<chat>/session.jsonl`, `<project>/swarm-<time>/<member>/session.jsonl`,
+    `<project>/<chat>/session.jsonl`, `<project>/<swarm or bench run>/<member>/session.jsonl`,
     and `agents/<name>/session.jsonl` under any of them. Nothing else named
     `session.jsonl` is one."""
     root = paths.sessions_root() if root is None else Path(root)
@@ -354,21 +366,22 @@ def _named(folder: Path, relative: Path) -> Path | None:
     return candidate if archive.exists(candidate) else None
 
 
-def _swarms(folder: Path) -> list[Path]:
-    """The swarm run directories in a project's directory."""
+def _runs(folder: Path) -> list[Path]:
+    """The run directories in a project's directory."""
     try:
-        return sorted(entry for entry in folder.glob("swarm-*") if entry.is_dir() and is_generated(entry.name))
+        return sorted(entry for kind in RUN_KINDS for entry in folder.glob(f"{kind}-*")
+                      if entry.is_dir() and _is_run(entry))
     except OSError:
         return []
 
 
 def _in(folder: Path, relative: Path) -> list[Path]:
     """The chats `relative` names in `folder`: the one at that path, else
-    the swarm members of that name."""
+    the run members of that name."""
     found = _named(folder, relative)
     if found is not None:
         return [found]
-    return [path for swarm in _swarms(folder) if (path := _named(swarm, relative)) is not None]
+    return [path for run in _runs(folder) if (path := _named(run, relative)) is not None]
 
 
 def _one(session: str, found: list[Path]) -> Path | None:
@@ -401,15 +414,31 @@ def find(session: str, relative: Path, current: Path, start: Path | None = None)
     directory, then in every project's; in each, at that path and among its
     swarm runs' members. More than one in one place, or in the others, is
     refused."""
+    return _search(session, lambda folder: _in(folder, relative), current, start)
+
+
+def find_run(name: str, current: Path, start: Path | None = None) -> Path | None:
+    """The `js --bench` run directory named `name`
+    (`bench-YYYY-MM-DD-HH-MM[-N]`), or None, looked for as `find` looks for
+    a chat."""
+    if chat_kind(name) != "bench":
+        return None
+    return _search(name, lambda folder: [run] if (run := folder / name).is_dir() and _is_run(run) else [],
+                   current, start)
+
+
+def _search(name: str, lookup, current: Path, start: Path | None) -> Path | None:
+    """What `lookup` finds for `name` in `current`, then in `start`'s own
+    project directory, then in every other one."""
     start = None if start is None else Path(start).expanduser().resolve(strict=False)
     own = folder_for(start) if start is not None else None
     near = [current] if own is None or own == current else [current, own]
     for folder in near:
-        found = _one(session, _in(folder, relative))
+        found = _one(name, lookup(folder))
         if found is not None:
             return found
     others = [folder for folder in folders() if folder not in near]
-    return _one(session, [path for folder in others for path in _in(folder, relative)])
+    return _one(name, [path for folder in others for path in lookup(folder)])
 
 
 def branch_parent(metadata: Any) -> tuple[str, Any] | None:

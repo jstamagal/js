@@ -1071,6 +1071,26 @@ def last_workspace(memory_file: Path) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+_BENCH_RESULT_MARK = "bench_result:"
+
+
+def record_bench_result(memory_file: Path, row: dict) -> None:
+    """Record the stats row a `js --bench` benchmark or setup chat ended a run with."""
+    append_mark(memory_file, _BENCH_RESULT_MARK + json.dumps(row, separators=(",", ":"), default=str))
+
+
+def bench_result(memory_file: Path) -> dict | None:
+    """The newest `bench_result:` mark's row, or None."""
+    raw = _last_mark_payload(memory_file, _BENCH_RESULT_MARK)
+    if raw is None:
+        return None
+    try:
+        row = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return row if isinstance(row, dict) else None
+
+
 def _compaction_marker(*, summary: str, keep_from: int, forced: bool, trigger: dict | None,
                        rehydrated: dict | None) -> str:
     payload = {"summary": summary, "keep_from": int(keep_from), "forced": bool(forced)}
