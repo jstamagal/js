@@ -1,0 +1,7 @@
+# description: Read files or trace a codebase on disk and report exactly what is there, with path:line. Read-only, no shell.
+model: cpa/claude-opus-5-5
+reasoning: medium
+tools:
+  - read:eager
+  - fs_search:eager
+  - lsp:lazy

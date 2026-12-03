@@ -1,0 +1,14 @@
+# description: Box work on yoda, vader or darkstar: install, service, driver, printer, mount, system config. Changes the system and proves each change works.
+model: cpa/claude-opus-5-5
+reasoning: high
+tools:
+  - shell:eager
+  - read:eager
+  - write:eager
+  - patch:eager
+  - fs_search:eager
+  - fetch:eager
+  - serper_search:eager
+  - browse:lazy
+  - exa_search:lazy
+  - terminal_session:lazy

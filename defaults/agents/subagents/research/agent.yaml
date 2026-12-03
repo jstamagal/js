@@ -1,0 +1,13 @@
+# description: Find out from outside the machine: docs, specs, changelogs, upstream source, papers, what others measured. Answers with dated sources. Changes nothing.
+model: cpa/claude-opus-5-5
+reasoning: medium
+tools:
+  - serper_search:eager
+  - exa_search:eager
+  - tavily_search:eager
+  - docs_search:eager
+  - fetch:eager
+  - browse:eager
+  - read:eager
+  - fs_search:eager
+  - shell:eager

@@ -1,0 +1,11 @@
+# description: Documents a person reads: reference, guide, README, report site. Checks every fact at its source. Text an agent reads goes to agent-writer.
+model: cpa/claude-fable-5-2
+reasoning: medium
+tools:
+  - read:eager
+  - fs_search:eager
+  - write:eager
+  - patch:eager
+  - shell:eager
+  - browser_probe:lazy
+  - fetch:lazy

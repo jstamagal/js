@@ -1,0 +1,9 @@
+# description: Defects in a change (diff, branch, pull request) before it merges. Reads, traces and runs it. Changes nothing.
+model: cpa/claude-opus-5-5
+reasoning: high
+tools:
+  - read:eager
+  - fs_search:eager
+  - shell:eager
+  - lsp:lazy
+  - docs_search:lazy

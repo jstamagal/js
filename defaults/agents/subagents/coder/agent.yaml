@@ -1,0 +1,13 @@
+# description: Code to a stated outcome: feature, bug fix with a known cause, refactor, script. Edits, runs and proves it. An unknown cause goes to triage first.
+model: cpa/claude-opus-5-5
+reasoning: medium
+tools:
+  - read:eager
+  - write:eager
+  - patch:eager
+  - fs_search:eager
+  - shell:eager
+  - undo:eager
+  - docs_search:eager
+  - lsp:lazy
+  - fetch:lazy

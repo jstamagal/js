@@ -1,0 +1,13 @@
+# description: Use a built thing as its user would (CLI, TUI, web page, API, service) and report which behaviours hold. No diff needed. Changes nothing.
+model: cpa/claude-opus-5-5
+reasoning: medium
+tools:
+  - shell:eager
+  - read:eager
+  - fs_search:eager
+  - write:eager
+  - terminal_session:eager
+  - terminal_snapshot:eager
+  - browser_probe:eager
+  - fetch:lazy
+  - browse:lazy

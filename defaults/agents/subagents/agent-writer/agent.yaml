@@ -1,0 +1,9 @@
+# description: Prompts for agents: writes or rewrites a js agent directory, a skill, or AGENTS.md/JS.md text. A document for a person goes to writer.
+model: cpa/claude-fable-5-2
+reasoning: high
+tools:
+  - read:eager
+  - fs_search:eager
+  - write:eager
+  - patch:eager
+  - shell:eager

@@ -1,0 +1,9 @@
+# description: Numbers from data already on disk (bench results, logs, CSV/JSON, sessions): computes, compares, tabulates, builds chart decks. Producing the data goes to bench.
+model: cpa/claude-opus-5-5
+reasoning: medium
+tools:
+  - kernel:eager
+  - shell:eager
+  - read:eager
+  - write:eager
+  - fs_search:eager

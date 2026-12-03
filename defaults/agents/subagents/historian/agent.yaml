@@ -1,0 +1,7 @@
+# description: Why does this exist, what happened here: provenance of a file, directory, service or decision, from past chats, git and shell history. Changes nothing.
+model: cpa/claude-opus-5-5
+reasoning: medium
+tools:
+  - shell:eager
+  - read:eager
+  - fs_search:eager
