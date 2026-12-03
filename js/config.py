@@ -331,6 +331,10 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
     resolved_root = root.resolve(strict=False)
     resolved_sessions_dir = sessions_dir.resolve(strict=False)
 
+    # A chat's compaction log is no chat: the error names the chat's record.
+    if raw_path.parent.name == _paths.COMPACTIONS_DIR and raw_path.is_file():
+        chat_file = raw_path.resolve().parent.parent / _session_store.SESSION_FILE
+        raise ValueError(msgs.CONFIG_SESSION_IS_COMPACTION_LOG.format(session=session, chat=chat_file))
     # An existing absolute path to any chat, its directory or its record, is
     # accepted as it is. New sessions, however, can only be named with
     # relative paths.
