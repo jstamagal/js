@@ -56,8 +56,9 @@ EFFORT
     Thinking effort word, sent as typed: one of the words below or any
     other word. A model js recognizes may take a ladder
     word as its nearest effort; the run line shows what was sent. Clear
-    with `set -EFFORT`. A subagent's agent.yaml reasoning beats the effort
-    it inherits from its parent, never an EFFORT from env, a flag or /set.
+    with `set -EFFORT`. A subagent's agent.yaml reasoning beats this and
+    the effort it inherits from its parent; only a task call's reasoning
+    beats it.
 
 THINKING_BUDGET
     Thinking budget in tokens on the Anthropic wire, sent as thinking
@@ -553,8 +554,8 @@ SUBAGENT_INHERIT_MODEL
     started it. on: always the model of the agent that started it. That
     model is the one the parent's turn is on, a /model switch or its own
     task model included. Effort follows the same order: the task call's
-    reasoning, then EFFORT from env, a flag or /set, then agent.yaml
-    reasoning:, then the parent's effort.
+    reasoning, then agent.yaml reasoning:, then EFFORT from env, a flag or
+    /set, then the parent's effort.
 
 SUBAGENT_MODEL_LOCK
     When true, the task tool offers no model or reasoning, and a call that

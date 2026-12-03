@@ -87,11 +87,12 @@ Then the worker's `models:` profiles are matched against that model (they
 can swap its prompt, tools, sampling and effort); they do not pick the model.
 
 Effort, lowest layer first: the worker model's login defaults < the agent
-layer (the parent's effort, replaced by the worker's `agent.yaml`
-`reasoning:` or profile `reasoning` when set) < env (`JS_EFFORT`) < flags
-(`-r`) < `/set EFFORT`; the call's `reasoning` overrides all of them. So an
-operator's `-r high` beats a worker's `reasoning: low`, and a worker with no
-`reasoning:` runs at the parent's effort. Seen in a run: a `census` worker
+layer (the parent's effort) < env (`JS_EFFORT`) < flags (`-r`) <
+`/set EFFORT` < the worker's `agent.yaml` `reasoning:` or profile
+`reasoning`, when it names one; the call's `reasoning` overrides all of
+them. So a worker's `reasoning: low` beats an operator's `-r high`, and a
+worker with no `reasoning:` runs at the operator's EFFORT if one is set,
+else the parent's effort. Seen in a run: a `census` worker
 with no `reasoning:` called from a `reasoning: low` parent ran at low.
 
 The start line on stderr names the run by its handle and its path from the

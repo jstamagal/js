@@ -381,9 +381,9 @@ A subagent's model is the first of (`subagents.choose_model`):
    inherit`: the main agent's live model after a `/model` switch, or a
    subagent's own, whatever chose it.
 
-Its effort is the first of: the task call's `reasoning` ("task"); `EFFORT`
-from env, a flag or `/set` ("env", "flag", "set"); its `agent.yaml`
-`reasoning:` or its matching model profile's ("agent.yaml"); the effort the
+Its effort is the first of: the task call's `reasoning` ("task"); its
+`agent.yaml` `reasoning:` or its matching model profile's ("agent.yaml");
+`EFFORT` from env, a flag or `/set` ("env", "flag", "set"); the effort the
 parent's turn runs with ("parent"). The parent's effort is the child's
 agent-layer `EFFORT`, which its `agent.yaml` replaces.
 
@@ -412,8 +412,8 @@ explicitly disables reasoning; omitting it inherits the parent's effort.
 `model: inherit` and `reasoning: inherit` say the inheriting out loud: each
 means the same as leaving the key out.
 A child's `reasoning:` beats the effort it would inherit (the parent agent's,
-or a resumed session's), never an EFFORT the operator gave by env, flag or
-`/set`.
+or a resumed session's) and any EFFORT the operator gave by env, flag or
+`/set`; only the task call's `reasoning` beats it.
 Invalid values fail agent loading rather than being silently ignored.
 
 Top-level `js --agent <id>` also applies that agent's manifest through the same

@@ -989,8 +989,10 @@ def test_a_child_session_stamps_the_effort_its_turn_resolves(monkeypatch, tmp_pa
     result = _delegate(cfg, tmp_path)
 
     assert result == "done"
-    assert seen["turn"] == "low"
-    assert seen["stamp"]["reasoning"] == "low"
+    # The worker's agent.yaml `reasoning: high` beats JS_EFFORT=low; the
+    # stamp is the effort the turn runs at.
+    assert seen["turn"] == "high"
+    assert seen["stamp"]["reasoning"] == "high"
 
 
 def test_an_out_of_range_agent_sampling_value_is_a_load_error_naming_it(monkeypatch, tmp_path):

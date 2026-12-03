@@ -413,16 +413,23 @@ async def _run_one_task_async(
 
     cfg = _agent_cfg(routed, agent, task_session_id, write_latest=assembly.write_latest)
     # Effort, the first of: the main agent's task call `reasoning` (the turn
-    # is told it below); EFFORT from env, a flag or /set (layers above the
-    # agent layer); the child's agent.yaml `reasoning:`; the effort the
-    # parent's turn runs with. The parent's effort is the child's agent-layer
-    # EFFORT, which its agent.yaml replaces; `for_child` moves a resumed
-    # parent's stamp out of the resume layer so it cannot beat agent.yaml.
+    # is told it below); the child's agent.yaml `reasoning:`; EFFORT from
+    # env, a flag or /set; the effort the parent's turn runs with. The
+    # parent's effort is the child's agent-layer EFFORT, which its agent.yaml
+    # replaces; `for_child` moves a resumed parent's stamp out of the resume
+    # layer so it cannot beat agent.yaml.
     cfg = login_defaults.for_child(cfg)
     parent_effort = getattr(parent_cfg, "reasoning_effort", None)
     if parent_effort is not None:
         cfg = replace(cfg, layer_agent={**(getattr(cfg, "layer_agent", None) or {}), "EFFORT": parent_effort})
-    cfg = login_defaults.for_turn(login_defaults.with_agent(cfg, prompt_spec, inherit=True))
+    cfg = login_defaults.with_agent(cfg, prompt_spec, inherit=True)
+    if prompt_spec.reasoning_effort is not None:
+        # An agent.yaml that names its effort beats the operator's: the
+        # layers above the agent layer lose EFFORT, for every turn it runs.
+        cfg = replace(cfg, **{f"layer_{name}": {k: v for k, v in (getattr(cfg, f"layer_{name}", None) or {}).items()
+                                                 if k != "EFFORT"}
+                              for name in ("env", "flag", "resume", "set")})
+    cfg = login_defaults.for_turn(cfg)
     if getattr(cfg, "layer_jsrc", None) is None:
         # A Config with no layers resolves nothing: agent.yaml's reasoning is
         # its effort, and its max_tokens its cap when it has none.

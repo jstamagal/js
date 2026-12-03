@@ -48,8 +48,7 @@ Inputs:
 Model and effort:
 - A worker runs on its agent.yaml `model:` when it names one, else on the model
   your turn runs on; its effort is its agent.yaml `reasoning:` when it names
-  one, else yours. EFFORT the operator set by env, flag or /set beats its
-  agent.yaml.
+  one, else EFFORT the operator set by env, flag or /set, else yours.
 <!--if:model_override-->
 - `model` and `reasoning` override both for the workers this call starts and,
   through them, for every subagent they start. Leave them unset by default.

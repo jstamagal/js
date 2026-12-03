@@ -222,16 +222,28 @@ def test_a_subagent_without_its_own_runs_on_its_parents_model_and_effort_at_any_
     assert (start["model_from"], start["effort_from"], start["depth"]) == ("parent", "parent", 2)
 
 
-def test_the_operators_set_effort_beats_agent_yaml_and_the_task_call_beats_both(parent_cfg, child_turns, tmp_path):
-    cfg = parent_cfg("reasoning: high\ntools: []\n", layer_set={"EFFORT": "minimal"})
+@pytest.mark.parametrize("layer", ["layer_env", "layer_flag", "layer_set"])
+def test_agent_yaml_effort_beats_the_operators_and_the_task_call_beats_both(parent_cfg, child_turns, tmp_path,
+                                                                            layer):
+    cfg = parent_cfg("reasoning: high\ntools: []\n", **{layer: {"EFFORT": "minimal"}})
 
     _result, events = _run(cfg, tmp_path)
     (start,) = events.named("subagent_start")
-    assert (start["effort"], start["effort_from"]) == ("minimal", "set")
+    assert (start["effort"], start["effort_from"]) == ("high", "agent.yaml")
+    # Every turn resolves its effort again from the layers; it stays agent.yaml's.
+    assert runtime.with_login_defaults(child_turns[0]["cfg"], None, None, None).reasoning_effort == "high"
 
     _result, events = _run(cfg, tmp_path, reasoning="max")
     (start,) = events.named("subagent_start")
     assert (start["effort"], start["effort_from"]) == ("max", "task")
+
+
+def test_the_operators_effort_beats_the_parents_when_agent_yaml_names_none(parent_cfg, child_turns, tmp_path):
+    cfg = parent_cfg("tools: []\n", layer_set={"EFFORT": "minimal"})
+
+    _result, events = _run(cfg, tmp_path)
+    (start,) = events.named("subagent_start")
+    assert (start["effort"], start["effort_from"]) == ("minimal", "set")
 
 
 @pytest.mark.parametrize(("depth", "locked"), [(1, False), (0, True)])

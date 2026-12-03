@@ -227,8 +227,9 @@ def with_agent(cfg: Any, prompt_spec: Any, *, reasoning: bool = True, inherit: b
     ``reasoning`` False leaves agent.yaml's reasoning out (a run that keeps
     its pinned or resumed effort). ``inherit`` keeps ``cfg``'s own agent
     layers for the keys ``prompt_spec`` does not set (a subagent of an agent).
-    Either way the agent layer sits below env, flag and /set in `LAYERS`:
-    agent.yaml never beats the operator's env, flag or /set value."""
+    Either way the agent layer sits below env, flag and /set in `LAYERS`;
+    a subagent whose agent.yaml names its effort has EFFORT taken out of
+    those layers by its start (`toolkit.subagents`), so its own wins."""
     default, agent = agent_layers(prompt_spec)
     if not reasoning:
         agent.pop("EFFORT", None)
