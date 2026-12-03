@@ -217,6 +217,9 @@ class _Window:
     def running(self, context, task: str = "") -> None:
         pass
 
+    def notice(self, telemetry, event) -> None:
+        pass
+
     @contextmanager
     def writing(self):
         yield

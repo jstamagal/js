@@ -2262,9 +2262,11 @@ KEY_ACTION_COMPLETE = Message("Complete the word at the cursor, or cycle complet
 
 KEY_ACTION_WINDOW = Message("Show window {n}.", banner=False)
 
-KEY_ACTION_WINDOW_NEXT = Message("Show the next window.", banner=False)
+KEY_ACTION_WINDOW_FOCUS_NEXT = Message("Focus the next visible pane in the split, wrapping to the top.", banner=False)
 
-KEY_ACTION_WINDOW_PREVIOUS = Message("Show the previous window.", banner=False)
+KEY_ACTION_WINDOW_NEXT = Message("Show the next window by number.", banner=False)
+
+KEY_ACTION_WINDOW_PREVIOUS = Message("Show the previous window by number.", banner=False)
 
 KEY_ACTION_WINDOW_BACK = Message("Go back to the window that was current before this one.", banner=False)
 

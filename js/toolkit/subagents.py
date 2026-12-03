@@ -482,13 +482,13 @@ async def _run_one_task_async(
             job_worker.track_usage(session_key(Path(cfg.session_file), child_context))
             if Path(cfg.session_file) != Path(os.devnull):
                 job_worker.session_file = Path(cfg.session_file)
-        output.emit(output.event("subagent_start", **launch))
+        start = output.event("subagent_start", **launch)
+        output.emit(start)
         if window is not None:
             # Its window shows what it streams, as window 1 shows a REPL turn.
             telemetry = chat.telemetry = window.telemetry(cfg.debug_log)
             window.running(child_context, prompt)
-            with window.writing():
-                output.sink_of(telemetry).emit(output.event("subagent_start", **launch))
+            window.notice(telemetry, start)
         started = time.monotonic()
         call_stats: list[dict] = []
         # Its answers to the turns before the one it ended on.
@@ -548,8 +548,7 @@ async def _run_one_task_async(
             output.emit(end)
             close_child_tools(child_context)
             if window is not None:
-                with window.writing():
-                    output.sink_of(telemetry).emit(end)
+                window.notice(telemetry, end)
 
                 async def resume(text: str) -> None:
                     """One turn typed in its window, on its own session."""

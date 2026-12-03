@@ -329,6 +329,10 @@ class Windows:
         self.stop(view)
         return self.close(number)
 
+    def focus_next(self) -> None:
+        """Focus the next visible pane in screen order, wrapping to the top."""
+        self._make_current(self.visible[(self.visible.index(self.current) + 1) % len(self.visible)])
+
     def cycle(self, step: int) -> int:
         """Make the window ``step`` places on in number order current (wrapping),
         as `switch` does; the number it made current."""
@@ -1005,6 +1009,7 @@ def build_app(
         "scroll_down": Handler(lambda event: windows.scroll(windows.page())),
         "complete": Handler(_tab),
         **{f"window_{n}": Handler(_switch(n)) for n in range(1, Windows.KEYED + 1)},
+        "window_focus_next": Handler(_window(windows.focus_next), Condition(lambda: len(windows.visible) > 1)),
         "window_next": Handler(_window(lambda: windows.cycle(1))),
         "window_previous": Handler(_window(lambda: windows.cycle(-1))),
         "window_back": Handler(_window(lambda: windows.previous is not None and windows.switch(windows.previous))),

@@ -425,8 +425,11 @@ to rerun it.
 | `grow N`, `shrink N`, `size N` | Ask for N more, fewer, or exactly N rows |
 | `balance` | Share the rows evenly again |
 
-**Ctrl-W** then a digit makes that window current, as `/window N` does;
-Ctrl-W `n`, `p` and `b` are next, previous and back, Ctrl-W `+` goes to the
+**Ctrl-W** then `w` (or **Ctrl-W Ctrl-W**) focuses the next visible pane
+in a split, from top to bottom and wrapping to the top. Hidden windows stay
+hidden. Ctrl-W then a digit makes that window current, as `/window N` does.
+Ctrl-W `n` and `p` cycle by window number, including hidden windows;
+Ctrl-W `b` goes back to the last focused window. Ctrl-W `+` goes to the
 next window with unseen output, Ctrl-W `u` up to the window of the agent that
 started this one, and Ctrl-W `g` starts `/window ` on the input line to reach
 any window by number or name. Ctrl-W `l` shows the windows, Ctrl-W `?` the
@@ -711,8 +714,9 @@ Ctrl-D, `suspend` Ctrl-Z, `fold_toggle` Ctrl-O, `fold_previous` Alt-Up,
 `fold_next` Alt-Down, `fold_all` Alt-O (see [Folds](#folds)), `redraw` Ctrl-L,
 `scroll_up` PageUp, `scroll_down` PageDown, `complete` Tab, `window_1` to
 `window_9` Ctrl-W then the digit (`bind escape 2 window_2` adds ircII's
-Meta-2), and the other window keys, Ctrl-W then a letter: `window_next` n,
-`window_previous` p, `window_back` b, `window_active` +, `window_up` u,
+Meta-2), `window_focus_next` Ctrl-W `w` or Ctrl-W Ctrl-W, and the other
+window keys, Ctrl-W then: `window_next` n, `window_previous` p, `window_back` b,
+`window_active` +, `window_up` u,
 `window_goto` g, `window_list` l, `window_keys` ?, `window_hide` h and
 `window_kill` k; and `agents` Ctrl-W `a`, the agents pane. `/window keys`
 lists the window keys as they are bound now. A bad line is one

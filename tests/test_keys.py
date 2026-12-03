@@ -30,6 +30,7 @@ DEFAULTS = {
     "scroll_down": (("pagedown",),),
     "complete": (("tab",),),
     **{f"window_{n}": (("c-w", str(n)),) for n in range(1, 10)},
+    "window_focus_next": (("c-w", "w"), ("c-w", "c-w")),
     "window_next": (("c-w", "n"),),
     "window_previous": (("c-w", "p"),),
     "window_back": (("c-w", "b"),),

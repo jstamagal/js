@@ -61,10 +61,10 @@ ACTIONS: tuple[Action, ...] = (
     Action("scroll_up", SCREEN, (("pageup",),), msgs.KEY_ACTION_SCROLL_UP.words()),
     Action("scroll_down", SCREEN, (("pagedown",),), msgs.KEY_ACTION_SCROLL_DOWN.words()),
     Action("complete", SCREEN, (("tab",),), msgs.KEY_ACTION_COMPLETE.words()),
-    # ircII's window keys: Ctrl-W then a digit. Ctrl-W followed by any other
-    # key is still prompt_toolkit's delete-word-before-the-cursor.
+    # Window chords start with Ctrl-W; on its own it still deletes a word.
     *(Action(f"window_{n}", SCREEN, (("c-w", str(n)),), msgs.KEY_ACTION_WINDOW.words(n=n))
       for n in range(1, 10)),
+    Action("window_focus_next", SCREEN, (("c-w", "w"), ("c-w", "c-w")), msgs.KEY_ACTION_WINDOW_FOCUS_NEXT.words()),
     Action("window_next", SCREEN, (("c-w", "n"),), msgs.KEY_ACTION_WINDOW_NEXT.words()),
     Action("window_previous", SCREEN, (("c-w", "p"),), msgs.KEY_ACTION_WINDOW_PREVIOUS.words()),
     Action("window_back", SCREEN, (("c-w", "b"),), msgs.KEY_ACTION_WINDOW_BACK.words()),

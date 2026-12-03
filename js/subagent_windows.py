@@ -49,6 +49,7 @@ from . import (
     fset,
     memory,
     messages as msgs,
+    output,
     runtime,
     screen,
     screen_scrollback,
@@ -170,6 +171,12 @@ class SubagentWindow(_Launched):
                 yield
         finally:
             _running_in.reset(token)
+
+    def notice(self, telemetry: Any, event: output.OutputEvent) -> None:
+        """Draw a lifecycle notice here unless the caller already drew it here."""
+        if screen.writing_to.get() is not self.scrollback:
+            with self.writing():
+                output.sink_of(telemetry).emit(event)
 
     def running(self, context: Any, task: str = "") -> None:
         """The subagent's task, the current one, has started in the window
