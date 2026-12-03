@@ -135,9 +135,9 @@ REPL commands:
 
 ```text
 /help
-/model                         open interactive model picker
-/pick-model                    open interactive model picker
-/model <model>                 switch model for this session directly
+/model                         show the worker chat's model; in main, open the picker
+/pick-model                    open the model picker for the focused chat
+/model <model>                 switch the focused chat's model
 /provider <id>                 switch provider (ollama, llama.cpp, mimo, openai, ...)
 /baseurl <url>                 set provider base URL (omit to clear)
 /apikey <key>                  set provider API key (omit to clear)
@@ -175,7 +175,7 @@ quit
 :q
 ```
 
-The `/model` picker lists your saved logins, not every possible SDK provider.
+The `/pick-model` picker lists your saved logins, not every possible SDK provider.
 `js --logout <provider>` removes that provider and its cached models from the
 picker.
 
@@ -392,6 +392,14 @@ current slot. The next line starts a conversation with that agent. If the
 slot contains the original chat, the chat moves to a free slot with its
 history and any work in progress. `/agent` alone shows the selected agent.
 
+Use `/window model MODEL` (or `/model MODEL`) to choose the model for the
+focused chat, before its first prompt or between turns. `/window 2 model MODEL`
+selects window 2 and changes that chat. Omit `MODEL` from the window op to see
+that chat's current selection. `/pick-model` also acts on the focused chat.
+The confirmation identifies the window and model, and switching a worker does
+not change main or any sibling. `/set MODEL` still changes the main chat and
+the default for new chats that inherit it; it does not retarget existing workers.
+
 Selecting an agent with benchmark files starts its suite immediately.
 Progress and results appear in that window while other windows stay
 usable. The suite uses the REPL's agent search roots, explicit model and
@@ -404,6 +412,7 @@ to rerun it.
 | `list` | Show the windows as the tree of who started whom |
 | `new` | Open a window under the current one, split; the first line typed there launches the current agent in it as a subagent |
 | `agent NAME` | Go on in a new conversation with agent NAME, as `/agent NAME` |
+| `model [MODEL]` | Show the selected chat's model or choose it for the next turn |
 | `kill` | Stop what runs in the window and close it; the original conversation stays |
 | `kill_others` | Kill every window but this one and the original conversation |
 | `kill_finished` | Close every window whose agent has ended |

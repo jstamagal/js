@@ -13,7 +13,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import (
     config,
@@ -40,6 +40,9 @@ from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, Row, outcome
 from .sanitize import int_or_default, text_or_default
 from .terminal import close_terminal_sessions
+
+if TYPE_CHECKING:
+    from ..routing import ModelRoute
 
 
 @dataclass(frozen=True)
@@ -352,6 +355,12 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_lat
     )
 
 
+def agent_prompt_config(cfg: Any, agent: str) -> Any:
+    from .. import persona
+
+    return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
+
+
 async def _run_one_task_async(
     idx: int,
     total: int,
@@ -363,8 +372,10 @@ async def _run_one_task_async(
     global_session_id: str | None,
     model: str = "",
     reasoning: str = "",
+    *,
+    model_route: ModelRoute | None = None,
 ) -> str | task_jobs.WorkerFailure:
-    from .. import agent_messages, persona as P, run_assembly
+    from .. import agent_messages, run_assembly
     from ..conversation import Conversation
     from ..runtime import Telemetry
 
@@ -378,21 +389,25 @@ async def _run_one_task_async(
     # Settle the agent and its model before reserving a session or changing
     # its latest pointer: an agent that does not load, or a model that does
     # not route, starts nothing and leaves no chat behind.
-    prompts_dir = paths.agent_dirs(agent, P.config_roots(parent_cfg))
+    prompt_cfg = agent_prompt_config(parent_cfg, agent)
     try:
-        prompt_spec = run_assembly.load_spec(replace(parent_cfg, agent_id=agent, prompts_dir=prompts_dir))
+        prompt_spec = run_assembly.load_spec(prompt_cfg)
     except run_assembly.RunNotSettled as exc:
         return task_jobs.WorkerFailure(f"ERROR could not load agent {agent!r}: {exc}")
     chosen, model_from = choose_model(parent_cfg, prompt_spec, model)
     routed = parent_cfg
-    if chosen and chosen != parent_cfg.model:
+    if model_route is not None:
+        routed = config.apply_route(parent_cfg, model_route)
+        model_from = "window"
+    elif chosen and chosen != parent_cfg.model:
         try:
             routed = run_assembly.route(parent_cfg, chosen)
         except Exception as exc:  # noqa: BLE001 - a model that does not route is this subagent's error
             return task_jobs.WorkerFailure(f"ERROR could not run agent {agent!r} on {chosen!r} (model from {model_from}): {exc}")
     try:
         # The child's tools and persona follow its own model, not the parent's.
-        prompt_spec = run_assembly.for_model(prompt_spec, replace(routed, agent_id=agent, prompts_dir=prompts_dir))
+        prompt_spec = run_assembly.for_model(prompt_spec, replace(routed, agent_id=agent,
+                                                                 prompts_dir=prompt_cfg.prompts_dir))
     except run_assembly.RunNotSettled as exc:
         return task_jobs.WorkerFailure(f"ERROR could not load agent {agent!r}: {exc}")
 
@@ -554,7 +569,8 @@ async def _run_one_task_async(
                     """One turn typed in its window, on its own session."""
                     with worker_session(Path(cfg.session_file)), window.writing(), _running_turn():
                         try:
-                            await chat.turn({"role": "user", "content": text}, **turn_kwargs)
+                            await chat.turn({"role": "user", "content": text},
+                                            **{**turn_kwargs, "sampling": login_defaults.sampling(chat.cfg)})
                         finally:
                             close_child_tools(child_context)
 
@@ -741,6 +757,8 @@ def _prepare_fan_out(
     kind: str = "task",
     labels: Any = None,
     any_agent: bool = False,
+    *,
+    model_route: ModelRoute | None = None,
 ) -> tuple[str, None] | tuple[None, tuple[list[tuple[int, Any]], Any, str]]:
     """Validate a task call and build (indexed_items, coro_factory, agent id).
     ``labels`` says what each task is for, in task order; a task without one
@@ -826,6 +844,7 @@ def _prepare_fan_out(
                 return await worker(
                     idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model,
                     **({"reasoning": reasoning} if reasoning else {}),
+                    **({"model_route": model_route} if model_route is not None else {}),
                 )
             finally:
                 slot.active = False
@@ -1194,6 +1213,8 @@ async def task_async(
     detail: bool | None = None,
     labels: list[Any] | None = None,
     any_agent: bool = False,
+    *,
+    model_route: ModelRoute | None = None,
 ) -> str:
     """Async twin of :func:`task`: awaits child turns
     on the caller's loop via :func:`_fan_out_async` instead of blocking a
@@ -1228,7 +1249,7 @@ async def task_async(
     in_background = _in_background(background, context)
     kind = "background" if in_background else "task"
     error, prepared = _prepare_fan_out(tasks, str(agent_id or "").strip(), session_id, model, context, reasoning,
-                                       kind, labels, any_agent=any_agent)
+                                       kind, labels, any_agent=any_agent, model_route=model_route)
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory, agent_id = prepared

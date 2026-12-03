@@ -96,7 +96,7 @@ class ReplState:
         """The Config a turn started now runs with: ``cfg`` on the live route
         and settings, and the login-default settings resolved over every layer
         (login_defaults)."""
-        active = self._config_for_route(cfg)
+        active = self.config_for_route(cfg)
         agent_default, agent = login_defaults.agent_layers(self.prompt_spec)
         return login_defaults.for_turn(replace(
             active,
@@ -110,7 +110,7 @@ class ReplState:
             layer_resume=dict(self.live_resume),
         ))
 
-    def _config_for_route(self, cfg: Config) -> Config:
+    def config_for_route(self, cfg: Config) -> Config:
         """``cfg`` on the live model and provider fields, routed."""
         model = self.model
         if not (isinstance(model, str) and model):

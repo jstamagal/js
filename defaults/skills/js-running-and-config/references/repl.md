@@ -34,7 +34,7 @@ blocked (the old `--blocking` REPL is gone).
 | `/on [[^]EVENT COMMAND]` | List or add hooks. |
 | `/alias [name [body]] \| -name` | Aliases; `$*` takes the arguments. |
 | `/exec CMD` | Run a shell command (host, not jail); stdout reaches the model with your next message. There is no `!cmd` escape. |
-| `/model [name]`, `/pick-model` | Picker, or switch (a `vendor/model` prefix switches endpoint only for a saved login). |
+| `/model [name]`, `/pick-model` | Switch or pick for the focused chat. Bare `/model` shows the model in a worker, or opens the picker in main. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |
 | `/provider [id]`, `/baseurl [url]`, `/apikey [key]` | Session endpoint parts. |
 | `/login NAME [apikey] [baseurl] [provider]`, `/logout` | Load or save a login / clear the session's. |
 | `/models [limit]`, `/refresh-model-catalog` | List the provider's models / refresh models.dev. |

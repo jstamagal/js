@@ -117,8 +117,8 @@ removes that provider and its cache.
 names backed by an API shape (`openai-completions`, `openai-responses`, or
 `anthropic`) plus a base URL and API key.
 
-Inside the REPL, `/model` and `/pick-model` open the model picker. It is a
-chooser, not a discovery/configuration UI: it shows only saved provider logins
+Inside the REPL, `/pick-model` opens the model picker for the focused chat.
+Bare `/model` in main also opens it. The picker shows only saved provider logins
 and the cached models from those logins. Use `/login` or `js --login <provider>`
 to add providers, and use the picker `f` binding to refresh the selected saved
 provider's model cache.
@@ -160,13 +160,17 @@ precedence and lock behavior live in [subagents.md](subagents.md).
 REPL:
 
 ```text
-/model           # open picker
-/pick-model      # open picker
-/model model/id  # set model directly
+/model                     # show the worker model, or open the picker in main
+/pick-model                # pick for the focused chat
+/model model/id            # set the focused chat's model directly
+/window 2 model model/id   # select window 2 and set its model
+/window 2 model            # select window 2 and show its model
 ```
 
-Direct `/model model/id` changes the in-process REPL state. Picker selection
-also updates the active provider/base/key for that REPL session.
+Model selection and the picker's provider, endpoint and key apply to the
+chosen chat. The route is used for its first prompt or resumed turn, and a
+switch in an existing saved chat is recorded in that chat's history.
+`/set MODEL` is still the main/default setting and does not change existing workers.
 
 ## Reasoning Effort
 

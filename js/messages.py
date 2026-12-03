@@ -573,6 +573,7 @@ WINDOW_PLACEHOLDER_WINDOW = Message("N", banner=False)
 WINDOW_PLACEHOLDER_NUMBER = Message("N", banner=False)
 WINDOW_PLACEHOLDER_NAME = Message("NAME", banner=False)
 WINDOW_PLACEHOLDER_AGENT = Message("AGENT", banner=False)
+WINDOW_PLACEHOLDER_MODEL = Message("MODEL", banner=False)
 WINDOW_PLACEHOLDER_OP = Message("OP", banner=False)
 # An argument an op may go without, as its usage shows it.
 WINDOW_OPTIONAL = Message("[{placeholder}]", banner=False)
@@ -592,6 +593,7 @@ WINDOW_OP_NEW = Message("Open a window under this one; the first line typed ther
                         banner=False)
 WINDOW_OP_AGENT = Message("Go on in a new conversation with AGENT, as /agent AGENT does.",
                           banner=False)
+WINDOW_OP_MODEL = Message("Show the chat's model, or select MODEL for its next turn.", banner=False)
 WINDOW_OP_KILL = Message("Stop what runs in this window and close it; the original conversation stays.", banner=False)
 WINDOW_OP_KILL_OTHERS = Message("Kill every window but this one and the original conversation.", banner=False)
 WINDOW_OP_KILL_FINISHED = Message("Close every window whose agent has finished, failed or been cancelled, now.",
@@ -644,6 +646,7 @@ WINDOW_ARG_WINDOW = Message("a window number or name", banner=False)
 WINDOW_ARG_NUMBER = Message("a number", banner=False)
 WINDOW_ARG_NAME = Message("a name, or - to clear it", banner=False)
 WINDOW_ARG_AGENT = Message("an agent name", banner=False)
+WINDOW_ARG_MODEL = Message("a model ID, optionally prefixed with its provider", banner=False)
 WINDOW_ARG_CLOSED = Message("a number from /window closed, or a name", banner=False)
 WINDOW_ARG_OP = Message("a /window op, or a prefix that names one", banner=False)
 # `/agent` and `/window agent`: the agent of the window you are in.
@@ -655,6 +658,11 @@ WINDOW_BENCH_INPUT = Message("{agent} is a benchmark agent. Use /agent to select
 WINDOW_BENCH_EXIT = Message("{agent} benchmark suite exited with status {code}.")
 WINDOW_BENCH_CANCELLED = Message("{agent} benchmark suite cancelled.")
 WINDOW_AGENT_BUSY = Message("Window {number} still runs {agent}; kill it or wait.")
+WINDOW_MODEL = Message("Window {number} — {selection}")
+WINDOW_MODEL_BUSY = Message("Window {number} is busy; change its model after the turn ends.")
+WINDOW_MODEL_NO_CHAT = Message("Window {number} shows {what} and runs no chat.")
+MODEL_SETTING_SCOPE = Message("MODEL is the main chat's model (window {number}: {model}) and the default "
+                              "for new chats that inherit it. Existing worker chats were not changed.")
 NO_JOB_TO_CANCEL = Message("No job {id}. /jobs lists the running ones.")
 NO_TURN_TO_CANCEL = Message("No turn is running.")
 WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, so it has none to set. "
@@ -748,8 +756,8 @@ CMD_SAVE = Message("Write what you changed this session (settings, model, /fset,
 CMD_LOAD = Message("Run each line of a file as a command. source is the same command.")
 CMD_ON = Message("List or register an event handler.")
 CMD_ALIAS = Message("List, show or define a command alias. alias -name removes one.")
-CMD_MODEL = Message("Switch model for this session. Bare opens the picker.")
-CMD_PICK_MODEL = Message("Open the interactive provider and model picker.")
+CMD_MODEL = Message("Switch the focused chat's model. Bare shows it in a worker window and opens the picker in main.")
+CMD_PICK_MODEL = Message("Open the interactive provider and model picker for the focused chat.")
 CMD_PROVIDER = Message("Show or switch the provider for this session.")
 CMD_BASEURL = Message("Set the provider base URL for this session. Bare clears it.")
 CMD_APIKEY = Message("Set the provider API key for this session. Bare clears it.")

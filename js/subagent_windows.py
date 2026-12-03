@@ -50,12 +50,17 @@ from . import (
     memory,
     messages as msgs,
     output,
+    providers,
+    run_assembly,
     runtime,
     screen,
     screen_scrollback,
     status_bar,
     stream_transport,
 )
+from .config import Config, apply_route
+from .routing import ModelRoute
+from .session_catalog import record_model_switch
 from .toolkit import subagents, task_jobs
 
 if TYPE_CHECKING:
@@ -115,6 +120,7 @@ class SubagentWindow(_Launched):
         # Runs one turn on the subagent's session; set once its task has ended.
         self._resume: Callable[[str], Awaitable[None]] | None = None
         self._chat: Conversation | None = None
+        self.first_route: ModelRoute | None = None
         # The task it was given, and when what runs here started and ended
         # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
         self.benchmark_dirs: tuple[Path, ...] = ()
@@ -212,6 +218,35 @@ class SubagentWindow(_Launched):
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
 
+    @property
+    def chat_config(self) -> Config | None:
+        return self._chat.cfg if self._chat is not None else getattr(self.context, "config", None)
+
+    def initial_model_config(self, parent: Config) -> Config:
+        """The route this window's first prompt would launch."""
+        if self.first_route is not None:
+            return apply_route(parent, self.first_route)
+        spec = run_assembly.load_spec(subagents.agent_prompt_config(parent, self.agent))
+        model, _ = subagents.choose_model(parent, spec)
+        return run_assembly.route(parent, model) if model != parent.model else parent
+
+    def set_model_config(self, cfg: Config) -> None:
+        """Apply a selected route to an idle window without changing its chat."""
+        chat = self._chat
+        if chat is None:
+            self.first_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,
+                                          cfg.provider_api_key, cfg.provider_headers)
+        else:
+            before = chat.stamp
+            chat.cfg = chat.context.config = cfg
+            if (worker := chat.context.task_worker) is not None:
+                worker.model = providers.qualified_model_id(cfg.provider_id, cfg.model)
+                worker.effort = cfg.reasoning_effort or ""
+            stamp = chat.stamp
+            if stamp != before and cfg.session_file != Path(os.devnull):
+                record_model_switch(cfg.session_file, stamp=stamp, previous=before)
+        self._owner.windows.invalidate()
+
     def start_compact(self, model: str | None, focus: str, forced: bool, *, busy: msgs.Said) -> msgs.Said | None:
         """Reserve the window on the REPL loop before a new line can start a turn."""
         if self.busy():
@@ -281,7 +316,8 @@ class SubagentWindow(_Launched):
             with self.writing():
                 # The operator picked this window's agent: any agent runs here.
                 result = await subagents.task_async(tasks=[text], agent_id=self.agent,
-                                                    context=self._owner.parent_context(), any_agent=True)
+                                                    context=self._owner.parent_context(), any_agent=True,
+                                                    **({"model_route": self.first_route} if self.first_route else {}))
                 if not adopted:
                     msgs.warn(msgs.FAILED, error=result)
         except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's

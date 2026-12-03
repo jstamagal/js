@@ -123,6 +123,7 @@ window name means `refnum`.
 | `list` | | a heading with the counts, then one row per window as the tree of who started whom: number, `*` current / `+` active mark, who, state (`idle`, `running 1m14s`, `new: ...`, `finished after ...`, `failed after ...`, `cancelled after ...`), on screen, what it is doing (its tool or its wait, the lines queued for it) and its task; then how many closed windows are kept |
 | `new` | | open a window on screen under the current one; its first typed line launches the current agent as a subagent there |
 | `agent` | agent | the current window goes on in a new conversation with that agent (not while busy); in window 1 it is a new chat, as `/agent NAME` is, refused while a turn or subagent runs |
+| `model` | optional model | show the current chat's model or switch it for its first or next turn; `/window N model MODEL` selects window N first |
 | `kill` | | stop what runs in the current window and close it (window 1 refuses) |
 | `kill_others` | | kill every window except 1 and the current |
 | `kill_finished` | | close every window whose agent has ended, now |
@@ -173,13 +174,13 @@ beneath it, x twice stops them, n starts a new task, ? shows the keys, esc
 goes back to the input line and q closes it. Every action is also an
 `/agents` command, by handle.
 
-Not built: binding a window to an event source, or a window per model/provider
-(the design in `docs/nonblocking-windows.md`). Every window is window 1, a
-subagent window, or the `/demo` window.
+A window is the original conversation, a subagent chat or a demo. Each chat
+can select an independent model. `/set MODEL` remains main/default and does
+not change existing workers.
 
 ## Pickers
 
-- **`/model`, `/pick-model`:** `js/picker.py`, a prompt_toolkit picker over saved logins and their cached model lists.
+- **`/pick-model` (and bare `/model` in main):** `js/picker.py`, a prompt_toolkit picker over saved logins and their cached model lists; it applies its choice to the focused chat.
 - **`/session` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_query.py` and `js/session_index.py`.
 - **`/skills`:** `js/skill_picker.py`, which toggles skills and writes `SKILLS_DISABLED`.
 - **`js/curses_menu.py`** is the login screens' curses widgets. The REPL does not use it.

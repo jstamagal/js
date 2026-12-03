@@ -30,7 +30,7 @@
 | `/load`, `/source` | `load <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
 | `/on` | `on [[^]event command]` | list or register event hooks (`^` suppresses) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
-| `/model` | `model [name]` | switch through the saved-login gate; bare opens the picker | `repl_model_commands._cmd_model` |
+| `/model` | `model [name]` | switch the focused chat through the saved-login gate; bare shows a worker's model or opens the picker in main | `repl_window_commands.window_model` |
 | `/pick-model` | `pick-model` | the model picker | `repl_model_commands` (lambda) |
 | `/provider` | `provider [id]` | show or switch the provider | `repl_model_commands._cmd_provider` |
 | `/baseurl` | `baseurl [url]` | the session base URL; bare clears it | `repl_model_commands._cmd_baseurl` |

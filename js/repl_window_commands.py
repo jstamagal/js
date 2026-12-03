@@ -27,26 +27,34 @@ from typing import Any
 from . import (
     config as config_mod,
     keys as keys_mod,
+    login_defaults,
     messages as msgs,
     paths,
     persona,
+    providers,
+    repl_model_commands,
+    routing,
+    run_assembly,
+    screen,
     text_layout,
 )
 from .config import Config
 from .repl_job_commands import _on_loop
 from .repl_state import Command, ReplState
-from .screen import Windows
+from .screen import View, Windows
+from .subagent_windows import SubagentWindow
 
 # What an op's argument is: a window (number or name), a whole number, a
-# name, an agent, a closed window (its place in /window closed, or a name),
+# name, an agent, a model, a closed window (its place in /window closed, or a name),
 # or an op.
-WINDOW, NUMBER, NAME, AGENT, CLOSED, OP = "window", "number", "name", "agent", "closed", "op"
+WINDOW, NUMBER, NAME, AGENT, MODEL, CLOSED, OP = "window", "number", "name", "agent", "model", "closed", "op"
 _ARG_WORDS = {WINDOW: msgs.WINDOW_ARG_WINDOW, NUMBER: msgs.WINDOW_ARG_NUMBER,
-              NAME: msgs.WINDOW_ARG_NAME, AGENT: msgs.WINDOW_ARG_AGENT, CLOSED: msgs.WINDOW_ARG_CLOSED,
-              OP: msgs.WINDOW_ARG_OP}
+              NAME: msgs.WINDOW_ARG_NAME, AGENT: msgs.WINDOW_ARG_AGENT, MODEL: msgs.WINDOW_ARG_MODEL,
+              CLOSED: msgs.WINDOW_ARG_CLOSED, OP: msgs.WINDOW_ARG_OP}
 _PLACEHOLDERS = {WINDOW: msgs.WINDOW_PLACEHOLDER_WINDOW, NUMBER: msgs.WINDOW_PLACEHOLDER_NUMBER,
                  NAME: msgs.WINDOW_PLACEHOLDER_NAME, AGENT: msgs.WINDOW_PLACEHOLDER_AGENT,
-                 CLOSED: msgs.WINDOW_PLACEHOLDER_NUMBER, OP: msgs.WINDOW_PLACEHOLDER_OP}
+                 MODEL: msgs.WINDOW_PLACEHOLDER_MODEL, CLOSED: msgs.WINDOW_PLACEHOLDER_NUMBER,
+                 OP: msgs.WINDOW_PLACEHOLDER_OP}
 
 Line = tuple[msgs.Message, dict]
 
@@ -102,6 +110,10 @@ def _op_new(run: _Run, arg):
 
 def _op_agent(run: _Run, agent: str):
     return set_window_agent(run.state, run.cfg, run.screen.current, agent)
+
+
+def _op_model(run: _Run, model: str | None):
+    return window_model(model or "", run.state, run.cfg, run.screen.view())
 
 
 def _op_kill(run: _Run, arg):
@@ -237,6 +249,7 @@ OPS: dict[str, Op] = {
     "list": Op(None, _op_list, msgs.WINDOW_OP_LIST, "/window list"),
     "new": Op(None, _op_new, msgs.WINDOW_OP_NEW, "/window new agent reviewer name rv"),
     "agent": Op(AGENT, _op_agent, msgs.WINDOW_OP_AGENT, "/window 3 agent coder"),
+    "model": Op(MODEL, _op_model, msgs.WINDOW_OP_MODEL, "/window 3 model provider/model", optional=True),
     "kill": Op(None, _op_kill, msgs.WINDOW_OP_KILL, "/window 3 kill", short=True),
     "kill_others": Op(None, _op_kill_others, msgs.WINDOW_OP_KILL_OTHERS, "/window kill_others"),
     "kill_finished": Op(None, _op_kill_finished, msgs.WINDOW_OP_KILL_FINISHED, "/window kill_finished"),
@@ -254,7 +267,7 @@ OPS: dict[str, Op] = {
     "up": Op(None, _op_up, msgs.WINDOW_OP_UP, "/window up"),
     "name": Op(NAME, _op_name, msgs.WINDOW_OP_NAME, "/window name rv"),
     "number": Op(NUMBER, _op_number, msgs.WINDOW_OP_NUMBER, "/window number 4"),
-    "move": Op(NUMBER, _op_move, msgs.WINDOW_OP_MOVE, "/window move -1"),
+    "move": Op(NUMBER, _op_move, msgs.WINDOW_OP_MOVE, "/window move -1", short=True),
     "grow": Op(NUMBER, _op_grow, msgs.WINDOW_OP_GROW, "/window grow 5"),
     "shrink": Op(NUMBER, _op_shrink, msgs.WINDOW_OP_SHRINK, "/window shrink 5"),
     "size": Op(NUMBER, _op_size, msgs.WINDOW_OP_SIZE, "/window size 12"),
@@ -534,6 +547,34 @@ def set_window_agent(state: ReplState, cfg: Config, number: int, agent: str) -> 
         return msgs.COMMAND_REFUSED.said(error=str(exc))
     agents_dir = paths.global_agents_dir()
     return msgs.NO_SUCH_AGENT.said(agent=agent, agents_dir=agents_dir, new_dir=agents_dir / paths.agent_path(agent))
+
+
+def window_model(arg: str, state: ReplState, cfg: Config, view: View, *, pick: bool = False) -> msgs.Said | None:
+    """Show or change the model in this view, using the same router as main."""
+    with screen.writing(view.scrollback):
+        if view is state.windows.windows.main:
+            return repl_model_commands.main_model(arg, state, cfg, number=view.number, pick=pick)
+        owner = view.owner
+        if not isinstance(owner, SubagentWindow) or owner.benchmark:
+            return msgs.WINDOW_MODEL_NO_CHAT.said(number=view.number, what=owner.who())
+        changing = bool(arg) or pick
+        if changing and owner.busy():
+            return msgs.WINDOW_MODEL_BUSY.said(number=view.number)
+        try:
+            active = owner.chat_config or owner.initial_model_config(state.config_for_turn(cfg))
+        except (run_assembly.RunNotSettled, routing.ProviderNotLoggedInError) as exc:
+            return msgs.COMMAND_REFUSED.said(error=str(exc))
+        if changing:
+            route = ReplState(model=active.model, provider_id=active.provider_id,
+                              provider_base_url=active.provider_base_url, provider_api_key=active.provider_api_key,
+                              provider_headers=active.provider_headers, settings=dict(active.settings or {}),
+                              has_unscoped_api_key=active.has_unscoped_api_key)
+            if not repl_model_commands.select_model(arg, route):
+                return None
+            active = login_defaults.for_turn(route.config_for_route(active))
+            _on_loop(lambda: owner.set_model_config(active))
+        repl_model_commands.say_window_model(view.number, providers.qualified_model_id(active.provider_id, active.model))
+    return None
 
 
 def _current(state: ReplState) -> int:

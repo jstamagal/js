@@ -251,8 +251,13 @@ def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None
 
 def cmd_set(arg: str, state: ReplState, cfg: Config) -> str | None:
     parts = arg.split(maxsplit=1)
+    spec = settings.spec_for(parts[0].removeprefix("-")) if parts else None
+    model_scope = spec is not None and spec.key == "MODEL" and state.windows is not None
     if len(parts) < 2 and not (parts and parts[0].startswith("-") and len(parts[0]) > 1):
-        return _show_settings(state, cfg, parts[0] if parts else None)
+        error = _show_settings(state, cfg, parts[0] if parts else None)
+        if error is None and model_scope:
+            _say_model_scope(state, cfg)
+        return error
     # `set -key` goes back to the value the session started with; in a jsrc
     # replay, to what the layers below the running file set.
     if state.rc_replay and state.rc_baseline is not None:
@@ -268,8 +273,17 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> str | None:
         _note_live_set(state, parts[0][1:] if unset else parts[0], unset=unset)
     error = apply_settings_result(result, state, cfg)
     if error is None:
-        _say_reach(result.changed_keys)
+        if model_scope:
+            _say_model_scope(state, cfg)
+        else:
+            _say_reach(result.changed_keys)
     return error
+
+
+def _say_model_scope(state: ReplState, cfg: Config) -> None:
+    model = repl_model_commands.live_stamp(cfg, state)
+    msgs.say(msgs.MODEL_SETTING_SCOPE, number=state.windows.windows.main.number,
+             model=providers.qualified_model_id(model["provider"], model["model"]))
 
 
 def _say_reach(keys: list[str]) -> None:

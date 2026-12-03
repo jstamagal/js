@@ -781,10 +781,15 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
             if benchmark:
                 provider = model = context = None
             agent_id, session_file = shown.agent, None
-            if launch is not None:
-                provider, model = launch["provider"], launch["model"]
-                session_file = Path(launch["session_file"]) if launch["session_file"] else None
-                context = shown.context or context
+            if isinstance(shown, subagent_windows.SubagentWindow) and not benchmark:
+                route = shown.chat_config or shown.first_route
+                context = shown.context
+                provider = model = None
+                if launch is not None:
+                    provider, model = launch["provider"], launch["model"]
+                    session_file = Path(launch["session_file"]) if launch["session_file"] else None
+                if route is not None:
+                    provider, model = route.provider_id, route.model
             turn_active = shown.busy()
     if provider and isinstance(model, str) and model.startswith(f"{provider}/"):
         model = model[len(provider) + 1:]
@@ -796,7 +801,7 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
         throbber = status_bar.throbber_frame(now)
         if benchmark:
             phase = msgs.WINDOW_BENCH_LABEL.words()
-        else:
+        elif context is not None:
             phase, output_tokens = status_bar.turn_centre(context.turn_status, now=now)
     elif context is runtime.T.STOCK_CONTEXT and keepalive_at is not None:
         keepalive = cache_keepalive.clock_text(keepalive_at)

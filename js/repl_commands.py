@@ -232,8 +232,13 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         expanded = body.replace("$*", arg) if "$*" in body else f"{body} {arg}".strip()
         handled, error = run_command(expanded, state, cfg, depth + 1, window=window)
         return True, error if handled else msgs.ALIAS_UNKNOWN_COMMAND.said(name=verb, verb=expanded.split()[0])
-    if window is not None and command is repl_session_commands.COMMANDS["compact"]:
-        return True, repl_session_commands.compact_window(arg, state, window)
+    if window is not None:
+        if command is repl_session_commands.COMMANDS["compact"]:
+            return True, repl_session_commands.compact_window(arg, state, window)
+        if command is repl_model_commands.COMMANDS["model"]:
+            return True, repl_window_commands.window_model(arg, state, cfg, window.view)
+        if command is repl_model_commands.COMMANDS["pick-model"]:
+            return True, repl_window_commands.window_model("", state, cfg, window.view, pick=True)
     if repl_state.repl_assembly(state).guard_turn_state and command.turn_state and (sup := supervisor.get_current()) is not None and sup.turn_active():
         return True, repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command=f"/{verb}")
     return True, command.run(arg, state, cfg)

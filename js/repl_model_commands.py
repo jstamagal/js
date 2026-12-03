@@ -30,7 +30,7 @@ def live_stamp(cfg: Config, state: ReplState) -> dict:
     return M.stamp_for(turn.model, turn.provider_id, turn.reasoning_effort)
 
 
-def _set_model_via_route(state: ReplState, cfg: Config, model_value: str) -> None:
+def _set_model_via_route(state: ReplState, model_value: str) -> None:
     """A saved login or unscoped API_KEY authorizes a prefixed model switch.
     Without either, a prefixed id stays on the current route."""
     unscoped_key = state.settings.get("API_KEY") if state.has_unscoped_api_key else None
@@ -39,7 +39,6 @@ def _set_model_via_route(state: ReplState, cfg: Config, model_value: str) -> Non
     state.model_source = "/model command"
     if parsed_provider_id is not None and prefix_login is None and not unscoped_key:
         state.model = model_value
-        msgs.say(msgs.MODEL_SET, model=providers.qualified_model_id(state.provider_id, model_value))
         return
 
     route = routing.resolve_model_route(
@@ -61,10 +60,9 @@ def _set_model_via_route(state: ReplState, cfg: Config, model_value: str) -> Non
     state.provider_base_url = route.base_url
     state.provider_api_key = route.api_key
     state.provider_headers = dict(route.headers)
-    msgs.say(msgs.MODEL_SET, model=providers.qualified_model_id(route.provider_id, route.model))
 
 
-def _pick_model_into_state(state: ReplState, cfg: Config) -> None:
+def _pick_model_into_state(state: ReplState) -> bool:
     selected = picker.pick_model(
         provider_id=state.provider_id,
         provider_base_url=state.provider_base_url,
@@ -72,7 +70,7 @@ def _pick_model_into_state(state: ReplState, cfg: Config) -> None:
         model=state.model,
     )
     if not selected:
-        return
+        return False
     if state.provider_id != selected["provider_id"]:
         state.route_overrides = {"PROVIDER"}
         state.has_unscoped_api_key = False
@@ -84,7 +82,15 @@ def _pick_model_into_state(state: ReplState, cfg: Config) -> None:
     chosen = providers.qualified_model_id(selected.get("provider_id"), selected["model"])
     settings.set_dotted(state.settings, ("MODEL",), chosen)
     state.model_source = None  # the store now holds the pick; /save writes it
-    msgs.say(msgs.MODEL_SET, model=chosen)
+    return True
+
+
+def select_model(arg: str, state: ReplState) -> bool:
+    """Select a model on this chat's route, or open its picker for an empty argument."""
+    if not arg:
+        return _pick_model_into_state(state)
+    _set_model_via_route(state, arg)
+    return True
 
 
 def _cmd_models(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -186,16 +192,32 @@ def _cmd_logout(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _cmd_model(arg: str, state: ReplState, cfg: Config) -> str | None:
+    from .repl_window_commands import window_model
+
+    if state.windows is not None:
+        return window_model(arg, state, cfg, state.windows.windows.main, pick=not arg)
+    return main_model(arg, state, cfg)
+
+
+def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = None,
+               pick: bool = True) -> None:
     previous = live_stamp(cfg, state)
-    if arg:
-        _set_model_via_route(state, cfg, arg)
-    else:
-        _pick_model_into_state(state, cfg)
-    stamp = live_stamp(cfg, state)
+    changing = bool(arg) or pick
+    if changing and not select_model(arg, state):
+        return
+    stamp = live_stamp(cfg, state) if changing else previous
     if stamp != previous and cfg.session_file != Path(os.devnull):
         # A resume comes back on the switched-to model before any turn ran on it.
         record_model_switch(cfg.session_file, stamp=stamp, previous=previous)
-    return None
+    model = providers.qualified_model_id(stamp.get("provider"), stamp["model"])
+    if number is None:
+        msgs.say(msgs.MODEL_SET, model=model)
+    else:
+        say_window_model(number, model)
+
+
+def say_window_model(number: int, model: str) -> None:
+    msgs.say(msgs.WINDOW_MODEL, number=number, selection=msgs.MODEL_SET.words(model=model))
 
 
 def _cmd_refresh_model_catalog(arg: str, state: ReplState | None, cfg: Config) -> str | None:
