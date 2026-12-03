@@ -219,3 +219,24 @@ def hold_journal(session_file: Path, opened: Iterator | None = None) -> Iterator
 
 # --- who has a path open ---------------------------------------------------------
 
+
+def holders(path: Path) -> list[int]:
+    """The pids of the other processes holding an flock on ``path``, read from
+    /proc/locks; [] where that cannot be read."""
+    try:
+        info = os.stat(path)
+        with open("/proc/locks", encoding="ascii", errors="replace") as stream:
+            lines = stream.read().splitlines()
+    except OSError:
+        return []
+    want = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+    found = []
+    for line in lines:
+        fields = line.split()
+        # "1: FLOCK  ADVISORY  READ 1234 103:03:35006347 0 EOF"; a waiter's line has "->".
+        if len(fields) >= 6 and fields[1] == "FLOCK" and fields[5] == want and fields[4].isdigit():
+            pid = int(fields[4])
+            if pid != os.getpid() and pid not in found:
+                found.append(pid)
+    return found
+

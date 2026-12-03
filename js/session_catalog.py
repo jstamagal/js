@@ -81,6 +81,13 @@ def acquire_session(session_file: Path) -> SessionLease:
     except oslock.Busy:
         msgs.warn(msgs.SESSION_WAITING, path=chat)
         hold = oslock.ChatHold(chat)
+    # A chat runs in one process: a second one would run its turns and
+    # subagents beside the first's and fail when it saves.
+    others = oslock.holders(chat)
+    if others:
+        hold.release()
+        msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=others[0], path=chat)
+        raise SystemExit(2)
     session_store.restore_rotated(session_file)
     return SessionLease(session_file, hold)
 
