@@ -291,9 +291,10 @@ def _with_source(children: list[Token]) -> list[Token]:
 
 
 def render_code_fence(code: str, info: str) -> str:
-    """A top-level code block as drawn. For now its text exactly as
-    received: no colour, no wrap, nothing added. ``info`` is the fence's info
-    string (``sh``, ``python``, empty for none)."""
+    """A top-level code block as drawn. ``code`` is its raw source, the
+    ``` lines included; for now drawn exactly as received: no colour, no
+    wrap, nothing added. ``info`` is the fence's info string (``sh``,
+    ``python``, empty for none)."""
     return code
 
 
@@ -310,7 +311,7 @@ def render_markdown(source: str, width: int) -> str:
         before = "\n".join(lines[start:token.map[0]])
         if before.strip():
             pieces.append(_render_rich(before, width))
-        pieces.append(render_code_fence(token.content.rstrip("\n"), token.info.strip()))
+        pieces.append(render_code_fence("\n".join(lines[token.map[0]:token.map[1]]), token.info.strip()))
         start = token.map[1]
     rest = "\n".join(lines[start:])
     if rest.strip() or not pieces:
