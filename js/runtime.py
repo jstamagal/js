@@ -243,7 +243,6 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     context.tool_registry = registry
     context.agent_id = cfg.agent_id
     context.configure_snapshot_store(cfg.session_file)
-    _turn_settings.install(context, cfg)
     context_window.install_context_window_overrides(cfg)
     context.model = request.model
     context.last_incomplete_reason = None
@@ -686,7 +685,9 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
     try:
         # A fresh registry rechecks current policy and aliases while restoring the
         # session's visibility. Marks survive compaction and process restarts.
-        # A tool that cannot run here is left off the surface the model sees.
+        # A tool that cannot run here is left off the surface the model sees,
+        # judged by this turn's settings (a keyed search tool by its API key).
+        _turn_settings.install(active_context, cfg)
         runnable_registry, left_out = base_registry.runnable(active_context)
         for name, reason in left_out.items():
             telemetry.event("tool_unpublished", tool=name, reason=reason)

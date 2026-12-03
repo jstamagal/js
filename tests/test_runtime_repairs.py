@@ -27,7 +27,7 @@ def _registry(*tools: Tool) -> ToolRegistry:
     return build_default_registry(suites=(("test", tools),), prompts_root=[])
 
 
-def _config(tmp_path, settings: dict | None = None) -> Config:
+def _config(tmp_path, settings: dict | None = None, **fields) -> Config:
     return Config(
         agent_id="test-agent",
         agent_dir=tmp_path / ".js" / "var" / "sessions" / "test-agent",
@@ -48,6 +48,7 @@ def _config(tmp_path, settings: dict | None = None) -> Config:
         session_file=tmp_path / ".js" / "var" / "sessions" / "test-agent" / "runtime.jsonl",
         prompts_dir=tmp_path / "prompts",
         settings=settings or {},
+        **fields,
     )
 
 
@@ -67,7 +68,7 @@ def _reply(calls: list[tuple[str, str, str]] | None = None, text: str = "") -> M
     )
 
 
-def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None, settings=None):
+def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None, settings=None, config_fields=None):
     replies = iter(replies)
 
     def stream_stub(**kwargs):
@@ -78,7 +79,7 @@ def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None,
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     messages = [{"role": "user", "content": "go"}]
     one_turn(
-        _config(tmp_path, settings), "system", messages, telemetry or runtime.Telemetry(None),
+        _config(tmp_path, settings, **(config_fields or {})), "system", messages, telemetry or runtime.Telemetry(None),
         trace_override=False, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         tool_registry=registry,
     )
@@ -323,3 +324,16 @@ def test_search_tools_without_their_api_key_are_left_out(monkeypatch, tmp_path):
     assert runnable.resolve("tavily_search") is not None
     assert runnable.resolve("serper_search") is None
     assert "SERPER_API_KEY" in runnable.unavailable_error("serper_search")
+
+
+def test_search_tool_keeps_its_place_when_the_turns_config_holds_its_key(monkeypatch, tmp_path):
+    # The key reaches the turn only through its Config, as EXA_API_KEY in jsrc or the env does.
+    for setting in web_search.API_KEY_SETTINGS.values():
+        monkeypatch.delenv(setting, raising=False)
+    registry = build_default_registry(suites=(("search", web_search.tools()),), prompts_root=[])
+    seen: list[dict] = []
+    flight = tmp_path / "flight.jsonl"
+    _run(monkeypatch, tmp_path, registry, [_reply(text="done")], seen=seen,
+         telemetry=runtime.Telemetry(flight), config_fields={"exa_api_key": "key"})
+    assert "exa_search" in {tool.name for tool in seen[0]["tools"]}
+    assert "exa_search" not in [e["tool"] for e in _flight(flight) if e["kind"] == "tool_unpublished"]
