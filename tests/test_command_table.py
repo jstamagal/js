@@ -221,7 +221,7 @@ def test_skill_with_a_name_is_a_turn_and_bare_skill_is_a_command(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     turns = record_turns(monkeypatch)
 
-    assert type_into_js(monkeypatch, ["/skill grilling check the plan"]) == 0
+    assert type_into_js(monkeypatch, ["/skill js-tools check the plan"]) == 0
 
     assert len(turns) == 1
     assert "skill" in repl_commands.COMMANDS
