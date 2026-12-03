@@ -4,12 +4,15 @@ the home hidden, file tools refuse paths outside DIR and the bound paths."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import http.server
 import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -866,3 +869,167 @@ def test_terminal_started_under_other_paranoid_mode_is_stopped(jailed):
     assert not started.startswith("ERROR")
     assert refused.startswith("ERROR")
     assert "t" not in jailed.terminal_sessions
+
+
+# What a jailed process finds at a unix socket address: "socket", "abstract"
+# or "not-a-socket", then "connected" or the connect error. A leading @ names
+# an abstract address.
+_CONNECT = """\
+import os, socket, stat, sys
+p = sys.argv[1]
+if p.startswith("@"):
+    kind, addr = "abstract", "\\0" + p[1:]
+else:
+    kind = "socket" if os.path.exists(p) and stat.S_ISSOCK(os.stat(p).st_mode) else "not-a-socket"
+    addr = p
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.connect(addr)
+    print(kind, "connected")
+except OSError as e:
+    print(kind, type(e).__name__)
+"""
+
+
+def _python_in_jail(context: ToolContext, code: str, *args: str) -> str:
+    runtime = (Path(sys.executable), Path(sys.prefix), Path(sys.base_prefix))
+    argv = jail.wrap([sys.executable, "-I", "-c", code, *args], context, cwd=context.cwd,
+                     env=dict(os.environ), extra_ro=runtime)
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+
+
+@contextlib.contextmanager
+def _listener(address: str):
+    """A dummy unix socket listening at ``address`` (abstract when it starts
+    with NUL) that never accepts anything."""
+    server = socket.socket(socket.AF_UNIX)
+    try:
+        server.bind(address)
+        server.listen()
+        yield
+    finally:
+        server.close()
+        if not address.startswith("\0"):
+            Path(address).unlink(missing_ok=True)
+
+
+@needs_bwrap
+def test_a_socket_listening_in_a_bound_directory_is_out_of_reach_and_the_bind_still_works(jailed, tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "kept.txt").write_text("kept\n")
+    jailed.jail_bind = (f"{cache}:rw",)
+
+    with _listener(str(cache / "driver.sock")):
+        seen = _python_in_jail(jailed, _CONNECT, str(cache / "driver.sock"))
+        code, files = run_shell(f"cat {cache}/kept.txt && touch {cache}/new && echo wrote", jailed)
+
+    assert seen == "socket PermissionError"
+    assert code == 0 and "kept" in files and "wrote" in files
+    assert (cache / "new").exists()
+
+
+@needs_bwrap
+def test_a_socket_the_bind_names_itself_stays_reachable(jailed, tmp_path):
+    chosen = tmp_path / "chosen.sock"
+    jailed.jail_bind = (str(chosen),)
+
+    with _listener(str(chosen)):
+        seen = _python_in_jail(jailed, _CONNECT, str(chosen))
+
+    assert seen == "socket connected"
+
+
+@needs_bwrap
+def test_a_daemon_socket_is_out_of_reach_wherever_the_jail_shows_it(jailed, monkeypatch):
+    daemon = jailed.cwd / "daemon.sock"
+
+    with _listener(str(daemon)):
+        # A socket in DIR is the jail's own and stays...
+        own = _python_in_jail(jailed, _CONNECT, str(daemon))
+        # ...unless it is one of the daemon sockets, which no jail shows.
+        monkeypatch.setattr(jail, "DAEMON_SOCKETS", (str(daemon),))
+        blanked = _python_in_jail(jailed, _CONNECT, str(daemon))
+
+    assert own == "socket connected"
+    assert blanked == "socket PermissionError"
+
+
+@needs_bwrap
+def test_every_daemon_socket_of_this_host_is_denied_to_the_jail(jailed):
+    present = {str(jail.real_path(Path(name))) for name in jail.DAEMON_SOCKETS if os.path.lexists(name)}
+    if not present:
+        pytest.skip("no daemon socket on this host")
+
+    argv = jail.wrap(["true"], jailed, cwd=jailed.cwd, env=dict(os.environ))
+    guard = argv.index(jail._SOCKET_GUARD)
+    denied = set(argv[guard + 1:argv.index("--allow", guard)])
+
+    assert present <= denied
+
+
+@needs_bwrap
+def test_a_socket_made_again_while_a_jailed_process_runs_stays_out_of_reach(jailed):
+    daemon = jailed.cwd / "daemon"
+    daemon.mkdir()
+    sock, ready, again = daemon / "d.sock", jailed.cwd / "ready", jailed.cwd / "again"
+    jailed.jail_bind = (str(daemon),)
+    code = (_CONNECT.replace("p = sys.argv[1]", "import time\np = sys.argv[1]")
+            + "open(sys.argv[2], 'w').close()\n"
+            + "while not os.path.exists(sys.argv[3]): time.sleep(0.05)\n"
+            + "s = socket.socket(socket.AF_UNIX)\n"
+            + "try:\n    s.connect(p); print('again connected')\n"
+            + "except OSError as e:\n    print('again', type(e).__name__)\n")
+    runtime = (Path(sys.executable), Path(sys.prefix), Path(sys.base_prefix))
+    argv = jail.wrap([sys.executable, "-I", "-c", code, str(sock), str(ready), str(again)], jailed,
+                     cwd=jailed.cwd, env=dict(os.environ), extra_ro=runtime)
+
+    with _listener(str(sock)):
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 30
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    # The daemon restarts: a new socket at the same path.
+    with _listener(str(sock)):
+        again.touch()
+        out, err = proc.communicate(timeout=30)
+
+    assert proc.returncode == 0, err
+    assert out.split("\n")[:2] == ["socket PermissionError", "again PermissionError"]
+
+
+@needs_bwrap
+def test_an_abstract_socket_made_outside_the_jail_cannot_be_reached(jailed):
+    name = f"js-jail-test-{os.getpid()}-{time.monotonic_ns()}"
+
+    with _listener("\0" + name):
+        seen = _python_in_jail(jailed, _CONNECT, "@" + name)
+
+    assert seen == "abstract PermissionError"
+
+
+@needs_bwrap
+def test_an_abstract_socket_made_inside_the_jail_still_works(jailed):
+    code = ("import socket\n"
+            "server = socket.socket(socket.AF_UNIX); server.bind('\\0js-jail-own'); server.listen()\n"
+            "client = socket.socket(socket.AF_UNIX); client.connect('\\0js-jail-own'); print('connected')\n")
+
+    assert _python_in_jail(jailed, code) == "connected"
+
+
+@needs_bwrap
+@pytest.mark.parametrize("mode", ["", ":rw"])
+def test_a_listener_whose_socket_file_is_gone_leaves_the_bind_alone(jailed, tmp_path, mode):
+    bound = tmp_path / "bound"
+    bound.mkdir()
+    jailed.jail_bind = (f"{bound}{mode}",)
+    gone = bound / "gone.sock"
+
+    with _listener(str(gone)):
+        gone.unlink()   # still listening, still in /proc/net/unix
+        code, result = run_shell(f"ls -A {bound}; echo ran", jailed)
+
+    assert code == 0 and "ran" in result
+    assert not os.path.lexists(gone)

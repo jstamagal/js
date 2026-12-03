@@ -1,7 +1,7 @@
 """`js -C DIR`: the jail that keeps the agent's tools inside DIR.
 
-The jail keeps the agent's context clean. It is not a defence against a
-hostile model. Under `-C`:
+The jail keeps the agent's tools, and the model driving them, inside DIR.
+Under `-C`:
 
 - every command a tool starts (shell, kernel, terminal, wiki converters) runs
   under bubblewrap. The system is read-only. `/home` and the operator's home
@@ -14,7 +14,14 @@ hostile model. Under `-C`:
   tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/add` binds are bound back.
   Each `JAIL_HIDE` path (~/.js, ~/.ssh and the like) those binds would show
   is mounted empty, so a jail rooted at $HOME still shows no keys. The
-  network is shared.
+  network is shared, so a TCP listener on the host is reachable.
+- no jailed command reaches a host daemon that would act for it outside the
+  jail: each runs in a Landlock domain (`_SOCKET_GUARD`) that refuses to
+  connect it to the `DAEMON_SOCKETS` (docker, containerd, podman, libvirt,
+  incus, lxd), to any unix socket inside a `JAIL_BIND` or `/add` bind made
+  outside the jail, and to any abstract unix socket made outside the jail
+  (an X11 display, an ICE session). bwrap's no_new_privs stops sudo, pkexec
+  and every setuid program.
 - the file tools resolve every path and refuse one outside DIR and the bound
   paths (`confine`). Their results name the jail's /tmp and ~/.js/tmp as the
   jail shows them, not the private directory behind them (`shown`).
@@ -33,7 +40,9 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 from collections import deque
 from collections.abc import Callable
@@ -55,6 +64,86 @@ NETWORK_FS = frozenset({
 # includes bwrap; bwrap would die of it and take the kernel with it. ipykernel
 # installs its own SIGINT handler around each cell, so the cell still gets it.
 _IGNORE_SIGINT = ["/bin/sh", "-c", 'trap "" INT; exec "$@"', "sh"]
+
+# Sockets of root daemons that run, for whoever connects, a container or a VM
+# outside the jail: root on the host. No jailed command may connect to one,
+# whatever DIR, JAIL_BIND and JAIL_HIDE show (`_SOCKET_GUARD`).
+DAEMON_SOCKETS = (
+    "/run/docker.sock", "/var/run/docker.sock", "/run/docker", "/run/containerd",
+    "/run/podman", "/run/libvirt", "/var/run/libvirt", "/run/incus",
+    "/var/lib/incus/unix.socket", "/var/lib/incus/unix.socket.user",
+    "/var/lib/lxd/unix.socket", "/var/snap/lxd/common/lxd/unix.socket",
+)
+
+# Runs inside the jail, after bwrap's mounts (a Landlock domain that handles
+# a filesystem right may not mount), and execs the command in a Landlock
+# domain that keeps it from host daemons. The network namespace stays the
+# host's, so this, not a mount, is what stands between them:
+# - LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET: no connecting to an abstract unix
+#   socket made outside the domain (an X11 display, an ICE session).
+# - LANDLOCK_ACCESS_FS_RESOLVE_UNIX: no connecting to a path unix socket made
+#   outside the domain, except beneath a granted path. Granted: every entry
+#   of each directory on the way to a denied path but that way itself, and
+#   the allowed paths. Its arguments are the denied paths, `--allow`, the
+#   allowed paths, `--`, the command. Rules hold inodes, so a socket the
+#   daemon makes again later is denied too.
+# Sockets a jailed process makes stay reachable inside its own domain.
+# Where the kernel lacks either, the command does not run.
+_SOCKET_GUARD = """\
+import ctypes, os, stat, struct, sys
+args = sys.argv[1:]
+cut, end = args.index("--allow"), args.index("--")
+deny, allow, argv = set(args[:cut]), args[cut + 1:end], args[end + 1:]
+c = ctypes.CDLL(None, use_errno=True)
+L = ctypes.c_long
+RESOLVE_UNIX = 1 << 16
+
+def fail(call):
+    sys.exit("js: the jail cannot keep commands from the host's unix sockets: " + call + ": "
+             + os.strerror(ctypes.get_errno()) + " (it needs Landlock ABI 9 or later)")
+
+attr = struct.pack("=QQQ", RESOLVE_UNIX, 0, 1)
+ruleset = c.syscall(L(444), attr, L(len(attr)), L(0))
+if ruleset < 0:
+    fail("landlock_create_ruleset")
+
+def grant(path):
+    try:
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+    except OSError:
+        return
+    try:
+        if not stat.S_ISLNK(os.fstat(fd).st_mode):
+            c.syscall(L(445), L(ruleset), L(1), struct.pack("=Qi", RESOLVE_UNIX, fd), L(0))
+    finally:
+        os.close(fd)
+
+way = set()
+for path in deny:
+    while path != "/":
+        path = os.path.dirname(path)
+        way.add(path)
+for directory in way:
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        continue
+    for name in names:
+        path = os.path.join(directory, name)
+        if path not in way and path not in deny:
+            grant(path)
+for path in allow:
+    if path not in way:
+        grant(path)
+if c.prctl(38, L(1), L(0), L(0), L(0)) or c.syscall(L(446), L(ruleset), L(0)):
+    fail("landlock_restrict_self")
+os.close(ruleset)
+try:
+    os.execvp(argv[0], argv)
+except OSError as exc:
+    sys.stderr.write("js: " + argv[0] + ": " + exc.strerror + "\\n")
+    os._exit(127)
+"""
 
 
 class JailError(Exception):
@@ -584,7 +673,9 @@ class Jail:
         hidden tree or the host /tmp are bound back read-only. ``extra_ro``/``extra_rw`` bind
         more paths for this one command (the kernel's interpreter, its sockets).
         Each ``hide`` path (`JAIL_HIDE`) a bind would show is mounted empty
-        over it; what js binds inside one is bound again on top."""
+        over it; what js binds inside one is bound again on top. The command
+        runs under `_SOCKET_GUARD`, on js's own interpreter."""
+        extra_ro = (*extra_ro, Path(sys.executable), Path(sys.prefix), Path(sys.base_prefix))
         hidden = hidden_roots()
         home = paths.user_home()
         js_tmp = paths.tmp_root()
@@ -650,7 +741,25 @@ class Jail:
         if cwd is not None:
             out += ["--chdir", str(cwd)]
         prefix = _IGNORE_SIGINT if ignore_sigint else []
-        return [*prefix, *out, "--", *argv]
+        deny, allow = self._socket_paths(setting, extra_rw)
+        guard = [sys.executable, "-I", "-S", "-c", _SOCKET_GUARD, *deny, "--allow", *allow]
+        return [*prefix, *out, "--", *guard, "--", *argv]
+
+    def _socket_paths(self, setting: object, extra_rw: tuple[Path, ...]) -> tuple[list[str], list[str]]:
+        """The paths `_SOCKET_GUARD` denies and allows a jailed command to
+        connect beneath. Denied: each `DAEMON_SOCKETS` path that exists, and
+        each `JAIL_BIND` and /add bind but one that names a socket itself.
+        Allowed: DIR, the private /tmp and ~/.js/tmp where the jail shows
+        them, and ``extra_rw`` (the kernel's own sockets). Each is named as
+        the jail sees it: a rule holds an inode, so one on the private /tmp
+        would hold what is mounted under the jail's /tmp too."""
+        deny = [real_path(Path(name)) for name in DAEMON_SOCKETS if os.path.lexists(name)]
+        for bind in self.binds(setting):
+            if os.path.exists(bind.path) and not stat.S_ISSOCK(os.stat(bind.path).st_mode):
+                deny += [Path(os.path.abspath(bind.path)), real_path(bind.path)]
+        allow = [self.root, self.tmp if self.tmp_covered else Path("/tmp"), paths.tmp_root(),
+                 *(Path(p) for p in extra_rw)]
+        return [str(p) for p in dict.fromkeys(deny)], [str(p) for p in dict.fromkeys(allow)]
 
     def _mount_plan(self, hide: object, binds: list[Bind], candidates: list[Bind],
                     replaced: list[Path], network: set[Path] = frozenset()) -> tuple[list[str], list[Path]]:

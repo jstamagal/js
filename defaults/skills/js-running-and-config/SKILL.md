@@ -105,7 +105,10 @@ js -C ~/benchmarks/pelican/qwen3-27b -n -p "Draw a pelican on a bicycle as pelic
 - DIR becomes the cwd and is the only writable place besides the private
   `/tmp` (one per js process, **deleted at exit**). The system is
   read-only; `/home`, `/run/user`, network mounts, `~/.js`, `~/.ssh`,
-  `~/.gnupg`, `~/.aws` … are hidden. The network is on.
+  `~/.gnupg`, `~/.aws` … are hidden. The network is on. Connecting to the
+  docker, containerd, podman, libvirt, incus and lxd sockets, to a socket
+  inside a `JAIL_BIND` path, or to a host abstract socket (X11) is refused
+  (Landlock), and so is `sudo` (`no_new_privs`).
 - Settings, agents and `.env` come from **DIR's** project chain.
 - **`$JS_WORK` is invisible inside the jail.** Anything to keep must go in DIR.
 - More paths: `--extra 'JAIL_BIND=["~/.gitconfig","~/.config/git","~/.local/share/uv","~/.cache/uv:rw","~/inbox:rw"]'`.

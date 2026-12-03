@@ -885,6 +885,17 @@ see `<dir>`, and it puts the tools in a jail:
   removed when it exits. The network stays on. The command gets all of js's
   environment, provider keys included; with `PARANOID_MODE on` it gets only
   the names in `SHELL_ENV_KEEP`. `JAIL_ENV` applies on top in both modes.
+- No jailed command reaches a host daemon that would act for it outside the
+  jail. Each runs in a Landlock domain (Landlock ABI 9 or later; without it
+  `-C` refuses to start) that refuses connecting to the sockets of docker,
+  containerd, podman, libvirt, incus and lxd, to a unix socket inside a
+  `JAIL_BIND` or `/add` path made outside the jail (a bind that names a
+  socket itself keeps it), and to an abstract unix socket made outside the
+  jail, such as an X11 display. A socket in `<dir>` or the jail's `/tmp`, and
+  one a jailed command makes, stays reachable; so do other system sockets
+  (the system bus, nix, tailscale). bwrap's `no_new_privs` stops `sudo`,
+  `pkexec` and every setuid program. TCP listeners on the host stay
+  reachable, since the network is shared.
 - The file tools (`read`, `write`, `patch`, `remove`, `undo`, `fs_search`,
   `fetch file://` and `save=`, `browse` screenshots)
   refuse a path outside `<dir>` and the bound paths with one `ERROR` line. A
@@ -913,7 +924,7 @@ see `<dir>`, and it puts the tools in a jail:
 `-C` needs `bwrap` (bubblewrap). Without it, or when a startup self-test of the
 jail fails, js prints one line and exits; nothing runs unjailed. A missing or
 non-directory target, or `/`, is refused the same way. The jail keeps the
-agent's context clean; it is not a defence against a hostile model. For a plain
+agent's tools, and the model driving them, inside `<dir>`. For a plain
 working directory without a jail, `cd <dir> && js`.
 
 Under `-C` the system prompt's `envctx` line says `confined=<dir>` and adds a

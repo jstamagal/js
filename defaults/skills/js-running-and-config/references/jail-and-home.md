@@ -48,7 +48,21 @@ jail).
 | `JAIL_HIDE` entries | blanked even inside DIR or a bind |
 | `<home>/tmp` | the private js-tmp (not the real one) |
 | `<home>/var/sessions/<project>/<chat>/tool-results/` | read-only, so spilled results can be read |
-| network | **shared with the host** (no net unshare); no pid unshare either, so background servers outlive the command |
+| `DAEMON_SOCKETS` (`/run/docker.sock`, `/run/docker`, `/run/containerd`, `/run/podman`, `/run/libvirt`, `/run/incus`, incus/lxd `unix.socket`) | visible, but connect() is refused (EACCES), whatever DIR, `JAIL_BIND` and `JAIL_HIDE` say; a socket the daemon makes again later is refused too |
+| a unix socket inside a `JAIL_BIND` or `/add` path made outside the jail (e.g. `~/.cache/cua-driver/cua-driver.sock`) | connect() refused; the bind's files stay as given; a bind naming the socket itself keeps it |
+| abstract unix sockets made outside the jail (`@/tmp/.X11-unix/X0`, ICE) | connect() refused (EPERM) |
+| sockets in DIR, the jail's `/tmp`, the kernel's socket dir, ones a jailed command makes, other system sockets (system bus, nix, tailscale, journald) | reachable |
+| setuid programs (`sudo`, `pkexec`) | refused: bwrap sets `no_new_privs` |
+| network | **shared with the host** (no net unshare), so TCP listeners on the host are reachable; no pid unshare either, so background servers outlive the command |
+
+The socket rules are one Landlock domain per command (`js/jail.py`
+`_SOCKET_GUARD`, run on js's own interpreter inside bwrap after its mounts):
+`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` plus `LANDLOCK_ACCESS_FS_RESOLVE_UNIX`
+granted on every entry off the way to a denied path. It needs Landlock ABI 9;
+without it every jailed command, and so `js -C`'s self-test, fails with one
+line. Two jailed commands are two domains: a server one shell call starts on
+an abstract socket, or on a path socket inside a `JAIL_BIND` path, is not
+reachable from the next call; one in DIR or `/tmp` is.
 
 Environment inside the shell tool: with `PARANOID_MODE off` (the default)
 all of js's environment, provider keys and `JS_JAIL` included, plus

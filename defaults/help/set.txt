@@ -295,7 +295,9 @@ JAIL_BIND
     Under `js -C DIR`, more paths the jail shows: a JSON list of entries,
     absolute or starting with ~. "path" is read-only and "path:rw" read-
     write. A path that does not exist is skipped. Commands see each at its
-    real path; the file tools may read it, and write it when it is :rw.
+    real path; the file tools may read it, and write it when it is :rw. A
+    command may not connect to a unix socket inside an entry that a process
+    outside the jail made, unless the entry names that socket itself.
 
 JAIL_ENV
     Under `js -C DIR`, variables a jailed command gets from other variables

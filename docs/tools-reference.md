@@ -348,7 +348,11 @@ read-write at its real path, the system read-only, `/home`, the home,
 them (read-only) and the `JAIL_BIND` entries, the `JAIL_HIDE` paths empty
 whatever shows them, a `/tmp` and `~/.js/tmp` private
 to the js process (`PATH` directories under the host `/tmp` bound in read-only),
-the network shared, `--die-with-parent`. `kernel`,
+the network shared, `--die-with-parent`, and a Landlock domain
+(`jail._SOCKET_GUARD`) that refuses to connect the command to the daemon
+sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
+lxd), to unix sockets inside a `JAIL_BIND` or `/add` path, or to abstract
+unix sockets (X11), made outside the jail. `kernel`,
 `terminal_session` and the wiki converters run in the same jail. The file tools
 refuse paths outside DIR and the bound paths with one `ERROR` line.
 

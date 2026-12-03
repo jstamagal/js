@@ -247,10 +247,12 @@ own: how a turn ends belongs in the operator's prompt files.
 
 Before js-1g1.10 `-C` only `chdir`ed. On 2026-09-10 an audit turn "confined" with `-C
 /tmp` read `~/.zshrc` and sent four live API keys to a remote endpoint
-(commit `59bc8cb`); the fix only jailed the bench scripts. The goal here is
-not hostile-model security (that is `~/src/llmbench`'s job) but keeping the
-agent's context clean: no `find /` or `rg ~` sweeps through the operator's
-home.
+(commit `59bc8cb`); the fix only jailed the bench scripts. The goal was
+keeping the agent's context clean: no `find /` or `rg ~` sweeps through the
+operator's home. Since 2026-12-03 it is also that the model does not get out:
+a jailed command that reached docker's socket ran a root container on the
+host, so the jail now refuses connections to the sockets that let a command
+act outside it.
 
 - Every command tool (shell, kernel, terminal, toolbox) runs under
   bubblewrap. DIR is bound read-write at its real path and is the working
@@ -262,6 +264,10 @@ home.
   `~/.js/tmp`: private to the jail.
 - The network stays on. The tool environment is all of js's, provider keys
   included; with `PARANOID_MODE on` it is the `SHELL_ENV_KEEP` names.
+- A Landlock domain refuses connections to the sockets of daemons that act
+  for their caller outside the jail (docker, containerd, podman, libvirt,
+  incus, lxd, and any socket inside a `JAIL_BIND` path) and to abstract
+  sockets made outside the jail (X11); `no_new_privs` stops sudo.
 - read / write / patch / remove / fs_search resolve paths and refuse anything
   outside DIR (and the bound paths) with one line.
 - Subagents inherit the jail. No bwrap on the box: js refuses `-C` with one
