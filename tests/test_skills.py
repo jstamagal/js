@@ -342,20 +342,7 @@ def test_repl_assembly_supplies_the_skill_invocation_command(tmp_path, monkeypat
     assert "user-only body" in message
 
 
-_BUILTIN_NINE = {
-    "code-review",
-    "codebase-design",
-    "diagnosing-bugs",
-    "grill-me",
-    "grilling",
-    "handoff",
-    "improve-codebase-architecture",
-    "wait-what",
-    "wayfinder",
-}
-
-
-# The skills written in this repository about js itself; they have no upstream.
+# The built-in skills: the ones written in this repository about js itself.
 _JS_SKILLS = {
     "js-agents-and-prompts", "js-models-and-providers", "js-repl-screen", "js-repo-orientation",
     "js-running-and-config", "js-runtime-loop", "js-sessions-and-history", "js-tools",
@@ -366,22 +353,18 @@ def test_fresh_install_lists_the_builtin_skills(tmp_path):
     catalog = discover_skills(tmp_path / "project")
 
     builtin = {skill.name for skill in catalog.skills if skill.source == "builtin"}
-    assert builtin == _BUILTIN_NINE | _JS_SKILLS
-    assert catalog.get("grill-me").model_invocable is False
-    assert catalog.get("grilling").model_invocable is True
-    # grill-me is an alias that sends the model to grilling.
-    assert "grilling" in catalog.load("grill-me", user=True)
+    assert builtin == _JS_SKILLS
 
 
 def test_user_skill_shadows_builtin_of_same_name(tmp_path):
     global_dir = tmp_path / "global"
-    mine = _write(global_dir / "grilling" / "SKILL.md", "my grilling")
+    mine = _write(global_dir / "js-tools" / "SKILL.md", "my js-tools")
 
     catalog = discover_skills(tmp_path / "project", global_dir=global_dir)
 
-    assert catalog.get("grilling").source == "global"
-    assert catalog.get("grilling").path == mine
-    assert catalog.load("grilling") == "my grilling"
+    assert catalog.get("js-tools").source == "global"
+    assert catalog.get("js-tools").path == mine
+    assert catalog.load("js-tools") == "my js-tools"
 
 
 def test_each_vendored_skill_names_its_upstream_source():

@@ -23,15 +23,9 @@ reference implementation, not as the target.
 
 `defaults/skills/<name>/SKILL.md` ships in the package (`pyproject.toml`
 package-data) and is the lowest layer, so a global or project skill with the
-same name shadows it. The set is vendored from github.com/mattpocock/skills:
-grilling, grill-me, wait-what, diagnosing-bugs, code-review, codebase-design,
-improve-codebase-architecture, handoff, wayfinder. The copies are curated, not
-tracked: each `SKILL.md` frontmatter carries a `SOURCE:` line with the upstream
-URL, commit, and path, and `just skills-diff [upstream]` (default
-`~/matt-skills`) prints what changed upstream in each path since that commit.
-The vendored copies leave out upstream's `agents/openai.yaml`. Local edits:
-code-review and wayfinder name GitHub issues via `gh` as the tracker in place
-of upstream's `/setup-matt-pocock-skills` line.
+same name shadows it. The built-in set is only the `js-*` skills, written in
+this repository about js itself. Third-party skills are not shipped; install
+them into `~/.js/lib/skills` (or a project's `.js/lib/skills`).
 
 ## The spec (agentskills.io)
 
