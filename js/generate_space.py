@@ -11,10 +11,13 @@ from .generate_files import Asset, checked, download
 from .generate_request import Request, add, merge
 
 TURBO_SPACE = "minimaxai/minimax-h3-turbo-lora"
+MUSIC3_SPACE = "minimaxai/minimax-music3"
 
 
 def function_name(a):
     default = "output_video" if a.space.lower() == TURBO_SPACE else "generate"
+    if a.space.lower() == MUSIC3_SPACE and a.kind == "music":
+        default = "studio_generate"
     return (a.api_name or default).lstrip("/")
 
 
@@ -41,8 +44,9 @@ class SpaceRequest(Request):
 def prepare(a, fmt):
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", a.space) or any(s in {".", ".."} for s in a.space.split("/")):
         raise ValueError("--space expects owner/name")
-    if a.kind not in {"image", "video"}:
-        raise ValueError("--space supports image and video generation")
+    music3 = a.space.lower() == MUSIC3_SPACE and a.kind == "music"
+    if a.kind not in {"image", "video"} and not music3:
+        raise ValueError("--space supports image, video and MiniMax-Music3 music generation")
     name = function_name(a)
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("invalid Space --api-name")
@@ -50,6 +54,15 @@ def prepare(a, fmt):
     if a.resume:
         return SpaceRequest(root + "/call/" + name + "/" + quote(a.resume, safe=""), method="GET")
     req = SpaceRequest(root + "/call/v2/" + name)
+    if music3:
+        if fmt != "wav" and not a.submit_only:
+            raise ValueError("MiniMax-Music3 returns WAV; use -o TRACK.wav")
+        state = {"mode": "studio", "description": a.prompt, "global_meta": a.prompt,
+                 "vocals": "Instrumental, no vocals." if a.instrumental else "", "arrangement": "",
+                 "lyrics": "[instrumental]" if a.instrumental else a.lyrics or "", "instrumental": a.instrumental}
+        add(req.fields, state=state, duration=a.duration)
+        merge(req.fields, a.params)
+        return req
     # The H3 image Space accepts an ordered Gradio gallery. Its video Space
     # names the two pinned file inputs image_path and last_image_path.
     add(req.fields, prompt=a.prompt, aspect=a.aspect_ratio, resolution=a.resolution, duration=a.duration,
@@ -145,7 +158,12 @@ def execute(client, req, a):
                 if event == "error":
                     raise ValueError(f"Space event {job} failed: {data}")
                 if event == "complete":
-                    urls = list(artifacts(json.loads(data)))
+                    items = json.loads(data)
+                    # Music3 publishes the same recording in its preview player
+                    # and in the third (downloadable WAV) component.
+                    if a.space.lower() == MUSIC3_SPACE and name in {"simple_generate", "studio_generate"}:
+                        items = items[2]
+                    urls = list(artifacts(items))
                     if not urls:
                         raise ValueError(f"Space event {job} returned no downloadable media")
                     return [download(client, u, response, headers) for u in urls]

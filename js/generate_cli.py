@@ -73,8 +73,8 @@ def parser():
     option(vid, {"i2v", "r2v"}, "--keyframe", action="append", metavar="SEC=FILE")
     option(vid, VIDEO, "--audio", action=argparse.BooleanOptionalAction, default=None)
     option(vid, VIDEO | {"music", "sfx"}, "--duration", type=float, metavar="SEC")
-    option(vid, VIDEO | IMAGES, "--submit-only", action="store_true", help=msgs.GENERATE_SUBMIT_ONLY.words())
-    option(vid, VIDEO | IMAGES, "--resume", metavar="ID", help=msgs.GENERATE_RESUME.words())
+    option(vid, VIDEO | IMAGES | {"music"}, "--submit-only", action="store_true", help=msgs.GENERATE_SUBMIT_ONLY.words())
+    option(vid, VIDEO | IMAGES | {"music"}, "--resume", metavar="ID", help=msgs.GENERATE_RESUME.words())
     snd = p.add_argument_group("speech, music and effects")
     for flag in ["--audio-file", "--timestamps", "--diarize"]:
         option(snd, {"stt"}, flag, **({} if flag == "--audio-file" else {"action": "store_true"}))
@@ -191,6 +191,10 @@ def run(a, values=None):
         raise ValueError("--submit-only requires a Space or video endpoint")
     if a.submit_only and (a.output or a.format):
         raise ValueError("select output options when retrieving the job with --resume")
+    if a.resume and a.kind == "music" and not a.space:
+        raise ValueError("music job retrieval requires --space")
+    if (a.space or "").lower() == generate_space.MUSIC3_SPACE and a.kind == "music" and not a.format and (not a.output or str(a.output) == "-"):
+        a.format = "wav"
     fmt, outputs = generate_files.destinations(a)
     if a.space:
         target = "hf.space/" + a.space

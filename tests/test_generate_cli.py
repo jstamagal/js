@@ -204,6 +204,32 @@ def test_video_submit_resume_and_cross_origin_download(monkeypatch, tmp_path, ca
     assert seen[-2:] == [("GET", "/v1/videos/job1"), ("GET", "/clip.mp4")]
 
 
+def test_music3_uses_the_wav_not_its_duplicate_player_preview(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    mock_dns(monkeypatch, {"cdn": "192.0.0.9"})
+    posts = []
+
+    def handler(req):
+        if req.url.host == "huggingface.co":
+            return httpx.Response(200, json={"host": "https://demo.hf.space"})
+        if req.headers["host"] == "cdn":
+            assert req.url.path == "/track.wav"
+            return httpx.Response(200, content=b"RIFFmusic")
+        if req.method == "POST":
+            assert req.url.path.endswith("/call/v2/studio_generate")
+            posts.append(json.loads(req.content))
+            return httpx.Response(200, json={"event_id": "abc"})
+        return httpx.Response(200, text='event: complete\ndata: [{"url":"https://cdn/player"},"done",{"url":"https://cdn/track.wav"},7]\n\n')
+
+    mock_http(monkeypatch, handler)
+    args = ["--space", "MiniMaxAI/MiniMax-Music3", "--music"]
+    assert run(*args, "--instrumental", "--duration", "32", "-p", "sax") == 0
+    assert posts[0]["state"]["lyrics"] == "[instrumental]" and posts[0]["duration"] == 32
+    assert Path("out.wav").read_bytes() == b"RIFFmusic"
+    assert run(*args, "--resume", "abc", "-o", "again.wav") == 0
+    assert len(posts) == 1 and Path("again.wav").read_bytes() == b"RIFFmusic"
+
+
 def test_space_submission_upload_resume_and_token(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HF_TOKEN", "hf_test")
