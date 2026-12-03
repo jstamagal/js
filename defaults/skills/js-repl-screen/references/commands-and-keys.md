@@ -136,8 +136,9 @@ Defaults:
 | `c-l` | `redraw` | `renderer.clear()` |
 | `pageup` / `pagedown` | `scroll_up` / `scroll_down` | the current window, by its height − 2 |
 | `tab` | `complete` | |
-| `c-w 1`…`c-w 9` | `window_1`…`window_9` | show window N; Ctrl-W + another key stays delete-word |
-| `c-w n` `p` `b` `h` `k` | `window_next` `window_previous` `window_back` `window_hide` `window_kill` | |
+| `c-w 1`…`c-w 9` | `window_1`…`window_9` | show window N |
+| `c-w w` / `c-w c-w` | `window_focus_next` | focus the next visible pane in screen order, wrapping to the top |
+| `c-w n` `p` `b` `h` `k` | `window_next` `window_previous` `window_back` `window_hide` `window_kill` | next and previous cycle by number, including hidden windows |
 
 Some bindings sit outside the keymap. They are merged after the screen's own, so they win a shared key:
 - `Keys.BracketedPaste` (`pastes.key_bindings`);

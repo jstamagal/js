@@ -16,8 +16,9 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
-from repl_driver import run_async
-from test_subagent_windows import _settle, _text, _until
+from repl_driver import repl_state, run_async
+from test_subagent_windows import _settle, _text, _until, _worker
+from turn_driver import reply
 
 from js import (
     agents_view,
@@ -25,8 +26,10 @@ from js import (
     fset,
     keys,
     messages as msgs,
+    repl,
     repl_commands,
     repl_window_commands,
+    runtime,
     screen,
     screen_scrollback,
     session_store,
@@ -34,6 +37,7 @@ from js import (
     subagent_windows,
 )
 from js.config import from_env
+from js.memory import load_messages
 from js.toolkit import ToolContext, subagents, task_jobs, task_tree
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
@@ -371,6 +375,98 @@ def test_a_window_watched_as_its_agent_ends_closes_when_left_and_reopens(monkeyp
     _repl(monkeypatch, tmp_path, script, child)
 
 
+def test_window_lifecycle_draws_once_per_destination_in_a_real_split(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JS_MODEL", "offline")
+    monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
+    _worker(tmp_path)
+    parent = tmp_path / ".js" / "etc" / "agents" / "defaultagent"
+    parent.mkdir(parents=True)
+    (parent / "agent.yaml").write_text("tools: [task:eager]\n")
+    (parent / "01-prompt.md").write_text("Fixture parent\n")
+    cfg = from_env()
+    state, spec = repl_state(cfg)
+    session = repl.Repl(cfg, state, spec)
+    calls: list[str] = []
+
+    async def model(**kwargs):
+        message = kwargs["messages"][-1]
+        if message.role == "tool":
+            calls.append("tool result")
+        else:
+            calls.append("".join(part.text for part in message.parts if part.kind == "text"))
+        if calls[-1] == "delegate":
+            return reply(("worker-call", "task", '{"agent_id":"worker","tasks":["model work"]}'))
+        kwargs["on_text"]("offline answer")
+        return reply(text="offline answer")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+
+    def counts(text, name):
+        rows = [row for row in text.splitlines() if f"Subagent {name} " in row]
+        return sum(" started:" in row for row in rows), sum(" ok:" in row for row in rows)
+
+    def frame(app):
+        data = app.renderer.last_rendered_screen.data_buffer
+        return "\n".join("".join(row[x].char for x in sorted(row)) for _, row in sorted(data.items()))
+
+    async def drive():
+        with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+            ready = asyncio.Event()
+
+            def build_screen(**kwargs):
+                nonlocal app, windows
+                windows = kwargs["windows"]
+                app, scrollback = screen.build_app(**kwargs)
+                app.after_render += lambda _: ready.set()
+                return app, scrollback
+
+            app = windows = None
+            task = asyncio.create_task(session.run(build_screen))
+            try:
+                await _until(ready.is_set)
+                pipe.send_text("/window new agent subagents/worker\r")
+                await _until(lambda: windows.visible == [1, 2])
+                typed = windows.view(2).owner
+                pipe.send_text("typed work\r")
+                await _until(typed.ended_here)
+                await _until(lambda: " ok: typed work" in frame(app))
+                assert counts(frame(app), typed.who()) == (1, 1)
+                assert counts(_text(typed.scrollback), typed.who()) == (1, 1)
+                assert counts(_text(windows.main.scrollback), typed.who()) == (0, 0)
+                assert calls == ["typed work"]
+
+                pipe.send_text("\x171delegate\r")
+                await _until(lambda: windows.view(3) and windows.view(3).owner.ended_here())
+                assert windows.visible == [1, 2]
+                worker = windows.view(3).owner
+                await _until(lambda: counts(frame(app), worker.who()) == (1, 1))
+                assert counts(_text(windows.main.scrollback), worker.who()) == (1, 1)
+                painted = app.render_counter
+                pipe.send_text("\x173")
+                await _until(lambda: windows.visible == [3, 2] and app.render_counter > painted)
+                assert counts(frame(app), worker.who()) == (1, 1)
+                assert counts(_text(worker.scrollback), worker.who()) == (1, 1)
+                # The parent's tool round and background-result reminder can
+                # also call the model; each submitted prompt must reach it once.
+                assert [call for call in calls if call in {"typed work", "delegate", "model work"}] == [
+                    "typed work", "delegate", "model work",
+                ]
+
+                for owner, prompt in ((typed, "typed work"), (worker, "model work")):
+                    records = load_messages(Path(owner.launch["session_file"]))
+                    assert [row["content"] for row in records if row.get("role") == "user"] == [prompt]
+                log = Path(cfg.session_file).with_name("screen.log").read_text()
+                assert counts(log, worker.who()) == (1, 1)
+                assert counts(log, typed.who()) == (0, 0)
+            finally:
+                if app is not None and app.is_running:
+                    app.exit()
+                await task
+
+    asyncio.run(drive())
+
+
 def test_window_keys_lists_every_window_key_as_bound_and_every_op():
     keymap, errors = keys.parse("bind c-w x window_next\nunbind c-w u\n", "/k")
     assert errors == []
@@ -463,6 +559,47 @@ def test_the_active_and_up_keys_move_between_windows():
     assert windows.current == 3
     _drive(["\x17u"], windows)
     assert windows.current == 2
+
+
+def test_split_focus_keys_follow_screen_order_and_respect_explicit_bindings():
+    async def drive(keymap, steps):
+        with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+            owner = _subagent_windows()
+            windows = owner.windows
+            hidden, _ = _launch(owner, "hidden-worker")
+            windows.show(windows.open().number)
+            windows.switch(1)
+            windows.show(windows.open().number)
+            assert windows.visible == [1, 4, 3]
+            app, _ = screen.build_app(
+                prompt="> ", history=InMemoryHistory(), completer=None,
+                on_line=None, on_interrupt=lambda: None, on_eof=lambda: None, windows=windows, keymap=keymap,
+            )
+            ready = asyncio.Event()
+            task = asyncio.create_task(app.run_async(pre_run=ready.set))
+            try:
+                await _until(ready.is_set)
+                for chord, focus, visible in steps:
+                    pipe.send_text(chord)
+                    await _until(lambda: windows.current == focus)
+                    assert windows.visible == visible
+                assert hidden.is_open()
+            finally:
+                app.exit()
+                await task
+
+    split = [1, 4, 3]
+    asyncio.run(drive(keys.default_keymap(), [
+        ("\x17w", 3, split), ("\x17w", 1, split), ("\x17\x17", 4, split),
+        ("\x17p", 3, split), ("\x17n", 4, split), ("\x17b", 3, split), ("\x172", 2, [1, 4, 2]),
+        ("\x17n", 3, split), ("\x17p", 2, [1, 4, 2]),
+    ]))
+    keymap, errors = keys.parse("bind c-w w window_1\nbind c-w c-w window_3\n", "/k")
+    assert not errors
+    asyncio.run(drive(keymap, [("\x17w", 1, split), ("\x17\x17", 3, split)]))
+
+    _, buffer = _drive(["one two\x17\x17x"], screen.Windows())
+    assert buffer == "x"
 
 
 def _numbers(text: str) -> set[int]:

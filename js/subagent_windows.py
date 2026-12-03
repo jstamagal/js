@@ -43,7 +43,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from . import fset, messages as msgs, runtime, screen, screen_scrollback, status_bar
+from . import fset, messages as msgs, output, runtime, screen, screen_scrollback, status_bar
 from .toolkit import subagents, task_jobs
 
 # What a window's run ended as: subagent_end's outcomes.
@@ -155,6 +155,12 @@ class SubagentWindow(_Launched):
                 yield
         finally:
             _running_in.reset(token)
+
+    def notice(self, telemetry: Any, event: output.OutputEvent) -> None:
+        """Draw a lifecycle notice here unless the caller already drew it here."""
+        if screen.writing_to.get() is not self.scrollback:
+            with self.writing():
+                output.sink_of(telemetry).emit(event)
 
     def running(self, context: Any, task: str = "") -> None:
         """The subagent's task, the current one, has started in the window
