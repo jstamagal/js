@@ -50,13 +50,13 @@ def prepare(a, fmt):
     name = function_name(a)
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("invalid Space --api-name")
+    if music3 and fmt != "wav" and not a.submit_only:
+        raise ValueError("MiniMax-Music3 returns WAV; use -o TRACK.wav")
     root = "/gradio_api"
     if a.resume:
         return SpaceRequest(root + "/call/" + name + "/" + quote(a.resume, safe=""), method="GET")
     req = SpaceRequest(root + "/call/v2/" + name)
     if music3:
-        if fmt != "wav" and not a.submit_only:
-            raise ValueError("MiniMax-Music3 returns WAV; use -o TRACK.wav")
         state = {"mode": "studio", "description": a.prompt, "global_meta": a.prompt,
                  "vocals": "Instrumental, no vocals." if a.instrumental else "", "arrangement": "",
                  "lyrics": "[instrumental]" if a.instrumental else a.lyrics or "", "instrumental": a.instrumental}
