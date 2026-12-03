@@ -186,7 +186,11 @@ def route(cfg: Any, model: str | None, *, from_stamp: bool = False,
         env=os.environ,
         explicit_model=True,
         prefix_overrides_provider=use_stamped_provider or not getattr(cfg, "explicit_provider", False),
-        parse_prefix=(not literal_model or use_stamped_provider) and not getattr(cfg, "literal_model", False),
+        # `cfg.literal_model` says cfg.model is already the downstream id. It
+        # covers that one model only: another model named on the same config
+        # (a subagent's agent.yaml `model:`, on a resumed session) is parsed.
+        parse_prefix=(not literal_model or use_stamped_provider)
+        and not (getattr(cfg, "literal_model", False) and model == cfg.model),
     ))
 
 

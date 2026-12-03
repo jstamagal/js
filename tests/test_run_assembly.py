@@ -209,3 +209,21 @@ def test_manifest_aliases_reject_duplicate_public_names(tmp_path):
                             "aliases: {read: lookup, fs_search: LOOKUP}\n")
     with pytest.raises(run_assembly.RunNotSettled):
         run_assembly.settle(_cfg(tmp_path, save_session=False))
+
+
+def test_a_literal_config_still_parses_another_models_provider_prefix(tmp_path):
+    """A resumed session's config is literal for its own model. A subagent's
+    agent.yaml `model:` routed on that config keeps its provider prefix parsed,
+    not sent whole to the endpoint."""
+    from dataclasses import replace
+
+    _agent(tmp_path, "seat", "tools: []\n")
+    cfg = run_assembly.settle(_cfg(tmp_path, save_session=False), model="testes/vendor/own").config
+    literal = replace(cfg, literal_model=True)
+    assert (literal.provider_id, literal.model) == ("testes", "vendor/own")
+
+    other = run_assembly.route(literal, "testes/b")
+    assert (other.provider_id, other.model) == ("testes", "b")
+
+    same = run_assembly.route(literal, literal.model)
+    assert (same.provider_id, same.model) == ("testes", "vendor/own")
