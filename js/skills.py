@@ -179,14 +179,12 @@ class SkillCatalog:
         *,
         builtin_dir: Path | None = None,
         global_dir: Path | None = None,
-        user_dir: Path | None = None,
         disabled: Iterable[str] = (),
     ) -> SkillCatalog:
         return discover_skills(
             project_dir,
             builtin_dir=builtin_dir,
             global_dir=global_dir,
-            user_dir=user_dir,
             disabled=disabled,
         )
 
@@ -369,7 +367,6 @@ def discover_skills(
     *,
     builtin_dir: Path | None = None,
     global_dir: Path | None = None,
-    user_dir: Path | None = None,
     disabled: Iterable[str] = (),
 ) -> SkillCatalog:
     """Index built-in, global, and project skills without retaining their bodies.
@@ -383,50 +380,32 @@ def discover_skills(
         return SkillCatalog()
     builtin_root = builtin_dir or BUILTIN_SKILLS_DIR
     global_root = global_dir or paths.global_skills_dir()
-    user_root = user_dir or paths.shared_skills_dir()
-    # Within a scope the cross-client dir (.agents/skills) is scanned first and
-    # the js-native dir last, so native wins a name collision — with a warning,
-    # because two same-named skills in one scope is ambiguity, not layering.
     # Each directory from the project root down to project_dir is a layer of
     # its own, so a nearer skill shadows a farther one of the same name. A
-    # project root that resolves to a global root is skipped, so its skills
+    # project root that resolves to the global root is skipped, so its skills
     # keep the global label.
-    project_layers = tuple(
-        ("project", roots) for roots in (
-            tuple(root for root in layer
-                  if not any(_same_file(root, global_dir) for global_dir in (user_root, global_root)))
-            for layer in paths.project_skill_dirs(project_dir))
-        if roots)
     layers = (
-        ("builtin", (builtin_root,)),
-        *((("global", (user_root, global_root)),) if paths.uses_home(project_dir) else ()),
-        *project_layers,
+        ("builtin", builtin_root),
+        *((("global", global_root),) if paths.uses_home(project_dir) else ()),
+        *(("project", root) for root in paths.project_skill_dirs(project_dir)
+          if not _same_file(root, global_root)),
     )
     selected: dict[str, _SkillRecord] = {}
-    for source, roots in layers:
+    for source, root in layers:
         layer_records: dict[str, _SkillRecord] = {}
-        for root in roots:
-            root_records: dict[str, _SkillRecord] = {}
-            for path in _skill_paths(root):
-                try:
-                    record = _indexed(path, source)
-                except (ValueError, OSError) as exc:
-                    _warn_once(msgs.SKILL_SKIPPED.said(path=path, error=exc))
-                    continue
-                key = record.metadata.name.casefold()
-                prior = root_records.get(key)
-                if prior is not None:
-                    _warn_once(msgs.SKILL_DUPLICATE.said(
-                        path=path, name=record.metadata.name, root=root, prior=prior.metadata.path))
-                    continue
-                root_records[key] = record
-            for key, record in root_records.items():
-                prior = layer_records.get(key)
-                # A dir symlinked into both roots is one skill, not a collision.
-                if prior is not None and not _same_file(prior.metadata.path, record.metadata.path):
-                    _warn_once(msgs.SKILL_OVERRIDES.said(
-                        name=record.metadata.name, path=record.metadata.path, prior=prior.metadata.path))
-            layer_records.update(root_records)
+        for path in _skill_paths(root):
+            try:
+                record = _indexed(path, source)
+            except (ValueError, OSError) as exc:
+                _warn_once(msgs.SKILL_SKIPPED.said(path=path, error=exc))
+                continue
+            key = record.metadata.name.casefold()
+            prior = layer_records.get(key)
+            if prior is not None:
+                _warn_once(msgs.SKILL_DUPLICATE.said(
+                    path=path, name=record.metadata.name, root=root, prior=prior.metadata.path))
+                continue
+            layer_records[key] = record
         selected.update(layer_records)
     for name in disabled:
         selected.pop(name.casefold(), None)

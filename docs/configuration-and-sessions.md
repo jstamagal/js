@@ -10,10 +10,8 @@ commands; `%%JS_HOME%%` is the same value during prompt expansion.
 
 Each selected profile owns its config, agents, themes, skills, snippets,
 commands, sessions, credentials, logs, state, cache, work and tmp. A separate
-profile does not run migration from the operator's legacy locations or load
-the operator's `~/.agents/skills`. Its corresponding cross-client skill root
-is `<home>/.agents/skills`. Project `.js/` and `.agents/skills` layers still
-apply; starting in the operator's home uses the selected profile for those
+profile does not run migration from the operator's legacy locations. Project
+`.js/` layers still apply; starting in the operator's home uses the selected profile for those
 home-level layers. Session start records include `home`, and Continue hints
 carry `--home` for a separate profile.
 
@@ -49,7 +47,7 @@ layer only, so a repository rooted at `$HOME` reads `~/.js` once.
 
 A `.isolate` file in a directory, or in its `.js/`, is a border: no layer
 above it is read. `~/.js` and every project `.js/` farther up are skipped for
-settings, presets, agents, skills (`~/.agents/skills` included), commands,
+settings, presets, agents, skills, commands,
 toolbox, `tools.yaml` and instruction files, and so are the instruction files
 of the directories above. The marked directory's `.js/` and every chain layer
 below it stack as usual, over stock. js only reads markers; you `touch` and

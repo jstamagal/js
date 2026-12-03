@@ -25,7 +25,6 @@ def _catalog(tmp_path: Path, package: Path, global_dir: Path) -> SkillCatalog:
         tmp_path,
         builtin_dir=package,
         global_dir=global_dir,
-        user_dir=tmp_path / "user-agents-skills",
     )
 
 
@@ -107,15 +106,9 @@ def test_skill_catalog_scans_every_layer_for_skill_dirs(tmp_path):
     global_dir = tmp_path / "global"
     project = tmp_path / "project"
     (project / ".git").mkdir(parents=True)
-    user_dir = project / "user-agents-skills"
     expected = {
         "package-dir": _write(package / "package-dir" / "SKILL.md", "package dir"),
         "global-skill": _write(global_dir / "global-skill" / "SKILL.md", "global skill"),
-        "user-skill": _write(user_dir / "user-skill" / "SKILL.md", "user skill"),
-        "project-agents": _write(
-            project / ".agents" / "skills" / "project-agents" / "SKILL.md",
-            "project agents",
-        ),
         "project-native": _write(
             project / ".js" / "lib" / "skills" / "project-native" / "SKILL.md",
             "project native",
@@ -123,26 +116,23 @@ def test_skill_catalog_scans_every_layer_for_skill_dirs(tmp_path):
     }
     # Not skills: loose .md files and README-only dirs are ignored — the Agent
     # Skills format is a directory holding SKILL.md, nothing else counts.
-    _write(project / ".agents" / "skills" / "loose-note.md", "loose note")
-    _write(project / ".agents" / "skills" / "readme-only" / "README.md", "readme")
+    _write(project / ".js" / "lib" / "skills" / "loose-note.md", "loose note")
+    _write(project / ".js" / "lib" / "skills" / "readme-only" / "README.md", "readme")
+    # Not js's: the cross-client .agents/skills belongs to other harnesses.
+    _write(project / ".agents" / "skills" / "project-agents" / "SKILL.md", "project agents")
 
     catalog = _catalog(project, package, global_dir)
 
     assert {item.name: item.path for item in catalog.skills} == expected
 
 
-def test_project_beats_global_beats_package_and_native_beats_agents_with_warning(
-    tmp_path, capsys
-):
+def test_project_beats_global_beats_package(tmp_path):
     package = tmp_path / "package"
     global_dir = tmp_path / "global"
     project = tmp_path / "project"
     (project / ".git").mkdir(parents=True)
-    user_dir = project / "user-agents-skills"
     _write(package / "same" / "SKILL.md", "package")
     _write(global_dir / "same" / "SKILL.md", "global")
-    _write(user_dir / "same" / "SKILL.md", "user")
-    shadowed = _write(project / ".agents" / "skills" / "same" / "SKILL.md", "agents project")
     winning_path = _write(project / ".js" / "lib" / "skills" / "same" / "SKILL.md", "project")
 
     catalog = _catalog(project, package, global_dir)
@@ -150,7 +140,6 @@ def test_project_beats_global_beats_package_and_native_beats_agents_with_warning
     assert catalog.lookup("same").source == "project"
     assert catalog.lookup("same").path == winning_path
     assert catalog.load("same") == "project"
-    assert str(shadowed) in capsys.readouterr().err
 
 
 def test_metadata_is_derived_and_bounded(tmp_path):
@@ -395,25 +384,6 @@ def test_user_skill_shadows_builtin_of_same_name(tmp_path):
     assert catalog.load("grilling") == "my grilling"
 
 
-def test_skill_symlinked_into_both_global_roots_is_not_reported_as_a_collision(tmp_path, capsys):
-    shared = tmp_path / "shared"
-    native = tmp_path / "native"
-    _write(shared / "linked-skill-7c1" / "SKILL.md", "linked body")
-    _write(shared / "copied-skill-7c1" / "SKILL.md", "shared copy")
-    native.mkdir()
-    (native / "linked-skill-7c1").symlink_to(shared / "linked-skill-7c1", target_is_directory=True)
-    copied = _write(native / "copied-skill-7c1" / "SKILL.md", "native copy")
-
-    catalog = discover_skills(tmp_path / "project", builtin_dir=tmp_path / "none",
-                              global_dir=native, user_dir=shared)
-
-    err = capsys.readouterr().err
-    assert catalog.load("linked-skill-7c1") == "linked body"
-    assert "linked-skill-7c1" not in err
-    assert catalog.get("copied-skill-7c1").path == copied
-    assert str(shared / "copied-skill-7c1" / "SKILL.md") in err
-
-
 def test_each_vendored_skill_names_its_upstream_source():
     from js.skills import BUILTIN_SKILLS_DIR
 
@@ -442,16 +412,10 @@ def test_malformed_skill_warns_on_one_line_once(tmp_path, capsys):
     assert str(bad) in lines[0]
 
 
-def test_project_dirs_that_are_the_global_dirs_keep_the_global_label(tmp_path):
-    # Run from home: project_dir/.agents/skills is the shared global root and
-    # project_dir/.js/lib/skills is the js global root.
-    home = tmp_path / "home"
-    _write(home / ".agents" / "skills" / "shared" / "SKILL.md", "---\ndescription: Shared skill\n---\nBody\n")
-    _write(home / ".js" / "lib" / "skills" / "native" / "SKILL.md", "---\ndescription: Native skill\n---\nBody\n")
-    catalog = discover_skills(
-        home,
-        builtin_dir=tmp_path / "package",
-        global_dir=home / ".js" / "lib" / "skills",
-        user_dir=home / ".agents" / "skills",
-    )
-    assert {skill.name: skill.source for skill in catalog.skills} == {"shared": "global", "native": "global"}
+def test_run_from_home_reads_only_the_js_global_dir(tmp_path):
+    # The conftest's HOME is tmp_path: its .js/lib/skills is the global root,
+    # and its .agents/skills belongs to other harnesses.
+    _write(tmp_path / ".agents" / "skills" / "shared" / "SKILL.md", "---\ndescription: Shared skill\n---\nBody\n")
+    _write(tmp_path / ".js" / "lib" / "skills" / "native" / "SKILL.md", "---\ndescription: Native skill\n---\nBody\n")
+    catalog = discover_skills(tmp_path, builtin_dir=tmp_path / "package")
+    assert {skill.name: skill.source for skill in catalog.skills} == {"native": "global"}

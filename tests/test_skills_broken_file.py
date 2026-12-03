@@ -24,7 +24,7 @@ def test_dangling_symlink_skill_is_skipped(tmp_path):
     bad = root / "dangling" / "SKILL.md"
     bad.parent.mkdir(parents=True)
     bad.symlink_to(tmp_path / "no-such-target")
-    catalog = discover_skills(tmp_path, builtin_dir=root, global_dir=tmp_path / "none", user_dir=tmp_path / "none2")
+    catalog = discover_skills(tmp_path, builtin_dir=root, global_dir=tmp_path / "none")
     assert [r.name for r in catalog.skills] == ["ok"]
 
 
@@ -32,7 +32,7 @@ def test_directory_as_skill_md_is_skipped(tmp_path):
     root = tmp_path / "skills"
     _skill(root, "good")
     (root / "isdir" / "SKILL.md").mkdir(parents=True)
-    catalog = discover_skills(tmp_path, builtin_dir=root, global_dir=tmp_path / "none", user_dir=tmp_path / "none2")
+    catalog = discover_skills(tmp_path, builtin_dir=root, global_dir=tmp_path / "none")
     assert [r.name for r in catalog.skills] == ["ok"]
 
 
@@ -42,7 +42,7 @@ def test_unreadable_skill_md_is_skipped(tmp_path):
     bad = _skill(root, "dark", "---\nname: dark\ndescription: d\n---\nx\n")
     os.chmod(bad, 0o000)
     try:
-        catalog = discover_skills(tmp_path, builtin_dir=root, global_dir=tmp_path / "none", user_dir=tmp_path / "none2")
+        catalog = discover_skills(tmp_path, builtin_dir=root, global_dir=tmp_path / "none")
     finally:
         os.chmod(bad, 0o644)
     assert [r.name for r in catalog.skills] == ["ok"]

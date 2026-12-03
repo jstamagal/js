@@ -13,7 +13,7 @@ from js import settings, skill_picker
 def test_skill_picker_accepts_context_keymaps(tmp_path):
     from js import skills
 
-    root = tmp_path / ".agents" / "skills" / "alpha"
+    root = tmp_path / ".js" / "lib" / "skills" / "alpha"
     root.mkdir(parents=True)
     (root / "SKILL.md").write_text("instructions")
     state = skill_picker.SkillPicker(skills.discover_skills(tmp_path).skills,
