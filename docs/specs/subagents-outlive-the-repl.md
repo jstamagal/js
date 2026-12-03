@@ -21,8 +21,7 @@ with them.
 
 ## Behaviour to deliver
 
-1. **Own process.** Each subagent started by `task` (and by the agent-named
-   tools) runs as a separate js process with its own session directory, as it
+1. **Own process.** Each subagent started by `task` runs as a separate js process with its own session directory, as it
    has today under `<chat>/agents/<name>-NN/`.
 2. **Survives its parent.** Quitting, restarting or crashing the parent does
    not stop it. It finishes its task and writes its result where the parent

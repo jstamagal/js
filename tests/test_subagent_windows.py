@@ -42,7 +42,7 @@ async def _settle() -> None:
 
 
 def _worker(tmp_path) -> None:
-    agent = tmp_path / ".js" / "etc" / "agents" / "worker"
+    agent = tmp_path / ".js" / "etc" / "agents" / "subagents" / "worker"
     agent.mkdir(parents=True)
     (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("WORKER\n", encoding="utf-8")
@@ -67,7 +67,7 @@ def test_operator_window_result_outlives_its_launch_context(monkeypatch, tmp_pat
             return context
 
         windows.parent_context = capture_parent
-        assert windows.new("worker") is None
+        assert windows.new("subagents/worker") is None
         await on_line("first prompt")
         main = cli.runtime.T.STOCK_CONTEXT
         await _until(lambda: any(not job.running() for job in task_jobs.jobs(main.task_owner)))
@@ -94,7 +94,7 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
     seen: dict = {}
 
     async def turn(cfg, system, messages, telemetry, **kwargs):
-        if cfg.agent_id == "worker":
+        if cfg.agent_id == "subagents/worker":
             child_sessions.append(cfg.session_file)
             print("child streamed this")
             steer = kwargs.get("steer")

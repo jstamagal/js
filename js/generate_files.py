@@ -9,7 +9,6 @@ import mimetypes
 import os
 import socket
 import struct
-import sys
 import tempfile
 from dataclasses import dataclass
 from decimal import Decimal
@@ -72,6 +71,7 @@ def destinations(a):
     if a.kind == "video" and fmt != "mp4":
         raise ValueError("video output requires mp4")
     path = Path(a.output or ("-" if text else "out." + ext))
+    path = path if path == Path("-") else a.base / path
     count = a.count or 1
     if count > 1 and path == Path("-"):
         raise ValueError("-o - takes one artifact")
@@ -200,6 +200,8 @@ def check_video(data):
 
 
 def save(outputs, results, fmt, a):
+    """Write ``results`` to ``outputs``, each whole or not at all; the
+    artifact for stdout (`-`) is returned instead, else None."""
     if len(results) != len(outputs):
         raise ValueError(f"endpoint returned {len(results)} artifacts for {len(outputs)} outputs")
     staged = []
@@ -212,8 +214,7 @@ def save(outputs, results, fmt, a):
             elif a.kind == "video":
                 check_video(data)
             if path == Path("-"):
-                sys.stdout.buffer.write(data)
-                return
+                return data
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
                 staged.append((Path(f.name), path))
                 f.write(data)
@@ -222,8 +223,7 @@ def save(outputs, results, fmt, a):
     finally:
         for tmp, _ in staged:
             tmp.unlink(missing_ok=True)
-    for path in outputs:
-        print(path)
+    return None
 
 
 def pretty(value):

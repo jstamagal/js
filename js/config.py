@@ -243,7 +243,7 @@ def events_log(session_file: Path, agent_id: str) -> Path:
     `events.jsonl`, or for a run that saves no chat
     `var/log/<agent>/events.jsonl`."""
     if Path(session_file) == Path(os.devnull):
-        return _paths.logs_root() / agent_id / _paths.EVENTS_LOG
+        return _paths.logs_root() / _paths.agent_slug(agent_id) / _paths.EVENTS_LOG
     return _session_store.chat_of(Path(session_file)) / _paths.EVENTS_LOG
 
 

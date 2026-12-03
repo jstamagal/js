@@ -511,7 +511,7 @@ def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
     from js.toolkit.subagents import _run_one_task_async
 
     prompts = prompt_dir(tmp_path, "worker")
-    cfg = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     jailed.jail_bind = ("/opt/some-bind",)
     seen: dict[str, object] = {}
 
@@ -522,7 +522,7 @@ def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    asyncio.run(_run_one_task_async(1, 1, "work", jailed, cfg, build_default_registry(), "worker", None))
+    asyncio.run(_run_one_task_async(1, 1, "work", jailed, cfg, build_default_registry(), "subagents/worker", None))
 
     assert seen["bind"] == ("/opt/some-bind",)
     assert ".zshrc" not in seen["ls"]
@@ -534,7 +534,7 @@ def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path):
     from js.toolkit import subagents
 
     prompts = prompt_dir(tmp_path, "worker")
-    jailed.config = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    jailed.config = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     seen: dict[str, object] = {}
 
     async def turn(cfg, system, messages, telemetry, *, tool_context, **kwargs):

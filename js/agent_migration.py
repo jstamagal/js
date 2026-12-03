@@ -67,7 +67,7 @@ def tool_matcher(roots: Sequence[Path]) -> Keep:
     """Whether a `noun:modifier` entry matches a tool of the registry for `roots`.
     An MCP entry (`mcp__...`) or a glob is always kept: neither can be proven dead
     against this registry, and the loader ignores one that matches nothing.
-    Only a plain name that names no tool and no agent is dropped."""
+    Only a plain name that names no tool is dropped; an agent is no tool."""
     tools = registry_for_roots(tuple(roots)).tools
 
     def keep(entry: str) -> bool:

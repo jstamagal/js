@@ -93,7 +93,7 @@ def print_agent_catalog(entries: list[agent_catalog.Entry]) -> None:
 
     families: dict[str, list[tuple[agent_catalog.Entry, tuple]]] = {}
     for entry, row in zip(entries, rows, strict=True):
-        families.setdefault(entry.name.partition(":")[0] if entry.namespace else "", []).append((entry, row))
+        families.setdefault(entry.name.partition(_paths.AGENT_SEP)[0] if entry.namespace else "", []).append((entry, row))
     print(line(headings))
     for family in sorted(families):
         if family:

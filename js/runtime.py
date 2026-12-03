@@ -499,8 +499,8 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
                 pending_calls[index] = replace(pc, validation_error=refusal, refused=True)
                 telemetry.event("tool_call_refused", tool=pc.called_name or pc.name, call_id=pc.id, via="approval", refusal=refusal)
     # Tools are sync (subprocess, file I/O); leaf calls fan out to a worker
-    # thread so the shared loop stays free while they execute. Fan-out (task /
-    # named-agent) calls are awaited ON the loop instead, so a parent turn
+    # thread so the shared loop stays free while they execute. Fan-out (task)
+    # calls are awaited ON the loop instead, so a parent turn
     # never parks a dispatch thread its descendants need (see turn_dispatch.dispatch_batch).
     # A read that repeats an earlier one returns a stub naming it only
     # while that earlier result is still in the history the model sees.

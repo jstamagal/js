@@ -6,7 +6,6 @@ import difflib
 import os
 import re
 import threading
-from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache, lru_cache
@@ -21,6 +20,7 @@ from . import (
     discovery,
     fetch,
     fs_tools,
+    generate,
     jev,
     lsp,
     notebook,
@@ -633,63 +633,16 @@ def _agent_directories(prompts_root: Path | Sequence[Path]) -> dict[str, Path]:
             for agent_id, directory in paths.walk_agent_dirs(root, on_error=unreadable)}
 
 
-# The kinds of agent the task tool does not offer for delegated work: their
-# prompts are written for the operator, for --bench or for a pipeline.
-NOT_DELEGATED = frozenset({"chat", "benchmark", "stage"})
-
-
-def described_agents(by_id: dict[str, Path], agents_dir: str = "") -> tuple[tuple[str, str], ...]:
-    """(agent id, description) of the agents the task tool offers for
-    delegated work, sorted by id (`agent_catalog.about`). With
-    ``agents_dir`` (SUBAGENT_AGENTS_DIR, `subagents.bucket`) naming a
-    directory that holds agents, every agent under it, by its id within it,
-    and "" for one its agent.yaml does not describe. Otherwise every agent
-    whose agent.yaml describes it and whose kind is not one of
-    `NOT_DELEGATED`."""
+def described_agents(by_id: dict[str, Path]) -> tuple[tuple[str, str], ...]:
+    """(name, description) of each agent the task tool reaches, the agents
+    under `subagents/` (`subagents.NAMESPACE`), by their name within it,
+    sorted; "" for one its agent.yaml does not describe
+    (`agent_catalog.about`)."""
     from .. import agent_catalog  # agent_catalog reads this registry
 
-    prefix = f"{agents_dir}:"
-    if agents_dir and (bucket := sorted((agent_id.removeprefix(prefix), directory)
-                                        for agent_id, directory in by_id.items() if agent_id.startswith(prefix))):
-        return tuple((name, agent_catalog.about(directory)[0]) for name, directory in bucket)
-    about = ((agent_id, *agent_catalog.about(directory)) for agent_id, directory in by_id.items())
-    return tuple(sorted((agent_id, text) for agent_id, text, kind in about if text and kind not in NOT_DELEGATED))
-
-
-def _agent_tools(prompts_root: Path | Sequence[Path], reserved: set[str],
-                 flags: tuple[str, ...] = ("model_override",)) -> tuple[Tool, ...]:
-    """Direct agent tools for the agents of ``prompts_root`` (`_agent_directories`)."""
-    return _agent_tools_of(_agent_directories(prompts_root), reserved, flags)
-
-
-def _agent_tools_of(by_id: dict[str, Path], reserved: set[str], flags: tuple[str, ...]) -> tuple[Tool, ...]:
-    """Build direct agent tools for ``by_id`` (`_agent_directories`). A nested
-    id has a direct tool when replacing its separators with double
-    underscores gives a unique provider-safe name. ``flags`` are the task
-    tool's: without `model_override` they offer no model or reasoning.
-    """
-    from .. import agent_catalog  # agent_catalog reads this registry
-
-    names = {agent_id: agent_id.replace(":", "__") for agent_id in by_id}
-    uses = Counter(name.lower() for name in names.values())
-    reserved = {name.lower() for name in reserved}
-    tools = []
-    for agent_id, name in sorted(names.items()):
-        key = name.lower()
-        if ":" in agent_id:
-            if key in reserved or uses[key] > 1:
-                output.notice(msgs.AGENT_TOOL_COLLISION, agent=agent_id, tool=name)
-                continue
-            if len(name) > 64:
-                output.notice(msgs.AGENT_TOOL_NAME_TOO_LONG, agent=agent_id, tool=name)
-                continue
-        elif key in reserved:
-            output.notice(msgs.AGENT_NAME_IS_TOOL, agent=agent_id, root=by_id[agent_id].parent)
-            continue
-        about, kind = agent_catalog.about(by_id[agent_id])
-        tools.append(replace(subagents.named_agent_tool(agent_id, flags=flags, about=about, kind=kind),
-                             name=name, source="agent"))
-    return tuple(tools)
+    prefix = subagents.NAMESPACE + paths.AGENT_SEP
+    return tuple(sorted((agent_id.removeprefix(prefix), agent_catalog.about(directory)[0])
+                        for agent_id, directory in by_id.items() if agent_id.startswith(prefix)))
 
 
 @lru_cache(maxsize=1024)
@@ -700,29 +653,24 @@ def _rendered_description(description: str, present: frozenset[str], tool: str) 
 
 
 @cache
-def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...], agents_dir: str) -> ToolRegistry:
-    return build_default_registry(prompt_roots or None, flags=flags, agents_dir=agents_dir)
+def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...]) -> ToolRegistry:
+    return build_default_registry(prompt_roots or None, flags=flags)
 
 
 def registry_for_roots(
     prompt_roots: Sequence[Path] | None,
     flags: tuple[str, ...] = ("model_override",),
-    agents_dir: Any = "",
 ) -> ToolRegistry:
     """Registry for one config's prompt roots, built once per distinct root set.
 
-    Every caller must go through here rather than through a module-level singleton.
-    A registry built with no roots falls back to the stock defaults/agents/ dir, which
-    holds two agents; the operator's agents live in ~/.js/etc/agents and .js/etc/agents,
-    which only reach the registry via cfg.prompt_roots. The singleton in cli.py meant
-    every one of those agents was invisible as a tool, and selecting one printed
-    "tool selector 'reviewer' matched no tool; ignoring".
+    Every caller must go through here rather than through a module-level singleton:
+    the task tool lists the `subagents/` agents of every root, and the home's and a
+    project's agents reach the registry only through cfg.prompt_roots.
 
     Building is not free — it walks every root and reads every description file — so
-    results are cached on the exact inputs that determine them, SUBAGENT_AGENTS_DIR
-    (``agents_dir``) among them.
+    results are cached on the exact inputs that determine them.
     """
-    return _cached_registry(tuple(prompt_roots or ()), tuple(flags), subagents.bucket(agents_dir))
+    return _cached_registry(tuple(prompt_roots or ()), tuple(flags))
 
 
 def _swarm_tools() -> tuple[Tool, ...]:
@@ -736,10 +684,9 @@ def build_default_registry(
     flags: tuple[str, ...] = ("model_override",),
     *,
     suites: Sequence[tuple[str, Sequence[Tool]]] | None = None,
-    agents_dir: Any = "",
 ) -> ToolRegistry:
-    """Assemble the supplied suites and agent roots, using the stock surface by
-    default. ``agents_dir`` is SUBAGENT_AGENTS_DIR (`described_agents`)."""
+    """Assemble the supplied suites, using the stock surface by default; the
+    agent roots give the task tool its list (`described_agents`)."""
     roots = _default_prompts_root() if prompts_root is None else prompts_root
     by_id = _agent_directories(roots)
     if suites is None:
@@ -751,7 +698,8 @@ def build_default_registry(
             ("jev", jev.tools()),
             ("terminal", terminal.tools()),
             ("browser", browser.tools()),
-            ("meta", plan.tools() + skill.tools() + subagents.tools(flags, agents=described_agents(by_id, subagents.bucket(agents_dir)))),
+            ("meta", plan.tools() + skill.tools() + subagents.tools(flags, agents=described_agents(by_id))),
+            ("media", generate.tools()),
             ("wiki", wiki.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
@@ -759,11 +707,7 @@ def build_default_registry(
             ("notebook", notebook.tools()),
             ("swarm", _swarm_tools()),
         )
-    base_tools = tuple(replace(tool, source=source) for source, tools in suites for tool in tools)
-    reserved = {name for tool in base_tools for name in (tool.name, *tool.aliases)}
-    reserved.add(discovery.DISCOVERY_TOOL_NAME)
-    all_tools = base_tools + _agent_tools_of(by_id, reserved, flags)
-    return _registry_from_tools(all_tools)
+    return _registry_from_tools(tuple(replace(tool, source=source) for source, tools in suites for tool in tools))
 
 
 def select(entries: Iterable[str] | None, prompts_root: Path | Sequence[Path] | None = None) -> ToolRegistry:

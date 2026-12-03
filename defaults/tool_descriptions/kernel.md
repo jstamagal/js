@@ -76,7 +76,7 @@ schema shows. `tools.names()` lists the names a cell can use.
 {{/if}}
 - Relative paths resolve against js's working directory, not the cell's
   `os.getcwd()`; after an `os.chdir`, pass absolute paths.
-- `kernel`, the toolbox tool, subagent tools and MCP tools are not in
+- `kernel`, the toolbox tool, `task` and MCP tools are not in
   `tools`; call them directly.
 - Interrupting a cell does not stop the tool call it is waiting on; that call
   runs to its end.

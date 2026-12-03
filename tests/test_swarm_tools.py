@@ -160,6 +160,11 @@ def test_a_subagent_context_inherits_the_ceiling(tmp_path):
 def _subagent_offers(tmp_path, monkeypatch, **entry) -> dict[str, set[str]]:
     """The tools a swarm agent's model calls and its `task` child's were offered."""
     _agent_dir(tmp_path, monkeypatch, "tools: [shell:eager, write:eager, task:eager]\n")
+    # The task child: a task call runs only agents under subagents/.
+    child = tmp_path / ".js" / "etc" / "agents" / "subagents" / "voice"
+    child.mkdir(parents=True)
+    (child / "00-role.md").write_text("SYSTEM", encoding="utf-8")
+    (child / "agent.yaml").write_text("tools: [shell:eager, write:eager, task:eager]\n", encoding="utf-8")
     room = swarm.Room(tmp_path / "bus")
     offered: dict[str, set[str]] = {"parent": set(), "child": set()}
 

@@ -56,7 +56,7 @@ def _fake_stream_result(text: str = "ok") -> ModelStreamResult:
 
 def _write_agent_dir(
     root: Path,
-    agent_id: str = "worker",
+    agent_id: str = "subagents/worker",
     manifest: str = "tools: []\n",
     body: str = "WORKER SYSTEM\n",
 ) -> Path:
@@ -103,7 +103,7 @@ def _make_cfg(
         session_file=agent_dir / "parent.jsonl",
         prompts_dir=prompts_dir,
         explicit_model=explicit_model,
-        prompt_roots=(prompts_dir.parent,),
+        prompt_roots=(prompts_dir.parent.parent if prompts_dir.parent.name == "subagents" else prompts_dir.parent,),
         agents_files=agents_files,
         project_dir=tmp_path,
         prefer_inherit=prefer_inherit,

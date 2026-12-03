@@ -25,7 +25,7 @@ benchmark agent. No runnable case: `Agent 'X' has no NN-benchmark.md files.`
 ```sh
 js --bench AGENT                      # explicit
 js -a AGENT                           # implicit: an agent with benchmark files runs them
-js --bench benchmarks:web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
+js --bench benchmarks/web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
 ```
 
 - `--bench` takes the agent name (nested names work) and cannot be combined

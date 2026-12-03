@@ -62,7 +62,8 @@ Subagents, with a scripted model, blasted with every action and shape:
 - one worker, 8, 32; nested to the depth limit; foreground and background;
 - every task action: run, list, poll, wait, send, pause, resume, kill, on a
   worker, on a task and on a subtree;
-- agent-named tools; a worker that fails; a worker that is refused.
+- a worker that fails; a worker that is refused; an agent outside `subagents/`,
+  which a task call refuses.
 Time for a case: action to its completion or acknowledgement, with the model
 time taken out.
 

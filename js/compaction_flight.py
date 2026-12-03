@@ -117,7 +117,7 @@ def flight_log_dir(cfg) -> Path:
         return Path(override).expanduser()
     if _saved(cfg):
         return session_store.chat_of(Path(cfg.session_file)) / paths.COMPACTIONS_DIR
-    return paths.logs_root() / cfg.agent_id / "compactions"
+    return paths.logs_root() / paths.agent_slug(cfg.agent_id) / "compactions"
 
 
 def _flight_file(cfg, directory: Path, flight_id: str, number: int) -> Path:
@@ -235,7 +235,7 @@ class CompactionFlight:
             from .debug_trace import chat_log_path
 
             request_log = chat_log_path(self.cfg, paths.DEBUG_LOG, settings.get("REQUEST_LOG_DIR"),
-                                        paths.logs_root() / self.cfg.agent_id)
+                                        paths.logs_root() / paths.agent_slug(self.cfg.agent_id))
             if settings.get("REQUEST_LOG", True):
                 try:
                     with archive.open_log(request_log) as log:

@@ -204,7 +204,7 @@ def _changed_provider_key(keys: list[str]) -> bool:
 
 
 def _changed_registry_key(keys: list[str]) -> bool:
-    return any(key in {"SUBAGENT_MODEL_LOCK", "SUBAGENT_AGENTS_DIR"} for key in keys)
+    return "SUBAGENT_MODEL_LOCK" in keys
 
 
 def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: Config) -> str | None:

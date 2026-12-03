@@ -15,7 +15,6 @@ not run as written, with the code that names the check.
     kind        `kind: benchmark` with no benchmark to run
     model       the pinned `model:` is not one `js --list-models` lists
     tool        a `tools:` entry selects no tool, or names an unknown tag
-    tool-kind   a `tools:` entry runs an agent declared as another kind than subagent
 
 An agent with no `kind:` and benchmark files is a benchmark by its files
 (`kind_declared` false). The model check reads the cached model lists and the
@@ -24,7 +23,7 @@ list is a note, not a problem. A top-level symlink into a network mount is not
 read through: its entry carries a note and no checks.
 
 `entries()` builds the catalog, `about()` reads one directory's description and
-kind cheaply (the tool registry's named-agent tools use it), and `matches()`
+kind cheaply (the task tool's list of subagents uses it), and `matches()`
 is the `--list-agents FILTER` grammar: `matches(entry, parse_filter(
 "subagent,healthy"))` keeps the agents written to be delegated to that work.
 """
@@ -71,8 +70,8 @@ class Entry:
 
     @property
     def namespace(self) -> str:
-        """The name's namespace: `benchmarks` for `benchmarks:web-art`, "" at the top."""
-        return self.name.rpartition(":")[0]
+        """The name's namespace: `benchmarks` for `benchmarks/web-art`, "" at the top."""
+        return self.name.rpartition(paths.AGENT_SEP)[0]
 
     @property
     def healthy(self) -> bool:
@@ -90,8 +89,8 @@ class Entry:
         }
 
 
-# about(directory) by (agent.yaml path, its mtime): the task tool's list and
-# each agent tool read it once per change.
+# about(directory) by (agent.yaml path, its mtime): the task tool's list reads
+# it once per change.
 _ABOUT: dict[tuple[Path, int], tuple[str, str]] = {}
 
 
@@ -268,23 +267,6 @@ def _check_load(draft: _Draft, models: _Models, tools, tools_config) -> None:
         draft.problems.append(Problem("tool", msgs.CATALOG_TOOL_UNMATCHED.format(entry=rule.label)))
 
 
-def _check_tool_kinds(drafts: dict[str, _Draft], tools) -> None:
-    """A tool entry that selects an agent tool whose agent declares another
-    kind than subagent: that agent was not written to be delegated to."""
-    by_tool = {name.replace(":", "__").lower(): draft for name, draft in drafts.items()}
-    agent_tools = [tool for tool in tools if tool.source == "agent"]
-    for draft in drafts.values():
-        for rule in draft.rules:
-            if rule.entry.noun == "tag" or rule.entry.is_glob or rule.entry.modifier == "ban":
-                continue
-            for tool in agent_tools:
-                target = by_tool.get(tool.name.lower())
-                if (rule.matches(tool) and target is not None and target.kind_declared
-                        and target.kind != "subagent"):
-                    draft.problems.append(Problem("tool-kind", msgs.CATALOG_TOOL_KIND.format(
-                        entry=rule.label, agent=target.name, kind=target.kind)))
-
-
 def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None = None,
             provider: str | None = None) -> list[Entry]:
     """The catalog of ``roots`` (default `paths.agent_roots()`), sorted by name.
@@ -327,26 +309,24 @@ def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None 
             continue
         if _check_files(draft):
             _check_load(draft, models, tools, tools_config)
-    if tools is not None:
-        _check_tool_kinds(drafts, tools)
     return [drafts[name].entry() for name in sorted(drafts)]
 
 
 def matches(entry: Entry, terms: Sequence[str]) -> bool:
     """Whether ``entry`` passes a `--list-agents` filter: comma-separated
     terms, each a kind (or `none`), `healthy` or `unhealthy`, a namespace
-    written `NS:` (it and every namespace below it), or a glob over the
+    written `NS/` (it and every namespace below it), or a glob over the
     name. Terms of one sort are alternatives; an entry passes each sort the
     filter names."""
     kinds = [term for term in terms if term in agent_files.AGENT_KINDS or term == NO_KIND]
     health = [term for term in terms if term in (HEALTHY, UNHEALTHY)]
-    spaces = [term[:-1] for term in terms if term.endswith(":")]
-    globs = [term for term in terms if term not in (*kinds, *health) and not term.endswith(":")]
+    spaces = [term[:-1] for term in terms if term.endswith(paths.AGENT_SEP)]
+    globs = [term for term in terms if term not in (*kinds, *health) and not term.endswith(paths.AGENT_SEP)]
     if kinds and (entry.kind or NO_KIND) not in kinds:
         return False
     if health and (HEALTHY if entry.healthy else UNHEALTHY) not in health:
         return False
-    if spaces and not any(entry.namespace == space or entry.namespace.startswith(space + ":") for space in spaces):
+    if spaces and not any(entry.namespace == space or entry.namespace.startswith(space + paths.AGENT_SEP) for space in spaces):
         return False
     return not globs or any(fnmatchcase(entry.name, glob) for glob in globs)
 

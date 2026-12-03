@@ -61,14 +61,14 @@ def test_apply_writes_agent_yaml_and_the_agent_loads_the_same_settings(tmp_path)
     assert result.action == "migrate"
     # todo_write names no tool and drops; the todo_* glob is kept (a glob that
     # matches nothing is harmless at load and may match a later tool).
-    assert sorted(result.dropped) == ["todo_write"]
+    assert sorted(result.dropped) == ["reviewer", "todo_write"]
     assert not (agent / "00-tools.yaml").exists()
     spec = persona.load_prompt_spec(agent)
     assert spec.model == "omni/qwen-free-random"
     assert spec.reasoning_effort == "xhigh"
     assert spec.max_output_tokens == 8192
     assert spec.sampling == {"temperature": 0.2}
-    assert spec.tool_selectors == ("read:eager", "write:eager", "todo_*:eager", "wiki_*:eager", "reviewer:eager")
+    assert spec.tool_selectors == ("read:eager", "write:eager", "todo_*:eager", "wiki_*:eager")
     assert spec.system == "BUILD\n"
     text = (agent / "agent.yaml").read_text(encoding="utf-8")
     assert "# builder agent: writes code" in text and "# delegation" in text
@@ -139,9 +139,9 @@ def test_entries_that_match_no_tool_are_dropped_and_the_rest_kept(tmp_path):
     result = agent_migrate.migrate_agent_dir(agent, apply=True)
 
     assert result.action == "migrate"
-    assert sorted(result.dropped) == ["multi_patch"]
+    assert sorted(result.dropped) == ["multi_patch", "sibling"]
     assert persona.load_prompt_spec(agent).tool_selectors == (
-        "read:eager", "sibling:eager", "wiki_*:eager", "artifact_*:eager", "tag:read_only", "shell:ban")
+        "read:eager", "wiki_*:eager", "artifact_*:eager", "tag:read_only", "shell:ban")
 
 
 def test_an_existing_agent_yaml_loses_only_its_dead_entries(tmp_path, capsys):
@@ -287,8 +287,9 @@ def test_both_finish_failing_restores_the_existing_agent_yaml_bytes(tmp_path, mo
     assert (agent / "00-tools.yaml").exists()
 
 
-def test_mcp_globs_and_project_agents_survive_a_partial_registry(tmp_path, monkeypatch):
-    """Entries the registry cannot see are not proven dead."""
+def test_mcp_globs_survive_a_partial_registry_and_an_agent_name_does_not(tmp_path, monkeypatch):
+    """Entries the registry cannot see are not proven dead; an agent's name
+    selects no tool."""
     project = tmp_path / "project"
     _agent(project / ".js" / "etc" / "agents", "local_helper", {"01-prompt.md": "H\n"})
     (project / ".git").mkdir()
@@ -299,8 +300,9 @@ def test_mcp_globs_and_project_agents_survive_a_partial_registry(tmp_path, monke
     agent = _agent(root, "user", {"agent.yaml": text})
     keep = agent_migration.tool_matcher(agent_migration.default_roots(root))
     result = agent_migration.migrate_agent_dir(agent, apply=True, keep=keep)
-    assert result.dropped == ["future_agent:eager"]
-    assert (agent / "agent.yaml").read_text(encoding="utf-8") == text.replace("  - future_agent:eager\n", "")
+    assert result.dropped == ["local_helper:eager", "future_agent:eager"]
+    assert (agent / "agent.yaml").read_text(encoding="utf-8") == text.replace(
+        "  - local_helper:eager\n", "").replace("  - future_agent:eager\n", "")
 
 
 def test_finishing_both_never_rewrites_the_existing_agent_yaml(tmp_path):

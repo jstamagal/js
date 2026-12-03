@@ -87,8 +87,7 @@ def test_agent_discovery_unions_roots_with_project_shadowing(tmp_path):
         agents_files=[],
     )
 
-    names = set(reg.by_name)
-    assert {"same", "global_only", "project_only"} <= names
+    assert not {"same", "global_only", "project_only"} & set(reg.by_name)
     assert same.system == "project\n"
 
 

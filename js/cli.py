@@ -94,8 +94,10 @@ def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
 def _invocation_agent(args: argparse.Namespace, sources: InvocationSources) -> str:
     """The agent this invocation runs: --agent, --commit, then the `DEFAULT_AGENT`
     setting, resolved as `from_env` resolves it."""
+    from . import commit_cli
+
     return resolve_agent_id(
-        args.agent or ("commit" if args.commit else None), sources=sources)
+        args.agent or (commit_cli.AGENT if args.commit else None), sources=sources)
 
 
 def run_options(args: argparse.Namespace) -> RunOptions:

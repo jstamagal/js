@@ -130,8 +130,8 @@ def test_a_task_call_that_waited_still_shows_what_its_subagents_answered(workers
     assert any("result of alpha" in row for row in _rows("task", args, result))
 
 
-@pytest.mark.parametrize("name", ["task", "coder"])
-def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch, name):
+def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch):
+    name = "task"
     receipt = subagents.task(tasks=["alpha"], agent_id="coder", context=_context())
     answer = f"{receipt.splitlines()[0]}\nThe nested worker confirmed the fix."
 
@@ -141,10 +141,8 @@ def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch, name
     monkeypatch.setattr(subagents, "_run_one_task_async", quote_receipt)
     args = {"tasks": ["report"]}
     ctx = _context(main=False)
-    handler = subagents.task if name == "task" else subagents.named_agent_tool(name).handler
-    if name == "task":
-        args["agent_id"] = "coder"
-    result = handler(context=ctx, **args)
+    args["agent_id"] = "coder"
+    result = subagents.task(context=ctx, **args)
     assert result == answer
     assert any("The nested worker confirmed the fix." in row for row in _rows(name, args, result))
 
@@ -220,10 +218,6 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
-    agent = tmp_path / ".js" / "etc" / "agents" / "worker"
-    agent.mkdir(parents=True)
-    (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
-    (agent / "01-prompt.md").write_text("WORKER\n", encoding="utf-8")
     calls: list = []
     hang = asyncio.Event()
 
@@ -250,7 +244,7 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
     async def script(on_line):
         ctx = runtime.T.STOCK_CONTEXT
         for item in ("alpha", "beta", LABEL):
-            subagents.task(tasks=[item], agent_id="worker", context=ctx)
+            subagents.task(tasks=[item], agent_id="coder", context=ctx)
         await on_line("what is running")
         while len(calls) < 2:
             await asyncio.sleep(0.01)

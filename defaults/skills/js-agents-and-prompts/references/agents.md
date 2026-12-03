@@ -84,11 +84,9 @@ Notes that matter:
   from one `tools.yaml`: the nearest project `.js/tools.yaml`, else the
   home's `tools.yaml` (js ships none). `tag:read_only` is built in. The
   js-tools skill covers the tool system in depth.
-- Every agent is also a tool named after it (`relay:critic` is
-  `relay__critic`) when that name is free: not a built-in tool's name,
-  unique, at most 64 characters (otherwise a notice says to use `task`).
-  `tools: [census:eager]` gives a direct "run census" tool. An entry like `coder:eager` therefore "matches no tool" when no
-  agent named `coder` exists in the roots.
+- No agent is a tool: an entry like `coder:eager` "matches no tool". Another
+  agent reaches an agent with `task`, and only the agents under
+  `subagents/` (`task` with `agent_id` `coder` runs `subagents/coder`).
 
 ## Where agents live, and which one wins
 

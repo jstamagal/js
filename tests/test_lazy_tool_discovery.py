@@ -99,23 +99,17 @@ def test_catalog_search_is_stable_and_respects_selected_policy(tmp_path, monkeyp
     assert "<retry>" not in rejected
 
 
-def test_discovery_name_is_reserved_from_generated_agents(tmp_path):
-    blocked = tmp_path / "tool_discovery"
-    blocked.mkdir()
-    (blocked / "10-system.md").write_text("You must not shadow discovery.\n", encoding="utf-8")
-    allowed = tmp_path / "helper_agent"
-    allowed.mkdir()
-    (allowed / "10-system.md").write_text("Help with the request.\n", encoding="utf-8")
+def test_an_agent_directory_is_no_catalog_entry(tmp_path):
+    for name in ("tool_discovery", "helper_agent"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "10-system.md").write_text("Help with the request.\n", encoding="utf-8")
 
     registry = build_default_registry(prompts_root=tmp_path)
 
-    assert registry.resolve("tool_discovery") is None
-    assert registry.resolve("helper_agent") is not None
-    surface = registry.select(["helper_agent:lazy"]).lazy_surface(tmp_path)
+    assert registry.resolve("tool_discovery") is None and registry.resolve("helper_agent") is None
+    surface = registry.select(["*:lazy"]).lazy_surface(tmp_path)
     assert _spec_names(surface.openai_specs()).count("tool_discovery") == 1
-    assert [item["id"] for item in json.loads(surface.discover(kind="native"))["results"]] == [
-        "native:helper_agent"
-    ]
+    assert "native:helper_agent" not in [item["id"] for item in json.loads(surface.discover(kind="native"))["results"]]
 
 
 def test_discovery_name_cannot_be_taken_by_an_alias(tmp_path):

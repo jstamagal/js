@@ -832,7 +832,7 @@ GENERATE_PROMPT = Message("prompt or spoken script, - for stdin")
 GENERATE_OUTPUT = Message("file to create, or - for stdout")
 GENERATE_FORMAT = Message("output format, inferred from -o when possible")
 GENERATE_DRY_RUN = Message("show request and destination without calling an endpoint")
-GENERATE_AGENT = Message("writer agent, including colon-qualified names")
+GENERATE_AGENT = Message("writer agent by its full name, e.g. media-agents/h3-image")
 GENERATE_ENHANCE_MODEL = Message("writer provider/model")
 GENERATE_ENHANCE_URL = Message("writer endpoint, independent of -u")
 GENERATE_IMAGE = Message("source image")
@@ -930,7 +930,7 @@ OPT_LOGOUT = Message("Remove a saved provider login.")
 OPT_PROMPT = Message("Run one prompt and print the final answer. Reads stdin when the value is omitted or '-'.")
 OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the files are the prompt. Repeatable. '-' reads stdin bytes.")
 OPT_AGENT = Message(
-    "Select an agent by name. Use ':' between nested directory names, e.g. -a meta:workflow-creator. "
+    "Select an agent by name. Use '/' between nested directory names, e.g. -a meta/workflow-creator. "
     "Chats live in ~/.js/var/sessions/<project>/<chat>, definitions in ~/.js/etc/agents.")
 OPT_MODEL = Message("Override the configured or env model for this session or prompt.")
 OPT_URL = Message(
@@ -1578,13 +1578,6 @@ EXIT_ARMED = Message("Press {key} again to exit", banner=False)
 TOOLSTATS_NO_SESSION = Message("toolstats: no session found.")
 TOOLDIAG_NO_TOOLS = Message("tooldiag: the surface matched no tools.")
 AGENT_DIR_UNREADABLE = Message("Agent directory {path} not read: {error}. Its agents are left out.")
-AGENT_NAME_IS_TOOL = Message("Agent {agent!r}: name collides with a builtin tool. Not exposed as a tool. Rename {root}/{agent}.")
-AGENT_TOOL_COLLISION = Message(
-    "Agent {agent!r} is not offered as tool {tool!r}: another tool or agent has that name. "
-    "task with agent_id={agent!r} still runs it.")
-AGENT_TOOL_NAME_TOO_LONG = Message(
-    "Agent {agent!r} is not offered as a tool: its tool name {tool!r} is over 64 characters. "
-    "task with agent_id={agent!r} still runs it.")
 TOOL_ENTRY_UNMATCHED = Message("Tool entry {entry!r} in {where} names no tool; ignored.")
 TOOL_PROFILE_LEAVES_NO_TOOLS = Message("The tool profile for models matching {match} leaves no tools, so it is ignored.")
 DESCRIPTION_PROBLEM = Message("{problem}")
@@ -2299,7 +2292,7 @@ PASTE_MARKER_CHARACTERS = "[paste #{n} {value} chars]"
 
 IMAGE_PLACEHOLDER = "[image #{n}]"
 
-CONFIG_AGENT_ID_MUST_CONTAIN_ONLY_LETTERS_NUMBERS = "each colon-separated part of an agent id must contain one or more letters, numbers, '_' or '-'"
+CONFIG_AGENT_ID_MUST_CONTAIN_ONLY_LETTERS_NUMBERS = "each slash-separated part of an agent id must contain one or more letters, numbers, '_' or '-'"
 
 CONFIG_SESSION_PATH_MUST_BE_AN_EXISTING_JSONL = "session path must be an existing .jsonl file: {session}"
 
@@ -2511,7 +2504,6 @@ CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider
 
 CATALOG_TOOL_UNMATCHED = "tool entry {entry} matches no tool"
 
-CATALOG_TOOL_KIND = "tool entry {entry} runs agent {agent}, a {kind} agent, not a subagent"
 
 CATALOG_KIND_WITHOUT_BENCHMARKS = "kind is benchmark, but no *benchmark.md file holds a benchmark"
 
@@ -2523,7 +2515,7 @@ CATALOG_HEALTHY = Message("ok", banner=False)
 
 CATALOG_UNHEALTHY = Message("unhealthy", banner=False)
 
-CATALOG_NAMESPACE = Message("{namespace}: ({count})", banner=False)
+CATALOG_NAMESPACE = Message("{namespace}/ ({count})", banner=False)
 
 CATALOG_SUMMARY = Message(
     "{count} agents: {healthy} ok, {unhealthy} unhealthy, {undescribed} without a description.", banner=False)

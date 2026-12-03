@@ -62,7 +62,7 @@ def test_resolve_both_transports_defaults_enabled_filtering_and_immutability():
         local.env["TOKEN"] = "changed"
 
 
-@pytest.mark.parametrize("agent_id", ["writer", "meta:writer"])
+@pytest.mark.parametrize("agent_id", ["writer", "meta/writer"])
 def test_active_agent_server_and_tool_allow_deny_rules_have_deny_precedence(agent_id):
     resolved = mcp_config.resolve(
         {"MCP_SERVERS": _servers(), "MCP_AGENT_POLICY": {agent_id: _agents()["writer"]}},

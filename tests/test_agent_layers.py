@@ -106,7 +106,7 @@ def test_missing_agent_names_every_directory_searched(layers):
 
 def test_list_agents_is_every_agent_directory_of_every_layer(layers, capsys):
     assert cli.main(["--list-agents", "--json"]) == 0
-    stock = {entry.name for entry in layers[STOCK].iterdir()}
+    stock = {name for name, _ in paths.walk_agent_dirs(layers[STOCK])}
     assert _listed(capsys) == sorted(stock | set(AGENTS))
 
 
@@ -122,27 +122,27 @@ def test_nested_agents_resolve_by_full_name_across_layers(layers, capsys):
     (project_child / "notes.txt").write_text("resource")
 
     assert cli.main(["--list-agents", "--json"]) == 0
-    assert [name for name in _listed(capsys) if name.startswith("meta")] == ["meta:worker", "meta:worker:group:leaf"]
+    assert [name for name in _listed(capsys) if name.startswith("meta")] == ["meta/worker", "meta/worker/group/leaf"]
     roots = tuple(layers.values())
-    assert paths.agent_dirs("meta:worker", roots) == (child,)
-    assert paths.agent_dirs("meta:worker:group:leaf", roots) == (leaf,)
-    assert cli.main(["--verify", "meta:worker:group", "--json"]) == 1
+    assert paths.agent_dirs("meta/worker", roots) == (child,)
+    assert paths.agent_dirs("meta/worker/group/leaf", roots) == (leaf,)
+    assert cli.main(["--verify", "meta/worker/group", "--json"]) == 1
     capsys.readouterr()
 
     (project_child / "agent.yaml").write_text("model: project-model")
-    cfg = config.from_env(agent_id="meta:worker", save_session=False)
+    cfg = config.from_env(agent_id="meta/worker", save_session=False)
     spec = persona.load_configured_prompt_spec(cfg, expand=False)
     assert (cfg.prompts_dir, spec.system.strip(), spec.model) == ((project_child,), "", "project-model")
 
 
-@pytest.mark.parametrize("agent", [":meta", "meta:", "meta::worker", "meta:..:worker", "meta:/tmp", "meta/worker"])
+@pytest.mark.parametrize("agent", ["/meta", "meta/", "meta//worker", "meta/../worker", "/tmp/meta", "meta:worker"])
 def test_invalid_qualified_agent_ids_are_rejected(layers, agent):
     with pytest.raises(ValueError):
         config.from_env(agent_id=agent, save_session=False)
 
 
 def test_nested_agent_without_explicit_roots_uses_stock_root():
-    cfg = config.Config(model="m", agent_id="meta:worker")
+    cfg = config.Config(model="m", agent_id="meta/worker")
     root = paths.defaults_dir() / "agents"
     assert cfg.prompts_dir == root / "meta" / "worker"
     assert persona.config_roots(cfg) == (root,)
@@ -166,10 +166,16 @@ def test_verify_of_a_missing_agent_names_every_directory_searched(layers, capsys
     assert all(str(root / "missing") in errors[0] for root in layers.values())
 
 
-def test_tool_registry_offers_every_agent_directory(layers):
+def test_the_task_tool_offers_only_the_agents_under_subagents(layers):
+    from js.toolkit.registry import _agent_directories, described_agents
+
     cfg = config.from_env(cwd=Path.cwd(), save_session=False)
-    offered = {tool.name for tool in registry_for_roots(cfg.prompt_roots).tools if tool.source == "agent"}
-    assert offered >= set(AGENTS)
+    registry = registry_for_roots(cfg.prompt_roots)
+    offered = {name for name, _ in described_agents(_agent_directories(cfg.prompt_roots))}
+    assert offered == {name.removeprefix("subagents/") for name, _ in paths.walk_agent_dirs(layers[STOCK])
+                       if name.startswith("subagents/")}
+    assert "coder" in offered and "worker" not in offered
+    assert not [tool for tool in registry.tools if tool.source == "agent"]
 
 
 def test_a_lone_agent_directory_without_prompt_or_manifest_is_an_agent(tmp_path):

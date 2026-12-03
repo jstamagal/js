@@ -913,7 +913,7 @@ def test_commit_mode_defaults_to_cwd_and_uses_prompt_as_operator_context(monkeyp
     assert "js.commit_helper" in prompt and "stage" in prompt
     assert msgs.SURVEY_HEADING.text(repo=tmp_path.resolve()) in prompt
     assert "Operator context:\nalmost all housekeeping tasks" in prompt
-    assert calls[0]["agent"] == "commit"
+    assert calls[0]["agent"] == "util/commit"
     assert calls[0]["save"] is False
     assert calls[0]["resume_prefix"] == f"js --commit {tmp_path}"
 
@@ -944,7 +944,7 @@ def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
     assert prompt.startswith(f"Commit all work in this target directory: {target}")
     assert "js.commit_helper" in prompt
     assert "Operator context:\nmostly docs cleanup" in prompt
-    assert calls[0]["agent"] == "commit"
+    assert calls[0]["agent"] == "util/commit"
 
 
 def test_commit_mode_rejects_agent_override_and_missing_target(monkeypatch, tmp_path):

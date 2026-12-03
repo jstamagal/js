@@ -12,8 +12,8 @@ answers without tool calls or a limit ends the turn. It mutates `messages` in
 place; the caller saves them.
 
 Everything runs on one asyncio event loop. Model I/O is async. Tool handlers
-are sync and run on worker threads, so the loop stays free; `task` and
-named-agent calls (fan-out) and async handlers (MCP tools, `tool_discovery`)
+are sync and run on worker threads, so the loop stays free; `task` calls
+(fan-out) and async handlers (MCP tools, `tool_discovery`)
 are awaited on the loop itself.
 
 Paths below are relative to the js checkout. Line numbers drift, but names don't.
@@ -70,7 +70,7 @@ resume nudge uses up a round.
    model call saw. A tool loaded by `tool_discovery` in the same reply cannot be
    called in that reply.
 3. `dispatch_batch` sorts calls three ways:
-   - **fan-out** (`task`, named agents; `_js_fan_out` on the handler): awaited on the loop
+   - **fan-out** (`task`; `_js_fan_out` on the handler): awaited on the loop
    - **async handler** (`inspect.iscoroutinefunction`; MCP, `tool_discovery`): awaited on the loop
    - **sync leaf** (everything else): run in `_dispatch_tool_calls` on a single `js-runtime-leaf` thread
 4. Among sync leaves, **consecutive read-only calls run together** (pool

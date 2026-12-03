@@ -2,16 +2,15 @@
 process.
 
 Each case is a turn of a main agent's conversation (`Conversation.turn`, as
-`-p` runs it) whose scripted model calls the task tool, or an agent-named
-tool, with the arguments the case gives; the workers it starts are scripted
+`-p` runs it) whose scripted model calls the task tool with the arguments
+the case gives; the workers it starts are scripted
 by a ``jsmark:worker`` directive in their task. A case's time is the turn
 (the action to its completion or acknowledgement) less the model's time in
 it; Start and Nesting time each worker from the turn to its first request,
 less the model's time before it.
 
-The actions come from the task tool's schema (``action``'s enum), the agent
-tools from the registry; the completeness test fails for an action or an
-agent tool no case fires. The bench raises SUBAGENT_WORKERS_MAX and
+The actions come from the task tool's schema (``action``'s enum); the
+completeness test fails for an action no case fires. The bench raises SUBAGENT_WORKERS_MAX and
 SUBAGENT_TREE_MAX to fit 32 workers in a call and the watched ones beside them; the depth and children caps are
 js's own, and the refusal cases hit them.
 """
@@ -26,13 +25,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import model as model_mod
-from ..cases import Case, slug
+from ..cases import Case
 
 # Room for the 32 workers one call starts, with the 34 kept running for the
 # watching cases at the same time.
 SETTINGS = {"SUBAGENT_WORKERS_MAX": "96", "SUBAGENT_TREE_MAX": "64"}
-# The stock `worker` starts no subagents; a nesting worker is this agent.
-NESTING_AGENT = "defaultagent"
+# No stock subagent starts subagents; a nesting worker is this agent, which
+# the bench puts under the home's subagents/ (a task call runs no other).
+NESTING_AGENT = "jsmark-nester"
+NESTING_MANIFEST = ("description: JS Mark's nesting worker, a subagent with the task tool.\n"
+                    "kind: subagent\ntools:\n  - task:eager\n")
 FIRST_REQUEST_TIMEOUT_S = 20.0
 
 # Each action and the targets a case fires it at.
@@ -57,14 +59,16 @@ class Agents:
         self.work = work
         self.log = Path(os.environ["JSMARK_MODEL_LOG"])
         os.chdir(work)
+        from js import paths
+
+        nester = paths.global_agents_dir() / "subagents" / NESTING_AGENT
+        nester.mkdir(parents=True, exist_ok=True)
+        (nester / "agent.yaml").write_text(NESTING_MANIFEST, encoding="utf-8")
+        (nester / "01-prompt.md").write_text("You are a worker that delegates as told.\n", encoding="utf-8")
         cfg = run_assembly.from_env(None, save_session=True, sources=InvocationSources())
         self.settled = run_assembly.settle_for(run_assembly.PROMPT, cfg, resumed=run_assembly.resume(cfg, None, None))
         self.n = 0
         self.shared: dict = {}
-        from js import paths
-        from js.toolkit import registry as R
-
-        self.full_registry = R.build_default_registry(paths.agent_roots())
 
     def close(self) -> None:
         if self.shared.get("chat") is not None:
@@ -78,7 +82,7 @@ class Agents:
 
     def chat(self, registry=None):
         """A main agent's conversation; ``registry`` in place of its agent's
-        surface (the agent-tool cases call every agent tool)."""
+        surface."""
         from js import turn_settings
 
         ctx = self.ToolContext(cwd=self.work, config=self.settled.config)
@@ -180,23 +184,6 @@ def _start(count: int, **opts) -> Callable:
             firsts = ax.first_requests(ids, started)
             if len(firsts) < count:
                 return [], f"{count - len(firsts)} of {count} workers made no request: {result[:200]!r}"
-            return [(t - started - ax.model_ns(started, t)) / 1e6 for t in firsts.values()], ""
-        finally:
-            ax.stop_all(chat)
-    return sample
-
-
-def _named(tool: str) -> Callable:
-    def sample(ax: Agents, state: dict) -> tuple[list[float], str]:
-        chat = ax.chat(ax.full_registry)
-        ids = ax.ids(1, "n")
-        # the scripted model, whatever model the agent's agent.yaml names
-        started, _ended, result = ax.turn(chat, {"name": tool, "arguments": {"tasks": [worker(ids[0])],
-                                                                             "model": "fake"}})
-        try:
-            firsts = ax.first_requests(ids, started)
-            if not firsts:
-                return [], f"{tool}: the worker made no request: {result[:200]!r}"
             return [(t - started - ax.model_ns(started, t)) / 1e6 for t in firsts.values()], ""
         finally:
             ax.stop_all(chat)
@@ -310,12 +297,13 @@ def cases_of(ax: Agents) -> list[AgentCase]:
         AgentCase("start", "refused-not-a-list", lambda ax, st: _ack(
             lambda a, s: {"name": "task", "arguments": {"tasks": "jsmark not a list"}}, refuse=True)(
                 ax, {"chat": ax.chat()}), covers={"worker": "refused"}),
-        AgentCase("start", "unknown-agent-fails", lambda ax, st: _ack(
-            lambda a, s: task([worker("x")], agent_id="zz-no-such-agent"))(ax, {"chat": ax.chat()}),
+        AgentCase("start", "unknown-agent-refused", lambda ax, st: _ack(
+            lambda a, s: task([worker("x")], agent_id="zz-no-such-agent"), refuse=True)(ax, {"chat": ax.chat()}),
             covers={"worker": "unknown-agent"}),
+        AgentCase("start", "agent-outside-subagents-refused", lambda ax, st: _ack(
+            lambda a, s: task([worker("x")], agent_id="defaultagent"), refuse=True)(ax, {"chat": ax.chat()}),
+            covers={"worker": "outside-subagents"}),
     ]
-    for tool in sorted(t.name for t in ax.full_registry.tools if t.source == "agent"):
-        out.append(AgentCase("start", f"agent-tool-{slug(tool)}", _named(tool), samples=3, covers={"agent_tool": tool}))
     # Nesting: to the depth limit, past it, past the children cap
     out += [
         AgentCase("nesting", f"depth-{depth}", lambda ax, st: _nested(ax, depth - 1), samples=3,
@@ -520,8 +508,7 @@ def enumerate_surface(built: list[Case]) -> dict:
     reg = R.build_default_registry(paths.agent_roots())
     task_tool = reg.resolve("task")
     actions = task_tool.openai_spec()["function"]["parameters"]["properties"]["action"]["enum"]
-    return {"actions": list(actions), "targets": {a: list(TARGETS.get(a, ("task",))) for a in actions},
-            "agent_tools": sorted(t.name for t in reg.tools if t.source == "agent")}
+    return {"actions": list(actions), "targets": {a: list(TARGETS.get(a, ("task",))) for a in actions}}
 
 
 def gaps(listing: dict) -> list[str]:
@@ -531,9 +518,6 @@ def gaps(listing: dict) -> list[str]:
         for target in listing["targets"][action]:
             if not any(c.get("action") == action and c.get("target") == target for c in covers):
                 out.append(f"task action {action} on a {target}: no case")
-    for tool in listing["agent_tools"]:
-        if not any(c.get("agent_tool") == tool for c in covers):
-            out.append(f"agent tool {tool}: no case")
     for width in (1, 8, 32):
         if not any(c.get("width") == width for c in covers):
             out.append(f"start {width} workers: no case")

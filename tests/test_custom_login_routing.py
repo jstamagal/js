@@ -966,7 +966,7 @@ def test_a_child_session_stamps_the_effort_its_turn_resolves(monkeypatch, tmp_pa
     monkeypatch.setenv("JS_MODEL", "testes/a")
     monkeypatch.setenv("JS_EFFORT", "low")
     root = tmp_path / "agents"
-    for name, yaml in (("parent", "tools: []\n"), ("worker", "reasoning: high\ntools: []\n")):
+    for name, yaml in (("parent", "tools: []\n"), ("subagents/worker", "reasoning: high\ntools: []\n")):
         (root / name).mkdir(parents=True)
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
@@ -1017,7 +1017,7 @@ def test_a_child_whose_manifest_omits_reasoning_keeps_the_parent_agents(monkeypa
     _two_model_login(a={})
     monkeypatch.setenv("JS_MODEL", "testes/a")
     root = tmp_path / "agents"
-    for name, yaml in (("parent", "reasoning: high\ntools: []\n"), ("worker", "tools: []\n")):
+    for name, yaml in (("parent", "reasoning: high\ntools: []\n"), ("subagents/worker", "tools: []\n")):
         (root / name).mkdir(parents=True)
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
@@ -1054,7 +1054,7 @@ def test_a_child_takes_the_effort_its_parents_turn_ran_with(monkeypatch, tmp_pat
     _two_model_login(a={"EFFORT": "high"})
     monkeypatch.setenv("JS_MODEL", "testes/a")
     root = tmp_path / "agents"
-    for name, yaml in (("parent", "tools: []\n"), ("worker", worker)):
+    for name, yaml in (("parent", "tools: []\n"), ("subagents/worker", worker)):
         (root / name).mkdir(parents=True)
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
@@ -1091,7 +1091,7 @@ def test_a_parents_resumed_effort_sits_below_the_childs_agent_yaml(monkeypatch, 
     _two_model_login(a={"EFFORT": "high"})
     monkeypatch.setenv("JS_MODEL", "testes/a")
     root = tmp_path / "agents"
-    for name, yaml in (("parent", "tools: []\n"), ("worker", worker)):
+    for name, yaml in (("parent", "tools: []\n"), ("subagents/worker", worker)):
         (root / name).mkdir(parents=True)
         (root / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
@@ -1126,7 +1126,7 @@ def test_a_task_calls_reasoning_is_the_effort_the_childs_requests_send(monkeypat
     _two_model_login(a={"EFFORT": "high"})
     monkeypatch.setenv("JS_MODEL", "testes/a")
     root = tmp_path / "agents"
-    for name in ("parent", "worker"):
+    for name in ("parent", "subagents/worker"):
         (root / name).mkdir(parents=True)
         (root / name / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
         (root / name / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")

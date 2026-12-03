@@ -1,4 +1,5 @@
-"""Subagent delegation (task, named-agent tools, the subagent gate)."""
+"""Subagent delegation (task, the subagent gate). A task call runs only the
+agents under `subagents/` (`NAMESPACE`, `callable_agent`)."""
 
 from __future__ import annotations
 
@@ -64,9 +65,8 @@ class _FanOut:
 @dataclass(frozen=True)
 class _Launch:
     """How the running subagent was launched: ``kind`` "task" (the task
-    tool), "agent" (a named-agent tool) or "background" (task with
-    background=true); the ``label`` its caller gave it, "" for none; the
-    ``fan_out`` it is one of."""
+    tool) or "background" (task with background=true); the ``label`` its
+    caller gave it, "" for none; the ``fan_out`` it is one of."""
 
     kind: str = "task"
     label: str = ""
@@ -741,22 +741,23 @@ def _prepare_fan_out(
     reasoning: str = "",
     kind: str = "task",
     labels: Any = None,
-) -> tuple[str, None] | tuple[None, tuple[list[tuple[int, Any]], Any]]:
-    """Validate a task/named-agent call and build (indexed_items, coro_factory).
+    any_agent: bool = False,
+) -> tuple[str, None] | tuple[None, tuple[list[tuple[int, Any]], Any, str]]:
+    """Validate a task call and build (indexed_items, coro_factory, agent id).
     ``labels`` says what each task is for, in task order; a task without one
     is labelled from its text.
 
-    Returns ``(error_message, None)`` on a validation or depth failure,
-    else ``(None, (indexed_items, coro_factory))``. Shared verbatim by the
-    sync ``task`` (``-p``/bench) and async ``task_async`` (REPL) paths so the
-    two rails can never drift. ``agent_id`` empty is SUBAGENT_AGENT. The
+    Returns ``(error_message, None)`` on a validation or depth failure, or
+    for an agent a task call does not run (`callable_agent`), else
+    ``(None, (indexed_items, coro_factory, the agent's full id))``. Shared
+    verbatim by the sync ``task`` (``-p``/bench) and async ``task_async``
+    (REPL) paths so the two rails can never drift. ``any_agent`` runs
+    ``agent_id`` as given, outside that rule: the operator's own choice (a
+    window's agent), or a subagent resumed after it was admitted. The
     budget is held when the call's job opens (`_budget`). Each coroutine
     takes a slot of the process-wide gate, so subagents at every depth and
     from every call together never run more than SUBAGENT_WORKERS_MAX at
     once; a subagent waiting on its own subagents lends them its slot."""
-    agent_id = agent_id or default_agent(context)
-    if not agent_id:
-        return "ERROR: task requires agent_id (SUBAGENT_AGENT is empty)", None
     if (model or reasoning) and not offers_model(context):
         return _model_refusal(context), None
     if not isinstance(tasks, list):
@@ -781,12 +782,14 @@ def _prepare_fan_out(
     if context.task_depth >= max_depth:
         return f"ERROR: task recursion depth limit reached ({max_depth})", None
 
+    from .. import persona as P
     from .registry import build_default_registry
 
-    try:
-        config.validate_agent_id(agent_id)
-    except ValueError as exc:
-        return f"ERROR: {exc}", None
+    if any_agent:
+        try:
+            config.validate_agent_id(agent_id)
+        except ValueError as exc:
+            return f"ERROR: {exc}", None
 
     assembly = context.subagent_assembly or SubagentAssembly()
     config_factory = config.from_env if assembly.config_factory is None else assembly.config_factory
@@ -794,10 +797,17 @@ def _prepare_fan_out(
     worker = _run_one_task_async if assembly.worker is None else assembly.worker
     # With no chat to file it under, the run is a chat of its own, kind `task`.
     parent_cfg = context.config or config_factory(save_session=True, chat_kind="task")
-    # The registry the new subagents select from. Their task and agent tools
-    # offer no model or reasoning: only the main agent's do (`offers_model`).
-    full_registry = registry_factory(getattr(parent_cfg, "prompt_roots", None), flags=(),
-                                     agents_dir=getattr(context, "subagent_agents_dir", None))
+    # The roots the child loads from (`_run_one_task_async`); a config that
+    # names none searches the home's.
+    roots = (P.config_roots(parent_cfg) if getattr(parent_cfg, "prompt_roots", None)
+             or getattr(parent_cfg, "prompts_dir", None) else None)
+    if not any_agent:
+        agent_id, refused = callable_agent(agent_id, roots)
+        if refused:
+            return refused, None
+    # The registry the new subagents select from. Their task tool offers no
+    # model or reasoning: only the main agent's do (`offers_model`).
+    full_registry = registry_factory(getattr(parent_cfg, "prompt_roots", None), flags=())
     total = len(normalized_items)
     limit = _subagent_worker_cap(context)
     fan_out = _FanOut()
@@ -827,38 +837,36 @@ def _prepare_fan_out(
         return _gated()
 
     indexed_items = [(idx, item) for idx, item in enumerate(normalized_items, 1)]
-    return None, (indexed_items, _coro)
+    return None, (indexed_items, _coro, agent_id)
 
 
-def default_agent(context: ToolContext) -> str:
-    """SUBAGENT_AGENT as ``context`` has it: the agent a task call runs when it
-    names none."""
-    raw = getattr(context, "subagent_agent", None)
-    if not isinstance(raw, str):
-        raw = _settings.default_value("SUBAGENT_AGENT")
-    return str(raw or "").strip()
+# The agents other agents may call: those under a `subagents/` directory of
+# an agent root (stock, home or project). A task call runs these and no other.
+NAMESPACE = "subagents"
 
 
-def bucket(raw: Any) -> str:
-    """SUBAGENT_AGENTS_DIR as an agent id prefix: `subagents` or `a/b` as
-    `a:b`; "" when unset."""
-    return str(raw or "").strip().strip("/").replace("/", ":")
+def callable_names(roots: tuple[Path, ...] | None = None) -> list[str]:
+    """The name within `subagents/` of each agent under it in ``roots``
+    (default `paths.agent_roots()`), sorted."""
+    prefix = NAMESPACE + paths.AGENT_SEP
+    return sorted({name.removeprefix(prefix) for root in (roots or paths.agent_roots())
+                   for name, _ in paths.walk_agent_dirs(root) if name.startswith(prefix)})
 
 
-def _in_bucket(agent_id: str, context: ToolContext) -> str:
-    """``agent_id`` as a task call means it: a name of an agent within the
-    SUBAGENT_AGENTS_DIR directory (`coder`, `group:leaf`) is that agent's
-    full id; any other id is itself."""
-    prefix = bucket(getattr(context, "subagent_agents_dir", None))
-    if not prefix or not agent_id:
-        return agent_id
-    full = f"{prefix}:{agent_id}"
-    roots = tuple(getattr(context.config, "prompt_roots", None) or ()) or None
-    try:
-        found = paths.agent_dirs(full, roots)
-    except ValueError:
-        return agent_id
-    return full if len(found) == 1 and found[0].is_dir() else agent_id
+def callable_agent(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[str, str]:
+    """(full id, "") of the agent a task call names among the agents of
+    ``roots``: ``agent_id`` given by its name within `subagents/` (`coder`,
+    `group/leaf`) or whole (`subagents/coder`). ("", the ERROR naming the
+    agents it may name) when it names none, or no agent under `subagents/`:
+    every other agent is out of a task call's reach."""
+    roots = tuple(roots) if roots else None
+    if agent_id and (full := paths.agent_within(NAMESPACE, agent_id, roots)):
+        return full, ""
+    names = ", ".join(callable_names(roots)) or f"none, no agent is under {NAMESPACE}/"
+    if not agent_id:
+        return "", f"ERROR: task needs agent_id, the agent to run, one of the agents under {NAMESPACE}/: {names}"
+    return "", (f"ERROR: task runs only the agents under {NAMESPACE}/, and {agent_id!r} is not one of them. "
+                f"agent_id is one of: {names}")
 
 
 def offers_model(context: ToolContext) -> bool:
@@ -1104,11 +1112,11 @@ def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: lis
 
 def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool, handle: Any) -> str:
     error, prepared = _prepare_fan_out([resume.message], resume.agent_id, resume.session_id, model, context,
-                                       reasoning, "background")
+                                       reasoning, "background", any_agent=True)
     if prepared is None:
         return error  # type: ignore[return-value]
-    indexed_items, coro_factory = prepared
-    return _start_background(indexed_items, coro_factory, resume.agent_id, None, context, on_loop=on_loop,
+    indexed_items, coro_factory, agent_id = prepared
+    return _start_background(indexed_items, coro_factory, agent_id, None, context, on_loop=on_loop,
                              resuming=str(text_or_default(handle) or "").strip())
 
 
@@ -1127,13 +1135,6 @@ def task(
     detail: bool | None = None,
     labels: list[Any] | None = None,
 ) -> str:
-    return _run_task(tasks, agent_id, session_id, model, background, action, handle, timeout, context,
-                     reasoning, launch="task", message=message, detail=detail, labels=labels)
-
-
-def _run_task(tasks, agent_id, session_id, model, background, action, handle, timeout, context, reasoning,
-              *, launch: str, message: str = "", detail: Any = None, labels: Any = None) -> str:
-    """`task`, launched as ``launch`` ("task" or "agent")."""
     assert context is not None
     action = _job_action(action)
     model = str(model or "").strip()
@@ -1149,16 +1150,13 @@ def _run_task(tasks, agent_id, session_id, model, background, action, handle, ti
             return _kill_reply(answer)
         task_jobs.wait(answer.target, _wait_limit(timeout))
         return _wait_reply(answer, detail=_flag(detail))
-    agent_id = str(agent_id or "").strip()
-    if launch == "task":
-        agent_id = _in_bucket(agent_id, context)
-    agent_id = agent_id or default_agent(context)
     in_background = _in_background(background, context)
-    kind = "background" if in_background else launch
-    error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind, labels)
+    kind = "background" if in_background else "task"
+    error, prepared = _prepare_fan_out(tasks, str(agent_id or "").strip(), session_id, model, context, reasoning,
+                                       kind, labels)
     if prepared is None:
         return error  # type: ignore[return-value]
-    indexed_items, coro_factory = prepared
+    indexed_items, coro_factory, agent_id = prepared
     named = _given_labels(tasks, labels)
     if in_background:
         return _start_background(indexed_items, coro_factory, agent_id, session_id, context, on_loop=False,
@@ -1193,16 +1191,16 @@ async def task_async(
     timeout: int | None = None,
     context: ToolContext | None = None,
     reasoning: str = "",
-    launch: str = "task",
     message: str = "",
     detail: bool | None = None,
     labels: list[Any] | None = None,
+    any_agent: bool = False,
 ) -> str:
     """Async twin of :func:`task`: awaits child turns
     on the caller's loop via :func:`_fan_out_async` instead of blocking a
     dispatch thread. The runtime routes fan-out calls here
-    (see ``turn_dispatch.dispatch_batch``). ``launch`` is "agent" for a
-    named-agent tool's call."""
+    (see ``turn_dispatch.dispatch_batch``). ``any_agent`` is
+    `_prepare_fan_out`'s, for the operator's own launches."""
     assert context is not None
     action = _job_action(action)
     model = str(model or "").strip()
@@ -1228,16 +1226,13 @@ async def task_async(
             async with nullcontext() if answer.target.future.done() else subagent_gate.lend_slot():
                 await task_jobs.wait_async(answer.target, limit)
         return _wait_reply(answer, detail=_flag(detail))
-    agent_id = str(agent_id or "").strip()
-    if launch == "task":
-        agent_id = _in_bucket(agent_id, context)
-    agent_id = agent_id or default_agent(context)
     in_background = _in_background(background, context)
-    kind = "background" if in_background else launch
-    error, prepared = _prepare_fan_out(tasks, agent_id, session_id, model, context, reasoning, kind, labels)
+    kind = "background" if in_background else "task"
+    error, prepared = _prepare_fan_out(tasks, str(agent_id or "").strip(), session_id, model, context, reasoning,
+                                       kind, labels, any_agent=any_agent)
     if prepared is None:
         return error  # type: ignore[return-value]
-    indexed_items, coro_factory = prepared
+    indexed_items, coro_factory, agent_id = prepared
     named = _given_labels(tasks, labels)
     if in_background:
         return _start_background(indexed_items, coro_factory, agent_id, session_id, context, on_loop=True,
@@ -1259,23 +1254,17 @@ async def task_async(
 
 def is_fan_out_handler(handler: Any) -> bool:
     """True for a tool handler that spawns child turns and blocks on them (the
-    `task` tool and every named-agent tool). The runtime routes these on-loop
-    under a supervisor to avoid the dispatch-pool inversion."""
+    `task` tool). The runtime routes these on-loop under a supervisor to avoid
+    the dispatch-pool inversion."""
     return bool(getattr(handler, "_js_fan_out", False))
 
 
 async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: ToolContext) -> str:
     """Await one fan-out tool call on the current loop. Bridges the runtime's
-    on-loop dispatch to :func:`task_async`, resolving the worker ``agent_id`` from
-    a named-agent tag when present, else from the call args."""
-    handler = tool.handler
-    agent_id = getattr(handler, "_js_agent_id", None)
-    launch = "task" if agent_id is None else "agent"
-    if agent_id is None:
-        agent_id = str(args.get("agent_id", "")).strip()
+    on-loop dispatch to :func:`task_async`."""
     return await task_async(
         tasks=args.get("tasks"),
-        agent_id=agent_id,
+        agent_id=str(args.get("agent_id", "")).strip(),
         session_id=args.get("session_id"),
         model=args.get("model", ""),
         background=args.get("background"),
@@ -1284,45 +1273,10 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
         timeout=args.get("timeout"),
         context=context,
         reasoning=args.get("reasoning", ""),
-        launch=launch,
         message=args.get("message", ""),
         detail=args.get("detail"),
         labels=args.get("labels"),
     )
-
-
-def named_agent_tool(agent_id: str, description: str | None = None,
-                     flags: tuple[str, ...] = ("model_override",), *, about: str = "", kind: str = "") -> Tool:
-    """The tool that runs agent ``agent_id``. Its description is
-    ``description`` when given, else named_agent.md led by what the agent's
-    agent.yaml says it is for (``about``) and what its ``kind`` means.
-    ``flags`` are the task tool's: without `model_override` it offers no
-    model or reasoning."""
-    def run_named_agent(tasks: list[Any], model: str = "", reasoning: str = "",
-                        background: bool | None = None, labels: list[Any] | None = None,
-                        context: ToolContext | None = None) -> str:
-        return _run_task(tasks, agent_id, None, model, background, "run", None, None, context, reasoning,
-                         launch="agent", labels=labels)
-
-    # Tag so the runtime recognizes this as fan-out and awaits it on-loop under a
-    # supervisor (like the `task` tool); `_js_agent_id` carries the fixed worker.
-    run_named_agent._js_fan_out = True  # type: ignore[attr-defined]
-    run_named_agent._js_agent_id = agent_id  # type: ignore[attr-defined]
-
-    text_flags = (*flags, *(("described",) if about else ()), *((f"kind_{kind}",) if kind else ()))
-    text = description or (
-        snippets.substitute(load_description("named_agent", flags=text_flags),
-                            {"AGENT_ID": agent_id, "AGENT_DESCRIPTION": about})
-    )
-    params: dict[str, Any] = {
-        "tasks": {"type": "array", "items": {"type": "string"}, "description": load_parameter_description('named_agent', 'tasks')}}
-    if "model_override" in flags:
-        params["model"] = {"type": "string", "description": load_parameter_description('named_agent', 'model')}
-        params["reasoning"] = {"type": "string", "description": load_parameter_description('named_agent', 'reasoning')}
-    params["background"] = {"type": "boolean", "description": load_parameter_description('named_agent', 'background')}
-    params["labels"] = {"type": "array", "items": {"type": "string"},
-                        "description": load_parameter_description('named_agent', 'labels')}
-    return Tool(agent_id, text, run_named_agent, params, required=("tasks",))
 
 
 def _task_params(flags: tuple[str, ...]) -> dict:
@@ -1358,17 +1312,24 @@ def task_row(args: dict, text: str | None) -> Row | None:
 
 
 def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
-    """The task description's list of the agents for delegated work."""
+    """The task description's list of the agents it runs: those under `subagents/`."""
     if not agents:
-        return "No agent has a description; leave `agent_id` unset."
+        return f"No agent is under {NAMESPACE}/, so a task call runs none."
     return "\n".join(f"- `{agent_id}`: {text}" if text else f"- `{agent_id}`" for agent_id, text in agents)
+
+
+def _named_or_blank(args: dict[str, Any]) -> dict[str, Any]:
+    """``args`` with a missing ``agent_id`` as "": the schema requires it, and
+    the call is refused by the handler with the agents it may name (a run)
+    or does not need it (the other actions)."""
+    return args if "agent_id" in args else {**args, "agent_id": ""}
 
 
 def tools(flags: tuple[str, ...] = ("model_override",),
           agents: tuple[tuple[str, str], ...] = ()) -> tuple[Tool, ...]:
-    """The task tool. ``agents`` is (agent id, description) of each agent
-    for delegated work (`registry.described_agents`), listed in its
-    description; an agent with no description is listed by id alone."""
+    """The task tool. ``agents`` is (name, description) of each agent under
+    `subagents/` (`registry.described_agents`), listed in its description;
+    an agent with no description is listed by name alone."""
     text = snippets.substitute(load_description("task", flags=flags), {"AGENT_LIST": _agent_list(agents)})
     return (
         Tool(
@@ -1376,6 +1337,8 @@ def tools(flags: tuple[str, ...] = ("model_override",),
             text,
             task,
             _task_params(flags),
+            required=("agent_id",),
+            prepare_args=_named_or_blank,
             presentation=Presentation(key=("agent_id",), row=task_row),
         ),
     )

@@ -129,7 +129,7 @@ def _repl(monkeypatch, tmp_path, script, child):
     results: list[str] = []
 
     async def turn(cfg, system, messages, telemetry, **kwargs):
-        if cfg.agent_id == "worker":
+        if cfg.agent_id == "subagents/worker":
             await child(cfg, messages, kwargs)
             return
         text = str(messages[-1]["content"])
@@ -199,7 +199,7 @@ def test_window_new_launches_its_agent_on_the_first_line_and_resumes_after(monke
         messages.append({"role": "assistant", "content": f"reply {len(seen)}"})
 
     async def script(on_line, windows):
-        await on_line("/window new agent worker name scratch")
+        await on_line("/window new agent subagents/worker name scratch")
         view = windows.windows.view()
         assert view.number == 2 and view.name == "scratch"
         assert windows.windows.visible == [1, 2]

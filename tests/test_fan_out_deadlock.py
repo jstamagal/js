@@ -93,11 +93,11 @@ def test_nested_fan_out_does_not_deadlock_bounded_pool(monkeypatch, tmp_path):
     # A worker agent that can itself fan out (task) AND run a real leaf tool
     # (plan) — so a child can spawn a grandchild whose leaf dispatch needs
     # a pool thread while the parent/child fan-out waits are outstanding.
-    worker = tmp_path / "prompts" / "worker"
+    worker = tmp_path / "prompts" / "subagents" / "worker"
     worker.mkdir(parents=True)
     (worker / "agent.yaml").write_text("tools:\n  - task:lazy\n  - plan:lazy\n", encoding="utf-8")
     (worker / "01-body.md").write_text("WORKER\n", encoding="utf-8")
-    prompt_root = worker.parent
+    prompt_root = worker.parent.parent
 
     def from_env_stub(*, save_session: bool = True, **_kwargs):
         cfg = _make_cfg(tmp_path, "defaultagent", prompt_root / "defaultagent")
@@ -172,7 +172,7 @@ def test_nested_fan_out_does_not_deadlock_bounded_pool(monkeypatch, tmp_path):
     # The parent turn ran to completion: it recorded the fan-out tool result and
     # then a final assistant stop message.
     tool_blob = "\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "tool")
-    assert "TASK_RESULTS agent=worker" in tool_blob
+    assert "TASK_RESULTS agent=subagents/worker" in tool_blob
     assert messages[-1].get("role") == "assistant"
     assert messages[-1].get("content") == "DONE:root"
     # Every child reported DONE. A child cannot finish until task_async has

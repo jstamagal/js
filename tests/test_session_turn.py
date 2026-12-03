@@ -175,7 +175,7 @@ def test_a_swarm_agent_turn(monkeypatch, tmp_path, checks, outcome, turn):
 def _parent(tmp_path: Path) -> ToolContext:
     prompts = prompt_dir(tmp_path, "worker")
     context = ToolContext(cwd=tmp_path)
-    context.config = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    context.config = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     return context
 
 

@@ -63,7 +63,7 @@ Two searches find most things faster than this index:
 | `js/install.py` | The questions `just install` asks: missing keys, default model. |
 | `js/rotate.py` / `js/rotate_cli.py` | `js rotate [AGE]`, `--restore`, `--dry-run`: old chats/logs into `var/archive/`. |
 | `js/archive.py` | The archive tree mirroring `var/`; live-path vs archive reads. |
-| `js/cleanup.py` / `js/cleanup_cli.py` | `js cleanup [DIR ...]`: deterministic workspace rules, then the stock `cleanup` agent where needed. |
+| `js/cleanup.py` / `js/cleanup_cli.py` | `js cleanup [DIR ...]`: deterministic workspace rules, then the stock `util/cleanup` agent where needed. |
 | `js/schedule_cli.py` | `js schedule`: daily user jobs for rotate/cleanup (`defaults/schedule/`). |
 | `js/catalog_refresh.py` | `python -m js.catalog_refresh AGE_MAX`: background models.dev download. |
 
@@ -264,7 +264,8 @@ Model-facing contracts are `defaults/tool_descriptions/<tool>.md`, not code.
 | `jev.py` | `jev` (TypeSafe). |
 | `plan.py` | `plan` into the chat's `plans/`. |
 | `skill.py` | `skill` tool; 8,192-byte catalog budget. |
-| `subagents.py` | `task`, named-agent tools. |
+| `subagents.py` | `task`; `callable_agent` limits it to the agents under `subagents/`. |
+| `generate.py` | `generate`: `js generate`'s pipeline as a tool. |
 | `subagent_gate.py` | `SUBAGENT_WORKERS_MAX` gate across loops. |
 | `task_jobs.py` | Task handles: poll, wait, kill, send. |
 | `bus_tools.py` | Swarm bus tools (`send`, `who`, `claim`, …). |

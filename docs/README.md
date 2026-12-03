@@ -15,7 +15,7 @@ Root `README.md` is only a launch pad.
 4. [Technical Guide](technical-guide.md): module map and runtime architecture.
 5. [Tool System](tool-system.md): registry, schemas, descriptions, and dispatch.
 6. [Tools Reference](tools-reference.md): every built-in tool and what it does.
-7. [Subagents](subagents.md): `task`, direct agent tools, parallelism, isolation,
+7. [Subagents](subagents.md): `task`, who may call which agent, parallelism, isolation,
    and what is not implemented.
 8. [Models And Providers](models-and-providers.md): ai-python, proxies, Claude
    name handling, reasoning, output caps, and vision.

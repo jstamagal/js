@@ -42,11 +42,11 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | lsp | `lsp` | `toolkit/lsp.py` | diagnostics/definition/references/hover through language servers |
 | jev | `jev` | `toolkit/jev.py` | TypeSafe's judgment model: calibrated yes/no, choice and score answers |
 | notebook | `notebook_edit` | `toolkit/notebook.py` | Replace, insert or delete `.ipynb` cells by id |
-| meta | `plan` `skill` `task` | `toolkit/plan.py`, `skill.py`, `subagents.py` | Plan file, load a skill, run subagents |
+| meta | `plan` `skill` `task` | `toolkit/plan.py`, `skill.py`, `subagents.py` | Plan file, load a skill, run subagents (only the agents under `subagents/`; no agent is a tool) |
 | pi | `pi_read` `pi_write` `pi_edit` `pi_bash` | `toolkit/pi_files.py`, `pi_bash.py` | Ports of Pi's four tools, with no read gate. `--pi` publishes them as read/write/edit/bash |
 | wiki | `wiki_convert` `wiki_write` `wiki_finish_ingest` | `toolkit/wiki/` | Wiki-agent ingest |
 | swarm | `send` `who` `claim` `release` `subscribe` `wake_me` `retire` `recruit` `post_task` `take_task` `finish_task` `tasks` | `toolkit/bus_tools.py` | Message bus. Swarm members get these automatically |
-| agent | one per agent dir (`commit`, `cleanup`, `slim`, `defaultagent`, media agents …) | `registry._agent_tools` → `subagents.named_agent_tool` | Run that agent as a subagent; params `tasks`, `model`, `reasoning`, `background`. A nested id `a:b` becomes tool `a__b` |
+| media | `generate` | `toolkit/generate.py` | Images, video, speech, transcripts, music, sfx through `js generate`'s pipeline; its prompt writers are the agents under `media-agents/` |
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 
 Some tools are only published when something is present:
@@ -120,7 +120,7 @@ A matching call is refused before it runs: `ERROR: shell call refused before run
 | LS | `shell` (`ls`, `fd`) |
 | WebFetch | `fetch`; `browse` for pages built by JavaScript |
 | WebSearch | `exa_search` / `tavily_search` / `serper_search` |
-| Task | `task`, or the per-agent tool named after the agent |
+| Task | `task` |
 | NotebookEdit | `notebook_edit` |
 | Skill | `skill` |
 | ToolSearch | `tool_discovery` |
@@ -132,7 +132,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 
 | Old path | Now |
 |---|---|
-| `js/toolkit/meta.py` | `js/toolkit/subagents.py` (task, named agent tools); `plan.py`, `skill.py` |
+| `js/toolkit/meta.py` | `js/toolkit/subagents.py` (task); `plan.py`, `skill.py` |
 | `js/toolkit/process_net.py` → `shell_fetch.py` | `js/toolkit/shell.py` (shell) and `js/toolkit/fetch.py` (fetch) |
 | `js/toolkit/kernel.py`, `kernel_bridge.py`, `kernel_client.py` | `js/toolkit/python_kernel.py`, `python_kernel_bridge.py`, `python_kernel_client.py` |
 | `js/toolkit/search.py` | `js/toolkit/web_search.py` |

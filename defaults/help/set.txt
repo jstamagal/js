@@ -8,7 +8,7 @@ EXIT_ARM_TIMEOUT
 DEFAULT_AGENT
     Agent a run uses when neither --agent nor --commit names one. Each
     directory name uses letters, digits, '_' or '-'. Join nested names
-    with ':', as in meta:workflow-creator. Read once at startup, so a
+    with '/', as in meta/workflow-creator. Read once at startup, so a
     `set` here reaches later runs through /save.
 
 MOTD_FILE
@@ -228,7 +228,7 @@ SUBAGENT_DEPTH_MAX
     How deep subagents nest. A worker the main agent starts is depth 1;
     an agent at depth N may start subagents while N is below this, so 2
     lets the main agent's workers start subagents once. At the deepest
-    level a subagent has no task or agent tools. Minimum 1.
+    level a subagent has no task tool. Minimum 1.
 
 SUBAGENT_WORKERS_MAX
     Most subagents running at once in the whole process, at every depth and
@@ -534,16 +534,6 @@ CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN
 
 COMPACTION_HINT_COMMAND
     Optional shell command whose stdout guides compaction.
-
-SUBAGENT_AGENT
-    Agent a task call runs when it names no agent_id. Stock: worker, a lean
-    agent for one delegated job.
-
-SUBAGENT_AGENTS_DIR
-    Directory of the agent roots holding the agents for delegated work, e.g.
-    subagents. When it holds agents, the task tool lists only those, by
-    their name within it, and a task agent_id that names one of them runs
-    it. Empty: the task tool lists every agent with a description.
 
 SUBAGENT_INHERIT_MODEL
     Which model a subagent runs on when the task call names none. off: its

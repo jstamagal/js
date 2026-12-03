@@ -23,7 +23,7 @@ def chat(monkeypatch, tmp_path):
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
-    for name in ("coder", "worker"):
+    for name in ("coder", "subagents/worker"):
         agent = tmp_path / ".js" / "etc" / "agents" / name
         agent.mkdir(parents=True)
         (agent / "agent.yaml").write_text("tools: []\n", encoding="utf-8")

@@ -15,7 +15,7 @@ from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_messages
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import ToolContext, call_tool, file_search, fs, patch, task_jobs
+from js.toolkit import ToolContext, file_search, fs, patch, task_jobs
 from js.toolkit.registry import build_default_registry, select
 from js.toolkit.subagents import task
 
@@ -74,7 +74,7 @@ def make_cfg(tmp_path: Path, agent: str, prompts: Path) -> Config:
 
 
 def prompt_dir(tmp_path: Path, agent: str, manifest: str = "tools: []\n", body: str = "WORKER\n") -> Path:
-    prompts = tmp_path / "prompts" / agent
+    prompts = tmp_path / "prompts" / "subagents" / agent
     prompts.mkdir(parents=True)
     (prompts / "agent.yaml").write_text(manifest, encoding="utf-8")
     (prompts / "01-prompt.md").write_text(body, encoding="utf-8")
@@ -107,7 +107,7 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
         (glob, "GLOBAL SYSTEM\n", "skill"),
         (proj, "PROJECT SYSTEM\n", "plan"),
     ):
-        worker = root / "worker"
+        worker = root / "subagents" / "worker"
         worker.mkdir(parents=True)
         (worker / "agent.yaml").write_text(f"tools:\n  - {tool}:lazy\n", encoding="utf-8")
         (worker / "01-prompt.md").write_text(body, encoding="utf-8")
@@ -142,32 +142,20 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
     assert set(seen["tools"]) == {"plan", "tool_discovery"}
 
 
-@pytest.mark.parametrize(("setting", "expected"), [(None, "worker"), ("helper", "helper")])
-def test_a_task_that_names_no_agent_runs_the_subagent_agent(monkeypatch, tmp_path, setting, expected):
-    # SUBAGENT_AGENT, stock `worker`, is the agent of a call without agent_id.
-    prompt_dir(tmp_path, "worker", body="WORKER SYSTEM\n")
+@pytest.mark.parametrize("agent_id", ["", None])
+def test_a_task_that_names_no_agent_is_refused_with_the_agents_it_may_name(monkeypatch, tmp_path, agent_id):
     prompts = prompt_dir(tmp_path, "helper", body="HELPER SYSTEM\n")
+    prompt_dir(tmp_path, "coder", body="CODER SYSTEM\n")
     context = ToolContext(cwd=tmp_path)
-    context.config = make_cfg(tmp_path, "parent", prompts.parent / "parent")
-    if setting is not None:
-        context.subagent_agent = setting
-    seen = []
+    context.config = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
+    calls = []
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: calls.append(kw))
 
-    async def stream(**kwargs):
-        seen.append(kwargs["messages"][0].parts[0].text)
-        return _fake_stream_result("ok")
+    refused = task(["work"], **({} if agent_id is None else {"agent_id": agent_id}), context=context)
 
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
-
-    assert task(["work"], context=context) == "ok"
-    assert f"{expected.upper()} SYSTEM" in seen[0]
-
-
-def test_a_task_with_no_agent_and_no_subagent_agent_is_refused(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    context.subagent_agent = ""
-
-    assert task(["work"], context=context).startswith("ERROR: task requires agent_id")
+    assert refused.startswith("ERROR: task needs agent_id")
+    assert refused.endswith("subagents/: coder, helper")
+    assert calls == []
 
 
 @pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
@@ -176,7 +164,7 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
     from js.toolkit.terminal import close_terminal_sessions, terminal_session
 
     prompts = prompt_dir(tmp_path, "worker")
-    cfg = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     parent = ToolContext(cwd=tmp_path)
     children = []
     processes = []
@@ -195,7 +183,7 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     try:
-        call = _run_one_task_async(1, 1, "work", parent, cfg, build_default_registry(), "worker", None)
+        call = _run_one_task_async(1, 1, "work", parent, cfg, build_default_registry(), "subagents/worker", None)
         if outcome == "cancel":
             with pytest.raises(asyncio.CancelledError):
                 asyncio.run(call)
@@ -220,7 +208,7 @@ def test_child_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
     from js.toolkit.subagents import _run_one_task_async
 
     prompts = prompt_dir(tmp_path, "worker")
-    cfg = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     on_disk: list[list[str]] = []
 
     async def turn(cfg, system, messages, telemetry, *, checkpoint, **kwargs):
@@ -234,7 +222,7 @@ def test_child_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     result = asyncio.run(_run_one_task_async(
-        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "worker", None))
+        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "subagents/worker", None))
     assert "done" in result
     assert on_disk == [["user", "assistant", "tool"]]
 
@@ -247,7 +235,7 @@ def test_child_expands_configured_persona_once_and_applies_token_cap(monkeypatch
     included.write_text("included {{CHILD_VALUE}}")
     rules = tmp_path / "AGENTS.md"
     rules.write_text("RULE={{CHILD_VALUE}}\n" + f"!{{file {included}}}\n")
-    cfg = replace(make_cfg(tmp_path, "parent", prompts.parent / "parent"),
+    cfg = replace(make_cfg(tmp_path, "parent", prompts.parent.parent / "parent"),
                   agents_files=(rules,), max_output_tokens=parent_cap)
     context = ToolContext(cwd=tmp_path)
     context.config = cfg
@@ -281,7 +269,7 @@ def test_worker_system_prompt_ends_with_the_agent_own_prompt(monkeypatch, tmp_pa
     """
     delivery = "DELIVERY: reply with one line, the path only."
     prompts = prompt_dir(tmp_path, "worker", "tools: []\n", f"WORKER\n{delivery}\n")
-    cfg = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     context = ToolContext(cwd=tmp_path)
     context.config = cfg
     seen = []
@@ -301,7 +289,7 @@ def test_worker_system_prompt_ends_with_the_agent_own_prompt(monkeypatch, tmp_pa
 def test_a_child_of_a_config_without_layers_runs_its_agent_yaml_reasoning(monkeypatch, tmp_path, reasoning, expected):
     prompts = prompt_dir(tmp_path, "worker", "reasoning: high\ntools: []\n")
     context = ToolContext(cwd=tmp_path)
-    context.config = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    context.config = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     seen = []
 
     async def stream(**kwargs):
@@ -337,7 +325,7 @@ def test_missing_agent_fails_without_worker_or_session_changes(monkeypatch, tmp_
     kwargs = dict(tasks=["work"], agent_id="misspelled-worker", session_id=session_id, context=context)
     actual = asyncio.run(task_async(**kwargs)) if async_dispatch else task(**kwargs)
 
-    assert "ERROR could not load agent 'misspelled-worker'" in actual
+    assert "ERROR: task runs only the agents under subagents/" in actual
     assert calls == []
     assert {p: p.read_bytes() for p in agent_dir.iterdir()} == before
 
@@ -350,8 +338,8 @@ def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeyp
     rules = tmp_path / "AGENTS.md"
     rules.write_text("SHARED RULES\n")
     cfg = replace(
-        make_cfg(tmp_path, "parent", prompts.parent / "parent"),
-        agents_files=(rules,), prompt_roots=(prompts.parent,),
+        make_cfg(tmp_path, "parent", prompts.parent.parent / "parent"),
+        agents_files=(rules,), prompt_roots=(prompts.parent.parent,),
         lock_subagent_model=True, prefer_inherit=True, max_read_bytes=12345,
     )
     context = ToolContext(cwd=tmp_path)
@@ -403,7 +391,7 @@ def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeyp
     assert child.max_output_tokens == 321
     assert "SHARED RULES" in system and "WORKER RULES" in system
     assert registry.resolve("plan") is not None
-    assert child.agent_id == "worker"
+    assert child.agent_id == "subagents/worker"
     assert child.session_file != cfg.session_file
     assert cfg.model == "offline-test-model"
 
@@ -416,7 +404,7 @@ def test_task_rejects_non_string_task_items(tmp_path):
 
 def test_subagent_boolean_task_max_depth_falls_back_to_default(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools: []\n", "WORKER\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path)
     parent.task_depth = 1
     parent.task_max_depth = True
@@ -429,7 +417,7 @@ def test_subagent_boolean_task_max_depth_falls_back_to_default(monkeypatch, tmp_
 
 def test_subagent_cannot_undo_parent_snapshot(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - undo:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     target = tmp_path / "owned.txt"
     target.write_text("old\n", encoding="utf-8")
     parent = ToolContext(cwd=tmp_path)
@@ -457,7 +445,7 @@ def test_subagent_cannot_undo_parent_snapshot(monkeypatch, tmp_path):
 
 def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - write:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     target = tmp_path / "guard.txt"
     target.write_text("old\n", encoding="utf-8")
     parent = ToolContext(cwd=tmp_path)
@@ -484,7 +472,7 @@ def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
 
 def test_subagent_search_cache_is_fresh(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - fs_search:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     (tmp_path / "needle.txt").write_text("needle\n", encoding="utf-8")
     parent = ToolContext(cwd=tmp_path)
     file_search.fs_search("needle", path=".", context=parent)
@@ -509,7 +497,7 @@ def test_subagent_search_cache_is_fresh(monkeypatch, tmp_path):
 
 def test_task_return_clears_the_parent_search_cache(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools: []\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     (tmp_path / "needle.txt").write_text("needle\n", encoding="utf-8")
     parent = ToolContext(cwd=tmp_path)
     file_search.fs_search("needle", path="needle.txt", context=parent)
@@ -525,7 +513,7 @@ def test_task_return_clears_the_parent_search_cache(monkeypatch, tmp_path):
 
 def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "workerx", "tools:\n  - plan:lazy\n", "WORKERX SYSTEM\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     seen: dict[str, object] = {}
 
     def completion_stub(**kwargs):
@@ -550,33 +538,9 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
     assert history[2]["tool_call_id"] == history[1]["tool_calls"][0]["id"]
 
 
-def test_named_agent_tool_runs_agent_with_only_tasks_input(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n", "WORKER SYSTEM\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
-    registry = build_default_registry(prompts_root=prompts.parent)
-    tool = registry.resolve("worker")
-    assert tool is not None
-    seen: dict[str, object] = {}
-
-    def completion_stub(**kwargs):
-        seen["system"] = kwargs["messages"][0].parts[0].text
-        seen["tools"] = [spec.name for spec in kwargs.get("tools", [])]
-        return _fake_stream_result("NAMED_AGENT_DONE")
-
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "plan", expected_native={"plan"}))
-
-    actual = call_tool(tool, {"tasks": ["hello from named tool"]}, ToolContext(cwd=tmp_path))
-
-    assert tool.required == ("tasks",)
-    assert set(tool.params) == {"tasks", "model", "reasoning", "background", "labels"}
-    assert actual == "NAMED_AGENT_DONE"
-    assert "WORKER SYSTEM" in str(seen["system"])
-    assert set(seen["tools"]) == {"plan", "tool_discovery"}
-
-
-def test_task_session_id_resumes_named_agent_conversation(monkeypatch, tmp_path):
+def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     seen_tools: list[list[str]] = []
     seen_message_counts: list[int] = []
 
@@ -604,7 +568,7 @@ def test_task_session_id_resumes_named_agent_conversation(monkeypatch, tmp_path)
 
 def test_task_workers_run_in_parallel_not_serially(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
 
     async def completion_stub(**kwargs):
         # Async I/O, awaited on the shared loop: three gathered turns overlap
@@ -625,7 +589,7 @@ def test_task_workers_run_in_parallel_not_serially(monkeypatch, tmp_path):
 
 def test_one_failing_parallel_worker_does_not_sink_siblings(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
 
     def completion_stub(**kwargs):
         prompt = kwargs["messages"][-1].parts[0].text
@@ -647,12 +611,12 @@ def test_subagent_reresolves_mcp_policy_and_cannot_see_parent_server(monkeypatch
     settings = {
         "MCP_SERVERS": {"parent-only": {"command": "never-started"}}, "MCP_AGENT_POLICY": {
                 "parent": {"servers": {"allow": ["parent-only"]}},
-                "worker": {"servers": {"deny": ["parent-only"]}},
+                "subagents/worker": {"servers": {"deny": ["parent-only"]}},
             },
     }
 
     def from_env_stub(*, save_session: bool = True, **_kwargs):
-        cfg = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+        cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
         cfg = replace(cfg, settings=settings, mcp=resolve_mcp(settings, "parent"))
         cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
         if save_session and not cfg.session_file.exists():
@@ -685,7 +649,7 @@ def test_subagent_reresolves_mcp_policy_and_cannot_see_parent_server(monkeypatch
 
 def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path)
     parent.tool_registry = select(["shell:lazy", "write:lazy"])
     seen: dict[str, list[str]] = {}
@@ -705,7 +669,7 @@ def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp
 @pytest.mark.parametrize("body", ["X", "é", "😀"])
 def test_subagent_final_is_capped_per_child_with_visible_marker(monkeypatch, tmp_path, body):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path, max_tool_result_bytes=64)
 
     def completion_stub(**kwargs):
@@ -727,7 +691,7 @@ def test_one_fat_sibling_does_not_starve_the_others(monkeypatch, tmp_path):
     # aggregate budget, one fat child fills it and the aggregate re-clip slices
     # the short siblings away. Fair-share (budget//N) must keep them all visible.
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path, max_tool_result_bytes=400)
 
     def completion_stub(**kwargs):
@@ -751,7 +715,7 @@ def test_one_task_returns_the_worker_text_verbatim(monkeypatch, tmp_path):
     """An agent whose contract is 'reply with exactly one line' has to survive
     the round trip: no header, no ordinal, nothing appended."""
     prompts = prompt_dir(tmp_path, "worker")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     monkeypatch.setattr(
         runtime.model_client, "stream_model_async",
         lambda **kwargs: _fake_stream_result("/tmp/out/summary.md"),
@@ -768,29 +732,12 @@ def test_registered_setting_can_disable_child_reply_share(monkeypatch, tmp_path)
     from js import turn_settings
 
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path, max_tool_result_bytes=64)
     turn_settings.install(parent, SimpleNamespace(**turn_settings.project({"SUBAGENT_RESULT_SHARE": False})))
     parent.max_tool_result_bytes = 64
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: _fake_stream_result("X" * 500))
     assert task(["reply"], agent_id="worker", context=parent) == "X" * 500
-
-
-def test_named_agent_tool_call_sets_the_subagent_model_and_reasoning(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n", "WORKER SYSTEM\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent)
-    tool = build_default_registry(prompts_root=prompts.parent).resolve("worker")
-    seen: dict[str, object] = {}
-
-    def completion_stub(**kwargs):
-        seen["model"], seen["effort"] = kwargs["model_id"], kwargs["reasoning_effort"]
-        return _fake_stream_result("DONE")
-
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "plan", expected_native={"plan"}))
-
-    call_tool(tool, {"tasks": ["hi"], "model": "named-model", "reasoning": "LOW"}, ToolContext(cwd=tmp_path))
-
-    assert seen == {"model": "named-model", "effort": "low"}
 
 
 @pytest.mark.parametrize("saved", [True, False])
@@ -800,7 +747,7 @@ def test_child_debug_events_go_to_its_own_log(monkeypatch, tmp_path, saved):
     from js.toolkit.subagents import _run_one_task_async
 
     prompts = prompt_dir(tmp_path, "worker")
-    cfg = make_cfg(tmp_path, "parent", prompts.parent / "parent")
+    cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     session_file = cfg.session_file if saved else Path(os.devnull)
     cfg = replace(cfg, session_file=session_file, debug_log=events_log(session_file, cfg.agent_id))
 
@@ -810,12 +757,66 @@ def test_child_debug_events_go_to_its_own_log(monkeypatch, tmp_path, saved):
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     result = asyncio.run(_run_one_task_async(
-        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "worker", None))
+        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "subagents/worker", None))
 
     assert "done" in result
     if saved:
         child_log, = (cfg.session_file.parent / "agents").rglob(paths.EVENTS_LOG)
     else:
-        child_log = paths.logs_root() / "worker" / paths.EVENTS_LOG
+        child_log = paths.logs_root() / "subagents__worker" / paths.EVENTS_LOG
     assert "worker_probe" in child_log.read_text()
     assert not cfg.debug_log.exists()
+
+
+def _layered_roots(tmp_path: Path) -> tuple[Path, Path]:
+    """A stock-like root and a home-like root, each with agents in and out of subagents/."""
+    stock, home = tmp_path / "stock", tmp_path / "home" / ".js" / "etc" / "agents"
+    for root, names in ((stock, ("defaultagent", "slim", "util/cleanup", "util/commit", "media-agents/h3-image",
+                                 "subagents/coder")),
+                        (home, ("persona", "benchmarks/web-art", "subagents/mine"))):
+        for name in names:
+            directory = root / name
+            directory.mkdir(parents=True)
+            (directory / "agent.yaml").write_text("tools: []\n", encoding="utf-8")
+            (directory / "01-prompt.md").write_text(f"{name.upper()} SYSTEM\n", encoding="utf-8")
+    return stock, home
+
+
+@pytest.mark.parametrize("agent_id", ["defaultagent", "slim", "util/cleanup", "util/commit", "media-agents/h3-image",
+                                      "persona", "benchmarks/web-art", "subagents/missing", "../defaultagent",
+                                      "subagents/../defaultagent"])
+@pytest.mark.parametrize("async_dispatch", [False, True])
+def test_a_task_naming_an_agent_outside_subagents_is_refused(monkeypatch, tmp_path, agent_id, async_dispatch):
+    from js.toolkit.subagents import task_async
+
+    stock, home = _layered_roots(tmp_path)
+    context = ToolContext(cwd=tmp_path)
+    context.config = replace(make_cfg(tmp_path, "parent", stock / "defaultagent"), prompt_roots=(stock, home))
+    calls = []
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: calls.append(kw))
+    kwargs = dict(tasks=["work"], agent_id=agent_id, context=context)
+
+    actual = asyncio.run(task_async(**kwargs)) if async_dispatch else task(**kwargs)
+
+    assert actual.startswith("ERROR"), actual
+    assert actual.endswith("agent_id is one of: coder, mine")
+    assert calls == []
+    assert not (context.config.session_file.parent / "agents").exists()
+
+
+@pytest.mark.parametrize(("agent_id", "system"), [("coder", "SUBAGENTS/CODER"), ("subagents/coder", "SUBAGENTS/CODER"),
+                                                  ("mine", "SUBAGENTS/MINE")])
+def test_a_task_runs_an_agent_under_subagents_by_its_name_or_its_full_id(monkeypatch, tmp_path, agent_id, system):
+    stock, home = _layered_roots(tmp_path)
+    context = ToolContext(cwd=tmp_path)
+    context.config = replace(make_cfg(tmp_path, "parent", stock / "defaultagent"), prompt_roots=(stock, home))
+    seen = []
+
+    async def stream(**kwargs):
+        seen.append(kwargs["messages"][0].parts[0].text)
+        return _fake_stream_result("ran")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+
+    assert task(["work"], agent_id=agent_id, context=context) == "ran"
+    assert f"{system} SYSTEM" in seen[0]

@@ -66,7 +66,7 @@ Cells run on a live event loop, so use top-level `await`. `asyncio.run(...)` and
 
 **What can be reached.** Only tools on the agent's surface. These are refused:
 - `kernel` and `toolbox` (they would run in the busy kernel)
-- `task` and agent tools ("runs subagent turns; call it directly")
+- `task` ("runs subagent turns; call it directly")
 - coroutine handlers such as MCP tools and `tool_discovery`
 
 **Every call is checked like a direct call, in this order:**

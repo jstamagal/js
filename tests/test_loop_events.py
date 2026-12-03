@@ -68,17 +68,27 @@ def test_flight_autolog_failure_goes_to_its_event_callback(tmp_path, capsys):
     assert capsys.readouterr() == ("", "")
 
 
-def test_agent_registry_warning_is_an_event(tmp_path, capsys):
-    from js.toolkit.registry import _agent_tools
+def test_agent_registry_warning_is_an_event(tmp_path, monkeypatch, capsys):
+    from pathlib import Path
 
-    agent = tmp_path / "agents" / "read"
-    agent.mkdir(parents=True)
-    (agent / "prompt.md").write_text("prompt")
+    from js.toolkit.registry import _agent_directories
+
+    group = tmp_path / "agents" / "group"
+    (group / "leaf").mkdir(parents=True)
+    (group / "leaf" / "prompt.md").write_text("prompt")
+    real_iterdir = Path.iterdir
+
+    def iterdir(self):
+        if self == group:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
     events = []
     with output.using_sink(SimpleNamespace(emit=events.append)):
-        assert _agent_tools(agent.parent, {"read"}) == ()
+        _agent_directories(group.parent)
     assert len(events) == 1
-    assert dict(events[0].fields)["fields"]["agent"] == "read"
+    assert dict(events[0].fields)["fields"]["path"] == str(group)
     assert capsys.readouterr() == ("", "")
 
 

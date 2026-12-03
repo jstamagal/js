@@ -1,6 +1,6 @@
 """The tree of subagent runs: every fan-out is a job, every subagent a worker.
 
-Each `task` or named-agent call, foreground or background, at any depth, is a
+Each `task` call, foreground or background, at any depth, is a
 `TaskJob` with a handle ``tN``; its K-th subagent is the `Worker` ``tN.K``.
 A job started from inside a subagent's turn hangs under that subagent
 (``TaskJob.parent``, ``Worker.children``), so from any job the whole tree

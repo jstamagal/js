@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
 import time
 from urllib.parse import quote
 
@@ -80,10 +79,10 @@ def execute(client, req, a, route):
         job = response.json().get("request_id")
         if not isinstance(job, str) or not job:
             raise ValueError("video endpoint did not return a request_id")
+        a.job = job
         if a.submit_only:
-            print(job, flush=True)
             return []
-        print(f"request_id={job}", file=sys.stderr, flush=True)
+        a.say(f"request_id={job}")
         return [wait_video(client, req.url.rsplit("/", 1)[0] + "/" + quote(job, safe=""), headers, a)]
     if response.headers.get("content-type", "").split(";")[0] in {"application/json", "text/html"}:
         raise ValueError(f"expected audio bytes, received {response.text[:500]}")

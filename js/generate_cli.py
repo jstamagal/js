@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -88,9 +89,18 @@ def parser():
     return p, allowed
 
 
-def read_args(argv):
-    p, allowed = parser()
+def _stderr(line):
+    print(line, file=sys.stderr, flush=True)
+
+
+def read_args(argv, p=None):
+    """``argv`` parsed and checked as `js generate` takes it, with what a run
+    fills in: ``base`` (relative outputs are made in it), ``say`` (where a
+    job's id is reported while it runs), ``job`` and ``cost_ticks``. ``p`` is
+    `parser()`'s pair, for a caller that sets its parser's on_error."""
+    p, allowed = p or parser()
     a = p.parse_args(argv)
+    a.base, a.say, a.job, a.cost_ticks = Path(), _stderr, None, None
     if not a.op:
         if a.list_voices:
             a.op = "tts"
@@ -99,10 +109,10 @@ def read_args(argv):
         else:
             p.error("choose an operation such as --t2i or --t2v")
     a.kind = KINDS[a.op]
-    for field, ops in allowed.items():
-        value = getattr(a, field)
+    for dest, ops in allowed.items():
+        value = getattr(a, dest)
         if value is not None and value is not False and a.op not in ops:
-            p.error(f"--{field.replace('_', '-')} does not apply to --{a.op}")
+            p.error(f"--{dest.replace('_', '-')} does not apply to --{a.op}")
     if a.audio is False and a.op not in VIDEO:
         p.error("--no-audio requires a video operation")
     if a.count is not None and a.count < 1:
@@ -152,8 +162,24 @@ def media_route(a, values):
                                   values=values, missing=f"set JS_{key} or pass -m MODEL", media=True)
 
 
-def run(a):
-    values = config.run_settings(sources=config.InvocationSources())
+@dataclass
+class Generated:
+    """What a run made: the files it wrote, the artifact for stdout (`-o -`),
+    the job id of a --submit-only run, the --dry-run preview, and the cost
+    the provider reported, in ticks (None when it reported none)."""
+    outputs: list[Path] = field(default_factory=list)
+    data: bytes | None = None
+    job: str | None = None
+    preview: dict | None = None
+    cost_ticks: int | None = None
+
+
+def run(a, values=None):
+    """Run ``a`` (`read_args`) on settings ``values`` (default the
+    invocation's). A run that fails leaves the cost the provider reported
+    in ``a.cost_ticks``."""
+    if values is None:
+        values = config.run_settings(sources=config.InvocationSources())
     model = a.model or values.get(a.kind.upper() + "_MODEL") or ""
     if not a.space and not a.url and model.startswith("hf.space/"):
         a.space = model.removeprefix("hf.space/")
@@ -177,43 +203,56 @@ def run(a):
         preview = {"model": target, **req.preview(), "outputs": [str(p) for p in outputs]}
         if a.enhance:
             preview["writer"] = generate_writer.describe(a, values, target)
-        print(json.dumps(preview, indent=2, ensure_ascii=False))
-        return
+        return Generated(preview=preview)
     if a.enhance:
         generate_writer.enhance(a, target, values)
         req = generate_space.prepare(a, fmt) if a.space else generate_request.prepare(a, route, fmt)
     with httpx.Client(timeout=httpx.Timeout(600, connect=15),
                       event_hooks={"response": [generate_files.record_peer]}) as client:
         a.cost_ticks = None
-        try:
-            results = (generate_space.execute(client, req, a) if a.space else
-                       execute(client, req, a, route))
-            if not a.submit_only:
-                generate_files.save(outputs, results, fmt, a)
-        except generate_files.Charged:
-            raise
-        except BaseException:
-            report_cost(a)
-            raise
-        report_cost(a)
+        results = (generate_space.execute(client, req, a) if a.space else
+                   execute(client, req, a, route))
+        if a.submit_only:
+            return Generated(job=a.job, cost_ticks=a.cost_ticks)
+        data = generate_files.save(outputs, results, fmt, a)
+    return Generated(outputs=[] if data is not None else outputs, data=data, cost_ticks=a.cost_ticks)
+
+
+def cost_line(ticks):
+    """How a run reports the cost the provider reported, "" for none."""
+    return "" if ticks is None else f"cost {generate_files.dollars(ticks)}"
 
 
 def report_cost(a):
     """Print the cost the provider reported for this run, if it reported one."""
-    if a.cost_ticks is not None:
-        print(f"cost {generate_files.dollars(a.cost_ticks)}", file=sys.stderr, flush=True)
+    if a is not None and (line := cost_line(a.cost_ticks)):
+        _stderr(line)
 
 
 def main(argv):
+    a = None
     try:
-        run(read_args(argv))
+        a = read_args(argv)
+        done = run(a)
     except KeyboardInterrupt:
+        report_cost(a)
         return 130
     except generate_files.Charged as exc:
         for line in str(exc).splitlines():
             print(f"js generate: {line}", file=sys.stderr)
         return 1
     except Exception as exc:
+        report_cost(a)
         print(f"js generate: {exc}", file=sys.stderr)
         return 1
+    if done.preview is not None:
+        print(json.dumps(done.preview, indent=2, ensure_ascii=False))
+        return 0
+    if done.job is not None:
+        print(done.job, flush=True)
+    if done.data is not None:
+        sys.stdout.buffer.write(done.data)
+    for path in done.outputs:
+        print(path)
+    report_cost(a)
     return 0

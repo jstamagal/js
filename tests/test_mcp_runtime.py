@@ -28,7 +28,6 @@ from js.mcp.types import CallToolResult, GetPromptResult, ReadResourceResult, Se
 from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
 from js.toolkit.core import Tool, ToolContext, ToolResult
 from js.toolkit.registry import ToolRegistry, build_default_registry
-from js.toolkit.subagents import named_agent_tool
 
 
 class FakeClient:
@@ -1022,7 +1021,7 @@ def test_query_credentials_are_redacted_across_percent_encoding_variants(configu
     )
 
 
-def test_turn_surface_withholds_mcp_name_claimed_by_generated_native_tool(tmp_path):
+def test_turn_surface_withholds_mcp_name_claimed_by_a_native_tool(tmp_path):
     async def drive():
         events = []
         server = MCPServer("Alpha Server", "alpha_server", "stdio", command="fake")
@@ -1031,7 +1030,7 @@ def test_turn_surface_withholds_mcp_name_claimed_by_generated_native_tool(tmp_pa
             client_factory=FakeClient,
             event_sink=lambda kind, **payload: events.append((kind, payload)),
         )
-        native = named_agent_tool("alpha_server__read_file", "generated agent")
+        native = Tool("alpha_server__read_file", "a native tool", lambda: "", {})
         allowed = ToolRegistry(
             tools=(native,),
             aliases={native.name.casefold(): native.name},

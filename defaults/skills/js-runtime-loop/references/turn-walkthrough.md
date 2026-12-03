@@ -26,7 +26,7 @@ exact. Line numbers are left out on purpose because they drift.
 |---|---|
 | `js -p` | `prompt_run` → `Conversation.turn` (startup exchanges via `agent_messages.initialize`), on a loop from `owning_loop.run_owning_loop` |
 | REPL | `repl._turn_consumer` → `_run_repl_turn` → `_supervised_turn` → supervisor job `_do_turn` → `run_turn_async` |
-| Subagent (`task`, named agent) | `toolkit/subagents.py` → `agent_messages.initialize` + `Conversation.turn`, awaited on the parent's loop |
+| Subagent (`task`) | `toolkit/subagents.py` → `agent_messages.initialize` + `Conversation.turn`, awaited on the parent's loop |
 | Swarm member | `swarm_run` → `Conversation.turn` with `settled.turn_kwargs(...)` |
 | `--bench` | `bench.py` → `run_turn_async` / `agent_messages.initialize` |
 | ACP | `acp_agent` → `acp_turn.run_turn` (runs a js child process) |
