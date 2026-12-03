@@ -36,8 +36,8 @@ DEFAULTS_REUSE_S = 5.0
 
 # Sections, in the order they show, by the state of a top-level subagent.
 NEEDS_YOU, RUNNING, FINISHED = "needs_you", "running", "finished"
-_SECTION_OF = {"paused": NEEDS_YOU, "pausing": NEEDS_YOU, "error": NEEDS_YOU,
-               "done": FINISHED, "stopped": FINISHED}
+_SECTION_OF = {"paused": NEEDS_YOU, "pausing": NEEDS_YOU, "error": NEEDS_YOU, "interrupted": NEEDS_YOU,
+               "done": FINISHED, "stopped": FINISHED, "restarted": FINISHED}
 _SECTION_TITLE = {NEEDS_YOU: msgs.AGENTS_SECTION_NEEDS_YOU, RUNNING: msgs.AGENTS_SECTION_RUNNING,
                   FINISHED: msgs.AGENTS_SECTION_FINISHED}
 
@@ -45,6 +45,7 @@ _SECTION_TITLE = {NEEDS_YOU: msgs.AGENTS_SECTION_NEEDS_YOU, RUNNING: msgs.AGENTS
 _MARK = {"queued": msgs.AGENTS_MARK_QUEUED, "paused": msgs.AGENTS_MARK_PAUSED,
          "pausing": msgs.AGENTS_MARK_PAUSED, "done": msgs.AGENTS_MARK_DONE,
          "error": msgs.AGENTS_MARK_ERROR, "stopped": msgs.AGENTS_MARK_STOPPED,
+         "interrupted": msgs.AGENTS_MARK_ERROR, "restarted": msgs.AGENTS_MARK_STOPPED,
          "waiting": msgs.AGENTS_MARK_WAITING}
 
 # The header's counts, in order.

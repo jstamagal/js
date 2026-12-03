@@ -1,0 +1,146 @@
+"""A chat resumed after its process was killed finds the subagents it left
+mid-turn in its own records (`task_records`), lists them and restarts them;
+a chat open in a live process is not opened twice."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from js import config, oslock, paths
+from js.toolkit import subagents, task_jobs, task_records
+from js.toolkit.core import ToolContext
+
+
+def _line(record: dict) -> str:
+    return json.dumps(record) + "\n"
+
+
+def _start(ts: float, **extra) -> str:
+    return _line({"kind": "session_metadata", "ts": ts, **extra})
+
+
+def _task_call(call_id: str, ts: float, **args) -> str:
+    call = {"id": call_id, "type": "function", "function": {"name": "task", "arguments": json.dumps(args)}}
+    return _line({"kind": "message", "ts": ts, "message": {"role": "assistant", "content": "", "tool_calls": [call]}})
+
+
+def _task_result(call_id: str, ts: float, text: str) -> str:
+    return _line({"kind": "message", "ts": ts,
+                  "message": {"role": "tool", "tool_call_id": call_id, "name": "task", "content": text}})
+
+
+def _chat(tmp_path: Path, *lines: str) -> Path:
+    chat = tmp_path / "chat"
+    chat.mkdir()
+    (chat / "session.jsonl").write_text("".join(lines))
+    return chat / "session.jsonl"
+
+
+def _worker_chat(session_file: Path, name: str, *starts: tuple[float, str | None]) -> Path:
+    folder = session_file.parent / paths.AGENTS_DIR / name
+    folder.mkdir(parents=True)
+    (folder / "session.jsonl").write_text("".join(
+        _start(ts, agent="subagents/coder", mode="subagent", job_id=job) for ts, job in starts))
+    return folder
+
+
+STARTED = "task t1 started: 1 subagent of agent `subagents/coder` (t1.1), running while you work.\nHANDLE t1 RUNNING"
+
+
+def _left_running(tmp_path: Path, *after: str) -> Path:
+    return _chat(tmp_path, _start(100.0),
+                 _task_call("c1", 110.0, agent_id="coder", tasks=["build the world"], labels=["world"]),
+                 _task_result("c1", 110.5, STARTED), *after)
+
+
+def test_a_started_subagent_with_no_result_is_interrupted_with_its_chat(tmp_path):
+    session = _left_running(tmp_path)
+    folder = _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
+    [found] = task_records.interrupted(session)
+    assert (found.handle, found.agent, found.label, found.folder, found.began, found.ran) == (
+        "t1.1", "subagents/coder", "world", folder, True, False)
+    # Once its chat holds messages of that run, a restart continues them.
+    with open(folder / "session.jsonl", "a") as stream:
+        stream.write(json.dumps({"kind": "message", "ts": 110.3, "message": {"role": "user", "content": "go"}},
+                                separators=(",", ":")) + "\n")
+    assert task_records.interrupted(session)[0].ran
+
+
+def test_a_result_reminder_settles_it(tmp_path):
+    note = {"role": "user", "content": "<js-reminder>Background task t1 (agent `subagents/coder`, 1 task) finished after 3s."}
+    session = _left_running(tmp_path, _start(200.0), _line({"kind": "message", "ts": 120.0, "message": note}))
+    _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
+    assert task_records.interrupted(session) == []
+
+
+def test_a_handle_reused_by_a_later_process_does_not_settle_it(tmp_path):
+    later = _task_call("c2", 210.0, agent_id="coder", tasks=["other"])
+    note = {"role": "user", "content": "<js-reminder>Background task t1 (agent `subagents/coder`, 1 task) finished after 3s."}
+    session = _left_running(tmp_path, _start(200.0), later, _task_result("c2", 210.5, STARTED),
+                            _line({"kind": "message", "ts": 220.0, "message": note}))
+    _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
+    _worker_chat(session, "subagents__coder-02", (210.2, "t1.1"))
+    [found] = task_records.interrupted(session)
+    assert (found.run, found.folder.name) == (1, "subagents__coder-01")
+
+
+def test_a_chat_run_again_since_is_not_interrupted(tmp_path):
+    session = _left_running(tmp_path)
+    _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"), (300.0, "t2.1"))
+    assert task_records.interrupted(session) == []
+
+
+def test_resume_restarts_it_in_its_chat_and_kill_drops_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(task_jobs, "_JOBS", {})
+    session = _left_running(tmp_path)
+    folder = _worker_chat(session, "subagents__coder-01", (110.2, "t1.1"))
+    context = ToolContext()
+    [worker] = task_records.adopt(session, context.task_owner)
+    assert "[interrupted]" in task_jobs.list_text(context.task_owner)
+
+    seen = {}
+
+    def restart(answer, model, reasoning, context, *, on_loop):
+        seen["workers"] = answer.workers
+        return "restarted"
+
+    monkeypatch.setattr(subagents, "_restart", restart)
+    assert subagents.task(action="resume", handle="interrupted", context=context) == "restarted"
+    assert seen["workers"] == [worker] and worker.session_file == folder / "session.jsonl"
+
+    said = subagents.task(action="kill", handle="t1.1", context=context)
+    assert said.startswith("killed t1.1")
+    assert task_jobs.interrupted_workers(context.task_owner) == []
+
+
+def test_holders_names_another_process_that_holds_the_chat(tmp_path):
+    chat = tmp_path / "chat"
+    chat.mkdir()
+    hold = ("import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY); "
+            "fcntl.flock(fd, fcntl.LOCK_SH); print('held', flush=True); time.sleep(30)")
+    other = subprocess.Popen([sys.executable, "-c", hold, str(chat)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert other.stdout.readline().strip() == "held"
+        with oslock.hold_chat(chat):
+            assert oslock.holders(chat) == [other.pid]
+    finally:
+        other.kill()
+        other.wait()
+    time.sleep(0.05)
+    assert oslock.holders(chat) == []
+
+
+def test_a_compaction_log_names_its_chat(tmp_path):
+    chat = paths.sessions_root() / "-p" / "repl-2026-12-03-10-00"
+    (chat / paths.COMPACTIONS_DIR).mkdir(parents=True)
+    log = chat / paths.COMPACTIONS_DIR / "2026-12-03-10-30-00.jsonl"
+    log.write_text("{}\n")
+    with pytest.raises(ValueError) as refused:
+        config.resolve_session_file(chat.parent, str(log))
+    assert str(chat / "session.jsonl") in str(refused.value)

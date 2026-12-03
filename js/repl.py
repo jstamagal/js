@@ -88,7 +88,7 @@ from . import (
 )
 from .config import Config, InvocationSources, events_log, jsrc_paths
 from .repl_state import ReplState
-from .toolkit import subagents, task_jobs
+from .toolkit import subagents, task_jobs, task_records
 
 
 def print_resume_hint(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
@@ -1323,6 +1323,11 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         # -n with --session reads the named session and writes nothing back.
         cfg = replace(cfg, session_file=Path(os.devnull))
     session_catalog.activate_saved_session(cfg, caller_key=args.session_key, model=args.model)
+    # Held alone now: subagents its records leave unfinished were cut off.
+    interrupted = task_records.adopt(cfg.session_file, runtime.T.STOCK_CONTEXT.task_owner) if messages else []
+    if interrupted:
+        notices.extend(task_records.owner_lines(interrupted))
+        notices.append(msgs.line_for(msgs.SUBAGENTS_INTERRUPTED_HINT))
     M.append_mark(cfg.session_file, "session_start")
     prompt_changed = M.record_prompt_seen(cfg.session_file, prompt_spec.source)
     if recorded_system is None:
@@ -1365,6 +1370,8 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.live_resume = resumed.layer
     if cut_off:
         repl_state.queue_note(state, snippets.render('turn-cut-off'))
+    if interrupted:
+        repl_state.queue_note(state, task_records.reminder(interrupted))
     rc_errors = repl_commands.run_rc_commands(state, cfg, jsrc_paths(
         Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources))
     repl_settings_commands.mark_saved(state)

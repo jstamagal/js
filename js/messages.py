@@ -518,7 +518,7 @@ AGENTS_STOP_ARMED = Message("Press x again to stop {handle} and the {below} bene
 AGENTS_NO_WINDOW = Message("{handle} has no window: none was free when it started.", banner=False)
 AGENTS_TREE = Message("{tree}", banner=False)
 AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
-AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | send <handle> <text> | open <handle> | new <agent> <task>]")
+AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open <handle> | new <agent> <task>]")
 TASK_WAKE = Message("A background task finished; handing its result to the agent.")
 
 # Windows on the REPL screen (`js.subagent_windows`, `/window`).
@@ -899,6 +899,7 @@ SHORT_HELP = Message(
     '  js --bench AGENT[:NN..MM],...        Run benchmarks: agents, globs, picks.\n'
     '  js --acp                             Serve Agent Client Protocol over stdio.\n'
     '  js --commit                          Run the commit agent.\n'
+    '  js --compact SESSION                 Compact a session offline, append-only.\n'
     '  js -p "task" --json                  Print one final JSON object.\n'
     '  js -p "task" --json-stream           Stream JSON Lines during the run.\n'
     '  js -p "task" --loop 10               Repeat fresh turns.\n'
@@ -1272,6 +1273,10 @@ RESUMED_MODEL = Message("Model: {model}")
 RESUME_MODEL_FALLBACK = Message("No login for {stamped}, the model this session last ran on. Continuing on {model}.")
 RESUMED = Message("Resumed: {messages}.")
 EMPTY_SESSION = Message("Empty session. Nothing to resume: {path}")
+# One line per subagent the chat's killed process left mid-turn (`task_records`).
+SUBAGENT_INTERRUPTED = Message("Interrupted subagent {handle} · {label} · {agent} · {folder}")
+SUBAGENT_INTERRUPTED_NO_CHAT = "no chat yet"
+SUBAGENTS_INTERRUPTED_HINT = Message("/agents restart restarts them all, /agents restart <handle> one; the agent was told too.")
 PROMPT_CHANGED = Message("Agent prompt changed on disk. Session keeps the one it started with.")
 NO_SUCH_AGENT = Message(
     "No such agent: {agent}. Looked in project .js/etc/agents, {agents_dir}, and repo prompts. "
@@ -1488,6 +1493,7 @@ SESSION_AMBIGUOUS = Message("Session {session} is in more than one directory: {p
 SESSION_NOT_RESERVED = Message("No free session name in {directory}")
 SESSION_RESTORED = Message("Restored rotated session {path} from the archive.")
 SESSION_WAITING = Message("Waiting for {path}: another process holds it alone.")
+CHAT_OPEN_ELSEWHERE = Message("This chat is open in pid {pid}. Close that js first, or kill it with: kill {pid} · chat {path}")
 ROTATE_BAD_AGE = Message("Not an age: {age!r}. Use 30d, >30d, <7d, 12h or 2w.")
 ROTATE_BAD_FORMAT = Message("ROTATE_FORMAT is {format!r}; it takes one of: {formats}.")
 ROTATE_SIZE_BYTES = Message("{count} B", banner=False)
@@ -2323,6 +2329,8 @@ IMAGE_PLACEHOLDER = "[image #{n}]"
 CONFIG_AGENT_ID_MUST_CONTAIN_ONLY_LETTERS_NUMBERS = "each slash-separated part of an agent id must contain one or more letters, numbers, '_' or '-'"
 
 CONFIG_SESSION_PATH_MUST_BE_AN_EXISTING_JSONL = "session path must be an existing .jsonl file: {session}"
+
+CONFIG_SESSION_IS_COMPACTION_LOG = "{session} is a compaction log, not a chat. Resume its chat with: js --session {chat}"
 
 CONFIG_SESSION_PATH_MUST_BE_INSIDE = "session path must be inside {root}: {session}"
 

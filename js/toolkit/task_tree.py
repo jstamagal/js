@@ -1,5 +1,6 @@
 """The subagent tree as text: what the `task` tool's list, poll and kill
-return, read from the live jobs (`task_jobs`).
+return, read from the live jobs (`task_jobs`), the subagents a killed process
+of the chat left mid-turn among them (`task_records`, state ``interrupted``).
 
 A node's line names it as every view does (`task_jobs.agent_name`: its
 handle and its run's path), then its state, its label, its model and effort,
@@ -24,7 +25,7 @@ from .task_jobs import TaskJob, Usage, Worker, _one_line
 # States a node is in, as its line and the counts name them. The running ones
 # first, in the order the counts list them.
 RUNNING_PHASES = ("model", "tool", "waiting", "retrying", "compacting", "starting", "pausing")
-STATES = ("running", "queued", "paused", "done", "error", "stopped")
+STATES = ("running", "queued", "paused", "interrupted", "done", "error", "stopped", "restarted")
 
 # How many handles a line names before it says how many more.
 HANDLES_NAMED = 8
@@ -84,6 +85,12 @@ def activity(worker: Worker, now: float | None = None) -> tuple[str, str]:
     if worker.state == "queued":
         gate = subagent_gate.GATE
         return "queued", f"waiting {age(now - worker.created)} for a slot: SUBAGENT_WORKERS_MAX, {gate.running} running, {gate.waiting} waiting"
+    if worker.state == "interrupted":
+        if worker.session_file is None:
+            return "interrupted", "it never started; a restart runs its task in a new chat"
+        if not worker.interrupted.ran:
+            return "interrupted", f"its chat kept none of its turn; a restart gives it its task again in its chat {worker.session_file.parent}"
+        return "interrupted", f"a restart continues it in its chat {worker.session_file.parent}"
     if not worker.running():
         return worker.state, ""
     if worker.paused and worker.held:
@@ -142,6 +149,10 @@ def node_line(worker: Worker, now: float | None = None) -> str:
 
 
 def job_line(job: TaskJob) -> str:
+    if job.adopted:
+        stuck = sum(worker.state == "interrupted" for worker in job.workers)
+        return (f"{job.id} [interrupted] {job.count} × {job.agent_id}, left mid-turn when js was killed, "
+                f"{stuck} of {job.count} not restarted")
     if job.running():
         state = "running"
     elif job.cancelled():
@@ -223,7 +234,7 @@ def tree_lines(jobs: list[TaskJob], *, expand: bool, detail: bool = False,
     now = time.monotonic() if now is None else now
     out: list[str] = []
     for job in jobs:
-        if not expand and not job.tree_running() and job.workers:
+        if not expand and not job.tree_running() and job.workers and not job.adopted:
             nodes = job.nodes()
             out.append(f"{job_line(job)} · {len(nodes)} subagents: {counts(nodes, now)} · {tokens(total_usage([job]))}")
             continue
@@ -283,7 +294,7 @@ def summary_line(job: TaskJob) -> str:
     if held:
         line += f", {held}"
     line += ": " + counts(nodes)
-    off = [w for w in nodes if w.state in ("error", "stopped")]
+    off = [w for w in nodes if w.state in ("error", "stopped", "interrupted")]
     if off:
         line += f"; not done: {_named(off, with_state=True)}"
     running = [w for w in nodes if w.running()]

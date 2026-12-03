@@ -157,7 +157,11 @@ class Worker:
         self.effort = ""
         # The REPL window that shows it: None with no windows, 0 when none was free.
         self.window: int | None = None
-        self.state = "queued"          # queued, running, done, error, stopped
+        # queued, running, done, error, stopped; interrupted (left mid-turn by
+        # a process that died, `adopt_interrupted`), restarted (run again since)
+        self.state = "queued"
+        # An interrupted one's record (`task_records.Interrupted`).
+        self.interrupted: Any = None
         self.created = time.monotonic()
         self.started: float | None = None
         self.ended: float | None = None
@@ -486,6 +490,7 @@ class TaskJob:
         self.delivered = False   # the model has the result (poll, wait, kill, or the call itself)
         self.noted = False       # a completion note went out
         self.saved = False       # result_path holds the result
+        self.adopted = False     # a dead process's job (`adopt_interrupted`): no result comes
         self._cancel: Callable[[], None] | None = None
         self._kill_requested = False
         self._lock = threading.Lock()
@@ -607,7 +612,7 @@ def _prune() -> None:
             if not live_jobs and not root.owner_alive():
                 for job in tree:
                     del _JOBS[job.id]
-            elif not any(_unread(job, job.owner) for job in live_jobs):
+            elif not any(_unread(job, job.owner) or _waiting_restart(job) for job in live_jobs):
                 completed = max(job.finished_at or 0.0 for job in tree)
                 settled.setdefault(root.owner, []).append((completed, tree))
         for kept in settled.values():
@@ -615,6 +620,10 @@ def _prune() -> None:
             for _, tree in kept[:-KEEP_FINISHED_JOBS]:
                 for job in tree:
                     del _JOBS[job.id]
+
+
+def _waiting_restart(job: TaskJob) -> bool:
+    return any(worker.state == "interrupted" for worker in job.workers)
 
 
 def find(handle: str | None, owner: str) -> TaskJob | None:
@@ -645,6 +654,49 @@ def find_worker(handle: str | None, owner: str) -> tuple[TaskJob | None, Worker 
         index = index.lstrip("0")
         return job, next((w for w in job.workers if str(w.index) == index), None)
     return job, job.workers[0] if len(job.workers) == 1 else None
+
+
+def adopt_interrupted(found: list, owner: str) -> list[Worker]:
+    """Jobs for the subagents a dead process of this chat left mid-turn
+    (`task_records.interrupted`), owned by ``owner``, so the task tree lists
+    them and `task` resume restarts them. Each keeps the handle it had when
+    no job here has it; its result is nobody's to wait for."""
+    global _SEQ
+    groups: dict[tuple[int, str], list] = {}
+    for item in found:
+        groups.setdefault((item.run, item.job_id), []).append(item)
+    adopted: list[Worker] = []
+    with _JOBS_LOCK:
+        _SEQ = max([_SEQ, *(int(job_id[1:]) for _, job_id in groups)])
+        for (_, job_id), items in groups.items():
+            if job_id in _JOBS:
+                _SEQ += 1
+                job_id = f"t{_SEQ}"
+            job = TaskJob(job_id, items[0].agent, len(items), 0, Path(os.devnull), owner)
+            job.finished_at = job.started
+            job.adopted = job.delivered = job.noted = True
+            job.future.set_result("")
+            for item in items:
+                worker = Worker(job, int(item.handle.partition(".")[2]), item.task, item.label)
+                worker.agent, worker.state, worker.interrupted = item.agent, "interrupted", item
+                worker.model, worker.effort = item.model, item.reasoning
+                worker.session_file = item.folder / paths.SESSION_FILE if item.folder is not None else None
+                worker.reading = False
+                worker.ended = time.monotonic()
+                worker.ended_event.set()
+                worker.future.set_result(None)
+                job.workers.append(worker)
+                job.workers_done += 1
+                adopted.append(worker)
+            _JOBS[job.id] = job
+    return adopted
+
+
+def interrupted_workers(owner: str, target: TaskJob | Worker | None = None) -> list[Worker]:
+    """``owner``'s interrupted subagents not yet restarted: all of them, or
+    those ``target`` covers."""
+    nodes = subtree(target) if target is not None else [w for job in jobs(owner) for w in job.workers]
+    return [worker for worker in nodes if worker.state == "interrupted"]
 
 
 def forget(owner: str) -> None:
@@ -966,6 +1018,8 @@ def report(job: TaskJob, action: str, *, was_running: bool = False, detail: bool
             f'HANDLE {job.id} RUNNING',
         ])
     job.mark_delivered()
+    if job.adopted:
+        return "\n".join(task_tree.tree_lines([job], expand=True, detail=detail))
     if job.cancelled():
         return "\n".join([f'task {job.id} was cancelled after {job.elapsed():.0f}s; it has no result',
                           task_tree.summary_line(job)])

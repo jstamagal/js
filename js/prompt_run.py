@@ -58,7 +58,7 @@ from .cli_options import current
 from .config import Config, InvocationSources, jsrc_paths
 from .conversation import Conversation
 from .repl_state import ReplState
-from .toolkit import ToolContext, task_jobs
+from .toolkit import ToolContext, task_jobs, task_records
 
 
 def _mute_transcript_tee(sink):
@@ -153,6 +153,8 @@ class _PreparedRun:
     started_at: float = 0.0
     # LOOP or HALT when the agent's user files ended the run on that word.
     control: str | None = None
+    # The subagents the chat's killed process left mid-turn (`task_records`).
+    interrupted: list = field(default_factory=list)
 
 
 @session_catalog.session_scope
@@ -306,6 +308,12 @@ def _load_history(prepared: _PreparedRun) -> bool:
     repl_workspace_commands.restore_workspace(cfg)
     if not prepared.inputs.save:
         prepared.cfg = replace(cfg, session_file=Path(os.devnull))
+    elif prepared.messages:
+        owner = (prepared.inputs.tool_context or runtime.T.STOCK_CONTEXT).task_owner
+        prepared.interrupted = task_records.adopt(cfg.session_file, owner)
+        with transcript_mod.transcript_stdio(prepared.telemetry):
+            for line in task_records.owner_lines(prepared.interrupted, file=sys.stderr):
+                print(line, file=sys.stderr, flush=True)
     return cut_off
 
 
@@ -348,6 +356,8 @@ def _build_user_message(prepared: _PreparedRun, cut_off: bool) -> None:
     user_message = conversation.note_model_switch(settled_cfg, user_message)
     if cut_off:
         user_message = attach.with_note(user_message, snippets.render('turn-cut-off'))
+    if prepared.interrupted:
+        user_message = attach.with_note(user_message, task_records.reminder(prepared.interrupted))
     prepared.user_message = user_message
 
 

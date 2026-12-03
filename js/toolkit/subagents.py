@@ -463,8 +463,10 @@ async def _run_one_task_async(
         why = {"depth": depth, "model_from": model_from, "effort_from": effort_from,
                "tree_started": tree_started, "tree_max": tree_max}
         if Path(cfg.session_file) != Path(os.devnull):
+            # Its handle, so a resumed parent finds this run among its tasks (`task_records`).
             record_session_start(cfg.session_file, cwd=child_context.cwd, agent=agent, model=cfg.model,
                                  provider=cfg.provider_id, mode="subagent", parent=parent_cfg.session_file,
+                                 job_id=job_worker.handle if job_worker is not None else None,
                                  subagent={**why, "parent_agent": parent_context.agent_id,
                                            "effort": _sent_effort(cfg, reasoning)})
         telemetry = Telemetry(debug_log=cfg.debug_log)
@@ -1023,6 +1025,55 @@ class _Resume:
 
 
 @dataclass(frozen=True)
+class _Restart:
+    """Interrupted subagents to run again, each in its own chat."""
+
+    workers: list[task_jobs.Worker]
+
+
+# The handle that names every interrupted subagent of the caller.
+INTERRUPTED = "interrupted"
+
+
+def _drop(workers: list[task_jobs.Worker]) -> str:
+    """Interrupted subagents the caller gives up on: never restarted."""
+    for worker in workers:
+        worker.state = "stopped"
+    task_jobs._prune()
+    return "\n".join(f"killed {w.handle}: it was interrupted and will not be restarted" for w in workers)
+
+
+def _restart(restart: _Restart, model: str, reasoning: str, context: ToolContext, *, on_loop: bool) -> str:
+    """Run each interrupted subagent again: one that had started its turn
+    continues its own chat, told its turn was cut off; one that never
+    started, or whose chat kept none of its turn, is given its task again."""
+    blocks = []
+    for worker in restart.workers:
+        item = worker.interrupted
+        session = str(item.folder) if item.folder is not None else None
+        note = snippets.render("subagent-restart")
+        text = note if item.ran else f"{item.task}\n\n{note}" if item.began else item.task
+        error, prepared = _prepare_fan_out([text], worker.agent, session, model or item.model, context,
+                                           reasoning or item.reasoning, "background", [worker.label],
+                                           any_agent=True)
+        if prepared is None:
+            blocks.append(f"ERROR {worker.handle} was not restarted: {error}")
+            continue
+        indexed_items, coro_factory, agent_id = prepared
+        started = _start_background(indexed_items, coro_factory, agent_id, session, context, on_loop=on_loop,
+                                    labels=[worker.label])
+        job_id = re.match(r"task (t\d+) started", started)
+        if job_id is None:
+            blocks.append(f"ERROR {worker.handle} was not restarted: {started}")
+            continue
+        worker.state = "restarted"
+        # The first line is how a later resume of this chat follows the restart (`task_records`).
+        blocks.append(f"restarted {worker.handle} as {job_id[1]}\n{started}")
+    task_jobs._prune()
+    return "\n\n".join(blocks)
+
+
+@dataclass(frozen=True)
 class _Wait:
     """A wait on one resolved tree target."""
 
@@ -1082,6 +1133,11 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
                 f"a finished task's result reaches you at your next tool call, or {_when_idle(context)}. "
                 "If you have nothing else to do, end your turn; the operator can talk to you meanwhile.")
     wanted = handle.strip() if isinstance(handle, str) else ""
+    if wanted == INTERRUPTED and action in ("resume", "kill"):
+        stuck = task_jobs.interrupted_workers(context.task_owner)
+        if not stuck:
+            return "ERROR: no interrupted subagents"
+        return _Restart(stuck) if action == "resume" else _drop(stuck)
     if handle is not None and not _TASK_HANDLE.fullmatch(wanted):
         return "ERROR: expected a task handle (t1) or worker handle (t1.2)"
     job, worker = task_jobs.find_worker(wanted or None, context.task_owner)
@@ -1101,6 +1157,8 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
     # A subagent's handle names it and what is beneath it; a task's handle
     # names the task.
     target: task_jobs.TaskJob | task_jobs.Worker = worker if "." in wanted else job
+    if action in ("resume", "kill") and (stuck := task_jobs.interrupted_workers(context.task_owner, target)):
+        return _Restart(stuck) if action == "resume" else _drop(stuck)
     if action == "poll":
         if isinstance(target, task_jobs.Worker):
             return task_tree.worker_text(target)
@@ -1163,6 +1221,8 @@ def task(
             return answer
         if isinstance(answer, _Resume):
             return _resumed(answer, model, reasoning, context, on_loop=False, handle=handle)
+        if isinstance(answer, _Restart):
+            return _restart(answer, model, reasoning, context, on_loop=False)
         if isinstance(answer, _Killing):
             task_jobs.wait_killed(answer.kill, task_jobs.KILL_GRACE_S)
             return _kill_reply(answer)
@@ -1231,6 +1291,8 @@ async def task_async(
             return answer
         if isinstance(answer, _Resume):
             return _resumed(answer, model, reasoning, context, on_loop=True, handle=handle)
+        if isinstance(answer, _Restart):
+            return _restart(answer, model, reasoning, context, on_loop=True)
         if isinstance(answer, _Killing):
             try:
                 await task_jobs.wait_killed_async(answer.kill, task_jobs.KILL_GRACE_S)

@@ -96,7 +96,11 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> str | None:
         jobs = task_jobs.jobs(context.task_owner)
         msgs.say(msgs.AGENTS_TREE, tree=task_tree.listing(jobs) if jobs else msgs.AGENTS_EMPTY.words())
         return None
-    if op == "new":
+    if op == "restart":
+        # Interrupted subagents run again; all of them without a handle.
+        handle = words[1] if len(words) > 1 else subagents.INTERRUPTED
+        said = subagents.task(action="resume", handle=handle, context=context)
+    elif op == "new":
         if len(words) < 3:
             return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
         said = subagents.task(tasks=[words[2]], agent_id=words[1], background=True, context=context)

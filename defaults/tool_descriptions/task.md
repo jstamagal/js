@@ -83,7 +83,7 @@ Prompting guidance:
 
 ### action
 
-`run` (the default) starts workers from `tasks`. `list` shows all your tasks and every worker beneath them, with what each is doing. `poll` shows one task or worker by `handle`, and the result once it is done. `send` passes `message` to a worker, or to every running worker of a task; a finished worker answers it in a new turn. `kill` stops a task or worker and everything beneath it. `pause` holds a worker and everything beneath it at its next tool call until `resume`. `wait` blocks until the target ends or `timeout` passes, where results do not come to you on their own.
+`run` (the default) starts workers from `tasks`. `list` shows all your tasks and every worker beneath them, with what each is doing. `poll` shows one task or worker by `handle`, and the result once it is done. `send` passes `message` to a worker, or to every running worker of a task; a finished worker answers it in a new turn. `kill` stops a task or worker and everything beneath it. `pause` holds a worker and everything beneath it at its next tool call until `resume`. A worker listed `interrupted` was left mid-turn when the js process running it was killed: `resume` restarts it in its own chat, told its turn was cut off, and `kill` drops it; `handle="interrupted"` does either to all of them at once. `wait` blocks until the target ends or `timeout` passes, where results do not come to you on their own.
 
 ### agent_id
 
