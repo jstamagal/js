@@ -30,7 +30,7 @@
 | `js/network_display.py` | outage wording (`NET_OUTAGE_*`) |
 | `js/cache_keepalive.py` | REPL-idle cache refresh for Claude routes |
 | `js/usage.py`, `js/usage_display.py` | token and cost accounting, cache reads and writes |
-| `js/paranoid.py` | `PARANOID_MODE`, `X-JS-Scrub` header, key masking |
+| `js/paranoid.py` | `PARANOID_MODE`, `X-JS-Scrub` header, key masking, tool process environment |
 | `js/dotenv.py` | `.env` discovery and parsing |
 | `js/model_profiles.py` | agent.yaml `models:` / `TOOL_PROFILES` per-model profiles (tools, prompt, sampling, reasoning); `coerce_reasoning_effort` |
 | `js/persona.py` | agent.yaml keys (`model`, `reasoning`, `max_tokens`, `sampling`...), `apply_agent_model` |

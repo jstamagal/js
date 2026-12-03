@@ -145,13 +145,19 @@ EXTRA_HEADERS
     transfer-encoding and host.
 
 PARANOID_MODE
-    Whether js hides keys on your own screen: off or on. off: keys echo as
-    typed and print in full. on: login and install prompts do not echo,
-    /set shows a secret as <set>, js --login shows a key's ends only.
-    In either mode compaction logs drop keys, search and MCP output to the
-    model carry [REDACTED], and every model request carries X-JS-Scrub: on
-    for the CLIProxyAPI secret-scrub plugin. Replace the retired extra value
-    with on in jsrc or JS_PARANOID_MODE to keep screen masking.
+    Whether js hides keys on your own screen and from the processes its
+    tools start: off or on. off: keys echo as typed and print in full, and
+    shell commands, terminal sessions, the kernel and language servers get
+    all of js's environment. on: login and install prompts do not echo,
+    /set shows a secret as <set>, js --login shows a key's ends only, a
+    shell command gets only SHELL_ENV_KEEP and its env names, and under
+    js -C the kernel, terminal sessions and language servers get only
+    SHELL_ENV_KEEP. A jailed kernel or terminal session started under the
+    other mode is restarted or stopped. In either mode compaction logs
+    drop keys, search and MCP output to the model carry [REDACTED], and
+    every model request carries X-JS-Scrub: on for the CLIProxyAPI
+    secret-scrub plugin. Replace the retired extra value with on in jsrc
+    or JS_PARANOID_MODE to keep screen masking.
 
 EXTRA_PARAMS
     Free-form extra params passed through to the provider SDK.
@@ -187,8 +193,12 @@ FETCH_TIMEOUT
     the web-search backends' JSON calls.
 
 SHELL_ENV_KEEP
-    Environment-variable names inherited by shell() without naming them per
-    call in env; a JSON string list.
+    With PARANOID_MODE on, the environment-variable names a shell command
+    gets without naming them per call in env, and under js -C the names the
+    kernel, terminal sessions and language servers get; a JSON string list.
+    With PARANOID_MODE off they get all of js's environment and this list
+    is not read, except where TERMINAL_ENVIRONMENT_INHERIT or
+    LSP_ENVIRONMENT_INHERIT is off.
 
 BROWSE_TIMEOUT
     browse() page budget in seconds. obscura is told to give up one second
@@ -292,8 +302,8 @@ JAIL_ENV
     of js's environment: a JSON object, name in the jail to name on the
     host. {"HF_TOKEN": "HF_READ_ONLY_TOKEN"} gives commands in the jail
     HF_TOKEN with the value of your HF_READ_ONLY_TOKEN, whatever your own
-    HF_TOKEN holds and whether or not SHELL_ENV_KEEP lists it. A host
-    variable that is unset gives nothing.
+    HF_TOKEN holds, whatever PARANOID_MODE is and whether or not
+    SHELL_ENV_KEEP lists it. A host variable that is unset gives nothing.
 
 JAIL_HIDE
     Under `js -C DIR`, paths that are always empty in the jail, whatever
@@ -800,7 +810,8 @@ TERMINAL_SHELL_PROGRAM
 
 TERMINAL_ENVIRONMENT_INHERIT
     on: the terminal tool's shell inherits js's environment when not
-    jailed.
+    jailed. off: it gets only the names in SHELL_ENV_KEEP. Under js -C,
+    PARANOID_MODE decides.
 
 HOOK_SHELL_PROGRAM
     Shell that runs `on` hook commands. Empty = $SHELL, else /bin/sh.
@@ -813,7 +824,9 @@ SUBAGENT_RESULT_SHARE
     reply is capped at its share.
 
 LSP_ENVIRONMENT_INHERIT
-    on: language servers inherit js's environment when not jailed.
+    on: language servers inherit js's environment when not jailed. off:
+    they get only the names in SHELL_ENV_KEEP. Under js -C, PARANOID_MODE
+    decides.
 
 LSP_ALLOW_HOME_ROOT
     on: your home directory or / may be a language server's project root.

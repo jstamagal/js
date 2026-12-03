@@ -226,7 +226,8 @@ own: how a turn ends belongs in the operator's prompt files.
 - Under bash, commands run with `pipefail`, so `dmesg … 2>/dev/null | rg … |
   tail` reports dmesg's failure instead of `exit 0` with no output.
 - The `environment=filtered allowed=… are unset` preamble is added to a
-  result only when the command referenced a filtered variable.
+  result only when the command referenced a filtered variable, which happens
+  only with `PARANOID_MODE on`.
 
 ## 5. Display
 
@@ -259,7 +260,8 @@ home.
   paths (`~/.cache/uv:rw`, …).
 - `/usr`, `/etc` and the rest of the system: read-only. `/tmp` and
   `~/.js/tmp`: private to the jail.
-- The network stays on. Provider keys are not in the tool environment.
+- The network stays on. The tool environment is all of js's, provider keys
+  included; with `PARANOID_MODE on` it is the `SHELL_ENV_KEEP` names.
 - read / write / patch / remove / fs_search resolve paths and refuse anything
   outside DIR (and the bound paths) with one line.
 - Subagents inherit the jail. No bwrap on the box: js refuses `-C` with one

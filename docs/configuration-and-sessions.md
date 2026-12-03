@@ -124,6 +124,24 @@ settings, and `<unset>` for settings that explicitly defer to provider defaults.
 `PARANOID_MODE` `on`, a set secret setting (`API_KEY`, `ENDPOINT_DEFAULT_KEY`, `EXTRA_HEADERS`,
 `EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `TAVILY_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
 
+`PARANOID_MODE` also decides what the processes js's tools start get of its
+environment. With the default `off`, the shell and `pi_bash` commands, terminal
+sessions, the Python kernel, language servers and the wiki tools' commands get
+all of it, provider keys and tokens included; the shell's `env` parameter
+changes nothing. With `on`, a shell or `pi_bash` command gets only the names
+in `SHELL_ENV_KEEP` (and the shell's `env` parameter), a wiki command only
+`PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C` the kernel,
+terminal sessions and language servers only the `SHELL_ENV_KEEP` names.
+Outside the jail the kernel always gets all of it, and terminal sessions and
+language servers do unless `TERMINAL_ENVIRONMENT_INHERIT` or
+`LSP_ENVIRONMENT_INHERIT` is off, which keeps them to `SHELL_ENV_KEEP` in
+either mode. Shell and `pi_bash` commands get `JS_HOME`, `JS_WORK`,
+`RUSTUP_HOME`/`CARGO_HOME` and the managed tools directory leading PATH in
+both modes, and under `js -C` `JAIL_ENV` applies on top of every one of them.
+A turn reads the mode as it starts, so `/set PARANOID_MODE on`
+reaches the next command; a jailed kernel or terminal session started under
+the other mode is restarted or stopped, as for a `SHELL_ENV_KEEP` change.
+
 To keep screen masking after upgrading from `PARANOID_MODE extra`, change the
 jsrc line to `set PARANOID_MODE on` or replace `JS_PARANOID_MODE=extra` with
 `JS_PARANOID_MODE=on` in your environment.

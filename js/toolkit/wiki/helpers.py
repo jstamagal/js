@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from ... import jail
+from ... import jail, paranoid
 from ...capped_process import run_capped, truncation_marker
 from ...text_bytes import cap_text
 from ..core import ToolContext
@@ -64,8 +64,9 @@ def find_vault(path: Path) -> Path | None:
 
 
 def run(cmd: list[str], context: ToolContext, timeout: int = 300) -> tuple[int, str, str]:
-    """Run ``cmd`` with the allowlisted environment, in the jail under `js -C`."""
-    env = {key: os.environ[key] for key in _ENV_ALLOW if key in os.environ}
+    """Run ``cmd`` with js's environment, only the names `_ENV_ALLOW` lists of
+    it under PARANOID_MODE on, in the jail under `js -C`."""
+    env = paranoid.tool_environment(context, _ENV_ALLOW)
     argv = jail.wrap(cmd, context, cwd=context.cwd, env=env)
     cap = context.max_tool_result_bytes
     try:

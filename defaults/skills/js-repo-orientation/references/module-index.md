@@ -86,7 +86,7 @@ Two searches find most things faster than this index:
 | `js/home.py` | Startup work on the home: sweep `tmp/`, warn about the pre-`etc/var` layout. |
 | `js/sampling.py` | Typed sampling settings and where each goes in a request. |
 | `js/reasoning.py` | The effort setting, translated per model. |
-| `js/paranoid.py` | `PARANOID_MODE`: hide secrets on the operator's screen. |
+| `js/paranoid.py` | `PARANOID_MODE`: hide secrets on the operator's screen and keep a tool's process to `SHELL_ENV_KEEP` (`tool_environment`). |
 | `js/secret_patterns.py` | The secret-patterns file (`defaults/secret-patterns`, override `<home>/etc/secret-patterns`). |
 
 ## Agents, prompts, skills

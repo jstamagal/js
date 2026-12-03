@@ -50,9 +50,12 @@ jail).
 | `<home>/var/sessions/<project>/<chat>/tool-results/` | read-only, so spilled results can be read |
 | network | **shared with the host** (no net unshare); no pid unshare either, so background servers outlive the command |
 
-Environment inside the shell tool: `SHELL_ENV_KEEP` (`PATH HOME USER LANG
-LC_ALL TERM PWD SHELL BEADS_ACTOR`) plus `JS_HOME`, `JS_WORK`. Provider keys
-and `JS_JAIL` are not there. `JAIL_ENV {"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`
+Environment inside the shell tool: with `PARANOID_MODE off` (the default)
+all of js's environment, provider keys and `JS_JAIL` included, plus
+`JS_HOME`, `JS_WORK`. With `PARANOID_MODE on` only `SHELL_ENV_KEEP` (`PATH
+HOME USER LANG LC_ALL TERM PWD SHELL BEADS_ACTOR`), the `env` names, `JS_HOME`
+and `JS_WORK`; provider keys and `JS_JAIL` are not there. In both modes
+`JAIL_ENV {"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`
 passes a host variable in under another name. An unset or empty source
 removes the destination from the child environment. `TMPDIR` is unset unless a
 `JAIL_BIND` entry covers `/tmp` read-only, in which case it points at the

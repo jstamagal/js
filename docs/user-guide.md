@@ -882,8 +882,9 @@ see `<dir>`, and it puts the tools in a jail:
   under the host `/tmp` are bound back read-only, so the toolchains on `PATH`
   run, and so is the interpreter the kernel starts. `/tmp` and `~/.js/tmp`
   are directories private to this js process, shared by its commands and
-  removed when it exits. The network stays on. The command's environment is
-  `SHELL_ENV_KEEP`, so provider keys are not in it.
+  removed when it exits. The network stays on. The command gets all of js's
+  environment, provider keys included; with `PARANOID_MODE on` it gets only
+  the names in `SHELL_ENV_KEEP`. `JAIL_ENV` applies on top in both modes.
 - The file tools (`read`, `write`, `patch`, `remove`, `undo`, `fs_search`,
   `fetch file://` and `save=`, `browse` screenshots)
   refuse a path outside `<dir>` and the bound paths with one `ERROR` line. A

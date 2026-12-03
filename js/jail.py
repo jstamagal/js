@@ -41,7 +41,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import messages as msgs, paths, settings, settings as _settings
+from . import messages as msgs, paranoid, paths, settings, settings as _settings
 
 # Filesystem types whose mounts are hidden in the jail. `find /` over an NFS
 # home is the sweep the jail exists to stop.
@@ -861,15 +861,18 @@ def apply_environment_map(env: dict[str, str], setting: object) -> None:
 def shape(source: object) -> tuple:
     """The settings a long-running jailed process (a kernel, a terminal
     session) is built from, as its record or a tool context holds them:
-    JAIL_BIND, JAIL_HIDE, the kept environment and JAIL_ENV. A process started under
-    another shape than the context's now must not run anything more. Without
-    a jail there is nothing they shape."""
+    JAIL_BIND, JAIL_HIDE, the kept environment (None for all of it, with
+    PARANOID_MODE off) and JAIL_ENV. A process started under another shape
+    than the context's now must not run anything more. Without a jail there
+    is nothing they shape."""
     if active() is None:
         return ()
     hide = getattr(source, "jail_hide", None)
+    kept = (tuple(getattr(source, "shell_env_allow", None) or getattr(source, "env_allow", ()) or ())
+            if paranoid.filters_environment(source) else None)
     return (tuple(getattr(source, "jail_bind", ()) or ()),
             tuple(hide) if hide is not None else None,
-            tuple(getattr(source, "shell_env_allow", None) or getattr(source, "env_allow", ()) or ()),
+            kept,
             tuple(getattr(source, "jail_env", ()) or ()))
 
 

@@ -24,3 +24,13 @@ def test_registered_setting_filters_language_server_environment(tmp_path, monkey
         lsp.shutdown_servers()
     assert not shown.startswith("ERROR"), shown
     assert ("JS_LANGUAGE_SERVER_TEST" in shown) is inherit
+
+
+@pytest.mark.parametrize(("mode", "reaches"), [("off", True), ("on", False)])
+def test_jailed_language_server_environment_follows_paranoid_mode(tmp_path, monkeypatch, mode, reaches):
+    monkeypatch.setattr(lsp._jail, "active", lambda: SimpleNamespace(root=tmp_path))
+    monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
+    context = ToolContext(cwd=tmp_path, paranoid_mode=mode)
+    context.shell_env_allow = ("PATH",)
+
+    assert ("JS_TEST_SECRET_X" in lsp._server_env(context)) is reaches

@@ -117,6 +117,7 @@ def test_shell_env_allow_is_live_and_installed_on_the_tool_context(monkeypatch, 
         ("SHELL_ENV_KEEP",),
         ["PATH", "FORGECODE_TOKEN"],
     )
+    settings.set_dotted(live_settings, ("PARANOID_MODE",), "on")
     live_cfg = ReplState(settings=live_settings).config_for_turn(cfg)
     context = ToolContext(cwd=tmp_path)
 
@@ -133,6 +134,9 @@ def test_shell_env_allow_is_live_and_installed_on_the_tool_context(monkeypatch, 
 
     assert live_cfg.shell_env_allow == ("PATH", "FORGECODE_TOKEN")
     assert context.shell_env_allow == ("PATH", "FORGECODE_TOKEN")
+    # PARANOID_MODE, which decides whether SHELL_ENV_KEEP filters at all,
+    # reaches the tool context the same way.
+    assert context.paranoid_mode == "on"
 
 
 def test_run_turn_copies_subagent_worker_limit_to_tool_context(monkeypatch, tmp_path):

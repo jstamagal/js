@@ -34,7 +34,6 @@ import atexit
 import base64
 import json
 import math
-import os
 import queue
 import re
 import shutil
@@ -47,7 +46,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import jail, messages as msgs, output, paths, setting_choices, settings as _settings
+from .. import (
+    jail,
+    messages as msgs,
+    output,
+    paranoid,
+    paths,
+    setting_choices,
+    settings as _settings,
+)
 from ..text_bytes import byte_prefix, byte_size, byte_suffix
 from . import python_kernel_bridge
 from .core import Tool, ToolContext, ToolOutput, current_observer, current_registry
@@ -228,11 +235,14 @@ class CellHandle:
         return self.elapsed if self.finished else time.monotonic() - self.started
 
 
-def _jailed_environment(allow: tuple[str, ...], mapping: object) -> dict[str, str] | None:
+def _jailed_environment(session: KernelSession) -> dict[str, str] | None:
+    """Under a jail, the environment ``session``'s kernel starts with: all of
+    js's with PARANOID_MODE off, else the names `SHELL_ENV_KEEP` lists, with
+    `JAIL_ENV` on top. Without a jail, None: the kernel gets js's own."""
     if jail.active() is None:
         return None
-    env = {key: os.environ[key] for key in allow if key in os.environ}
-    jail.apply_environment_map(env, mapping)
+    env = paranoid.tool_environment(session, session.env_allow)
+    jail.apply_environment_map(env, session.jail_env)
     return env
 
 
@@ -256,12 +266,14 @@ class KernelSession:
     socket_dir: Path | None = None
     # Serves the `tools.<name>(...)` calls cells make; its socket is in socket_dir.
     bridge: python_kernel_bridge.ToolBridge | None = None
-    # Under `js -C` the kernel runs in the jail with these binds and only the
-    # allowlisted environment names; taken from the ToolContext that started it.
+    # Under `js -C` the kernel runs in the jail with these binds and the
+    # environment PARANOID_MODE and SHELL_ENV_KEEP give it; taken from the
+    # ToolContext that started it.
     jail_bind: tuple[str, ...] = ()
     jail_hide: tuple[str, ...] | None = None
     jail_env: tuple[tuple[str, str], ...] = ()
     env_allow: tuple[str, ...] = ()
+    paranoid_mode: str = "off"
     launch_env: dict[str, str] | None = field(default=None, init=False, repr=False)
     # Why this kernel replaced an earlier one in the same context: "died",
     # "jail" (the jail settings changed), or "" for the first kernel.
@@ -295,7 +307,7 @@ class KernelSession:
             connection_file=str(self.socket_dir / "kernel.json"),
         )
         launch: dict[str, Any] = {}
-        self.launch_env = _jailed_environment(self.env_allow, self.jail_env)
+        self.launch_env = _jailed_environment(self)
         if self.launch_env is not None:
             self._jail_kernel_command(self.launch_env)
             launch["env"] = self.launch_env
@@ -458,7 +470,7 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
         return None, problem, False
     session = getattr(context, "kernel_session", None)
     if session is not None and session.alive() and jail.shape(session) == jail.shape(context):
-        if session.launch_env == _jailed_environment(session.env_allow, session.jail_env):
+        if session.launch_env == _jailed_environment(session):
             _attach_tools(session, context)
             return session, "", False
     replaced = ""
@@ -474,6 +486,7 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
                             jail_hide=getattr(context, "jail_hide", None),
                             jail_env=tuple(getattr(context, "jail_env", ()) or ()),
                             env_allow=tuple(getattr(context, "shell_env_allow", ()) or ()),
+                            paranoid_mode=paranoid.read(getattr(context, "paranoid_mode", None)),
                             replaced=replaced)
     try:
         session.start()

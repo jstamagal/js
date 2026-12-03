@@ -29,6 +29,10 @@ handle="3"` stops it. `handle` defaults to the most recent running job. Do a
 poll before assuming a long build or test run has failed.
 
 - Each call starts a fresh shell in the working directory, or in `cwd`: no `cd`, `export` or venv activation carries over to the next call. Set `cwd` instead of `cd`, use absolute paths, and call venv tools by full path.
+- The command gets js's whole environment, tokens and keys included. When the
+  operator has turned on `PARANOID_MODE`, it gets only the names in
+  `SHELL_ENV_KEEP` and in `env`, and an `environment=filtered` line names a
+  variable the command used that was left out.
 - When js runs with `-C DIR`, the command runs in a jail: DIR is writable, the
   system is read-only, the home directory is empty except the tool directories
   on PATH and the paths the operator bound, `/tmp` is private, and the network
@@ -64,7 +68,7 @@ poll before assuming a long build or test run has failed.
 
 ### env
 
-Variable names to pass through. The child environment is filtered by default.
+Variable names the command gets from js's environment when `PARANOID_MODE` is on. With it off, the default, the command already gets every variable and this changes nothing.
 
 ### handle
 

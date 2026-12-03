@@ -127,10 +127,13 @@
 #   example:  set EXTRA_HEADERS X-JS-Scrub: on; X-Pool: fofa
 #set -EXTRA_HEADERS
 
-# Whether js hides keys on your own screen. off: keys show as typed and in
-# full. on: prompts don't echo keys and /set and js --login mask them.
-# Logs, tool output to the model and the X-JS-Scrub wire header hide keys
-# in either mode.
+# Whether js hides keys on your own screen and from the processes its tools
+# start. off: keys show as typed and in full, and shell commands, terminal
+# sessions, the kernel and language servers get all of js's environment.
+# on: prompts don't echo keys, /set and js --login mask them, and those
+# processes get only the names in SHELL_ENV_KEEP (under js -C for all but
+# the shell). Logs, tool output to the model and the X-JS-Scrub wire header
+# hide keys in either mode.
 #   example:  set PARANOID_MODE on
 #set PARANOID_MODE off
 
@@ -474,8 +477,9 @@
 #   example:  set SHELL_WAIT 120
 #set SHELL_WAIT 30
 
-# Environment variables every shell command gets without the model having
-# to ask for each one. A JSON list of names.
+# With PARANOID_MODE on, the environment variables every shell command gets
+# without the model having to ask for each one. A JSON list of names. With
+# PARANOID_MODE off (the default) commands get all of js's environment.
 #   example:  set SHELL_ENV_KEEP ["PATH", "HOME", "USER", "TERM", "GITHUB_TOKEN"]
 #set SHELL_ENV_KEEP ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "PWD", "SHELL", "BEADS_ACTOR"]
 

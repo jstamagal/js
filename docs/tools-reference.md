@@ -284,8 +284,9 @@ once. Nothing within `LSP_TIMEOUT` returns a line saying so, not an empty
 list. Positions are converted between code point columns and LSP's UTF-16
 offsets both ways.
 
-Under `-C` the server runs in the jail with the allowlisted environment
-(`SHELL_ENV_KEEP`); the command's directory and the symlinks it
+Under `-C` the server runs in the jail with all of js's environment, or with
+`PARANOID_MODE on` only the names in `SHELL_ENV_KEEP`, and `JAIL_ENV` on top;
+the command's directory and the symlinks it
 resolves through are bound back. A server that needs more (its runtime, a
 toolchain) gets it through `JAIL_BIND`.
 
@@ -331,11 +332,13 @@ one stage matches the table and the other stages have recognized forms. With
 two-stage pipeline ending in an early reader such as `head`. Shell commands
 run as written, with classification applied afterward.
 
-The command's environment always includes the resolved `JS_HOME`, plus the names in `SHELL_ENV_KEEP` and
-the `env` parameter. When the command text references (`$NAME`, `${NAME}`) a
-variable that js has but the command's environment does not, the result
-carries an `environment=filtered unset=NAME allowed=… present=…` line after the
-exit line.
+The command gets all of js's environment, with the resolved `JS_HOME` and
+`JS_WORK`; the `env` parameter changes nothing. With `PARANOID_MODE on` it
+gets only the names in `SHELL_ENV_KEEP` and the `env` parameter (plus
+`JS_HOME`, `JS_WORK`, `RUSTUP_HOME` and `CARGO_HOME`), and when the command
+text references (`$NAME`, `${NAME}`) a variable that js has but the command's
+environment does not, the result carries an
+`environment=filtered unset=NAME allowed=… present=…` line after the exit line.
 
 Use `cwd` instead of writing `cd ... && ...` in the command.
 

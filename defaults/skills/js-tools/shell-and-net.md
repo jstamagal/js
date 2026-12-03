@@ -9,7 +9,7 @@
 - `action`: `run` (the default), `poll`, `wait` or `kill`
 - `handle`
 - `keep_ansi`
-- `env`: an array of variable names to pass through
+- `env`: an array of variable names to pass through when `PARANOID_MODE` is on (a no-op when off)
 - `description`
 
 **The shell program**
@@ -35,7 +35,7 @@
 **Result header.** A finished command's result starts with:
 - `shell=<path>` and `exit=<rc>`
 - an optional `note=…` and `description=…`
-- an optional `environment=filtered …` line
+- an optional `environment=filtered …` line (only with `PARANOID_MODE on`)
 - then `--- stdout ---` / `--- stderr ---`, or `(no output)`.
 
 **Exit codes**
@@ -51,13 +51,15 @@
 - ANSI sequences are stripped unless `keep_ansi` is set.
 
 **The child's environment** (`shell_environment`)
-- The child sees only these variables:
+- With `PARANOID_MODE off` (the default) the child gets **all** of js's environment, API keys and tokens included; `env` changes nothing. `JS_HOME` and `JS_WORK` (the chat's workspace `<home>/home/<agent>/<chat>/`) are set on top.
+- With `PARANOID_MODE on` the child sees only these variables:
   - the names in `SHELL_ENV_KEEP` (`PATH HOME USER LANG LC_ALL TERM PWD SHELL BEADS_ACTOR`)
   - the names passed in `env`
   - `RUSTUP_HOME` and `CARGO_HOME`
   - `JS_HOME`
-  - `JS_WORK`, the chat's workspace `<home>/home/<agent>/<chat>/`
-- API keys are therefore **not** visible unless passed by name. When a command references a `$NAME` that js has but the child does not, the result carries `environment=filtered unset=NAME …`.
+  - `JS_WORK`
+- Then API keys are **not** visible unless passed by name. When a command references a `$NAME` that js has but the child does not, the result carries `environment=filtered unset=NAME …`.
+- Under `-C`, `JAIL_ENV` applies on top in both modes.
 - With `SHELL_MANAGED_PATH` on (the default), `tools/bin` is put first on PATH.
 
 **Other process facts**
@@ -90,7 +92,7 @@ Parameters:
 
 Behaviour:
 - `start` runs `TERMINAL_SHELL_PROGRAM`, else `$SHELL`, as `-c command` with `TERM=xterm-256color`.
-- Outside the jail it inherits **all** of js's environment (`TERMINAL_ENVIRONMENT_INHERIT` on), and `tools/bin` is not prepended.
+- Outside the jail it inherits **all** of js's environment (`TERMINAL_ENVIRONMENT_INHERIT` on; off keeps it to `SHELL_ENV_KEEP`), and `tools/bin` is not prepended. In the jail it gets all of it too with `PARANOID_MODE off`, and only `SHELL_ENV_KEEP` with it on, plus `JAIL_ENV`; a session started under other jail settings or another `PARANOID_MODE` is stopped at its next call.
 - `send` types `text` verbatim, then `keys`, a comma-separated list: `enter`, `tab`, `esc`, `up`, `ctrl-c`, `alt-x`, `f1`…`f12`, `comma`, ….
 - The result is JSON: `session`, `lines`, `cursor`, `still_running`, `lines_changed` and `exit_status`.
 

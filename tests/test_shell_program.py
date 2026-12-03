@@ -1,5 +1,6 @@
 """The shell tool runs `SHELL_PROGRAM`, with pipefail where the shell has it,
-and names the filtered environment only when the command asked for it."""
+gives the command all of js's environment with PARANOID_MODE off, and with it
+on names the filtered environment only when the command asked for it."""
 
 from __future__ import annotations
 
@@ -81,11 +82,32 @@ def test_failed_command_without_filtered_reference_has_no_env_preamble(tmp_path,
     assert "environment=filtered" not in result
 
 
+def test_paranoid_mode_off_gives_the_command_every_variable_unnamed(tmp_path, monkeypatch):
+    monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
+    context = ToolContext(cwd=tmp_path, shell_program="/bin/sh", paranoid_mode="off")
+
+    result = shell.shell('echo "value=${JS_TEST_SECRET_X:-unset}"', context=context)
+
+    assert "value=reached" in result
+    assert "environment=filtered" not in result
+
+
+@pytest.mark.parametrize(("env", "shown"), [(None, "value=unset"), (["JS_TEST_SECRET_X"], "value=reached")])
+def test_paranoid_mode_on_keeps_a_variable_out_unless_named(tmp_path, monkeypatch, env, shown):
+    monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
+    context = ToolContext(cwd=tmp_path, shell_program="/bin/sh", paranoid_mode="on")
+
+    result = shell.shell('echo "value=${JS_TEST_SECRET_X:-unset}"', env=env, context=context)
+
+    assert shown in result
+
+
 @pytest.mark.parametrize("reference", ["$JS_TEST_FILTERED", "${JS_TEST_FILTERED}", "${JS_TEST_FILTERED:-x}"])
 def test_command_referencing_filtered_variable_gets_env_preamble(tmp_path, monkeypatch, reference):
     monkeypatch.setenv("JS_TEST_FILTERED", "secret")
+    context = ToolContext(cwd=tmp_path, shell_program="/bin/sh", paranoid_mode="on")
 
-    result = shell.shell(f'echo "{reference}"', context=ToolContext(cwd=tmp_path, shell_program="/bin/sh"))
+    result = shell.shell(f'echo "{reference}"', context=context)
 
     assert "environment=filtered" in result
     assert "JS_TEST_FILTERED" in result
@@ -94,7 +116,7 @@ def test_command_referencing_filtered_variable_gets_env_preamble(tmp_path, monke
 def test_allowed_or_unset_references_get_no_env_preamble(tmp_path, monkeypatch):
     monkeypatch.setenv("JS_TEST_PASSED", "fine")
     monkeypatch.delenv("JS_TEST_NEVER_SET", raising=False)
-    context = ToolContext(cwd=tmp_path, shell_program="/bin/sh")
+    context = ToolContext(cwd=tmp_path, shell_program="/bin/sh", paranoid_mode="on")
 
     result = shell.shell(
         'echo "$JS_TEST_PASSED $JS_TEST_NEVER_SET $HOME"; exit 1',
@@ -108,7 +130,8 @@ def test_allowed_or_unset_references_get_no_env_preamble(tmp_path, monkeypatch):
 def test_js_home_is_not_reported_as_unset(tmp_path, monkeypatch):
     monkeypatch.setenv("JS_HOME", str(tmp_path))
 
-    result = shell.shell('echo "$JS_HOME"; exit 1', context=ToolContext(cwd=tmp_path, shell_program="/bin/sh"))
+    result = shell.shell('echo "$JS_HOME"; exit 1',
+                         context=ToolContext(cwd=tmp_path, shell_program="/bin/sh", paranoid_mode="on"))
 
     assert "environment=filtered" not in result
     assert str(tmp_path) in result

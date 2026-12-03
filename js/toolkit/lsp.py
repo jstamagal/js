@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-from .. import jail as _jail, paths
+from .. import jail as _jail, paranoid, paths
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .sanitize import int_or_default
@@ -566,11 +566,14 @@ def shutdown_servers() -> None:
 
 
 def _server_env(context: ToolContext) -> dict[str, str]:
-    """The environment a server starts with: js's own, or under `js -C` only
-    the names `SHELL_ENV_KEEP` lists."""
-    if _jail.active() is None and context.lsp_environment_inherit:
-        return dict(os.environ)
+    """The environment a server starts with: js's own, or the names
+    `SHELL_ENV_KEEP` lists when `LSP_ENVIRONMENT_INHERIT` is off, or under
+    `js -C` with PARANOID_MODE on."""
     allow = tuple(context.shell_env_allow or ())
+    if _jail.active() is not None:
+        return paranoid.tool_environment(context, allow)
+    if context.lsp_environment_inherit:
+        return dict(os.environ)
     return {key: os.environ[key] for key in allow if key in os.environ}
 
 

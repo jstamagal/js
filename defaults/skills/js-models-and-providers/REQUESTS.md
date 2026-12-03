@@ -241,10 +241,11 @@ With vision off, images are not sent. The banner shows `vision=off`.
 
 Later entries win, compared case-insensitively. `X-JS-Scrub` (`paranoid.SCRUB_HEADER`) is the "paranoid wire header": a CLIProxyAPI secret-scrub plugin reads it and swaps secrets for placeholders at the wire. It is sent whatever `PARANOID_MODE` is.
 
-`PARANOID_MODE` (`off` | `on`) controls only what the screen shows:
+`PARANOID_MODE` (`off` | `on`) controls what the screen shows and what the tools' processes get; with `on`:
 - key prompts without echo;
 - `/set` shows `<set>` for secrets;
-- `--list-logins --json` nulls keys.
+- `--list-logins --json` nulls keys;
+- shell commands get only `SHELL_ENV_KEEP` and their `env` names, and under `-C` the kernel, terminal sessions and language servers only `SHELL_ENV_KEEP` (with `off` they all get js's whole environment).
 
 Framing headers (`content-type`, `content-length`, `transfer-encoding`,
 `host`) in a configured set are dropped. The SDK's auth header from the

@@ -312,13 +312,15 @@ def test_network_stays_on(jailed, tmp_path):
 
 
 @needs_bwrap
-def test_provider_keys_are_not_in_the_command_environment(jailed, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-leak")
+@pytest.mark.parametrize(("mode", "shown"), [("off", "KEY=sk-from-js"), ("on", "KEY=none")])
+def test_jailed_command_environment_follows_paranoid_mode(jailed, monkeypatch, mode, shown):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-js")
+    jailed.paranoid_mode = mode
 
-    code, result = run_shell("env", jailed)
+    code, result = run_shell("echo KEY=${OPENAI_API_KEY:-none}", jailed)
 
     assert code == 0
-    assert "sk-should-not-leak" not in result
+    assert shown in result
 
 
 @needs_bwrap
@@ -553,10 +555,12 @@ def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path):
 
 
 @needs_bwrap
-def test_terminal_runs_in_the_jail(jailed, monkeypatch):
+@pytest.mark.parametrize(("mode", "shown"), [("off", "KEY=sk-from-js"), ("on", "KEY=none")])
+def test_terminal_runs_in_the_jail(jailed, monkeypatch, mode, shown):
     pytest.importorskip("pexpect")
     pytest.importorskip("pyte")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-leak")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-js")
+    jailed.paranoid_mode = mode
     try:
         terminal.terminal_session(action="start", session="t",
                                   command="ls -A ~; echo KEY=${OPENAI_API_KEY:-none}; echo DONE; sleep 5",
@@ -569,7 +573,7 @@ def test_terminal_runs_in_the_jail(jailed, monkeypatch):
         terminal.close_terminal_sessions(jailed)
 
     assert "DONE" in screen
-    assert "KEY=none" in screen
+    assert shown in screen
     assert ".zshrc" not in screen
 
 
@@ -817,3 +821,48 @@ def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
     finally:
         if context.kernel_session is not None:
             context.kernel_session.shutdown()
+
+
+@needs_kernel
+def test_jailed_kernel_environment_follows_paranoid_mode_and_restarts_on_a_flip(tmp_path, monkeypatch):
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv))
+    monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
+    context = ToolContext(cwd=tmp_path, paranoid_mode="off")
+    context.shell_env_allow = ("PATH",)
+    cell = 'import os; print(os.getenv("JS_TEST_SECRET_X", "missing"))'
+
+    def read(expected):
+        session, error, _ = python_kernel.get_session(context)
+        assert session is not None, error
+        result = python_kernel.run_cell(session, cell, timeout=10)
+        assert result.stdout.strip() == expected
+        return session
+
+    try:
+        first = read("reached")
+        assert read("reached") is first
+        context.paranoid_mode = "on"
+        second = read("missing")
+        assert second is not first and second.replaced == "jail"
+        context.shell_env_allow = ("PATH", "JS_TEST_SECRET_X")
+        assert read("reached") is not second
+    finally:
+        if context.kernel_session is not None:
+            context.kernel_session.shutdown()
+
+
+@needs_bwrap
+def test_terminal_started_under_other_paranoid_mode_is_stopped(jailed):
+    pytest.importorskip("pexpect")
+    pytest.importorskip("pyte")
+    jailed.paranoid_mode = "off"
+    try:
+        started = terminal.terminal_session(action="start", session="t", command="sleep 30", context=jailed)
+        jailed.paranoid_mode = "on"
+        refused = terminal.terminal_session(action="look", session="t", context=jailed)
+    finally:
+        terminal.close_terminal_sessions(jailed)
+
+    assert not started.startswith("ERROR")
+    assert refused.startswith("ERROR")
+    assert "t" not in jailed.terminal_sessions

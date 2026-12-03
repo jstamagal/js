@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .. import jail, paths, session_store, settings as _settings
+from .. import jail, paranoid as _paranoid, paths, session_store, settings as _settings
 from ..capped_process import (
     CappedProcess,
     CappedProcessResult,
@@ -551,7 +551,7 @@ def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any, *
 
 
 def _render_finished(job: _ShellJob, result: CappedProcessResult, description: str | None,
-                     allowed: set[str], safe_env: dict[str, str], context: Any, *,
+                     allowed: set[str] | None, safe_env: dict[str, str], context: Any, *,
                      since_last: bool, preface: str = "") -> str | ToolOutput:
     job.result_returned = True
     parts = [preface] if preface else []
@@ -564,7 +564,7 @@ def _render_finished(job: _ShellJob, result: CappedProcessResult, description: s
         # One line: a line of its own after it would read as one of the result's fields.
         parts.append(f'description={" ".join(description.splitlines())}')
     # JS_HOME and the toolchain names reach the command without being allowed.
-    filtered = _filtered_references(job.command, allowed | set(safe_env))
+    filtered = [] if allowed is None else _filtered_references(job.command, allowed | set(safe_env))
     if filtered:
         allowed_names = ",".join(sorted(allowed)) or '<none>'
         present_names = ",".join(sorted(safe_env)) or '<none>'
@@ -608,13 +608,18 @@ def _render_running(job: _ShellJob, waited: float, context: Any) -> str | ToolOu
     return text(stdout, stderr) if whole is None else ToolOutput(text(stdout, stderr), text(*whole))
 
 
-def shell_environment(context: ToolContext, env: list[str] | None = None) -> tuple[set[str], dict[str, str]]:
-    """Build the command environment shared by shell tools."""
-    configured_allow = context.shell_env_allow
-    if not isinstance(configured_allow, (list, tuple, set, frozenset)):
-        configured_allow = _ENV_ALLOW
-    allowed = {str(key) for key in configured_allow if str(key)} | set(env or [])
-    safe_env = {key: os.environ[key] for key in (*allowed, *_TOOLCHAIN_ENV) if key in os.environ}
+def shell_environment(context: ToolContext, env: list[str] | None = None) -> tuple[set[str] | None, dict[str, str]]:
+    """Build the command environment shared by shell tools: the names it
+    allowed and the environment. With PARANOID_MODE off the command gets all
+    of js's environment and the names are None; on, it gets the names in
+    `SHELL_ENV_KEEP` and ``env``."""
+    allowed: set[str] | None = None
+    if _paranoid.filters_environment(context):
+        configured_allow = context.shell_env_allow
+        if not isinstance(configured_allow, (list, tuple, set, frozenset)):
+            configured_allow = _ENV_ALLOW
+        allowed = {str(key) for key in configured_allow if str(key)} | set(env or [])
+    safe_env = _paranoid.tool_environment(context, (*(allowed or ()), *_TOOLCHAIN_ENV))
     safe_env["JS_HOME"] = str(paths.home())
     cfg = context.config
     safe_env["JS_WORK"] = str(session_store.work_dir(getattr(cfg, "agent_id", "") or context.agent_id or "",
@@ -622,7 +627,7 @@ def shell_environment(context: ToolContext, env: list[str] | None = None) -> tup
     # The managed binaries are downloaded for a command to call by name, so the
     # directory holding them leads PATH. Without this fd, bat and fzf are
     # installed and unreachable.
-    if context.shell_managed_path and "PATH" in allowed:
+    if context.shell_managed_path and (allowed is None or "PATH" in allowed):
         managed_bin = str(TOOLS_DIR)
         inherited = safe_env.get("PATH", "")
         safe_env["PATH"] = f"{managed_bin}{os.pathsep}{inherited}" if inherited else managed_bin

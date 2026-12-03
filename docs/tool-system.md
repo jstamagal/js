@@ -395,10 +395,10 @@ supports:
 - `bash -o pipefail -c` by default; zsh also gets `-o pipefail`, other
   shells run with `-c` alone; `SHELL_PIPEFAIL off` drops `-o pipefail`
 
-It passes the `SHELL_ENV_KEEP` allowlist of environment variables. Extra env var
-names can be requested through the `env` parameter if the parent process has
-them. A result names the filtered variables only when the command references
-one of them.
+It passes all of js's environment. With `PARANOID_MODE on` it passes only the
+`SHELL_ENV_KEEP` names; extra names can then be requested through the `env`
+parameter if the parent process has them, and a result names the filtered
+variables only when the command references one of them.
 
 The tool output includes:
 

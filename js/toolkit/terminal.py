@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import jail, paths
+from .. import jail, paranoid, paths
 from . import fs
 from .core import Tool, ToolContext
 from .descriptions import load_description
@@ -409,7 +409,7 @@ def _jail_refusal(state: dict[str, Any], session: str, context: ToolContext) -> 
         return None
     context.terminal_sessions.pop(session, None)
     _stop_state(state)
-    return (f'ERROR: terminal session {session!r} was started under other jail settings (JAIL_BIND, JAIL_HIDE or SHELL_ENV_KEEP) and is stopped; start it again')
+    return (f'ERROR: terminal session {session!r} was started under other jail settings (JAIL_BIND, JAIL_HIDE, JAIL_ENV, PARANOID_MODE or SHELL_ENV_KEEP) and is stopped; start it again')
 
 
 def _cleanup_live_children() -> None:
@@ -487,9 +487,11 @@ def terminal_session(
             return f"ERROR: no such directory: {workdir}"
         shell = context.terminal_shell_program or os.environ.get("SHELL") or "/bin/sh"
         env = dict(os.environ)
-        if jail.active() is not None or not context.terminal_environment_inherit:
-            # In the jail the command gets the shell tool's environment: the
-            # names in SHELL_ENV_KEEP, so no provider key reaches it.
+        if jail.active() is not None:
+            # In the jail the command gets all of js's environment with
+            # PARANOID_MODE off, else the names in SHELL_ENV_KEEP.
+            env = paranoid.tool_environment(context, context.shell_env_allow)
+        elif not context.terminal_environment_inherit:
             env = {key: os.environ[key] for key in context.shell_env_allow if key in os.environ}
         env.update({"TERM": "xterm-256color", "COLUMNS": str(width), "LINES": str(height)})
         argv = jail.wrap([shell, "-c", command], context, cwd=workdir, env=env,

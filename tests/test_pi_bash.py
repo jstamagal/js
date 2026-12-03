@@ -2,13 +2,16 @@
 
 from pathlib import Path
 
+import pytest
+
 from js import paths
 from js.toolkit import pi_bash
 from js.toolkit.core import ToolContext, call_tool
 
 
-def run(cwd, command, **kwargs):
-    return call_tool(pi_bash.tools()[0], {"command": command, **kwargs}, ToolContext(cwd=cwd))
+def run(cwd, command, paranoid_mode="off", **kwargs):
+    return call_tool(pi_bash.tools()[0], {"command": command, **kwargs},
+                     ToolContext(cwd=cwd, paranoid_mode=paranoid_mode))
 
 
 def test_command_schema_and_combined_output(tmp_path):
@@ -47,9 +50,10 @@ def test_long_line_keeps_the_end(tmp_path, monkeypatch):
     assert "Full output:" in note
 
 
-def test_shell_environment_is_filtered(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("mode", "shown"), [("off", "private value"), ("on", "unset")])
+def test_shell_environment_follows_paranoid_mode(tmp_path, monkeypatch, mode, shown):
     monkeypatch.setenv("JS_PI_UNLISTED", "private value")
-    assert run(tmp_path, 'printf "%s" "${JS_PI_UNLISTED-unset}"').dehydrated() == "unset"
+    assert run(tmp_path, 'printf "%s" "${JS_PI_UNLISTED-unset}"', paranoid_mode=mode).dehydrated() == shown
 
 
 def test_timeout_covers_background_writer_after_shell_exit(tmp_path):
