@@ -290,10 +290,38 @@ def _with_source(children: list[Token]) -> list[Token]:
     return kept
 
 
+def render_code_fence(code: str, info: str) -> str:
+    """A top-level code block as drawn. For now its text exactly as
+    received: no colour, no wrap, nothing added. ``info`` is the fence's info
+    string (``sh``, ``python``, empty for none)."""
+    return code
+
+
 def render_markdown(source: str, width: int) -> str:
     """ANSI rendering of Markdown source at `width` columns: no blank lines
-    before or after, ending in one newline. Inline code is a chip: its text in
-    COLOR_CODE on COLOR_PANEL, a space of padding each side."""
+    before or after, ending in one newline. A top-level code block skips rich
+    and goes to `render_code_fence`; the text between goes to rich."""
+    lines = source.split("\n")
+    pieces: list[str] = []
+    start = 0
+    for token in _SOURCE_PARSER.parse(source):
+        if token.level or token.type not in {"fence", "code_block"} or not token.map:
+            continue
+        before = "\n".join(lines[start:token.map[0]])
+        if before.strip():
+            pieces.append(_render_rich(before, width))
+        pieces.append(render_code_fence(token.content.rstrip("\n"), token.info.strip()))
+        start = token.map[1]
+    rest = "\n".join(lines[start:])
+    if rest.strip() or not pieces:
+        pieces.append(_render_rich(rest, width))
+    return "\n\n".join(pieces) + "\n"
+
+
+def _render_rich(source: str, width: int) -> str:
+    """rich's rendering of Markdown with no top-level code block, no blank
+    lines before or after. Inline code is a chip: its text in COLOR_CODE on
+    COLOR_PANEL, a space of padding each side."""
     console = render_console(width, _markdown_styles(theme()))
     document = _Markdown(source, code_theme=fset.code_style(), hyperlinks=False)
     for token in document.parsed:
@@ -304,7 +332,7 @@ def render_markdown(source: str, width: int) -> str:
             elif child.type == "softbreak" and setting(None, "MARKDOWN_HARD_BREAKS"):
                 child.type = "hardbreak"
     console.print(document)
-    return _rendered_text(console, width).strip("\n") + "\n"
+    return _rendered_text(console, width).strip("\n")
 
 
 def _block_starts(source: str) -> list[int]:

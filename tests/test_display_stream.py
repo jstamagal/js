@@ -58,7 +58,7 @@ def _stream(text: str, sink: display.Display, size: int = 5) -> None:
     sink.finish()
 
 
-def test_three_fenced_blocks_each_render_highlighted_once_and_are_never_redrawn():
+def test_three_fenced_blocks_each_render_once_and_are_never_redrawn():
     live = RecordingLive()
     _stream(ANSWER, display.Display(lambda _text: None, live=live, refresh_s=0))
 
@@ -66,8 +66,8 @@ def test_three_fenced_blocks_each_render_highlighted_once_and_are_never_redrawn(
     for name in ("alpha_one", "beta_two", "gamma_three"):
         holding = [text for text in commits if name in ANSI.sub("", text)]
         assert len(holding) == 1, name
-        # Highlighted: the committed block carries colour sequences.
-        assert ANSI.search(holding[0])
+        # Drawn by render_code_fence as received.
+        assert f"{name} = " in holding[0], name
         committed_at = live.events.index(("commit", holding[0]))
         later_updates = [text for kind, text in live.events[committed_at + 1:] if kind == "update"]
         assert not any(name in ANSI.sub("", text) for text in later_updates), name
