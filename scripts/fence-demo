@@ -107,11 +107,10 @@ def terminal_background():
 
 
 def darker(step):
-    """A neutral grey ``step`` levels (of 255) off the terminal's background brightness, no tint:
-    darker on a light or mid background, lighter on a near-black one, where darker cannot show."""
+    """A neutral grey ``step`` levels (of 255) lighter than the terminal's background brightness, no tint."""
     r, g, b = terminal_background()
     level = round(0.2126 * r + 0.7152 * g + 0.0722 * b)
-    v = level - step if level - step >= 8 else level + step
+    v = min(255, level + step)
     return f"\x1b[48;2;{v};{v};{v}m"
 
 
@@ -127,17 +126,17 @@ def ruled_with_background(factor):
 
 
 def opt6():
-    """Option 4 plus a neutral grey background 6 levels off the terminal's, filled with ESC[K."""
+    """Option 4 plus a neutral grey background 6 levels lighter than the terminal's, filled with ESC[K."""
     ruled_with_background(6)
 
 
 def opt7():
-    """Option 4 plus a neutral grey background 12 levels off the terminal's, filled with ESC[K."""
+    """Option 4 plus a neutral grey background 12 levels lighter than the terminal's, filled with ESC[K."""
     ruled_with_background(12)
 
 
 def opt8():
-    """Option 4 plus a neutral grey background 20 levels off the terminal's, filled with ESC[K."""
+    """Option 4 plus a neutral grey background 20 levels lighter than the terminal's, filled with ESC[K."""
     ruled_with_background(20)
 
 
