@@ -75,9 +75,17 @@ def turn_rule() -> str:
 def hang(text: str, mark: str, indent: int, *, first: bool = True) -> str:
     """``text`` with ``mark`` before its first row that shows a character
     (when ``first``) and ``indent`` spaces before every other row that draws
-    anything, painted spaces included; empty rows stay empty."""
+    anything, painted spaces included; empty rows stay empty. A code row
+    (`CODE_ROW`) stays at column 0, so it copies as written; a mark due on
+    one goes on a row of its own above it."""
     rows = text.split("\n")
     for index, row in enumerate(rows):
+        if row.startswith(CODE_ROW):
+            code = row[len(CODE_ROW):]
+            if first:
+                code, first = mark.rstrip() + "\n" + code, False
+            rows[index] = code
+            continue
         plain = SGR.sub("", row)
         if not plain:
             continue
@@ -86,6 +94,11 @@ def hang(text: str, mark: str, indent: int, *, first: bool = True) -> str:
         else:
             rows[index] = " " * indent + row
     return "\n".join(rows)
+
+
+def unmark_code(text: str) -> str:
+    """``text`` with the `CODE_ROW` marks taken out, where no speaker hangs it."""
+    return text.replace(CODE_ROW, "")
 
 
 def user_line(text: str) -> str:
@@ -290,12 +303,49 @@ def _with_source(children: list[Token]) -> list[Token]:
     return kept
 
 
+# Starts every row of a code block, so `hang` leaves it at column 0. It is an
+# escape that conceals and reveals again: where one is left in, it draws nothing.
+CODE_ROW = "\x1b[8;28m"
+
+
 def render_code_fence(code: str, info: str) -> str:
-    """A top-level code block as drawn. ``code`` is its raw source, the
-    ``` lines included; for now drawn exactly as received: no colour, no
-    wrap, nothing added. ``info`` is the fence's info string (``sh``,
-    ``python``, empty for none)."""
-    return code
+    """A top-level code block as drawn: a dim rule naming its language
+    (``info``, the fence's info string) above, a dim rule below, and between
+    them every line at column 0, coloured by Pygments when it knows the
+    language. No indent, no padding, no background, and a line is never
+    broken: the terminal wraps a long one and a copy joins it again, so a copy
+    holds the code as written. ``code`` is the fence's raw source; its ```
+    lines are dropped."""
+    lines = code.split("\n")
+    fence = ("```", "~~~")
+    if lines and lines[0].lstrip().startswith(fence):
+        lines = lines[1:]
+        if lines and lines[-1].lstrip().startswith(fence):
+            lines = lines[:-1]
+    width = max(1, block_width())
+    language = info.split()[0] if info else ""
+    top = (f"── {language} " if language else "").ljust(width, "─")[:width]
+    body = _highlighted("\n".join(lines), info).split("\n") if lines else []
+    rows = [fset.paint("COLOR_DIM", top), *body, fset.paint("COLOR_DIM", "─" * width)]
+    return "\n".join(CODE_ROW + row for row in rows)
+
+
+def _highlighted(code: str, info: str) -> str:
+    """``code`` coloured as language ``info`` in 24-bit colour, line for line;
+    as it is when colour is off or the language unknown."""
+    if not code or not fset.colour_on():
+        return code
+    from pygments import highlight
+    from pygments.formatters import TerminalTrueColorFormatter
+    from pygments.lexers import get_lexer_by_name
+    from pygments.util import ClassNotFound
+
+    try:
+        lexer = get_lexer_by_name(info.split()[0] if info else "text", stripnl=False, ensurenl=False)
+    except ClassNotFound:
+        return code
+    drawn = highlight(code, lexer, TerminalTrueColorFormatter(style=fset.code_style()))
+    return drawn[:-1] if drawn.endswith("\n") and not code.endswith("\n") else drawn
 
 
 def render_markdown(source: str, width: int) -> str:
@@ -477,7 +527,7 @@ class Display:
         """``rendered`` hung off the speaker's mark; ``keep`` records that the
         mark has been drawn for good."""
         if self._speaker is None:
-            return rendered
+            return unmark_code(rendered)
         hung = hang(rendered, *self._speaker, first=not self._spoke)
         if keep and SGR.sub("", rendered).strip():
             self._spoke = True
