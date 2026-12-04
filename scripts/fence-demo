@@ -2,7 +2,7 @@
 """Show one sample reply with its code blocks drawn each way, to pick by eye and copy-test.
 
   fence-demo        list the options
-  fence-demo N      draw option N (1-8)
+  fence-demo N      draw option N (1-11)
   fence-demo all    draw every option, one after another
 
 Copy the code from your terminal and paste it into a shell or editor: a good option
@@ -140,7 +140,22 @@ def opt8():
     ruled_with_background(20)
 
 
-OPTIONS = [opt1, opt2, opt3, opt4, opt5, opt6, opt7, opt8]
+def opt9():
+    """Option 4 plus a neutral grey background 26 levels lighter than the terminal's, filled with ESC[K."""
+    ruled_with_background(26)
+
+
+def opt10():
+    """Option 4 plus a neutral grey background 32 levels lighter than the terminal's, filled with ESC[K."""
+    ruled_with_background(32)
+
+
+def opt11():
+    """Option 4 plus a neutral grey background 40 levels lighter than the terminal's, filled with ESC[K."""
+    ruled_with_background(40)
+
+
+OPTIONS = [opt1, opt2, opt3, opt4, opt5, opt6, opt7, opt8, opt9, opt10, opt11]
 
 
 def draw(n):
