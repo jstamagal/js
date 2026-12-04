@@ -107,13 +107,12 @@ def terminal_background():
 
 
 def darker(factor):
+    """A neutral grey a little darker than the terminal's background: its brightness, less ``factor``, no tint."""
     r, g, b = terminal_background()
+    level = 0.2126 * r + 0.7152 * g + 0.0722 * b
     # A black background cannot get darker: lift it a touch instead.
-    if max(r, g, b) < 12:
-        v = round(14 * factor / 0.08)
-        return f"\x1b[48;2;{v};{v};{v}m"
-    r, g, b = (round(c * (1 - factor)) for c in (r, g, b))
-    return f"\x1b[48;2;{r};{g};{b}m"
+    v = round(14 * factor / 0.08) if level < 12 else round(level * (1 - factor))
+    return f"\x1b[48;2;{v};{v};{v}m"
 
 
 def ruled_with_background(factor):
@@ -128,17 +127,17 @@ def ruled_with_background(factor):
 
 
 def opt6():
-    """Option 4 plus a background 6% darker than the terminal's, filled with ESC[K."""
+    """Option 4 plus a neutral grey background 6% darker than the terminal's, filled with ESC[K."""
     ruled_with_background(0.06)
 
 
 def opt7():
-    """Option 4 plus a background 12% darker than the terminal's, filled with ESC[K."""
+    """Option 4 plus a neutral grey background 12% darker than the terminal's, filled with ESC[K."""
     ruled_with_background(0.12)
 
 
 def opt8():
-    """Option 4 plus a background 20% darker than the terminal's, filled with ESC[K."""
+    """Option 4 plus a neutral grey background 20% darker than the terminal's, filled with ESC[K."""
     ruled_with_background(0.20)
 
 
