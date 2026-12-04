@@ -12,4 +12,5 @@ tools:
   - serper_search:eager
   - browse:lazy
   - exa_search:lazy
+  - grok_search:lazy
   - terminal_session:lazy

@@ -851,6 +851,26 @@ TAVILY_API_KEY
 EXA_API_KEY
     Key for exa_search. Empty = the EXA_API_KEY environment variable.
 
+GROK_SEARCH_LOGIN
+    The saved login, a logins.toml section, whose base URL and key
+    grok_search uses when GROK_SEARCH_BASE_URL or GROK_SEARCH_API_KEY is
+    empty. It must be a CLIProxyAPI logged in to xAI.
+
+GROK_SEARCH_BASE_URL
+    Server root or its /v1 that grok_search posts /v1/responses to. Empty =
+    the GROK_SEARCH_LOGIN login's base URL.
+
+GROK_SEARCH_API_KEY
+    Bearer key for GROK_SEARCH_BASE_URL. Empty = the GROK_SEARCH_LOGIN
+    login's key.
+
+GROK_SEARCH_MODEL
+    The Grok model grok_search asks.
+
+GROK_SEARCH_TIMEOUT
+    grok_search request timeout in seconds. A deep question can run many
+    minutes of server-side searches.
+
 CONTEXT7_API_KEY
     Key for docs_search. Empty = the CONTEXT7_API_KEY environment
     variable, else the keyless rate limit.

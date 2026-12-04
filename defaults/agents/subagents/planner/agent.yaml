@@ -11,3 +11,4 @@ tools:
   - fetch:eager
   - lsp:lazy
   - serper_search:lazy
+  - grok_search:lazy

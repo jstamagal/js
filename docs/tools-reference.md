@@ -427,6 +427,30 @@ Parameters:
 
 Returns numbered titles, URLs, and page text. Requires `EXA_API_KEY`.
 
+### `grok_search`
+
+Hands a question to Grok with xAI's server-side web search and returns Grok's
+answer, its cited URLs, and how many searches it ran. Grok is only the search
+engine; the agent's own model is unchanged. It posts to
+`<base>/v1/responses` of a CLIProxyAPI logged in to xAI.
+
+Parameters:
+
+- `question`: required, a full question.
+- `allowed_domains` / `excluded_domains`: at most 5 each, sent as the
+  `web_search` tool's `filters`.
+- `x_search`: also search X, default `true`.
+
+Base URL and key come from the `GROK_SEARCH_LOGIN` login (default `cpa`),
+overridden by `GROK_SEARCH_BASE_URL` / `GROK_SEARCH_API_KEY`; the model is
+`GROK_SEARCH_MODEL` (`grok-4.7`) and the timeout `GROK_SEARCH_TIMEOUT` (900 s).
+Without that login (and without both overrides) it returns one ERROR line
+saying so, and is left off the agent's tools; otherwise it sends the request
+and a wrong endpoint answers with its own error. The endpoint is checked once,
+by `js --login`: a `cpa` login whose `GET /` does not answer
+`"CLI Proxy API Server"` is saved with a warning that grok_search and other
+cpa-only features will not work through it.
+
 ### `docs_search`
 
 Resolves a library through Context7 and fetches current documentation snippets.

@@ -513,6 +513,28 @@ def save_login(login: Login) -> None:
         _write_logins_toml(_serialize(store, loaded))
 
 
+# What CLIProxyAPI's root route answers (its internal/api/server_routes.go).
+CLIPROXYAPI_ROOT_MESSAGE = "CLI Proxy API Server"
+
+
+def cliproxyapi_problem(base_url: str | None, timeout: float = 10) -> str:
+    """"" when ``base_url`` (server root, or its /v1) is a CLIProxyAPI server,
+    by what its root GET / answers; else one line saying it is not and why."""
+    import urllib.request
+
+    root = (base_url or "").strip().rstrip("/").removesuffix("/v1")
+    if not root:
+        return "the login has no base URL, so it is not a CLIProxyAPI endpoint"
+    try:
+        with urllib.request.urlopen(root + "/", timeout=timeout) as resp:
+            answer = json.loads(resp.read())
+    except Exception as exc:  # noqa: BLE001 - whatever failed, it was not shown to be CLIProxyAPI
+        return f"{root} is not a CLIProxyAPI endpoint (GET / failed: {type(exc).__name__}: {exc})"
+    if not isinstance(answer, dict) or answer.get("message") != CLIPROXYAPI_ROOT_MESSAGE:
+        return f"{root} is not a CLIProxyAPI endpoint (GET / does not answer {CLIPROXYAPI_ROOT_MESSAGE!r})"
+    return ""
+
+
 def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | None:
     """Apply a config edit to the current login under the store lock."""
     with hold_login_lock():

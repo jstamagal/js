@@ -28,6 +28,7 @@ from .logins import (
     Login,
     LoginsCorruptError,
     cache_models,
+    cliproxyapi_problem,
     load_logins,
     load_model_cache,
     remove_login,
@@ -529,6 +530,16 @@ def _model_defaults_editor(provider_id: str, pending: list[Login] | None = None,
     return edit
 
 
+def _warn_unless_cliproxyapi(provider_id: str, base_url: str | None) -> None:
+    """A cpa login is saved whatever it points at; when that is not
+    CLIProxyAPI, say so and what will not work through it."""
+    if (providers.normalize_provider_id(provider_id) or provider_id) != "cpa":
+        return
+    problem = cliproxyapi_problem(base_url)
+    if problem:
+        msgs.warn(msgs.LOGIN_NOT_CLIPROXYAPI, problem=problem)
+
+
 def _edit_saved_provider(login: Login) -> None:
     """Save local edits without fetching models."""
     base = _input(msgs.LOGIN_EDIT_BASE_URL.text(), default=login.provider_base_url or "")
@@ -557,12 +568,16 @@ def _edit_saved_provider(login: Login) -> None:
         changes["provider_api_key"] = None if key == "-" else key
     if headers:
         changes["provider_headers"] = parsed
+    _warn_unless_cliproxyapi(login.provider_id, changes.get("provider_base_url", login.provider_base_url))
     update_login(login.provider_id, lambda current: replace(current, **changes))
 
 
 def _rename_saved_provider(provider_id: str) -> str:
     name = _input(msgs.LOGIN_RENAME.text(), default=provider_id)
+    login = load_logins().get(provider_id)
     if name and rename_login(provider_id, name):
+        if login is not None:
+            _warn_unless_cliproxyapi(name, login.provider_base_url)
         return providers.normalize_provider_id(name) or name
     return provider_id
 
@@ -692,6 +707,7 @@ def _run_login(provider_id: str | None = None) -> int:
     login = _collect_api_login(provider_id, sdk_provider_id, provider, shape_provider_id=shape_provider_id)
     if login is None:
         return 0
+    _warn_unless_cliproxyapi(provider_id, login.provider_base_url)
 
     msgs.say(msgs.LOGIN_FETCHING)
     try:

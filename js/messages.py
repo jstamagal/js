@@ -1404,6 +1404,7 @@ LOGIN_PROVIDER_KEYS = Message("↑↓/jk move  / search  enter select  r rename 
 LOGIN_TYPEAHEAD_KEYS = Message("Type to filter  ↑↓ move  backspace erase  enter select  esc back")
 LOGIN_RENAME = Message("New provider id")
 LOGIN_PROVIDER_NOT_CHANGED = Message("Provider not changed: {error}")
+LOGIN_NOT_CLIPROXYAPI = Message("{problem}; saved anyway. grok_search and other cpa-only features will not work through it.")
 LOGIN_MODELS_SELECT = Message("Select / deselect cached models")
 LOGIN_MODELS_ADD = Message("Add model ids")
 LOGIN_MODELS_REFETCH = Message("Re-fetch live model list")

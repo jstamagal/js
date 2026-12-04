@@ -320,7 +320,7 @@ def test_search_tools_without_their_api_key_are_left_out(monkeypatch, tmp_path):
     context = ToolContext(cwd=tmp_path)
     context.tavily_api_key = "key"
     runnable, left_out = registry.runnable(context)
-    assert set(left_out) == {"serper_search", "exa_search"}
+    assert set(left_out) == {"serper_search", "exa_search", "grok_search"}
     assert runnable.resolve("tavily_search") is not None
     assert runnable.resolve("serper_search") is None
     assert "SERPER_API_KEY" in runnable.unavailable_error("serper_search")

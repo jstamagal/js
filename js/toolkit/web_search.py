@@ -1,10 +1,11 @@
 """Web search, library docs, and rendered-page tools.
 
-Four search backends and one reader, kept as separate tools so each agent's
+Five search backends and one reader, kept as separate tools so each agent's
 agent.yaml can name exactly the surface it needs. Every backend
 reads its API key from a setting or the environment at call time and fails with a plain
 ERROR string when the key is missing, so a surface can carry a tool the
-current shell cannot use without breaking registry assembly.
+current shell cannot use without breaking registry assembly. grok_search
+falls back to the base URL and key of a saved login (GROK_SEARCH_LOGIN).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .. import settings as _settings
+from .. import logins as _logins, settings as _settings
 from ..capped_process import CappedProcessResult, run_capped
 from ..tool_binaries import resolve_binary
 from .core import Tool, ToolContext
@@ -139,12 +140,15 @@ API_KEY_SETTINGS = {
     "serper_search": "SERPER_API_KEY",
     "tavily_search": "TAVILY_API_KEY",
     "exa_search": "EXA_API_KEY",
+    "grok_search": "GROK_SEARCH_API_KEY",
 }
 
 
 def missing_api_key(tool_name: str, context: ToolContext) -> str | None:
     """The API key setting ``tool_name`` needs and ``context`` and the
     environment leave unset, or None."""
+    if tool_name == "grok_search":
+        return _grok_route(context)[2] or None
     setting = API_KEY_SETTINGS.get(tool_name)
     if setting is None or _key(setting, context) is not None:
         return None
@@ -295,6 +299,106 @@ def exa_search(
     if results is None:
         results = []
     return truncate(_numbered(results, url_key="url", body_key="text"), context)
+
+
+def _grok_route(context: ToolContext) -> tuple[str, str, str]:
+    """grok_search's base URL and key, and "" -- or "", "" and what is
+    missing. Each comes from its GROK_SEARCH_* setting, else from the
+    GROK_SEARCH_LOGIN login (a CLIProxyAPI logged in to xAI)."""
+    base_url = (context.grok_search_base_url or "").strip()
+    key = _key("GROK_SEARCH_API_KEY", context) or ""
+    if base_url and key:
+        return base_url, key, ""
+    login_name = (context.grok_search_login or "").strip()
+    login = _logins.load_logins().get(login_name) if login_name else None
+    if login is None:
+        return "", "", f"the {login_name} login" if login_name else "GROK_SEARCH_LOGIN"
+    return base_url or (login.provider_base_url or "").strip(), key or (login.provider_api_key or "").strip(), ""
+
+
+def _grok_domains(raw: Any, name: str) -> list[str] | str:
+    if raw is None or raw == "":
+        return []
+    domains = [raw] if isinstance(raw, str) else raw
+    if not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
+        return f"ERROR: {name} must be a list of domain names"
+    domains = [d.strip() for d in domains if d.strip()]
+    if len(domains) > 5:
+        return f"ERROR: {name} takes at most 5 domains, got {len(domains)}"
+    return domains
+
+
+def grok_search(
+    question: str,
+    allowed_domains: list[str] | None = None,
+    excluded_domains: list[str] | None = None,
+    x_search: bool | None = True,
+    context: ToolContext | None = None,
+) -> str:
+    assert context is not None
+    question = text_or_default(question).strip()
+    if not question:
+        return "ERROR: question is required"
+    base_url, key, missing = _grok_route(context)
+    if missing:
+        return f"ERROR: {missing} is not set; add it with js --login, or set GROK_SEARCH_BASE_URL and GROK_SEARCH_API_KEY"
+    web_tool: dict[str, Any] = {"type": "web_search"}
+    filters: dict[str, list[str]] = {}
+    for name, raw in (("allowed_domains", allowed_domains), ("excluded_domains", excluded_domains)):
+        domains = _grok_domains(raw, name)
+        if isinstance(domains, str):
+            return domains
+        if domains:
+            filters[name] = domains
+    if filters:
+        web_tool["filters"] = filters
+    search_tools: list[dict[str, Any]] = [web_tool]
+    if x_search is not False:
+        search_tools.append({"type": "x_search"})
+    base_url = base_url.rstrip("/")
+    root = base_url if base_url.endswith("/v1") else base_url + "/v1"
+    reply = _http_json(
+        root + "/responses",
+        method="POST",
+        headers={"Authorization": f"Bearer {key}"},
+        payload={"model": context.grok_search_model, "input": question, "tools": search_tools},
+        secrets=_hidden(context, key),
+        timeout=context.grok_search_timeout,
+        user_agent=context.user_agent,
+    )
+    if isinstance(reply, str):
+        return reply
+    texts: list[str] = []
+    urls: list[str] = []
+    for item in reply.get("output") or []:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        for part in item.get("content") or []:
+            if not isinstance(part, dict):
+                continue
+            text = str(part.get("text") or "").strip()
+            if text:
+                texts.append(text)
+            for note in part.get("annotations") or []:
+                link = str(note.get("url") or "").strip() if isinstance(note, dict) else ""
+                if link and link not in urls:
+                    urls.append(link)
+    status = str(reply.get("status") or "")
+    if not texts:
+        error = reply.get("error")
+        detail = f": {error.get('message') or error}" if isinstance(error, dict) else (f": {error}" if error else "")
+        return f"ERROR: grok_search got no answer (status {status or 'unknown'}){detail}"
+    usage = reply.get("usage")
+    searches = usage.get("num_server_side_tools_used") if isinstance(usage, dict) else None
+    parts = ["\n\n".join(texts)]
+    if urls:
+        parts.append("sources:\n" + "\n".join(f"{i}. {link}" for i, link in enumerate(urls, 1)))
+    footer = [f"status {status}"] if status and status != "completed" else []
+    if isinstance(searches, int):
+        footer.append(f"{searches} server-side searches")
+    if footer:
+        parts.append(f"[{', '.join(footer)}]")
+    return truncate("\n\n".join(parts), context)
 
 
 # Context7's search is best-effort keyword matching: a query that is not a real
@@ -651,6 +755,20 @@ def tools() -> tuple[Tool, ...]:
             required=("query",),
             read_only=True,
             presentation=Presentation(key=("query",), fold_noun="search"),
+        ),
+        Tool(
+            "grok_search",
+            load_description("grok_search"),
+            grok_search,
+            {
+                "question": {"type": "string"},
+                "allowed_domains": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+                "excluded_domains": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+                "x_search": {"type": "boolean", "default": True},
+            },
+            required=("question",),
+            read_only=True,
+            presentation=Presentation(key=("question",), fold_noun="search"),
         ),
         Tool(
             "docs_search",

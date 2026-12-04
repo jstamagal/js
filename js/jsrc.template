@@ -215,7 +215,7 @@
 # Tools TOOLS_DISPLAY 1 counts as quick: each folds into one row instead of
 # showing its result. A JSON list of tool names.
 #   example:  set TOOLS_QUIET ["read", "fs_search"]
-#set TOOLS_QUIET ["read", "fs_search", "lsp", "fetch", "browse", "browser_probe", "exa_search", "serper_search", "tavily_search", "docs_search", "claim", "release", "take_task", "undo", "terminal_snapshot"]
+#set TOOLS_QUIET ["read", "fs_search", "lsp", "fetch", "browse", "browser_probe", "exa_search", "serper_search", "tavily_search", "grok_search", "docs_search", "claim", "release", "take_task", "undo", "terminal_snapshot"]
 
 # Shell commands TOOLS_DISPLAY 1 counts as quick, matched by the command's first
 # word or first two words. A JSON list.
@@ -1100,6 +1100,23 @@
 
 # Key for exa_search. Empty = the EXA_API_KEY environment variable.
 #set EXA_API_KEY ""
+
+# The saved login whose base URL and key grok_search uses when
+# GROK_SEARCH_BASE_URL or GROK_SEARCH_API_KEY is empty: a CLIProxyAPI logged
+# in to xAI.
+#set GROK_SEARCH_LOGIN cpa
+
+# Server grok_search posts /v1/responses to. Empty = the login's base URL.
+#set GROK_SEARCH_BASE_URL ""
+
+# Bearer key for GROK_SEARCH_BASE_URL. Empty = the login's key.
+#set GROK_SEARCH_API_KEY ""
+
+# The Grok model grok_search asks.
+#set GROK_SEARCH_MODEL grok-4.7
+
+# grok_search request timeout in seconds; a deep question runs minutes.
+#set GROK_SEARCH_TIMEOUT 900
 
 # Key for docs_search. Empty = the CONTEXT7_API_KEY environment variable, else
 # the keyless rate limit.

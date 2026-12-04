@@ -158,6 +158,9 @@ Reads a page the way a browser does, JavaScript included.
 | `tavily_search` | `TAVILY_API_KEY` | `query`, `max_results` (8) | removed |
 | `serper_search` | `SERPER_API_KEY` | `query`, `num` (8) | removed |
 | `docs_search` | `CONTEXT7_API_KEY` (optional) | `library`, `topic`, `tokens` (4000) | works unauthenticated |
+| `grok_search` | `GROK_SEARCH_API_KEY`, else the `GROK_SEARCH_LOGIN` (`cpa`) login's key | `question`, `allowed_domains`/`excluded_domains` (≤5), `x_search` (true) | removed |
+
+- `grok_search` posts to `<base>/v1/responses` of a CLIProxyAPI logged in to xAI (`GROK_SEARCH_BASE_URL`, else the login's base URL) with model `GROK_SEARCH_MODEL` and returns Grok's answer, cited URLs and search count. `GROK_SEARCH_TIMEOUT` (900 s) bounds the request. `js --login` warns (and saves) when a `cpa` login is not CLIProxyAPI.
 
 - Keys are registered secret settings. Set them in the environment or in jsrc (`set EXA_API_KEY …`).
 - Calling a removed tool gives `ERROR: exa_search needs EXA_API_KEY, which is not set, so it is not on this agent's tools.`

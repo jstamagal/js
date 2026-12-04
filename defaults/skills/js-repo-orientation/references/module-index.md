@@ -256,7 +256,7 @@ Model-facing contracts are `defaults/tool_descriptions/<tool>.md`, not code.
 | `shell.py` | `shell` and background handles, `live_tail()`. |
 | `terminal.py` | `terminal_session` / `terminal_snapshot` PTYs. |
 | `fetch.py` | `fetch` (http/https/file, `save=`). |
-| `web_search.py` | `exa_search`, `tavily_search`, `serper_search`, `docs_search`, `browse`. |
+| `web_search.py` | `exa_search`, `tavily_search`, `serper_search`, `grok_search`, `docs_search`, `browse`. |
 | `browser.py` | `browser_probe` (Playwright). |
 | `python_kernel.py` / `python_kernel_bridge.py` / `python_kernel_client.py` | `kernel` tool, and `tools.<name>()` inside cells. |
 | `toolbox.py` | `toolbox` (saved tools in `<home>/bin`, `.js/bin`); `toolbox_examples/word_frequencies.py`. |

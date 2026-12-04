@@ -6,6 +6,7 @@ tools:
   - serper_search:eager
   - exa_search:eager
   - tavily_search:eager
+  - grok_search:lazy
   - docs_search:eager
   - fetch:eager
   - browse:eager

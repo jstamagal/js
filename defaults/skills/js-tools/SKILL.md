@@ -34,7 +34,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 |---|---|---|---|
 | fs | `read` `write` `patch` `remove` `undo` `fs_search` | `toolkit/fs_tools.py`, `fs.py`, `patch.py`, `file_search.py`, `undo.py` | Files: read text/PDF/image/notebook, gated writes, exact-string edits, trash, per-chat undo, ripgrep search |
 | shell | `shell` `fetch` | `toolkit/shell.py`, `toolkit/fetch.py` | Commands with wait-then-handle; HTTP and `file://` with HTML-to-text and streamed `save` |
-| search | `exa_search` `tavily_search` `serper_search` `docs_search` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
+| search | `exa_search` `tavily_search` `serper_search` `grok_search` `docs_search` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
 | browser | `browser_probe` | `toolkit/browser.py` | Chromium screenshots, metrics and clicks (Playwright) |
 | terminal | `terminal_session` `terminal_snapshot` | `toolkit/terminal.py` | Drive interactive programs in a PTY; PNG of the screen |
 | kernel | `kernel` | `toolkit/python_kernel*.py` | Stateful IPython; cells can call other tools as `tools.<name>()` |
@@ -50,7 +50,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 
 Some tools are only published when something is present:
-- `exa_search`, `tavily_search` and `serper_search` are dropped from the surface without `EXA_API_KEY`, `TAVILY_API_KEY` or `SERPER_API_KEY`. `docs_search` works without `CONTEXT7_API_KEY`.
+- `exa_search`, `tavily_search` and `serper_search` are dropped from the surface without `EXA_API_KEY`, `TAVILY_API_KEY` or `SERPER_API_KEY`; `grok_search` without a key from `GROK_SEARCH_API_KEY` or the `GROK_SEARCH_LOGIN` login. `docs_search` works without `CONTEXT7_API_KEY`.
 - `kernel` is dropped without `jupyter_client` and `ipykernel`.
 - `jev` stays published without `TYPESAFE_API_KEY` and errors when called.
 - `browse` needs obscura, `browser_probe` needs Playwright and Chromium, and `lsp` needs a server on PATH. These three only check when called.
@@ -119,7 +119,7 @@ A matching call is refused before it runs: `ERROR: shell call refused before run
 | Grep | `fs_search` (ripgrep) |
 | LS | `shell` (`ls`, `fd`) |
 | WebFetch | `fetch`; `browse` for pages built by JavaScript |
-| WebSearch | `exa_search` / `tavily_search` / `serper_search` |
+| WebSearch | `exa_search` / `tavily_search` / `serper_search` / `grok_search` |
 | Task | `task` |
 | NotebookEdit | `notebook_edit` |
 | Skill | `skill` |
