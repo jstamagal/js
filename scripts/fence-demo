@@ -1,0 +1,114 @@
+#!/home/ronald_rump/js/.venv/bin/python
+"""Show one sample reply with its code blocks drawn each way, to pick by eye and copy-test.
+
+  fence-demo        list the options
+  fence-demo N      draw option N (1-5)
+  fence-demo all    draw every option, one after another
+
+Copy the code from your terminal and paste it into a shell or editor: a good option
+pastes each line whole, with nothing added in front or behind.
+"""
+import shutil
+import subprocess
+import sys
+
+from pygments import highlight
+from pygments.formatters import TerminalTrueColorFormatter
+from pygments.lexers import get_lexer_by_name
+
+STYLE = "monokai"
+BG = "\x1b[48;2;39;40;34m"      # monokai's background
+DIM = "\x1b[2m"
+RESET = "\x1b[0m"
+TO_ROW_END = "\x1b[K"           # fill the rest of the row with the current background, no spaces
+
+INTRO = "Here is the command, then a small Python file:"
+SH = 'find . -type f -name "*.log" -mtime -1 -print0 | xargs -0 grep -il error | sort -u | head -n 20 | tee "$HOME/errlogs.txt"\necho done'
+PY = 'import sys\n\ndef grunt(n: int) -> str:\n    words = ["hrrm", "pok-pok", "tk-tk"]\n    return " ".join(words[i % 3] for i in range(n))\n\nif __name__ == "__main__":\n    print(grunt(int(sys.argv[1]) if len(sys.argv) > 1 else 5))'
+OUTRO = "The first line is longer than 80 columns on purpose."
+BLOCKS = [("sh", SH), ("python", PY)]
+
+
+def colour(code, lang):
+    return highlight(code, get_lexer_by_name(lang), TerminalTrueColorFormatter(style=STYLE)).rstrip("\n").split("\n")
+
+
+def opt1():
+    """Column 0, colour only. No indent, no background, no fences."""
+    for lang, code in BLOCKS:
+        print()
+        print("\n".join(colour(code, lang)))
+        print()
+
+
+def opt2():
+    """2-space indent, colour, shaded background filled with ESC[K (no padding spaces)."""
+    for lang, code in BLOCKS:
+        rows = ["", *("  " + line for line in colour(code, lang)), ""]
+        print()
+        print("\n".join(BG + row + TO_ROW_END + RESET for row in rows))
+        print()
+
+
+def opt3():
+    """Column 0, colour, shaded background filled with ESC[K, dim ``` lines as edges."""
+    for lang, code in BLOCKS:
+        rows = [DIM + "```" + lang + RESET, *(BG + line + TO_ROW_END + RESET for line in colour(code, lang)), DIM + "```" + RESET]
+        print()
+        print("\n".join(rows))
+        print()
+
+
+def opt4():
+    """Column 0, colour, a dim rule line above (with the language) and below. No background."""
+    width = shutil.get_terminal_size().columns
+    for lang, code in BLOCKS:
+        print()
+        print(DIM + ("── " + lang + " ").ljust(width, "─")[:width] + RESET)
+        print("\n".join(colour(code, lang)))
+        print(DIM + "─" * width + RESET)
+        print()
+
+
+def opt5():
+    """What js did before tonight: rich's Markdown (padded panel, wraps code itself)."""
+    from rich.console import Console
+    from rich.markdown import Markdown
+    md = "\n\n".join(f"```{lang}\n{code}\n```" for lang, code in BLOCKS)
+    Console(color_system="truecolor").print(Markdown(md, code_theme=STYLE))
+
+
+OPTIONS = [opt1, opt2, opt3, opt4, opt5]
+
+
+def draw(n):
+    fn = OPTIONS[n - 1]
+    print(f"\x1b[1m=== option {n}: {fn.__doc__}\x1b[0m")
+    print(INTRO)
+    fn()
+    print(OUTRO)
+    print()
+
+
+def main(argv):
+    if not argv:
+        print(__doc__)
+        for i, fn in enumerate(OPTIONS, 1):
+            print(f"  {i}  {fn.__doc__}")
+        return 0
+    if argv[0] == "all":
+        for i in range(1, len(OPTIONS) + 1):
+            draw(i)
+        return 0
+    try:
+        n = int(argv[0])
+        OPTIONS[n - 1]
+    except (ValueError, IndexError):
+        print(f"no option {argv[0]!r}; run fence-demo with no argument for the list")
+        return 2
+    draw(n)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
