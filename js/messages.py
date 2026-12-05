@@ -734,11 +734,6 @@ _HINT_ACTIONS = {
                   "f": ("fetch",), "esc/q": ("quit",)},
     "SKILLS_KEYS": {"space": ("toggle",), "enter": ("choose",), "/": ("search",), "esc": ("back",)},
     "SKILLS_QUERY_KEYS": {"enter": ("choose",), "esc": ("back",)},
-    "SESSIONS_KEYS": {"v": ("view",), "/": ("search",), "b": ("messages",),
-                      "i": ("info",), "a": ("all",), "esc": ("back",)},
-    "SESSIONS_QUERY_KEYS": {"enter": ("choose",), "esc": ("back",)},
-    "SESSIONS_MESSAGES_KEYS": {"enter": ("choose",), "r": ("resume",), "esc": ("back",)},
-    "SESSIONS_INFO_KEYS": {"enter": ("choose",), "esc": ("back",)},
     "DEMO_HINT": {"PgUp/PgDn": ("scroll_up", "scroll_down"), "^O": ("fold_toggle",)},
 }
 
@@ -1158,9 +1153,6 @@ OPT_TOOLDIAG_SURFACE = Message("Comma-separated tool names. The full default reg
 
 # --- js --list ------------------------------------------------------------------
 
-LIST_HEADINGS = Message("AGENT NAME MTIME SIZE TURNS IN-FLIGHT CWD JOB")
-LIST_YES = Message("yes")
-LIST_NO = Message("no")
 
 # --- One-shot and startup ----------------------------------------------------
 
@@ -1875,51 +1867,9 @@ SKILLS_OFF = Message("[ ]", banner=False)
 
 # --- The session picker --------------------------------------------------------
 
-SESSIONS_TITLE = Message(" SESSIONS  {count} · {view} · {order} · {scope}", banner=False)
-SESSIONS_KEYS = Message("v=view  /=search  b=messages  i=info  a=all  esc=close", banner=False)
-SESSIONS_VIEW_FLAT = Message("flat", banner=False)
-SESSIONS_VIEW_DIR = Message("by dir", banner=False)
-SESSIONS_VIEW_AGENT = Message("by agent", banner=False)
-SESSIONS_NEWEST = Message("last used first", banner=False)
-SESSIONS_RANKED = Message("best match first", banner=False)
-SESSIONS_ALL_DIRS = Message("all dirs", banner=False)
-SESSIONS_ALL_KINDS = Message("all dirs · every kind", banner=False)
-SESSIONS_NONE = Message("No sessions match.", banner=False)
-SESSIONS_BRANCH = Message("⎇ from {point}", banner=False)
-SESSIONS_QUERY_KEYS = Message("enter=keep  esc=clear", banner=False)
-SESSIONS_Q_WORDS = Message("words {words}", banner=False)
-SESSIONS_Q_TURNS = Message("turns {test}", banner=False)
-SESSIONS_Q_DATE = Message("date {date}", banner=False)
-SESSIONS_Q_AGENT = Message("agent {pattern}", banner=False)
-SESSIONS_Q_DIR = Message("dir {pattern}", banner=False)
-SESSIONS_Q_DIR_ONE = Message("dir one level under {path}", banner=False)
-SESSIONS_Q_DIR_ANY = Message("dir {path} and anywhere under it", banner=False)
-SESSIONS_Q_MODE = Message("mode {mode}", banner=False)
-SESSIONS_Q_MODEL = Message("model {pattern}", banner=False)
-SESSIONS_Q_NOTHING = Message("every session", banner=False)
-SESSIONS_MESSAGES_TITLE = Message(" MESSAGES  {when} · {agent} · {dir} · {turns}", banner=False)
-SESSIONS_MESSAGES_KEYS = Message("enter=branch here  r=resume at end  esc=back", banner=False)
-SESSIONS_MESSAGES_NONE = Message("This session has no messages.", banner=False)
-SESSIONS_INFO_TITLE = Message(" INFO  {when} · {agent} · {dir}", banner=False)
-SESSIONS_INFO_KEYS = Message("enter=resume  esc=back", banner=False)
-SESSIONS_INFO_FILE = Message("file", banner=False)
-SESSIONS_INFO_TITLE_ROW = Message("title", banner=False)
-SESSIONS_INFO_AGENT = Message("agent", banner=False)
-SESSIONS_INFO_DIR = Message("dir", banner=False)
-SESSIONS_INFO_MODE = Message("mode", banner=False)
-SESSIONS_INFO_COMMAND = Message("command", banner=False)
-SESSIONS_INFO_TIMES = Message("started", banner=False)
-SESSIONS_INFO_TIMES_VALUE = Message("{started}   last {last}", banner=False)
-SESSIONS_INFO_SIZE = Message("size", banner=False)
-SESSIONS_INFO_SIZE_VALUE = Message("{turns} · {messages} · {calls}", banner=False)
-SESSIONS_INFO_MODELS = Message("models", banner=False)
-SESSIONS_INFO_STAMP = Message("last stamp", banner=False)
-SESSIONS_INFO_TOKENS = Message("tokens", banner=False)
-SESSIONS_INFO_TOKENS_VALUE = Message("about {tokens} in the replayed history", banner=False)
-SESSIONS_INFO_BRANCH = Message("branched", banner=False)
-SESSIONS_INFO_BRANCH_VALUE = Message("from {parent} at {point}", banner=False)
-SESSIONS_INFO_PARENT = Message("subagent of", banner=False)
-SESSIONS_INFO_KIND = Message("kind", banner=False)
+# The picker itself is the js-sessions binary (rust/sessions); these are what js says around it.
+SESSIONS_BINARY_MISSING = Message("The session picker is not built: {path} is missing. Build it with `just install` (or `just rust-build`) in {repo}.")
+SESSIONS_INDEXING = Message("Indexing {count} sessions for the picker…")
 SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. Name a session: --session NAME.")
 SESSIONS_ALREADY_HERE = Message("Already in that session.")
 SESSIONS_SWITCHING = Message("Switching to session {name} in {dir}")
@@ -2011,7 +1961,6 @@ DEMO_AGENTS = Message("the agents pane, /agents: the subagent tree", banner=Fals
 DEMO_AGENTS_HELP = Message("the agents pane with its keys, ?", banner=False)
 DEMO_PICKER_SKILLS = Message("the skill picker, /skills", banner=False)
 DEMO_PICKER_MODELS = Message("the model picker, /pick-model", banner=False)
-DEMO_PICKER_SESSIONS = Message("the session picker, /session", banner=False)
 DEMO_THEME = Message("THEME {theme}  CODE_STYLE {style}  HOST_COLOR {host}", banner=False)
 DEMO_ROLES = Message("COLOR_* entries", banner=False)
 DEMO_PALETTE = Message("palette slots", banner=False)
@@ -2458,20 +2407,6 @@ TOOL_OBSCURA_RELEASE_MISSING = "obscura: no verified compatible release for {sys
 TOOL_ARIA2_HOMEBREW_FAILED = "aria2: Homebrew unavailable or `brew install aria2` failed; install Homebrew (https://brew.sh) and rerun `just install`"
 
 TOOLKIT_INCOMPLETE_PREFIX = "toolkit incomplete:\n"
-
-SESSION_PICKER_HEADER = Message("  {value:<{_WHEN}}  {value2:<{_MODE}}  {value3:<{_AGENT}}  {value4:<{_DIR}} {value5:>{_TURNS}}  {value6:<{_LENGTH}} name", banner=False)
-
-SESSION_COLUMN_WHEN = Message("when", banner=False)
-
-SESSION_COLUMN_MODE = Message("mode", banner=False)
-
-SESSION_COLUMN_AGENT = Message("agent", banner=False)
-
-SESSION_COLUMN_DIR = Message("dir", banner=False)
-
-SESSION_COLUMN_TURNS = Message("turns", banner=False)
-
-SESSION_COLUMN_LENGTH = Message("length", banner=False)
 
 AGENT_MANIFEST_DUPLICATE_FILE_FOR_EXCHANGE = "duplicate {role} file for exchange {number}: {path}"
 

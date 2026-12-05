@@ -2,9 +2,10 @@
 
 Code: `js/command_line.py` (flags), `js/config.py` (`locate_session_file`),
 `js/session_store.py` (names, `find`, `latest.json`), `js/session_catalog.py`
-(listing, start records, titles, branches, liveness), `js/session_index.py`
-(SQLite index), `js/session_query.py` (search grammar, kinds),
-`js/session_picker.py` (the picker), `js/repl_session_commands.py` (slash
+(start records, titles, branches, liveness), `js/session_index.py`
+(SQLite index), `rust/sessions/` (the `js-sessions` binary: the picker, its
+search grammar and kinds, `--list-sessions`; its README is the contract),
+`js/session_picker.py` (runs the picker), `js/repl_session_commands.py` (slash
 commands), `js/run_assembly.py` (what a resume restores), `js/prompt_run.py`
 (Continue line), `js/prompt_history.py`.
 
@@ -146,15 +147,18 @@ js --list-sessions --json | jq -r '.[] | select(.folder=="-home-me-js") | "\(.mt
 Derived; a missing or damaged one is rebuilt (only `SQLITE_CORRUPT`/`NOTADB`
 counts as damage; busy is retried). Deleting it is safe.
 
-- `sessions(id INTEGER PRIMARY KEY, path TEXT UNIQUE, size, mtime_ns, info TEXT)`:
+- `sessions(id INTEGER PRIMARY KEY, path TEXT UNIQUE, size, mtime_ns, info TEXT, rows TEXT)`:
   `info` is a JSON summary: `agent, cwd, mode, command, title, parent, branch_of,
   branch_point, started, last, turns, messages, tool_calls, replied, final_len,
-  models, model_changes, last_stamp`.
-- `docs` (FTS5, `porter unicode61 remove_diacritics 2`), `rowid = sessions.id`:
-  one row per session; the text is the title plus each user/assistant row and each
-  tool row's label and call line. **Tool output is not indexed.**
-- Updated on each write (with `session.txt`), and on open by comparing size and
-  `mtime_ns`; rows for gone files are forgotten.
+  models, model_changes, last_stamp, preview, start, user_records`; `rows` is
+  `[number, ts, who, heading, id]` per message row.
+- `docs` (FTS5, `porter unicode61 remove_diacritics 2`, `prefix='1 2 3'`),
+  `rowid = sessions.id`: one row per session; the text is the title plus each
+  user/assistant row and each tool row's label and call line. **Tool output is
+  not indexed.**
+- Updated on each write (with `session.txt`), and before each listing
+  (`js-sessions stale` names files whose size or `mtime_ns` changed);
+  rows for gone files are forgotten.
 
 Query it read-only:
 
@@ -190,12 +194,14 @@ over `session.txt`, or the picker.
 
 ## The picker
 
-Columns `when mode agent dir turns length name`; `•` marks sessions started in
-the cwd; a branch nests under its parent as `⎇ from #NNNN`. Under the highlighted
+Columns `last mode agent dir turns length name` (`started` under that order);
+`•` marks sessions started in the cwd; a branch shows `⎇ #NNNN` in the name
+column. The order is `SESSION_SORT` (`last` written to, `started`, `name`,
+`turns`); `s` cycles it, and words list best match first until `s`. Under the highlighted
 row: `you: <operator's last text>` (harness blocks removed) and `<agent>: <last
 line starting with SESSION_STATUS_MARK 📌>`, else its last line.
 
-Keys: `↑/k ↓/j PgUp PgDn Home/g End/G`; **Enter** resume; `v` flat / by dir / by
+Keys: `↑/k ↓/j PgUp PgDn Home/g End/G`; **Enter** resume; `s` sort; `v` flat / by dir / by
 agent; `/` search; `b` messages; `i` info; `a` hidden kinds; Esc clears the query
 or closes; `q` closes. In the messages screen **Enter branches** at the
 highlighted message and `r` resumes at the end. Choosing a session from inside the

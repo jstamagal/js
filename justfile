@@ -103,6 +103,8 @@ install:
     fi
     # large wheels over a flaky link: retry the transfer before giving up.
     UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}" uv sync --no-dev --inexact {{ extras }}
+    # the session picker and catalog (rust/): js runs the release binary.
+    just rust-build
     # the uv tool install this recipe used to make; its shim sits where the
     # launcher goes.
     if uv tool list 2>/dev/null | grep -q '^js '; then
@@ -229,6 +231,27 @@ uninstall:
         rm -f "$wiki"
     fi
 
+# ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions) ──
+
+# build the release binaries js runs. Needs cargo (https://rustup.rs).
+rust-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v cargo >/dev/null; then
+        echo "!! cargo not found: install Rust (curl https://sh.rustup.rs -sSf | sh), then rerun" >&2
+        exit 1
+    fi
+    cargo build --release --locked --manifest-path rust/Cargo.toml
+
+# the Rust unit tests.
+rust-test:
+    cargo test --release --locked --manifest-path rust/Cargo.toml
+
+# cargo fmt --check, and clippy with warnings as errors.
+rust-lint:
+    cargo fmt --manifest-path rust/Cargo.toml --all --check
+    cargo clippy --release --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+
 # ── testing ─────────────────────────────────────────────────────────────────
 
 # the verified offline command from docs/testing-and-development.md.
@@ -347,8 +370,8 @@ deps-fresh:
     fi
     echo "deps fresh (uv.lock changed $days days ago)."
 
-# quality gate = lint + dependency freshness. stops at the first failure.
-check: lint deps-fresh
+# quality gate = lint + rust lint + dependency freshness. stops at the first failure.
+check: lint rust-lint deps-fresh
     @echo "quality ok."
 
 # ── diagnostics ──────────────────────────────────────────────────────────────

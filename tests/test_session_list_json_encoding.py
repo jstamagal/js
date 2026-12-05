@@ -1,4 +1,5 @@
-"""Session-list JSON remains UTF-8 even when journal strings contain surrogates."""
+"""Session-list JSON remains UTF-8 even when journal strings contain surrogates:
+the index stores each lone surrogate as `?` (`text_bytes.well_formed`)."""
 
 import json
 import os
@@ -10,6 +11,7 @@ import pytest
 
 from js import session_store
 from js.session_catalog import append_title, record_session_start
+from js.text_bytes import well_formed
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,7 +40,7 @@ def test_actual_cli_session_list_json_is_valid_utf8(tmp_path, monkeypatch, field
 
     assert process.returncode == 0, process.stderr.decode("utf-8", errors="replace")
     [record] = json.loads(process.stdout.decode("utf-8", errors="strict"))
-    assert record["title"] == title
-    assert record["cwd"] == cwd
-    assert record["agent"] == agent
+    assert record["title"] == well_formed(title)
+    assert record["cwd"] == well_formed(cwd)
+    assert record["agent"] == well_formed(agent)
     assert path.read_bytes() == before

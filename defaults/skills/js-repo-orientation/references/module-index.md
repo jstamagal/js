@@ -170,11 +170,13 @@ Two searches find most things faster than this index:
 | `js/history_record.py` | A message's history record and the SDK message it becomes. |
 | `js/message_times.py` | Event times carried on records. |
 | `js/session_store.py` | Where chats live and how a name finds one. |
-| `js/session_catalog.py` | Session discovery, titles, branches, liveness. |
-| `js/session_index.py` | The SQLite catalog/search index under `var/cache/`. |
-| `js/session_query.py` | What the picker lists and how its query reads. |
-| `js/session_picker.py` | `/session` and bare `js --session`; branching at a message. |
-| `js/session_text.py` | The readable `session.txt` beside `session.jsonl`. |
+| `js/session_catalog.py` | Start records, titles, branches, liveness. |
+| `js/session_index.py` | The SQLite catalog/search index under `var/cache/`; `catch_up` before a listing. |
+| `js/session_binary.py` | The `js-sessions` binary (`rust/sessions`): its path, running a mode. |
+| `js/session_query.py` | The picker's kinds, grammar and order in Python: the reference the binary is tested against. |
+| `js/session_picker.py` | `/session` and bare `js --session`: runs the binary's picker; branching at a message. |
+| `js/session_text.py` | The readable `session.txt` beside `session.jsonl`, and what the index stores. |
+| `rust/sessions/` | The `js-sessions` binary: picker, `--list-sessions`, staleness walk (README = contract). |
 | `js/transcript.py` | Visible-screen transcript (`screen.log`). |
 | `js/resume_view.py` | A resumed session's last exchanges, redrawn. |
 | `js/media.py` | Session media stored once by content. |

@@ -31,6 +31,8 @@ HISTORY_ORDERS: tuple[str, ...] = ("last", "cwd")
 WINDOW_CLOSE_MODES: tuple[str, ...] = ("ended", "seen", "never")
 # The input line's key bindings.
 EDITING_MODES: tuple[str, ...] = ("emacs", "vi")
+# The orders the session picker opens in (SESSION_SORT).
+SESSION_SORTS: tuple[str, ...] = ("last", "started", "name", "turns")
 # How much of a kernel or toolbox call is drawn.
 KERNEL_VERBOSITIES: tuple[str, ...] = ("quiet", "normal", "verbose")
 # Where `js --bench` works.
@@ -215,6 +217,7 @@ _SETTINGS: dict[str, Callable[[], Choices]] = {
     "HISTORY_ORDER": lambda: Choices(HISTORY_ORDERS, meanings={
         "last": msgs.CHOICE_HISTORY_LAST, "cwd": msgs.CHOICE_HISTORY_CWD}),
     "EDITING_MODE": lambda: Choices(EDITING_MODES),
+    "SESSION_SORT": lambda: Choices(SESSION_SORTS),
     "WINDOW_CLOSE": lambda: Choices(WINDOW_CLOSE_MODES, meanings={
         "ended": msgs.CHOICE_WINDOW_CLOSE_ENDED, "seen": msgs.CHOICE_WINDOW_CLOSE_SEEN,
         "never": msgs.CHOICE_WINDOW_CLOSE_NEVER}),

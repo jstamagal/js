@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import index_entries
 import pytest
 
-from js import memory, session_index, session_store, session_text
+from js import memory, session_store, session_text
 
 
 def _session(tmp_path: Path) -> Path:
@@ -52,7 +53,7 @@ def test_malformed_tool_calls_do_not_break_transcript_or_later_records(tmp_path,
     assert "later prompt" in text
     assert transcript.replay[1].get("tool_calls", []) == []
     assert transcript.replay[2]["tool_calls"] == [{"id": "good", "function": {"name": "shell"}}]
-    assert str(path.resolve()) in {entry["path"] for entry in session_index.catalog()}
+    assert str(path.resolve()) in index_entries.by_path()
 
 
 def test_a_failed_write_leaves_no_staging_file(tmp_path, monkeypatch):

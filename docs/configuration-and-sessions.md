@@ -634,24 +634,32 @@ in the chat directory beside its record.
 
 ## The Session Picker
 
-`js --session` (no name) or `/session [query]` in the REPL lists every session,
-the one last written to first, across every directory and agent: a resumed
-session moves to the top. The date column
-is still when it started. `•` marks sessions started in
-the current directory; branches sit under the session they came from. A
-session started with `--session NAME` shows NAME in the last column. Under
-the highlighted session two lines show the operator's last text (tool calls
-and js reminders left out) and the agent's last status line, the one that
-begins with 📌 (📌🔨🦍), else the last line of its last text.
-`js --list-sessions --json` lists the saved sessions as JSON.
+`js --session` (no name) or `/session [query]` in the REPL lists every session
+across every directory and agent, in the order `SESSION_SORT` names (`last`,
+the default: the one last written to first, so a resumed session moves to the
+top). The time column shows what the list is ordered by: when the session was
+last written to, or when it started under the `started` order; the header
+names it and the title line names the order. `•` marks sessions started in
+the current directory. A session started with `--session NAME` shows NAME in
+the last column, and a branch shows `⎇` and the message it split at there.
+Under the highlighted session two lines show the operator's last text (js
+reminders left out) and the agent's last status line, the one that begins
+with `SESSION_STATUS_MARK` (📌), else the last line of its last text; both are
+taken when the session is written. `js --list-sessions --json` lists the
+saved sessions as JSON.
+
+The picker is the `js-sessions` binary, built from `rust/` by `just install`
+(`rust/sessions/README.md` is how js and it talk). A checkout where it is not
+built says so and names the command.
 
 | key | does |
 |---|---|
 | Enter | resume the session in its own directory, with its own agent, on its last-stamped model |
+| `s` | cycle the order: last written to, newest start, name (or title) A to Z, most turns; with words in the query the first `s` leaves best-match order |
 | `v` | cycle the views: flat, grouped by directory, grouped by agent |
 | `/` | type a search query; Enter keeps it, Esc clears it |
 | `b` | the message list: Enter branches at the highlighted message, `r` resumes at the end, Esc goes back |
-| `i` | the file path, model stamps, estimated token count and branch parent |
+| `i` | the file path, title, command, model stamps and branch parent |
 | `a` | also show the hidden kinds (below), marked in the last column |
 | Esc | clear the query, or close |
 
@@ -681,20 +689,24 @@ Search terms combine with AND:
 | `mode:-p`, `mode:quick` | how it was started, or its kind |
 | `model:*qwen*` | any message stamped with a matching model |
 
-The words are ranked over what the operator wrote, what the model wrote, the
-`/name` title, and each tool row's label and call line; tool output is not
-searched. The line under the query shows how it was read, and each of the
-first 300 hits shows the part of its best-matching row around the match. The
-search and those rows run on a thread of the picker's own: the list on the
-screen stays until the search's scores come, the rows appear best score first
-as they are read, and a key other than one typed into the search waits for the
-list of the search typed.
+Words list the best match first until `s`. They are ranked over what the
+operator wrote, what the model wrote, the `/name` title, and each tool row's
+label and call line; tool output is not searched. The line under the query
+shows how it was read, and each of the first 300 hits shows the part of its
+best-matching row around the match. The list follows each key at once; the
+matching rows are read on threads of their own, in list order, and appear as
+they come. The one-letter searches are run when the picker opens, so the
+first letter typed lists at once too.
 
 The list and the search read `~/.js/var/cache/sessions.sqlite`: each session's
-summary and an FTS5 table of its text. Every write to a session updates its
-entry (a turn's saves between tool batches wait for the turn's end). On open, a file whose size or mtime differs from its entry is read
-again, an entry whose file is gone is dropped, and a missing or unreadable
-index is built again from the sessions.
+summary, its message rows, and an FTS5 table of its text with prefix indexes.
+Every write to a session updates its entry (a turn's saves between tool
+batches wait for the turn's end). Before the picker opens (and before
+`--list-sessions`), `js-sessions stale` names each file whose size or mtime
+differs from its entry and each entry whose file is gone; js reads those files
+again and drops those entries. A missing, unreadable, or older-layout index is
+built again from the sessions, which on a home of a few thousand sessions
+takes about half a minute once and says so.
 
 ## The `session.txt` Transcript
 

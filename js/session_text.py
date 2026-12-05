@@ -56,6 +56,38 @@ class TranscriptStyle:
 
 _INDENT = " " * 12
 _EXIT = re.compile(r"^exit=(-?\d+)$", re.MULTILINE)
+_START_FIELDS = ("agent", "cwd", "caller_key", "job_id", "model", "mode")
+_HEADING_WIDTH = 200
+
+
+def _operator_lines(lines: list[str]) -> list[str]:
+    """A user message's lines without the blocks js wrote into it
+    (`memory.HARNESS_USER_TAGS`)."""
+    opens = tuple(f"<{tag}>" for tag in memory.HARNESS_USER_TAGS)
+    closes = tuple(f"</{tag}>" for tag in memory.HARNESS_USER_TAGS)
+    kept = []
+    closing = None
+    for line in lines:
+        remaining = line
+        while remaining:
+            if closing is None:
+                text = remaining.lstrip()
+                for opening, end_tag in zip(opens, closes, strict=True):
+                    if text.startswith(opening):
+                        closing = end_tag
+                        remaining = text[len(opening):]
+                        break
+                else:
+                    kept.append(remaining)
+                    break
+            end = remaining.find(closing)
+            if end < 0:
+                break
+            remaining = remaining[end + len(closing):]
+            closing = None
+    return kept
+
+
 _ARG_WIDTH = 200
 _CACHED_FILES = 64
 
@@ -149,6 +181,8 @@ class _Call:
     line: str
     rest: list[str] = field(default_factory=list)
     model: str | None = None
+    # The assistant message that made the call: its number and its lines.
+    said: tuple[int, list[str]] | None = None
 
 
 @dataclass
@@ -172,6 +206,8 @@ class Row:
     model: str | None = None
     # The message record's id: what a branch at this row splits at.
     id: str | None = None
+    # A tool row's call's assistant message: its number and its lines.
+    said: tuple[int, list[str]] | None = None
 
     def first(self) -> str:
         """The row's first line in the `.txt`."""
@@ -220,6 +256,12 @@ class _Transcript:
     first_model: str | None = None
     last_stamp: dict | None = None
     models: list[tuple[str, int]] = field(default_factory=list)
+    # What the last start record says, as `--list-sessions` reports it, and
+    # how many user message records the file holds, rolled back or not.
+    start: dict | None = None
+    user_records: int = 0
+    # The numbers of the messages the conversation no longer holds.
+    taken_out: set[int] = field(default_factory=set)
     first_ts: float | None = None
     started_ts: float | None = None
     last_ts: float | None = None
@@ -243,10 +285,17 @@ class _Transcript:
     def _superseded(self, lights: list[dict]) -> None:
         for light in lights:
             self.entries.pop(light.get("_entry"), None)
+            self.taken_out.add(light.get("_entry"))
 
     def feed(self, record: Any) -> None:
         if not isinstance(record, dict):
             return
+        if record.get("kind") == "message":
+            message = record.get("message")
+            if isinstance(message, dict) and message.get("role") == "user":
+                self.user_records += 1
+        elif record.get("role") == "user":
+            self.user_records += 1
         if record.get("kind") == "tags":
             # Older sessions hold `tags` records written after the session
             # ended; their time is not the session's.
@@ -277,6 +326,7 @@ class _Transcript:
             self._identify(record)
 
     def _metadata(self, record: dict) -> None:
+        self.start = {key: record.get(key) for key in _START_FIELDS}
         if self.started_ts is None:
             self.started_ts = _timestamp(record.get("ts"))
         if isinstance(record.get("agent"), str):
@@ -366,6 +416,7 @@ class _Transcript:
                     _call_line(function.get("arguments")),
                     lines[1:] if index == 0 else [],
                     model,
+                    (number, lines),
                 )
         elif role == "tool":
             call = self.calls.pop(str(message.get("tool_call_id")), None)
@@ -373,7 +424,8 @@ class _Transcript:
             self.entries[number] = Row(
                 number, role, ts, f"tool:{name}", call.rest if call else [],
                 label=call.label if call else "", call=call.line if call else "",
-                outcome=_outcome(name, message.get("content")), model=call.model if call else None)
+                outcome=_outcome(name, message.get("content")), model=call.model if call else None,
+                said=call.said if call else None)
         elif role == "system":
             lines = _lines(_content_text(message.get("content"))) or [""]
             self.entries[number] = Row(number, role, ts, "system", lines)
@@ -440,7 +492,44 @@ class _Transcript:
             "models": models,
             "model_changes": [[model, number] for model, number in self.models],
             "last_stamp": self.last_stamp,
+            "preview": list(self.preview(rows)),
+            "start": self.start,
+            "user_records": self.user_records,
         }
+
+    def preview(self, rows: list[Row]) -> tuple[str, str]:
+        """What the picker shows under the highlighted session: the operator's
+        last text without the blocks js wrote into it, and the agent's last
+        status line (one that begins with SESSION_STATUS_MARK), else the last
+        line of its last text. The agent's text includes what it wrote beside
+        tool calls, answered or not. Each on one line, cut to
+        `_HEADING_WIDTH`; "" when there is none."""
+        user = ""
+        for row in reversed(rows):
+            if row.role == "user" and (kept := _operator_lines(row.lines)):
+                user = " ".join(" ".join(kept).split())[:_HEADING_WIDTH]
+                break
+        # Each assistant message's lines once, in order: its own row, or
+        # the rows and the waiting calls of the calls it made.
+        texts: dict[int, list[str]] = {}
+        for row in rows:
+            if row.role == "assistant":
+                texts[row.number] = row.lines
+            elif row.said is not None:
+                texts[row.said[0]] = row.said[1]
+        texts.update(call.said for call in self.calls.values()
+                     if call.said is not None and call.said[0] not in self.taken_out)
+        said = [texts[number] for number in sorted(texts) if texts[number]]
+        mark = settings.live_value("SESSION_STATUS_MARK")
+        pinned = next((line for lines in reversed(said) for line in reversed(lines)
+                       if mark and line.lstrip().startswith(mark)), None)
+        agent = pinned if pinned is not None else (said[-1][-1] if said else "")
+        return user, " ".join(agent.split())[:_HEADING_WIDTH]
+
+    def message_rows(self) -> list[list[Any]]:
+        """[number, ts, who, heading, record id] of every row, for the
+        picker's message list; the heading cut to `_HEADING_WIDTH`."""
+        return [[row.number, row.ts, row.who, row.heading()[:_HEADING_WIDTH], row.id] for row in self.rows()]
 
     def search_lines(self) -> list[tuple[int, str, float | None, str]]:
         """(number, who, ts, text) for every row search reads, in order; the
@@ -567,7 +656,8 @@ def _index(session_file: Path, transcript: _Transcript, *, size: int, mtime_ns: 
 
     try:
         session_index.store(session_file, _well_formed(transcript.summary()),
-                            _well_formed(transcript.search_lines()), size=size, mtime_ns=mtime_ns)
+                            _well_formed(transcript.search_lines()), _well_formed(transcript.message_rows()),
+                            size=size, mtime_ns=mtime_ns)
     except (OSError, sqlite3.Error):
         pass
 

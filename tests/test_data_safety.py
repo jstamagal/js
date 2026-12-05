@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import index_entries
 import pytest
 
 from js import (
@@ -33,8 +34,8 @@ from js import (
     repl_session_commands,
     rotate,
     rotate_cli,
+    session_binary,
     session_catalog,
-    session_index,
     session_picker,
     session_store,
 )
@@ -376,8 +377,8 @@ def test_an_old_home_is_left_byte_identical_by_listing_indexing_rotate_and_clean
         (home / rel).write_bytes(data)
         os.utime(home / rel, (0, 0))
 
-    assert session_catalog.catalog_sessions(paths.sessions_root()) == []
-    assert session_index.catalog() == []
+    assert index_entries.entries() == []
+    assert json.loads(session_binary.run_text(["list", "--home", str(home)])) == []
     assert rotate_cli.main(["0h"]) == 1
     # The old work/ is no workspace of the layout: nothing is there to clean.
     assert cleanup_cli.main(["--no-model"]) == 0

@@ -6,6 +6,7 @@ from __future__ import annotations
 import fcntl
 import gzip
 import hashlib
+import json
 import lzma
 import os
 import subprocess
@@ -13,6 +14,7 @@ import sys
 import time
 from pathlib import Path
 
+import index_entries
 import pytest
 from repl_driver import stub_screen, turn_stub
 
@@ -24,12 +26,12 @@ from js import (
     paths,
     rotate,
     runtime,
-    session_index,
+    session_binary,
     session_store,
     session_text,
 )
 from js.config import resolve_session_file
-from js.session_catalog import acquire_session, catalog_sessions
+from js.session_catalog import acquire_session
 
 DAY = 86400
 OLD = time.time() - 60 * DAY
@@ -137,11 +139,12 @@ def test_a_rotated_session_is_listed_searched_and_read(project):
 
     _rotate()
 
-    [listed] = [record for record in catalog_sessions(paths.sessions_root()) if record["path"] == str(session)]
+    assert str(session.resolve(strict=False)) in index_entries.by_path()
+    assert str(session.resolve(strict=False)) in index_entries.search("zebra")
+    listing = json.loads(session_binary.run_text(["list", "--home", str(paths.home())]))
+    [listed] = [record for record in listing if record["path"] == str(session)]
     assert listed["user_turns"] == 1
     assert listed["archived"] is True
-    assert str(session.resolve(strict=False)) in {entry["path"] for entry in session_index.catalog()}
-    assert str(session.resolve(strict=False)) in session_index.search("zebra")
     assert [row.lines for row in session_text.rows(session)] == rows_before
     name = session.parent.name
     assert session_store.find(name, Path(name), session.parent.parent) == session

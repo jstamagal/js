@@ -989,6 +989,12 @@ SESSION_HIDDEN_KINDS
     Session kinds the session list hides unless asked for all: empty,
     quick, subagent, script.
 
+SESSION_SORT
+    The order the session picker opens in: last, the chat last written
+    to first; started, the newest start first; name, by name or title,
+    A to Z; turns, the most turns first. s in the picker cycles them.
+    Words in the query list the best match first until s.
+
 SESSION_SCRIPT_MODES
     Run modes whose sessions count as script sessions.
 
@@ -1003,7 +1009,8 @@ SESSION_QUICK_REPLY_CHARACTERS_MAX
 
 SESSION_STATUS_MARK
     In the session list, the last reply line starting with this mark is
-    shown as the session's status.
+    shown as the session's status. A session's preview is taken when it
+    is written, so a change shows on sessions written after it.
 
 SESSION_TEXT_AUTO_REFRESH
     on: a session's text file is rewritten when its journal changes.

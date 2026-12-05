@@ -1418,7 +1418,7 @@ def test_generated_prompt_emits_machine_session_metadata_even_when_quiet(monkeyp
     assert Path(metadata["path"]).parent.name == metadata["session_id"]
 
 
-def test_list_table_and_json_cover_same_nested_records_without_config(monkeypatch, tmp_path, capsys):
+def test_list_json_covers_nested_records_without_config(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     old = session_store.folder_for(tmp_path / "old") / "legacy" / "session.jsonl"
     nested = session_store.folder_for(tmp_path) / "caller-nested" / "session.jsonl"
@@ -1429,56 +1429,39 @@ def test_list_table_and_json_cover_same_nested_records_without_config(monkeypatc
     record_session_start(nested, cwd=tmp_path, caller_key="job-key", job_id=9, agent="agent")
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: pytest.fail("list loaded config"))
 
-    assert listings.print_session_list(as_json=False) == 0
-    table = capsys.readouterr().out
-    assert "legacy" in table and "caller-nested" in table
-    assert "job-key" in table and str(tmp_path) in table
-
-    assert listings.print_session_list(as_json=True) == 0
+    assert listings.print_session_list() == 0
     records = json.loads(capsys.readouterr().out)
     assert {(item["agent"], item["name"]) for item in records} == {
         (None, "legacy"),
         ("agent", "caller-nested"),
     }
     assert next(item for item in records if item["name"] == "legacy")["user_turns"] == 1
+    nested_record = next(item for item in records if item["name"] == "caller-nested")
+    assert (nested_record["caller_key"], nested_record["job_id"]) == ("job-key", 9)
+    assert nested_record["cwd"] == str(tmp_path)
     expected_fields = {"agent", "name", "folder", "path", "mtime", "size", "user_turns", "in_flight", "archived",
                        "cwd", "caller_key", "job_id", "model", "mode", "title"}
     assert all(set(item) == expected_fields for item in records)
 
 
-def test_list_is_newest_first_across_folders_in_local_time(monkeypatch, tmp_path, capsys):
+def test_list_is_newest_first_across_folders(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("TZ", "Asia/Kolkata")
-    time.tzset()
-    try:
-        now = int(time.time()) // 60 * 60
-        # Folder order is a, b; time order is b-new, a-mid, b-old.
-        made = {}
-        for folder, name, age in (("a", "a-mid", 120), ("b", "b-old", 180), ("b", "b-new", 60)):
-            path = session_store.folder_for(tmp_path / folder) / name / "session.jsonl"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text('{"role":"user","content":"hi"}\n', encoding="utf-8")
-            os.utime(path, (now - age, now - age))
-            made[name] = now - age
+    now = int(time.time()) // 60 * 60
+    # Folder order is a, b; time order is b-new, a-mid, b-old.
+    for folder, name, age in (("a", "a-mid", 120), ("b", "b-old", 180), ("b", "b-new", 60)):
+        path = session_store.folder_for(tmp_path / folder) / name / "session.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"role":"user","content":"hi"}\n', encoding="utf-8")
+        os.utime(path, (now - age, now - age))
 
-        assert listings.print_session_list(as_json=True) == 0
-        records = json.loads(capsys.readouterr().out)
-        assert [item["name"] for item in records] == ["b-new", "a-mid", "b-old"]
-
-        assert listings.print_session_list(as_json=False) == 0
-        rows = capsys.readouterr().out.splitlines()[1:]
-        assert [row.split()[1] for row in rows] == ["b-new", "a-mid", "b-old"]
-        newest = rows[0]
-        assert time.strftime("%H:%M", time.localtime(made["b-new"])) in newest
-        assert time.strftime("%H:%M", time.gmtime(made["b-new"])) not in newest
-    finally:
-        monkeypatch.undo()
-        time.tzset()
+    assert listings.print_session_list() == 0
+    records = json.loads(capsys.readouterr().out)
+    assert [item["name"] for item in records] == ["b-new", "a-mid", "b-old"]
 
 
 def test_list_flag_prints_the_session_list(monkeypatch):
     calls: list[bool] = []
-    monkeypatch.setattr(listings, "print_session_list", lambda *, as_json: calls.append(as_json) or 0)
+    monkeypatch.setattr(listings, "print_session_list", lambda: calls.append(True) or 0)
 
     assert cli.main(["--list-sessions", "--json"]) == 0
     assert calls == [True]
@@ -1504,13 +1487,13 @@ def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypat
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert ready.exists()
-        assert listings.print_session_list(as_json=True) == 0
+        assert listings.print_session_list() == 0
         assert json.loads(capsys.readouterr().out)[0]["in_flight"] is True
     finally:
         process.terminate()
         process.wait(timeout=5)
 
-    assert listings.print_session_list(as_json=True) == 0
+    assert listings.print_session_list() == 0
     assert json.loads(capsys.readouterr().out)[0]["in_flight"] is False
 
 

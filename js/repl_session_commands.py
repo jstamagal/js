@@ -64,7 +64,7 @@ def _cmd_session(arg: str, state: ReplState, cfg: Config) -> str | None:
     if choice is None:
         return None
     if (choice.action == session_picker.RESUME and cfg.session_file != Path(os.devnull)
-            and Path(choice.session.path) == cfg.session_file.resolve(strict=False)):
+            and Path(choice.path) == cfg.session_file.resolve(strict=False)):
         msgs.say(msgs.SESSIONS_ALREADY_HERE)
         return None
     target = session_picker.session_target(choice)

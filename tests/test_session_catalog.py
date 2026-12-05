@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from js import memory, paths
+from js import memory, paths, session_binary, session_index
 from js.session_catalog import (
     acquire_session,
-    catalog_sessions,
     last_stamp,
     record_session_start,
     release_session,
@@ -21,8 +21,14 @@ def _message(path: Path, role: str, content: str) -> None:
     memory.append_message(path, {"role": role, "content": content})
 
 
+def catalog_sessions() -> list[dict]:
+    """`js --list-sessions --json`: the index caught up, then the binary's list."""
+    session_index.catch_up()
+    return json.loads(session_binary.run_text(["list", "--home", str(paths.home())]))
+
+
 def test_catalog_lists_chats_subagent_runs_and_swarm_members_with_exact_stats(tmp_path):
-    root = tmp_path / "sessions"
+    root = paths.sessions_root()
     chat = root / "-proj" / "repl-2026-01-01-00-00" / "session.jsonl"
     nested = root / "-proj" / "repl-2026-01-01-00-00" / "agents" / "explore-01" / "session.jsonl"
     member = root / "-proj" / "swarm-2026-01-01-00-00" / "kivu" / "session.jsonl"
@@ -42,7 +48,7 @@ def test_catalog_lists_chats_subagent_runs_and_swarm_members_with_exact_stats(tm
         path: (path.stat().st_size, path.stat().st_mtime)
         for path in (chat, nested, member)
     }
-    records = catalog_sessions(root)
+    records = catalog_sessions()
     by_key = {(record["agent"], record["name"]): record for record in records}
 
     assert set(by_key) == {
@@ -61,8 +67,7 @@ def test_catalog_lists_chats_subagent_runs_and_swarm_members_with_exact_stats(tm
 
 
 def test_metadata_round_trips_without_becoming_a_model_message(tmp_path):
-    root = tmp_path / "sessions"
-    session = root / "-proj" / "derived-key" / "session.jsonl"
+    session = paths.sessions_root() / "-proj" / "derived-key" / "session.jsonl"
     _message(session, "user", "hello")
     record_session_start(
         session,
@@ -73,7 +78,7 @@ def test_metadata_round_trips_without_becoming_a_model_message(tmp_path):
     _message(session, "assistant", "world")
 
     before = session.read_bytes()
-    record = catalog_sessions(root)[0]
+    record = catalog_sessions()[0]
 
     assert record["cwd"] == str((tmp_path / "project").resolve(strict=False))
     assert record["caller_key"] == "caller/channel/42"
@@ -87,10 +92,10 @@ def test_metadata_round_trips_without_becoming_a_model_message(tmp_path):
 
 
 def test_a_session_without_a_start_record_lists_with_empty_metadata(tmp_path):
-    session = tmp_path / "sessions" / "-proj" / "bare" / "session.jsonl"
+    session = paths.sessions_root() / "-proj" / "bare" / "session.jsonl"
     _message(session, "user", "legacy")
 
-    record = catalog_sessions(tmp_path / "sessions")[0]
+    record = catalog_sessions()[0]
 
     assert record["cwd"] is None
     assert record["caller_key"] is None
@@ -98,8 +103,7 @@ def test_a_session_without_a_start_record_lists_with_empty_metadata(tmp_path):
 
 
 def test_invalid_utf8_keeps_surrounding_records_available_to_catalog_and_resume(tmp_path):
-    root = tmp_path / "sessions"
-    path = root / "-proj" / "damaged" / "session.jsonl"
+    path = paths.sessions_root() / "-proj" / "damaged" / "session.jsonl"
     record_session_start(path, cwd=tmp_path, agent="agent", model="original")
     with path.open("ab") as stream:
         stream.write(b"\xff\n")
@@ -109,7 +113,7 @@ def test_invalid_utf8_keeps_surrounding_records_available_to_catalog_and_resume(
     source = path.read_bytes()
 
     assert last_stamp(path) == stamp
-    [entry] = catalog_sessions(root)
+    [entry] = catalog_sessions()
     assert (entry["agent"], entry["user_turns"]) == ("agent", 1)
     assert path.read_bytes() == source
 
@@ -145,7 +149,7 @@ time.sleep({seconds})
 
 
 def test_another_process_holding_the_chat_is_in_flight_until_it_ends(tmp_path):
-    session = tmp_path / "sessions" / "-proj" / "held" / "session.jsonl"
+    session = paths.sessions_root() / "-proj" / "held" / "session.jsonl"
     session.parent.mkdir(parents=True)
     session.touch()
     os.utime(session, None)
@@ -153,7 +157,7 @@ def test_another_process_holding_the_chat_is_in_flight_until_it_ends(tmp_path):
     process = _hold_in_subprocess(session.parent, 30)
     try:
         assert session_in_flight(session) is True
-        assert catalog_sessions(tmp_path / "sessions")[0]["in_flight"] is True
+        assert catalog_sessions()[0]["in_flight"] is True
     finally:
         process.kill()
         process.wait(timeout=5)
@@ -245,7 +249,7 @@ def test_a_read_only_directory_lists_and_reports_live(session):
     session.parent.chmod(0o555)
     try:
         assert session_in_flight(session) is True
-        assert catalog_sessions(session.parent.parent.parent)[0]["in_flight"] is True
+        assert catalog_sessions()[0]["in_flight"] is True
     finally:
         session.parent.chmod(0o700)
         process.kill()
@@ -259,7 +263,7 @@ def test_a_chat_that_cannot_be_opened_is_unknown_and_the_listing_survives(sessio
         assert session_in_flight(session) is None
     finally:
         session.parent.chmod(0o700)
-    assert catalog_sessions(session.parent.parent.parent)[0]["in_flight"] is False
+    assert catalog_sessions()[0]["in_flight"] is False
 
 
 def test_a_symlink_loop_is_unknown_not_a_crash(tmp_path):

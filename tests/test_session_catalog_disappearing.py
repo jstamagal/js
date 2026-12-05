@@ -1,56 +1,42 @@
-"""Concurrent session removal cannot abort a catalog of surviving sessions."""
+"""A session removed while the catalog catches up cannot abort it, and
+listing creates no session directories."""
 
-from js import memory, session_catalog
+import json
+
+import index_entries
+
+from js import memory, paths, session_binary, session_catalog, session_index
 
 
-def test_catalog_keeps_neighbors_when_enumerated_session_disappears(tmp_path, monkeypatch):
-    root = tmp_path / "sessions"
-    paths = [root / "-proj" / name / "session.jsonl" for name in ("a", "b", "c")]
-    for path in paths:
+def test_a_session_gone_between_the_walk_and_its_parse_leaves_its_neighbours(tmp_path, monkeypatch):
+    root = paths.sessions_root()
+    made = [root / "-proj" / name / "session.jsonl" for name in ("a", "b", "c")]
+    for path in made:
         session_catalog.record_session_start(path, cwd=tmp_path, agent="agent")
         memory.append_message(path, {"role": "user", "content": path.parent.name})
-    victim = paths[1]
-    real_files = session_catalog._session_files
+    session_index.reset()
+    victim = made[1]
+    real_run = session_binary.run_json
 
-    def disappearing_files(directory):
-        candidates = list(real_files(directory))
+    def walk_then_remove(args):
+        found = real_run(args)
         victim.unlink()
-        yield from candidates
+        return found
 
-    monkeypatch.setattr(session_catalog, "_session_files", disappearing_files)
+    monkeypatch.setattr(session_binary, "run_json", walk_then_remove)
     directories = {path for path in root.rglob("*") if path.is_dir()}
 
-    records = session_catalog.catalog_sessions(root)
+    session_index.catch_up()
+    monkeypatch.setattr(session_binary, "run_json", real_run)
 
-    assert [record["path"] for record in records] == [str(paths[0]), str(paths[2])]
-    assert [record["agent"] for record in records] == ["agent", "agent"]
-    assert all(record["user_turns"] == 1 for record in records)
-    assert all(record["size"] == paths[index].stat().st_size for record, index in zip(records, [0, 2], strict=True))
+    assert set(index_entries.by_path()) == {str(made[0].resolve()), str(made[2].resolve())}
+    records = json.loads(session_binary.run_text(["list", "--home", str(paths.home())]))
+    assert sorted(record["path"] for record in records) == [str(made[0]), str(made[2])]
+    assert all(record["user_turns"] == 1 and record["agent"] == "agent" for record in records)
     assert {path for path in root.rglob("*") if path.is_dir()} == directories
-    assert not victim.exists()
 
 
-def test_catalog_all_candidates_disappear_without_recreating_paths(tmp_path, monkeypatch):
-    root = tmp_path / "sessions"
-    victim = root / "-proj" / "one" / "session.jsonl"
-    victim.parent.mkdir(parents=True)
-    victim.write_text('{"role":"user","content":"gone"}\n', encoding="utf-8")
-    real_files = session_catalog._session_files
-
-    def disappearing_files(directory):
-        candidates = list(real_files(directory))
-        victim.unlink()
-        victim.parent.rmdir()
-        yield from candidates
-
-    monkeypatch.setattr(session_catalog, "_session_files", disappearing_files)
-
-    assert session_catalog.catalog_sessions(root) == []
-    assert not victim.parent.exists()
-
-
-def test_catalog_missing_root_stays_absent(tmp_path):
-    root = tmp_path / "missing" / "sessions"
-
-    assert session_catalog.catalog_sessions(root) == []
-    assert not root.parent.exists()
+def test_listing_a_home_without_sessions_makes_none():
+    session_index.catch_up()
+    assert json.loads(session_binary.run_text(["list", "--home", str(paths.home())])) == []
+    assert not paths.sessions_root().exists()

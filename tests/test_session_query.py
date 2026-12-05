@@ -1,5 +1,6 @@
-"""The session picker's pure layer: session kinds, the search grammar, the
-filters and order, and the list's views with branches nested."""
+"""The Python reference of the picker's rules (`js.session_query`): session
+kinds, the search grammar, the filters and the default order. The binary's
+own copy is checked against it in test_session_query_parity.py."""
 
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ def _ts(*parts: int) -> float:
 
 def _session(path: str, **fields) -> Q.Session:
     base = dict(agent="defaultagent", cwd=CWD, mode="repl", started=_ts(2026, 9, 29, 8, 0),
-                last=_ts(2026, 9, 29, 9, 0), turns=5, messages=12, tool_calls=4, replied=True,
+                last=_ts(2026, 9, 29, 9, 0), turns=5, tool_calls=4, replied=True,
                 final_len=2000, models=("deepseek-v4-flash",))
     base.update(fields)
     return Q.Session(path=path, **base)
@@ -40,7 +41,7 @@ def _paths(sessions: list[Q.Session]) -> list[str]:
 
 
 def test_a_session_where_nothing_came_back_is_empty():
-    assert Q.kind(_session("a", turns=1, messages=1, tool_calls=0, replied=False, final_len=0)) == Q.EMPTY
+    assert Q.kind(_session("a", turns=1, tool_calls=0, replied=False, final_len=0)) == Q.EMPTY
 
 
 def test_one_message_few_calls_and_a_short_reply_is_quick():
@@ -67,7 +68,6 @@ def test_a_run_filed_as_a_subagent_or_named_task_is_a_nameless_subagent(relative
     # Known by where it is filed or by its kind, with no mode or parent recorded.
     session = _session(str(paths.sessions_root() / "-home-op" / relative / "session.jsonl"), mode=None)
     assert Q.kind(session) == Q.SUBAGENT
-    assert session.name is None
 
 
 def test_hidden_kinds_show_only_with_all_or_when_the_query_names_them():
@@ -83,7 +83,7 @@ def test_hidden_kinds_show_only_with_all_or_when_the_query_names_them():
     assert _paths(Q.select(everything, _parse("mode:commit"), show_all=False)) == ["c"]
 
 
-# --- order and views ---------------------------------------------------------
+# --- order -------------------------------------------------------------------
 
 
 def test_the_list_is_newest_first_across_dirs_and_agents():
@@ -97,62 +97,6 @@ def test_a_session_written_to_since_comes_before_newer_ones():
     resumed = _session("resumed", started=_ts(2026, 7, 18, 4, 0), last=_ts(2026, 9, 29, 11, 30))
     new = _session("new", started=_ts(2026, 9, 29, 9, 0), last=_ts(2026, 9, 29, 9, 30))
     assert _paths(Q.select([new, resumed], _parse(""), show_all=False)) == ["resumed", "new"]
-
-
-def test_branches_nest_under_their_parent_in_start_order():
-    parent = _session("p", started=_ts(2026, 9, 17, 10, 0))
-    first = _session("b1", branch_of="p", branch_point=31, started=_ts(2026, 9, 17, 11, 0))
-    second = _session("b2", branch_of="p", branch_point=40, started=_ts(2026, 9, 17, 12, 0))
-    nested = _session("b3", branch_of="b1", branch_point=3, started=_ts(2026, 9, 17, 13, 0))
-    other = _session("o", started=_ts(2026, 9, 29, 8, 0))
-    ordered = Q.select([parent, first, second, nested, other], _parse(""), show_all=False)
-    items = Q.build_items(ordered, "flat", home=HOME)
-    assert [(item.session.path, item.depth) for item in items] == [
-        ("o", 0), ("p", 0), ("b1", 1), ("b3", 2), ("b2", 1)]
-    assert [item.last for item in items if item.depth] == [False, True, True]
-
-
-def test_a_branch_whose_parent_is_not_listed_stands_on_its_own():
-    branch = _session("b", branch_of="gone", branch_point=4)
-    items = Q.build_items([branch], "flat", home=HOME)
-    assert [(item.session.path, item.depth) for item in items] == [("b", 0)]
-
-
-def test_the_views_group_by_start_dir_or_agent_in_order_of_first_appearance():
-    sessions = [
-        _session("a", cwd=CWD, agent="defaultagent"),
-        _session("b", cwd=HOME, agent="research"),
-        _session("c", cwd=CWD, agent="research"),
-    ]
-    by_dir = Q.build_items(sessions, "dir", home=HOME)
-    assert [item.group or item.session.path for item in by_dir] == ["[~/js]", "a", "c", "[~]", "b"]
-    by_agent = Q.build_items(sessions, "agent", home=HOME)
-    assert [item.group or item.session.path for item in by_agent] == [
-        "[defaultagent]", "a", "[research]", "b", "c"]
-
-
-def test_a_nested_branch_row_names_its_branch_point_and_keeps_the_count_columns():
-    parent = _session("p", turns=41)
-    branch = _session("b", branch_of="p", branch_point=31, turns=12)
-    items = Q.build_items([parent, branch], "flat", home=HOME)
-    top = Q.session_line(items[0], now=NOW, home=HOME)
-    nested = Q.session_line(items[1], now=NOW, home=HOME)
-    assert "#0031" in nested
-    assert top.index("41") == nested.index("12")
-
-
-def test_a_named_session_row_shows_its_name_and_a_generated_one_does_not():
-    folder = paths.sessions_root() / "-home-op-js"
-    named = _session(str(folder / "modelswap" / "session.jsonl"))
-    generated = _session(str(folder / "repl-2026-09-29-08-00" / "session.jsonl"))
-    subagent = _session(str(folder / "modelswap" / "agents" / "explore-01" / "session.jsonl"))
-
-    named_row = Q.session_line(Q.Item(named), now=NOW, home=HOME)
-    generated_row = Q.session_line(Q.Item(generated), now=NOW, home=HOME)
-
-    assert "modelswap" in named_row
-    assert "modelswap" not in generated_row and "repl-2026" not in generated_row
-    assert (named.name, generated.name, subagent.name) == ("modelswap", None, None)
 
 
 # --- the query grammar -------------------------------------------------------
@@ -285,15 +229,6 @@ def test_words_keep_only_scored_sessions_best_score_first():
     sessions = [_session("a"), _session("b"), _session("c")]
     ordered = Q.select(sessions, _parse("niri"), show_all=False, scores={"c": -3.0, "a": -1.0})
     assert _paths(ordered) == ["c", "a"]
-
-
-def test_an_excerpt_starts_near_the_first_match_and_moves_its_spans():
-    text = "x" * 500 + " niri here"
-    start = text.index("niri")
-    shown, spans = Q.excerpt(text, ((start, start + 4),), width=80)
-    assert len(spans) == 1
-    assert shown[spans[0][0]:spans[0][1]] == "niri"
-    assert len(shown) <= 82
 
 
 def test_registered_setting_can_show_quick_sessions():

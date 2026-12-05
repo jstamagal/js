@@ -5,6 +5,7 @@ import os
 import shutil
 import signal
 import sqlite3
+import subprocess
 import threading
 from contextlib import closing
 from datetime import UTC, datetime
@@ -71,6 +72,19 @@ def isolated_user_profile(monkeypatch, tmp_path):
         oslock.release_home(Path(held_home))
     os.environ.clear()
     os.environ.update(environ)
+
+@pytest.fixture(scope="session", autouse=True)
+def sessions_binary():
+    """The `js-sessions` binary (rust/), built once per run: js lists,
+    searches and picks sessions through it. cargo does nothing when it is
+    current; workers that start together wait on cargo's own build lock."""
+    from js import session_binary
+
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run(["cargo", "build", "--release", "--locked", "--quiet", "--manifest-path",
+                    str(root / "rust" / "Cargo.toml")], check=True)
+    return session_binary.binary()
+
 
 @pytest.fixture(scope="session")
 def _worker_cache_home(tmp_path_factory):

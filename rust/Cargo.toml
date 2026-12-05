@@ -1,0 +1,7 @@
+[workspace]
+members = ["sessions"]
+resolver = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

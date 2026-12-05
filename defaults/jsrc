@@ -417,6 +417,8 @@ set TOOL_INSTALLER_USER_AGENT js-tool-installer/0.1
 
 set SESSION_HIDDEN_KINDS ["empty", "quick", "subagent", "script"]
 
+set SESSION_SORT last
+
 set SESSION_SCRIPT_MODES ["commit"]
 
 set SESSION_QUICK_TURNS_MAX 1

@@ -237,15 +237,15 @@ automatically when opened. Details: `reference/disk-layout.md`.
 |---|---|
 | `js/paths.py` | home layout, `project_namespace`, `project_slug`, `chat_name`, `subagent_dir`, file-name constants |
 | `js/session_store.py` | chat directories: claim, named, `find`, display names, `latest.json`, append with flock + fsync, `$JS_WORK` |
-| `js/session_catalog.py` | start records, titles, model switches, `last_stamp`, branches, `--list-sessions`, leases / in-flight |
+| `js/session_catalog.py` | start records, titles, model switches, `last_stamp`, branches, leases / in-flight |
 | `js/memory.py` | the journal: message and mark records, `load_replay_messages`, `retained_messages`, `persist_messages`, marks, `HARNESS_USER_TAGS` |
 | `js/history_record.py` | message shape: assistant records, reasoning, media parts, how records become SDK messages |
 | `js/tool_result_messages.py` | tool result records |
 | `js/conversation.py` | `Conversation`: replay → turn → save, used by `-p`, subagents, swarm and library callers (`ask()` adds between-turn compaction; swarm and `-p` use it, subagent runs do not); mode/model-switch notes; idle compaction |
-| `js/session_text.py` | `session.txt` rendering and refresh; the index summary |
-| `js/session_index.py` | `var/cache/sessions.sqlite` (summaries + FTS5) |
-| `js/session_query.py` | search grammar, hidden kinds, picker rows and last lines |
-| `js/session_picker.py` | the picker UI |
+| `js/session_text.py` | `session.txt` rendering and refresh; the index summary, preview and message rows |
+| `js/session_index.py` | `var/cache/sessions.sqlite` (summaries, message rows, FTS5); `catch_up` |
+| `js/session_query.py` | search grammar and hidden kinds in Python (the binary's test reference) |
+| `js/session_picker.py`, `rust/sessions/` | the picker: js runs the `js-sessions` binary; it also serves `--list-sessions` |
 | `js/resume_view.py`, `js/message_times.py` | redraw on resume; message timestamps |
 | `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /reset /wipe /compact /turns /cost /copy /view /quit`, `/cd /add /drop` |
 | `js/run_assembly.py` | what a resume restores (model, effort, prompt, chat mode) |

@@ -1,9 +1,12 @@
-"""What the session picker lists, and how its search query reads.
+"""What the session picker lists and how its query reads, in Python: the
+reference the `js-sessions` binary's own copy of these rules
+(`rust/sessions/src/query.rs`, `session.rs`) is checked against, query by
+query, in tests/test_session_query_parity.py.
 
-Pure functions over the catalog's session summaries (`js.session_index`):
-the kind of a session, the query grammar, the filters, the order, the views
-with branches nested under their parents, and the text of each row. Policy
-comes from registered settings; the caller passes `now`, `home` and `cwd`.
+Pure functions over the index's session summaries (`js.session_index`): the
+kind of a session, the query grammar, the filters and the default order.
+Policy comes from registered settings; the caller passes `now`, `home` and
+`cwd`.
 
 Query grammar, terms combined with AND:
 
@@ -30,8 +33,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from . import messages as msgs, session_store, settings as _settings
-from .memory import HARNESS_USER_TAGS
+from . import session_store, settings as _settings
 
 # Kinds. Every kind but SHOWN is hidden until `a`.
 SHOWN = "shown"
@@ -39,11 +41,6 @@ EMPTY = "empty"
 QUICK = "quick"
 SUBAGENT = "subagent"
 SCRIPT = "script"
-
-
-
-VIEWS = ("flat", "dir", "agent")
-_VIEW_NAMES = {"flat": msgs.SESSIONS_VIEW_FLAT, "dir": msgs.SESSIONS_VIEW_DIR, "agent": msgs.SESSIONS_VIEW_AGENT}
 
 _GLOB = re.compile(r"[*?\[]")
 _COUNT = re.compile(r"(>=|<=|>|<|=)(\d+)")
@@ -54,28 +51,22 @@ _TOKEN = re.compile(r'"([^"]*)"?|(\S+)')
 
 @dataclass(frozen=True, eq=False)
 class Session:
-    """One session as the catalog summarises it."""
+    """One session as the index summarises it: what its kind and the query's
+    filters and order read."""
 
     path: str
     agent: str | None = None
     cwd: str | None = None
     mode: str | None = None
-    command: tuple[str, ...] = ()
-    title: str | None = None
     parent: str | None = None
-    branch_of: str | None = None
-    branch_point: Any = None
     started: float | None = None
     last: float | None = None
     mtime: float | None = None
     turns: int = 0
-    messages: int = 0
     tool_calls: int = 0
     replied: bool = False
     final_len: int = 0
     models: tuple[str, ...] = ()
-    model_changes: tuple[tuple[str, int], ...] = ()
-    last_stamp: dict | None = None
 
     @classmethod
     def from_summary(cls, summary: dict[str, Any]) -> Session:
@@ -91,30 +82,20 @@ class Session:
             value = summary.get(key)
             return int(value) if isinstance(value, (int, float)) else 0
 
-        changes = tuple((str(pair[0]), int(pair[1])) for pair in summary.get("model_changes") or ()
-                        if isinstance(pair, (list, tuple)) and len(pair) == 2 and isinstance(pair[1], int))
-        stamp = summary.get("last_stamp")
         return cls(
             path=str(summary.get("path") or ""),
             agent=text("agent"),
             cwd=text("cwd"),
             mode=text("mode"),
-            command=tuple(str(part) for part in summary.get("command") or ()),
-            title=text("title"),
             parent=text("parent"),
-            branch_of=text("branch_of"),
-            branch_point=summary.get("branch_point"),
             started=number("started"),
             last=number("last"),
             mtime=number("mtime"),
             turns=count("turns"),
-            messages=count("messages"),
             tool_calls=count("tool_calls"),
             replied=bool(summary.get("replied")),
             final_len=count("final_len"),
             models=tuple(str(model) for model in summary.get("models") or () if model),
-            model_changes=changes,
-            last_stamp=stamp if isinstance(stamp, dict) else None,
         )
 
     @property
@@ -135,28 +116,6 @@ class Session:
     def stem(self) -> str:
         """The chat's own name: its directory's."""
         return session_store.chat_label(Path(self.path))
-
-    @property
-    def name(self) -> str | None:
-        """The name `--session` takes for a session that was given one; None
-        for a generated name."""
-        if not self.path or not session_store.is_named(Path(self.path)):
-            return None
-        return session_store.display_name(Path(self.path))
-
-    @property
-    def jailed(self) -> bool:
-        """Whether the session started under `-C`, which jails it in its start
-        directory."""
-        return any(part == "-C" or (part.startswith("-C") and not part.startswith("--"))
-                   for part in self.command[1:])
-
-    @property
-    def model(self) -> str | None:
-        """The model of the last stamp: what a resume comes back on."""
-        stamp = self.last_stamp or {}
-        model = stamp.get("model")
-        return model if isinstance(model, str) and model else (self.models[-1] if self.models else None)
 
 
 @dataclass(frozen=True)
@@ -368,30 +327,6 @@ def parse_query(text: str, *, now: float, home: str | Path, cwd: str | Path) -> 
     return query
 
 
-def describe(query: Query) -> str:
-    """How the query was read, one clause per term."""
-    parts: list[str] = []
-    words = [*query.words, *(f'"{phrase}"' for phrase in query.phrases)]
-    if words:
-        parts.append(msgs.SESSIONS_Q_WORDS.text(words=" ".join(words)))
-    if query.counts:
-        parts.append(msgs.SESSIONS_Q_TURNS.text(test=" ".join(f"{op}{n}" for op, n in query.counts)))
-    for label, _start, _end in query.dates:
-        parts.append(msgs.SESSIONS_Q_DATE.text(date=label))
-    parts += [msgs.SESSIONS_Q_AGENT.text(pattern=pattern) for pattern in query.agents]
-    for pattern in query.dirs:
-        base = pattern.text.rstrip("/").rsplit("/", 1)[0] if "/" in pattern.text else pattern.path
-        if pattern.depth == "one":
-            parts.append(msgs.SESSIONS_Q_DIR_ONE.text(path=base))
-        elif pattern.depth == "any":
-            parts.append(msgs.SESSIONS_Q_DIR_ANY.text(path=base))
-        else:
-            parts.append(msgs.SESSIONS_Q_DIR.text(pattern=pattern.text))
-    parts += [msgs.SESSIONS_Q_MODE.text(mode=mode) for mode in query.modes]
-    parts += [msgs.SESSIONS_Q_MODEL.text(pattern=pattern) for pattern in query.models]
-    return " · ".join(parts) if parts else msgs.SESSIONS_Q_NOTHING.text()
-
-
 def fts_expression(query: Query) -> str | None:
     """The FTS5 MATCH expression for the query's words: every word as a
     prefix, every phrase as it is, all required. None when there are none."""
@@ -451,266 +386,3 @@ def select(sessions: list[Session], query: Query, *, show_all: bool,
         chosen = [session for session in chosen if session.path in scores]
         return sorted(chosen, key=lambda session: (scores[session.path], -session.active, -session.when))
     return sorted(chosen, key=lambda session: (-session.active, -session.when))
-
-
-# --- the list's rows -------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Item:
-    """One line of the list: a group heading, or a session at a nesting depth."""
-
-    session: Session | None = None
-    depth: int = 0
-    last: bool = False
-    group: str = ""
-
-
-def short_dir(path: str | None, home: str | Path) -> str:
-    if not path:
-        return "-"
-    home_text = str(home).rstrip("/")
-    if home_text and (path == home_text or path.startswith(home_text + "/")):
-        return "~" + path[len(home_text):]
-    return path
-
-
-def _nest(sessions: list[Session], nested: bool) -> list[Item]:
-    if not nested:
-        return [Item(session) for session in sessions]
-    present = {session.path for session in sessions}
-    children: dict[str, list[Session]] = {}
-    for session in sessions:
-        if session.branch_of in present and session.branch_of != session.path:
-            children.setdefault(session.branch_of, []).append(session)
-    items: list[Item] = []
-    seen: set[str] = set()
-
-    def walk(session: Session, depth: int, last: bool) -> None:
-        if session.path in seen:
-            return
-        seen.add(session.path)
-        items.append(Item(session, depth, last))
-        kids = sorted(children.get(session.path, []), key=lambda child: child.when)
-        for index, child in enumerate(kids):
-            walk(child, depth + 1, index == len(kids) - 1)
-
-    for session in sessions:
-        if session.branch_of not in present or session.branch_of == session.path:
-            walk(session, 0, False)
-    for session in sessions:  # a branch cycle has no root; list what is left flat
-        walk(session, 0, False)
-    return items
-
-
-def build_items(sessions: list[Session], view: str, *, home: str | Path, nested: bool = True) -> list[Item]:
-    """The list's lines for a view: flat, or grouped by start directory or by
-    agent, groups in the order their first session appears. Branches sit under
-    the session they came from when `nested`."""
-    if view == "flat":
-        return _nest(sessions, nested)
-    groups: dict[str, list[Session]] = {}
-    for session in sessions:
-        key = short_dir(session.cwd, home) if view == "dir" else (session.agent or "-")
-        groups.setdefault(key, []).append(session)
-    items: list[Item] = []
-    for key, members in groups.items():
-        items.append(Item(group=f"[{key}]"))
-        items.extend(_nest(members, nested))
-    return items
-
-
-def view_name(view: str) -> str:
-    return _VIEW_NAMES[view].text()
-
-
-def when_text(ts: float | None, now: float) -> str:
-    if ts is None:
-        return "-"
-    moment = datetime.fromtimestamp(ts)
-    if moment.year == datetime.fromtimestamp(now).year:
-        return moment.strftime("%b %d %H:%M")
-    return moment.strftime("%b %d %Y")
-
-
-def clock_text(ts: float | None) -> str:
-    return datetime.fromtimestamp(ts).strftime("%H:%M:%S") if ts is not None else "--:--:--"
-
-
-def length_text(session: Session) -> str:
-    if session.started is None or session.last is None:
-        return "-"
-    seconds = max(0, int(session.last - session.started))
-    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
-        if seconds >= size:
-            return f"{seconds // size}{unit}"
-    return f"{seconds}s"
-
-
-def _fit(text: str, width: int) -> str:
-    text = " ".join(text.split())
-    if len(text) > width:
-        text = text[:max(0, width - 1)] + "…"
-    return text.ljust(width)
-
-
-def kind_text(session: Session, rules: KindRules | None = None) -> str:
-    session_kind = kind(session, rules)
-    return "-" if session_kind == SHOWN else session_kind
-
-
-def name_kind_text(session: Session, rules: KindRules | None = None) -> str:
-    """The row's last column: the session's name when it has one, then its
-    kind when it is a hidden one."""
-    marked = kind_text(session, rules)
-    if session.name is None:
-        return marked
-    return session.name if marked == "-" else f"{session.name} · {marked}"
-
-
-@dataclass(frozen=True)
-class RowLayout:
-    when: int = 12
-    mode: int = 4
-    agent: int = 16
-    directory: int = 28
-    turns: int = 5
-    length: int = 6
-    speaker: int = 10
-    indent: str = "   "
-    last_branch: str = "└─ "
-    branch: str = "├─ "
-    number: str = "#{number:04d}"
-
-
-_STOCK_LAYOUT = RowLayout()
-
-
-def header_line() -> str:
-    return msgs.SESSION_PICKER_HEADER.words(
-        value=msgs.SESSION_COLUMN_WHEN.words(), _WHEN=_STOCK_LAYOUT.when,
-        value2=msgs.SESSION_COLUMN_MODE.words(), _MODE=_STOCK_LAYOUT.mode,
-        value3=msgs.SESSION_COLUMN_AGENT.words(), _AGENT=_STOCK_LAYOUT.agent,
-        value4=msgs.SESSION_COLUMN_DIR.words(), _DIR=_STOCK_LAYOUT.directory,
-        value5=msgs.SESSION_COLUMN_TURNS.words(), _TURNS=_STOCK_LAYOUT.turns,
-        value6=msgs.SESSION_COLUMN_LENGTH.words(), _LENGTH=_STOCK_LAYOUT.length)
-
-
-def session_line(item: Item, *, now: float, home: str | Path, marker: str = " ",
-                 rules: KindRules | None = None) -> str:
-    """A session row: marker, when, mode, agent, dir, turns, length, then the
-    session's name when it has one and its kind. A nested branch shows its
-    branch point in place of mode, agent and dir."""
-    layout = _STOCK_LAYOUT
-    session = item.session
-    assert session is not None
-    tail = (f" {session.turns:>{layout.turns}}  {length_text(session):<{layout.length}} {name_kind_text(session, rules)}")
-    when = when_text(session.started if session.started is not None else session.when, now)
-    if item.depth == 0:
-        return (f"{marker} {when:<{layout.when}}  {_fit(session.mode or '-', layout.mode)}  "
-                f"{_fit(session.agent or '-', layout.agent)}  {_fit(short_dir(session.cwd, home), layout.directory)}{tail}")
-    prefix = layout.indent * (item.depth - 1) + (layout.last_branch if item.last else layout.branch)
-    point = msgs.SESSIONS_BRANCH.text(point=session_store.point_label(session.branch_point)
-                                      if session.branch_point is not None else "-")
-    span = layout.mode + layout.agent + layout.directory + 4 - len(prefix)
-    return f"{marker} {prefix}{when:<{layout.when}}  {_fit(point, span)}{tail}"
-
-
-def excerpt(text: str, spans: tuple[tuple[int, int], ...], *, lead: int = 30,
-            width: int = 160) -> tuple[str, tuple[tuple[int, int], ...]]:
-    """The part of a matched row to show: from a little before the first
-    match, at most `width` characters, with the match spans moved to fit."""
-    start = max(0, spans[0][0] - lead) if spans else 0
-    head = "…" if start else ""
-    cut = text[start:start + width]
-    tail = "…" if start + width < len(text) else ""
-    shift = start - len(head)
-    moved = tuple((max(0, a - shift), min(len(head) + len(cut), b - shift))
-                  for a, b in spans if b - shift > len(head) and a - shift < len(head) + len(cut))
-    return head + cut + tail, moved
-
-
-def hit_line(number: int | None, who: str, text: str) -> str:
-    """A search hit's matching row, as it shows under the session."""
-    head = _STOCK_LAYOUT.number.format(number=number) + " " if isinstance(number, int) and number > 0 else ""
-    return f"{head}{who}  {' '.join(text.split())}"
-
-
-def message_lines(rows: list[Any], *, layout: RowLayout = _STOCK_LAYOUT) -> list[str]:
-    """The message list of a session: number, clock, who and heading per row,
-    and the model stamp on the rows where it changes."""
-    lines = []
-    model = None
-    for row in rows:
-        text = f"{layout.number.format(number=row.number)} {clock_text(row.ts)} {row.who:<{layout.speaker}} | {' '.join(row.heading().split())}"
-        if row.model and row.model != model:
-            model = row.model
-            text += f"  [{model}]"
-        lines.append(text)
-    return lines
-
-
-
-# The agent's status line begins with 📌 (the 📌🔨🦍 group): what the preview
-# shows for it.
-_HARNESS_OPEN = tuple(f"<{tag}>" for tag in HARNESS_USER_TAGS)
-_HARNESS_CLOSE = tuple(f"</{tag}>" for tag in HARNESS_USER_TAGS)
-
-
-def _operator_lines(lines: list[str]) -> list[str]:
-    """A user message's lines without the blocks js wrote into it."""
-    kept = []
-    closing = None
-    for line in lines:
-        remaining = line
-        while remaining:
-            if closing is None:
-                text = remaining.lstrip()
-                for opening, end_tag in zip(_HARNESS_OPEN, _HARNESS_CLOSE, strict=True):
-                    if text.startswith(opening):
-                        closing = end_tag
-                        remaining = text[len(opening):]
-                        break
-                else:
-                    kept.append(remaining)
-                    break
-            end = remaining.find(closing)
-            if end < 0:
-                break
-            remaining = remaining[end + len(closing):]
-            closing = None
-    return kept
-
-
-def _message_lines(message: Any) -> list[str]:
-    """A message's text, one entry per non-blank line."""
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, list):
-        content = "\n".join(part.get("text", "") for part in content
-                            if isinstance(part, dict) and isinstance(part.get("text"), str))
-    if not isinstance(content, str):
-        return []
-    return [line.rstrip() for line in content.splitlines() if line.strip()]
-
-
-def preview(messages: list[Any]) -> tuple[str, str]:
-    """What the picker shows under the highlighted session: the operator's
-    last text, and the agent's last status line (one that begins with 📌),
-    else the last line of its last text. The agent's text includes what it
-    wrote beside tool calls, answered or not. Each on one line; "" when there is none."""
-    user = ""
-    said: list[list[str]] = []
-    for message in messages:
-        role = message.get("role") if isinstance(message, dict) else None
-        if role == "user":
-            kept = _operator_lines(_message_lines(message))
-            if kept:
-                user = " ".join(" ".join(kept).split())
-        elif role == "assistant":
-            lines = _message_lines(message)
-            if lines:
-                said.append(lines)
-    pinned = next((line for lines in reversed(said) for line in reversed(lines)
-                   if line.lstrip().startswith(_settings.live_value("SESSION_STATUS_MARK"))), None)
-    agent = pinned if pinned is not None else (said[-1][-1] if said else "")
-    return user, " ".join(agent.split())

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import time
+import sys
 from collections.abc import Callable
 from dataclasses import asdict
 
@@ -15,13 +15,11 @@ from . import (
     paranoid,
     paths as _paths,
     providers,
-    session_query,
+    session_binary,
+    session_index,
 )
 from .config import (
     Config,
-)
-from .session_catalog import (
-    catalog_sessions,
 )
 
 
@@ -43,7 +41,7 @@ def run_list_sessions(args: argparse.Namespace) -> int:
     if ambiguous:
         msgs.warn(msgs.LIST_EXCLUSIVE)
         return 2
-    return print_session_list(as_json=args.json)
+    return print_session_list()
 
 
 def run_list_agents(args: argparse.Namespace, config: Callable[[], Config] | None = None) -> int:
@@ -130,39 +128,11 @@ def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> i
         return 1
 
 
-def print_session_list(*, as_json: bool) -> int:
-    """Every session, newest first; the table shows times in local time as the
-    picker does."""
-    records = sorted(catalog_sessions(_paths.sessions_root()), key=lambda record: -record["mtime"])
-    if as_json:
-        print(json.dumps(records, separators=(",", ":"), ensure_ascii=True))
-        return 0
-
-    headings = tuple(msgs.LIST_HEADINGS.words().split())
-    now = time.time()
-    rows = []
-    for record in records:
-        identity = record["caller_key"]
-        if record["job_id"] is not None:
-            identity = str(record["job_id"]) if identity is None else f"{identity}/{record['job_id']}"
-        rows.append(
-            (
-                record["agent"] or "-",
-                record["name"],
-                session_query.when_text(record["mtime"], now),
-                str(record["size"]),
-                str(record["user_turns"]),
-                (msgs.LIST_YES if record["in_flight"] else msgs.LIST_NO).words(),
-                record["cwd"] or "-",
-                identity or "-",
-            )
-        )
-    widths = [len(value) for value in headings]
-    for row in rows:
-        widths = [max(width, len(value)) for width, value in zip(widths, row, strict=True)]
-    print("  ".join(value.ljust(width) for value, width in zip(headings, widths, strict=True)))
-    for row in rows:
-        print("  ".join(value.ljust(width) for value, width in zip(row, widths, strict=True)))
+def print_session_list() -> int:
+    """Every session as one JSON array, newest file first: the index caught
+    up, then `js-sessions list` (its README names the fields)."""
+    session_index.catch_up()
+    sys.stdout.write(session_binary.run_text(["list", "--home", str(_paths.home())]))
     return 0
 
 

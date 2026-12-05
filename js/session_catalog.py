@@ -1,4 +1,4 @@
-"""Session discovery, start metadata, titles, branches, and process-backed liveness.
+"""Start metadata, titles, branches, and process-backed liveness.
 
 Conversation files remain append-only JSONL.  Session metadata is an ignored
 control record in that same stream, one per start: the directory, agent and
@@ -309,33 +309,6 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     return branch
 
 
-def _session_details(path: Path) -> tuple[int, dict[str, Any] | None]:
-    user_turns = 0
-    metadata = None
-    try:
-        with archive.open_read(path, shared_lock=True) as stream:
-            for line in stream:
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(record, dict):
-                    continue
-                if record.get("kind") == "message":
-                    message = record.get("message")
-                    if isinstance(message, dict) and message.get("role") == "user":
-                        user_turns += 1
-                elif record.get("role") == "user":
-                    # Sessions predating the append-only envelope stored messages
-                    # directly. Keep their turn counts useful in the catalog.
-                    user_turns += 1
-                elif record.get("kind") == _METADATA_KIND:
-                    metadata = record
-    except (OSError, EOFError):
-        pass
-    return user_turns, metadata
-
-
 def last_session_model(session_file: Path) -> str | None:
     """The model of the session's last stamp, or None when unknown.
 
@@ -343,49 +316,6 @@ def last_session_model(session_file: Path) -> str | None:
     unreadable, resolve to None so the caller falls back to its own default."""
     stamp = last_stamp(Path(session_file))
     return stamp.get("model") if stamp else None
-
-
-def _session_files(root: Path):
-    yield from session_store.chats(root)
-
-
-def catalog_sessions(sessions_root: Path) -> list[dict[str, Any]]:
-    """Catalog every chat under *sessions_root*, subagent runs and swarm members included."""
-    root = Path(sessions_root)
-    records: list[dict[str, Any]] = []
-    if not root.is_dir():
-        return records
-    for path in _session_files(root):
-        try:
-            stat = archive.stat(path)
-        except OSError:
-            continue
-        user_turns, metadata = _session_details(path)
-        folder = path.relative_to(root).parts[0]
-        agent = metadata.get("agent") if metadata else None
-        records.append(
-            {
-                "agent": agent,
-                "name": session_store.display_name(path, root),
-                "folder": folder,
-                "path": str(path),
-                "mtime": stat.st_mtime,
-                "size": stat.st_size,
-                "user_turns": user_turns,
-                "in_flight": session_in_flight(path) is True,
-                "archived": archive.is_archived(path),
-                "cwd": metadata.get("cwd") if metadata else None,
-                "caller_key": metadata.get("caller_key") if metadata else None,
-                "job_id": metadata.get("job_id") if metadata else None,
-                "model": metadata.get("model") if metadata else None,
-                "mode": metadata.get("mode") if metadata else None,
-                "title": session_title(path),
-            }
-        )
-    return records
-
-
-list_sessions = catalog_sessions
 
 
 session_leases = threading.local()

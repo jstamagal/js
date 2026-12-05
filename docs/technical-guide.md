@@ -103,6 +103,11 @@ persists each completed turn.
 | `js/turn_budget.py` | the turn's SDK conversation (`TurnConvo`) and the context budget it is held to (`TurnBudget`) |
 | `js/turn_call.py` | one model call with its retries, overflow recovery, escalated resend and signed-reasoning resend (`ModelCaller`) |
 | `js/memory.py` | locked JSONL persistence and loader control marks |
+| `js/session_text.py` | a session's parse (`_Transcript`): the `session.txt` beside it, and what the index stores for it (summary with its preview and `--list-sessions` fields, message rows, search lines) |
+| `js/session_index.py` | the index `var/cache/sessions.sqlite`: stored after every write (`store`), caught up before a listing (`catch_up`), rebuilt when damaged or of another layout |
+| `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
+| `js/session_picker.py` | `/session` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
+| `js/session_query.py` | the picker's kinds, query grammar, filters and default order in Python: the reference the binary is checked against (`tests/test_session_query_parity.py`) |
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its jsrc default when unset or out of range |
@@ -137,6 +142,35 @@ persists each completed turn.
 | `js/toolkit/reads.py` | the read ledger: what of each file the model has seen, so an edit of unread or changed lines is refused |
 | `js/toolkit/undo.py` | undo snapshots, in memory and, for a saved chat, as plain copies under the chat's `undo/` with their order in `undo.jsonl` |
 | `js/toolkit/wiki/` | deterministic tools for installed wiki agents |
+
+## Rust
+
+`rust/` is a Cargo workspace (`rust/Cargo.toml`, `Cargo.lock` committed); each
+crate is one program js runs, built by `just rust-build` (part of
+`just install`) into `rust/target/release/`, checked by `just rust-test` and
+`just rust-lint`. js finds a binary at that path in its own checkout and
+nothing else; a missing one is an error naming the build command. The
+test suite builds it (`tests/conftest.py`). A crate's README is its contract
+with js: arguments in, JSON or a JSON line out on stdout, `NAME: why` on stderr
+and exit 2 on failure.
+
+The one crate so far is `rust/sessions`, the `js-sessions` binary: the session
+picker and catalog. Python still owns the session files and their parse;
+`js/session_text.py` stores each session's summary, message rows and search
+text in `var/cache/sessions.sqlite` after every write, and the binary reads
+that index and never writes it:
+
+- `js-sessions stale` walks the sessions (live and rotated) and names the
+  files the index is behind on; `session_index.catch_up` parses those.
+- `js-sessions list` is `js --list-sessions --json`.
+- `js-sessions pick` is the picker; `js/session_picker.py` runs it on the
+  terminal with the home, the directory, the query, the `SESSION_*` settings
+  and the theme, and reads back resume, branch or cancel.
+- `js-sessions query` prints what the picker would list for a query, for
+  tests.
+
+The index layout is `session_index._SCHEMA`; the binary checks it
+(`index::SCHEMA`) and refuses another. Both sides change together.
 
 ## Prompt Loading
 

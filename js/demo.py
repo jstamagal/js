@@ -775,8 +775,6 @@ def draw_chrome(stage: Stage) -> None:
     stage.write(screen.snapshot(_skills(columns)))
     stage.section(msgs.DEMO_PICKER_MODELS)
     stage.write(screen.snapshot(_models(columns)))
-    stage.section(msgs.DEMO_PICKER_SESSIONS)
-    stage.write(screen.snapshot(_sessions(columns)))
 
 
 class _Running:
@@ -909,25 +907,6 @@ def _models(columns: int) -> Any:
     picker.detail = msgs.PICK_PROVIDER_DETAIL.text(provider="anthropic", source="login",
                                                    models=msgs.plural(3, "model"))
     return picker.application(input=DummyInput(), output=screen.FixedOutput(columns, 9))
-
-
-def _sessions(columns: int) -> Any:
-    from prompt_toolkit.input import DummyInput
-
-    from . import paths, session_picker, session_query
-
-    now = time.time()
-    home = str(paths.user_home())
-    sessions = [session_query.Session(path=f"{home}/.js/var/sessions/js/{name}/session.jsonl", agent=agent,
-                                      cwd=f"{home}/js", mode="repl", title=title, started=now - age - 900,
-                                      last=now - age, mtime=now - age, turns=turns, messages=turns * 4,
-                                      replied=True, models=("claude-sonnet-4-5",))
-                for name, agent, title, age, turns in (
-                    ("repl-2026-11-29-12-57", "me", "Tune the paper theme", 60, 12),
-                    ("repl-2026-11-28-21-14", "me", "Window handling", 86400, 31),
-                    ("task-2026-11-28-20-02", "explore", "List the COLOR_* readers", 90000, 3))]
-    picker = session_picker.SessionPicker(sessions, cwd=f"{home}/js", home=home, now=now)
-    return picker.application(input=DummyInput(), output=screen.FixedOutput(columns, 8))
 
 
 # ---------------------------------------------------------------------------

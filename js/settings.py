@@ -123,6 +123,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SESSION_QUICK_TURNS_MAX", "int", group="history"),
     SettingSpec("SESSION_SCRIPT_MODES", "json", group="history"),
     SettingSpec("SESSION_HIDDEN_KINDS", "json", group="history"),
+    SettingSpec("SESSION_SORT", "str", group="history"),
     SettingSpec("TOOL_INSTALLER_USER_AGENT", "str", group="tools"),
     SettingSpec("DOWNLOAD_RETRY_WAIT", "int", group="tools"),
     SettingSpec("DOWNLOAD_RETRIES_MAX", "int", group="tools"),

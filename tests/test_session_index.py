@@ -1,7 +1,7 @@
 """The session catalog and search index under ~/.js/var/cache: kept in step as
-sessions are written, caught up from the files on open, rebuilt when missing,
-and ranked with BM25 over what the operator and the model wrote. Every test
-runs in the tmp HOME the conftest installs."""
+sessions are written, caught up from the files before a listing, rebuilt when
+missing, and searchable with BM25 over what the operator and the model wrote.
+Every test runs in the tmp HOME the conftest installs."""
 
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ import json
 import os
 from pathlib import Path
 
+import index_entries
 import pytest
 
-from js import memory as M, session_index, session_query as Q, session_store, session_text
+from js import memory as M, session_index, session_store, session_text
 from js.session_catalog import append_title, record_model_switch, record_session_start
 
 STAMP = M.stamp_for("deepseek-v4-flash", "deepseek", "high")
@@ -36,20 +37,15 @@ def _call(path: Path, label: str, command: str, output: str, call_id: str = "c1"
     M.append_message(path, {"role": "tool", "tool_call_id": call_id, "content": f"exit=0\n{output}"})
 
 
-def _by_path(entries: list[dict]) -> dict[str, dict]:
-    return {entry["path"]: entry for entry in entries}
-
-
 def _key(path: Path) -> str:
     return str(path.resolve())
 
 
-def _search(text: str) -> dict[str, float]:
-    query = Q.parse_query(text, now=0, home="/", cwd="/")
-    return session_index.search(Q.fts_expression(query))
+_by_path = index_entries.by_path
+_search = index_entries.search
 
 
-def test_every_write_keeps_the_catalog_entry_current_without_a_reparse(tmp_path, monkeypatch):
+def test_every_write_keeps_the_index_entry_current_without_a_reparse(tmp_path, monkeypatch):
     path = _session(tmp_path / "proj")
     _say(path, "first", "one")
     _call(path, "look", "ls", "out")
@@ -59,7 +55,7 @@ def test_every_write_keeps_the_catalog_entry_current_without_a_reparse(tmp_path,
         raise AssertionError("catalog parsed a session the index already held")
 
     monkeypatch.setattr(session_text, "parse", no_parse)
-    entry = _by_path(session_index.catalog())[_key(path)]
+    entry = _by_path()[_key(path)]
     assert (entry["turns"], entry["tool_calls"], entry["agent"], entry["mode"]) == (2, 1, "defaultagent", "repl")
     assert entry["cwd"] == str((tmp_path / "proj").resolve())
     assert entry["replied"] is True
@@ -72,9 +68,8 @@ def test_the_picker_model_tracks_a_switch_before_the_next_reply(tmp_path):
     switched = M.stamp_for("other-model", "other-provider", "low")
     record_model_switch(path, stamp=switched, previous=STAMP)
 
-    entry = _by_path(session_index.catalog())[_key(path)]
+    entry = _by_path()[_key(path)]
     assert entry["last_stamp"] == switched
-    assert Q.Session.from_summary(entry).model == "other-model"
 
 
 def test_picker_rebuilds_model_state_cached_before_switches_were_parsed(tmp_path):
@@ -86,15 +81,14 @@ def test_picker_rebuilds_model_state_cached_before_switches_were_parsed(tmp_path
     old_summary = transcript.summary()
     old_summary["last_stamp"] = STAMP
     info = path.stat()
-    session_index.store(path, old_summary, transcript.search_lines(),
+    session_index.store(path, old_summary, transcript.search_lines(), transcript.message_rows(),
                         size=info.st_size, mtime_ns=info.st_mtime_ns)
     with sqlite3.connect(session_index.db_path()) as connection:
         connection.execute("PRAGMA user_version = 1")
     session_index.close()
 
-    entry = _by_path(session_index.catalog())[_key(path)]
+    entry = _by_path()[_key(path)]
     assert entry["last_stamp"] == switched
-    assert Q.Session.from_summary(entry).model == "other-model"
 
 
 def test_a_file_written_behind_the_index_is_caught_up_on_open(tmp_path):
@@ -104,7 +98,7 @@ def test_a_file_written_behind_the_index_is_caught_up_on_open(tmp_path):
         for role, text in (("user", "second"), ("assistant", "two")):
             stream.write(json.dumps({"kind": "message", "version": 1, "ts": 1.0,
                                      "message": {"role": role, "content": text}}) + "\n")
-    assert _by_path(session_index.catalog())[_key(path)]["turns"] == 2
+    assert _by_path()[_key(path)]["turns"] == 2
 
 
 def test_a_missing_index_is_rebuilt_from_the_sessions(tmp_path):
@@ -113,7 +107,7 @@ def test_a_missing_index_is_rebuilt_from_the_sessions(tmp_path):
     second = _session(tmp_path / "b")
     _say(second, "other", "reply")
     session_index.db_path().unlink()
-    assert set(_by_path(session_index.catalog())) == {_key(first), _key(second)}
+    assert set(_by_path()) == {_key(first), _key(second)}
     assert set(_search("niri")) == {_key(first)}
 
 
@@ -121,7 +115,7 @@ def test_an_unreadable_index_is_rebuilt(tmp_path):
     path = _session(tmp_path / "a")
     _say(path, "hello", "hi")
     session_index.db_path().write_bytes(b"not a database at all" * 100)
-    assert set(_by_path(session_index.catalog())) == {_key(path)}
+    assert set(_by_path()) == {_key(path)}
 
 
 def test_rebuilding_the_index_keeps_sessions_with_lone_surrogates_searchable(tmp_path):
@@ -130,7 +124,7 @@ def test_rebuilding_the_index_keeps_sessions_with_lone_surrogates_searchable(tmp
     source = path.read_bytes()
     session_index.reset()
 
-    assert set(_by_path(session_index.catalog())) == {_key(path)}
+    assert set(_by_path()) == {_key(path)}
     assert set(_search("needle")) == {_key(path)}
     assert path.read_bytes() == source
 
@@ -140,9 +134,9 @@ def test_a_deleted_session_leaves_the_catalog(tmp_path):
     _say(kept, "hello", "hi")
     deleted = _session(tmp_path / "b")
     _say(deleted, "bye", "ok")
-    assert set(_by_path(session_index.catalog())) == {_key(kept), _key(deleted)}
+    assert set(_by_path()) == {_key(kept), _key(deleted)}
     deleted.unlink()
-    assert set(_by_path(session_index.catalog())) == {_key(kept)}
+    assert set(_by_path()) == {_key(kept)}
 
 
 def test_subagent_runs_and_titles_are_catalogued(tmp_path):
@@ -151,7 +145,7 @@ def test_subagent_runs_and_titles_are_catalogued(tmp_path):
     child = session_store.claim_subagent(session_store.chat_of(parent), "worker")
     record_session_start(child, cwd=tmp_path / "proj", agent="worker", mode="subagent", parent=parent)
     append_title(parent, "the fan-out")
-    entries = _by_path(session_index.catalog())
+    entries = _by_path()
     assert entries[_key(child)]["mode"] == "subagent"
     assert entries[_key(child)]["parent"] == _key(parent)
     assert entries[_key(parent)]["title"] == "the fan-out"
@@ -188,22 +182,31 @@ def test_every_word_is_required_and_a_word_matches_as_a_prefix(tmp_path):
     assert set(_search("niri mother")) == {_key(both)}
 
 
-def test_each_hit_carries_its_best_matching_row(tmp_path):
+def test_message_rows_preview_and_list_fields_are_stored(tmp_path):
     path = _session(tmp_path / "a")
-    _say(path, "hello there", "general words")
-    _say(path, "the niri compositor on the motherboard", "right")
-    expression = Q.fts_expression(Q.parse_query("niri motherboard", now=0, home="/", cwd="/"))
-    scores = session_index.search(expression)
-    hit = dict(session_index.matching_lines(expression, scores))[_key(path)]
-    assert (hit.number, hit.who) == (3, session_text.USER)
-    assert [hit.line[start:end].lower() for start, end in hit.spans] == ["niri", "motherboard"]
+    _say(path, "<js-reminder>\nnote\n</js-reminder>\nwhat broke?", "first line\n📌 status: fixed\nlast line")
+    _call(path, "look at it", "ls -la", "files")
+    rows = index_entries.rows(_key(path))
+    assert [(number, who, heading) for number, _ts, who, heading, _id in rows] == [
+        (1, session_text.USER, "<js-reminder>"), (2, session_text.ASSISTANT, "first line"),
+        (4, "tool:shell", "look at it")]
+    assert [row[4] for row in rows] == [row.id for row in session_text.rows(path)]
+    entry = _by_path()[_key(path)]
+    assert entry["preview"] == ["what broke?", "📌 status: fixed"]
+    assert entry["start"]["agent"] == "defaultagent" and entry["user_records"] == 1
 
 
-@pytest.mark.parametrize("expression", ['"unbalanced', "AND AND"])
-def test_a_malformed_expression_finds_nothing(tmp_path, expression):
+def test_an_index_of_the_layout_before_is_built_again_with_prefix_search(tmp_path):
     path = _session(tmp_path / "a")
-    _say(path, "hello", "hi")
-    assert session_index.search(expression) == {}
+    _say(path, "niri", "ok")
+    with sqlite3.connect(session_index.db_path()) as connection:
+        connection.execute("PRAGMA user_version = 2")
+    session_index.close()
+    assert set(_by_path()) == {_key(path)}
+    with sqlite3.connect(session_index.db_path()) as connection:
+        [(table,)] = connection.execute("SELECT sql FROM sqlite_master WHERE name = 'docs'")
+    assert "prefix='1 2 3'" in table
+    assert set(_search("n")) == {_key(path)}
 
 
 def test_rolled_back_rows_leave_the_search_text(tmp_path):
@@ -288,12 +291,12 @@ def test_recover_rebuilds_a_file_whose_search_index_is_damaged(tmp_path):
         recovered.close()
 
 
-def test_a_catalog_walk_that_hits_a_damaged_search_index_rebuilds_it(tmp_path):
+def test_a_catch_up_that_hits_a_damaged_search_index_rebuilds_it(tmp_path):
     # A write into damaged FTS5 pages can fail at COMMIT, after SQLite has
     # already rolled the transaction back itself.
     first = _session(tmp_path / "a")
     _say(first, "alpha", "beta")
-    session_index.catalog()
+    session_index.catch_up()
     connection = sqlite3.connect(session_index.db_path())
     connection.execute("UPDATE docs_data SET block = zeroblob(length(block)) WHERE id > 10")
     connection.commit()
@@ -303,7 +306,7 @@ def test_a_catalog_walk_that_hits_a_damaged_search_index_rebuilds_it(tmp_path):
     _say(second, "gamma", "delta")
     for number in range(40):
         _say(second, f"line{number} words", f"reply{number} words")
-    assert set(_by_path(session_index.catalog())) == {_key(first), _key(second)}
+    assert set(_by_path()) == {_key(first), _key(second)}
     assert set(_search("gamma")) == {_key(second)}
 
 
@@ -331,37 +334,35 @@ def test_corrupt_mid_walk_after_a_cached_connection_recovers_once(tmp_path):
     path = tmp_path / "sessions.sqlite"
     calls = []
 
-    def fail_once(root):
+    def fail_once():
         calls.append(1)
         if len(calls) == 1:
             raise _Corrupt("injected corrupt mid-walk")
-        return []
 
     with patch.object(session_index, "db_path", return_value=path), \
-            patch.object(session_index, "_catalog", side_effect=fail_once):
+            patch.object(session_index, "_catch_up", side_effect=fail_once):
         session_index._connection()
-        assert session_index.catalog(tmp_path) == []
+        session_index.catch_up()
         session_index.close()
     assert len(calls) == 2
 
 
-def test_a_busy_catalog_is_retried_and_deletes_nothing(tmp_path):
+def test_a_busy_catch_up_is_retried_and_deletes_nothing(tmp_path):
     calls = []
 
-    def busy_twice(root):
+    def busy_twice():
         calls.append(1)
         if len(calls) < 3:
             raise _Busy("database is locked")
-        return ["ok"]
 
-    with patch.object(session_index, "_catalog", side_effect=busy_twice), \
+    with patch.object(session_index, "_catch_up", side_effect=busy_twice), \
             patch.object(session_index, "_remove", side_effect=AssertionError("deleted")):
-        assert session_index.catalog(tmp_path) == ["ok"]
+        session_index.catch_up()
     assert len(calls) == 3
 
 
-def test_a_catalog_busy_three_times_raises_and_deletes_nothing(tmp_path):
-    with patch.object(session_index, "_catalog", side_effect=_Busy("database is locked")), \
+def test_a_catch_up_busy_three_times_raises_and_deletes_nothing(tmp_path):
+    with patch.object(session_index, "_catch_up", side_effect=_Busy("database is locked")), \
             patch.object(session_index, "_remove", side_effect=AssertionError("deleted")):
         with pytest.raises(sqlite3.OperationalError):
-            session_index.catalog(tmp_path)
+            session_index.catch_up()

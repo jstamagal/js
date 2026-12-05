@@ -502,7 +502,9 @@ def test_fresh_cases_start_without_a_previous_directory_kernel(tmp_path, monkeyp
 
 
 def test_picker_resume_uses_the_fresh_case_directory(tmp_path, monkeypatch):
-    from js import session_index, session_picker, session_query
+    import index_entries
+
+    from js import session_picker
     from js.toolkit.core import ToolContext
 
     monkeypatch.chdir(tmp_path)
@@ -514,8 +516,8 @@ def test_picker_resume_uses_the_fresh_case_directory(tmp_path, monkeypatch):
                      "--stats-json", "bench.json"]) == 0
     row = json.loads((tmp_path / "bench.json").read_text())["benchmarks"][0]
     session = session_store.project_folder(tmp_path) / row["session"] / "session.jsonl"
-    summary = next(entry for entry in session_index.catalog() if entry["path"] == str(session))
-    choice = session_picker.Choice(session_picker.RESUME, session_query.Session.from_summary(summary))
+    summary = index_entries.by_path()[str(session.resolve())]
+    choice = session_picker.Choice(session_picker.RESUME, str(session), cwd=summary["cwd"], agent=summary["agent"])
     monkeypatch.setattr(session_picker, "pick_session", lambda cwd: choice)
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True)

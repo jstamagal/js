@@ -1,17 +1,19 @@
 """The session catalog and search index: one SQLite file under ~/.js/var/cache/.
 
 For each session file it keeps the summary the picker lists (where and how
-the session started, its turns, calls and model stamps; see
-`js.session_text._Transcript.summary`) and one FTS5 document: every row the
-operator and the model wrote, and each tool row's label and call, one row per
-line. Tool output is not in it.
+the session started, its turns, calls and model stamps, its preview; see
+`js.session_text._Transcript.summary`), its message rows for the picker's
+message list, and one FTS5 document: every row the operator and the model
+wrote, and each tool row's label and call, one row per line. Tool output is
+not in it. js writes this file; the `js-sessions` binary (`rust/sessions`)
+reads it to list, search and pick, and its README is the layout's contract.
 
 `js.session_text.refresh` stores a session here after every write, from the
-parse it already holds. `catalog()` walks the sessions folder, compares each
-file's size and mtime with what is stored, and parses only the files that
-changed since, so a file written by an older js, or while the index was
-missing, is caught up on the next open. The file is derived; a missing or
-unreadable one is built again from the sessions.
+parse it already holds. `catch_up()` asks the binary which session files
+changed since they were stored (or are not stored, or are gone) and parses
+only those, so a file written by an older js, or while the index was
+missing, is caught up before the next listing. The file is derived; a
+missing or unreadable one is built again from the sessions.
 """
 
 from __future__ import annotations
@@ -20,17 +22,17 @@ import json
 import os
 import sqlite3
 import threading
-from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import archive, oslock, paths, session_store, session_text
+from . import archive, messages as msgs, oslock, paths, session_binary, session_text
 
-_SCHEMA = 2  # Rebuild summaries written before model_switch stamps were parsed.
-_MARK_OPEN = "\x01"
-_MARK_CLOSE = "\x02"
+# 3: prefix indexes for one- to three-letter searches, message rows, and the
+# preview and `--list-sessions` fields in the summary.
+_SCHEMA = 3
 _TOKENIZER = "porter unicode61 remove_diacritics 2"
+# A catch-up of at least this many files says so on stderr first.
+_CATCH_UP_SAID = 50
 
 _lock = threading.RLock()
 # This process's open connection: (pid, index path, connection, (st_dev,
@@ -77,9 +79,11 @@ def _create(connection: sqlite3.Connection) -> None:
             connection.execute("DROP TABLE IF EXISTS docs")
             connection.execute(
                 "CREATE TABLE sessions (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, "
-                "size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, info TEXT NOT NULL)")
+                "size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, info TEXT NOT NULL, "
+                "rows TEXT NOT NULL DEFAULT '[]')")
             connection.execute(
-                f"CREATE VIRTUAL TABLE docs USING fts5(text, lines UNINDEXED, tokenize='{_TOKENIZER}')")
+                f"CREATE VIRTUAL TABLE docs USING fts5(text, lines UNINDEXED, tokenize='{_TOKENIZER}', "
+                "prefix='1 2 3')")
             connection.execute(f"PRAGMA user_version = {_SCHEMA}")
         connection.execute("COMMIT")
     except BaseException:
@@ -225,12 +229,14 @@ def _file_key(session_file: Path) -> str:
 
 
 def store(session_file: Path, summary: dict[str, Any], lines: list[tuple[int, str, float | None, str]],
-          *, size: int, mtime_ns: int) -> None:
-    """Keep `summary` and the search `lines` of one session, as of `size` bytes."""
+          rows: list[list[Any]], *, size: int, mtime_ns: int) -> None:
+    """Keep `summary`, the message `rows` and the search `lines` of one
+    session, as of `size` bytes."""
     key = _file_key(session_file)
     text = "\n".join(" ".join(line[3].split()) for line in lines)
     meta = json.dumps([[number, who, ts] for number, who, ts, _ in lines], separators=(",", ":"))
     info = json.dumps(summary, separators=(",", ":"), default=str)
+    rows_text = json.dumps(rows, separators=(",", ":"), default=str)
     with _lock:
         connection = _connection()
         connection.execute("BEGIN IMMEDIATE")
@@ -238,12 +244,12 @@ def store(session_file: Path, summary: dict[str, Any], lines: list[tuple[int, st
             row = connection.execute("SELECT id FROM sessions WHERE path = ?", (key,)).fetchone()
             if row is None:
                 session_id = connection.execute(
-                    "INSERT INTO sessions (path, size, mtime_ns, info) VALUES (?, ?, ?, ?)",
-                    (key, size, mtime_ns, info)).lastrowid
+                    "INSERT INTO sessions (path, size, mtime_ns, info, rows) VALUES (?, ?, ?, ?, ?)",
+                    (key, size, mtime_ns, info, rows_text)).lastrowid
             else:
                 session_id = row[0]
-                connection.execute("UPDATE sessions SET size = ?, mtime_ns = ?, info = ? WHERE id = ?",
-                                   (size, mtime_ns, info, session_id))
+                connection.execute("UPDATE sessions SET size = ?, mtime_ns = ?, info = ?, rows = ? WHERE id = ?",
+                                   (size, mtime_ns, info, rows_text, session_id))
                 connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
             connection.execute("INSERT INTO docs (rowid, text, lines) VALUES (?, ?, ?)", (session_id, text, meta))
             connection.execute("COMMIT")
@@ -270,29 +276,26 @@ def forget(session_file: Path) -> None:
             raise
 
 
-def _index_file(session_file: Path, info: os.stat_result) -> dict[str, Any] | None:
+
+def _index_file(session_file: Path, info: os.stat_result) -> None:
     try:
         transcript = session_text.parse(session_file)
     except (OSError, EOFError):
-        return None
-    summary = session_text._well_formed(transcript.summary())
-    store(session_file, summary, session_text._well_formed(transcript.search_lines()),
+        return
+    store(session_file, session_text._well_formed(transcript.summary()),
+          session_text._well_formed(transcript.search_lines()),
+          session_text._well_formed(transcript.message_rows()),
           size=info.st_size, mtime_ns=info.st_mtime_ns)
-    return summary
 
 
-def _session_files(root: Path) -> list[Path]:
-    return session_store.chats(root)
-
-
-def catalog(root: Path | None = None) -> list[dict[str, Any]]:
-    """Every session under `root` (the sessions folder by default), each as its
-    stored summary plus `path` and `mtime`. A file whose size or mtime differs
-    from what is stored is parsed and stored again first; an entry whose file
-    is gone is dropped. An index that turns out damaged is built again; a
-    locked one raises."""
+def catch_up() -> None:
+    """Bring the index in step with the session files: each file whose size
+    or mtime differs from what is stored, or that is not stored, is parsed
+    and stored; an entry whose file is gone is dropped. Which ones that is,
+    `js-sessions stale` says. An index that turns out damaged is built
+    again; a locked one raises."""
     try:
-        return _catalog_busy_retry(root)
+        _catch_up_busy_retry()
     except sqlite3.DatabaseError as exc:
         if not _is_corrupt(exc):
             raise
@@ -300,7 +303,7 @@ def catalog(root: Path | None = None) -> list[dict[str, Any]]:
             seen = _current[3] if _current is not None else None
             close()
             _recover(db_path(), seen).close()
-        return _catalog(root)
+        _catch_up()
 
 
 _BUSY_TRIES = 3
@@ -311,190 +314,32 @@ def _is_busy(exc: sqlite3.Error) -> bool:
     return code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
-def _catalog_busy_retry(root: Path | None) -> list[dict[str, Any]]:
-    """`_catalog`, tried again when another process holds the database past
+def _catch_up_busy_retry() -> None:
+    """`_catch_up`, tried again when another process holds the database past
     the 5s busy timeout; the third busy raises. Nothing is deleted."""
     for attempt in range(_BUSY_TRIES):
         try:
-            return _catalog(root)
+            return _catch_up()
         except sqlite3.OperationalError as exc:
             if not _is_busy(exc) or attempt == _BUSY_TRIES - 1:
                 raise
     raise AssertionError("unreachable")
 
 
-def _catalog(root: Path | None) -> list[dict[str, Any]]:
-    root = Path(paths.sessions_root() if root is None else root)
-    prefix = _file_key(root).rstrip("/") + "/"
+def _catch_up() -> None:
     with _lock:
-        connection = _connection()
-        stored = {path: (size, mtime_ns, info) for path, size, mtime_ns, info in connection.execute(
-            "SELECT path, size, mtime_ns, info FROM sessions WHERE substr(path, 1, ?) = ?", (len(prefix), prefix))}
-        found: list[dict[str, Any]] = []
-        for session_file in _session_files(root):
+        # Made or brought to this layout first, so the binary reads it.
+        _connection()
+        found = session_binary.run_json(["stale", "--home", str(paths.home())])
+        stale, gone = found.get("stale", []), found.get("gone", [])
+        if len(stale) >= _CATCH_UP_SAID:
+            msgs.warn(msgs.SESSIONS_INDEXING, count=len(stale))
+        for name in stale:
+            session_file = Path(name)
             try:
                 info = archive.stat(session_file)
             except OSError:
                 continue
-            key = _file_key(session_file)
-            known = stored.pop(key, None)
-            summary = None
-            if known is not None and known[0] == info.st_size and known[1] == info.st_mtime_ns:
-                try:
-                    summary = json.loads(known[2])
-                except json.JSONDecodeError:
-                    summary = None
-            if summary is None:
-                summary = _index_file(session_file, info)
-            if summary is None:
-                continue
-            entry = {**summary, "path": key, "mtime": info.st_mtime}
-            for link in ("branch_of", "parent"):
-                if isinstance(entry.get(link), str):
-                    entry[link] = _file_key(session_store.linked_file(entry[link]))
-            found.append(entry)
-        for gone in stored:
-            forget(Path(gone))
-    return found
-
-
-@dataclass(frozen=True)
-class Hit:
-    """A search hit: its BM25 score (lower ranks higher) and the row it matched best."""
-
-    score: float
-    number: int | None = None
-    who: str = ""
-    ts: float | None = None
-    # The matched row's text, and the character spans the query matched in it.
-    line: str = ""
-    spans: tuple[tuple[int, int], ...] = ()
-
-
-def _best_line(highlighted: str, meta: list) -> tuple[int, str, tuple[tuple[int, int], ...]]:
-    """The index of the line with the most distinct matched terms, its text,
-    and the matched spans in it."""
-    best = (-1, 0, "", ())
-    for index, line in enumerate(highlighted.split("\n")):
-        if _MARK_OPEN not in line:
-            continue
-        plain: list[str] = []
-        spans: list[tuple[int, int]] = []
-        terms: set[str] = set()
-        cursor = 0
-        position = 0
-        while True:
-            start = line.find(_MARK_OPEN, cursor)
-            if start < 0:
-                plain.append(line[cursor:])
-                break
-            end = line.find(_MARK_CLOSE, start)
-            if end < 0:
-                end = len(line)
-            plain.append(line[cursor:start])
-            position += start - cursor
-            word = line[start + 1:end]
-            plain.append(word)
-            spans.append((position, position + len(word)))
-            position += len(word)
-            terms.add(word.lower())
-            cursor = end + 1
-        if len(terms) > best[1]:
-            best = (index, len(terms), "".join(plain), tuple(spans))
-    return best[0], best[2], best[3]
-
-
-def search(expression: str, root: Path | None = None) -> dict[str, float]:
-    """Session path -> BM25 score for every session under `root` whose text
-    matches the FTS5 `expression`. A lower score ranks higher."""
-    with _lock:
-        return _search(_connection(), expression, root)
-
-
-def _search(connection: sqlite3.Connection, expression: str, root: Path | None = None) -> dict[str, float]:
-    root = Path(paths.sessions_root() if root is None else root)
-    prefix = _file_key(root).rstrip("/") + "/"
-    try:
-        rows = connection.execute(
-            "SELECT sessions.path, bm25(docs) FROM docs JOIN sessions ON sessions.id = docs.rowid "
-            "WHERE docs MATCH ? AND substr(sessions.path, 1, ?) = ?",
-            (expression, len(prefix), prefix)).fetchall()
-    except sqlite3.OperationalError as exc:
-        if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
-            raise
-        return {}  # an expression FTS5 cannot parse matches nothing
-    return {path: score for path, score in rows}
-
-
-def matching_lines(expression: str, scores: dict[str, float],
-                   connection: sqlite3.Connection | None = None) -> Iterator[tuple[str, Hit]]:
-    """The best-matching row of each session in `scores` for the FTS5
-    `expression`, as (path, hit) pairs, best BM25 score first. One highlighted
-    document is held at a time. `connection` defaults to this process's index
-    connection, held under its lock while the pairs are read."""
-    if not scores:
-        return
-    if connection is None:
-        with _lock:
-            yield from matching_lines(expression, scores, _connection())
-        return
-    wanted = json.dumps(list(scores))
-    try:
-        ids = {row_id: path for row_id, path in connection.execute(
-            "SELECT id, path FROM sessions WHERE path IN (SELECT value FROM json_each(?))", (wanted,))}
-        # The CASE keeps highlight() to the wanted documents; ORDER BY rank
-        # returns them best first, each highlighted as it is stepped to.
-        cursor = connection.execute(
-            "SELECT rowid, CASE WHEN rowid IN (SELECT value FROM json_each(?)) "
-            "THEN highlight(docs, 0, ?, ?) END, docs.lines FROM docs WHERE docs MATCH ? ORDER BY rank",
-            (json.dumps(list(ids)), _MARK_OPEN, _MARK_CLOSE, expression))
-        for row_id, highlighted, meta_text in cursor:
-            if highlighted is None or row_id not in ids:
-                continue
-            try:
-                meta = json.loads(meta_text)
-            except json.JSONDecodeError:
-                meta = []
-            index, line, spans = _best_line(highlighted, meta)
-            number, who, ts = meta[index] if 0 <= index < len(meta) else (None, "", None)
-            path = ids[row_id]
-            yield path, Hit(scores[path], number, who, ts, line, spans)
-    except sqlite3.OperationalError as exc:
-        if exc.sqlite_errorcode != sqlite3.SQLITE_ERROR:
-            raise
-        return  # an expression FTS5 cannot parse matches nothing
-
-
-class LineReader:
-    """Picker searches and excerpts on a connection owned by the reader thread.
-    `interrupt`, from any thread, ends an active query with SQLITE_INTERRUPT."""
-
-    def __init__(self) -> None:
-        self._connection: sqlite3.Connection | None = None
-
-    def _connect(self) -> sqlite3.Connection:
-        if self._connection is None:
-            self._connection = sqlite3.connect(db_path(), timeout=5, isolation_level=None,
-                                               check_same_thread=False)
-        return self._connection
-
-    def search(self, expression: str) -> dict[str, float]:
-        return _search(self._connect(), expression)
-
-    def __call__(self, expression: str, scores: dict[str, float]) -> Iterator[tuple[str, Hit]]:
-        try:
-            yield from matching_lines(expression, scores, self._connect())
-        except sqlite3.Error as exc:
-            if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
-                raise
-            return  # an index another process is rebuilding or has locked: no hits this time
-
-    def interrupt(self) -> None:
-        connection = self._connection
-        if connection is not None:
-            connection.interrupt()
-
-    def close(self) -> None:
-        if self._connection is not None:
-            self._connection.close()
-            self._connection = None
+            _index_file(session_file, info)
+        for name in gone:
+            forget(Path(name))

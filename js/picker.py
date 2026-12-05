@@ -19,7 +19,7 @@ from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.input import Input, create_input
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import HSplit, Layout, ScrollOffsets, VSplit, Window
+from prompt_toolkit.layout import HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.output import Output, create_output
@@ -52,7 +52,7 @@ class ModelRow:
 
 
 # ---------------------------------------------------------------------------
-# A list picker: one searchable list on the whole screen (sessions, skills)
+# A list picker: one searchable list on the whole screen (skills)
 # ---------------------------------------------------------------------------
 
 class _Closed:
@@ -96,12 +96,11 @@ def search_key(state: Any, key: Any) -> None:
         state.refresh()
 
 
-def list_application(state: Any, style: Style, *, rows_below: Any = 0,
+def list_application(state: Any, style: Style, *,
                      input: Input | None = None, output: Output | None = None) -> Application[Any]:
     """A list picker on the screen: a title row, a subtitle, and the list.
     Every key goes to ``state.press``; the application exits with what it
-    returns, or with None on `CLOSED`. ``rows_below`` is how many rows stay
-    visible under the highlighted one."""
+    returns, or with None on `CLOSED`."""
     kb = KeyBindings()
 
     def dispatch(event: KeyPressEvent) -> None:
@@ -139,7 +138,7 @@ def list_application(state: Any, style: Style, *, rows_below: Any = 0,
         [
             Window(FormattedTextControl(state.title), height=1),
             Window(FormattedTextControl(state.subtitle), height=lambda: Dimension.exact(state.subtitle_height())),
-            Window(body, wrap_lines=False, always_hide_cursor=True, scroll_offsets=ScrollOffsets(bottom=rows_below)),
+            Window(body, wrap_lines=False, always_hide_cursor=True),
         ]
     )
     return Application(layout=Layout(root), key_bindings=kb, style=style, full_screen=True,

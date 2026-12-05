@@ -9,7 +9,7 @@ import ai
 import pytest
 from repl_driver import stub_screen
 
-from js import cli, runtime, session_catalog, session_picker, session_query, session_store
+from js import cli, runtime, session_catalog, session_picker, session_store
 from js.cli_options import current
 from js.model_client import ModelStreamResult
 
@@ -54,8 +54,7 @@ def test_chat_resumes_without_tools_env_or_project_instructions(resume, tmp_path
         argv = ["-p", "again"]
     elif resume == "picker":
         monkeypatch.setattr(cli.sys, "stdout", Terminal())
-        choice = session_picker.Choice(session_picker.RESUME, session_query.Session(
-            path=str(path), agent="none", cwd=str(tmp_path)))
+        choice = session_picker.Choice(session_picker.RESUME, str(path), agent="none", cwd=str(tmp_path))
         monkeypatch.setattr(session_picker, "pick_session", lambda cwd: choice)
         argv = ["--session", "-p", "again"]
     elif resume == "repl":
