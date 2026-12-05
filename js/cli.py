@@ -610,7 +610,8 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     """Before any mode: the setting sources with -u and the setting flags in
     them, the session a bare --session picks, .env, and the -C jail. An exit
     code when one of them stops the run."""
-    session_catalog.session_leases.start = {"mode": None, "command": _recorded_command(dispatch_argv)}
+    session_catalog.session_leases.start = {"mode": None, "command": _recorded_command(dispatch_argv),
+                                             "terminal": sys.stdin.isatty()}
     command_line.INVOKED[:] = dispatch_argv
     sources = invocation_sources(args)
     if args.url:

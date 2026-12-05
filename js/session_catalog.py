@@ -126,6 +126,7 @@ def record_session_start(
     ts: float | None = None,
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
+    terminal: bool | None = None,
 ) -> None:
     """Append non-message session start metadata to a conversation JSONL file.
 
@@ -135,7 +136,8 @@ def record_session_start(
     is the session file a subagent run belongs to, recorded as `parent_session`
     by its path under the sessions directory (`session_store.link_name`);
     *branched_from* is `{"session": <parent link name>, "message": <message id>}`.
-    *chat* records `"chat": true` for a --chat run. *subagent* is a subagent
+    *chat* records `"chat": true` for a --chat run. *terminal* records
+    whether stdin was a terminal when js started: a person typing at a console. *subagent* is a subagent
     run's place and why it runs as it does: its depth, the agent that started
     it, its effort, where its model and effort came from (`model_from`,
     `effort_from`) and its tree's starts so far and cap."""
@@ -158,6 +160,8 @@ def record_session_start(
         record["command"] = list(command)
     if chat:
         record["chat"] = True
+    if terminal is not None:
+        record["terminal"] = terminal
     if parent is not None:
         record["parent_session"] = session_store.link_name(Path(parent))
     if branched_from is not None:
@@ -437,6 +441,7 @@ def activate_saved_session(
         mode=start.get("mode"),
         command=start.get("command"),
         chat=options.chat,
+        terminal=start.get("terminal"),
     )
     if announce_generated:
         _announce_generated_session(cfg)
