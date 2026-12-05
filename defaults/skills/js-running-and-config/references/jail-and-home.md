@@ -105,7 +105,8 @@ Under `-C` in the REPL: `/add PATH[:rw]` binds a path for the session,
 
 ### Prompt variables under `-C`
 
-`%%CURRENT_DIR%%` = DIR. `%%CURRENT_PROJECT_ROOT%%` = DIR's repo root (or
+`%%CURRENT_DIR%%` = DIR. `%%JAIL_DIR%%` = DIR, also under a bench fresh
+directory, and empty with no jail. `%%CURRENT_PROJECT_ROOT%%` = DIR's repo root (or
 DIR). `{{PWD}}` = **the directory js was launched from** (it reads js's
 `$PWD`, which `chdir` does not change) — use `%%CURRENT_DIR%%` to point a
 prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.

@@ -59,7 +59,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import messages as msgs, paths, session_store, settings
+from . import jail, messages as msgs, paths, session_store, settings
 from .capped_process import CappedProcessResult, run_capped, truncation_marker
 
 __all__ = ["expand_prompt", "session_variables", "PromptExpansionError", "Directive"]
@@ -137,18 +137,21 @@ def session_variables(cfg) -> dict[str, str]:
     in ``cfg``. The run's directory is DIR under ``-C``, else the directory js
     started in. The project is `paths.project_namespace` of it: its name is the
     last component of its root. The agent's directory is the prompt directory
-    the run loaded: the one that exists, else the first place it was looked for."""
+    the run loaded: the one that exists, else the first place it was looked for.
+    The jail directory is DIR under ``-C``, empty when no jail is active."""
     path = Path(getattr(cfg, "session_file", os.devnull)).expanduser().absolute()
     directory = Path(getattr(cfg, "project_dir", None) or Path.cwd()).absolute()
     project = paths.project_namespace(directory)
     prompts = getattr(cfg, "prompts_dir", None)
     candidates = tuple(prompts) if isinstance(prompts, (tuple, list)) else ((prompts,) if prompts else ())
     agent_dir = next((p for p in candidates if Path(p).is_dir()), candidates[0] if candidates else None)
+    active = jail.active()
     return {
         "JS_HOME": str(paths.home()),
         "JS_WORK": str(session_store.work_dir(getattr(cfg, "agent_id", ""), path)),
         "CURRENT_DIR": str(directory),
         "CURRENT_AGENT_DIR": str(Path(agent_dir).absolute()) if agent_dir is not None else "",
+        "JAIL_DIR": str(active.root) if active is not None else "",
         "CURRENT_PROJECT": project.name or str(project),
         "CURRENT_PROJECT_ROOT": str(project),
         "CURRENT_SESSION": session_store.display_name(path) if path != Path(os.devnull) else "",

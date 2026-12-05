@@ -124,6 +124,7 @@ directive failed: the prompt is simply missing that piece. Design for it
 | `JS_HOME` | the js home (`--home`, else `$JS_HOME`, else `~/.js`) |
 | `JS_WORK` | the chat's workspace, `<home>/home/<agent>/<chat>/`, created and recorded on first use so a resume gets the same one. An unsaved run (`-n`, a bench case) uses `<home>/home/<agent>/`, shared by every unsaved run of that agent. |
 | `CURRENT_DIR` | the run's directory: DIR under `-C`, else where js started |
+| `JAIL_DIR` | the jail root, DIR under `-C`; `""` with no jail. Stays DIR when a bench fresh dir moves `CURRENT_DIR` |
 | `CURRENT_PROJECT` | the project's name: the last component of its root |
 | `CURRENT_PROJECT_ROOT` | the project root: nearest `.git` (lifted out of submodules), or an isolation border, else the start directory |
 | `CURRENT_AGENT_DIR` | the agent's prompt directory that loaded |

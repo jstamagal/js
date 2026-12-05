@@ -118,6 +118,7 @@ variables and of any filename convention:
 | `JS_HOME` | Absolute home selected by `--home`, `JS_HOME` or `~/.js`; always set. |
 | `JS_WORK` | The workspace js gives the agent in this chat, `<home>/home/<agent>/<chat>`, made when it is named; `<home>/home/<agent>` for a run that saves no chat. |
 | `CURRENT_DIR` | Absolute directory the run works in: DIR under `-C`, else the directory js started in; under `--bench` with `BENCH_FRESH_DIR`, the new directory. Code directives run there. |
+| `JAIL_DIR` | Absolute jail root, DIR under `-C`; empty when the run has no jail. Unlike `CURRENT_DIR` it stays DIR under `--bench` with `BENCH_FRESH_DIR`. |
 | `CURRENT_AGENT_DIR` | Absolute directory the active agent's prompt files were loaded from, so a prompt reaches a file kept beside it: `!{sh sh '%%CURRENT_AGENT_DIR%%/setup.sh'}`. |
 | `CURRENT_PROJECT` | The project's name: the last component of `CURRENT_PROJECT_ROOT`, e.g. `monorepo`. |
 | `CURRENT_PROJECT_ROOT` | Absolute directory used to group sessions for the project. Usually the Git root, even when a nested isolation border starts the setup chain farther down. Outside Git, it is the isolation root or the start directory. When the Git root is the user’s home directory, js uses the isolation border or the start directory. |

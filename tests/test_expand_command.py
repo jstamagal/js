@@ -275,7 +275,7 @@ def test_an_unknown_agent_or_file_is_refused(work, capsys):
 def test_under_c_code_runs_in_dir(tmp_path, work, capsys):
     jailed = tmp_path / "jailed"
     jailed.mkdir()
-    (jailed / "probe.md").write_text("!{sh pwd} %%CURRENT_DIR%% !{env JS_JAIL}", encoding="utf-8")
+    (jailed / "probe.md").write_text("!{sh pwd} %%CURRENT_DIR%% !{env JS_JAIL} %%JAIL_DIR%%", encoding="utf-8")
     code, out, err = _expand(capsys, "-C", str(jailed), str(jailed / "probe.md"))
     assert code == 0, err
-    assert out == f"{jailed} {jailed} {jailed}"
+    assert out == f"{jailed} {jailed} {jailed} {jailed}"

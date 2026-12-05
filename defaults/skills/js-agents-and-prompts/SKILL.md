@@ -171,6 +171,7 @@ message with the facts already in it.
 
 `%%JS_HOME%%`, `%%JS_WORK%%` (this chat's workspace,
 `<home>/home/<agent>/<chat>/`), `%%CURRENT_DIR%%` (DIR under `-C`),
+`%%JAIL_DIR%%` (the `-C` jail root, empty with no jail),
 `%%CURRENT_PROJECT%%`, `%%CURRENT_PROJECT_ROOT%%`, `%%CURRENT_AGENT_DIR%%`,
 `%%CURRENT_SESSION%%` (empty when unsaved), `%%CURRENT_SESSION_FULLPATH%%`
 (`/dev/null` when unsaved), `%%CURRENT_SESSION_AGENT%%`,
