@@ -662,6 +662,17 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
             args.agent = target.agent
         if target.jailed and target.cwd and not args.cd:
             args.cd = target.cwd
+    elif args.session and not args.cd:
+        try:
+            path = resolve_session_file(session_store.project_folder(Path.cwd()), args.session)
+        except ValueError:
+            pass  # A new session or an invalid name is settled later.
+        else:
+            start = session_catalog.first_metadata(path) or {}
+            command = start.get("command") or []
+            if start.get("cwd") and any(arg.dest == "cd" for arg in command_line.read(command)):
+                args.cd = start["cwd"]
+                args.session = str(path)
     if (code := enter_run_directory(args.cd)) is not None:
         return code
     for marker in _paths.tracked_markers():

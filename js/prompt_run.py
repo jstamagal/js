@@ -28,6 +28,7 @@ from . import (
     display as display_mod,
     events,
     headless,
+    jail,
     login_defaults,
     loop_controller,
     mcp_config,
@@ -697,6 +698,8 @@ def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str 
     elif model:
         words += ["--model", model]
     words += command_line.options_argv(current())
+    if (active_jail := jail.active()) is not None:
+        words += ["-C", str(active_jail.root)]
     if _paths.custom_home():
         words += ["--home", str(_paths.home())]
     words += command_line.argv(*command_line.isolate_argv())
