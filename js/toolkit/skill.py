@@ -12,7 +12,7 @@ from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, Row, outcome
 
-_CATALOG_BYTES_MAX = 8_192
+_CATALOG_BYTES_MAX = 32_768
 
 
 def skill(name: str, context: ToolContext | None = None, *, user_command: str = "/skill") -> str:
@@ -40,16 +40,50 @@ def with_catalog(tool: Tool, skills: Sequence[SkillMetadata]) -> Tool | None:
         return None
     names = [skill.name for skill in skills]
     enum_bytes = byte_size(json.dumps(names))
-    catalog = catalog_block(skills)
     name = dict(tool.params["name"])
     if enum_bytes <= _CATALOG_BYTES_MAX:
         name["enum"] = names
-    if enum_bytes + byte_size(catalog) <= _CATALOG_BYTES_MAX:
+    catalog = _fitted_catalog(skills, _CATALOG_BYTES_MAX - enum_bytes)
+    if catalog:
         listing = catalog
     else:
         listing = 'Search available skills with tool_discovery and kind="skill".'
     description = tool.description.rstrip("\n") + "\n\n" + listing
     return replace(tool, description=description, params={**tool.params, "name": name})
+
+
+def _clipped(text: str, limit: int) -> str:
+    """``text`` cut to ``limit`` characters at a word boundary, marked with an ellipsis."""
+    if len(text) <= limit:
+        return text
+    cut = text[:max(limit - 1, 0)]
+    if " " in cut:
+        cut = cut[:cut.rindex(" ")]
+    return cut.rstrip(" ,;:") + "…"
+
+
+def _fitted_catalog(skills: Sequence[SkillMetadata], budget: int) -> str:
+    """The catalog block within ``budget`` bytes, or "" when even bare names do not fit.
+
+    Every skill stays listed. When the full block is too big, the longest
+    descriptions are clipped to one shared length, the largest that fits, so a
+    few long descriptions cost their own tails instead of every description.
+    """
+    catalog = catalog_block(skills)
+    if byte_size(catalog) <= budget:
+        return catalog
+    def clipped(limit: int) -> str:
+        return catalog_block([replace(s, description=_clipped(s.description, limit)) for s in skills])
+    low, high = 0, max(len(s.description) for s in skills)
+    if byte_size(clipped(low)) > budget:
+        return ""
+    while low < high:
+        mid = (low + high + 1) // 2
+        if byte_size(clipped(mid)) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    return clipped(low)
 
 
 def _row(args: dict, text: str | None) -> Row:

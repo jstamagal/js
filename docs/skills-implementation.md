@@ -171,8 +171,11 @@ at all) is decided on that surface (`TurnToolSurface` in
 `js/toolkit/registry.py`, `with_catalog` in `js/toolkit/skill.py`). The block
 is sorted by name, so it is byte-stable and caches with the tool set.
 
-There is no listing budget. Descriptions are capped at 1024 characters by the
-spec; the block grows with the number of skills.
+The listing has a 32 KiB budget (`_CATALOG_BYTES_MAX`, names enum included).
+When the full block is over it, every skill stays listed and the longest
+descriptions are clipped to one shared length, the largest that fits, ending
+in `…`; short descriptions stay whole. Only when bare names alone do not fit
+does the tool point at `tool_discovery` instead.
 
 Repeat activations are not refused: the tool description tells the model not
 to reload a loaded skill, and a summary compaction may make a reload the right

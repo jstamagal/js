@@ -55,6 +55,20 @@ def test_skill_tool_lists_every_loadable_skill_with_its_description(tmp_path):
     assert spec["parameters"]["properties"]["name"]["enum"] == ["deploy"]
 
 
+def test_an_oversized_catalog_clips_the_longest_descriptions_and_keeps_every_skill(tmp_path):
+    for n in range(40):
+        _write(tmp_path / "global", f"long-{n:02}", f"---\nname: long-{n:02}\ndescription: " + "word " * 200 + "\n---\nbody\n")
+    _write(tmp_path / "global", "short", "---\nname: short\ndescription: Load before editing !{sh blocks.\n---\nbody\n")
+    surface = build_default_registry().select(["skill:eager"]).lazy_surface(
+        tmp_path / "project", skill_catalog=_catalog(tmp_path))
+
+    description = _skill_spec(surface)["description"]
+
+    assert "<description>Load before editing !{sh blocks.</description>" in description
+    assert all(f"<name>long-{n:02}</name>" in description for n in range(40)) and "…</description>" in description
+    assert len(description.encode()) < 32_768 + 4_096
+
+
 def test_skill_tool_is_left_out_when_no_skill_is_loadable(tmp_path):
     surface = build_default_registry().select(["skill:eager"]).lazy_surface(
         tmp_path / "project", skill_catalog=_catalog(tmp_path))
