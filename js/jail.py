@@ -279,6 +279,24 @@ def _mounts() -> list[_Mount]:
     return mounts
 
 
+def _network_mount_points(mounts: list[_Mount]) -> set[Path]:
+    """Network mounts, including idle automounts identified by fstab."""
+    network = {m.point for m in mounts if m.fstype in NETWORK_FS}
+    automounts = {m.point for m in mounts if m.fstype == "autofs"}
+    if automounts:
+        try:
+            lines = Path("/etc/fstab").read_text().splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            fields = line.split()
+            if len(fields) >= 3 and not line.lstrip().startswith("#") and fields[2] in NETWORK_FS:
+                point = Path(_unescape(fields[1]))
+                if point in automounts:
+                    network.add(point)
+    return network
+
+
 def _other_views(tree: Path, mounts: list[_Mount]) -> list[Path]:
     """Other paths that show the same directory as ``tree``: a home on a btrfs
     subvolume is also reachable where the whole filesystem is mounted."""
@@ -435,7 +453,7 @@ def hidden_roots() -> list[Path]:
     if _settings.live_value("JAIL_HIDE_OPERATOR_HOME"):
         base[1:1] = operator_homes()
     if _settings.live_value("JAIL_HIDE_NETWORK_FILESYSTEMS"):
-        base.extend(m.point for m in mounts if m.fstype in NETWORK_FS)
+        base.extend(_network_mount_points(mounts))
     candidates = [*base, *(view for tree in base for view in _other_views(tree, mounts))]
     roots: list[Path] = []
     for candidate in sorted(dict.fromkeys(candidates), key=lambda p: len(p.parts)):
@@ -680,7 +698,7 @@ class Jail:
         home = paths.user_home()
         js_tmp = paths.tmp_root()
         js_tmp.mkdir(parents=True, exist_ok=True)
-        network = ({m.point for m in _mounts() if m.fstype in NETWORK_FS}
+        network = (_network_mount_points(_mounts())
                    if _settings.live_value("JAIL_HIDE_NETWORK_FILESYSTEMS") else set())
         out = [self.bwrap, "--die-with-parent", "--unshare-ipc", "--unshare-uts",
                "--unshare-cgroup-try", *_root_args(network), "--dev", "/dev"]
