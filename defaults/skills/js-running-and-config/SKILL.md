@@ -1,6 +1,6 @@
 ---
 name: js-running-and-config
-description: Run js interactively, headlessly or over ACP. Resolve flags, JSON output, settings precedence, project layers, home paths, isolation and jail configuration.
+description: Running and configuring js: `js -p` headless and `--json`, the REPL, ACP, flags such as `-a` `-C` `-n` `--home`, which js binary is running, jsrc, `/set` and `JS_*` precedence, project `.js/` layers, ~/.js home paths, isolation and the `-C` jail. Load when a flag, setting or path does not do what was expected.
 paths:
   - "js/cli.py"
   - "js/command_line.py"

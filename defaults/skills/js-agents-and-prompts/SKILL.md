@@ -1,6 +1,6 @@
 ---
 name: js-agents-and-prompts
-description: Build or debug js agent directories, agent.yaml, prompt files, inline directives, startup exchanges, benchmark cases, loops, task workers and swarms.
+description: js agent directories and inline directives: agent.yaml, NN-prompt/env/user/agent/benchmark.md files, `!{sh ...}` `!{py ...}` `!{file ...}` and ```!sh fences, `%%VAR%%` variables such as `%%JAIL_DIR%%` `%%JS_WORK%%` `%%PROMPT%%`, control words `%%PASS%%` `%%LOOP%%` `%%HALT%%`, `--bench` cases, `--loop`, startup exchanges, task workers and swarms. Load before writing, polishing or debugging any text that contains `!{` or `%%`, or any file in an agents/ directory.
 paths:
   - agent.yaml
   - "*-prompt.md"
@@ -12,6 +12,9 @@ paths:
   - js/toolkit/{subagents,task_jobs,subagent_gate,bus_tools}.py
   - defaults/tool_descriptions/task.md
   - defaults/agents
+  - "prompt.md"
+  - "env.md"
+  - "*_{prompt,env,user,agent,benchmark}.md"
 ---
 
 # js agents, prompts, inlining and subagents

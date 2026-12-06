@@ -1,6 +1,10 @@
 ---
 name: js-models-and-providers
-description: Configure and debug js model routing, provider logins, endpoint URLs, reasoning, sampling, context limits, retries and media generation.
+description: js model routing and providers: the model string, `-m` `-u` `-r`, `--login` and saved logins, endpoint URLs for llama-server, vLLM or OpenRouter, API keys, reasoning effort, sampling, max tokens, context window, retries and provider errors (401, 404, 429, empty answer), and `js generate` for images, audio and video. Load when a model will not answer, routes to the wrong place, or must be pointed at an endpoint.
+paths:
+  - js/{providers,routing,model_client,model_matching,model_metadata,model_profiles,logins,login_cli,login_defaults,reasoning,sampling,request_params,retry,provider_errors,served_limits,endpoint_uri,stream_transport,stream_protocols,media}.py
+  - js/generate*.py
+  - js/toolkit/generate.py
 ---
 
 # js models, providers and logins

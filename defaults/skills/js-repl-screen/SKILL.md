@@ -1,6 +1,11 @@
 ---
 name: js-repl-screen
-description: Change or troubleshoot the js terminal REPL, slash commands, key bindings, steering, windows, scrollback, themes, rendering and terminal tests.
+description: js terminal REPL: slash commands (`/set`, `/model`, `/fset`, `/window`), key bindings, steering and ^C, paste and input, subagent windows, scrollback and folding, the status bar, themes, how tool output and reasoning render, and REPL tests with tests/repl_driver.py. Load when anything looks wrong on screen or a slash command or key misbehaves.
+paths:
+  - js/{repl*,screen*,status_bar,display,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,kernel_display,curses_menu,picker,exline,subagent_windows,fset,motd}.py
+  - defaults/themes
+  - defaults/fset
+  - tests/repl_driver.py
 ---
 
 # js REPL and screen

@@ -1,6 +1,6 @@
 ---
 name: js-sessions-and-history
-description: Find, inspect, resume and compact js chats. Covers session records, summaries, transcripts, logs, attached files, context accounting and rotation.
+description: js chats and history: where a chat lives (session.jsonl, session.txt, screen.log), what a past chat said or did, resuming and naming chats, compaction, context accounting, rotation, locks and logs. Load when asked about a past chat or session, a resume that went wrong, or context running out.
 paths:
   - session.jsonl
   - session.txt

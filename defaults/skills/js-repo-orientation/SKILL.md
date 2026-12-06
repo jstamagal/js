@@ -1,6 +1,6 @@
 ---
 name: js-repo-orientation
-description: Find source modules, tests, current docs and just recipes in the js repository. Covers the worktree, review and installation workflow.
+description: js repository map: where a module, test, doc or just recipe lives, which docs are stale, renamed and removed files, and the worktree, review, merge and `just install` workflow. Load first when changing js's own source, or when a remembered js path is gone.
 ---
 
 # js repository orientation

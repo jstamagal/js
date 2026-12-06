@@ -1,6 +1,9 @@
 ---
 name: js-runtime-loop
-description: Trace or change a js turn from model streaming through tool dispatch, steering, cancellation, hooks and recovery. Includes driving a turn from Python.
+description: js turn loop internals: model streaming, tool dispatch and parallel calls, steering and ^C cancellation, event hooks, error streaks, context overflow recovery, turn_end reasons, tracing, and driving a turn from Python. Load when changing or debugging what happens inside one turn.
+paths:
+  - js/{runtime,tool_calls,tool_args,tool_errors,events,hookexec,standalone_hooks,debug_trace,owning_loop}.py
+  - js/turn_*.py
 ---
 
 # js runtime loop
