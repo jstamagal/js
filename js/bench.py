@@ -458,6 +458,9 @@ class _Run:
             msgs.warn(msgs.FAILED, error=e)
             self.unfinished = True
             return 2
+        # A benchmark measures the agent as its own files define it: the
+        # operator's JS.md and a repo's AGENTS.md are not part of the case.
+        cfg = replace(cfg, agents_files=())
         fresh = str(settings.knob(getattr(cfg, "settings", None), "BENCH_FRESH_DIR") or "off").strip().lower()
         if fresh not in FRESH_DIR_MODES:
             msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(FRESH_DIR_MODES)))

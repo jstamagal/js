@@ -563,3 +563,30 @@ def test_explicit_bench_ignores_stale_inherited_session(tmp_path, monkeypatch, f
     assert cli.main(["--bench", "jokertest", "-q", *flags]) == 0
     assert len(calls) == 4
     assert not missing.exists()
+
+
+def test_bench_system_prompt_leaves_out_instruction_files(tmp_path, monkeypatch):
+    """JS.md and AGENTS.md steer an agent's normal runs; a benchmark measures
+    the agent's own prompt files only."""
+    from js import config
+
+    monkeypatch.chdir(tmp_path)
+    agent = _write_agent(tmp_path)
+    for path in agent.glob("0[234]-benchmark.md"):
+        path.unlink()
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "AGENTS.md").write_text("PROJECT RULE: park scripts in ~/scripts", encoding="utf-8")
+    (paths.home() / "JS.md").write_text("HOME RULE: talk like an ape", encoding="utf-8")
+    found = config.from_env(save_session=False, inherit_session=False, agent_id="jokertest").agents_files
+    assert {p.name for p in found} >= {"AGENTS.md", "JS.md"}, found
+    systems = []
+
+    async def turn(cfg, system, messages, telemetry, **kw):
+        systems.append(system)
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
+    assert cli.main(["--bench", "jokertest", "-q"]) == 0
+    assert len(systems) == 1
+    assert "You answer tersely." in systems[0]
+    assert "PROJECT RULE" not in systems[0]
+    assert "HOME RULE" not in systems[0]
