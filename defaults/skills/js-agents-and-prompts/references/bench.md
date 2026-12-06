@@ -98,7 +98,9 @@ than the run had adds the new benchmarks to that run.
 
 1. Model, tools and the system prompt source are resolved once. The system
    prompt expands separately for setup and for each case in its working
-   directory, with its own session values.
+   directory, with its own session values. JS.md and AGENTS.md instruction
+   files are never loaded: the system prompt is the agent's own
+   `*-prompt.md`/`*-env.md` files only.
 2. **The setup exchange**: the agent's `N-user.md`/`N-agent.md` files run
    once, exactly as at the start of any conversation (pairs fabricated,
    unpaired user files are live turns, `%%PROMPT%%` empty, control words

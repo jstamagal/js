@@ -327,6 +327,8 @@ explicit `js --bench codebench` form also works. Even an empty benchmark file
 selects this mode (and reports no runnable benchmarks rather than entering the
 REPL). Selecting a session resumes it through the normal chat or prompt path.
 Explicit maintenance modes such as `--commit` retain their own behavior.
+A benchmark's system prompt is the agent's own `*-prompt.md`/`*-env.md` files
+only: JS.md and AGENTS.md instruction files are never loaded in this mode.
 
 `--bench` takes a selector: comma-separated items, each `AGENT[:PICK]`. AGENT
 is an agent id or a glob over ids matched part by part between the `/`s
