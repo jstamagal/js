@@ -67,8 +67,13 @@ def test_jailed_prompt_and_named_resume_reuse_the_same_session(tmp_path, monkeyp
     recipe = _command(capsys.readouterr().err)
     assert recipe[recipe.index("-C") + 1] == str(root)
     assert active[0].root == root
+
+    active.clear()
+    monkeypatch.chdir(elsewhere)
+    assert cli.main([*recipe[1:], "-p", "third"]) == 0
+    assert active[0].root == root
     users = [msg["content"] for msg in memory.load_replay_messages(path) if msg["role"] == "user"]
-    assert users == ["first", "second"]
+    assert users == ["first", "second", "third"]
 
 
 def test_continue_of_unjailed_run_has_no_c(monkeypatch, capsys):
