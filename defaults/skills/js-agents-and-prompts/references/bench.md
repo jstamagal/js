@@ -112,6 +112,11 @@ than the run had adds the new benchmarks to that run.
    **now** (so `!{sh ...}` in a case runs per case, after setup), sent as one
    user message. The model runs a full turn with the agent's tools. Setup and
    cases each have a tool context with its own kernel lifetime.
+   A case body whose expanded text ends in `%%HALT%%` (the last line) is
+   not sent: no model call, its row is `ok: false` with an `error` naming
+   HALT, and the remaining cases still run. Use it to refuse a case whose
+   precondition is missing, e.g. `else echo "%%HALT%%"` when `%%JAIL_DIR%%`
+   is empty. `%%PASS%%` and `%%LOOP%%` in a case body are not read.
 
 Inline expansion and the shell tool use the same `JS_WORK` for each chat.
 With `--no-save`, `%%CURRENT_SESSION%%` is empty, `%%CURRENT_SESSION_FULLPATH%%`

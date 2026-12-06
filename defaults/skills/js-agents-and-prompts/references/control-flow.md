@@ -67,6 +67,7 @@ What LOOP and HALT do beyond that depends on where the exchanges run:
 | REPL startup | ends the exchanges; the REPL stays open | same |
 | `task` worker | ends the exchanges; the task text is still sent | same |
 | `--bench` setup | ends the setup; the cases run with what setup recorded | same |
+| `--bench` case body | not read | the case is not sent (no model call), its row is `ok: false`; the other cases run |
 | ACP turn | the turn ends and succeeds; nothing repeats | same |
 
 A LOOP repeat drops `--session`, `--session-key` and `JS_SESSION` (it would

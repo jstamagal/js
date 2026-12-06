@@ -590,3 +590,26 @@ def test_bench_system_prompt_leaves_out_instruction_files(tmp_path, monkeypatch)
     assert "You answer tersely." in systems[0]
     assert "PROJECT RULE" not in systems[0]
     assert "HOME RULE" not in systems[0]
+
+
+def test_a_body_ending_in_halt_is_not_sent_and_the_next_case_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    monkeypatch.chdir(tmp_path)
+    d = tmp_path / ".js" / "etc" / "agents" / "halter"
+    d.mkdir(parents=True)
+    (d / "01-benchmark.md").write_text('Needs a jail.\n\n!{sh echo "%%HALT%%"}\n', encoding="utf-8")
+    (d / "02-benchmark.md").write_text("Runs anyway.", encoding="utf-8")
+    captured: list = []
+    monkeypatch.setattr(cli.runtime.model_client, "stream_model_async", _stream_stub(captured))
+
+    out = tmp_path / "stats.json"
+    rc = _bench("halter", stats_json=str(out))
+
+    rows = {r["name"]: r for r in json.loads(out.read_text(encoding="utf-8"))["benchmarks"]}
+    assert len(captured) == 1
+    assert rows["01-benchmark"]["ok"] is False and "HALT" in rows["01-benchmark"]["error"]
+    assert rows["01-benchmark"]["calls"] == 0
+    assert rows["02-benchmark"]["ok"] is True
+    assert rc == 1

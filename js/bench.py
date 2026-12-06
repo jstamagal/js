@@ -69,6 +69,10 @@ from .toolkit.core import ToolContext
 from .toolkit.subagents import close_child_tools
 
 
+class _BenchHalt(Exception):
+    """A benchmark body whose expansion ends in %%HALT%%: the case is not sent."""
+
+
 class _BenchTools:
     """Reserve model call order before parallel tools report their outcomes."""
 
@@ -723,6 +727,8 @@ class _Run:
                         async def run_benchmark():
                             nonlocal prompt_text
                             prompt_text = P.expand_agent_text(bench.prompt, chat.cfg)
+                            if agent_messages.control_word(prompt_text) == agent_messages.HALT:
+                                raise _BenchHalt
                             if not quiet:
                                 first = (prompt_text.splitlines() or [""])[0][:80]
                                 msgs.warn(msgs.BENCH_START, name=label, prompt=first)
@@ -738,6 +744,8 @@ class _Run:
                     owning_loop.run_owning_loop(run_benchmark())
             except KeyboardInterrupt:
                 self.interrupted, ok, err = True, False, "interrupted"
+            except _BenchHalt:
+                ok, err = False, "halted: the body ended in %%HALT%%; nothing was sent"
             except snippets.SnippetError:
                 raise
             except Exception as e:  # noqa: BLE001
