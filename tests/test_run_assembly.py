@@ -185,6 +185,20 @@ def test_mixed_pi_keeps_aliases_for_unreplaced_tools(tmp_path):
         assert registry.resolve("old_read") is None
 
 
+@pytest.mark.parametrize(("tools", "seen"), [
+    ("[pi_bash:eager, pi_edit:eager, fs_search:eager]", {"bash", "edit", "fs_search"}),
+    ("[pi_read:eager, pi_bash:eager, read:eager]", {"pi_read", "bash", "read"}),
+])
+def test_selected_pi_tools_take_pi_names_unless_taken(tmp_path, tools, seen):
+    _agent(tmp_path, "seat", f"tools: {tools}\n")
+    settled = run_assembly.settle(_cfg(tmp_path, save_session=False))
+    specs = tool_calls.aliased_tool_specs(settled.registry.lazy_surface(tmp_path).openai_specs(),
+                                          settled.registry.public_aliases)
+    assert {spec["function"]["name"] for spec in specs} == seen
+    if "bash" in seen:
+        assert settled.registry.resolve("bash").name == "pi_bash"
+
+
 def test_pi_bash_inherits_native_shell_argument_bans():
     error = policy.argument_refusal("pi_bash", {"command": "rm -rf /"}, {"shell": ["rm -rf"]})
     assert error

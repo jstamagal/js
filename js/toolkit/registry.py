@@ -169,7 +169,10 @@ class ToolRegistry:
     ) -> ToolRegistry:
         """The agent's surface: the tools its `noun:modifier` chain makes
         eager or lazy, with tools.yaml's tags and argument bans applied.
-        `warn` prints the one-line notice for entries that match no tool."""
+        `warn` prints the one-line notice for entries that match no tool.
+        A selected pi tool takes pi's own name (`pi_bash` is `bash`) when the
+        native tool it stands in for is not selected, unless `tool_aliases`
+        names it otherwise or another tool holds that name."""
         config = config if config is not None else policy.load_tools_config()
         chosen = policy.select(self.tools, entries or (), config, agent_id=agent_id, warn=warn)
         selected = tuple(tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy)
@@ -180,7 +183,8 @@ class ToolRegistry:
             mcp=chosen.mcp,
             unavailable_errors=dict(self.unavailable_errors),
             arg_bans=dict(config.bans),
-        ).with_public_aliases(tool_aliases or {}, strict=True)
+        ).with_public_aliases(tool_aliases or {}, strict=True).with_public_aliases(
+            {m.name: m.public_name for m in tool_suites.PI.members if m.replaces not in chosen.eager | chosen.lazy})
 
     def within(self, names: frozenset[str]) -> ToolRegistry:
         """This registry holding only the tools named in ``names``."""
