@@ -133,18 +133,21 @@ def _sync_telemetry_from_live_settings(cfg: Config, state: ReplState, telemetry:
         except OSError:
             pass
     telemetry.debug_log = debug_log
-    _sync_trace_sink(cfg, state.settings, telemetry)
+    _sync_trace_sink(cfg, state.settings, telemetry, state.debug_file)
     transcript_mod.sync_transcript_sink(cfg, state.settings, telemetry)
 
 
-def _sync_trace_sink(cfg: Config, live_settings: dict, telemetry: runtime.Telemetry) -> None:
-    """Attach/refresh ``telemetry.trace_sink`` for the always-on autolog. Reopens
-    only when the target path set changes, so a long REPL session keeps one open
-    handle; toggling ``REQUEST_LOG`` off closes it."""
+def _sync_trace_sink(cfg: Config, live_settings: dict, telemetry: runtime.Telemetry,
+                     debug_file: Path | None = None) -> None:
+    """Attach/refresh ``telemetry.trace_sink`` for the always-on autolog and any
+    --debug-file. Reopens only when the target path set changes, so a long REPL
+    session keeps one open handle; toggling ``REQUEST_LOG`` off closes the autolog."""
     desired: list[Path] = []
     autolog = debug_trace.debug_autolog_path(cfg, live_settings)
     if autolog is not None:
         desired.append(autolog)
+    if debug_file is not None:
+        desired.append(debug_file)
     old = telemetry.trace_sink
     if isinstance(old, debug_trace.DebugTraceSink) and old.paths == desired:
         return  # already open on exactly these targets
@@ -1366,6 +1369,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         tool_registry=settled.registry,
     )
     state.keymap = keymap
+    state.debug_file = Path(args.debug_file).expanduser() if args.debug_file else None
     # A resumed session's reasoning is this session's own choice.
     state.live_resume = resumed.layer
     if cut_off:

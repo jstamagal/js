@@ -28,6 +28,7 @@ from .toolkit import policy as tool_policy
 
 if TYPE_CHECKING:
     import re
+    from pathlib import Path
 
     from .agents_view import AgentsView
     from .keys import Keymap
@@ -82,6 +83,8 @@ class ReplState:
     repl_assembly: ReplAssembly | None = None
     mcp_host: MCPHost | None = None
     keymap: Keymap | None = None
+    # --debug-file: the request trace goes here too, beside the autolog.
+    debug_file: Path | None = None
     # The subagent windows, while the screen is up.
     windows: SubagentWindows | None = None
     # The agents view (`js.agents_view.AgentsView`), while the screen is up.
