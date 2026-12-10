@@ -59,14 +59,14 @@
   - `JS_HOME`
   - `JS_WORK`
 - Then API keys are **not** visible unless passed by name. When a command references a `$NAME` that js has but the child does not, the result carries `environment=filtered unset=NAME …`.
-- Under `-C`, `JAIL_ENV` applies on top in both modes.
+- Under `-C`, `JAIL_ENV` applies on top with `PARANOID_MODE off`; with it on, `JAIL_ENV` adds nothing.
 - With `SHELL_MANAGED_PATH` on (the default), `tools/bin` is put first on PATH.
 
 **Other process facts**
 - stdin is `/dev/null` and there is no tty, so prompts get end-of-file. Use `terminal_session` for interactive programs.
 - Every kill is logged to `KILL_LOG_FILE`, which defaults to `<home>/var/log/kill.log`, with the pids, the command and the call chain.
 - Under `js -C DIR` the command runs in bwrap:
-  - DIR is writable. The rest of `/` is read-only: the whole host `/` (`JAIL_ROOT full`), or only `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`, `/proc`, a minimal `/dev`, the private `/tmp`, an empty `/home` and `/run/user` and the resolver file (`JAIL_ROOT system`, the default for Qwen models through `MODEL_POLICY`).
+  - DIR is writable. The rest of `/` is read-only: the whole host `/` (`JAIL_ROOT full`), or only `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`, `/proc`, a minimal `/dev`, the private `/tmp`, an empty `/home` and `/run/user` and the resolver file (`JAIL_ROOT system`, the stock default).
   - Homes are tmpfs, except `JAIL_BIND` entries and PATH directories.
   - `JAIL_HIDE` paths (`~/.js`, `~/.ssh`, …) are empty.
   - `/tmp` is private, and the network stays on.
@@ -93,7 +93,7 @@ Parameters:
 
 Behaviour:
 - `start` runs `TERMINAL_SHELL_PROGRAM`, else `$SHELL`, as `-c command` with `TERM=xterm-256color`.
-- Outside the jail it inherits **all** of js's environment (`TERMINAL_ENVIRONMENT_INHERIT` on; off keeps it to `SHELL_ENV_KEEP`), and `tools/bin` is not prepended. In the jail it gets all of it too with `PARANOID_MODE off`, and only `SHELL_ENV_KEEP` with it on, plus `JAIL_ENV`; a session started under other jail settings or another `PARANOID_MODE` is stopped at its next call.
+- Outside the jail it inherits **all** of js's environment (`TERMINAL_ENVIRONMENT_INHERIT` on; off keeps it to `SHELL_ENV_KEEP`), and `tools/bin` is not prepended. In the jail it gets all of it too with `PARANOID_MODE off`, and only `SHELL_ENV_KEEP` with it on (`JAIL_ENV` added only with it off); a session started under other jail settings or another `PARANOID_MODE` is stopped at its next call.
 - `send` types `text` verbatim, then `keys`, a comma-separated list: `enter`, `tab`, `esc`, `up`, `ctrl-c`, `alt-x`, `f1`…`f12`, `comma`, ….
 - The result is JSON: `session`, `lines`, `cursor`, `still_running`, `lines_changed` and `exit_status`.
 

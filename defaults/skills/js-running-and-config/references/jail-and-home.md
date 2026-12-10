@@ -40,7 +40,7 @@ jail).
 `JAIL_ROOT` picks what a jailed command sees at `/`:
 
 - `full`: the host's `/`, read-only, with the rows below on top.
-- `system`: only the `JAIL_SYSTEM_DIRS` entries of `/` (stock `/usr`, `/bin`,
+- `system` (stock, every model): only the `JAIL_SYSTEM_DIRS` entries of `/` (stock `/usr`, `/bin`,
   `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/etc`, `/opt`, `/nix`;
   missing ones skipped, symlinks kept as symlinks), read-only, a fresh
   `/proc`, bwrap's minimal `/dev`, the private `/tmp`, `/home` and
@@ -49,12 +49,9 @@ jail).
   directories, `JAIL_BIND` and `/add` binds appear at their paths, with only
   the directories leading to them; `/srv`, `/mnt`, `/media`, `/var`, `/root`,
   `/sys`, `/boot` and every other entry of `/` do not exist.
-- `auto` (stock): the model's `MODEL_POLICY` `jail_root`, else `full`.
-  Stock `MODEL_POLICY` is `{"qwen": {"ban": ["generate"], "jail_root":
-  "system"}}`: a model whose id contains `qwen` (any case) gets `system`.
-  Each command reads its context's model, so a subagent follows the model it
-  runs; a kernel or terminal session started under another view is replaced.
-  An explicit `JAIL_ROOT` (jsrc, `JS_JAIL_ROOT`, `--extra`) beats the model.
+- `auto`: the model's `MODEL_POLICY` `jail_root`, else `full`. Each command
+  reads its context's model, so a subagent follows the model it runs; a
+  kernel or terminal session started under another view is replaced.
 
 ### Mount layout of each jailed command
 
@@ -89,9 +86,10 @@ Environment inside the shell tool: with `PARANOID_MODE off` (the default)
 all of js's environment, provider keys and `JS_JAIL` included, plus
 `JS_HOME`, `JS_WORK`. With `PARANOID_MODE on` only `SHELL_ENV_KEEP` (`PATH
 HOME USER LANG LC_ALL TERM PWD SHELL BEADS_ACTOR`), the `env` names, `JS_HOME`
-and `JS_WORK`; provider keys and `JS_JAIL` are not there. In both modes
-`JAIL_ENV {"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`
-passes a host variable in under another name. An unset or empty source
+and `JS_WORK`; provider keys and `JS_JAIL` are not there. With
+`PARANOID_MODE off`, `JAIL_ENV {"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`
+passes a host variable in under another name; with it on, `JAIL_ENV` adds
+nothing. An unset or empty source
 removes the destination from the child environment. `TMPDIR` is unset unless a
 `JAIL_BIND` entry covers `/tmp` read-only, in which case it points at the
 private tmp.

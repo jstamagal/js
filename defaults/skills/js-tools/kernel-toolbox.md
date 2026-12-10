@@ -13,7 +13,7 @@ Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `pyt
 - **One kernel per ToolContext**, which in practice means one per session. Each subagent gets its own kernel, shut down when its turn ends.
 - The kernel starts lazily on the first call. That result opens `kernel started (cwd …); the namespace is empty`.
 - Artifacts go under `<chat>/kernel/<stamp>-<hex>/`: figures, plus `kernel.log` holding the kernel's own stdout/stderr. The fallback is `<home>/tmp/kernel/`.
-- The kernel gets all of js's environment. Under `-C` it runs inside the jail with all of it too when `PARANOID_MODE` is off, only `SHELL_ENV_KEEP` when it is on, and `JAIL_ENV` on top. If the jail settings or `PARANOID_MODE` change, the jailed kernel is replaced and its state is lost.
+- The kernel gets all of js's environment. Under `-C` it runs inside the jail with all of it too when `PARANOID_MODE` is off, only `SHELL_ENV_KEEP` when it is on, and `JAIL_ENV` on top only when it is off. If the jail settings or `PARANOID_MODE` change, the jailed kernel is replaced and its state is lost.
 
 ### Parameters
 

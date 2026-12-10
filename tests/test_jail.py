@@ -327,12 +327,10 @@ def test_the_full_view_shows_the_host_root(jailed):
 
 
 @needs_bwrap
-def test_a_qwen_model_gets_the_system_view_by_default_and_others_the_full_one(jailed):
-    jailed.model = "Qwen/Qwen3.6-35B-A3B"
-    assert "var" not in _jail_root_listing(jailed)
-    jailed.model = "claude-opus-5-5"
-    assert "var" in _jail_root_listing(jailed)
-    jailed.model = "Qwen/Qwen3.6-35B-A3B"
+def test_every_model_gets_the_system_view_by_default_and_full_shows_the_host(jailed):
+    for model in ("Qwen/Qwen3.6-35B-A3B", "claude-opus-5-5"):
+        jailed.model = model
+        assert "var" not in _jail_root_listing(jailed)
     jailed.jail_root = "full"
     assert "var" in _jail_root_listing(jailed)
 
@@ -889,6 +887,20 @@ def test_jail_env_values_are_in_the_environment_and_not_on_the_command_line(jail
 
     assert env["HF_TOKEN"] == "the-weak-one"
     assert "the-weak-one" not in argv
+
+
+@needs_bwrap
+def test_paranoid_mode_gives_a_jailed_command_no_jail_env_variable(jailed, monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "the-operators-own")
+    monkeypatch.setenv("HF_READ_ONLY_TOKEN", "the-weak-one")
+    jailed.jail_env = (("HF_TOKEN", "HF_READ_ONLY_TOKEN"),)
+    jailed.paranoid_mode = "on"
+
+    code, result = run_shell('echo "token=${HF_TOKEN:-unset}"', jailed)
+
+    assert code == 0
+    assert "token=unset" in result
+    assert "the-weak-one" not in result and "the-operators-own" not in result
 
 
 def test_jail_env_setting_is_a_map_of_variable_names():

@@ -897,9 +897,9 @@ see `<dir>`, and it puts the tools in a jail:
   read-only, a fresh `/proc`, bwrap's minimal `/dev`, the private `/tmp`, an
   empty `/home` and `/run/user`, and the resolver file `/etc/resolv.conf`
   points to; no `/srv`, `/mnt`, `/media`, `/var`, `/root`, `/sys`, nor any
-  other entry of `/`. The stock `JAIL_ROOT auto` takes the model's
-  `MODEL_POLICY` `jail_root` (Qwen models: `system`), else `full`; a subagent
-  follows the model it runs, and an explicit `JAIL_ROOT` beats it. In both
+  other entry of `/`. The stock `JAIL_ROOT` is `system`, for every model.
+  `JAIL_ROOT auto` takes the model's `MODEL_POLICY` `jail_root`, else `full`;
+  a subagent follows the model it runs. In both
   views `/home`, your home, `/run/user`, network filesystems (NFS and the
   like), and any other mount that shows your home are empty. The `PATH` directories under them or
   under the host `/tmp` are bound back read-only, so the toolchains on `PATH`
@@ -907,7 +907,8 @@ see `<dir>`, and it puts the tools in a jail:
   are directories private to this js process, shared by its commands and
   removed when it exits. The network stays on. The command gets all of js's
   environment, provider keys included; with `PARANOID_MODE on` it gets only
-  the names in `SHELL_ENV_KEEP`. `JAIL_ENV` applies on top in both modes.
+  the names in `SHELL_ENV_KEEP`. `JAIL_ENV` applies on top with
+  `PARANOID_MODE off`; with it on, `JAIL_ENV` adds nothing.
 - No jailed command reaches a host daemon that would act for it outside the
   jail. Each runs in a Landlock domain (Landlock ABI 9 or later; without it
   `-C` refuses to start) that refuses connecting to the sockets of docker,
@@ -942,7 +943,8 @@ see `<dir>`, and it puts the tools in a jail:
   variable of js's environment: a JSON object, name in the jail to name on
   the host. With `{"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`, a read-only Hub token
   exported as `HF_READ_ONLY_TOKEN` is what jailed commands see as `HF_TOKEN`,
-  and your own `HF_TOKEN` stays out of the jail. The default is empty.
+  and your own `HF_TOKEN` stays out of the jail. With `PARANOID_MODE on` it
+  gives nothing. The default is empty.
 
 `-C` needs `bwrap` (bubblewrap). Without it, or when a startup self-test of the
 jail fails, js prints one line and exits; nothing runs unjailed. A missing or

@@ -1024,9 +1024,15 @@ def active() -> Jail | None:
     return ACTIVE if state is None else state.jail
 
 
-def apply_environment_map(env: dict[str, str], setting: object) -> None:
-    """Give each JAIL_ENV destination its host source's value in the child.
-    An unset or empty source removes the destination from the child."""
+def apply_environment_map(env: dict[str, str], source: object) -> None:
+    """Give each `JAIL_ENV` destination of ``source`` (a tool context, or the
+    record of a process started from one) its host source's value in the
+    child. An unset or empty source removes the destination from the child.
+    With PARANOID_MODE on nothing is given: the child keeps only the names
+    `SHELL_ENV_KEEP` lists."""
+    if paranoid.filters_environment(source):
+        return
+    setting = getattr(source, "jail_env", ())
     pairs = setting.items() if isinstance(setting, dict) else (setting or ())
     for name, source in pairs:
         value = os.environ.get(source)
@@ -1059,7 +1065,7 @@ def shape(source: object) -> tuple:
     return (tuple(getattr(source, "jail_bind", ()) or ()),
             tuple(hide) if hide is not None else None,
             kept,
-            tuple(getattr(source, "jail_env", ()) or ()),
+            tuple(getattr(source, "jail_env", ()) or ()) if kept is None else (),
             root_view(source))
 
 
@@ -1135,7 +1141,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     if jail is None:
         return list(argv)
     if env is not None and map_env:
-        apply_environment_map(env, getattr(context, "jail_env", ()))
+        apply_environment_map(env, context)
     path_value = (env if env is not None else os.environ).get("PATH", "")
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),

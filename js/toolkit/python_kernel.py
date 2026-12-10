@@ -237,12 +237,12 @@ class CellHandle:
 
 def _jailed_environment(session: KernelSession) -> dict[str, str] | None:
     """Under a jail, the environment ``session``'s kernel starts with: all of
-    js's with PARANOID_MODE off, else the names `SHELL_ENV_KEEP` lists, with
-    `JAIL_ENV` on top. Without a jail, None: the kernel gets js's own."""
+    js's with `JAIL_ENV` on top with PARANOID_MODE off, else only the names
+    `SHELL_ENV_KEEP` lists. Without a jail, None: the kernel gets js's own."""
     if jail.active() is None:
         return None
     env = paranoid.tool_environment(session, session.env_allow)
-    jail.apply_environment_map(env, session.jail_env)
+    jail.apply_environment_map(env, session)
     return env
 
 

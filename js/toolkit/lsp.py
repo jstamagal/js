@@ -584,7 +584,7 @@ def server_for(spec: ServerSpec, executable: str, root: Path, context: ToolConte
     jail = _jail.active()
     env = _server_env(context)
     if jail is not None:
-        _jail.apply_environment_map(env, context.jail_env)
+        _jail.apply_environment_map(env, context)
     configuration = context.lsp_configuration
     key = (spec, executable, str(root), tuple(sorted(env.items())),
            None if jail is None else str(jail.root),

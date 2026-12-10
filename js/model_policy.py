@@ -1,8 +1,9 @@
 """Per-model rules: the MODEL_POLICY setting.
 
-MODEL_POLICY is a JSON object. Each key is matched, ignoring case, as a
-substring of the model id; its value holds the rules for every model whose
-id contains it:
+MODEL_POLICY is a JSON object, stock empty: no model has rules unless the
+operator sets some. Each key is matched, ignoring case, as a substring of the
+model id; its value holds the rules for every model whose id contains it,
+for example:
 
     {"qwen": {"ban": ["generate"], "jail_root": "system"}}
 
