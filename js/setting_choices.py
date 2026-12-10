@@ -39,6 +39,8 @@ KERNEL_VERBOSITIES: tuple[str, ...] = ("quiet", "normal", "verbose")
 FRESH_DIR_MODES: tuple[str, ...] = ("off", "run", "benchmark")
 # How an Anthropic model returns adaptive thinking (its `thinking.display`).
 ANTHROPIC_THINKING_DISPLAYS: tuple[str, ...] = ("summarized", "omitted")
+# What the -C jail shows at / (JAIL_ROOT).
+JAIL_ROOTS: tuple[str, ...] = ("auto", "full", "system")
 # The levels of a *_DISPLAY setting.
 DISPLAY_LEVELS: tuple[str, ...] = ("0", "1", "2", "3")
 ON_OFF: tuple[str, ...] = ("on", "off")
@@ -226,6 +228,9 @@ _SETTINGS: dict[str, Callable[[], Choices]] = {
         "verbose": msgs.CHOICE_KERNEL_VERBOSE}),
     "BENCH_FRESH_DIR": lambda: Choices(FRESH_DIR_MODES, meanings={
         "off": msgs.CHOICE_BENCH_OFF, "run": msgs.CHOICE_BENCH_RUN, "benchmark": msgs.CHOICE_BENCH_BENCHMARK}),
+    "JAIL_ROOT": lambda: Choices(JAIL_ROOTS, meanings={
+        "auto": msgs.CHOICE_JAIL_ROOT_AUTO, "full": msgs.CHOICE_JAIL_ROOT_FULL,
+        "system": msgs.CHOICE_JAIL_ROOT_SYSTEM}),
     "ANTHROPIC_THINKING_DISPLAY": lambda: Choices(ANTHROPIC_THINKING_DISPLAYS),
     "ANTHROPIC_REQUIRED_EFFORT": _anthropic_effort,
     "PARANOID_MODE": _paranoid,

@@ -890,9 +890,18 @@ see `<dir>`, and it puts the tools in a jail:
 
 - Every tool that starts a process (`shell`, `kernel` and the toolbox on it,
   `terminal_session`, the wiki converters) runs under bubblewrap. `<dir>` is
-  bound read-write at its real path. The system is read-only. `/home`, your
-  home, `/run/user`, network filesystems (NFS and the like), and any other
-  mount that shows your home are empty. The `PATH` directories under them or
+  bound read-write at its real path. What else `/` shows is `JAIL_ROOT`:
+  `full` is the host's `/`, read-only; `system` is only the `JAIL_SYSTEM_DIRS`
+  entries of `/` (`/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`,
+  `/libx32`, `/etc`, `/opt`, `/nix`, those that exist, symlinks kept),
+  read-only, a fresh `/proc`, bwrap's minimal `/dev`, the private `/tmp`, an
+  empty `/home` and `/run/user`, and the resolver file `/etc/resolv.conf`
+  points to; no `/srv`, `/mnt`, `/media`, `/var`, `/root`, `/sys`, nor any
+  other entry of `/`. The stock `JAIL_ROOT auto` takes the model's
+  `MODEL_POLICY` `jail_root` (Qwen models: `system`), else `full`; a subagent
+  follows the model it runs, and an explicit `JAIL_ROOT` beats it. In both
+  views `/home`, your home, `/run/user`, network filesystems (NFS and the
+  like), and any other mount that shows your home are empty. The `PATH` directories under them or
   under the host `/tmp` are bound back read-only, so the toolchains on `PATH`
   run, and so is the interpreter the kernel starts. `/tmp` and `~/.js/tmp`
   are directories private to this js process, shared by its commands and

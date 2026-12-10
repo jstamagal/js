@@ -35,11 +35,32 @@ jail).
   tool results and PATH dirs. `read /etc/passwd` is refused while
   `shell cat /etc/passwd` works (the system is read-only, not hidden).
 
+### The root view: `JAIL_ROOT`
+
+`JAIL_ROOT` picks what a jailed command sees at `/`:
+
+- `full`: the host's `/`, read-only, with the rows below on top.
+- `system`: only the `JAIL_SYSTEM_DIRS` entries of `/` (stock `/usr`, `/bin`,
+  `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/etc`, `/opt`, `/nix`;
+  missing ones skipped, symlinks kept as symlinks), read-only, a fresh
+  `/proc`, bwrap's minimal `/dev`, the private `/tmp`, `/home` and
+  `/run/user` as empty tmpfs, and the file `/etc/resolv.conf` points to
+  (`/run/systemd/resolve/stub-resolv.conf` with systemd-resolved). DIR, PATH
+  directories, `JAIL_BIND` and `/add` binds appear at their paths, with only
+  the directories leading to them; `/srv`, `/mnt`, `/media`, `/var`, `/root`,
+  `/sys`, `/boot` and every other entry of `/` do not exist.
+- `auto` (stock): the model's `MODEL_POLICY` `jail_root`, else `full`.
+  Stock `MODEL_POLICY` is `{"qwen": {"ban": ["generate"], "jail_root":
+  "system"}}`: a model whose id contains `qwen` (any case) gets `system`.
+  Each command reads its context's model, so a subagent follows the model it
+  runs; a kernel or terminal session started under another view is replaced.
+  An explicit `JAIL_ROOT` (jsrc, `JS_JAIL_ROOT`, `--extra`) beats the model.
+
 ### Mount layout of each jailed command
 
 | Path | Inside the jail |
 |---|---|
-| `/` | read-only bind of the host (per entry when a network mount sits in `/`) |
+| `/` | `full`: read-only bind of the host (per entry when a network mount sits in `/`); `system`: only the `JAIL_SYSTEM_DIRS` entries, read-only |
 | DIR | read-write, at its real path |
 | `/tmp` | a **private** tmp for this js process, shared by its commands, deleted at exit |
 | `/home`, `/run/user`, the operator's home, every NFS/CIFS/sshfs mount | empty tmpfs (`JAIL_BASE_HIDDEN_DIRS`, `JAIL_HIDE_OPERATOR_HOME`, `JAIL_HIDE_NETWORK_FILESYSTEMS`) |

@@ -84,6 +84,10 @@ When you see "matched no tool":
 
 `models:` in agent.yaml and the `TOOL_PROFILES` jsrc setting (JSON) hold entries with these keys: `match` (a whole word of the model id), `mode` (`replace`|`prepend`), `tools`, `core`, `prompt`, `sampling` and `reasoning`. A `replace` profile keeps `tag:core` from tools.yaml if that tag exists, and otherwise `skill:eager`. A profile that leaves no tools is ignored with `Tool profile 'x' leaves no tools. Ignored.` Code: `js/model_profiles.py`.
 
+### Per-model bans: `MODEL_POLICY`
+
+`MODEL_POLICY` (jsrc JSON, stock `{"qwen": {"ban": ["generate"], "jail_root": "system"}}`) maps a part of the model id, matched ignoring case, to `ban` (tools) and `jail_root` (`full`|`system`, the `-C` root view while `JAIL_ROOT` is `auto`). Every matching key applies. A banned tool is dropped each turn for the model the turn runs (`ToolRegistry.runnable`): it is not offered, not in `tool_discovery`, whatever agent.yaml, a profile or `--tools` says, and a call gets `ERROR: generate is banned for model … by MODEL_POLICY …`. A banned tool that is a `js <command>` (`generate`) is also refused as a shell or pi_bash command: `js generate`, `/path/to/js --home X generate`, after `;`, `&&`, `|`. It is a tripwire, not a wall: `bash -c "js generate"` or `python -m js generate` are not parsed. Subagents and kernel `tools.*` calls follow the model they run on. Code: `js/model_policy.py`.
+
 ### Aliases
 
 - `aliases:` in agent.yaml is strict: names must match `[a-zA-Z0-9_-]{1,64}`, and a conflict is an error.

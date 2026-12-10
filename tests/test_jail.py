@@ -288,6 +288,122 @@ def test_tmp_on_path_keeps_the_private_tmp(jailed, monkeypatch):
     assert "WROTE" in result
 
 
+SYSTEM_SHOWN = {"usr", "bin", "sbin", "lib", "lib32", "lib64", "libx32", "etc", "opt", "nix",
+                "proc", "dev", "tmp", "home", "run"}
+
+
+@pytest.fixture
+def system_view(jailed):
+    """The jailed context seeing the `system` view of /."""
+    jailed.jail_root = "system"
+    return jailed
+
+
+def _jail_root_listing(context: ToolContext) -> set[str]:
+    code, result = run_shell("ls -A /", context)
+    assert code == 0, result
+    return set(result.split("--- stdout ---\n", 1)[1].split())
+
+
+@needs_bwrap
+def test_the_system_view_shows_only_the_system_entries_of_root(system_view):
+    shown = _jail_root_listing(system_view)
+
+    assert shown <= SYSTEM_SHOWN
+    assert "usr" in shown and "etc" in shown and "proc" in shown
+    for name in set(os.listdir("/")) - SYSTEM_SHOWN:
+        assert name not in shown
+    code, result = run_shell("ls /var /srv /mnt /media /root /sys 2>&1; ls -A /run", system_view)
+    assert "No such file" in result
+    assert set(result.split("--- stdout ---\n", 1)[1].split()) & {"docker.sock", "docker", "dbus"} == set()
+
+
+@needs_bwrap
+def test_the_full_view_shows_the_host_root(jailed):
+    jailed.jail_root = "full"
+    shown = _jail_root_listing(jailed)
+
+    assert set(os.listdir("/")) <= shown
+
+
+@needs_bwrap
+def test_a_qwen_model_gets_the_system_view_by_default_and_others_the_full_one(jailed):
+    jailed.model = "Qwen/Qwen3.6-35B-A3B"
+    assert "var" not in _jail_root_listing(jailed)
+    jailed.model = "claude-opus-5-5"
+    assert "var" in _jail_root_listing(jailed)
+    jailed.model = "Qwen/Qwen3.6-35B-A3B"
+    jailed.jail_root = "full"
+    assert "var" in _jail_root_listing(jailed)
+
+
+@needs_bwrap
+def test_the_system_view_keeps_dir_writable_and_programs_running(system_view):
+    root = system_view.cwd
+    git = shutil.which("git")
+    code, result = run_shell(
+        f"echo made > {root}/made.txt && /usr/bin/env true && python3 -c 'print(6 * 7)'"
+        + (f" && {git} init -q {root}/repo && {git} -C {root}/repo status --short && echo GIT-OK" if git else ""),
+        system_view)
+
+    assert code == 0, result
+    assert (root / "made.txt").read_text() == "made\n"
+    assert "42" in result
+    if git:
+        assert "GIT-OK" in result
+
+
+@needs_bwrap
+def test_the_system_view_shows_a_jail_bind_under_a_tree_it_leaves_out(system_view):
+    holder = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="js-jail-bind-"))
+    try:
+        (holder / "data.txt").write_text("bound-under-var")
+        code, result = run_shell(f"cat {holder}/data.txt", system_view)
+        assert code != 0
+
+        system_view.jail_bind = (str(holder),)
+        code, result = run_shell(f"cat {holder}/data.txt; ls /var; ls /var/tmp", system_view)
+        assert "bound-under-var" in result
+        listed = result.split("--- stdout ---\n", 1)[1].split()
+        assert "lib" not in listed and "cache" not in listed
+
+        system_view.jail_bind = (f"{holder}:rw",)
+        code, _ = run_shell(f"touch {holder}/new", system_view)
+        assert code == 0 and (holder / "new").exists()
+    finally:
+        shutil.rmtree(holder, ignore_errors=True)
+
+
+@needs_bwrap
+def test_the_system_view_reads_the_resolver_file(system_view):
+    if not os.access("/etc/resolv.conf", os.R_OK):
+        pytest.skip("no readable /etc/resolv.conf on this host")
+    code, result = run_shell("cat /etc/resolv.conf > /dev/null && echo RESOLV-OK", system_view)
+
+    assert code == 0 and "RESOLV-OK" in result, result
+
+
+@needs_bwrap
+@pytest.mark.parametrize("view", ["full", "system"])
+def test_network_stays_on_in_both_views(jailed, tmp_path, view):
+    jailed.jail_root = view
+    served = tmp_path / "served-view"
+    served.mkdir()
+    (served / "page.txt").write_text("served-over-http")
+    handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=str(served), **k)  # noqa: E731
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/page.txt"
+    try:
+        code, result = run_shell(
+            f"python3 -c \"import urllib.request; print(urllib.request.urlopen('{url}').read().decode())\"", jailed)
+    finally:
+        server.shutdown()
+
+    assert code == 0, result
+    assert "served-over-http" in result
+
+
 @needs_bwrap
 def test_network_stays_on(jailed, tmp_path):
     client = shutil.which("curl")

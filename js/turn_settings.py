@@ -103,6 +103,18 @@ def paths(raw: Any) -> Any:
     return INVALID
 
 
+def model_policy(raw: Any) -> Any:
+    """A MODEL_POLICY object (js/model_policy.py); null is no rules."""
+    if raw is None:
+        return {}
+    from . import model_policy as _model_policy
+
+    try:
+        return _model_policy.parse(raw)
+    except ValueError:
+        return INVALID
+
+
 def variable_map(raw: Any) -> Any:
     """A JSON object of environment-variable names to environment-variable
     names, as a sorted tuple of pairs; null is none."""
@@ -163,6 +175,9 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("jail_hide_network_filesystems", "JAIL_HIDE_NETWORK_FILESYSTEMS", flag, on_context=True),
     TurnSetting("jail_hide_operator_home", "JAIL_HIDE_OPERATOR_HOME", flag, on_context=True),
     TurnSetting("jail_base_hidden_dirs", "JAIL_BASE_HIDDEN_DIRS", paths, on_context=True),
+    TurnSetting("jail_root", "JAIL_ROOT", choice("JAIL_ROOT"), on_context=True),
+    TurnSetting("jail_system_dirs", "JAIL_SYSTEM_DIRS", paths, on_context=True),
+    TurnSetting("model_policy", "MODEL_POLICY", model_policy, on_context=True),
     TurnSetting("hook_shell_program", "HOOK_SHELL_PROGRAM", text),
     TurnSetting("swarm_spawn_max", "SWARM_SPAWN_MAX", integer),
     TurnSetting("session_text_auto_refresh", "SESSION_TEXT_AUTO_REFRESH", flag),

@@ -272,6 +272,7 @@ class KernelSession:
     jail_bind: tuple[str, ...] = ()
     jail_hide: tuple[str, ...] | None = None
     jail_env: tuple[tuple[str, str], ...] = ()
+    jail_root: str = "full"   # the root view (`jail.root_view`) of the context that started it
     env_allow: tuple[str, ...] = ()
     paranoid_mode: str = "off"
     launch_env: dict[str, str] | None = field(default=None, init=False, repr=False)
@@ -485,6 +486,7 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
                             jail_bind=tuple(getattr(context, "jail_bind", ()) or ()),
                             jail_hide=getattr(context, "jail_hide", None),
                             jail_env=tuple(getattr(context, "jail_env", ()) or ()),
+                            jail_root=jail.root_view(context),
                             env_allow=tuple(getattr(context, "shell_env_allow", ()) or ()),
                             paranoid_mode=paranoid.read(getattr(context, "paranoid_mode", None)),
                             replaced=replaced)

@@ -173,6 +173,7 @@ set SUBAGENT_MODEL_LOCK off
 # --- tools ---
 set -TOOL_ALIASES
 set -TOOL_PROFILES
+set MODEL_POLICY {"qwen": {"ban": ["generate"], "jail_root": "system"}}
 set HTTP_USER_AGENT js-agent/0.1
 set JEV_MODEL jev-latest
 set SKILLS_DISABLED []
@@ -442,6 +443,10 @@ set SWARM_SPAWN_MAX 8
 set HOOK_SHELL_PROGRAM ""
 
 set JAIL_BASE_HIDDEN_DIRS ["/home", "/run/user"]
+
+set JAIL_ROOT auto
+
+set JAIL_SYSTEM_DIRS ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix"]
 
 set JAIL_HIDE_OPERATOR_HOME on
 

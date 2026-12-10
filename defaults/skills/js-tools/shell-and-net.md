@@ -66,7 +66,7 @@
 - stdin is `/dev/null` and there is no tty, so prompts get end-of-file. Use `terminal_session` for interactive programs.
 - Every kill is logged to `KILL_LOG_FILE`, which defaults to `<home>/var/log/kill.log`, with the pids, the command and the call chain.
 - Under `js -C DIR` the command runs in bwrap:
-  - DIR is writable and the rest of the system is read-only.
+  - DIR is writable. The rest of `/` is read-only: the whole host `/` (`JAIL_ROOT full`), or only `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`, `/proc`, a minimal `/dev`, the private `/tmp`, an empty `/home` and `/run/user` and the resolver file (`JAIL_ROOT system`, the default for Qwen models through `MODEL_POLICY`).
   - Homes are tmpfs, except `JAIL_BIND` entries and PATH directories.
   - `JAIL_HIDE` paths (`~/.js`, `~/.ssh`, …) are empty.
   - `/tmp` is private, and the network stays on.

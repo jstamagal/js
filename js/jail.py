@@ -4,7 +4,10 @@ The jail keeps the agent's tools, and the model driving them, inside DIR.
 Under `-C`:
 
 - every command a tool starts (shell, kernel, terminal, wiki converters) runs
-  under bubblewrap. The system is read-only. `/home` and the operator's home
+  under bubblewrap. The system is read-only: the host's whole / in the `full`
+  root view, only the `JAIL_SYSTEM_DIRS` entries of / (with a fresh /proc) in
+  the `system` view (`JAIL_ROOT`, by default the model's `MODEL_POLICY`
+  jail_root, `root_view`). `/home` and the operator's home
   are empty tmpfs mounts, and so is `/run/user`. A network filesystem
   mount shows as an empty directory: its parent gets the tmpfs and the
   parent's other entries are bound back, so nothing is mounted on the
@@ -50,7 +53,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import messages as msgs, paranoid, paths, settings, settings as _settings
+from . import messages as msgs, model_policy, paranoid, paths, settings, settings as _settings
 
 # Filesystem types whose mounts are hidden in the jail. `find /` over an NFS
 # home is the sweep the jail exists to stop.
@@ -319,11 +322,44 @@ def _binds_whole_root(network: set[Path]) -> bool:
     return not any(point.parent == Path("/") for point in network)
 
 
-def _root_args(network: set[Path]) -> list[str]:
-    """bwrap arguments for the jail's /: the host / bound read-only, or, with
-    a network mount directly in /, each other entry of / bound one by one on
-    bwrap's own root (made read-only at the end) and the mount an empty
-    directory. Read from /'s own listing; no network mount is looked into."""
+def system_dirs() -> list[Path]:
+    """The entries of / the system view shows (`JAIL_SYSTEM_DIRS`)."""
+    return [Path(value) for value in _settings.live_value("JAIL_SYSTEM_DIRS") or ()]
+
+
+def unshown_roots(view: str) -> list[Path]:
+    """The entries of the host's / that the jail's / leaves out: none in the
+    `full` view; in the `system` view every one `JAIL_SYSTEM_DIRS` does not
+    name. Read from /'s own listing, nothing statted."""
+    if view != "system":
+        return []
+    shown = set(system_dirs())
+    try:
+        names = os.listdir("/")
+    except OSError:
+        return []
+    return [Path("/", name) for name in sorted(names) if Path("/", name) not in shown]
+
+
+def _root_args(network: set[Path], view: str = "full") -> list[str]:
+    """bwrap arguments for the jail's /, on bwrap's own root (made read-only
+    at the end) unless the host / is bound whole.
+
+    `full`: the host / bound read-only, or, with a network mount directly in
+    /, each other entry of / bound one by one and the mount an empty
+    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries, a symlink as
+    the same symlink, and a fresh /proc. Read from /'s own listing; no
+    network mount is looked into."""
+    if view == "system":
+        out = []
+        for path in system_dirs():
+            if path in network:
+                out += ["--dir", str(path)]
+            elif path.is_symlink():
+                out += ["--symlink", os.readlink(path), str(path)]
+            else:
+                out += ["--ro-bind-try", str(path), str(path)]
+        return [*out, "--proc", "/proc"]
     if _binds_whole_root(network):
         return ["--ro-bind", "/", "/"]
     out: list[str] = []
@@ -684,8 +720,9 @@ class Jail:
     def argv(self, argv: list[str], *, cwd: Path | str | None = None, env_path: str = "",
              setting: object = (), extra_ro: tuple[Path, ...] = (),
              extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-             hide: object = None) -> list[str]:
-        """``argv`` wrapped to run in the jail.
+             hide: object = None, view: str = "full") -> list[str]:
+        """``argv`` wrapped to run in the jail, whose / is ``view``
+        (`JAIL_ROOT`: `full` or `system`, `_root_args`).
 
         ``env_path`` is the PATH the command runs with; its directories under a
         hidden tree or the host /tmp are bound back read-only. ``extra_ro``/``extra_rw`` bind
@@ -700,17 +737,23 @@ class Jail:
         js_tmp.mkdir(parents=True, exist_ok=True)
         network = (_network_mount_points(_mounts())
                    if _settings.live_value("JAIL_HIDE_NETWORK_FILESYSTEMS") else set())
+        # The entries of / the view leaves out are out of the jail like a
+        # hidden tree, but get no tmpfs: nothing shows where they were.
+        unshown = unshown_roots(view)
         out = [self.bwrap, "--die-with-parent", "--unshare-ipc", "--unshare-uts",
-               "--unshare-cgroup-try", *_root_args(network), "--dev", "/dev"]
+               "--unshare-cgroup-try", *_root_args(network, view), "--dev", "/dev"]
         out += ["--bind", str(self.tmp), "/tmp"]
         # The host /tmp is replaced whole by the private one: a network mount
         # under it is already out of the jail.
-        masked = [*(root for root in hidden if root not in network), Path("/tmp")]
+        masked = [*(root for root in hidden if root not in network), Path("/tmp"), *unshown]
         out += _mask_network_mounts(network, masked)
         # A home on a network mount still gets its writable tmpfs: the mask
         # above already covers the mount, so the tmpfs lands on the cover.
+        # The homes get theirs in every view: programs write their dotfiles there.
         homes = {Path("/home"), *operator_homes(), Path("/run/user")}
         for root in hidden:
+            if root not in homes and any(_under(root, gone) for gone in unshown):
+                continue
             if root not in network or (root in homes and not _under(root, Path("/tmp"))):
                 out += ["--tmpfs", str(root)]
         out += ["--bind", str(self.js_tmp), str(js_tmp),
@@ -725,6 +768,9 @@ class Jail:
         implicit += _results_binds()
         implicit += [Bind(p, False) for p in _toolchain_homes(home)]
         implicit += [Bind(p, False) for extra in extra_ro for p in reach(Path(extra))]
+        if unshown:
+            # The resolver file /etc/resolv.conf names (systemd-resolved keeps it in /run).
+            implicit += [Bind(p, False) for p in reach(Path("/etc/resolv.conf"))]
         # What a JAIL_HIDE path may not cover: js's own binds (spilled tool
         # results, this command's kernel paths), never DIR, a JAIL_BIND or
         # /add entry, or a PATH directory.
@@ -734,13 +780,13 @@ class Jail:
         # The host /tmp is replaced by the private one, so a path under it is
         # as unreachable as one in a hidden tree and is bound back. A replaced
         # root itself on PATH is not bound back: it would cover its replacement.
-        replaced = [*hidden, Path("/tmp")]
+        replaced = [*hidden, Path("/tmp"), *unshown]
         implicit = [b for b in implicit
                     if any(_under(b.path, h) and b.path != h for h in replaced)
                     and not covered(b.path)]
         # Outer paths first, so a bind inside another lands on top of it.
         binds = sorted(dict.fromkeys([*implicit, *explicit]), key=lambda b: len(b.path.parts))
-        plan, placeholders = self._mount_plan(hide, binds, candidates, [*hidden, Path("/tmp")], network)
+        plan, placeholders = self._mount_plan(hide, binds, candidates, replaced, network, unshown)
         out += plan
         # The selected profile's private tmp and the private directory go on
         # top of DIR, the binds and the blanks.
@@ -754,7 +800,7 @@ class Jail:
         self.tmp_covered = bool(over_tmp) and not max(over_tmp, key=lambda b: len(real_path(b.path).parts)).rw
         if self.tmp_covered:
             out += ["--setenv", "TMPDIR", str(self.tmp)]
-        if not _binds_whole_root(network):
+        if view == "system" or not _binds_whole_root(network):
             out += ["--remount-ro", "/"]
         if cwd is not None:
             out += ["--chdir", str(cwd)]
@@ -780,7 +826,8 @@ class Jail:
         return [str(p) for p in dict.fromkeys(deny)], [str(p) for p in dict.fromkeys(allow)]
 
     def _mount_plan(self, hide: object, binds: list[Bind], candidates: list[Bind],
-                    replaced: list[Path], network: set[Path] = frozenset()) -> tuple[list[str], list[Path]]:
+                    replaced: list[Path], network: set[Path] = frozenset(),
+                    unshown: list[Path] = ()) -> tuple[list[str], list[Path]]:
         """bwrap arguments for the binds and the `JAIL_HIDE` blanks, in one
         order: outer paths first, so a writable bind (DIR, a :rw entry) inside
         a blanked or covered tree is mounted again on top and keeps its mode.
@@ -799,7 +846,9 @@ class Jail:
         writable bind: each is bound whole, writable, on top of the cover. A
         hidden path inside a network mount the jail leaves out needs nothing,
         and no network mount is a source or target of a rebuilt parent. Then
-        the jail's own directories inside a blank are bound back.
+        the jail's own directories inside a blank are bound back. A hidden
+        entry of / that the view leaves out (``unshown``) needs nothing either,
+        unless a bind shows it.
 
         Returns the arguments and the jail paths of the covered parents."""
         hides = [h for h in self.hides(hide)]
@@ -841,6 +890,8 @@ class Jail:
                 if area(hidden) is not None and os.path.lexists(hidden):
                     for at, _writable in views(hidden):
                         direct.append(at)
+                continue
+            if hidden in unshown and area(hidden) is None:
                 continue
             exists = os.path.lexists(hidden)
             parent = hidden.parent
@@ -985,11 +1036,19 @@ def apply_environment_map(env: dict[str, str], setting: object) -> None:
             env.pop(name, None)
 
 
+def root_view(source: object) -> str:
+    """The jail's root view for ``source``, a tool context or a jailed
+    process's record: its `JAIL_ROOT`, or with `auto` its model's
+    `MODEL_POLICY` jail_root, else `full`."""
+    return model_policy.jail_root(getattr(source, "jail_root", "auto"), getattr(source, "model", ""),
+                                  getattr(source, "model_policy", None))
+
+
 def shape(source: object) -> tuple:
     """The settings a long-running jailed process (a kernel, a terminal
     session) is built from, as its record or a tool context holds them:
     JAIL_BIND, JAIL_HIDE, the kept environment (None for all of it, with
-    PARANOID_MODE off) and JAIL_ENV. A process started under another shape
+    PARANOID_MODE off), JAIL_ENV and the root view. A process started under another shape
     than the context's now must not run anything more. Without a jail there
     is nothing they shape."""
     if active() is None:
@@ -1000,7 +1059,8 @@ def shape(source: object) -> tuple:
     return (tuple(getattr(source, "jail_bind", ()) or ()),
             tuple(hide) if hide is not None else None,
             kept,
-            tuple(getattr(source, "jail_env", ()) or ()))
+            tuple(getattr(source, "jail_env", ()) or ()),
+            root_view(source))
 
 
 def shown(text: str) -> str:
@@ -1068,7 +1128,8 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     ``env`` is the environment the command gets; its PATH decides which PATH
     directories are bound back, and under a jail it is given the context's
     `JAIL_ENV` variables. ``context`` is the ToolContext whose `JAIL_BIND`,
-    `JAIL_HIDE` and `JAIL_ENV` apply. Callers with a resolved environment
+    `JAIL_HIDE` and `JAIL_ENV` apply, and whose `JAIL_ROOT` and model decide
+    the root view (`root_view`). Callers with a resolved environment
     snapshot pass ``map_env=False``."""
     jail = active()
     if jail is None:
@@ -1079,7 +1140,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),
                      extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint,
-                     hide=getattr(context, "jail_hide", None))
+                     hide=getattr(context, "jail_hide", None), view=root_view(context))
 
 
 def private_root() -> Path:

@@ -33,10 +33,12 @@ poll before assuming a long build or test run has failed.
   operator has turned on `PARANOID_MODE`, it gets only the names in
   `SHELL_ENV_KEEP` and in `env`, and an `environment=filtered` line names a
   variable the command used that was left out.
-- When js runs with `-C DIR`, the command runs in a jail: DIR is writable, the
-  system is read-only, the home directory is empty except the tool directories
-  on PATH and the paths the operator bound, `/tmp` is private, and the network
-  is on.
+- When js runs with `-C DIR`, the command runs in a jail: DIR is writable,
+  `/tmp` is private, the home directory is empty except the tool directories
+  on PATH and the paths the operator bound, and the network is on. The rest is
+  read-only: either the host's whole `/`, or, for some models, only `/usr`,
+  `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`, `/proc` and a minimal
+  `/dev`, plus the operator's bound paths. `ls /` shows which.
 {{#if fs_search}}
 - Search with `fs_search`, not `grep`, `rg`, or `find`.
   Directory-only discovery: use `shell` with `fd --type d`.

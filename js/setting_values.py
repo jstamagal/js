@@ -207,6 +207,19 @@ def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
             error = _validate_alias_profiles(value)
             if error is not None:
                 return None, error
+        if spec.key == "MODEL_POLICY":
+            from . import model_policy
+
+            try:
+                model_policy.parse(value)
+            except ValueError as exc:
+                return None, str(exc)
+        if spec.key == "JAIL_SYSTEM_DIRS":
+            if not isinstance(value, list) or any(
+                not isinstance(item, str) or not item.startswith("/") or item.count("/") != 1 or item == "/"
+                for item in value
+            ):
+                return None, msgs.JAIL_SYSTEM_DIRS_ENTRIES.said()
         if spec.key == "TOOL_PROFILES":
             from . import model_profiles
 

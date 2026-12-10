@@ -566,6 +566,16 @@ TOOL_ALIASES
     Model-facing tool-name alias profiles: list of {match:string|[...],
     aliases:{...}}.
 
+MODEL_POLICY
+    Rules for models by id: a JSON object whose keys match, ignoring case,
+    any part of the model id. "ban" lists tools the model never gets: they
+    are off its tools and out of tool_discovery, a call to one is refused,
+    and a banned tool that is a js command, such as generate, is refused as
+    a shell command too. "jail_root", full or system, is the model's
+    JAIL_ROOT while JAIL_ROOT is auto. Every matching key applies; bans add up. Stock:
+    {"qwen": {"ban": ["generate"], "jail_root": "system"}}. Subagents follow
+    the model they run.
+
 HTTP_USER_AGENT
     User-Agent header fetch and the web-search backends send when a call
     names none.
@@ -1098,6 +1108,20 @@ TOOL_INSTALLER_USER_AGENT
 
 JAIL_BASE_HIDDEN_DIRS
     Directories the -C jail always hides.
+
+JAIL_ROOT
+    What a command in the -C jail sees at /. full: the host's / read-only,
+    with the hidden directories, DIR, the private /tmp and the binds on top.
+    system: only the JAIL_SYSTEM_DIRS entries of the host's / read-only, a
+    fresh /proc, a minimal /dev, the private /tmp, an empty /home and
+    /run/user, the DNS resolver file /etc/resolv.conf points to, DIR, the
+    PATH directories, JAIL_BIND entries and /add binds; nothing else of the
+    host: no /srv, /mnt, /media, /var, /root or /sys. auto: the model's
+    MODEL_POLICY jail_root, else full; a subagent follows its own model.
+
+JAIL_SYSTEM_DIRS
+    Entries of / that the -C jail shows when JAIL_ROOT is system, read-only;
+    a symlink shows as the same symlink, a missing entry is skipped.
 
 JAIL_HIDE_OPERATOR_HOME
     on: the -C jail hides your home directory.

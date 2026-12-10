@@ -12,7 +12,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
-from .. import messages as msgs, output, paths, snippets
+from .. import messages as msgs, model_policy, output, paths, snippets
 from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_skill
 from . import (
     browser,
@@ -73,6 +73,9 @@ class ToolRegistry:
     public_aliases: dict[str, str] = field(default_factory=dict)
     # Whether MCP servers reach this surface (`policy.mcp_allowed`).
     mcp: bool = True
+    # The tools the model's MODEL_POLICY bans, and that model (`runnable`).
+    model_bans: frozenset[str] = frozenset()
+    model: str = ""
 
     def resolve(self, name: str) -> Tool | None:
         trimmed = str(name).strip()
@@ -96,12 +99,18 @@ class ToolRegistry:
         }
         return found.pop() if len(found) == 1 else ""
 
-    def runnable(self, context: Any) -> tuple[ToolRegistry, dict[str, str]]:
+    def runnable(self, context: Any, model: str = "") -> tuple[ToolRegistry, dict[str, str]]:
         """This registry without the tools that cannot run for ``context``,
         and the ERROR line a call to each of them gets: `kernel` without its
-        packages, a keyed search tool without its API key."""
+        packages, a keyed search tool without its API key, a tool the
+        context's MODEL_POLICY bans for ``model``."""
+        bans = model_policy.rules(model, getattr(context, "model_policy", None)).bans
         left_out: dict[str, str] = {}
         for tool in self.tools:
+            if tool.name.lower() in bans:
+                left_out[tool.name] = (f"ERROR: {tool.name} is banned for model {model} by MODEL_POLICY, "
+                                       "so it is not on this agent's tools.")
+                continue
             if tool.name == "kernel":
                 problem = python_kernel.missing_dependencies()
                 if problem:
@@ -110,12 +119,14 @@ class ToolRegistry:
             setting = web_search.missing_api_key(tool.name, context)
             if setting is not None:
                 left_out[tool.name] = f"ERROR: {tool.name} needs {setting}, which is not set, so it is not on this agent's tools."
-        if not left_out:
+        if not left_out and not bans:
             return self, left_out
         return replace(
             self,
             tools=tuple(tool for tool in self.tools if tool.name not in left_out),
             unavailable_errors={**self.unavailable_errors, **left_out},
+            model_bans=bans,
+            model=model,
         ), left_out
 
     def unavailable_error(self, name: str) -> str:
@@ -216,7 +227,8 @@ class ToolRegistry:
         return replace(self.aliased(aliases), public_aliases=aliases)
 
     def argument_refusal(self, name: str, args: Any) -> str | None:
-        return policy.argument_refusal(name, args, self.arg_bans)
+        return (policy.argument_refusal(name, args, self.arg_bans)
+                or model_policy.command_refusal(name, args, self.model_bans, self.model))
 
     def aliased(self, profile: dict[str, str] | None) -> ToolRegistry:
         """Return a registry that also resolves model-facing aliases back to
@@ -349,6 +361,8 @@ class TurnToolSurface:
             unavailable_errors=unavailable,
             arg_bans=self.allowed.arg_bans,
             public_aliases=self.public_aliases,
+            model_bans=self.allowed.model_bans,
+            model=self.allowed.model,
         )
 
     @property

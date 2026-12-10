@@ -688,7 +688,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         # A tool that cannot run here is left off the surface the model sees,
         # judged by this turn's settings (a keyed search tool by its API key).
         _turn_settings.install(active_context, cfg)
-        runnable_registry, left_out = base_registry.runnable(active_context)
+        runnable_registry, left_out = base_registry.runnable(active_context, model)
         for name, reason in left_out.items():
             telemetry.event("tool_unpublished", tool=name, reason=reason)
         active_registry = runnable_registry.lazy_surface(
