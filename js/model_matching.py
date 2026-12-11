@@ -162,3 +162,81 @@ def match_routed(request: str, rows: tuple[Any, ...]) -> tuple[Any | None, str]:
         return None, method
     row = _select(pool, requested)
     return row, (method if any(row is seen for seen in exact) else "family-release")
+
+
+# Words a finetuner or a quantizer puts after the base model's name. From the
+# first of them on, the name labels the derivative, not the model:
+# `qwen4-35b-a3b-unbound-iqr-v4-df2` is qwen4-35b-a3b, `Qwen3.6-35B-A3B-UD-Q4_K_XL`
+# is qwen3.6-35b-a3b.
+_DERIVATIVE = {
+    "unbound", "abliterated", "uncensored", "heretic", "derestricted",
+    "decensored", "jailbroken", "unfiltered", "ablated",
+}
+_PACKAGING = re.compile(
+    r"(gguf|ggml|awq|gptq|exl\d|mlx|hqq|bnb|eetq|marlin|dwq|qat|ud|iqr|nvfp4|mxfp4|"
+    r"bf16|fp\d+|f\d+|int\d+|q\d+|iq\d+[a-z]*|hi\d+|w\d+a\d+|\d+bit)"
+)
+# Tuning labels a catalog id may or may not carry: dropped when the name
+# without them is what the catalog knows.
+_TUNING = {"instruct", "it", "chat", "hf"}
+
+
+def _base_names(request: str) -> list[str]:
+    """``request`` cut back to the model it derives from: everything from the
+    first finetune or quantization word on dropped, then also the tuning words.
+    A `:tag` (ollama spelling) reads as one more `-` word."""
+    words = name_key(request).replace("-latest", "").replace(":", "-").split("-")
+    for index, word in enumerate(words):
+        if word in _DERIVATIVE or _PACKAGING.fullmatch(word):
+            words = words[:index]
+            break
+    names = ["-".join(words)]
+    plain = [word for word in words if word not in _TUNING]
+    if plain != words:
+        names.append("-".join(plain))
+    return [name for name in names if name]
+
+
+def _extending_family(stem: str, keys: set[str]) -> str | None:
+    """The one catalog name that extends ``stem`` at a `-` boundary, as
+    `qwen4-35b-a3b` extends `qwen4-35b`: the shortest such name, when every
+    other one extends it in turn (its own `-fast`, `:tee`, `-abliterated`
+    rows). Two names that do not extend each other (`llama-4-scout`,
+    `llama-4-maverick` for `llama-4`) are two models: None. So is a name whose
+    next word is a variant (`foo-7b-coder` is not `foo-7b`)."""
+    if not any(char.isdigit() for char in stem):
+        return None
+    longer = sorted((key for key in keys if key.startswith(stem + "-")), key=len)
+    if not longer:
+        return None
+    base = longer[0]
+    if base[len(stem) + 1:].split("-", 1)[0] in _VARIANTS:
+        return None
+    if all(key == base or key.startswith((base + "-", base + ":")) for key in longer):
+        return base
+    return None
+
+
+def match_family(request: str, rows: tuple[Any, ...]) -> tuple[Any | None, str]:
+    """Catalog row for a name `match_routed` does not know, by the model it
+    derives from (`derived`) or the one family it is short for (`family-extension`).
+
+    For what a model can take (image input), not for its limits: a finetune
+    or a quantization keeps the base model's modalities, while its served
+    window is its own. The name is cut back by `_base_names`
+    (`qwen4-35b-unbound` -> `qwen4-35b`); a cut name the catalog has answers
+    through `match_routed`, else the one catalog family that extends it
+    (`qwen4-35b` -> `qwen4-35b-a3b`). Ambiguous or unknown: None.
+    """
+    keys = {name_key(row.model_id) for row in rows}
+    for stem in _base_names(request):
+        if stem != name_key(request) and stem in keys:
+            row, _method = match_routed(stem, rows)
+            if row is not None:
+                return row, "derived"
+        base = _extending_family(stem, keys)
+        if base is not None:
+            row, _method = match_routed(base, rows)
+            if row is not None:
+                return row, "family-extension"
+    return None, "family-extension"

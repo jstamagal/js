@@ -238,7 +238,8 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
         cfg, model=request.model, provider_id=request.provider_id,
         provider_base_url=request.base_url, provider_api_key=request.api_key,
         reasoning_effort=request.effort, max_output_tokens=request.max_out,
-        vision_enabled=vision_enabled_for_model(request.model, getattr(cfg, "settings", None)),
+        vision_enabled=vision_enabled_for_model(request.model, getattr(cfg, "settings", None),
+                                                provider_id=request.provider_id, base_url=request.base_url),
     )
     context.tool_registry = registry
     context.agent_id = cfg.agent_id
@@ -676,7 +677,8 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
     base_registry = base_registry.with_public_aliases(profile)
     alias_map = base_registry.public_aliases
     convo = TurnConvo(system, messages, provider_id=provider_id, model=model,
-                      vision=vision_enabled_for_model(model, getattr(cfg, "settings", None)),
+                      vision=vision_enabled_for_model(model, getattr(cfg, "settings", None),
+                                                      provider_id=provider_id, base_url=request.base_url),
                       tool_aliases=alias_map)
     active_context = tool_context or T.STOCK_CONTEXT
     owns_mcp_host = mcp_host is None

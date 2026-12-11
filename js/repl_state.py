@@ -138,7 +138,8 @@ class ReplState:
             # no provider so the turn surfaces the friendly not-logged-in error at the
             # model boundary instead.
             route = routing.ModelRoute(model=model, provider_id=None, base_url=None, api_key=None)
-        route_vision = vision_enabled_for_model(route.model, self.settings)
+        route_vision = vision_enabled_for_model(
+            route.model, self.settings, provider_id=route.provider_id, base_url=route.base_url)
         if (
             route.model != cfg.model
             or route.provider_id != cfg.provider_id

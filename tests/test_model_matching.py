@@ -141,3 +141,84 @@ def test_issuer_table_knows_openai_o_series_and_meta():
     assert M.issuer_rank(row("openai", "o3-mini", None, "2026-01-01", 1)) == 1
     assert M.issuer_rank(row("router", "o4-mini", None, "2026-01-01", 1)) == 0
     assert M.issuer_rank(row("meta", "llama-4", None, "2026-01-01", 1)) == 1
+
+
+# The catalog's qwen4-35b family as models.dev lists it (2026-12): the maker's
+# row, resellers, and the family's own derivative rows.
+QWEN4 = (
+    row("alibaba", "qwen4-35b-a3b", "qwen", "2026-10-01", 262144),
+    row("openrouter", "qwen/qwen4-35b-a3b", "qwen", "2026-10-01", 262144),
+    row("openrouter", "qwen/qwen4-35b-a3b:tee", "qwen", "2026-10-01", 262144),
+    row("prime", "qwen/qwen4-35b-a3b-fast", "qwen", "2026-10-01", 262144),
+    row("kenari", "qwen4-35b-a3b-uncensored", "qwen", "2026-10-01", 262144),
+    row("nano-gpt", "qwen/qwen4-35b-a3b-abliterated", "qwen", "2026-10-01", 262144),
+    row("thinkingmachines", "Qwen/Qwen4-35B-A3B:peft:262144", "qwen", "2026-10-01", 262144),
+    row("alibaba", "qwen4-max", "qwen", "2026-09-01", 262144),
+    row("google", "gemma-3-27b-it", "gemma", "2025-03-12", 131072),
+    row("alibaba", "qwen3.6-35b-a3b", "qwen", "2026-04-01", 262144),
+    row("meta", "llama-4-scout", "llama", "2025-04-05", 10000000),
+    row("meta", "llama-4-maverick", "llama", "2025-04-05", 1000000),
+    row("acme", "foo-7b-coder", "foo", "2026-01-01", 32768),
+)
+
+
+@pytest.mark.parametrize("request_name,model_id,method", [
+    # Short for the one family that extends it at a `-` boundary.
+    ("qwen4-35b", "qwen4-35b-a3b", "family-extension"),
+    ("Qwen/Qwen4-35B", "qwen4-35b-a3b", "family-extension"),
+    # A finetune of it, by the name it is served under.
+    ("qwen4-35b-unbound", "qwen4-35b-a3b", "family-extension"),
+    # Finetune and quantization words cut the rest of the name.
+    ("qwen4-35b-a3b-unbound-iqr-v4-df2", "qwen4-35b-a3b", "derived"),
+    ("Qwen4-35B-A3B-Unbound-Radiance-IQR-V4-DFlash2", "qwen4-35b-a3b", "derived"),
+    ("Qwen4-35B-A3B-heretic", "qwen4-35b-a3b", "derived"),
+    ("Qwen3.6-35B-A3B-UD-Q4_K_XL", "qwen3.6-35b-a3b", "derived"),
+    ("qwen3.6-35b-a3b-awq", "qwen3.6-35b-a3b", "derived"),
+    ("qwen3.6-35b-a3b-nvfp4", "qwen3.6-35b-a3b", "derived"),
+    ("Qwen3.6-35B-A3B-exl3-4.0bpw", "qwen3.6-35b-a3b", "derived"),
+    ("Qwen3.6-35B-A3B-GGUF", "qwen3.6-35b-a3b", "derived"),
+    ("qwen3.6-35b-a3b-iq4r", "qwen3.6-35b-a3b", "derived"),
+    ("qwen3.6-35b-a3b-hi2", "qwen3.6-35b-a3b", "derived"),
+    ("qwen3.6-35b-a3b-int4", "qwen3.6-35b-a3b", "derived"),
+    ("qwen3.6-35b-a3b-fp8", "qwen3.6-35b-a3b", "derived"),
+    # Ollama's `family:tag` spelling.
+    ("qwen4:35b-a3b-q4_K_M", "qwen4-35b-a3b", "derived"),
+    # A tuning word the catalog id lacks is dropped.
+    ("Qwen3.6-35B-A3B-Instruct-abliterated", "qwen3.6-35b-a3b", "derived"),
+    ("gemma-3-27b-it-qat", "gemma-3-27b-it", "derived"),
+])
+def test_match_family_finds_the_model_a_name_derives_from(request_name, model_id, method):
+    found, how = M.match_family(request_name, QWEN4)
+    assert (found.model_id, how) == (model_id, method)
+    # The maker's row answers for the family, not a reseller's.
+    assert found.provider_id in {"alibaba", "google"}
+
+
+@pytest.mark.parametrize("request_name", [
+    "llama-4",                 # scout and maverick: two models, no one family
+    "llama-4-abliterated",
+    "foo-7b",                  # the only extension is a variant, a different model
+    "qwen",                    # no size or version: too vague to extend
+    "qwen4",                   # qwen4-35b-a3b and qwen4-max
+    "unbound-35b",             # nothing left before the finetune word
+    "mistral-small-24b",       # unknown family
+])
+def test_match_family_ambiguous_or_unknown_is_none(request_name):
+    assert M.match_family(request_name, QWEN4) == (None, "family-extension")
+
+
+@pytest.mark.parametrize("request_name", ["qwen4-35b", "qwen4-35b-unbound", "Qwen3.6-35B-A3B-UD-Q4_K_XL"])
+def test_family_matches_stay_out_of_routed_limits(request_name):
+    """A finetune or a quantization keeps its base model's modalities, not
+    its limits: `match_routed`, which limits come from, still does not know it."""
+    assert M.match_routed(request_name, QWEN4) == (None, "normalized")
+
+
+@pytest.mark.parametrize("request_name,expected", [
+    ("qwen4-35b-a3b", ("alibaba", "qwen4-35b-a3b")),
+    ("qwen4-35b-a3b-uncensored", ("kenari", "qwen4-35b-a3b-uncensored")),
+    ("qwen/qwen4-35b-a3b-abliterated", ("nano-gpt", "qwen/qwen4-35b-a3b-abliterated")),
+])
+def test_names_the_catalog_has_still_match_themselves(request_name, expected):
+    found, how = M.match_routed(request_name, QWEN4)
+    assert (found.provider_id, found.model_id, how) == (*expected, "normalized")

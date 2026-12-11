@@ -188,6 +188,22 @@ def local_model_catalog(monkeypatch, fresh_model_catalog):
     monkeypatch.setattr(model_metadata, "_seen_db", [])
 
 
+@pytest.fixture(autouse=True)
+def no_model_server(request, monkeypatch):
+    """Offline tests reach no model server: what a route's own server says
+    about its models (context window, image input) is a request that fails,
+    unless the test answers it by patching ``model_metadata._request_json``.
+    A server on this machine's default ports would otherwise answer for it."""
+    model_metadata._served_pages.clear()
+    if any(request.node.get_closest_marker(name) for name in ("ai_provider", "vision", "live")):
+        return
+
+    def unreachable(method, url, *, json_body=None):
+        raise ConnectionError(f"offline test suite: not asking {method} {url}")
+
+    monkeypatch.setattr(model_metadata, "_request_json", unreachable)
+
+
 @pytest.fixture
 def home_model_catalog(fresh_model_catalog):
     """Put the session's catalog where a js process started in this test's

@@ -53,3 +53,45 @@ def test_knob_forces_vision_on_or_off():
     assert vision_enabled_for_model("deepseek/deepseek-v4-pro", {"VISION": True}) is True
     assert vision_enabled_for_model("claude-opus-5", {"VISION": False}) is False
     assert vision_enabled_for_model("some-private-build", {"VISION": True}) is True
+
+
+def _rows(*rows):
+    return tuple(model_metadata._ModelRow(*row) for row in rows)
+
+
+def test_a_finetune_or_a_short_name_answers_as_its_family(monkeypatch):
+    """`qwen4-35b` and the finetune `qwen4-35b-unbound` are not catalog ids;
+    with no server to ask, they answer as the one family they name."""
+    rows = _rows(
+        ("alibaba", "qwen4-35b-a3b", 262144, 65536, None, "qwen", "2026-10-01", True),
+        ("nano-gpt", "qwen/qwen4-35b-a3b-abliterated", 262144, 65536, None, "qwen", "2026-10-01", False),
+        ("alibaba", "qwen4-max", 262144, 65536, None, "qwen", "2026-09-01", False),
+        ("meta", "llama-4-scout", 10_000_000, 65536, None, "llama", "2025-04-05", True),
+        ("meta", "llama-4-maverick", 1_000_000, 65536, None, "llama", "2025-04-05", True),
+    )
+    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+
+    for name in ("qwen4-35b", "qwen4-35b-unbound", "Qwen4-35B-A3B", "qwen/qwen4-35b-a3b"):
+        assert model_metadata.accepts_image_input(name, refresh=lambda: None) is True
+        assert vision_enabled_for_model(name, {}) is True
+    # A name the catalog has answers for itself.
+    assert model_metadata.accepts_image_input("qwen/qwen4-35b-a3b-abliterated", refresh=lambda: None) is False
+    # Two families: no answer from the catalog.
+    assert model_metadata.accepts_image_input("llama-4", refresh=lambda: None) is None
+
+
+def test_a_reseller_row_is_outvoted_by_any_row_that_takes_image(monkeypatch):
+    """With no maker row, limits come from a reseller's row picked by its
+    window; resellers' modalities disagree, and a withheld image is lost while
+    a refused one is remembered."""
+    rows = _rows(
+        ("kitani", "google/gemma-4-12b-it", 8192, 8192, None, "gemma", "2026-06-09", False),
+        ("nano-gpt", "gemma-4-12b-it", 131072, 8192, None, "gemma", "2026-06-09", True),
+        ("r1", "text-9", 8192, 8192, None, "text", "2026-06-09", False),
+        ("r2", "text-9", 131072, 8192, None, "text", "2026-06-09", False),
+    )
+    monkeypatch.setattr(model_metadata, "_all_models", lambda: rows)
+
+    assert model_metadata.accepts_image_input("gemma-4-12b-it", refresh=lambda: None) is True
+    assert model_metadata.accepts_image_input("gemma-4-12b", refresh=lambda: None) is True
+    assert model_metadata.accepts_image_input("text-9", refresh=lambda: None) is False

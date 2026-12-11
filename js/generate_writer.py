@@ -121,7 +121,8 @@ def enhance(a, target, values):
     for field in ["instrumental", "loop"]:
         if getattr(a, field):
             brief[field] = True
-    listed, parts = attachments(a, config.vision_enabled_for_model(route.model, values))
+    listed, parts = attachments(a, config.vision_enabled_for_model(
+        route.model, values, provider_id=route.provider_id, base_url=route.base_url))
     if listed:
         brief["pictures"] = listed
     contract = ("Return only the final media prompt. Preserve quoted text exactly. For speech, return only "

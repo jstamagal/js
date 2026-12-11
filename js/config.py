@@ -78,14 +78,23 @@ def mark_text_only(model: str) -> None:
     _TEXT_ONLY_MODELS.add(model)
 
 
-def vision_enabled_for_model(model: str, settings: dict | None = None) -> bool:
-    """Whether image bytes should be sent to ``model``.
+def vision_enabled_for_model(
+    model: str, settings: dict | None = None, *,
+    provider_id: str | None = None, base_url: str | None = None,
+) -> bool:
+    """Whether image bytes should be sent to ``model``, routed to
+    ``provider_id`` at ``base_url``. First answer wins:
 
-    Resolved ``settings`` already include environment, CLI and live overrides.
-    Without a settings store, JS_VISION supplies the override. Unset falls back
-    to a refusal seen this run (`mark_text_only`), then models.dev input
-    modalities, then curated name hints for unknown ids. The catalog follows
-    the model rather than its serving provider.
+    1. The VISION setting. Resolved ``settings`` already include environment,
+       CLI and live overrides; without a settings store, JS_VISION.
+    2. A refusal of an image seen this run (`mark_text_only`): False.
+    3. The route's own server, when it is one of the user's (a local server,
+       an endpoint he named): what it reports about the model
+       (`model_metadata.served_model`).
+    4. models.dev input modalities, for the model id, then for each other
+       name that server gives the model (vLLM's and Radiance's `root`, a
+       model path). The catalog follows the model rather than its provider.
+    5. Curated name hints, for ids nothing else knows.
     """
     if settings is None:
         explicit = _env_bool(os.environ.get("JS_VISION", ""))
@@ -97,12 +106,20 @@ def vision_enabled_for_model(model: str, settings: dict | None = None) -> bool:
         return False
 
     try:
-        catalog = model_metadata.accepts_image_input(model)
+        served = model_metadata.served_model(model, provider_id, base_url=base_url)
     except Exception:  # noqa: BLE001 - capability lookup is strictly best-effort
-        catalog = None
-    if catalog is not None:
-        return catalog
-    return _vision_by_name(model)
+        served = model_metadata.ServedModel()
+    if served.image_input is not None:
+        return served.image_input
+    names = (model, *served.names)
+    for name in names:
+        try:
+            catalog = model_metadata.accepts_image_input(name)
+        except Exception:  # noqa: BLE001 - capability lookup is strictly best-effort
+            catalog = None
+        if catalog is not None:
+            return catalog
+    return any(_vision_by_name(name) for name in names)
 
 
 _CFG_SETTINGS = object()
@@ -121,7 +138,8 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS):
         provider_base_url=route.base_url,
         provider_api_key=route.api_key,
         provider_headers=route.headers,
-        vision_enabled=vision_enabled_for_model(route.model, settings),
+        vision_enabled=vision_enabled_for_model(
+            route.model, settings, provider_id=route.provider_id, base_url=route.base_url),
     )
 
 
@@ -699,7 +717,8 @@ def from_env(
         sessions_dir=sessions_dir,
         session_file=session_file,
         history_file=history_file,
-        vision_enabled=vision_enabled_for_model(model, js_root_settings),
+        vision_enabled=vision_enabled_for_model(
+            model, js_root_settings, provider_id=provider_id, base_url=provider_base_url),
         literal_model=sources.explicit_endpoint,
         settings=js_root_settings,
         prompt_roots=prompt_roots,

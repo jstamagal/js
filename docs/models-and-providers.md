@@ -543,8 +543,8 @@ Internally:
 
 ## Vision
 
-`vision_enabled_for_model(model, settings)` chooses whether `read` should send
-image bytes for image files.
+`vision_enabled_for_model(model, settings, provider_id=, base_url=)` chooses
+whether `read` should send image bytes for image files.
 
 Order:
 
@@ -552,9 +552,25 @@ Order:
    by live `/set VISION on|off` changes. `/set -VISION` restores detection.
 2. an endpoint that refused images earlier in the run gets none for the rest of
    it (`config.mark_text_only`)
-3. models.dev input modalities for the model id, keyed on the model rather than
-   the provider
-4. curated model-name hints, minus anti-hints for code/embed/rerank/audio/
+3. what the route's own server reports (`model_metadata.served_model`), when
+   it is the user's: a local server provider, a `-u`/`BASE_URL` endpoint, or a
+   loopback, private or bare host name. Its `GET /models` is read once per
+   process (shared with the context-window probe): Radiance
+   `capabilities.image`, llama.cpp `architecture.input_modalities`, LM Studio
+   `capabilities.vision`. When the listing does not say, the server's own
+   endpoint, picked by provider or by the listing's `owned_by`: llama.cpp
+   `/props` `modalities.vision`, ollama `/api/show` `capabilities`, SGLang
+   `/model_info` `has_image_understanding`, LM Studio `/api/v1/models` then
+   `/api/v0/models` `type: vlm`. A server that does not answer says nothing
+   and is asked again after a minute.
+4. models.dev input modalities, keyed on the model rather than the provider:
+   for the model id, then for each other name the server gives it (vLLM's,
+   SGLang's and Radiance's `root`/`parent`, a model path). A name the catalog
+   lacks answers as the model it derives from or the one family it is short
+   for (`model_matching.match_family`: `qwen4-35b-unbound` and `qwen4-35b` as
+   `qwen4-35b-a3b`; `llama-4`, scout or maverick, gets no answer). A
+   reseller's row is outvoted by any row of the same model that takes image.
+5. curated model-name hints, minus anti-hints for code/embed/rerank/audio/
    image-generation names
 
 There is no public `ai-python` model-capability registry — when models.dev has

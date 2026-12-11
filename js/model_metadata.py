@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import ipaddress
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -138,6 +140,7 @@ def reset_caches() -> None:
         _accepts_image_input.cache_clear()
         _image_inputs.cache_clear()
         _probe_answers.clear()
+        _served_pages.clear()
         _checked.clear()
 
 
@@ -285,8 +288,11 @@ def accepts_image_input(model_id: str, *, refresh=None) -> bool | None:
     a router prefix, or a local server has the same input modalities. The row
     that answers is the one routed limits come from (maker first, an effort
     suffix like ``-high`` dropped); with none, any catalog model of that bare
-    name taking image says yes. Returns None when the catalog has never heard
-    of the model, so the caller can fall back.
+    name taking image says yes; with none, the model it derives from or the
+    one family it is short for (`model_matching.match_family`:
+    ``qwen4-35b-unbound`` and ``qwen4-35b`` answer as ``qwen4-35b-a3b``).
+    Returns None when the catalog has never heard of the model, so the caller
+    can fall back.
     """
     (ensure_fresh_catalog if refresh is None else refresh)()
     return _accepts_image_input(model_id)
@@ -297,10 +303,27 @@ def _accepts_image_input(model_id: str) -> bool | None:
     wanted = _bare_model_name(model_id)
     if not wanted:
         return None
-    matched, _method = model_matching.match_routed(model_id, _all_models())
+    rows = _all_models()
+    matched, _method = model_matching.match_routed(model_id, rows)
     if matched is not None:
-        return matched.image_input
-    return _image_inputs().get(wanted)
+        return _row_takes_image(matched, rows)
+    known = _image_inputs().get(wanted)
+    if known is not None:
+        return known
+    derived, _method = model_matching.match_family(model_id, rows)
+    return None if derived is None else _row_takes_image(derived, rows)
+
+
+def _row_takes_image(row: _ModelRow, rows: tuple[_ModelRow, ...]) -> bool:
+    """``row``'s image input. A maker's row answers alone. A reseller's row
+    (picked for its limits, when the maker has none) is outvoted by any row of
+    the same model that takes image: resellers disagree, and an image sent to
+    a model that cannot take it is refused once and remembered
+    (`config.mark_text_only`), while one withheld is dropped without a word."""
+    if row.image_input or model_matching.issuer_rank(row) == 1:
+        return row.image_input
+    key = model_matching.name_key(row.model_id)
+    return any(other.image_input for other in rows if model_matching.name_key(other.model_id) == key)
 
 
 @_catalog_cache(maxsize=1)
@@ -348,40 +371,111 @@ def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = N
         return response.json()
 
 
-def _models_payload_for_model(payload: Any, model_id: str) -> Any:
-    entries = payload.get("data") if isinstance(payload, dict) else payload
-    if not isinstance(entries, list):
-        return payload
-    for entry in entries:
-        if isinstance(entry, dict) and entry.get("id") == model_id:
-            return entry
+class _NoAnswer(Exception):
+    """A server did not answer a request (`_served_json`)."""
+
+
+# What servers answered, by request: one fetch of a page per process, shared
+# by every probe that reads it (a model listing answers both the context window
+# and image input). A failed request raises `_NoAnswer` and is tried again
+# after SERVED_RETRY_S: a server still starting is asked again, a dead one
+# costs one timeout a minute rather than one per lookup.
+_served_pages: dict[tuple[str, str, str], tuple[float, Any]] = {}
+SERVED_RETRY_S = 60.0
+
+
+def _served_json(method: str, url: str, *, json_body: dict[str, Any] | None = None) -> Any:
+    key = (method, url, json.dumps(json_body, sort_keys=True))
+    held = _served_pages.get(key)
+    if held is not None:
+        when, page = held
+        if not isinstance(page, _NoAnswer):
+            return page
+        if time.monotonic() - when < SERVED_RETRY_S:
+            raise page
+    try:
+        page = _request_json(method, url, json_body=json_body)
+    except Exception as e:  # noqa: BLE001 - what a server says about itself is best-effort
+        page = _NoAnswer(f"{method} {url}: {type(e).__name__}: {e}")
+    _served_pages[key] = (time.monotonic(), page)
+    if isinstance(page, _NoAnswer):
+        raise page
+    return page
+
+
+def _listing_entries(payload: Any) -> list[dict] | None:
+    """The model entries of a server's model listing: OpenAI's `data`, or the
+    `models` of LM Studio's /api/v1/models; None when ``payload`` is no listing."""
+    if isinstance(payload, dict):
+        payload = next((payload[key] for key in ("data", "models") if isinstance(payload.get(key), list)), None)
+    if not isinstance(payload, list):
+        return None
+    return [entry for entry in payload if isinstance(entry, dict)]
+
+
+def _entry_names(entry: dict) -> list[str]:
+    """Every name a listing entry answers to: its id (OpenAI), key (LM Studio),
+    name or model (ollama), llama.cpp's aliases and LM Studio's loaded
+    instance ids."""
+    names = [entry.get(key) for key in ("id", "key", "name", "model")]
+    aliases = entry.get("aliases")
+    names += aliases if isinstance(aliases, list) else []
+    instances = entry.get("loaded_instances")
+    names += [item.get("id") for item in instances if isinstance(item, dict)] if isinstance(instances, list) else []
+    return [name for name in names if isinstance(name, str) and name]
+
+
+def _listed_entry(payload: Any, model_id: str) -> dict | None:
+    """``model_id``'s entry in a server's model listing: by a name it answers
+    to, then by the same name spelled another way (`moondream` for ollama's
+    `moondream:latest`), then the one model a server lists, which is the one
+    it serves whatever it is called."""
+    entries = _listing_entries(payload)
+    if not entries:
+        return None
+
+    def spelled(name: str) -> str:
+        return model_matching.name_key(name).removesuffix("-latest")
+
+    wanted = spelled(model_id)
+    for same in (lambda name: name == model_id, lambda name: spelled(name) == wanted):
+        for entry in entries:
+            if any(same(name) for name in _entry_names(entry)):
+                return entry
     return entries[0] if len(entries) == 1 else None
 
 
+def _models_payload_for_model(payload: Any, model_id: str) -> Any:
+    if _listing_entries(payload) is None:
+        return payload
+    return _listed_entry(payload, model_id)
+
+
 def _probe_openai_context_window(base_url: str, model_id: str) -> int | None:
-    payload = _request_json("GET", _join_url(base_url, "models"))
+    payload = _served_json("GET", _join_url(base_url, "models"))
     parsed = _served_context_window(_models_payload_for_model(payload, model_id))
     if parsed is not None:
         return parsed
 
     model_path = quote(model_id, safe="")
-    payload = _request_json("GET", _join_url(base_url, f"models/{model_path}"))
+    payload = _served_json("GET", _join_url(base_url, f"models/{model_path}"))
     return _served_context_window(payload)
+
+
+def _ollama_show(base_url: str, model_id: str) -> Any:
+    return _served_json("POST", _join_url(_server_root_url(base_url), "api/show"), json_body={"model": model_id})
+
+
+def _llamacpp_props(base_url: str, model_id: str) -> Any:
+    return _served_json("GET", _join_url(_server_root_url(base_url), f"props?model={quote(model_id, safe='')}"))
 
 
 def _probe_ollama_context_window(base_url: str, model_id: str) -> int | None:
-    payload = _request_json(
-        "POST",
-        _join_url(_server_root_url(base_url), "api/show"),
-        json_body={"model": model_id},
-    )
-    return _served_context_window(payload)
+    return _served_context_window(_ollama_show(base_url, model_id))
 
 
 def _probe_llamacpp_context_window(base_url: str, model_id: str) -> int | None:
-    url = _join_url(_server_root_url(base_url), f"props?model={quote(model_id, safe='')}")
-    payload = _request_json("GET", url)
-    return _served_context_window(payload)
+    return _served_context_window(_llamacpp_props(base_url, model_id))
 
 
 _PROBES = {
@@ -422,6 +516,22 @@ def probe_local_context_window(
     local openai-compatible server is probed at that server, not at Alibaba."""
     if not _policy("MODEL_CONTEXT_PROBE"):
         return None
+    target = _probe_target(model_id, provider_id, base_url)
+    if target is None:
+        return None
+    provider, resolved_base_url, model_id = target
+    probe_kind = "openai" if provider.transport in _OPENAI_PROBE_TRANSPORTS else provider.transport
+    return _probe_local_context_window_cached(probe_kind, resolved_base_url, model_id)
+
+
+def _probe_target(
+    model_id: str, provider_id: str | None, base_url: str | None,
+) -> tuple[providers.ProviderDef, str, str] | None:
+    """The route's provider, its server's base URL and the model name that
+    server knows, for a probe; None when the route has no server to ask.
+
+    An explicit ``provider_id`` is the route's provider and wins over a
+    provider-like prefix in the model name."""
     parsed_provider, parsed_model = providers.parse_model_prefix(model_id)
     if parsed_provider is not None and parsed_model is not None and (
         provider_id is None
@@ -443,8 +553,179 @@ def probe_local_context_window(
     resolved_base_url = providers.provider_base_url(provider, base_url)
     if not resolved_base_url:
         return None
-    probe_kind = "openai" if provider.transport in _OPENAI_PROBE_TRANSPORTS else provider.transport
-    return _probe_local_context_window_cached(probe_kind, resolved_base_url.rstrip("/"), model_id)
+    return provider, resolved_base_url.rstrip("/"), model_id
+
+
+def _self_hosted(provider: providers.ProviderDef, base_url: str) -> bool:
+    """Whether the route goes to a server of the user's own: a local server
+    provider, an endpoint he named, or a loopback, private or bare host name
+    (`localhost`, `192.168.x.x`, `vader`)."""
+    if provider.local or provider.transport in {"ollama", "llama.cpp"}:
+        return True
+    if providers.is_custom_base_url(provider, base_url):
+        return True
+    host = urlsplit(base_url).hostname or ""
+    if host == "localhost" or "." not in host:
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_private or address.is_loopback
+
+
+@dataclass(frozen=True)
+class ServedModel:
+    """What a model's own server says about it: whether it takes image input
+    (None when the server does not say) and the other names it gives the
+    model (`root`, `parent`, its model path) for a catalog lookup."""
+
+    image_input: bool | None = None
+    names: tuple[str, ...] = ()
+
+
+def _reported_image(payload: Any) -> bool | None:
+    """Whether a server's own description of one model says it takes image
+    input, read in that server's words; None when it does not say. Only the
+    model's own fields are read, never a neighbour's."""
+    if not isinstance(payload, dict):
+        return None
+    capabilities = payload.get("capabilities")
+    if isinstance(capabilities, dict):
+        # Radiance GET /v1/models data[].capabilities.image: core/server/admin.cpp
+        # (caps["image"]), core/server/oai.cpp model_card (github.com/opengfx1030/radiance).
+        # LM Studio GET /api/v1/models models[].capabilities.vision:
+        # https://lmstudio.ai/docs/developer/rest/list
+        for key in ("image", "vision"):
+            if isinstance(capabilities.get(key), bool):
+                return capabilities[key]
+    if isinstance(capabilities, list) and capabilities and all(isinstance(item, str) for item in capabilities):
+        # Ollama POST /api/show and GET /api/tags capabilities ("vision"):
+        # api/types.go ShowResponse.Capabilities, types/model/capability.go
+        # CapabilityVision (github.com/ollama/ollama). llama.cpp's
+        # Ollama-style models[] ("multimodal"): tools/server/server-context.cpp
+        # get_res_models (github.com/ggml-org/llama.cpp).
+        return "vision" in capabilities or "multimodal" in capabilities
+    architecture = payload.get("architecture")
+    if isinstance(architecture, dict) and isinstance(architecture.get("input_modalities"), list):
+        # llama.cpp GET /v1/models data[].architecture.input_modalities:
+        # tools/server/server-common.cpp server_model_architecture_json; the
+        # same field OpenRouter lists (https://openrouter.ai/docs/api/reference/list-available-models).
+        return "image" in architecture["input_modalities"]
+    modalities = payload.get("modalities")
+    if isinstance(modalities, dict) and isinstance(modalities.get("vision"), bool):
+        # llama.cpp GET /props modalities.vision: tools/server/server-context.cpp get_res_props.
+        return modalities["vision"]
+    if isinstance(payload.get("has_image_understanding"), bool):
+        # SGLang GET /model_info (and the older /get_model_info):
+        # python/sglang/srt/entrypoints/server_utils.py build_model_info_fields
+        # (github.com/sgl-project/sglang).
+        return payload["has_image_understanding"]
+    if payload.get("type") in {"vlm", "llm", "embeddings"}:
+        # LM Studio GET /api/v0/models data[].type:
+        # https://lmstudio.ai/docs/developer/rest/endpoints
+        return payload["type"] == "vlm"
+    return None
+
+
+_WEIGHTS_FILE = re.compile(r"\.(gguf|rad|safetensors|bin|pt|pth|onnx)$", re.IGNORECASE)
+_SNAPSHOT = re.compile(r"[0-9a-f]{40}")
+
+
+def _loaded_names(value: Any) -> list[str]:
+    """Model names in what a server says it loaded: a repo id
+    (`Qwen/Qwen4-35B-A3B`), a directory, a weights file, a Hugging Face cache
+    path (`models--org--Name/snapshots/<sha>/name.gguf` gives `name` and
+    `Name`). vLLM and SGLang `root`/`parent`
+    (vllm/entrypoints/openai/models/serving.py, sglang .../http_server.py
+    ModelCard), Radiance `root`, llama.cpp's `id` and `model_path` when no
+    alias is set."""
+    if not isinstance(value, str):
+        return []
+    parts = [part for part in re.split(r"[\\/]+", value.strip()) if part]
+    names = []
+    if parts and _WEIGHTS_FILE.search(parts[-1]):
+        names.append(_WEIGHTS_FILE.sub("", parts.pop()))
+    cached = [part.split("--", 2)[-1] for part in parts if part.startswith("models--")]
+    names += cached
+    if parts and not cached and not _SNAPSHOT.fullmatch(parts[-1]):
+        names.append(parts[-1])
+    return names
+
+
+def _ask_llamacpp(base_url: str, model_id: str) -> tuple[bool | None, list[str]]:
+    page = _llamacpp_props(base_url, model_id)
+    return _reported_image(page), _loaded_names(page.get("model_path") if isinstance(page, dict) else None)
+
+
+def _ask_ollama(base_url: str, model_id: str) -> tuple[bool | None, list[str]]:
+    return _reported_image(_ollama_show(base_url, model_id)), []
+
+
+def _ask_sglang(base_url: str, model_id: str) -> tuple[bool | None, list[str]]:
+    root = _server_root_url(base_url)
+    try:
+        page = _served_json("GET", _join_url(root, "model_info"))
+    except _NoAnswer:
+        page = _served_json("GET", _join_url(root, "get_model_info"))
+    return _reported_image(page), _loaded_names(page.get("model_path") if isinstance(page, dict) else None)
+
+
+def _ask_lmstudio(base_url: str, model_id: str) -> tuple[bool | None, list[str]]:
+    root = _server_root_url(base_url)
+    for path in ("api/v1/models", "api/v0/models"):
+        try:
+            image = _reported_image(_listed_entry(_served_json("GET", _join_url(root, path)), model_id))
+        except _NoAnswer:
+            continue
+        if image is not None:
+            return image, []
+    return None, []
+
+
+# A server's own capability endpoints, for when its model listing does not say.
+_SERVER_ASK = {"llama.cpp": _ask_llamacpp, "ollama": _ask_ollama, "sglang": _ask_sglang, "lmstudio": _ask_lmstudio}
+# What `owned_by` in a /v1/models entry says about the server behind it:
+# llama.cpp "llamacpp" (server-context.cpp get_res_model_info), SGLang
+# "sglang" (protocol.py ModelCard), ollama the model's namespace, "library"
+# for its own models (openai/openai.go ListCompletion).
+_OWNED_BY = {"llamacpp": "llama.cpp", "sglang": "sglang", "library": "ollama"}
+
+
+def served_model(model_id: str, provider_id: str | None = None, *, base_url: str | None = None) -> ServedModel:
+    """What the route's own server reports about ``model_id``.
+
+    Only a server of the user's own is asked (`_self_hosted`): an OpenAI-shaped
+    local server or an endpoint he named. Its model listing (GET /models,
+    fetched once per process and shared with the context-window probe) is read
+    first; when it does not say whether the model takes images, the server's
+    own capability endpoint is, picked by the provider (ollama, llama.cpp, LM
+    Studio, SGLang) or by the listing's `owned_by`. A server that does not
+    answer says nothing.
+    """
+    target = _probe_target(model_id, provider_id, base_url)
+    if target is None or not _self_hosted(target[0], target[1]):
+        return ServedModel()
+    provider, resolved_base_url, model_id = target
+    try:
+        entry = _listed_entry(_served_json("GET", _join_url(resolved_base_url, "models")), model_id)
+    except _NoAnswer:
+        entry = None
+    image = _reported_image(entry)
+    names: list[str] = []
+    if entry is not None:
+        names += [name for key in ("id", "root", "parent") for name in _loaded_names(entry.get(key))]
+    if image is None:
+        server = provider.transport if provider.transport in _SERVER_ASK else provider.kind_id
+        if server not in _SERVER_ASK and entry is not None:
+            server = _OWNED_BY.get(entry.get("owned_by"))
+        if server in _SERVER_ASK:
+            try:
+                image, more = _SERVER_ASK[server](resolved_base_url, model_id)
+            except _NoAnswer:
+                more = []
+            names += more
+    return ServedModel(image, tuple(name for name in dict.fromkeys(names) if name != model_id))
 
 
 def _parse_dt(value: str | None) -> datetime | None:

@@ -274,7 +274,8 @@ def for_turn(cfg: Any) -> Any:
         cfg,
         **changes,
         settings=settings,
-        vision_enabled=vision_enabled_for_model(cfg.model, settings),
+        vision_enabled=vision_enabled_for_model(
+            cfg.model, settings, provider_id=cfg.provider_id, base_url=cfg.provider_base_url),
     )
 
 
