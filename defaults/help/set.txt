@@ -67,9 +67,10 @@ THINKING_BUDGET
     budget with a 400.
 
 VISION
-    Send image bytes to the active model: on/off; unset = detect from
-    models.dev input modalities, then curated name hints. Clear with `set
-    -VISION`.
+    Send image bytes to the active model: on/off; unset = detect: a
+    refusal seen this run, then what the route's own server reports
+    (local/self-hosted endpoints), then models.dev input modalities, then
+    curated name hints. Clear with `set -VISION`.
 
 BANNER
     Text that starts each line js prints about its own state, such as `/set`
