@@ -67,9 +67,15 @@ def test_diffusion_sampling_flags_use_diffusers_field_names(monkeypatch, tmp_pat
     assert fields == {"model": "noct", "prompt": "owl", "num_inference_steps": 30, "guidance_scale": 4.5,
                       "negative_prompt": "blurry", "seed": 42, "sampler": "dpmpp_2m", "scheduler": "karras",
                       "loras": [{"name": "ink", "weight": 0.8}, {"name": "film", "weight": 1.0}]}
-    assert run("--t2v", "-u", "http://ltx@paint.test/v1", "-p", "owl", "--dry-run", "--guidance-scale", "3") == 0
-    assert json.loads(capsys.readouterr().out)["fields"]["guidance_scale"] == 3.0
-    for bad in [("--tts", "-p", "hi", "--steps", "4"), ("--t2i", "-p", "owl", "--steps", "0")]:
+    assert run("--t2v", "-u", "http://ltx@paint.test/v1", "-p", "owl", "--dry-run", "--guidance-scale", "3",
+               "-W", "768", "-H", "512") == 0
+    fields = json.loads(capsys.readouterr().out)["fields"]
+    assert (fields["guidance_scale"], fields["size"]) == (3.0, "768x512")
+    assert run("--t2i", "-u", "http://noct@paint.test/v1", "-p", "owl", "--dry-run", "-W", "1024", "-H", "768") == 0
+    fields = json.loads(capsys.readouterr().out)["fields"]
+    assert (fields["width"], fields["height"]) == (1024, 768)
+    for bad in [("--tts", "-p", "hi", "--steps", "4"), ("--t2i", "-p", "owl", "--steps", "0"),
+                ("--t2i", "-p", "owl", "-W", "512"), ("--t2i", "-p", "owl", "-W", "512", "-H", "512", "--size", "1x1")]:
         with pytest.raises(SystemExit):
             run("-u", "http://m@paint.test/v1", *bad)
 

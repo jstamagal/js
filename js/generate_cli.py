@@ -76,6 +76,8 @@ def parser():
     option(vid, VIDEO | IMAGES | {"music"}, "--submit-only", action="store_true", help=msgs.GENERATE_SUBMIT_ONLY.words())
     option(vid, VIDEO | IMAGES | {"music"}, "--resume", metavar="ID", help=msgs.GENERATE_RESUME.words())
     diffusion = p.add_argument_group("diffusion sampling")
+    option(diffusion, IMAGES | VIDEO, "-W", "--width", type=int, help=msgs.GENERATE_WIDTH.words())
+    option(diffusion, IMAGES | VIDEO, "-H", "--height", type=int, help=msgs.GENERATE_HEIGHT.words())
     option(diffusion, IMAGES | VIDEO, "--steps", type=int, metavar="N", help=msgs.GENERATE_STEPS.words())
     option(diffusion, IMAGES | VIDEO, "--cfg", "--guidance-scale", type=float, metavar="SCALE",
            help=msgs.GENERATE_CFG.words())
@@ -129,6 +131,10 @@ def read_args(argv, p=None):
         p.error("--count must be positive")
     if a.duration is not None and (not math.isfinite(a.duration) or a.duration <= 0):
         p.error("--duration must be a positive number")
+    if (a.width is None) != (a.height is None) or (a.width is not None and min(a.width, a.height) < 1):
+        p.error("-W and -H go together, each a positive number of pixels")
+    if a.width is not None and a.size:
+        p.error("-W/-H and --size both set the size; pass one")
     if a.steps is not None and a.steps < 1:
         p.error("--steps must be positive")
     if a.cfg is not None and not math.isfinite(a.cfg):

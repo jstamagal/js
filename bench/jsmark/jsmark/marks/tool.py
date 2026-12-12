@@ -1004,7 +1004,7 @@ def generate_cases(env: Env) -> list[ToolCase]:
                             "quality": "high", "background": "opaque", "params": {"seed": 7}, "enhance": True,
                             "writer": "gpt-image", "enhance_model": "m", "enhance_url": url},
              contains="media-agents/gpt-image"),
-        case("t2i-diffusion", {"operation": "t2i", "prompt": "owl", "url": at("noct"), "steps": 30, "cfg": 4.5,
+        case("t2i-diffusion", {"operation": "t2i", "prompt": "owl", "url": at("noct"), "width": 1024, "height": 768, "steps": 30, "cfg": 4.5,
                                "negative_prompt": "blurry", "seed": 42, "sampler": "euler", "scheduler": "karras",
                                "lora": ["ink=0.8"]},
              contains='"num_inference_steps": 30'),

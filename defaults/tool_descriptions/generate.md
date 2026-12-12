@@ -113,6 +113,14 @@ Images and video: the aspect ratio (16:9, 1:1, ...).
 
 Images and video: the resolution (720p, 1080p, 2K, ...).
 
+### width
+
+Images and video: the width in pixels; give `height` with it, and no `size`.
+
+### height
+
+Images and video: the height in pixels; give `width` with it, and no `size`.
+
 ### steps
 
 Images and video: the number of denoising steps.

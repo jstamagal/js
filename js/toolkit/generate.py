@@ -44,6 +44,8 @@ PARAMETERS: dict[str, tuple[str, str, str]] = {
     "background": ("--background", "string", "text"),
     "aspect_ratio": ("--aspect-ratio", "string", "text"),
     "resolution": ("--resolution", "string", "text"),
+    "width": ("--width", "integer", "text"),
+    "height": ("--height", "integer", "text"),
     "steps": ("--steps", "integer", "text"),
     "cfg": ("--cfg", "number", "text"),
     "negative_prompt": ("--negative-prompt", "string", "text"),

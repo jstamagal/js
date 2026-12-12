@@ -68,6 +68,7 @@ def diffusion(body, a):
 def images(req, a, fmt, grok):
     body = req.fields
     diffusion(body, a)
+    add(body, width=a.width, height=a.height)
     add(body, n=a.count, size=a.size, quality=a.quality, background=a.background,
         resolution=a.resolution, aspect_ratio=a.aspect_ratio)
     if not grok and (a.format or a.output and a.output != "-" and fmt != "png"):
@@ -112,6 +113,8 @@ def keyframes(specs):
 def video(req, a):
     body = req.fields
     diffusion(body, a)
+    if a.width is not None:
+        body["size"] = f"{a.width}x{a.height}"
     add(body, duration=a.duration, resolution=a.resolution, aspect_ratio=a.aspect_ratio, generate_audio=a.audio)
     for key, source in [("image", a.first_frame), ("last_frame", a.last_frame), ("video", a.video)]:
         if source:
@@ -171,7 +174,7 @@ def google_route(a, route, base):
 
 
 def google_image(a, route, base, fmt):
-    if (a.resume or a.mask or a.markup or a.size or a.quality or a.background or a.steps or a.cfg is not None
+    if (a.resume or a.mask or a.markup or a.size or a.quality or a.background or a.width or a.steps or a.cfg is not None
             or a.negative_prompt is not None or a.seed is not None or a.sampler or a.scheduler or a.lora):
         raise ValueError("native Google image requests take --aspect-ratio and --resolution; "
                          "use --param-json for additional native fields")
