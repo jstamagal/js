@@ -74,8 +74,12 @@ def prepare(a, fmt):
                         ("video", a.video), ("mask", a.mask), ("markup", a.markup)]:
         if source:
             req.fields[key] = Asset(source)
+    add(req.fields, steps=a.steps, seed=a.seed)
     if a.keyframe:
         raise ValueError("use --param-json for the Space's own keyframe input")
+    if a.cfg is not None or a.negative_prompt is not None or a.sampler or a.scheduler or a.lora:
+        raise ValueError("a Space takes --steps and --seed; use --param-json for its own guidance, "
+                         "sampler or LoRA inputs")
     if a.space.lower() == TURBO_SPACE and name == "output_video":
         if a.op not in {"t2v", "i2v"}:
             raise ValueError("H3 Turbo video takes --t2v or --i2v")

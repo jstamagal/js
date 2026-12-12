@@ -845,6 +845,13 @@ GENERATE_IMAGE = Message("source image")
 GENERATE_REF = Message("ordered reference path or URL (repeatable)")
 GENERATE_SUBMIT_ONLY = Message("print the accepted job ID on stdout and exit")
 GENERATE_RESUME = Message("retrieve a submitted job on the same route")
+GENERATE_STEPS = Message("denoising steps (num_inference_steps)")
+GENERATE_CFG = Message("classifier-free guidance scale (guidance_scale)")
+GENERATE_NEGATIVE_PROMPT = Message("what to keep out of the picture")
+GENERATE_SEED = Message("noise seed, -1 for random")
+GENERATE_SAMPLER = Message("sampler by ComfyUI's name, e.g. euler, dpmpp_2m")
+GENERATE_SCHEDULER = Message("scheduler by ComfyUI's name, e.g. normal, karras")
+GENERATE_LORA = Message("LoRA adapter the server has loaded, weight 1 by default (repeatable)")
 GENERATE_OPERATIONS = {
     "t2i": Message("Generate an image from text."),
     "i2i": Message("Edit one or more images."),

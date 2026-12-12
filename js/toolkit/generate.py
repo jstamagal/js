@@ -14,7 +14,8 @@ from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 
 # Each parameter: the `js generate` option it is, its JSON type, and how its
-# value goes on the command line: `text` as given, `switch` the bare option
+# value goes on the command line: `text` as given, `texts` the option once
+# per item, `switch` the bare option
 # when true, `flag` the option or its --no- form, `file`/`files` a local
 # path resolved against the call's directory (a URL as given), `output` the
 # same for a written path, `keyframes` SEC=FILE with FILE resolved, `json`
@@ -43,6 +44,13 @@ PARAMETERS: dict[str, tuple[str, str, str]] = {
     "background": ("--background", "string", "text"),
     "aspect_ratio": ("--aspect-ratio", "string", "text"),
     "resolution": ("--resolution", "string", "text"),
+    "steps": ("--steps", "integer", "text"),
+    "cfg": ("--cfg", "number", "text"),
+    "negative_prompt": ("--negative-prompt", "string", "text"),
+    "seed": ("--seed", "integer", "text"),
+    "sampler": ("--sampler", "string", "text"),
+    "scheduler": ("--scheduler", "string", "text"),
+    "lora": ("--lora", "array", "texts"),
     "video": ("--video", "string", "file"),
     "first_frame": ("--first-frame", "string", "file"),
     "last_frame": ("--last-frame", "string", "file"),
@@ -92,6 +100,8 @@ def argv(args: dict[str, Any], context: ToolContext) -> list[str]:
             line.append(f"{flag}={value if value == '-' else _local(value, context, write=True)}")
         elif how == "files":
             line += [f"{flag}={_local(item, context)}" for item in value]
+        elif how == "texts":
+            line += [f"{flag}={item}" for item in value]
         elif how == "keyframes":
             for item in value:
                 second, _, file = str(item).partition("=")

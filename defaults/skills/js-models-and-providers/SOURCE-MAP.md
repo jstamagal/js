@@ -86,7 +86,7 @@ All checked against the code at the time of writing. The code is right.
 | 511 | keys nulled "with `PARANOID_MODE on`" | nulled for any value other than `off` |
 
 **docs/generate-media.md** is a design page that the build diverged from:
-- **Flags that do not exist:** `--force`, `-s` (seed), `-q`/`--json` for generate, `--inpaint`/`--outpaint`/`--upscale`, `--extra IMAGE_MODEL=`, `--param` (the real flag is `--param-json`), `--enhance-profile`/`--enhance-only`/`--save-prompt`, `--async`/`--wait`/`--status`/`--cancel`, `--negative-prompt`, `--output-dir`, `--compare`/`--storyboard`/`--workflow`.
+- **Flags that do not exist:** `--force`, `-q`/`--json` for generate, `--inpaint`/`--outpaint`/`--upscale`, `--extra IMAGE_MODEL=`, `--param` (the real flag is `--param-json`), `--enhance-profile`/`--enhance-only`/`--save-prompt`, `--async`/`--wait`/`--status`/`--cancel`, `--output-dir`, `--compare`/`--storyboard`/`--workflow`.
 - **Plans the code does not follow:** it says the `ai` SDK is the transport (generate uses httpx directly); that Imagen is dropped (`imagen-*` is supported through `:predict`); that writers are picked "per exact model and operation" (it is a regex on the model name per kind).
 
 **Outside docs/:** the `justfile` comment near line 70 says `~/.js/.env`. The code uses `~/.js/etc/auth/.env`.

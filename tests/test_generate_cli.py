@@ -58,6 +58,36 @@ def test_env_saved_login_and_explicit_writer_routes(monkeypatch, tmp_path, capsy
     assert not Path("out.png").exists()
 
 
+def test_diffusion_sampling_flags_use_diffusers_field_names(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    flags = ("--steps", "30", "--cfg", "4.5", "--negative-prompt", "blurry", "-s", "42",
+             "--sampler", "dpmpp_2m", "--scheduler", "karras", "--lora", "ink=0.8", "--lora", "film")
+    assert run("--t2i", "-u", "http://noct@paint.test/v1", "-p", "owl", "--dry-run", *flags) == 0
+    fields = json.loads(capsys.readouterr().out)["fields"]
+    assert fields == {"model": "noct", "prompt": "owl", "num_inference_steps": 30, "guidance_scale": 4.5,
+                      "negative_prompt": "blurry", "seed": 42, "sampler": "dpmpp_2m", "scheduler": "karras",
+                      "loras": [{"name": "ink", "weight": 0.8}, {"name": "film", "weight": 1.0}]}
+    assert run("--t2v", "-u", "http://ltx@paint.test/v1", "-p", "owl", "--dry-run", "--guidance-scale", "3") == 0
+    assert json.loads(capsys.readouterr().out)["fields"]["guidance_scale"] == 3.0
+    for bad in [("--tts", "-p", "hi", "--steps", "4"), ("--t2i", "-p", "owl", "--steps", "0")]:
+        with pytest.raises(SystemExit):
+            run("-u", "http://m@paint.test/v1", *bad)
+
+
+def test_diffusion_edit_sends_sampling_as_multipart_fields(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    Path("a.png").write_bytes(encoded())
+    image = base64.b64encode(encoded()).decode()
+    def handler(req):
+        body = req.content
+        assert b'name="num_inference_steps"\r\n\r\n12\r\n' in body
+        assert b'name="loras"\r\n\r\n[{"name": "ink", "weight": 1.0}]\r\n' in body
+        return httpx.Response(200, json={"data": [{"b64_json": image}]})
+    mock_http(monkeypatch, handler)
+    assert run("--i2i", "-u", "http://noct@paint.test/v1", "--image", "a.png", "-p", "go",
+               "--steps", "12", "--lora", "ink") == 0
+
+
 def test_image_count_refs_and_conversion(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     Path("a.png").write_bytes(encoded())

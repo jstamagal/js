@@ -1050,6 +1050,17 @@ already there. Use `-o -` for a single artifact on stdout, and
 `--dry-run` prints the request, writer route and destinations without submitting
 a job. Repeat `--param-json KEY=JSON` for additional native fields.
 
+A local diffusion server takes the sampling flags on images and video:
+`--steps`, `--cfg` (or `--guidance-scale`), `--negative-prompt`, `-s/--seed`,
+`--sampler`, `--scheduler` and repeatable `--lora NAME[=WEIGHT]`. They go out
+under diffusers' field names (`num_inference_steps`, `guidance_scale`, ...),
+which radiance reads.
+
+```sh
+js generate --t2i -u http://noct@localhost:8000/v1 -p 'An owl at dusk' \
+  --steps 30 --cfg 4 --negative-prompt 'blurry' -s 42 --size 1024x1024
+```
+
 When the provider reports what a request cost (xAI's `usage.cost_in_usd_ticks`
 on images and on the finished video poll), js prints `cost $0.64` on stderr
 after the output path. A refusal that carries a cost, such as xAI's

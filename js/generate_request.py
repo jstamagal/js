@@ -44,8 +44,30 @@ def merge(fields, extra, reserved=()):
     fields.update(extra)
 
 
+def loras(specs):
+    out = []
+    for spec in specs or []:
+        name, sep, weight = spec.partition("=")
+        try:
+            value = float(weight) if sep else 1.0
+        except ValueError:
+            value = math.nan
+        if not name or not math.isfinite(value):
+            raise ValueError("--lora expects NAME or NAME=WEIGHT")
+        out.append({"name": name, "weight": value})
+    return out or None
+
+
+def diffusion(body, a):
+    """The diffusion sampling options under diffusers' names, as radiance,
+    vLLM-Omni and other OpenAI-style diffusion servers read them."""
+    add(body, num_inference_steps=a.steps, guidance_scale=a.cfg, negative_prompt=a.negative_prompt,
+        seed=a.seed, sampler=a.sampler, scheduler=a.scheduler, loras=loras(a.lora))
+
+
 def images(req, a, fmt, grok):
     body = req.fields
+    diffusion(body, a)
     add(body, n=a.count, size=a.size, quality=a.quality, background=a.background,
         resolution=a.resolution, aspect_ratio=a.aspect_ratio)
     if not grok and (a.format or a.output and a.output != "-" and fmt != "png"):
@@ -89,6 +111,7 @@ def keyframes(specs):
 
 def video(req, a):
     body = req.fields
+    diffusion(body, a)
     add(body, duration=a.duration, resolution=a.resolution, aspect_ratio=a.aspect_ratio, generate_audio=a.audio)
     for key, source in [("image", a.first_frame), ("last_frame", a.last_frame), ("video", a.video)]:
         if source:
@@ -148,7 +171,8 @@ def google_route(a, route, base):
 
 
 def google_image(a, route, base, fmt):
-    if a.resume or a.mask or a.markup or a.size or a.quality or a.background:
+    if (a.resume or a.mask or a.markup or a.size or a.quality or a.background or a.steps or a.cfg is not None
+            or a.negative_prompt is not None or a.seed is not None or a.sampler or a.scheduler or a.lora):
         raise ValueError("native Google image requests take --aspect-ratio and --resolution; "
                          "use --param-json for additional native fields")
     base = base.rstrip("/")

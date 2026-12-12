@@ -75,6 +75,16 @@ def parser():
     option(vid, VIDEO | {"music", "sfx"}, "--duration", type=float, metavar="SEC")
     option(vid, VIDEO | IMAGES | {"music"}, "--submit-only", action="store_true", help=msgs.GENERATE_SUBMIT_ONLY.words())
     option(vid, VIDEO | IMAGES | {"music"}, "--resume", metavar="ID", help=msgs.GENERATE_RESUME.words())
+    diffusion = p.add_argument_group("diffusion sampling")
+    option(diffusion, IMAGES | VIDEO, "--steps", type=int, metavar="N", help=msgs.GENERATE_STEPS.words())
+    option(diffusion, IMAGES | VIDEO, "--cfg", "--guidance-scale", type=float, metavar="SCALE",
+           help=msgs.GENERATE_CFG.words())
+    option(diffusion, IMAGES | VIDEO, "--negative-prompt", metavar="TEXT", help=msgs.GENERATE_NEGATIVE_PROMPT.words())
+    option(diffusion, IMAGES | VIDEO, "-s", "--seed", type=int, help=msgs.GENERATE_SEED.words())
+    option(diffusion, IMAGES | VIDEO, "--sampler", help=msgs.GENERATE_SAMPLER.words())
+    option(diffusion, IMAGES | VIDEO, "--scheduler", help=msgs.GENERATE_SCHEDULER.words())
+    option(diffusion, IMAGES | VIDEO, "--lora", action="append", metavar="NAME[=WEIGHT]",
+           help=msgs.GENERATE_LORA.words())
     snd = p.add_argument_group("speech, music and effects")
     for flag in ["--audio-file", "--timestamps", "--diarize"]:
         option(snd, {"stt"}, flag, **({} if flag == "--audio-file" else {"action": "store_true"}))
@@ -119,6 +129,10 @@ def read_args(argv, p=None):
         p.error("--count must be positive")
     if a.duration is not None and (not math.isfinite(a.duration) or a.duration <= 0):
         p.error("--duration must be a positive number")
+    if a.steps is not None and a.steps < 1:
+        p.error("--steps must be positive")
+    if a.cfg is not None and not math.isfinite(a.cfg):
+        p.error("--cfg must be a number")
     a.enhance = bool(a.enhance or a.enhance_url or a.enhance_model or a.agent)
     a.params = {}
     for raw in a.param_json:

@@ -15,7 +15,16 @@ js generate (--t2i|--i2i|--t2v|--i2v|--r2v|--v2v|--extend-video|--tts|--stt|--mu
     --audio/--no-audio --duration --submit-only --resume ID --audio-file --timestamps
     --diarize --list-voices --voice --instructions --language --composition-plan
     --lyrics --instrumental --loop
+  + diffusion sampling (images and video): --steps N --cfg/--guidance-scale SCALE
+    --negative-prompt TEXT -s/--seed N --sampler NAME --scheduler NAME --lora NAME[=WEIGHT]
 ```
+
+The diffusion flags go out under diffusers' names: `num_inference_steps`,
+`guidance_scale`, `negative_prompt`, `seed`, `sampler`, `scheduler`, and
+`loras` as `[{"name", "weight"}]`, which is what radiance (`~/Repos/radiance`,
+`core/server/images.cpp` and `videos.cpp`) reads. Google native image routes
+refuse them. A Space gets `steps` and `seed` (the H3 Turbo workflow's inputs)
+and refuses the rest: name its own inputs with `--param-json`.
 
 Exactly one operation per run. A flag that does not belong to the operation
 is an error. `--resume` alone means `--t2v`; `--list-voices` alone means `--tts`.
@@ -87,5 +96,5 @@ js generate --t2i -u http://sd-model@localhost:8888/v1 -p 'a heron' --enhance-ur
 ```
 
 `docs/generate-media.md` is a design page. Most of its flags (`--force`,
-`--enhance-only`, `--async`, `--inpaint`, `-s`, `--extra`...) do not exist.
+`--enhance-only`, `--async`, `--inpaint`, `--extra`...) do not exist.
 Trust `js generate --help`.

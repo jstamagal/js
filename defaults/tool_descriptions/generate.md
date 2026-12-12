@@ -113,6 +113,34 @@ Images and video: the aspect ratio (16:9, 1:1, ...).
 
 Images and video: the resolution (720p, 1080p, 2K, ...).
 
+### steps
+
+Images and video: the number of denoising steps.
+
+### cfg
+
+Images and video: the classifier-free guidance scale (CFG).
+
+### negative_prompt
+
+Images and video: what to keep out of the result.
+
+### seed
+
+Images and video: the noise seed, for a repeatable result; -1 for random.
+
+### sampler
+
+Images and video: the sampler, by ComfyUI's name (euler, dpmpp_2m, ...).
+
+### scheduler
+
+Images and video: the noise scheduler, by ComfyUI's name (normal, karras, ...).
+
+### lora
+
+Images and video: LoRA adapters the server has loaded, each `NAME` or `NAME=WEIGHT`.
+
 ### video
 
 v2v, extend-video: the source video.

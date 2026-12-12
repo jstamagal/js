@@ -110,7 +110,7 @@ def enhance(a, target, values):
         system = persona.expand_agent_text(spec.system, cfg)
     brief = {"operation": a.op, "target": target, "prompt": a.prompt}
     for field in ["image", "ref", "mask", "markup", "duration", "aspect_ratio", "size", "resolution",
-                  "first_frame", "last_frame", "video", "language", "instructions", "lyrics"]:
+                  "first_frame", "last_frame", "video", "language", "instructions", "lyrics", "negative_prompt"]:
         value = getattr(a, field)
         if value is not None:
             brief[field] = value
