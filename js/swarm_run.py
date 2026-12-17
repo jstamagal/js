@@ -19,6 +19,8 @@ tool ends that agent at start. A recruit and a ``restart`` keep it; absent or
 null, the agent's chain is its surface.
 ``processes`` (else SWARM_PROCESSES) spreads the agents over that many runner
 processes (`run_sharded`); 0 is one per AGENTS_PER_PROCESS, up to the CPUs.
+``jail``, a directory, puts every runner's tools in the jail `js -C` makes
+there, and makes it the working directory.
 ``control``, which `run_sharded` writes into each runner's share, is the file
 descriptor of the pipe that runner reads its launcher's lines from.
 
@@ -858,6 +860,15 @@ def main(path: str) -> int:
     try:
         paths.configure_home()
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        if raw.get("jail"):
+            # The jail is process-wide: each runner of a sharded run enters
+            # it here, from the share it is given.
+            from .cli import enter_run_directory
+
+            path = os.path.abspath(path)
+            code = enter_run_directory(str(raw["jail"]))
+            if code is not None:
+                return code
         agents = len(raw.get("agents") or [])
         processes = raw["processes"] if "processes" in raw else _settings.live_value("SWARM_PROCESSES")
         slots = raw.get("slots")

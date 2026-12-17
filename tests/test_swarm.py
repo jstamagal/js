@@ -1017,6 +1017,29 @@ def test_a_sharded_swarm_runs_under_the_one_cap_its_first_agent_has(tmp_path, mo
     assert len(given) == 1 and ran == [1]
 
 
+def test_a_spec_with_a_jail_runs_inside_it(tmp_path, monkeypatch):
+    from js import cli
+
+    _agent_dir(tmp_path, monkeypatch)
+    work = tmp_path / "work"
+    work.mkdir()
+    entered: list[str] = []
+    monkeypatch.setattr(cli, "enter_run_directory", lambda cd: entered.append(cd) or monkeypatch.chdir(cd))
+    ran: list[str] = []
+    monkeypatch.setattr(swarm_run, "run", lambda path, *, slots: ran.append(path) or 0)
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"root": str(tmp_path / "bus"), "jail": str(work), "processes": 1,
+                                "agents": [{"name": "a", "agent": "voice", "opener": "go"}]}))
+
+    assert swarm_run.main("spec.json") == 0
+    assert entered == [str(work)]
+    # The spec is still found from inside the jail.
+    assert ran == [str(spec)]
+
+    monkeypatch.setattr(cli, "enter_run_directory", lambda cd: 2)
+    assert swarm_run.main(str(spec)) == 2
+
+
 @pytest.mark.parametrize("processes", [1, 2])
 def test_first_agents_cap_survives_a_failed_seat(tmp_path, monkeypatch, capsys, processes):
     _agent_dir(tmp_path, monkeypatch)
