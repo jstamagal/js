@@ -1130,6 +1130,20 @@ def test_a_socket_made_again_while_a_jailed_process_runs_stays_out_of_reach(jail
 
 
 @needs_bwrap
+def test_a_jailed_process_moves_and_links_a_file_into_another_directory(jailed):
+    # Landlock refuses reparenting (EXDEV) under any ruleset that does not grant REFER.
+    (jailed.cwd / "sub").mkdir()
+    (jailed.cwd / "sub" / "f").write_text("moved\n")
+    (jailed.cwd / "sub" / "g").write_text("linked\n")
+    code = ("import os\n"
+            "os.rename('sub/f', 'f'); os.link('sub/g', 'g'); print('ok')\n")
+
+    assert _python_in_jail(jailed, code) == "ok"
+    assert (jailed.cwd / "f").read_text() == "moved\n"
+    assert (jailed.cwd / "g").read_text() == "linked\n"
+
+
+@needs_bwrap
 def test_an_abstract_socket_made_outside_the_jail_cannot_be_reached(jailed):
     name = f"js-jail-test-{os.getpid()}-{time.monotonic_ns()}"
 

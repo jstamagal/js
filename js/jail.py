@@ -90,6 +90,8 @@ DAEMON_SOCKETS = (
 #   the allowed paths. Its arguments are the denied paths, `--allow`, the
 #   allowed paths, `--`, the command. Rules hold inodes, so a socket the
 #   daemon makes again later is denied too.
+# - LANDLOCK_ACCESS_FS_REFER: handled and granted on / alone, since Landlock
+#   denies reparenting (a rename or link into another directory: EXDEV) by default.
 # Sockets a jailed process makes stay reachable inside its own domain.
 # Where the kernel lacks either, the command does not run.
 _SOCKET_GUARD = """\
@@ -99,25 +101,25 @@ cut, end = args.index("--allow"), args.index("--")
 deny, allow, argv = set(args[:cut]), args[cut + 1:end], args[end + 1:]
 c = ctypes.CDLL(None, use_errno=True)
 L = ctypes.c_long
-RESOLVE_UNIX = 1 << 16
+RESOLVE_UNIX, REFER = 1 << 16, 1 << 13
 
 def fail(call):
     sys.exit("js: the jail cannot keep commands from the host's unix sockets: " + call + ": "
              + os.strerror(ctypes.get_errno()) + " (it needs Landlock ABI 9 or later)")
 
-attr = struct.pack("=QQQ", RESOLVE_UNIX, 0, 1)
+attr = struct.pack("=QQQ", RESOLVE_UNIX | REFER, 0, 1)
 ruleset = c.syscall(L(444), attr, L(len(attr)), L(0))
 if ruleset < 0:
     fail("landlock_create_ruleset")
 
-def grant(path):
+def grant(path, access=RESOLVE_UNIX):
     try:
         fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
     except OSError:
         return
     try:
         if not stat.S_ISLNK(os.fstat(fd).st_mode):
-            c.syscall(L(445), L(ruleset), L(1), struct.pack("=Qi", RESOLVE_UNIX, fd), L(0))
+            c.syscall(L(445), L(ruleset), L(1), struct.pack("=Qi", access, fd), L(0))
     finally:
         os.close(fd)
 
@@ -138,6 +140,7 @@ for directory in way:
 for path in allow:
     if path not in way:
         grant(path)
+grant("/", REFER)
 if c.prctl(38, L(1), L(0), L(0), L(0)) or c.syscall(L(446), L(ruleset), L(0)):
     fail("landlock_restrict_self")
 os.close(ruleset)
