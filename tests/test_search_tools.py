@@ -38,7 +38,7 @@ def _responses(monkeypatch: pytest.MonkeyPatch, *bodies: bytes) -> list[tuple[An
         calls.append((request, timeout))
         return _Response(next(pending))
 
-    monkeypatch.setattr(web_search.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(web_search, "_urlopen", fake_urlopen)
     return calls
 
 
@@ -137,7 +137,7 @@ def test_required_search_text_rejects_whitespace(
     def unexpected_request(*_args: object, **_kwargs: object) -> Any:
         pytest.fail("whitespace-only input reached the HTTP client")
 
-    monkeypatch.setattr(web_search.urllib.request, "urlopen", unexpected_request)
+    monkeypatch.setattr(web_search, "_urlopen", unexpected_request)
 
     actual = handler(" \t\n ", context=ToolContext(cwd=tmp_path, **keys))
 
@@ -299,7 +299,7 @@ def test_docs_search_retries_rejected_key_without_authorization(
             )
         return _Response(body)
 
-    monkeypatch.setattr(web_search.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(web_search, "_urlopen", fake_urlopen)
 
     actual = web_search.docs_search("fastapi", context=ToolContext(cwd=tmp_path, context7_api_key="test-key"))
 
@@ -319,7 +319,7 @@ def test_http_error_redacts_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path: P
         body = io.BytesIO(b'{"message":"Unauthorized: bad api key sk-live-ABC123"}')
         raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, body)
 
-    monkeypatch.setattr(web_search.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(web_search, "_urlopen", fake_urlopen)
 
     actual = web_search.serper_search("test query", context=ToolContext(cwd=tmp_path, paranoid_mode="on", serper_api_key=key))
 
@@ -499,7 +499,7 @@ def test_docs_search_can_keep_authorization_on_refusal(monkeypatch, tmp_path):
     def refuse(request, timeout):
         calls.append(request)
         raise urllib.error.HTTPError(request.full_url, 401, "unauthorized", {}, io.BytesIO(b""))
-    monkeypatch.setattr(web_search.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(web_search, "_urlopen", refuse)
     result = web_search.docs_search("example", context=ToolContext(cwd=tmp_path, context7_api_key="secret"), retry_without_auth_on=())
     assert len(calls) == 1
     assert calls[0].get_header("Authorization") == "Bearer secret"
@@ -516,7 +516,7 @@ def test_search_error_hides_the_key_from_the_model_in_every_mode(monkeypatch, tm
             raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(detail.encode()))
         raise OSError(detail)
 
-    monkeypatch.setattr(web_search.urllib.request, "urlopen", fail)
+    monkeypatch.setattr(web_search, "_urlopen", fail)
     result = web_search.serper_search("test", context=ToolContext(cwd=tmp_path, paranoid_mode=paranoid_mode, serper_api_key=key))
     assert "sk-boundar" not in result
 

@@ -10,10 +10,14 @@ uses the base URL and key of the saved `cpa` login (CLIProxyAPI).
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import ipaddress
 import json
 import re
+import socket
 import subprocess
+import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -28,79 +32,143 @@ from .presentation import Presentation
 from .results import truncate
 from .sanitize import int_or_default, text_or_default
 
+# The connections of each HTTP request running now, keyed by id() of the
+# ToolContext that made it; a cancelled turn shuts them down (see
+# interrupt_inflight).
+_RUNNING: dict[int, list[list[http.client.HTTPConnection]]] = {}
+_RUNNING_LOCK = threading.Lock()
+
+
+def interrupt_inflight(context: Any) -> int:
+    """Abort the HTTP requests of the search calls running on ``context``.
+
+    The runtime calls this on the event loop when the turn running the call is
+    cancelled. The worker thread cannot be cancelled; shutting the request's
+    socket down makes it fail now, so the call returns its ERROR instead of
+    waiting out its timeout. Returns how many requests were reached.
+    """
+    with _RUNNING_LOCK:
+        requests = list(_RUNNING.get(id(context), ()))
+    for connections in requests:
+        for connection in list(connections):
+            sock = connection.sock
+            if sock is not None:
+                with contextlib.suppress(OSError):  # closed already
+                    socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    return len(requests)
+
+
+class _Keeping(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    """Opens http and https URLs, keeping each connection in ``connections``."""
+
+    def __init__(self, connections: list[http.client.HTTPConnection]):
+        super().__init__()
+        self.connections = connections
+
+    def _keep(self, cls: type[http.client.HTTPConnection]) -> Any:
+        def connection(*args: Any, **kwargs: Any) -> http.client.HTTPConnection:
+            self.connections.append(made := cls(*args, **kwargs))
+            return made
+        return connection
+
+    def http_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(self._keep(http.client.HTTPConnection), req)
+
+    def https_open(self, req: urllib.request.Request) -> Any:
+        return self.do_open(self._keep(http.client.HTTPSConnection), req, context=self._context)
+
+
+def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
+    """`urlopen`, keeping the connections it opens in ``request.connections``."""
+    return urllib.request.build_opener(_Keeping(request.connections)).open(request, timeout=timeout)
+
 
 def _http_body(
     url: str,
     *,
+    context: ToolContext,
     method: str = "GET",
     headers: dict[str, str] | None = None,
     payload: dict[str, Any] | None = None,
     secrets: tuple[str, ...] = (),
     retry_without_auth_on: tuple[int, ...] = (),
     timeout: float,
-    user_agent: str,
 ) -> bytes | str:
-    """Fetch a response body, optionally retrying once without Authorization."""
+    """Fetch a response body, optionally retrying once without Authorization.
+
+    The request's connections are kept under ``context`` while it runs, so a
+    cancelled turn can abort it (`interrupt_inflight`)."""
     data = None
-    all_headers = {"User-Agent": user_agent, **(headers or {})}
+    all_headers = {"User-Agent": context.user_agent, **(headers or {})}
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         all_headers.setdefault("Content-Type", "application/json")
 
+    key, connections = id(context), []
+    with _RUNNING_LOCK:
+        _RUNNING.setdefault(key, []).append(connections)
     retried_without_auth = False
-    while True:
-        req = urllib.request.Request(url, data=data, headers=all_headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
-        except urllib.error.HTTPError as exc:
-            has_authorization = any(name.lower() == "authorization" for name in all_headers)
-            if not retried_without_auth and exc.code in retry_without_auth_on and has_authorization:
-                all_headers = {
-                    name: value
-                    for name, value in all_headers.items()
-                    if name.lower() != "authorization"
-                }
-                retried_without_auth = True
-                continue
-            detail = ""
+    try:
+        while True:
+            req = urllib.request.Request(url, data=data, headers=all_headers, method=method)
+            req.connections = connections
             try:
-                detail = exc.read().decode("utf-8", errors="replace")
-            except Exception:  # noqa: BLE001
-                pass
-            for secret in secrets:
-                if secret:
-                    detail = detail.replace(secret, "[REDACTED]")
-            return f"ERROR: HTTP {exc.code} from {urllib.parse.urlparse(url).netloc}: {detail[:200]}"
-        except Exception as exc:  # noqa: BLE001
-            detail = str(exc)
-            for secret in secrets:
-                if secret:
-                    detail = detail.replace(secret, "[REDACTED]")
-            return f"ERROR: {type(exc).__name__}: {detail}"
+                with _urlopen(req, timeout) as resp:
+                    return resp.read()
+            except urllib.error.HTTPError as exc:
+                has_authorization = any(name.lower() == "authorization" for name in all_headers)
+                if not retried_without_auth and exc.code in retry_without_auth_on and has_authorization:
+                    all_headers = {
+                        name: value
+                        for name, value in all_headers.items()
+                        if name.lower() != "authorization"
+                    }
+                    retried_without_auth = True
+                    continue
+                detail = ""
+                try:
+                    detail = exc.read().decode("utf-8", errors="replace")
+                except Exception:  # noqa: BLE001
+                    pass
+                for secret in secrets:
+                    if secret:
+                        detail = detail.replace(secret, "[REDACTED]")
+                return f"ERROR: HTTP {exc.code} from {urllib.parse.urlparse(url).netloc}: {detail[:200]}"
+            except Exception as exc:  # noqa: BLE001
+                detail = str(exc)
+                for secret in secrets:
+                    if secret:
+                        detail = detail.replace(secret, "[REDACTED]")
+                return f"ERROR: {type(exc).__name__}: {detail}"
+    finally:
+        with _RUNNING_LOCK:
+            running = _RUNNING.get(key, [])
+            running.remove(connections)
+            if not running:
+                _RUNNING.pop(key, None)
 
 
 def _http_json(
     url: str,
     *,
+    context: ToolContext,
     method: str = "GET",
     headers: dict[str, str] | None = None,
     payload: dict[str, Any] | None = None,
     secrets: tuple[str, ...] = (),
     retry_without_auth_on: tuple[int, ...] = (),
     timeout: float,
-    user_agent: str,
 ) -> dict[str, Any] | str:
     """One JSON-object round-trip. Returns a mapping, or an ERROR string."""
     body = _http_body(
         url,
+        context=context,
         method=method,
         headers=headers,
         payload=payload,
         secrets=secrets,
         retry_without_auth_on=retry_without_auth_on,
         timeout=timeout,
-        user_agent=user_agent,
     )
     if isinstance(body, str):
         return body
@@ -201,7 +269,7 @@ def serper_search(
         payload={"q": query, "num": _bounded_int(num, 8, minimum=1, maximum=100)},
         secrets=_hidden(context, key),
         timeout=context.fetch_timeout_s,
-        user_agent=context.user_agent,
+        context=context,
     )
     if isinstance(reply, str):
         return reply
@@ -247,7 +315,7 @@ def tavily_search(
         },
         secrets=_hidden(context, key),
         timeout=context.fetch_timeout_s,
-        user_agent=context.user_agent,
+        context=context,
     )
     if isinstance(reply, str):
         return reply
@@ -290,7 +358,7 @@ def exa_search(
         },
         secrets=_hidden(context, key),
         timeout=context.fetch_timeout_s,
-        user_agent=context.user_agent,
+        context=context,
     )
     if isinstance(reply, str):
         return reply
@@ -362,7 +430,7 @@ def grok_search(
         payload={"model": context.grok_search_model, "input": question, "tools": search_tools},
         secrets=_hidden(context, key),
         timeout=context.grok_search_timeout,
-        user_agent=context.user_agent,
+        context=context,
     )
     if isinstance(reply, str):
         return reply
@@ -464,7 +532,7 @@ def docs_search(
         secrets=_hidden(context, key),
         retry_without_auth_on=retry_without_auth_on if key is not None else (),
         timeout=context.fetch_timeout_s,
-        user_agent=context.user_agent,
+        context=context,
     )
     if isinstance(found, str):
         return found
@@ -501,7 +569,7 @@ def docs_search(
         secrets=_hidden(context, key),
         retry_without_auth_on=retry_without_auth_on if key is not None else (),
         timeout=context.fetch_timeout_s,
-        user_agent=context.user_agent,
+        context=context,
     )
     if isinstance(body, str):
         return body

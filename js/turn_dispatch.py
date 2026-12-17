@@ -27,7 +27,7 @@ from . import (
     toolkit as T,
 )
 from .tool_calls import PendingToolCall
-from .toolkit import file_search, generate, python_kernel, shell, subagents
+from .toolkit import file_search, generate, python_kernel, shell, subagents, web_search
 from .toolkit.core import (
     CancelledWithResult,
     ToolContext,
@@ -471,8 +471,8 @@ def _interrupt_inflight(tool_context: ToolContext) -> None:
     next call; interrupting it makes the drain short and the kernel idle. A
     shell call blocked on its command gets that command's process tree killed,
     so ^C ends the turn now rather than when the shell wait runs out, and a
-    generate call gets its HTTP connections shut down rather than waiting for
-    the provider to answer.
+    generate or web search call gets its HTTP connections shut down rather
+    than waiting for the provider to answer.
     """
 
     if tool_context.tool_approval is not None:
@@ -481,6 +481,7 @@ def _interrupt_inflight(tool_context: ToolContext) -> None:
     shell.interrupt_inflight(tool_context)
     file_search.interrupt_inflight(tool_context)
     generate.interrupt_inflight(tool_context)
+    web_search.interrupt_inflight(tool_context)
 
 
 async def dispatch_batch(
@@ -538,11 +539,12 @@ async def dispatch_batch(
                     try:
                         await asyncio.wait_for(asyncio.shield(future), 0.05)
                     except TimeoutError:
-                        # A shell command or generate request started just
-                        # before the cancel registers as stoppable only once
-                        # its call is under way; signal again until it returns.
+                        # A shell command or HTTP request started just before
+                        # the cancel registers as stoppable only once its call
+                        # is under way; signal again until it returns.
                         shell.interrupt_inflight(tool_context)
                         generate.interrupt_inflight(tool_context)
+                        web_search.interrupt_inflight(tool_context)
                     except asyncio.CancelledError:
                         continue
                 future.result()

@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from js import logins
+from js import logins, runtime, tool_calls, tool_errors, turn_dispatch
 from js.logins import Login
 from js.toolkit import web_search
 from js.toolkit.core import ToolContext
+from js.toolkit.registry import _registry_from_tools
 
 _REPLY = {
     "status": "completed",
@@ -56,7 +61,7 @@ def test_grok_search_posts_the_question_through_the_cpa_login(monkeypatch: pytes
         calls.append((request, timeout))
         return _Response(json.dumps(_REPLY).encode())
 
-    monkeypatch.setattr(web_search.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(web_search, "_urlopen", fake_urlopen)
     context = ToolContext(cwd=tmp_path)
 
     result = web_search.grok_search("latest rich release?", excluded_domains=["reddit.com"], context=context)
@@ -90,3 +95,47 @@ def test_cliproxyapi_is_told_by_its_root_message(monkeypatch: pytest.MonkeyPatch
 
     assert logins.cliproxyapi_problem("http://proxy.test:8317/v1") == ""
     assert "is not a CLIProxyAPI endpoint" in logins.cliproxyapi_problem("http://other.test")
+
+
+def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    asked, release = threading.Event(), threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            asked.set()
+            release.wait(30)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    _cpa(monkeypatch, {"cpa": Login("cpa", provider_base_url=f"http://127.0.0.1:{port}", provider_api_key="cpa-key")})
+    context = ToolContext(cwd=tmp_path)
+    progress = turn_dispatch.DispatchProgress()
+
+    async def drive() -> float:
+        task = asyncio.create_task(turn_dispatch.dispatch_batch(
+            [tool_calls.PendingToolCall("1", "grok_search", [json.dumps({"question": "anything"})])],
+            runtime.Telemetry(debug_log=None), 0, False, tool_errors.ToolErrorTracker(),
+            _registry_from_tools(web_search.tools()), context, asyncio.get_running_loop(), progress,
+        ))
+        assert await asyncio.to_thread(asked.wait, 10), "grok_search never reached the server"
+        started = time.monotonic()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return time.monotonic() - started
+
+    try:
+        assert asyncio.run(drive()) < 2
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+    [(_call, _args, result)] = progress.records.values()
+    assert str(result).startswith("ERROR")
+    assert web_search.interrupt_inflight(context) == 0
