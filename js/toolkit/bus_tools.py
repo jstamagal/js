@@ -60,6 +60,8 @@ def _claim(key: str = "", ttl: Any = None, context: Any = None) -> str:
     bus_view(key=key, claimed=yours, holder=holder, expires=expires)
     if yours:
         return f'{key} is yours until {clock(expires)}; claim it again to keep it longer'
+    if expires is None:
+        return f'{key} is held by {holder} until they finish or release it'
     return f'{key} is held by {holder} until {clock(expires)}'
 
 
@@ -168,10 +170,11 @@ def _take_task(id: Any = None, context: Any = None) -> str:  # noqa: A002 - the 
     cell = agent.room.cell(cell_id)
     bus_view(task=cell.as_dict(), taken=yours, holder=holder, expires=expires)
     if yours:
-        return f'task #{cell_id} is yours until {clock(expires)}: {cell.title}\n{cell.body}'.rstrip()
+        return (f'task #{cell_id} is yours until you finish_task it or release {cell.key}: '
+                f'{cell.title}\n{cell.body}').rstrip()
     if cell.status == "done":
         return f'task #{cell_id} is already done by {holder}'
-    return f'task #{cell_id} is held by {holder} until {clock(expires)}'
+    return f'task #{cell_id} is held by {holder}'
 
 
 def _finish_task(id: Any = None, result: str = "", context: Any = None) -> str:  # noqa: A002

@@ -293,17 +293,21 @@ def test_a_posted_cell_tells_everyone_and_sits_open_on_the_board(tmp_path):
     assert [(c.id, c.status, c.holder) for c in room.cells()] == [(1, "open", "")]
 
 
-def test_a_taken_cell_is_open_again_when_its_hold_expires(tmp_path, monkeypatch):
+def test_a_taken_cell_has_no_timer_and_opens_when_its_holder_lets_go(tmp_path, monkeypatch):
     room = swarm.Room(tmp_path / "bus")
     room.join("a")
     cell = room.post_cell("a", "write the parser")
-    assert room.take_cell(cell.id, "b", ttl=1)[:2] == (True, "b")
-    assert room.take_cell(cell.id, "c", ttl=1)[:2] == (False, "b")
-    assert [(c.status, c.holder) for c in room.cells()] == [("taken", "b")]
+    room.claim("src/parse.py", "b", 60)
+    assert room.take_cell(cell.id, "b")[:2] == (True, "b")
+    assert room.take_cell(cell.id, "c")[:2] == (False, "b")
     now = time.time()
-    monkeypatch.setattr(swarm.time, "time", lambda: now + 5)
+    monkeypatch.setattr(swarm.time, "time", lambda: now + 10 * swarm.CLAIM_TTL_S)
+    # Long past the ttl a plain claim has, the task is still b's; the file claim lapsed.
+    assert [(c.status, c.holder) for c in room.cells()] == [("taken", "b")]
+    assert "src/parse.py" not in room.claims()
+    assert room.release_all("b") == [cell.key]
     assert [(c.status, c.holder) for c in room.cells()] == [("open", "")]
-    assert room.take_cell(cell.id, "c", ttl=60)[:2] == (True, "c")
+    assert room.take_cell(cell.id, "c")[:2] == (True, "c")
 
 
 def test_finishing_a_cell_frees_it_tells_everyone_and_sinks_it_to_the_bottom(tmp_path):
@@ -356,16 +360,15 @@ def test_subscription_readers_see_complete_snapshot(tmp_path, monkeypatch):
     assert room.subs_of("a") == {"second"}
 
 
-@pytest.mark.parametrize("case", ["other_holder", "expired", "untaken", "done"])
+@pytest.mark.parametrize("case", ["other_holder", "released", "untaken", "done"])
 def test_finish_requires_live_holder_and_unfinished_task(tmp_path, monkeypatch, case):
     agent = swarm.Agent(tmp_path / "bus" / "a")
     room = agent.room
     cell = room.post_cell("a", "work")
     if case != "untaken":
-        room.take_cell(cell.id, "b" if case == "other_holder" else "a", ttl=1)
-    if case == "expired":
-        now = time.time()
-        monkeypatch.setattr(swarm.time, "time", lambda: now + 2)
+        room.take_cell(cell.id, "b" if case == "other_holder" else "a")
+    if case == "released":
+        room.release_all("a")
     if case == "done":
         room.finish_cell(cell.id, "a", "original")
     before_cells = (room.root / "cells.json").read_bytes()
@@ -772,6 +775,44 @@ def test_restart_runs_an_ended_agent_again_on_its_session(tmp_path, monkeypatch)
     assert any(e["type"] == "restart" and e["agent"] == "a" for e in events)
     texts = _user_texts_of(memory.load_replay_messages(Path(starts[1]["session"])))
     assert "a-opener" in texts[0] and "come back" in texts[-1]
+
+
+def test_a_task_stays_with_its_running_holder_and_opens_when_its_run_ends(tmp_path, monkeypatch):
+    _agent_dir(tmp_path, monkeypatch)
+    room = swarm.Room(tmp_path / "bus")
+    cell = room.post_cell("steer", "write the parser")
+    # What a runner that was killed left: a's hold, with a gone.
+    room.take_cell(cell.id, "a")
+    out = io.StringIO()
+    seen: dict[str, str] = {}
+
+    def ended(name: str) -> bool:
+        return any(e["type"] == "agent_end" and e["agent"] == name for e in _events(out))
+
+    async def stream(**kwargs):
+        texts = _user_texts(kwargs)
+        if "a-opener" in texts[-1]:
+            seen["when a starts"] = room.cell(cell.id).status
+            room.take_cell(cell.id, "a")
+        elif "b-opener" in texts[-1]:
+            while room.cell(cell.id).status != "taken" or "when a starts" not in seen:
+                await asyncio.sleep(0.05)
+            seen["while a runs"] = room.claims()[cell.key]["holder"]
+            assert room.claims()[cell.key]["expires"] is None
+            room.send("steer", "a", "done", kind=swarm.STOP)
+            while not ended("a"):
+                await asyncio.sleep(0.05)
+            seen["once a ended"] = room.cell(cell.id).status
+            room.send("steer", "b", "enough", kind=swarm.STOP)
+        kwargs["on_text"]("ok")
+        return _text("ok")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    spec = _spec(tmp_path, [{"name": "a", "agent": "voice", "opener": "a-opener", "cwd": str(tmp_path)},
+                            {"name": "b", "agent": "voice", "opener": "b-opener", "session": "s-b", "cwd": str(tmp_path)}])
+
+    assert swarm_run.run(spec, out=out) == 0
+    assert seen == {"when a starts": "open", "while a runs": "a", "once a ended": "open"}
 
 
 def test_a_runner_message_for_an_agent_not_in_that_state_is_dropped(tmp_path, monkeypatch):

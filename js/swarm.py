@@ -11,7 +11,7 @@
   python -m js.swarm post ROOT steer "title" "body"  # the operator puts work on the board
 
 ROOT/log.jsonl         every message ever sent, one JSON object per line, seq-numbered
-ROOT/claims.json       what is claimed, by whom, until when
+ROOT/claims.json       what is claimed, by whom, until when (a task: since when)
 ROOT/cells.json        the work board: tasks posted, taken and finished
 ROOT/<name>/inbox/     one file per message not yet delivered to <name>
 ROOT/<name>/subs       the kinds <name> subscribed to, one per line
@@ -120,8 +120,9 @@ class Msg:
 
 @dataclass(frozen=True)
 class Cell:
-    """One piece of work on the board. `taken` is a live claim on `task:<id>`;
-    when that claim expires the cell is open again."""
+    """One piece of work on the board. `taken` is a live claim on `task:<id>`,
+    which has no timer: it lasts until the holder finishes or releases the
+    task, or the holder's run ends (`Room.release_all`)."""
 
     id: int
     title: str
@@ -314,15 +315,19 @@ class Room:
         with self._locked():
             return self._claim_locked(key, who, ttl)
 
-    def _claim_locked(self, key: str, who: str, ttl: float) -> tuple[bool, str, float]:
-        expires = expiry(ttl, time.time(), minimum=1.0)
+    def _claim_locked(self, key: str, who: str, ttl: float | None) -> tuple[bool, str, float | None]:
+        """``ttl`` None is a claim with no timer, held since it was first taken."""
+        now = time.time()
+        expires = None if ttl is None else expiry(ttl, now, minimum=1.0)
         claims = self._claims()
         held = claims.get(key)
         if held is not None and held["holder"] != who:
-            return False, held["holder"], held["expires"]
+            return False, held["holder"], held.get("expires")
         claims[key] = {"holder": who, "expires": expires}
+        if ttl is None:
+            claims[key]["since"] = (held or {}).get("since") or now
         self._write_claims(claims)
-        return True, who, claims[key]["expires"]
+        return True, who, expires
 
     def release(self, key: str, who: str) -> bool:
         with self._locked():
@@ -333,8 +338,17 @@ class Room:
             self._write_claims(claims)
             return True
 
+    def release_all(self, who: str) -> list[str]:
+        """Release every claim `who` holds, the tasks it took included. Returns the keys."""
+        with self._locked():
+            claims = self._claims()
+            mine = [k for k, c in claims.items() if c["holder"] == who]
+            if mine:
+                self._write_claims({k: c for k, c in claims.items() if k not in mine})
+            return mine
+
     def claims(self) -> dict[str, dict]:
-        """Live claims: key -> {holder, expires}."""
+        """Live claims: key -> {holder, expires}; a task's has expires None and since."""
         with self._locked():
             return self._claims()
 
@@ -344,7 +358,8 @@ class Room:
         except (OSError, ValueError):
             raw = {}
         now = time.time()
-        return {k: v for k, v in raw.items() if isinstance(v, dict) and float(v.get("expires", 0)) > now}
+        return {k: v for k, v in raw.items()
+                if isinstance(v, dict) and (v.get("expires") is None or float(v["expires"]) > now)}
 
     def _write_claims(self, claims: dict[str, dict]) -> None:
         tmp = self.root / ".claims.tmp"
@@ -363,8 +378,8 @@ class Room:
         self.send(by, BROADCAST, f'task #{cell.id}: {cell.title}' + (f'\n{body}' if body.strip() else ""), TASK)
         return cell
 
-    def take_cell(self, cell_id: int, who: str, ttl: float = CLAIM_TTL_S) -> tuple[bool, str, float]:
-        """Take cell `cell_id` for `who`: a claim on its key, renewed by taking again."""
+    def take_cell(self, cell_id: int, who: str) -> tuple[bool, str, float | None]:
+        """Take cell `cell_id` for `who`: a claim on its key with no timer."""
         check_name(who)
         with self._locked():
             cells = self._cells()
@@ -373,7 +388,7 @@ class Room:
                 raise KeyError(cell_id)
             if cell.status == "done":
                 return False, cell.holder, 0.0
-            yours, holder, expires = self._claim_locked(cell.key, who, ttl)
+            yours, holder, expires = self._claim_locked(cell.key, who, None)
             if yours:
                 self._write_cells([replace(c, status="taken", holder=who) if c.id == cell_id else c
                                    for c in cells])
@@ -405,7 +420,7 @@ class Room:
 
     def cells(self) -> list[Cell]:
         """The board as it stands: open and taken cells first, done ones last.
-        A taken cell whose claim expired is open again."""
+        A taken cell whose claim was released is open again."""
         with self._locked():
             claims = self._claims()
             cells = self._cells()

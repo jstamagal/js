@@ -17,6 +17,9 @@ profile, TOOL_PROFILES entry or core entry changes it, it has no MCP servers,
 and its subagents run within it. An entry, other than a tag, that matches no
 tool ends that agent at start. A recruit and a ``restart`` keep it; absent or
 null, the agent's chain is its surface.
+An agent's claims, the tasks it took included, are released when its run
+ends, however it ends, and when it starts: a task opens again when its holder
+is gone, and a revived agent takes its task again.
 ``processes`` (else SWARM_PROCESSES) spreads the agents over that many runner
 processes (`run_sharded`); 0 is one per AGENTS_PER_PROCESS, up to the CPUs.
 ``jail``, a directory, puts every runner's tools in the jail `js -C` makes
@@ -504,6 +507,8 @@ class Runner:
         held = contextlib.ExitStack()
         try:
             agent = swarm.Agent(self.root / spec.name)
+            # What a holder of this name left held when its runner was killed.
+            agent.room.release_all(spec.name)
             agent.recruiter = self.recruiter(spec, agent)
             context.swarm = agent
             if self.configure is None:
@@ -564,6 +569,8 @@ class Runner:
                 self.code = 1
             events.emit("error", message=f"{type(exc).__name__}: {exc}", retryable=False)
         finally:
+            with contextlib.suppress(OSError, ValueError):
+                swarm.Room(self.root).release_all(spec.name)
             original = self.originals.get(spec.name, spec)
             session = chat.cfg.session_file if chat is not None else None
             self.ended[spec.name] = replace(original, session=str(session)) if (
@@ -795,6 +802,7 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
                       if poller is not None else None)
 
     def relay(i: int, child: subprocess.Popen) -> None:
+        started: list[str] = []
         for line in child.stdout:
             # Only the runner's own events are read; the rest pass through.
             event = None
@@ -809,6 +817,7 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
                 continue
             if kind == "agent_start":
                 names.append(str(event.get("agent")))
+                started.append(str(event.get("agent")))
             with lock:
                 if broken.is_set():
                     continue
@@ -817,6 +826,10 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
                     out.flush()
                 except (OSError, ValueError):
                     disconnect()
+        # A runner that was killed left its agents' claims held.
+        for name in dict.fromkeys(started):
+            with contextlib.suppress(OSError, ValueError):
+                room.release_all(name)
         with state:
             ended[i] = True
             settle()

@@ -16,17 +16,13 @@ def _bus(name: str, context, **args):
 
 
 @pytest.mark.parametrize("ttl", [math.nan, math.inf, -math.inf, 1e300])
-@pytest.mark.parametrize("rail", ["claim", "board"])
-def test_invalid_claim_expiry_leaves_serialized_state_unchanged(tmp_path, ttl, rail):
+def test_invalid_claim_expiry_leaves_serialized_state_unchanged(tmp_path, ttl):
     room = swarm.Room(tmp_path / "bus")
     room.claim("existing", "alice", 60)
-    cell = room.post_cell("alice", "work")
+    room.post_cell("alice", "work")
     before = {path.name: path.read_bytes() for path in room.root.glob("*.json")}
     with pytest.raises(ValueError):
-        if rail == "claim":
-            room.claim("key", "alice", ttl)
-        else:
-            room.take_cell(cell.id, "alice", ttl)
+        room.claim("key", "alice", ttl)
     assert {path.name: path.read_bytes() for path in room.root.glob("*.json")} == before
     assert "key" not in room.claims()
 

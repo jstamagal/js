@@ -4,7 +4,7 @@ message with the number and the title, so whoever was waiting on it wakes.
 The task's hold is released.
 
 Finish only what is actually done and checked. If you are giving a task up
-instead, let the hold expire or say so with `send`.
+instead, `release` it (key `task:<id>`) and say why with `send`.
 
 <!--parameters-->
 
