@@ -155,6 +155,8 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 |---|---|---|
 | `TOOLS_DISPLAY` | 1 | exchange level 0-3 |
 | `TOOLS_PREVIEW_LINES` | 12 | rows before "lines hidden" |
+| `GENERATE_PREVIEW` | auto | how a `generate` exchange draws the images it wrote (`js/media_preview.py`): kitty Unicode placeholders, sixel over blank rows (placed by `Windows.place_sixels` in after_render), chafa symbols, or off |
+| `GENERATE_PREVIEW_ROWS_MAX` | 30 | rows a generate picture takes at most |
 | `TOOLS_QUIET` | read, fs_search, lsp, fetch, browse, … | tools that fold at level 1 |
 | `SHELL_QUIET` | cd, ls, cat, … | shell commands counted quiet |
 | `SHELL_LIVE_LINES_MAX` | 6 | live tail rows |

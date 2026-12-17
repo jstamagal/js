@@ -256,6 +256,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("TOOLS_QUIET", "json", group="display"),
     SettingSpec("SHELL_QUIET", "json", group="display"),
     SettingSpec("TOOLS_PREVIEW_LINES", "int", group="display"),
+    SettingSpec("GENERATE_PREVIEW", "str", group="display"),
+    SettingSpec("GENERATE_PREVIEW_ROWS_MAX", "int", group="display"),
     SettingSpec("MARKDOWN", "bool", group="display"),
     SettingSpec("RESUME_EXCHANGES", "int", group="display"),
     SettingSpec("TRACE", "bool", empty=EMPTY_OFF, group="display"),

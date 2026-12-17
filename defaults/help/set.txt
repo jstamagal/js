@@ -1172,6 +1172,22 @@ TOOLS_PREVIEW_LINES
     at TOOLS_DISPLAY 1 and 2. On the screen the fold_toggle key, Ctrl-O,
     unfolds the marked one; under js -p they stay hidden.
 
+GENERATE_PREVIEW
+    How the images the generate tool and js generate write are shown on
+    your terminal, a video by its first frame; the model never gets the
+    picture. auto: kitty in kitty and ghostty, known by KITTY_WINDOW_ID,
+    TERM=xterm-kitty or TERM=xterm-ghostty; sixel in foot, TERM=foot*; else
+    symbols. kitty: the image itself, as kitty graphics Unicode
+    placeholders that scroll and fold with the text. sixel: the image
+    itself, drawn over blank rows when they are on screen whole. symbols:
+    chafa's coloured character cells. off: none. Needs chafa for sixel and
+    symbols, ffmpeg for a video; without them there is no picture. Not
+    under js -p or when js generate's output is no terminal.
+
+GENERATE_PREVIEW_ROWS_MAX
+    Rows a generate picture takes at most; it is as wide as the screen
+    allows.
+
 MARKDOWN
     Render assistant Markdown on a terminal: finished blocks are highlighted
     once, the open block stays live. Off writes the text as it arrives.

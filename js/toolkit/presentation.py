@@ -83,6 +83,10 @@ class Presentation:
     fold_by_program: bool = False
     # The tail of its output shows while it runs.
     live: bool = False
+    # The result names the files the call wrote, a path a line: on the
+    # screen each image among them, and a video's first frame, is drawn under
+    # the exchange (GENERATE_PREVIEW).
+    pictures: bool = False
 
     def language(self, body: str) -> str | None:
         """The lexer of the call's `body`; None when the path should tell."""

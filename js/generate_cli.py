@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,7 +18,9 @@ from . import (
     generate_route,
     generate_space,
     generate_writer,
+    media_preview,
     messages as msgs,
+    settings,
 )
 from .generate_http import execute
 
@@ -255,11 +258,29 @@ def report_cost(a):
         _stderr(line)
 
 
+def show_picture(path, values):
+    """Draw the image or video at ``path`` on the terminal stdout is, the
+    way GENERATE_PREVIEW picks (`media_preview`), as wide as the terminal and
+    at most GENERATE_PREVIEW_ROWS_MAX rows tall."""
+    drawn = media_preview.way(settings.knob(values, "GENERATE_PREVIEW"))
+    if drawn is None or not sys.stdout.isatty():
+        return
+    rows = settings.knob(values, "GENERATE_PREVIEW_ROWS_MAX")
+    rows = rows if isinstance(rows, int) and rows > 0 else settings.default_value("GENERATE_PREVIEW_ROWS_MAX")
+
+    def write(text):
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    media_preview.show(str(path), shutil.get_terminal_size().columns - 1, rows, drawn, write)
+
+
 def main(argv):
     a = None
     try:
         a = read_args(argv)
-        done = run(a)
+        values = config.run_settings(sources=config.InvocationSources())
+        done = run(a, values)
     except KeyboardInterrupt:
         report_cost(a)
         return 130
@@ -279,6 +300,7 @@ def main(argv):
     if done.data is not None:
         sys.stdout.buffer.write(done.data)
     for path in done.outputs:
-        print(path)
+        print(path, flush=True)
+        show_picture(path, values)
     report_cost(a)
     return 0

@@ -1067,6 +1067,22 @@ after the output path. A refusal that carries a cost, such as xAI's
 `imagine:content-moderated`, prints the provider's code and message and the
 amount it reported charging, and exits non-zero. js never estimates a cost.
 
+Each image written (png, jpg, webp, gif) is shown on your terminal, and a
+video by its first frame when ffmpeg is on PATH; audio is not. `js generate`
+draws it under the path when stdout is a terminal. In the REPL it is drawn
+under the `generate` tool's exchange, on the screen only: the model gets the
+paths, never the picture, and `js -p`, `--json` and the transcript carry none.
+`GENERATE_PREVIEW` picks how. `auto` reads the terminal: kitty and ghostty
+(`KITTY_WINDOW_ID`, `TERM=xterm-kitty`, `TERM=xterm-ghostty`) get the image
+itself through kitty graphics Unicode placeholders, text cells that scroll and
+fold with the scrollback; foot (`TERM=foot*`) gets the image itself as sixel,
+drawn over blank rows whenever they are on screen whole (partly scrolled off,
+it waits); any other terminal gets chafa's coloured character cells. Set
+`kitty`, `sixel` or `symbols` to force one, `off` for none. sixel and symbols
+need chafa; without it there is no picture and the path still shows. The
+picture is as wide as the screen and at most `GENERATE_PREVIEW_ROWS_MAX`
+(30) rows tall.
+
 `-m provider/model` selects a saved login and its model. `-u` selects the
 media server directly. A bare `-u http://localhost:8888/v1` takes its model
 from `-m` or the operation's setting. The six settings are `IMAGE_MODEL`,

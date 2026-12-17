@@ -233,12 +233,15 @@ class ToolTrace:
             # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
             level = 1
         can_unfold = self._factory() is not None
+        # Pictures of the media a call wrote are drawn only on the screen:
+        # plain stdout is `js -p`'s output.
         finished = tool_display.render_exchange(
             name, args, result, level=level, preview=tool_display.preview_lines(settings),
-            malformed=malformed, settings=settings, can_unfold=can_unfold)
+            malformed=malformed, settings=settings, can_unfold=can_unfold, pictures=can_unfold)
         # A folded row's or a preview's whole form, for the fold keys to unfold.
         # Plain stdout has no such key, so it is rendered only for a screen.
-        whole = (tool_display.render_exchange(name, args, result, level=3, malformed=malformed, settings=settings)
+        whole = (tool_display.render_exchange(name, args, result, level=3, malformed=malformed, settings=settings,
+                                              pictures=True)
                  if level < 3 and can_unfold else None)
         if whole == finished:
             whole = None  # shown whole already: nothing to unfold

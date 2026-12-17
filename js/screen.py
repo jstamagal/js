@@ -58,6 +58,7 @@ from . import (
     display,
     fset,
     keys,
+    media_preview,
     messages as msgs,
     pastes,
     screen_scrollback,
@@ -140,6 +141,9 @@ class Windows:
         self.invalidate: Callable[[], None] = lambda: None
         # The line under each window of a split screen.
         self.label: Callable[[View], str] = lambda view: f"[{view.number}] {view.name}"
+        # The sixel pictures drawn on the terminal: the terminal's size, and
+        # each picture's number and screen row and column (`place_sixels`).
+        self.sixels_drawn: tuple[Size | None, frozenset[tuple[int, int, int]]] = (None, frozenset())
         # What killing a window stops besides closing it (`kill`).
         self.stop: Callable[[View], None] = lambda view: None
         # The number of the open window whose owner started this one's; None
@@ -453,6 +457,52 @@ class Windows:
             shown = self.shown_lines(view)
             if shown is not None:
                 view.scrollback.mark_on_screen(*shown)
+
+    def _sixels_shown(self) -> set[tuple[int, int, int]]:
+        """Each sixel picture a window on screen shows whole: its number and
+        the screen row and column of its first cell."""
+        shown: set[tuple[int, int, int]] = set()
+        for number in self.visible:
+            view = self._views.get(number)
+            window = view.window if view is not None else None
+            info = window.render_info if window is not None else None
+            if info is None:
+                continue
+            # The rows as the window's ScrollbackControl parsed them for this frame.
+            lex = window.content._fragments
+            cells: dict[int, dict[int, tuple[int, int]]] = {}
+            for line in dict.fromkeys(info.displayed_lines):
+                for picture, row, column in media_preview.sixel_marks(lex(view.scrollback.line(line))):
+                    where = info._rowcol_to_yx.get((line, column))
+                    if where is not None:
+                        cells.setdefault(picture, {})[row] = where
+            for picture, rows in cells.items():
+                top = rows.get(0)
+                if top is not None and all(rows.get(row) == (top[0] + row, top[1])
+                                           for row in range(media_preview.sixel_rows(picture))):
+                    shown.add((picture, *top))
+        return shown
+
+    def place_sixels(self, app: Application, erased: bool) -> None:
+        """Draw each sixel picture a window on screen shows whole over its
+        blank rows (`media_preview.sixel_marks`), when it was not drawn there
+        already. ``erased``: the frame drawn was drawn on a clean screen. The
+        frame that moves a picture writes over the cells it was drawn on,
+        which takes it off the terminal."""
+        if not media_preview.has_sixels():
+            return
+        size = app.output.get_size()
+        before, drawn = self.sixels_drawn
+        if erased or before != size:
+            drawn = frozenset()
+        shown = frozenset(self._sixels_shown())
+        new = shown - drawn
+        if new:
+            out = app.output
+            for picture, row, column in sorted(new):
+                out.write_raw(f"\x1b7\x1b[{row + 1};{column + 1}H{media_preview.sixel(picture)}\x1b8")
+            out.flush()
+        self.sixels_drawn = (size, shown)
 
     def fold_toggle(self) -> bool:
         """Unfold or fold the marked block of the current window, its first
@@ -1094,15 +1144,20 @@ def build_app(
         cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
         return 1.0 / cap if cap > 0 else None
 
+    # Whether the frame being drawn starts from a clean screen.
+    erased = [False]
+
     def _before_render(app: Application) -> None:
         app.editing_mode = _editing_mode()
         app.min_redraw_interval = _redraw_interval()
         _resolve_colours()
+        erased[0] = app.renderer._last_screen is None
 
     def _after_render(app: Application) -> None:
         # The mark follows what the frame showed; moving it redraws two
         # blocks and asks for the next frame.
         windows.mark_folds()
+        windows.place_sixels(app, erased[0])
 
     if layout_factory is not None:
         layout = layout_factory(layout)
@@ -1122,6 +1177,18 @@ def build_app(
         min_redraw_interval=_redraw_interval(),
     )
     windows.invalidate = app.invalidate
+
+    def _to_terminal(text: str) -> None:
+        def write() -> None:
+            app.output.write_raw(text)
+            app.output.flush()
+
+        if app.is_running and app.loop is not None:
+            app.loop.call_soon_threadsafe(write)
+        else:
+            write()
+
+    media_preview.bind_terminal(_to_terminal)
     return app, scrollback
 
 

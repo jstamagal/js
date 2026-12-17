@@ -19,7 +19,7 @@ from rich.control import strip_control_codes
 from rich.syntax import Syntax
 from rich.text import Text
 
-from . import fset, messages as msgs, settings as _settings
+from . import fset, media_preview, messages as msgs, settings as _settings
 from .control_sequences import SGR, clean
 from .display import Theme, render_console, setting, theme
 from .text_layout import TAB, block_width, cells, cut_points
@@ -647,14 +647,30 @@ def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, l
         block.note(metrics(output, shown=shown), note_style)
 
 
+def _pictures(block: _Block, output: ScreenResult, drawn: str, settings: Any) -> None:
+    """Each image or video the result names by its absolute path, drawn
+    under the exchange the ``drawn`` way (`media_preview.screen_rows`), as
+    wide as the block and at most GENERATE_PREVIEW_ROWS_MAX rows tall."""
+    rows = setting(settings, "GENERATE_PREVIEW_ROWS_MAX")
+    rows = rows if isinstance(rows, int) and rows > 0 else _settings.default_value("GENERATE_PREVIEW_ROWS_MAX")
+    for line, _ in output.lines:
+        path = line.strip()
+        if os.path.isabs(path):
+            block.rows += [Text(" " * _INDENT) + Text.from_ansi(row)
+                           for row in media_preview.screen_rows(path, block.inner - _INDENT, rows, drawn)]
+
+
 def render_exchange(name: str, args: dict | None, result: Any = None, *, level: int,
                     preview: int = 12, width: int | None = None, malformed: bool = False,
                     settings: Any = None, live: list[str] | None = None, elapsed: str = "",
-                    plain: bool = False, can_unfold: bool = True) -> str:
+                    plain: bool = False, can_unfold: bool = True, pictures: bool = False) -> str:
     """One tool exchange behind its rail. `result` None is a call still
     running: `live` is the tail of its output so far, `elapsed` how long it
     has run. `plain` is the exchange as text without colour, for
     `for_transcript`: the same rows with no escape sequences in them.
+    `pictures`, for the screen, draws the images a finished call of a tool
+    that declares them wrote (`Presentation.pictures`) under its exchange,
+    while GENERATE_PREVIEW is on.
 
     TOOLS_DISPLAY  1  what `call_kind` says of the call: a quiet call is one
                       row, a bookkeeping call one row of its own, a command
@@ -692,4 +708,7 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
         _finished_brief(block, name, args, output, call_kind(name, args, settings), preview, malformed, can_unfold)
     else:
         _finished_full(block, name, args, output, level, preview, malformed)
+    if (pictures and not plain and not output.failed and declared(name).pictures and fset.colour_on()
+            and (drawn := media_preview.way(setting(settings, "GENERATE_PREVIEW"))) is not None):
+        _pictures(block, output, drawn, settings)
     return block.render()

@@ -212,6 +212,15 @@
 #   example:  set TOOLS_PREVIEW_LINES 30
 #set TOOLS_PREVIEW_LINES 12
 
+# How the images generate writes are shown: auto picks kitty graphics in kitty
+# and ghostty, sixel in foot, else chafa's character cells (symbols); off shows
+# none. The model never gets the picture.
+#   example:  set GENERATE_PREVIEW symbols
+#set GENERATE_PREVIEW auto
+
+# Rows a generate picture takes at most.
+#set GENERATE_PREVIEW_ROWS_MAX 30
+
 # Tools TOOLS_DISPLAY 1 counts as quick: each folds into one row instead of
 # showing its result. A JSON list of tool names.
 #   example:  set TOOLS_QUIET ["read", "fs_search"]
