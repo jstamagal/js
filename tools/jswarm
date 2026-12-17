@@ -79,10 +79,9 @@ work together through the swarm bus tools.
 
 - Do exactly what your task says and add nothing it does not ask for.
 - The work board is the plan. `tasks` shows it. `post_task` adds work: one
-  task is one small unit (one bead, one fix) with a done-when. Never bundle a
-  batch into one task; post at least {count} tasks when the work allows, so
-  no one sits idle. `take_task` before you start one, `finish_task` with what
-  changed and where. Work you find on the way goes on the board as a new
+  task is one small unit (one bead, one fix) with a done-when. Small tasks let
+  every agent take one, so post at least {count} when the work allows.
+  `take_task` before you start one, `finish_task` with what changed and where. Work you find on the way goes on the board as a new
   task; do not grow your own.
 - `claim` a file or area before you change it, `release` it after. When
   someone else holds it, `send` them before you touch it.
