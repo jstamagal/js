@@ -6,6 +6,8 @@ tools:
   - shell:eager
   - read:eager
   - fs_search:eager
+  - kernel:eager
+  - toolbox:eager
   - write:eager
   - terminal_session:eager
   - terminal_snapshot:eager

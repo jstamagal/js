@@ -1,14 +1,14 @@
 description: "Plan before building: turns a goal too big for one brief into decisions and ordered steps a coder can execute. Builds nothing."
 kind: subagent
-model: cpa/claude-opus-5-5
+model: cpa/claude-fable-5-2
 reasoning: high
 tools:
-  - read:eager
-  - fs_search:eager
+  - kernel:eager
+  - toolbox:eager
   - shell:eager
-  - write:eager
   - docs_search:eager
   - fetch:eager
   - lsp:lazy
   - serper_search:lazy
-  - grok_search:lazy
+  - grok_search:eager
+  - skill:eager

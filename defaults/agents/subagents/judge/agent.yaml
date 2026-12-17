@@ -3,8 +3,8 @@ kind: subagent
 model: cpa/claude-opus-5-5
 reasoning: high
 tools:
-  - read:eager
-  - fs_search:eager
   - browser_probe:eager
   - shell:eager
-  - write:eager
+  - kernel:eager
+  - toolbox:eager
+  - skill:eager

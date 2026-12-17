@@ -6,5 +6,4 @@ tools:
   - kernel:eager
   - shell:eager
   - read:eager
-  - write:eager
-  - fs_search:eager
+  - jev:eager
