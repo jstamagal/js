@@ -1,0 +1,284 @@
+"""jswarm's watcher (`jswarm -W MODEL`, js.swarm_watcher): one look each time
+the swarm goes quiet, a verdict that ends the run or posts the next step,
+and one slices.md entry per look. The watcher's model is stubbed."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+
+import ai
+import pytest
+
+from js import routing, swarm, swarm_watcher
+from js.model_client import ModelStreamResult, ModelToolCall
+
+JSWARM = Path(__file__).resolve().parent.parent / "tools" / "jswarm"
+
+
+def _jswarm():
+    loader = importlib.machinery.SourceFileLoader("jswarm_tool", str(JSWARM))
+    spec = importlib.util.spec_from_loader("jswarm_tool", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _call(name: str, **args) -> ModelStreamResult:
+    message = ai.assistant_message("")
+    return ModelStreamResult(text="", tool_calls=[ModelToolCall(id="c1", name=name, arguments=json.dumps(args))],
+                             reasoning="", usage=None, finish_reason="tool_calls", assistant_message=message)
+
+
+def _text(text: str) -> ModelStreamResult:
+    return ModelStreamResult(text=text, tool_calls=[], reasoning="", usage=None, finish_reason="stop",
+                             assistant_message=ai.assistant_message(text))
+
+
+class Model:
+    """The watcher's model: each call answers the next of ``replies`` and
+    keeps the messages it was sent."""
+
+    def __init__(self, monkeypatch, *replies: ModelStreamResult) -> None:
+        self.replies = list(replies)
+        self.sent: list[list] = []
+        monkeypatch.setattr(swarm_watcher.model_client, "stream_model", self)
+
+    def __call__(self, **kwargs):
+        self.sent.append(kwargs["messages"])
+        assert {t.name for t in kwargs["tools"]} == {"done", "next", "goal"}
+        return self.replies.pop(0)
+
+    def shown(self, call: int) -> str:
+        """The digest call number ``call`` was shown."""
+        return "".join(part.text for part in self.sent[call][1].parts)
+
+    def system(self, call: int) -> str:
+        return "".join(part.text for part in self.sent[call][0].parts)
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    """A quiet two-agent swarm in a git repository, under jswarm with a watcher."""
+    jswarm = _jswarm()
+    monkeypatch.setattr(jswarm, "QUIET_S", 0.0)
+    work = tmp_path / "work"
+    work.mkdir()
+    for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
+                 ["commit", "-q", "--allow-empty", "-m", "before"]):
+        subprocess.run(["git", "-C", str(work), *args], check=True)
+    chat = tmp_path / "swarm-run"
+    chat.mkdir()
+    spec = {"root": str(chat / "bus"), "jail": str(work), "agents": [{"name": "a1"}, {"name": "a2"}],
+            "task": "write hello.py", "start_head": swarm_watcher.head(work)}
+    (chat / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    args = argparse.Namespace(watcher="stub/model", minutes=None, debug=False)
+    s = jswarm.Swarm(args, spec, chat)
+    s.watcher_route = routing.ModelRoute("model", "stub", None, None)
+    s.watcher_prompt = swarm_watcher.prompt_file()
+    s.log = open(chat / "events.jsonl", "a", encoding="utf-8")
+    s.began = 0.0
+    for name in ("a1", "a2"):
+        s.room.join(name)
+        s.event({"type": "agent_start", "agent": name})
+    yield s
+    s.log.close()
+
+
+def _sleep_all(s, finish: bool = True) -> None:
+    """a1 finishes every task left open (``finish``), then every agent ends its
+    turn and sleeps with an empty inbox."""
+    for cell in s.room.cells():
+        if finish and cell.status != "done":
+            s.room.take_cell(cell.id, "a1")
+            s.room.finish_cell(cell.id, "a1", "did it")
+    for name in ("a1", "a2"):
+        swarm.Inbox(s.room, name).drain()
+        (s.room.root / name / "asleep").write_text("", encoding="utf-8")
+        s.event({"type": "text", "agent": name, "delta": f"{name} finished its part"})
+        s.event({"type": "sleep", "agent": name})
+
+
+def _stops(s) -> list[str]:
+    return [m.kind for name in ("a1", "a2") for m in swarm.Inbox(s.room, name).drain() if m.kind == "stop"]
+
+
+def _slices(s) -> list[str]:
+    return [line for line in (s.chat / "slices.md").read_text(encoding="utf-8").splitlines()
+            if line.startswith("## Look ")]
+
+
+def _watcher_events(s) -> list[dict]:
+    s.log.flush()
+    events = [json.loads(line) for line in (s.chat / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    return [e for e in events if e["type"] == "watcher"]
+
+
+def test_quiet_and_done_ends_the_run(run, monkeypatch):
+    model = Model(monkeypatch, _call("done", evidence="hello.py prints hi; test passes"))
+    _sleep_all(run)
+    run.watch(None)
+
+    assert run.stopped_at is not None
+    assert _stops(run) == ["stop", "stop"]
+    assert len(model.sent) == 1
+    assert "write hello.py" in model.shown(0) and "a1 finished its part" in model.shown(0)
+    assert _slices(run)[0].endswith(": done")
+    assert [e["verdict"] for e in _watcher_events(run)] == ["done"]
+
+
+def test_quiet_and_next_posts_the_prompt_and_the_swarm_runs_another_round(run, monkeypatch):
+    model = Model(monkeypatch, _call("next", prompt="Run the test and quote its output."),
+                  _call("done", evidence="output quoted"))
+    _sleep_all(run)
+    run.watch(None)
+
+    assert run.stopped_at is None
+    [cell] = run.room.cells()
+    assert (cell.by, cell.body) == ("jswarm", "Run the test and quote its output.")
+    # The posted task wakes the agents: the swarm is not quiet until they sleep again.
+    assert all(swarm.Inbox(run.room, name).pending() for name in ("a1", "a2"))
+    run.watch(None)
+    assert len(model.sent) == 1
+
+    _sleep_all(run)
+    run.watch(None)
+    assert run.stopped_at is not None
+    assert len(model.sent) == 2
+    # The second look is given the log of the first in place of its digest.
+    assert "Run the test and quote its output." in model.shown(1)
+    assert len(_slices(run)) == 2
+    assert [e["verdict"] for e in _watcher_events(run)] == ["next", "done"]
+
+
+def test_goal_changes_the_goal_the_next_look_is_shown(run, monkeypatch):
+    model = Model(monkeypatch, _call("goal", new_goal="hello.py prints hello", prompt="Make it print hello."),
+                  _call("done", evidence="it does"))
+    _sleep_all(run)
+    run.watch(None)
+    assert "The goal is now: hello.py prints hello" in run.room.cells()[0].body
+    assert "hello.py prints hello" not in model.shown(0).split("# The current goal")[1].split("#")[0]
+
+    _sleep_all(run)
+    run.watch(None)
+    goal = model.shown(1).split("# The current goal\n")[1].split("\n")[0]
+    assert goal == "hello.py prints hello"
+    assert json.loads((run.chat / "spec.json").read_text())["goal"] == "hello.py prints hello"
+
+
+def test_no_verdict_gets_one_reminder_then_is_taken_as_done(run, monkeypatch):
+    model = Model(monkeypatch, _text("Looks fine to me."), _text("Still fine."))
+    _sleep_all(run)
+    run.watch(None)
+
+    assert len(model.sent) == 2
+    reminder = model.sent[1][-1]
+    assert reminder.role == "user" and "".join(p.text for p in reminder.parts) == swarm_watcher.REMINDER
+    assert run.stopped_at is not None
+    [event] = _watcher_events(run)
+    assert (event["verdict"], bool(event["note"])) == ("done", True)
+
+
+def test_a_verdict_after_the_reminder_counts(run, monkeypatch):
+    model = Model(monkeypatch, _text("thinking"), _call("next", prompt="Add the test."))
+    _sleep_all(run)
+    run.watch(None)
+
+    assert len(model.sent) == 2
+    assert run.stopped_at is None and run.room.cells()[0].body == "Add the test."
+
+
+def test_slices_grow_one_entry_per_look(run, monkeypatch):
+    Model(monkeypatch, *[_call("next", prompt=f"step {i}") for i in range(3)], _call("done", evidence="ok"))
+    for looks in range(1, 5):
+        _sleep_all(run)
+        run.watch(None)
+        assert len(_slices(run)) == looks
+    assert [line.split(",")[0] for line in _slices(run)] == [f"## Look {i}" for i in range(1, 5)]
+    assert [line.rsplit(": ", 1)[1] for line in _slices(run)] == ["next", "next", "next", "done"]
+
+
+def test_the_home_prompt_file_replaces_the_shipped_one(run, monkeypatch, tmp_path):
+    shipped = swarm_watcher.prompt_file()
+    assert shipped.read_text(encoding="utf-8").startswith("# You watch a swarm")
+    own = swarm_watcher.paths.etc_dir() / "swarm" / "watcher.md"
+    own.parent.mkdir(parents=True)
+    own.write_text("MY WATCHER", encoding="utf-8")
+    assert swarm_watcher.prompt_file() == own
+    given = tmp_path / "given.md"
+    given.write_text("GIVEN", encoding="utf-8")
+    assert swarm_watcher.prompt_file(str(given)) == given
+
+    run.watcher_prompt = swarm_watcher.prompt_file()
+    model = Model(monkeypatch, _call("done", evidence="ok"))
+    _sleep_all(run)
+    run.watch(None)
+    assert model.system(0) == "MY WATCHER"
+
+
+def test_the_digest_shows_the_board_and_the_commits_since_the_start(run, monkeypatch):
+    work = Path(run.spec["jail"])
+    (work / "hello.py").write_text("print('hi')\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(work), "add", "hello.py"], check=True)
+    subprocess.run(["git", "-C", str(work), "commit", "-q", "-m", "add hello"], check=True)
+    (work / "stray.txt").write_text("x", encoding="utf-8")
+    cell = run.room.post_cell("a1", "write hello.py")
+    run.room.take_cell(cell.id, "a1")
+    run.room.finish_cell(cell.id, "a1", "hello.py at the top")
+    model = Model(monkeypatch, _call("done", evidence="ok"))
+    _sleep_all(run)
+    run.watch(None)
+
+    shown = model.shown(0)
+    assert "#1 done a1: write hello.py" in shown and "hello.py at the top" in shown
+    assert "add hello" in shown and "before" not in shown.split("since the run started")[1]
+    assert "?? stray.txt" in shown
+    assert len(shown) <= swarm_watcher.DIGEST_MAX + 100
+
+
+def test_a_long_part_is_cut_with_a_marker():
+    assert swarm_watcher.cut("x" * 50, 10) == "x" * 10 + "\n[... 40 characters cut ...]"
+    assert swarm_watcher.cut("ab" * 25, 10, tail=True).endswith("ab" * 5)
+
+
+def test_without_a_watcher_a_quiet_swarm_stops_as_before(run, monkeypatch):
+    run.args.watcher = None
+    model = Model(monkeypatch)
+    _sleep_all(run)
+    run.watch(None)
+    assert run.stopped_at is not None and model.sent == []
+    assert not (run.chat / "slices.md").exists()
+
+
+
+def test_an_asleep_holder_is_nudged_by_name_then_its_task_is_released(run, monkeypatch):
+    model = Model(monkeypatch, _call("done", evidence="ok"))
+    cell = run.room.post_cell("a1", "write hello.py")
+    run.room.take_cell(cell.id, "a2")
+    for _ in range(run.watch.__globals__["NUDGES_MAX"]):
+        _sleep_all(run, finish=False)
+        run.watch(None)
+        to_a2 = swarm.Inbox(run.room, "a2").peek()
+        assert [m.kind for m in to_a2] == ["steer"] and "#1" in to_a2[0].body and to_a2[0].to == "a2"
+        assert not swarm.Inbox(run.room, "a1").pending()
+        assert run.room.cell(cell.id).holder == "a2" and model.sent == []
+    _sleep_all(run, finish=False)
+    run.watch(None)
+    # Still held after the nudges: released, and the watcher sees it open.
+    assert run.room.cell(cell.id).status == "open"
+    assert "#1 open: write hello.py" in model.shown(0)
+
+
+def test_the_watcher_sees_how_long_a_taken_task_has_been_held(run, monkeypatch):
+    cell = run.room.post_cell("a1", "write hello.py")
+    run.room.take_cell(cell.id, "a2")
+    claims = json.loads((run.room.root / "claims.json").read_text())
+    claims[cell.key]["since"] -= 14 * 60
+    (run.room.root / "claims.json").write_text(json.dumps(claims))
+    shown = swarm_watcher.digest(look=1, task="t", goal="t", slices="", cells=run.room.cells(),
+                                 claims=run.room.claims(), finals={}, work=Path(run.spec["jail"]), since="")
+    assert "#1 taken a2 (held 14 min): write hello.py" in shown

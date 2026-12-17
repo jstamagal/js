@@ -5,7 +5,8 @@ Each agent is the agent `js -a AGENT -C DIR -p TASK` would run, plus the swarm
 bus tools (send, claim, the work board) and a short note in its system prompt
 saying it is one of a swarm. The first agent lays the plan out on the board,
 the rest take work from it. The run ends when every agent is asleep with
-nothing left on the board, or at --minutes, or at ^C.
+nothing left on the board, or at --minutes, or at ^C. With -W a watcher model
+looks in at that point instead and either ends the run or posts the next step.
 
 Everything a run makes is one js chat directory,
 ~/.js/var/sessions/<project>/swarm-<date>/: each agent's session, the bus
@@ -33,7 +34,7 @@ if Path(sys.prefix).resolve() != VENV.resolve() and (VENV / "bin" / "python").ex
     python = str(VENV / "bin" / "python")
     os.execv(python, [python, str(Path(__file__).resolve()), *sys.argv[1:]])
 
-from js import endpoint_uri, paths, session_store, swarm_run  # noqa: E402 - after the move into js's venv
+from js import endpoint_uri, paths, session_store, swarm_run, swarm_watcher  # noqa: E402 - after the move into js's venv
 from js.config import run_settings  # noqa: E402
 from js.swarm import Inbox, Room  # noqa: E402
 
@@ -42,9 +43,19 @@ EXAMPLES = """examples:
   jswarm -n 12 -u http://qwen4-35b-a3b@yoda:8317/v1 -C ~/foo -p "port it to rust"
   jswarm -m cpa/deepseek-v4.1-flash -m cpa/glm-5.3 -n 6 -r low -d -C ~/foo -f task.md
   jswarm --resume ~/.js/var/sessions/-home-me-foo/swarm-2026-12-17-10-01 -p "now the tests"
+  jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"
 
 -m and -u repeat; agents are dealt the models in turn, and -n grows to cover
-every model named. Watch a run from another shell:
+every model named.
+
+-W MODEL (or an endpoint URL, as -u takes) adds a watcher: each time the swarm
+goes quiet it judges whether the goal is met and either ends the run or posts
+the next step on the board. Every look is logged to RUN/slices.md. Its prompt
+is ~/.js/etc/swarm/watcher.md when that exists, else js's own:
+  {stock}
+--watcher-prompt FILE picks another.
+
+Watch a run from another shell:
   tail -f RUN/bus/log.jsonl           every message on the bus
   python -m js.swarm cells RUN/bus    the work board
 """
@@ -66,10 +77,13 @@ SEAT = """# You are {name}, one agent of a swarm
 directory. {lead} lays out the first plan; after that nobody is in charge. You
 work together through the swarm bus tools.
 
+- Do exactly what your task says and add nothing it does not ask for.
 - The work board is the plan. `tasks` shows it. `post_task` adds work: one
-  sitting's worth, with a done-when. `take_task` before you start one,
-  `finish_task` with what changed and where. Work you find on the way goes on
-  the board as a new task; do not grow your own.
+  task is one small unit (one bead, one fix) with a done-when. Never bundle a
+  batch into one task; post at least {count} tasks when the work allows, so
+  no one sits idle. `take_task` before you start one, `finish_task` with what
+  changed and where. Work you find on the way goes on the board as a new
+  task; do not grow your own.
 - `claim` a file or area before you change it, `release` it after. When
   someone else holds it, `send` them before you touch it.
 - `send` to a name, or to `*` for everyone. Short: what changed, what you
@@ -87,7 +101,7 @@ work together through the swarm bus tools.
 LEAD = """{task}
 
 You go first. Look at {work}, then break the task into pieces on the board with
-post_task (each one a sitting's work with a clear done-when), take one, and
+post_task (each one small unit with a clear done-when), take one, and
 start. The others take the rest."""
 
 PEER = """{task}
@@ -173,7 +187,8 @@ def new_spec(args: argparse.Namespace, task: str, work: Path, chat: Path) -> dic
         agents.append({"name": name, "opener": opener, "agent": args.agent, "model": model,
                        "effort": args.reasoning, "cwd": str(work), "seat_file": str(seat),
                        "opts": {**endpoint, **opts}})
-    spec = {"root": str(chat / "bus"), "jail": str(work), "agents": agents}
+    spec = {"root": str(chat / "bus"), "jail": str(work), "agents": agents, "task": task,
+            "start_head": swarm_watcher.head(work)}
     if args.slots is not None:
         spec["slots"] = args.slots
     return spec
@@ -190,6 +205,8 @@ def resumed_spec(args: argparse.Namespace, task: str, chat: Path) -> dict:
         Inbox(Room(root), agent["name"]).take(frozenset({"stop", "cancel"}))
         if args.reasoning:
             agent["effort"] = args.reasoning
+    if task:
+        spec["goal"] = task
     if args.slots is not None:
         spec["slots"] = args.slots
     return spec
@@ -204,6 +221,8 @@ class Swarm:
         self.started: set[str] = set()
         self.ended: dict[str, str] = {}
         self.text: dict[str, str] = {}
+        # Each agent's last answer: the text it ended its latest turn with.
+        self.finals: dict[str, str] = {}
         self.alarms: dict[str, float] = {}
         self.revives: dict[str, int] = {}
         self.nudges = 0
@@ -211,6 +230,10 @@ class Swarm:
         self.stopped_at: float | None = None
         self.cancelled = False
         self.why = ""
+        # events.jsonl while the run is up.
+        self.log = None
+        self.watcher_route = self.watcher_prompt = None
+        self.watcher_values: dict = {}
         self.lines: queue.Queue = queue.Queue()
 
     def say(self, who: str, text: str) -> None:
@@ -249,6 +272,8 @@ class Swarm:
             elif debug and not ev.get("ok", True):
                 self.say(agent, self.paint.red(f"  {ev.get('name')} failed: {one_line(ev.get('summary'), 160)}"))
         elif kind == "sleep":
+            if self.text.get(agent, "").strip():
+                self.finals[agent] = self.text[agent].strip()
             self.flush_text(agent)
             if debug:
                 self.say(agent, self.paint.dim("asleep"))
@@ -273,8 +298,8 @@ class Swarm:
             if reason == "error" and self.stopped_at is None and self.revives.get(agent, 0) < REVIVES_MAX:
                 self.revives[agent] = self.revives.get(agent, 0) + 1
                 self.note(f"restarting {agent} ({self.revives[agent]}/{REVIVES_MAX})")
-                self.room.send(ME, agent, "You stopped on an error and were started again. "
-                               "Check tasks and carry on.", kind="restart")
+                self.room.send(ME, agent, "You stopped on an error and were started again; a task you "
+                               "held is open again. Check tasks and carry on.", kind="restart")
 
     def tool_call(self, agent: str, name: str, a: dict) -> None:
         if name == "send":
@@ -341,6 +366,8 @@ class Swarm:
         if self.args.minutes and now - self.began > self.args.minutes * 60:
             self.stop(f"{self.args.minutes:g} minutes are up")
             return
+        if self.why == "interrupted":
+            return
         if not self.quiet():
             self.quiet_since = None
             return
@@ -350,14 +377,80 @@ class Swarm:
         left = [c for c in self.room.cells() if c.status != "done"]
         if left and self.nudges < NUDGES_MAX:
             self.nudges += 1
-            listed = "; ".join(f"#{c.id} {c.title}" for c in left)
             self.note(f"everyone asleep with {len(left)} task(s) not done; waking them ({self.nudges}/{NUDGES_MAX})")
-            self.room.send(ME, "*", f"Everyone is asleep and the board still has work not done: {listed}. "
-                           "Take it and finish it, or finish_task it saying why it is not needed.", kind="steer")
+            # A task held by an agent that went to sleep: its holder is told by name.
+            held: dict[str, list] = {}
+            for c in left:
+                if c.status == "taken":
+                    held.setdefault(c.holder, []).append(c)
+            for holder, cells in held.items():
+                listed = "; ".join(f"#{c.id} {c.title}" for c in cells)
+                self.room.send(ME, holder, f"You hold task {listed} and went to sleep: finish_task it, "
+                               f"or release it (release {cells[0].key}).", kind="steer")
+            unheld = [c for c in left if c.status == "open"]
+            if unheld:
+                listed = "; ".join(f"#{c.id} {c.title}" for c in unheld)
+                self.room.send(ME, "*", f"Everyone is asleep and the board still has work not done: {listed}. "
+                               "Take it and finish it, or finish_task it saying why it is not needed.", kind="steer")
             self.quiet_since = None
             return
-        self.stop("every agent is asleep and the board is done" if not left else
-                  f"every agent is asleep; {len(left)} task(s) left undone")
+        for c in left:
+            if c.status == "taken" and self.room.release(c.key, c.holder):
+                self.note(f"task #{c.id} released from {c.holder}, asleep on it after {NUDGES_MAX} nudges")
+        why = ("every agent is asleep and the board is done" if not left else
+               f"every agent is asleep; {len(left)} task(s) left undone")
+        if self.args.watcher:
+            why = self.look(why)
+            if why is None:
+                return
+        self.stop(why)
+
+    # ---------------------------------------------------------------- the watcher
+
+    def look(self, quiet: str) -> str | None:
+        """The watcher's look at a quiet swarm: None when it posted the next
+        step and the swarm goes on, else why the run ends."""
+        slices = self.chat / swarm_watcher.SLICES_FILE
+        number = swarm_watcher.looks_so_far(slices) + 1
+        task = str(self.spec.get("task") or "")
+        goal = str(self.spec.get("goal") or task)
+        self.note(f"{quiet}; the watcher looks (look {number})")
+        try:
+            system = self.watcher_prompt.read_text(encoding="utf-8")
+            shown = swarm_watcher.digest(
+                look=number, task=task, goal=goal, slices=slices.read_text(encoding="utf-8") if slices.is_file()
+                else "", cells=self.room.cells(), claims=self.room.claims(), finals=self.finals,
+                work=Path(self.spec["jail"]),
+                since=str(self.spec.get("start_head") or ""))
+            verdict = swarm_watcher.look(self.watcher_route, self.watcher_values, system, shown)
+        except Exception as exc:  # noqa: BLE001 - a watcher that cannot answer ends the run, it does not crash it
+            verdict = swarm_watcher.Verdict("done", f"{type(exc).__name__}: {exc}", note="the watcher failed")
+        swarm_watcher.log_slice(slices, number, verdict)
+        self.log_event({"type": "watcher", "agent": "", "look": number, "verdict": verdict.kind,
+                        "goal": verdict.goal, "note": verdict.note, "text": verdict.text, "ts": time.time()})
+        shown_text = one_line(verdict.text, 400 if not self.args.debug else 100000)
+        if verdict.kind == "done":
+            if verdict.note:
+                self.say("watcher", self.paint.red(f"{verdict.note}: {shown_text}"))
+                return f"the watcher ended the run ({verdict.note})"
+            self.say("watcher", f"done: {shown_text}")
+            return "the watcher says the goal is met"
+        body = verdict.text.strip()
+        if verdict.kind == "goal":
+            self.spec["goal"] = verdict.goal.strip()
+            (self.chat / "spec.json").write_text(json.dumps(self.spec, indent=1), encoding="utf-8")
+            self.say("watcher", f"new goal: {one_line(verdict.goal, 300)}")
+            body = f"{body}\n\nThe goal is now: {verdict.goal.strip()}"
+        cell = self.room.post_cell(ME, one_line(verdict.text, 100), body)
+        self.say("watcher", f"+ task #{cell.id}: {shown_text}")
+        self.nudges = 0
+        self.quiet_since = None
+        return None
+
+    def log_event(self, event: dict) -> None:
+        if self.log is not None:
+            self.log.write(json.dumps(event, ensure_ascii=False) + "\n")
+            self.log.flush()
 
     # ---------------------------------------------------------------- run
 
@@ -370,28 +463,33 @@ class Swarm:
                                 stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
                                 errors="replace", cwd=self.spec["jail"])
 
+        self.log = open(self.chat / "events.jsonl", "a", encoding="utf-8")
+
         def pump() -> None:
-            with open(self.chat / "events.jsonl", "a", encoding="utf-8") as log:
-                for line in proc.stdout:
-                    log.write(line)
-                    self.lines.put(line)
+            for line in proc.stdout:
+                self.log.write(line)
+                self.lines.put(line)
+            self.log.flush()
             self.lines.put(None)
 
         threading.Thread(target=pump, daemon=True).start()
         interrupts = 0
         while True:
             try:
-                line = self.lines.get(timeout=1.0)
+                try:
+                    line = self.lines.get(timeout=1.0)
+                except queue.Empty:
+                    line = ""
                 if line is None:
                     break
-                try:
-                    self.event(json.loads(line))
-                except ValueError:
-                    pass
-                if self.lines.empty():
+                if line:
+                    try:
+                        self.event(json.loads(line))
+                    except ValueError:
+                        pass
+                if not line or self.lines.empty():
+                    # A look by the watcher is a model call: ^C lands here too.
                     self.watch(proc)
-            except queue.Empty:
-                self.watch(proc)
             except KeyboardInterrupt:
                 # The runner got the same ^C: it cancels every turn, saves
                 # every session and exits. A second ^C ends it now.
@@ -400,6 +498,8 @@ class Swarm:
                 if interrupts > 1:
                     proc.kill()
         code = proc.wait()
+        self.log.close()
+        self.log = None
         if err is not None:
             err.close()
         for agent in list(self.text):
@@ -432,7 +532,7 @@ class Swarm:
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="jswarm", description=__doc__.split("\n\n")[0],
-                                 epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+                                 epilog=EXAMPLES.format(stock=paths.defaults_dir() / swarm_watcher.PROMPT_FILE), formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-n", type=int, default=4, metavar="N", help="how many agents (default 4)")
     ap.add_argument("-p", "--prompt", nargs="?", const="-", help="the task; '-' or no value reads stdin")
     ap.add_argument("-f", "--file", help="read the task from FILE (with -p, both are the task)")
@@ -450,6 +550,11 @@ def main() -> int:
     ap.add_argument("-t", "--minutes", type=float, metavar="M", help="stop the swarm after M minutes")
     ap.add_argument("-d", "--debug", action="store_true", help="show every tool call, whole messages, and stderr")
     ap.add_argument("--resume", metavar="RUN", help="go on with a run directory jswarm printed")
+    ap.add_argument("-W", "--watcher", metavar="MODEL",
+                    help="a watcher model (as -m, or an endpoint URL as -u) that judges the goal each time the "
+                         "swarm goes quiet: it ends the run or posts the next step")
+    ap.add_argument("--watcher-prompt", metavar="FILE",
+                    help="the watcher's prompt (default: ~/.js/etc/swarm/watcher.md, else js's own)")
     args = ap.parse_args()
 
     paths.configure_home()
@@ -475,10 +580,22 @@ def main() -> int:
         except endpoint_uri.EndpointSpecError as exc:
             ap.error(str(exc))
     swarm = Swarm(args, spec, chat)
+    if args.watcher:
+        values = run_settings(Path(spec["jail"]))
+        try:
+            swarm.watcher_route = swarm_watcher.route(args.watcher, values)
+            swarm.watcher_prompt = swarm_watcher.prompt_file(args.watcher_prompt)
+        except (ValueError, OSError) as exc:
+            ap.error(f"-W: {exc}")
+        if not swarm.watcher_prompt.is_file():
+            ap.error(f"--watcher-prompt: {swarm.watcher_prompt} is not a file")
+        swarm.watcher_values = values
     roster = ", ".join(f"{a['name']} {a.get('model') or a['opts'].get('MODEL') or 'default'}"
                        for a in spec["agents"])
     swarm.note(f"{len(spec['agents'])} agents in {spec['jail']} (jailed): {roster}")
     swarm.note(f"run: {chat}")
+    if args.watcher:
+        swarm.note(f"watcher: {swarm.watcher_route.model}, prompt {swarm.watcher_prompt}")
     return swarm.run()
 
 

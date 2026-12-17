@@ -11,9 +11,42 @@ A program outside js reads and posts on the bus through `js.swarm.Room`.
 for it: `jswarm -n 8 -C DIR -p TASK` takes js's `-a -m -u -r -d --extra`, runs
 N agents jailed in DIR with a short swarm note on each seat, has the first lay
 the plan out on the board, and stops them all once every one is asleep with
-the board done (or at `-t` minutes). The run is one `swarm-…` chat directory:
-the sessions, `bus/`, `events.jsonl` and `spec.json`; `jswarm --resume RUN`
-goes on with it.
+the board done (or at `-t` minutes). When every one is asleep with work left,
+it wakes them twice first: an agent asleep on a task it holds is told by name
+to finish or release it, open work goes to everyone; a task still held after
+that is released. The run is one `swarm-…` chat directory: the sessions,
+`bus/`, `events.jsonl` and `spec.json`; `jswarm --resume RUN` goes on with it.
+
+### The watcher
+
+`jswarm -W MODEL` (or `--watcher`; a model as `-m` takes it, or an endpoint
+URL as `-u` does) adds a watcher: a model outside the swarm that the agents
+never see. At the point where the run would end because the swarm went quiet,
+it looks instead, once, and answers with one of three tool calls:
+
+- `done(evidence)`: the goal is met; the run ends as it would have.
+- `next(prompt)`: the prompt goes on the board as a task from `jswarm`, the
+  agents wake to it, and the watcher looks again at the next quiet.
+- `goal(new_goal, prompt)`: the goal is replaced and the prompt posted the
+  same way, with the new goal under it.
+
+A reply with no verdict gets one reminder; a second one without is taken as
+done, and the log says so. A watcher whose model call fails ends the run the
+same way. There is no cap on looks; `-t` and ^C stop the run as before, ^C
+during a look included.
+
+Each look is one model call (`js/swarm_watcher.py`) shown a digest of at most
+12,000 characters, each long part cut with a marker: the task, the current
+goal, `slices.md`, the board (each task's status, holder, how long it has been
+held, its finish note), each agent's last answer, and in DIR `git status
+--short`, `git diff --stat` and `git log --oneline` of the commits since the
+run started (`start_head` in `spec.json`). Every look appends its number,
+time, verdict and text to `RUN/slices.md`, which the next look gets in place
+of earlier digests, and writes a `watcher` line to `events.jsonl`.
+
+The prompt is `defaults/swarm/watcher.md`, short and plain; a copy at
+`~/.js/etc/swarm/watcher.md` replaces it, and `--watcher-prompt FILE` picks
+another. It is read again at every look.
 
 ```bash
 ROOT=/tmp/troop-42
@@ -53,9 +86,11 @@ python -m js.swarm send $ROOT steer kivu "pick up where you left off" --kind res
   - `post_task(title, body)`, `take_task(id)`, `finish_task(id, result)`,
     `tasks()`: the **work board**. A posted task tells everyone with a `task`
     message and sits open on the board; taking it is a claim on `task:<id>`
-    with the usual ten-minute hold, renewed by taking again and freed when it
-    expires; finishing it records the result, frees the hold and tells
-    everyone with a `done` message. Work sits on the board, agents take it,
+    with no timer: it is the taker's until it finishes it, releases it
+    (`release task:<id>`) or its run ends, however it ends; then the runner
+    releases every claim the agent held and the task is open again. Finishing
+    it records the result, frees the hold and tells everyone with a `done`
+    message. Work sits on the board, agents take it,
     the board remembers.
 - **Delivery at every tool boundary.** While a turn runs, the inbox is drained
   after each batch of tool results and the messages go in as one user message
@@ -86,7 +121,7 @@ python -m js.swarm send $ROOT steer kivu "pick up where you left off" --kind res
 
 ```
 ROOT/log.jsonl            every message, one JSON object per line: seq, ts, from, to, kind, body
-ROOT/claims.json          key -> holder and expiry
+ROOT/claims.json          key -> holder and expiry; a task's has no expiry and says since when
 ROOT/cells.json           the work board: id, title, body, by, status, holder, result
 ROOT/<name>/inbox/        one file per message not yet delivered to <name>
 ROOT/<name>/subs          the kinds <name> subscribed to, one per line
@@ -213,7 +248,10 @@ Events go to stdout as JSON lines, every one carrying `agent`. The runner adds
 `seq` and `sender`), `dropped` (with `seq`, `message_kind` and `sender`) and
 `run_end`; see
 [headless-json.md](headless-json.md). An agent whose turn raises ends with
-`agent_end reason=error` and the others go on. The process ends when every
+`agent_end reason=error` and the others go on. Every claim an agent holds is
+released when its run ends and again when it starts (what a killed runner
+left), and a sharded run releases the claims of every agent of a runner that
+exits. The process ends when every
 agent of the swarm, in every runner, has stopped or retired, so a `restart`
 has to land while another agent is still running. `SIGTERM` and `SIGINT` cancel every agent,
 persist every session and exit 130.

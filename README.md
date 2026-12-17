@@ -36,7 +36,12 @@ js's flags plus `-n`:
 ```bash
 jswarm -n 8 -C ~/sysv -p "rebuild System V unix from first principles"
 jswarm -n 12 -u http://qwen4-35b-a3b@yoda:8317/v1 -m cpa/glm-5.3 -d -C ~/foo -f task.md
+jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"
 ```
+
+`-W MODEL` adds a watcher that, each time the swarm goes quiet, ends the run or
+posts the next step; its prompt is `defaults/swarm/watcher.md`, replaced by
+`~/.js/etc/swarm/watcher.md`.
 
 ## What `just install` Sets Up
 
