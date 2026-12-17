@@ -19,6 +19,8 @@ from js.toolkit.registry import ToolRegistry
 
 KINDS = ("sync", "async", "fan_out")
 RETRY = re.compile(r"<retry>attempts_left=(\d+), allowed_max_attempts=(\d+)</retry>$")
+# The retry notes and the steer below are written against a limit of three.
+SETTINGS = {"TOOL_ERRORS_MAX": 3}
 CAP = 300
 
 
@@ -61,7 +63,7 @@ def _run(tmp_path, monkeypatch, registry: ToolRegistry, batches: list[list[tuple
     """Run one turn whose model makes ``batches`` of calls, then answers.
     Returns, per batch, the results the next model call received by call id,
     and the turn's history."""
-    turn = run(tmp_path, monkeypatch, registry, batches, cfg=cfg)
+    turn = run(tmp_path, monkeypatch, registry, batches, cfg=cfg or config(tmp_path, settings=SETTINGS))
     return turn.received_results(), turn.messages
 
 

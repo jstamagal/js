@@ -236,7 +236,7 @@ def test_a_repeated_error_steers_once_then_the_loop_continues(monkeypatch, tmp_p
     outcomes = iter(["ERROR: deliberate failure"] * 3 + ["fine"])
     registry = _registry(_tool("flaky", handler=lambda **kwargs: next(outcomes)))
     replies = [_reply([(f"c{n}", "flaky", "{}")]) for n in range(4)] + [_reply(text="done")]
-    messages = _run(monkeypatch, tmp_path, registry, replies)
+    messages = _run(monkeypatch, tmp_path, registry, replies, settings={"TOOL_ERRORS_MAX": 3})
 
     assert messages[-1]["content"] == "done"
     steers = [index for index, m in enumerate(messages) if m.get("steered")]

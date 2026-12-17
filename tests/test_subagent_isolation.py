@@ -81,11 +81,12 @@ def prompt_dir(tmp_path: Path, agent: str, manifest: str = "tools: []\n", body: 
     return prompts
 
 
-def patch_from_env(monkeypatch, tmp_path: Path, prompt_root: Path):
+def patch_from_env(monkeypatch, tmp_path: Path, prompt_root: Path, **fields):
+    """``fields`` replace fields of the Config a child builds."""
     def from_env_stub(*, save_session: bool = True, **_kwargs):
         agent = "defaultagent"
         prompts = prompt_root / agent
-        cfg = make_cfg(tmp_path, agent, prompts)
+        cfg = replace(make_cfg(tmp_path, agent, prompts), **fields)
         cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
         if save_session and not cfg.session_file.exists():
             cfg.session_file.write_text("", encoding="utf-8")
@@ -445,10 +446,10 @@ def test_subagent_cannot_undo_parent_snapshot(monkeypatch, tmp_path):
 
 def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - write:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent, file_require_read=True)
     target = tmp_path / "guard.txt"
     target.write_text("old\n", encoding="utf-8")
-    parent = ToolContext(cwd=tmp_path)
+    parent = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read("guard.txt", context=parent)
     tool_results: list[str] = []
     calls = 0

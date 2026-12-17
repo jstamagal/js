@@ -17,7 +17,7 @@ def test_line_span_excludes_line_after_terminal_newline(tmp_path, newline, match
     def patched(old_string):
         target = tmp_path / "file.txt"
         target.write_bytes(original)
-        context = ToolContext(cwd=tmp_path)
+        context = ToolContext(cwd=tmp_path, file_require_read=True)
         fs.fs_read(str(target), start_line=1, end_line=matched_lines, context=context)
         return patch.patch(str(target), old_string=old_string, new_string="X\n", context=context)
 
@@ -29,7 +29,7 @@ def test_line_span_excludes_line_after_terminal_newline(tmp_path, newline, match
 def test_patch_line_including_newline_needs_only_that_line_read(tmp_path, newline):
     target = tmp_path / "file.txt"
     target.write_bytes(newline.join([b"one", b"two", b"three", b"four", b"five", b""]))
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read(str(target), start_line=1, end_line=1, context=context)
 
     result = patch.patch(str(target), old_string="one\n", new_string="A\nB\n", context=context)
@@ -47,7 +47,7 @@ def test_patch_that_reaches_following_unread_line_is_still_refused(tmp_path, new
     target = tmp_path / "file.txt"
     original = newline.join([b"one", b"two", b"three", b""])
     target.write_bytes(original)
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read(str(target), start_line=1, end_line=1, context=context)
 
     result = patch.patch(str(target), old_string="one\nt", new_string="changed", context=context)

@@ -13,7 +13,7 @@ def _lines(count: int, fmt: str = "line {n}") -> str:
 def test_overwriting_a_10k_line_file_needs_one_read(tmp_path):
     target = tmp_path / "big.txt"
     target.write_text(_lines(10_000), encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, max_read_lines=2_000)
+    context = ToolContext(cwd=tmp_path, file_require_read=True, max_read_lines=2_000)
 
     fs.fs_read(file_path=str(target), context=context)
     assert not context.reads.coverage(target).whole
@@ -28,7 +28,7 @@ def test_overwriting_a_10k_line_file_needs_one_read(tmp_path):
 def test_overwrite_still_needs_a_read(tmp_path):
     target = tmp_path / "f.txt"
     target.write_text("old\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
 
     result = fs.write(file_path=str(target), content="new\n", overwrite=True, context=context)
 
@@ -39,7 +39,7 @@ def test_overwrite_still_needs_a_read(tmp_path):
 def test_overwrite_of_a_file_changed_since_the_read_is_refused_naming_both_hashes(tmp_path):
     target = tmp_path / "f.txt"
     target.write_text("as read\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read(file_path=str(target), context=context)
     read_hash = file_bytes.hash_bytes(b"as read\n")
     target.write_text("moved underneath\n", encoding="utf-8")
@@ -56,11 +56,11 @@ def test_hash_mismatch_is_named_when_no_copy_of_the_read_is_held(tmp_path):
     target = tmp_path / "f.txt"
     target.write_text("as read\n", encoding="utf-8")
     session = tmp_path / "session.jsonl"
-    first = ToolContext(cwd=tmp_path)
+    first = ToolContext(cwd=tmp_path, file_require_read=True)
     first.configure_snapshot_store(session)
     fs.fs_read(file_path=str(target), context=first)
     # A restarted process keeps the coverage but not the content that was read.
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     context.configure_snapshot_store(session)
     target.write_text("moved underneath\n", encoding="utf-8")
 
@@ -75,7 +75,7 @@ def test_hash_mismatch_is_named_when_no_copy_of_the_read_is_held(tmp_path):
 def test_patch_after_an_outside_change_gets_the_diff_and_retries_without_a_read(tmp_path):
     target = tmp_path / "src.py"
     target.write_text(_lines(40), encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read(file_path=str(target), context=context)
     target.write_text(_lines(40).replace("line 5\n", "line five, edited elsewhere\n"), encoding="utf-8")
 
@@ -96,7 +96,7 @@ def test_patch_after_an_outside_change_gets_the_diff_and_retries_without_a_read(
 def test_the_diff_does_not_grant_lines_the_model_never_saw(tmp_path):
     target = tmp_path / "src.py"
     target.write_text(_lines(100), encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read(file_path=str(target), start_line=1, end_line=10, context=context)
     target.write_text(_lines(100).replace("line 50\n", "line fifty\n"), encoding="utf-8")
 
@@ -116,7 +116,7 @@ def _rewrite_lines_100_to_180_outside_js(tmp_path, **context_kwargs):
     target = tmp_path / "src.py"
     original = _lines(200)
     target.write_text(original, encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, max_tool_result_inline_bytes=2_000, **context_kwargs)
+    context = ToolContext(cwd=tmp_path, file_require_read=True, max_tool_result_inline_bytes=2_000, **context_kwargs)
     fs.fs_read(file_path=str(target), context=context)
     changed = original.replace("line 1\n", "L1\n")
     for n in range(100, 181):
@@ -160,7 +160,7 @@ def test_an_overwrite_retry_after_a_withheld_diff_discards_the_change_and_undo_r
 def test_after_a_partial_read_overwrite_the_new_content_is_editable(tmp_path):
     target = tmp_path / "big.txt"
     target.write_text(_lines(5_000), encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, max_read_lines=100)
+    context = ToolContext(cwd=tmp_path, file_require_read=True, max_read_lines=100)
     fs.fs_read(file_path=str(target), context=context)
     fs.write(file_path=str(target), content=_lines(3_000, "new {n}"), overwrite=True, context=context)
 

@@ -21,8 +21,8 @@ from js.toolkit.wiki.ops import wiki_finish_ingest
 from js.toolkit.wiki.pages import wiki_write
 
 
-def _ctx(tmp_path: Path, max_bytes: int = 4096) -> ToolContext:
-    return ToolContext(cwd=tmp_path, max_tool_result_bytes=max_bytes)
+def _ctx(tmp_path: Path, max_bytes: int = 4096, **fields) -> ToolContext:
+    return ToolContext(cwd=tmp_path, max_tool_result_bytes=max_bytes, **fields)
 
 
 def _vault(tmp_path: Path) -> Path:
@@ -88,7 +88,7 @@ def test_wiki_write_override_dedup_reachable_through_declared_tool_schema(tmp_pa
 
 def test_wiki_write_frontmatter_overwrite_guard_and_upsert(tmp_path):
     vault = _vault(tmp_path)
-    context = _ctx(tmp_path)
+    context = _ctx(tmp_path, file_require_read=True)
 
     first = wiki_write(
         str(vault),
@@ -137,7 +137,8 @@ def test_wiki_write_frontmatter_overwrite_guard_and_upsert(tmp_path):
     assert "Initial body" in before
     assert blocked.startswith("EXISTS:")
     assert after_blocked == before
-    assert wiki_write(str(vault), "concept", "unsafe", slug="Chain of Draft Prompting", overwrite=True, context=_ctx(tmp_path)).startswith("ERROR")
+    assert wiki_write(str(vault), "concept", "unsafe", slug="Chain of Draft Prompting", overwrite=True,
+                      context=_ctx(tmp_path, file_require_read=True)).startswith("ERROR")
     assert "(type: concept)" in upserted
     assert 'confidence: "high"' in after_upsert
     assert "source_count: 3" in after_upsert
@@ -580,7 +581,7 @@ def test_wiki_write_accepts_an_absolute_vault_that_is_the_working_directory(tmp_
 
 def test_wiki_upsert_rejects_a_page_changed_since_read(tmp_path):
     vault = _vault(tmp_path)
-    context = _ctx(tmp_path)
+    context = _ctx(tmp_path, file_require_read=True)
     wiki_write(str(vault), "concept", "initial", slug="shared", context=context)
     page = vault / "concepts" / "shared.md"
     fs.fs_read(str(page), context=context)

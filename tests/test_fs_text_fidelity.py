@@ -47,7 +47,7 @@ def test_patch_preserves_unedited_bytes(tmp_path, newline):
 def test_cr_patch_requires_read_of_actual_target_line(tmp_path, original):
     target = tmp_path / "file.txt"
     target.write_bytes(original)
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read(str(target), start_line=1, end_line=1, context=context)
 
     result = patch.patch(str(target), old_string="gamma", new_string="GAMMA", context=context)
@@ -59,7 +59,7 @@ def test_cr_patch_requires_read_of_actual_target_line(tmp_path, original):
 def test_cr_patch_tracks_read_ranges_after_inserting_lines(tmp_path):
     target = tmp_path / "file.txt"
     target.write_bytes(b"alpha\rbeta\rgamma\r")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read(str(target), start_line=2, end_line=2, context=context)
 
     result = patch.patch(
