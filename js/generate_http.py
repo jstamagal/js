@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import json
-import time
 from urllib.parse import quote
 
 from .generate_files import (
@@ -73,7 +72,7 @@ def execute(client, req, a, route):
             if item.get("b64_json"):
                 results.append(base64.b64decode(item["b64_json"], validate=True))
             else:
-                results.append(download(client, item["url"], response, headers))
+                results.append(download(client, item["url"], response, headers, a.network))
         return results
     if a.kind == "video":
         job = response.json().get("request_id")
@@ -99,7 +98,7 @@ def wait_video(client, url, headers, a):
             a.cost_ticks = cost_ticks(data)
             video = data.get("video") if isinstance(data.get("video"), dict) else {}
             if video.get("url"):
-                return download(client, video["url"], response, headers)
+                return download(client, video["url"], response, headers, a.network)
             moderation = ("video withheld by content moderation (respect_moderation false)"
                           if video.get("respect_moderation") is False else None)
             detail = error_detail(data, moderation)
@@ -111,4 +110,4 @@ def wait_video(client, url, headers, a):
             if charged:
                 raise charged
             raise ValueError(f"video job {status}: {data.get('error') or data.get('message') or status}")
-        time.sleep(5)
+        a.network.aborted.wait(5)

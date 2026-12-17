@@ -668,6 +668,8 @@ NO_TURN_TO_CANCEL = Message("No turn is running.")
 WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, so it has none to set. "
                                "/window new opens a window for an agent.")
 CANCELLING = Message("Cancelling {jobs}")
+CANCEL_WAITING = Message("Still cancelling the turn.")
+CANCEL_WAITING_ON_TOOL = Message("Still cancelling the turn: waiting for {tool} to return.")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
 SKILL_IS_A_TURN = Message("skill {name}: a skill goes to the model as a turn, so only the input line runs it; type /skill {name} there.")
 HELP_HEADING = Message("Commands:", banner=False)

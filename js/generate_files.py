@@ -10,12 +10,14 @@ import os
 import socket
 import struct
 import tempfile
+import threading
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import getproxies
 
+import httpcore
 import httpx
 
 
@@ -338,7 +340,77 @@ def endpoint_port(url):
     return url.port or {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}.get(url.scheme)
 
 
-def public_get(client, url, headers):
+class Network(httpcore.SyncBackend):
+    """The connections of one run, for stopping it from another thread.
+
+    `client` makes an httpx client whose connections this backend opens and
+    keeps; `abort` shuts their sockets down, so a request blocked on one fails
+    at once, and every connection asked for after it fails. Closing a client
+    does not do this: a socket closed while another thread reads it leaves that
+    read waiting for the server.
+    """
+
+    def __init__(self):
+        self.aborted = threading.Event()
+        self._streams = []
+        self._lock = threading.Lock()
+
+    def client(self, **kwargs):
+        client = httpx.Client(**kwargs)
+        # httpx takes no network backend, so each pool's is set here, the
+        # proxies' mounted from the environment included.
+        for transport in (client._transport, *client._mounts.values()):
+            pool = getattr(transport, "_pool", None)
+            if isinstance(pool, httpcore.ConnectionPool):
+                pool._network_backend = self
+        return client
+
+    def keep(self, stream):
+        with self._lock:
+            self._streams.append(stream)
+        if self.aborted.is_set():
+            stream.close()
+            raise httpcore.ConnectError("cancelled")
+        return stream
+
+    def connect_tcp(self, *args, **kwargs):
+        return self.keep(_KeptStream(super().connect_tcp(*args, **kwargs), self))
+
+    def abort(self):
+        self.aborted.set()
+        with self._lock:
+            streams = list(self._streams)
+        for stream in streams:
+            try:
+                socket.socket.shutdown(stream.get_extra_info("socket"), socket.SHUT_RDWR)
+            except OSError:  # closed already, or detached into its TLS stream
+                pass
+
+
+class _KeptStream(httpcore.NetworkStream):
+    """A connection of a `Network`; the TLS stream it becomes is kept too."""
+
+    def __init__(self, stream, network):
+        self.stream, self.network = stream, network
+
+    def read(self, max_bytes, timeout=None):
+        return self.stream.read(max_bytes, timeout)
+
+    def write(self, buffer, timeout=None):
+        self.stream.write(buffer, timeout)
+
+    def close(self):
+        self.stream.close()
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        return self.network.keep(_KeptStream(self.stream.start_tls(ssl_context, server_hostname, timeout),
+                                             self.network))
+
+    def get_extra_info(self, info):
+        return self.stream.get_extra_info(info)
+
+
+def public_get(client, url, headers, network):
     addresses = resolved_addresses(url)
     if not all(public_address(address) for address in addresses):
         raise ValueError(f"artifact URL resolves to a non-public address: {url}")
@@ -348,7 +420,7 @@ def public_get(client, url, headers):
                                    extensions={"sni_hostname": url.raw_host.decode("ascii")})
     request.headers["Host"] = url.netloc.decode("ascii")
     verify = httpx.create_ssl_context() if url.scheme == "https" else True
-    with httpx.Client(timeout=client.timeout, trust_env=False, verify=verify) as direct:
+    with network.client(timeout=client.timeout, trust_env=False, verify=verify) as direct:
         for address in addresses:
             request.url = url.copy_with(host=str(address))
             try:
@@ -362,7 +434,7 @@ def public_get(client, url, headers):
         return response
 
 
-def download(client, url, source, headers):
+def download(client, url, source, headers, network):
     origin = source.url
     dest = origin.join(url)
     local = local_endpoint(source)
@@ -375,7 +447,7 @@ def download(client, url, source, headers):
         if local:
             response = client.get(dest, headers=request_headers, follow_redirects=False)
         else:
-            response = public_get(client, dest, request_headers)
+            response = public_get(client, dest, request_headers, network)
         if not response.is_redirect:
             return checked(response).content
         dest = dest.join(response.headers["location"])

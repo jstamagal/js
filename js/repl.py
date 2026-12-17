@@ -17,6 +17,7 @@ import os
 import shlex
 import sys
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -704,15 +705,30 @@ def _repl_input_bindings(settings_store):
     return [clipimage.key_bindings(settings_store), pastes.key_bindings(settings_store)]
 
 
+# Turns already cancelling that a press has said are still being waited on.
+_TOLD_CANCELLING: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
+
+
 def _interrupt_turn_and_queue(sup, drop_pending) -> bool:
-    active = sup.turn_active()
-    if active:
-        n = sup.cancel_kind("turn")
-        msgs.say(msgs.CANCELLING, jobs=msgs.plural(n, "turn"))
+    """Cancel the running turn and drop the queued prompts; true when it did
+    either. A turn already cancelling cannot be cancelled again: the first
+    press that finds it so says what it is still waiting on, and the press
+    counts toward exit as at an idle prompt."""
+    turns = [job.task for job in sup.jobs("turn") if not job.task.done()]
+    cancelled = sup.cancel_kind("turn")
+    if cancelled:
+        msgs.say(msgs.CANCELLING, jobs=msgs.plural(cancelled, "turn"))
+    elif turns and not all(task in _TOLD_CANCELLING for task in turns):
+        _TOLD_CANCELLING.update(turns)
+        tool = runtime.T.STOCK_CONTEXT.turn_status.tool
+        if tool:
+            msgs.say(msgs.CANCEL_WAITING_ON_TOOL, tool=tool)
+        else:
+            msgs.say(msgs.CANCEL_WAITING)
     flushed = drop_pending()
     if flushed:
         msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(flushed, "queued prompt"))
-    return bool(active or flushed)
+    return bool(cancelled or flushed)
 
 
 def _echoes(line: str, state: ReplState) -> bool:

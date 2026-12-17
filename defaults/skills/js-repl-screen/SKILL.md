@@ -154,7 +154,9 @@ can be:
 
 Ctrl-C (`interrupt`) does several things depending on state (`screen._ctrl_c`):
 - it cancels the turn and drops the queue;
-- if nothing ran, it clears a non-empty input line and arms exit;
+- if nothing ran (idle, or the turn is already cancelling and waits on a tool
+  call: the first such press says which), it clears a non-empty input line
+  and arms exit;
 - on an empty line, a second press within `EXIT_ARM_TIMEOUT` (2.0 s) quits.
 
 Ctrl-D quits on an empty line. `exit`/EOF cancel a running turn first, and the

@@ -108,11 +108,13 @@ def _stderr(line):
 def read_args(argv, p=None):
     """``argv`` parsed and checked as `js generate` takes it, with what a run
     fills in: ``base`` (relative outputs are made in it), ``say`` (where a
-    job's id is reported while it runs), ``job`` and ``cost_ticks``. ``p`` is
+    job's id is reported while it runs), ``job``, ``cost_ticks`` and
+    ``network`` (`generate_files.Network`, whose `abort` stops the run). ``p`` is
     `parser()`'s pair, for a caller that sets its parser's on_error."""
     p, allowed = p or parser()
     a = p.parse_args(argv)
     a.base, a.say, a.job, a.cost_ticks = Path(), _stderr, None, None
+    a.network = generate_files.Network()
     if not a.op:
         if a.list_voices:
             a.op = "tts"
@@ -231,8 +233,8 @@ def run(a, values=None):
     if a.enhance:
         generate_writer.enhance(a, target, values)
         req = generate_space.prepare(a, fmt) if a.space else generate_request.prepare(a, route, fmt)
-    with httpx.Client(timeout=httpx.Timeout(600, connect=15),
-                      event_hooks={"response": [generate_files.record_peer]}) as client:
+    with a.network.client(timeout=httpx.Timeout(600, connect=15),
+                          event_hooks={"response": [generate_files.record_peer]}) as client:
         a.cost_ticks = None
         results = (generate_space.execute(client, req, a) if a.space else
                    execute(client, req, a, route))

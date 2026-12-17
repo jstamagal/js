@@ -287,8 +287,8 @@ Dispatch rules:
 - tool result content is capped, per result and then per batch
   (`PARALLEL_RESULTS_MAX` covers the whole batch)
 - ^C starts no queued call; calls already running finish and their results
-  are kept (the shell command, kernel cell or search process a running call
-  waits on is interrupted first)
+  are kept (the shell command, kernel cell, search process or generate
+  request a running call waits on is interrupted first)
 - repeated tool errors get retry metadata
 - a repeated-error limit appends a final assistant error
 
