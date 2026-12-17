@@ -183,8 +183,15 @@ def restore_rotated(session_file: Path) -> bool:
     chat = chat_of(session_file)
     if not chat.is_dir() or oslock.holds_chat(chat):
         return _restore_files(session_file)
-    with oslock.hold_chat(chat):
+    try:
+        hold = oslock.ChatHold(chat, wait=False)
+    except oslock.Busy:
+        msgs.warn(msgs.SESSION_WAITING, path=chat)
+        hold = oslock.ChatHold(chat)
+    try:
         return _restore_files(session_file)
+    finally:
+        hold.release()
 
 
 def _restore_files(session_file: Path) -> bool:
