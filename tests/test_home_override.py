@@ -143,7 +143,7 @@ def test_continue_hint_carries_the_selected_home(tmp_path, monkeypatch, capsys):
     assert command[command.index('--home') + 1] == str(selected)
 
 
-def test_stock_personal_addins_follow_the_profile(tmp_path):
+def test_personal_addins_follow_the_profile(tmp_path):
     selected = paths.configure_home(tmp_path / 'selected profile')
     own = selected / 'etc/custom/role.md'
     own.parent.mkdir(parents=True)
@@ -152,8 +152,7 @@ def test_stock_personal_addins_follow_the_profile(tmp_path):
     real.parent.mkdir(parents=True)
     real.write_text('REAL_PROFILE_ROLE')
     cfg = SimpleNamespace(session_file=tmp_path / 's.jsonl', allow_inline_code=False)
-    source = (paths.defaults_dir() / 'agents/defaultagent/01-prompt.md').read_text()
-    expanded = persona.expand_agent_text(source, cfg)
+    expanded = persona.expand_agent_text('!{file %%JS_HOME%%/etc/custom/role.md}\n', cfg)
     assert 'SELECTED_PROFILE_ROLE' in expanded
     assert 'REAL_PROFILE_ROLE' not in expanded
 

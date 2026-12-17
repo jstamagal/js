@@ -241,6 +241,10 @@ def test_a_chat_keeps_its_whole_footprint_in_its_directory(tmp_path, monkeypatch
     target.write_text("old = 1\n", encoding="utf-8")
     paths.ensure_home()
     home = paths.home()
+    editor = home / "etc" / "agents" / "editor"
+    editor.mkdir(parents=True)
+    (editor / "agent.yaml").write_text("tools:\n  - read:eager\n  - write:eager\n", encoding="utf-8")
+    (editor / "01-prompt.md").write_text("Edit files.\n", encoding="utf-8")
     before = set(_files(home))
     _scripted_model(monkeypatch, [
         ([("read", {"file_path": str(target)})], ""),
@@ -248,7 +252,7 @@ def test_a_chat_keeps_its_whole_footprint_in_its_directory(tmp_path, monkeypatch
         ([], "done"),
     ])
 
-    assert js(monkeypatch, "-p", "change it") == 0
+    assert js(monkeypatch, "-p", "change it", "--agent", "editor") == 0
 
     assert target.read_text(encoding="utf-8") == "new = 2\n"
     (chat,) = [path.parent for path in paths.sessions_root().rglob("session.jsonl")]

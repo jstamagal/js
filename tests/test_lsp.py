@@ -11,7 +11,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 from jail_probe import needs_bwrap
 
 from js import jail
@@ -19,7 +18,6 @@ from js.toolkit import ToolContext, call_tool, lsp as lsp_mod, policy
 from js.toolkit.registry import build_default_registry
 
 FAKE_SERVER = Path(__file__).with_name("fake_lsp_server.py")
-REPO = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
@@ -252,14 +250,12 @@ def test_workspace_root_never_climbs_above_the_operators_home(tmp_path, monkeypa
     assert lsp_mod.workspace_root(loose, spec, ToolContext(cwd=tmp_path)) == home / "work"
 
 
-def test_lsp_is_read_only_and_lazy_for_the_default_agent():
-    entries = yaml.safe_load((REPO / "defaults" / "agents" / "defaultagent" / "agent.yaml").read_text())["tools"]
+def test_lsp_is_read_only_and_a_lazy_entry_defers_it():
     registry = build_default_registry()
-    surface = registry.select(entries, config=policy.ToolsConfig(), warn=False)
+    surface = registry.select(["read:eager", "lsp:lazy"], config=policy.ToolsConfig(), warn=False)
 
     assert registry.resolve("lsp").read_only
     assert "lsp" in surface.lazy
-    assert "notebook_edit" in surface.lazy
 
 
 @pytest.fixture
