@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+"""jswarm: point N js agents at one task, every one jailed in one directory.
+
+Each agent is the agent `js -a AGENT -C DIR -p TASK` would run, plus the swarm
+bus tools (send, claim, the work board) and a short note in its system prompt
+saying it is one of a swarm. The first agent lays the plan out on the board,
+the rest take work from it. The run ends when every agent is asleep with
+nothing left on the board, or at --minutes, or at ^C.
+
+Everything a run makes is one js chat directory,
+~/.js/var/sessions/<project>/swarm-<date>/: each agent's session, the bus
+(bus/log.jsonl is every message), events.jsonl and the spec. --resume takes
+that directory and goes on with the same agents and sessions.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+# js's own interpreter: the venv of the checkout this file lives in.
+REPO = Path(__file__).resolve().parent.parent
+VENV = REPO / ".venv"
+if Path(sys.prefix).resolve() != VENV.resolve() and (VENV / "bin" / "python").exists():
+    python = str(VENV / "bin" / "python")
+    os.execv(python, [python, str(Path(__file__).resolve()), *sys.argv[1:]])
+
+from js import endpoint_uri, paths, session_store, swarm_run  # noqa: E402 - after the move into js's venv
+from js.config import run_settings  # noqa: E402
+from js.swarm import Inbox, Room  # noqa: E402
+
+EXAMPLES = """examples:
+  jswarm -n 8 -C ~/sysv -p "rebuild System V unix from first principles"
+  jswarm -n 12 -u http://qwen4-35b-a3b@yoda:8317/v1 -C ~/foo -p "port it to rust"
+  jswarm -m cpa/deepseek-v4.1-flash -m cpa/glm-5.3 -n 6 -r low -d -C ~/foo -f task.md
+  jswarm --resume ~/.js/var/sessions/-home-me-foo/swarm-2026-12-17-10-01 -p "now the tests"
+
+-m and -u repeat; agents are dealt the models in turn, and -n grows to cover
+every model named. Watch a run from another shell:
+  tail -f RUN/bus/log.jsonl           every message on the bus
+  python -m js.swarm cells RUN/bus    the work board
+"""
+
+# How long every agent has to sit asleep with nothing waiting before the run
+# counts as finished, and how often an unfinished board wakes them.
+QUIET_S = 5.0
+NUDGES_MAX = 2
+REVIVES_MAX = 2
+# After the stop: seconds before each turn still running is cancelled, and
+# before the runner is ended.
+CANCEL_AFTER_S = 120.0
+TERMINATE_AFTER_S = 180.0
+ME = "jswarm"
+
+SEAT = """# You are {name}, one agent of a swarm
+
+{count} agents work this one task together in {work}: {roster}. Same tools, same
+directory. {lead} lays out the first plan; after that nobody is in charge. You
+work together through the swarm bus tools.
+
+- The work board is the plan. `tasks` shows it. `post_task` adds work: one
+  sitting's worth, with a done-when. `take_task` before you start one,
+  `finish_task` with what changed and where. Work you find on the way goes on
+  the board as a new task; do not grow your own.
+- `claim` a file or area before you change it, `release` it after. When
+  someone else holds it, `send` them before you touch it.
+- `send` to a name, or to `*` for everyone. Short: what changed, what you
+  need. No status chatter.
+- Messages from the others arrive between your tool calls, under
+  `--- messages ---`.
+- Ending your turn (answering without a tool call) is how you wait: you sleep
+  until a message lands. Never poll in a loop. Waiting on something slow, set
+  `wake_me` first.
+- Nothing open on the board and nothing of yours left: end your turn. When
+  every agent is asleep and the board is done, the run is over.
+- `recruit` only when the work needs more hands than {count}.
+"""
+
+LEAD = """{task}
+
+You go first. Look at {work}, then break the task into pieces on the board with
+post_task (each one a sitting's work with a clear done-when), take one, and
+start. The others take the rest."""
+
+PEER = """{task}
+
+{lead} is putting the plan on the board. Meanwhile get to know {work}. Then
+check tasks and take one; if none is open yet, end your turn: you are woken
+when tasks are posted."""
+
+RESUMED = """{task}
+
+This swarm is starting again. Check tasks and the directory, then carry on."""
+
+
+class Paint:
+    COLORS = (36, 33, 35, 32, 34, 91, 96, 93, 95, 92, 94, 31)
+
+    def __init__(self, on: bool) -> None:
+        self.on = on
+        self.picked: dict[str, int] = {}
+
+    def name(self, name: str) -> str:
+        if not self.on:
+            return name
+        code = self.picked.setdefault(name, self.COLORS[len(self.picked) % len(self.COLORS)])
+        return f"\033[1;{code}m{name}\033[0m"
+
+    def dim(self, text: str) -> str:
+        return f"\033[2m{text}\033[0m" if self.on else text
+
+    def red(self, text: str) -> str:
+        return f"\033[1;31m{text}\033[0m" if self.on else text
+
+
+def one_line(text: object, limit: int) -> str:
+    flat = " ".join(str(text or "").split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+def read_task(args: argparse.Namespace) -> str:
+    parts = []
+    if args.file:
+        parts.append(Path(args.file).expanduser().read_text(encoding="utf-8"))
+    if args.prompt == "-" or (args.prompt is None and not args.file and not sys.stdin.isatty()):
+        parts.append(sys.stdin.read())
+    elif args.prompt:
+        parts.append(args.prompt)
+    return "\n\n".join(p.strip() for p in parts if p.strip())
+
+
+def seat_model(entry: tuple[str, str], settings: dict) -> tuple[str | None, dict]:
+    """The spec's `model` and the opts one -m or -u entry gives an agent."""
+    kind, value = entry
+    if kind == "model":
+        return value, {}
+    endpoint = endpoint_uri.parse(value, settings=settings, env=os.environ)
+    return None, dict(item.split("=", 1) for item in endpoint.as_settings())
+
+
+def new_spec(args: argparse.Namespace, task: str, work: Path, chat: Path) -> dict:
+    pool = args.pool or [None]
+    count = max(args.n, len(args.pool or ()))
+    names = [f"a{i}" for i in range(1, count + 1)]
+    lead = names[0]
+    settings = run_settings(work)
+    opts: dict[str, str] = {}
+    for item in args.extra:
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise SystemExit(f"jswarm: --extra wants KEY=VALUE, not {item!r}")
+        opts[key.strip()] = value
+    if args.max_turns:
+        opts["TURN_ROUNDS_MAX"] = str(args.max_turns)
+    seats = chat / "seats"
+    seats.mkdir(exist_ok=True)
+    agents = []
+    for i, name in enumerate(names):
+        model, endpoint = seat_model(pool[i % len(pool)], settings) if pool[0] else (None, {})
+        roster = ", ".join(n for n in names if n != name)
+        seat = seats / f"{name}.md"
+        seat.write_text(SEAT.format(name=name, count=count, work=work, roster=roster or "no one else",
+                                    lead="You" if name == lead else lead), encoding="utf-8")
+        opener = task if count == 1 else (LEAD if name == lead else PEER).format(task=task, work=work, lead=lead)
+        agents.append({"name": name, "opener": opener, "agent": args.agent, "model": model,
+                       "effort": args.reasoning, "cwd": str(work), "seat_file": str(seat),
+                       "opts": {**endpoint, **opts}})
+    spec = {"root": str(chat / "bus"), "jail": str(work), "agents": agents}
+    if args.slots is not None:
+        spec["slots"] = args.slots
+    return spec
+
+
+def resumed_spec(args: argparse.Namespace, task: str, chat: Path) -> dict:
+    spec = json.loads((chat / "spec.json").read_text(encoding="utf-8"))
+    root = Path(spec["root"])
+    for agent in spec["agents"]:
+        agent["opener"] = RESUMED.format(task=task or "Carry on with the task.").strip()
+        # A run that was killed leaves its sleep markers behind, and a stop or
+        # cancel that landed after an agent ended would end it again at once.
+        (root / agent["name"] / "asleep").unlink(missing_ok=True)
+        Inbox(Room(root), agent["name"]).take(frozenset({"stop", "cancel"}))
+        if args.reasoning:
+            agent["effort"] = args.reasoning
+    if args.slots is not None:
+        spec["slots"] = args.slots
+    return spec
+
+
+class Swarm:
+    def __init__(self, args: argparse.Namespace, spec: dict, chat: Path) -> None:
+        self.args, self.spec, self.chat = args, spec, chat
+        self.room = Room(spec["root"])
+        self.paint = Paint(sys.stdout.isatty())
+        self.names = [a["name"] for a in spec["agents"]]
+        self.started: set[str] = set()
+        self.ended: dict[str, str] = {}
+        self.text: dict[str, str] = {}
+        self.alarms: dict[str, float] = {}
+        self.revives: dict[str, int] = {}
+        self.nudges = 0
+        self.quiet_since: float | None = None
+        self.stopped_at: float | None = None
+        self.cancelled = False
+        self.why = ""
+        self.lines: queue.Queue = queue.Queue()
+
+    def say(self, who: str, text: str) -> None:
+        print(f"{self.paint.name(who)} {text}", flush=True)
+
+    def note(self, text: str) -> None:
+        print(self.paint.dim(f"-- {text}"), flush=True)
+
+    # ---------------------------------------------------------------- events
+
+    def flush_text(self, agent: str) -> None:
+        text = self.text.pop(agent, "").strip()
+        if text:
+            self.say(agent, text if self.args.debug else one_line(text, 600))
+
+    def event(self, ev: dict) -> None:
+        kind, agent = ev.get("type"), str(ev.get("agent") or "")
+        debug = self.args.debug
+        if kind == "text":
+            self.text[agent] = self.text.get(agent, "") + str(ev.get("delta") or "")
+            return
+        if kind == "reasoning":
+            return
+        if kind == "agent_start":
+            self.started.add(agent)
+            self.ended.pop(agent, None)
+            self.say(agent, self.paint.dim(f"up on {ev.get('model')}"))
+        elif kind == "tool_call":
+            self.flush_text(agent)
+            self.tool_call(agent, str(ev.get("name") or ""), ev.get("arguments") or {})
+        elif kind == "tool_result":
+            summary = str(ev.get("summary") or "")
+            if ev.get("name") == "take_task" and (" is yours " in summary or debug):
+                # Only one taker of a task gets it; the result says who.
+                self.say(agent, summary if " is yours " in summary else self.paint.dim(summary))
+            elif debug and not ev.get("ok", True):
+                self.say(agent, self.paint.red(f"  {ev.get('name')} failed: {one_line(ev.get('summary'), 160)}"))
+        elif kind == "sleep":
+            self.flush_text(agent)
+            if debug:
+                self.say(agent, self.paint.dim("asleep"))
+        elif kind == "wake":
+            if "tick" in (ev.get("kinds") or ()):
+                self.alarms.pop(agent, None)
+            if debug:
+                self.say(agent, self.paint.dim(f"wakes on {', '.join(ev.get('kinds') or ())}"))
+        elif kind == "error":
+            self.flush_text(agent)
+            self.say(agent or ME, self.paint.red(f"error: {ev.get('message')}"))
+        elif kind == "retry" and debug:
+            self.say(agent, self.paint.dim(f"retry {ev.get('attempt')}: {one_line(ev.get('message'), 160)}"))
+        elif kind == "turn_cancelled":
+            self.say(agent, self.paint.dim("turn cancelled"))
+        elif kind == "agent_end":
+            self.flush_text(agent)
+            reason = str(ev.get("reason") or "")
+            self.ended[agent] = reason
+            self.alarms.pop(agent, None)
+            self.say(agent, self.paint.dim(f"ended: {reason}"))
+            if reason == "error" and self.stopped_at is None and self.revives.get(agent, 0) < REVIVES_MAX:
+                self.revives[agent] = self.revives.get(agent, 0) + 1
+                self.note(f"restarting {agent} ({self.revives[agent]}/{REVIVES_MAX})")
+                self.room.send(ME, agent, "You stopped on an error and were started again. "
+                               "Check tasks and carry on.", kind="restart")
+
+    def tool_call(self, agent: str, name: str, a: dict) -> None:
+        if name == "send":
+            kind = a.get("kind") or "say"
+            tag = "" if kind == "say" else self.paint.dim(f" [{kind}]")
+            to = a.get("to")
+            to = "everyone" if to == "*" else self.paint.name(str(to))
+            self.say(agent, f"→ {to}{tag}: {a.get('text') if self.args.debug else one_line(a.get('text'), 400)}")
+        elif name == "post_task":
+            self.say(agent, f"+ task: {a.get('title')}")
+        elif name == "finish_task":
+            self.say(agent, f"✓ #{a.get('id')}: {one_line(a.get('result'), 300)}")
+        elif name == "retire":
+            self.say(agent, f"retires: {one_line(a.get('handoff'), 300)}")
+        elif name == "recruit":
+            self.say(agent, f"recruits {a.get('name')}")
+        elif name == "wake_me":
+            try:
+                seconds = float(a.get("seconds") or 0)
+            except (TypeError, ValueError):
+                seconds = 0.0
+            if seconds > 0:
+                self.alarms[agent] = time.time() + seconds
+            else:
+                self.alarms.pop(agent, None)
+            if self.args.debug:
+                self.say(agent, self.paint.dim(f"wake_me {seconds:g}s"))
+        elif self.args.debug:
+            shown = a.get("command") or a.get("file_path") or a.get("path") or a.get("pattern") or a
+            self.say(agent, self.paint.dim(f"· {name} {one_line(shown, 160)}"))
+
+    # ---------------------------------------------------------------- the end
+
+    def live(self) -> list[str]:
+        return [m for m in self.room.members() if m not in self.ended]
+
+    def quiet(self) -> bool:
+        if not all(n in self.started or n in self.ended for n in self.names):
+            return False
+        live = self.live()
+        return bool(live) and not any(n in self.alarms for n in live) and all(
+            self.room.asleep(m) and not Inbox(self.room, m).pending() for m in live)
+
+    def stop(self, why: str) -> None:
+        if self.stopped_at is not None:
+            return
+        self.why = why
+        self.stopped_at = time.time()
+        self.note(f"{why}; stopping every agent")
+        for name in self.live():
+            self.room.send(ME, name, why, kind="stop")
+
+    def watch(self, proc: subprocess.Popen) -> None:
+        now = time.time()
+        if self.stopped_at is not None:
+            waited = now - self.stopped_at
+            if waited > TERMINATE_AFTER_S:
+                proc.terminate()
+            elif waited > CANCEL_AFTER_S and not self.cancelled:
+                self.cancelled = True
+                for name in self.live():
+                    self.room.send(ME, name, "", kind="cancel")
+            return
+        if self.args.minutes and now - self.began > self.args.minutes * 60:
+            self.stop(f"{self.args.minutes:g} minutes are up")
+            return
+        if not self.quiet():
+            self.quiet_since = None
+            return
+        self.quiet_since = self.quiet_since or now
+        if now - self.quiet_since < QUIET_S:
+            return
+        left = [c for c in self.room.cells() if c.status != "done"]
+        if left and self.nudges < NUDGES_MAX:
+            self.nudges += 1
+            listed = "; ".join(f"#{c.id} {c.title}" for c in left)
+            self.note(f"everyone asleep with {len(left)} task(s) not done; waking them ({self.nudges}/{NUDGES_MAX})")
+            self.room.send(ME, "*", f"Everyone is asleep and the board still has work not done: {listed}. "
+                           "Take it and finish it, or finish_task it saying why it is not needed.", kind="steer")
+            self.quiet_since = None
+            return
+        self.stop("every agent is asleep and the board is done" if not left else
+                  f"every agent is asleep; {len(left)} task(s) left undone")
+
+    # ---------------------------------------------------------------- run
+
+    def run(self) -> int:
+        spec_path = self.chat / "spec.json"
+        spec_path.write_text(json.dumps(self.spec, indent=1), encoding="utf-8")
+        err = None if self.args.debug else open(self.chat / "runner.err", "a", encoding="utf-8")
+        self.began = time.time()
+        proc = subprocess.Popen([sys.executable, "-m", "js.swarm", "run", str(spec_path)],
+                                stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
+                                errors="replace", cwd=self.spec["jail"])
+
+        def pump() -> None:
+            with open(self.chat / "events.jsonl", "a", encoding="utf-8") as log:
+                for line in proc.stdout:
+                    log.write(line)
+                    self.lines.put(line)
+            self.lines.put(None)
+
+        threading.Thread(target=pump, daemon=True).start()
+        interrupts = 0
+        while True:
+            try:
+                line = self.lines.get(timeout=1.0)
+                if line is None:
+                    break
+                try:
+                    self.event(json.loads(line))
+                except ValueError:
+                    pass
+                if self.lines.empty():
+                    self.watch(proc)
+            except queue.Empty:
+                self.watch(proc)
+            except KeyboardInterrupt:
+                # The runner got the same ^C: it cancels every turn, saves
+                # every session and exits. A second ^C ends it now.
+                interrupts += 1
+                self.why = "interrupted"
+                if interrupts > 1:
+                    proc.kill()
+        code = proc.wait()
+        if err is not None:
+            err.close()
+        for agent in list(self.text):
+            self.flush_text(agent)
+        self.summary(code)
+        return code
+
+    def summary(self, code: int) -> None:
+        took = int(time.time() - self.began)
+        cells = self.room.cells()
+        print()
+        if cells:
+            done = sum(c.status == "done" for c in cells)
+            self.note(f"board: {done}/{len(cells)} done")
+            for c in cells:
+                who = f" {self.paint.name(c.holder)}" if c.holder else ""
+                print(f"   #{c.id} {c.status}{who}  {one_line(c.title, 100)}")
+        else:
+            self.note("board: nothing was posted")
+        self.note(f"{self.why or 'runner ended'}; {took // 60}m{took % 60:02d}s, exit {code}")
+        self.note(f"run: {self.chat}")
+        err = self.chat / "runner.err"
+        tail = err.read_text(encoding="utf-8", errors="replace").splitlines()[-8:] if err.is_file() else []
+        if code not in (0, 130) and tail:
+            self.note(f"runner stderr, {err}, ends:")
+            for line in tail:
+                print(f"   {line}")
+        self.note(f"go on: jswarm --resume {shlex.quote(str(self.chat))} -p \"...\"")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="jswarm", description=__doc__.split("\n\n")[0],
+                                 epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-n", type=int, default=4, metavar="N", help="how many agents (default 4)")
+    ap.add_argument("-p", "--prompt", nargs="?", const="-", help="the task; '-' or no value reads stdin")
+    ap.add_argument("-f", "--file", help="read the task from FILE (with -p, both are the task)")
+    ap.add_argument("-C", dest="cd", default=".", metavar="DIR",
+                    help="the directory every agent works and is jailed in (default: here)")
+    ap.add_argument("-a", "--agent", help="the js agent each one runs (default: js's default agent)")
+    ap.add_argument("-m", "--model", dest="pool", action="append", type=lambda s: ("model", s), metavar="MODEL",
+                    help="model, as js -m; repeat to mix models")
+    ap.add_argument("-u", "--url", dest="pool", action="append", type=lambda s: ("url", s), metavar="SPEC",
+                    help="endpoint, as js -u; repeat to mix, and mixes with -m")
+    ap.add_argument("-r", "--reasoning", help="effort word, as js -r")
+    ap.add_argument("--extra", action="append", default=[], metavar="KEY=VALUE", help="a js setting, as js --extra")
+    ap.add_argument("--max-turns", type=int, metavar="N", help="most model calls one turn makes, as js --max-turns")
+    ap.add_argument("--slots", type=int, metavar="N", help="at most N agents mid-turn at once (0: no cap)")
+    ap.add_argument("-t", "--minutes", type=float, metavar="M", help="stop the swarm after M minutes")
+    ap.add_argument("-d", "--debug", action="store_true", help="show every tool call, whole messages, and stderr")
+    ap.add_argument("--resume", metavar="RUN", help="go on with a run directory jswarm printed")
+    args = ap.parse_args()
+
+    paths.configure_home()
+    task = read_task(args)
+    if args.resume:
+        chat = Path(args.resume).expanduser().resolve()
+        if not (chat / "spec.json").is_file():
+            ap.error(f"{chat} is not a jswarm run: no spec.json")
+        spec = resumed_spec(args, task, chat)
+    else:
+        if not task:
+            ap.error("no task: give -p TEXT, -f FILE, or pipe it in")
+        if args.n < 1:
+            ap.error("-n wants at least 1")
+        work = Path(args.cd).expanduser().resolve()
+        if not work.is_dir():
+            ap.error(f"{work} is not a directory")
+        chat = session_store.claim_dir(session_store.project_folder(work), "swarm")
+        (chat / "bus").mkdir()
+        (chat / "bus" / swarm_run.SWARM_CHAT_FILE).write_text(f"{chat}\n", encoding="utf-8")
+        try:
+            spec = new_spec(args, task, work, chat)
+        except endpoint_uri.EndpointSpecError as exc:
+            ap.error(str(exc))
+    swarm = Swarm(args, spec, chat)
+    roster = ", ".join(f"{a['name']} {a.get('model') or a['opts'].get('MODEL') or 'default'}"
+                       for a in spec["agents"])
+    swarm.note(f"{len(spec['agents'])} agents in {spec['jail']} (jailed): {roster}")
+    swarm.note(f"run: {chat}")
+    return swarm.run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

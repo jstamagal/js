@@ -7,6 +7,14 @@ they work. The bus is `js/swarm.py`, the runner `js/swarm_run.py` (see
 [The runner](#the-runner)).
 A program outside js reads and posts on the bus through `js.swarm.Room`.
 
+`jswarm` (`tools/jswarm`, on PATH after `just install`) is the command line
+for it: `jswarm -n 8 -C DIR -p TASK` takes js's `-a -m -u -r -d --extra`, runs
+N agents jailed in DIR with a short swarm note on each seat, has the first lay
+the plan out on the board, and stops them all once every one is asleep with
+the board done (or at `-t` minutes). The run is one `swarm-…` chat directory:
+the sessions, `bus/`, `events.jsonl` and `spec.json`; `jswarm --resume RUN`
+goes on with it.
+
 ```bash
 ROOT=/tmp/troop-42
 python -m js.swarm run spec.json &               # kivu and twig, both in one runner process
@@ -175,6 +183,11 @@ start with an `error` event. A recruit and a `restart` keep the list. Left
 out or `null`, the agent's own chain is its surface. A list does not contain
 a tool that runs arbitrary code: `shell`, `kernel` or `toolbox` on it can do
 what any program can.
+
+`"jail": DIR` puts the run in the jail `js -C DIR` makes: every runner
+process enters it before it starts its agents, so their tools work inside DIR
+and the bound paths, and DIR is the working directory. The bus root and the
+sessions are written by js itself, not by a tool, and can sit outside it.
 
 The agents are dealt out over runner processes: `SWARM_PROCESSES`, or the
 spec's `"processes"`, says how many; 0 (the default) is one per 16 agents, up

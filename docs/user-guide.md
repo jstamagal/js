@@ -11,7 +11,7 @@ From the checkout:
 just install
 ```
 
-It puts `js` and `wiki` on PATH in `~/.local/bin`, fetches js's pinned CLI
+It puts `js`, `wiki` and `jswarm` on PATH in `~/.local/bin`, fetches js's pinned CLI
 binaries into `tools/bin` and the Chromium build `browser_probe` drives, and
 then asks for what is missing: each key js uses that is set neither in the
 environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
@@ -29,7 +29,7 @@ the next time js starts. The launcher finds `uv` on PATH each time it runs; with
 no `uv` there it exits 1 (`js launcher: uv not found on PATH`), and when
 `uv sync` fails it says so and starts the venv as it stands. It runs the venv's js directly rather than through
 `uv run`, which would put the venv first on PATH for every shell command the
-model runs. `just uninstall` removes the launcher and the `wiki` symlink.
+model runs. `just uninstall` removes the launcher and the `wiki` and `jswarm` symlinks.
 
 The install includes the kernel, vision and browser packages. An agent has
 kernel/toolbox when its agent.yaml lists them. Playwright does not publish

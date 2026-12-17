@@ -132,6 +132,7 @@ install:
     chmod 755 "$tmp"
     mv -f "$tmp" "$launcher"
     ln -sf "$repo/tools/wiki" "$wiki"
+    ln -sf "$repo/tools/jswarm" "$bin/jswarm"
     # Termux has no verified obscura release: there the installer
     # names what it could not provide and the install goes on.
     if ! just install-tool-binaries; then
@@ -229,6 +230,10 @@ uninstall:
     wiki="$HOME/.local/bin/wiki"
     if [ -L "$wiki" ] && [ "$(readlink "$wiki")" = "$(pwd -P)/tools/wiki" ]; then
         rm -f "$wiki"
+    fi
+    jswarm="$HOME/.local/bin/jswarm"
+    if [ -L "$jswarm" ] && [ "$(readlink "$jswarm")" = "$(pwd -P)/tools/jswarm" ]; then
+        rm -f "$jswarm"
     fi
 
 # ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions) ──

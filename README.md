@@ -29,9 +29,18 @@ wiki flow ~/wiki "ingest inbox"
 wiki flow ~/wiki "ingest all inbox units"
 ```
 
+`jswarm` points many agents at one task, all jailed in one directory and
+working together over the swarm bus ([docs/swarm.md](docs/swarm.md)). It takes
+js's flags plus `-n`:
+
+```bash
+jswarm -n 8 -C ~/sysv -p "rebuild System V unix from first principles"
+jswarm -n 12 -u http://qwen4-35b-a3b@yoda:8317/v1 -m cpa/glm-5.3 -d -C ~/foo -f task.md
+```
+
 ## What `just install` Sets Up
 
-`just install` puts `js` and `wiki` on PATH and installs everything js's tools
+`just install` puts `js`, `wiki` and `jswarm` on PATH and installs everything js's tools
 need: the kernel, vision and browser packages, js's pinned CLI binaries in
 `tools/bin` (`rg`, `fd`, `bat`, `fzf`, `obscura`, `aria2c`) and the
 Chromium build `browser_probe` drives. `just sync` does the same for the
