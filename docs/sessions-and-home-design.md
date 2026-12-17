@@ -223,8 +223,6 @@ own: how a turn ends belongs in the operator's prompt files.
 - New setting `SHELL_PROGRAM`, default `bash` in `defaults/jsrc`. Before it the tool
   ran `$SHELL` with no setting; models write bash, and zsh broke a model's
   `echo ===` separator on 2026-09-29.
-- Under bash, commands run with `pipefail`, so `dmesg … 2>/dev/null | rg … |
-  tail` reports dmesg's failure instead of `exit 0` with no output.
 - The `environment=filtered allowed=… are unset` preamble is added to a
   result only when the command referenced a filtered variable, which happens
   only with `PARANOID_MODE on`.

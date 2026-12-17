@@ -53,7 +53,7 @@ def _chat(path: Path, *, cwd: Path, agent: str, mode: str, start: float, turns: 
                         {"id": f"c{call}", "type": "function",
                          "function": {"name": "shell", "arguments": json.dumps({"command": "ls"})}}]}})
                 _record(stream, {"kind": "message", "version": 1, "ts": ts + 1,
-                                 "message": {"role": "tool", "tool_call_id": f"c{call}", "content": "exit=0\nok"}})
+                                 "message": {"role": "tool", "tool_call_id": f"c{call}", "content": "ok\n[exit 0, 0.1s]"}})
             if replied:
                 ts += 60
                 _record(stream, {"kind": "message", "version": 1, "ts": ts, "stamp": stamp, "message": {

@@ -35,14 +35,17 @@ def declared(name: str) -> Presentation:
     return _declarations().get(name, GENERIC)
 
 
-def outcome_of(name: str, result: Any) -> _outcome.Outcome:
-    """How a call of the tool `name` came out, read from its result as the
-    model gets it."""
+def _script(args: Any) -> str:
+    """The command a call with arguments ``args`` ran, or ""."""
+    command = args.get("command") if isinstance(args, dict) else None
+    return command if isinstance(command, str) else ""
+
+
+def outcome_of(name: str, result: Any, args: Any = None) -> _outcome.Outcome:
+    """How a call of the tool `name` with arguments `args` came out, read
+    from its result as the model gets it."""
     text, is_error = result_text(for_model(result))
-    return _outcome.of_text(text, is_error, command=declared(name).result == "command")
-
-
-_SHELL_SECTION = re.compile(r"^--- (stdout|stderr) ---$")
+    return _outcome.of_text(text, is_error, command=declared(name).result == "command", script=_script(args))
 
 
 # A `read` result line: `N|` before the file's own text.
@@ -145,36 +148,27 @@ class ScreenResult:
 _RETRY_NOTE = re.compile(r"\s*<retry>attempts_left=(\d+), allowed_max_attempts=(\d+)</retry>\s*$")
 
 
-def tool_output(name: str, result: Any) -> ScreenResult:
-    """Parse a result for display. A command's result loses its
-    `shell=… exit=… --- stdout ---` envelope; exit is kept apart. A failed
-    call's retry note leaves the text and becomes `tries`."""
+def tool_output(name: str, result: Any, args: Any = None) -> ScreenResult:
+    """Parse a result of a call of `name` with arguments `args` for display.
+    A command's result loses its `[exit N, X.Xs]` line; exit is kept apart.
+    A failed call's retry note leaves the text and becomes `tries`."""
     if isinstance(result, ScreenResult):
         return result
     text, is_error = result_text(result, screen=True)
     text = clean(text)
     reads = declared(name).result
-    outcome = _outcome.of_text(text, is_error, command=reads == "command")
+    outcome = _outcome.of_text(text, is_error, command=reads == "command", script=_script(args))
     tries: tuple[int, int] | None = None
     note = _RETRY_NOTE.search(text)
     if note is not None:
         tries = (int(note.group(1)), int(note.group(2)))
         text = text[:note.start()]
     if reads == "command":
-        header = _outcome.SHELL_HEADER.match(text)
-        if header is not None:
-            exit_code = int(header.group(1))
-            lines: list[tuple[str, bool]] = []
-            stream: str | None = None
-            for line in text.split("\n"):
-                section = _SHELL_SECTION.match(line)
-                if section is not None:
-                    stream = section.group(1)
-                    continue
-                if stream is not None:
-                    lines.append((line, stream == "stderr"))
-            while lines and not lines[-1][0]:
-                lines.pop()
+        finished = _outcome.shell_exit(text)
+        if finished is not None:
+            exit_code, body = finished
+            body = body.rstrip("\n")
+            lines = [(line, False) for line in body.split("\n")] if body else []
             return ScreenResult(lines, exit_code=exit_code or None, is_error=is_error, outcome=outcome)
     body = text.rstrip("\n")
     output = ScreenResult([(line, False) for line in body.split("\n")] if body else [],

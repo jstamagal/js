@@ -158,9 +158,9 @@ def test_tool_result_event_carries_screen_fields_without_rendering(capsys):
 
     sink = _Sink()
     console.trace_result(runtime.Telemetry(None, sink=sink), None, "shell",
-                          "shell=/bin/sh\nexit=7\n--- stdout ---\nout\n--- stderr ---\nerr\n")
+                          "out\nerr\n[exit 7, 0.1s]")
 
     result = sink.named("tool_result")[0]["screen"]
     assert result.exit_code == 7
-    assert result.lines == [("out", False), ("err", True)]
+    assert result.lines == [("out", False), ("err", False)]
     assert capsys.readouterr() == ("", "")

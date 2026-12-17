@@ -28,13 +28,13 @@ SCHEMA_VERSION = 2
 SUMMARY_CHARS = 200
 
 
-def tool_result_summary(result: Any, name: str) -> dict[str, Any]:
+def tool_result_summary(result: Any, name: str, args: Any = None) -> dict[str, Any]:
     """`outcome` (`ok`, `no` or `error`, as `toolkit.outcome` reads it),
     `ok` (not an error), `answer` (what an answer of no means, or null),
     `bytes`, `lines` and `summary` (the first non-blank line, cut to
     SUMMARY_CHARS characters) of a result of the tool ``name``."""
     text, _failed = result_text(result)
-    came_out = outcome_of(name, result)
+    came_out = outcome_of(name, result, args)
     first = next((line.strip() for line in text.splitlines() if line.strip()), "")
     if len(first) > SUMMARY_CHARS:
         first = first[:SUMMARY_CHARS - 1] + "…"
@@ -126,7 +126,8 @@ class JsonEvents:
         elif event == "tool_result":
             self.emit("tool_result", id=payload.get("id"), name=payload.get("name"),
                       result=payload.get("result"),
-                      **tool_result_summary(payload.get("result"), str(payload.get("name") or "")))
+                      **tool_result_summary(payload.get("result"), str(payload.get("name") or ""),
+                                           payload.get("args")))
         elif event == "usage":
             self.usage.add(usage_mod.CallUsage(**{**{"model": "", "provider": None}, **{key: payload[key] for key in usage_mod.CallUsage.__dataclass_fields__ if key in payload}}))
         elif event == "error":

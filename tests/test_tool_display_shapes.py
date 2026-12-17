@@ -16,7 +16,7 @@ from js.toolkit import tool_screen
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 NOTHING_QUIET = {"TOOLS_QUIET": []}
 UNKNOWN = "mcp_unknown_tool"
-SHELL_ENVELOPE = "shell=bash\nexit={code}\n--- stdout ---\n{out}\n--- stderr ---\n{err}\n"
+SHELL_RESULT = "{out}\n[exit {code}, 0.3s]"
 PATCHED = ("patched /tmp/a.py (1 edit, hash abc123)\n--- a/x\n+++ b/x\n"
            "@@ -4,2 +4,2 @@\n-old text\n+new text\n context")
 READ_RESULT = "4|fourth row\n5|fifth row\n6|sixth row\n[40 total lines; continue with start_line=7]"
@@ -111,21 +111,21 @@ def test_notebook_edit_collapses_its_result_to_the_header_at_level_one():
 # -- shell and fetch -------------------------------------------------------
 
 
-def test_shell_drops_its_envelope_shows_the_command_and_one_row_at_level_one():
+def test_shell_drops_its_exit_line_shows_the_command_and_one_row_at_level_one():
     args = {"command": "just build", "description": "build it"}
-    result = SHELL_ENVELOPE.format(code=0, out="compiled\nlinked", err="a warning")
+    result = SHELL_RESULT.format(code=0, out="compiled\nlinked\na warning")
     assert tool_screen.call_kind("shell", args, NOTHING_QUIET) == "command"
     brief = _rows("shell", args, result, level=1)
     assert "just build" in _header(brief) and not _listed(_header(brief), "description")
     assert len(brief) == 2 and "a warning" in brief[1]
     full = _rows("shell", args, result, level=3)
     assert full[1:4] == ["compiled", "linked", "a warning"]
-    assert not any("shell=" in row or "stdout" in row for row in full)
+    assert not any("[exit" in row for row in full)
 
 
 def test_a_failed_shell_command_shows_its_exit_and_last_line_even_when_quiet():
     args = {"command": "ls /missing"}
-    result = SHELL_ENVELOPE.format(code=2, out="", err="no such file")
+    result = SHELL_RESULT.format(code=2, out="no such file")
     assert tool_screen.call_kind("shell", args, NOTHING_QUIET) == "quiet"
     output = tool_screen.tool_output("shell", result)
     assert output.exit_code == 2 and output.failed

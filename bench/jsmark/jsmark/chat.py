@@ -66,7 +66,7 @@ def _tool(rng: random.Random, name: str, n: int) -> tuple[dict, str]:
     if name == "shell":
         body = "\n".join(f"js/{rng.choice(_WORDS)}.py:{i + 1}: {_sentence(rng, rng.randint(3, 10))}"
                          for i in range(lines))
-        return {"command": f"rg -n {rng.choice(_WORDS)} js/"}, f"shell=/usr/bin/bash\nexit=0\n--- stdout ---\n{body}\n"
+        return {"command": f"rg -n {rng.choice(_WORDS)} js/"}, f"{body}\n[exit 0, 0.1s]"
     if name == "read":
         return ({"file_path": f"/work/js/{rng.choice(_WORDS)}.py"},
                 "\n".join(f"{i + 1}|    return {rng.choice(_WORDS)}({i})" for i in range(lines)))

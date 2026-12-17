@@ -39,7 +39,9 @@ ROLES = {"user", "assistant", "tool", "system"}
 HARNESS_PREFIXES = ("<js-reminder>", "<compaction-summary>", "<post-compaction-files>",
                     "Continue from this previous assistant context")
 REMINDER = re.compile(r"<js-reminder>.*?</js-reminder>", re.S)
-EXIT = re.compile(r"^exit=(-?\d+)$", re.M)
+# A shell result ends `[exit N, X.Xs]`; one written before 2026-12 has `exit=N` in its first lines.
+EXIT = re.compile(r"(?:^|\n)\[exit (-?\d+), [\d.]+s\]\n?$")
+OLD_EXIT = re.compile(r"^exit=(-?\d+)$", re.M)
 
 
 class Entry:
@@ -231,10 +233,10 @@ def short_args(arguments, width: int) -> str:
 
 
 def status_of(content) -> str:
-    """Like js.session_text._outcome: exit code from the first lines, else error, else ok; and size."""
+    """Like js.session_text._outcome: exit code from the exit line, else error, else ok; and size."""
     text = text_of(content)
     size = f"{len(text.encode('utf-8', 'replace'))}B"
-    code = EXIT.search("\n".join(text.split("\n", 6)[:6]))
+    code = EXIT.search(text[-64:]) or OLD_EXIT.search("\n".join(text.split("\n", 6)[:6]))
     if code:
         return f"exit {code.group(1)}, {size}"
     if text.lstrip().startswith("ERROR"):

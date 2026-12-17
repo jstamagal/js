@@ -337,7 +337,7 @@ with a timeout, `poll`, `kill` the straggler, replace it in the foreground.
 | `-p` text the run does not need as a turn | name `%%PROMPT%%` in a user file |
 | a scripted `-p` orchestrator whose next file expects finished workers, with wake on | `JS_SUBAGENT_WAKE=off` |
 | `task` model/reasoning set on a hunch | let each agent's `agent.yaml` choose; set them only when the operator names them |
-| a worker told to run a long command without waiting | the shell tool returns a handle after `SHELL_WAIT` (30 s); say "wait until it has finished" if it must |
+| a worker told to run a long command without waiting | the shell tool returns a handle after `SHELL_WAIT` (120 s); say "wait until it has finished" if it must |
 | expecting a subagent's user files to see the task text | `%%PROMPT%%` is empty in a worker; put what it needs in the task text |
 | relying on `%%LOOP%%`/`%%HALT%%` inside a worker or the REPL to stop anything but the exchanges | they only end the exchanges there |
 | long inline orchestration hitting 300 s | `JS_INLINE_CODE_TIMEOUT=900` |

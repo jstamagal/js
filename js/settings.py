@@ -199,7 +199,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SHELL_KILL_UNFINISHED", "bool", group="shell"),
     SettingSpec("KILL_LOG_FILE", "str", empty=EMPTY_NONE, group="shell"),
     SettingSpec("SHELL_MANAGED_PATH", "bool", group="shell"),
-    SettingSpec("SHELL_PIPEFAIL", "bool", group="shell"),
     SettingSpec("SHELL_ANSWER_EXITS", "map", group="shell"),
     SettingSpec("SEARCH_ONE_FILE_SYSTEM", "bool", group="tools"),
     SettingSpec("SEARCH_DEDUPLICATE", "bool", group="tools"),

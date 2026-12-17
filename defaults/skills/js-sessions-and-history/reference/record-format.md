@@ -141,8 +141,9 @@ records; replay builds them from the compaction mark.
 **tool**
 - `tool_call_id` (matches the assistant call), `name`, `content`, optional
   `media`.
-- An error is a result whose text starts with `ERROR`. Shell results start
-  `shell=…\nexit=N\n--- stdout ---`.
+- An error is a result whose text starts with `ERROR`. A finished shell
+  result is its output (stderr merged in) and a last line `[exit N, X.Xs]`;
+  one written before 2026-12 starts `shell=…\nexit=N\n--- stdout ---`.
 - A result whose call has none on disk is healed in memory with a synthetic
   `ERROR: tool result was not recorded (session interrupted)`; that text is never
   written.

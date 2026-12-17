@@ -115,7 +115,7 @@ Console writes run inside `_muted_tee`, so the transcript's stdout tee does not 
 
 `tool_screen.tool_output` parses the result:
 - it strips the `<retry>` note;
-- for commands, it strips the `shell=…/exit=N/--- stdout ---` envelope and marks the stderr lines;
+- for commands, it strips the closing `[exit N, X.Xs]` line and keeps the exit apart;
 - it reads `N|` gutters from file results;
 - it turns a unified diff into numbered `added` / `removed` rows.
 

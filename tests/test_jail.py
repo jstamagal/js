@@ -36,7 +36,7 @@ from js import (
     tool_errors,
     turn_settings,
 )
-from js.toolkit import ToolContext, call_tool, python_kernel, shell, terminal
+from js.toolkit import ToolContext, call_tool, outcome, python_kernel, shell, terminal
 from js.toolkit.registry import build_default_registry
 
 needs_kernel = pytest.mark.skipif(
@@ -72,10 +72,11 @@ def jailed(operator_home, tmp_path, monkeypatch):
 
 
 def run_shell(command: str, context: ToolContext) -> tuple[int, str]:
+    """The command's exit and its output."""
     result = shell.shell(command, context=context)
-    lines = result.splitlines()
-    code = int(next(line for line in lines if line.startswith("exit=")).split("=", 1)[1])
-    return code, result
+    finished = outcome.shell_exit(result)
+    assert finished is not None, result
+    return finished
 
 
 def tool(name: str, context: ToolContext, **args) -> str:
@@ -97,7 +98,7 @@ def test_find_finds_no_zshrc_under_home(jailed):
     code, result = run_shell('find /home "$HOME" -name .zshrc 2>/dev/null; echo END', jailed)
 
     assert code == 0
-    output = result.split("--- stdout ---\n", 1)[1]
+    output = result
     assert output.strip() == "END"
 
 
@@ -302,7 +303,7 @@ def system_view(jailed):
 def _jail_root_listing(context: ToolContext) -> set[str]:
     code, result = run_shell("ls -A /", context)
     assert code == 0, result
-    return set(result.split("--- stdout ---\n", 1)[1].split())
+    return set(result.split())
 
 
 @needs_bwrap
@@ -315,7 +316,7 @@ def test_the_system_view_shows_only_the_system_entries_of_root(system_view):
         assert name not in shown
     code, result = run_shell("ls /var /srv /mnt /media /root /sys 2>&1; ls -A /run", system_view)
     assert "No such file" in result
-    assert set(result.split("--- stdout ---\n", 1)[1].split()) & {"docker.sock", "docker", "dbus"} == set()
+    assert set(result.split()) & {"docker.sock", "docker", "dbus"} == set()
 
 
 @needs_bwrap
@@ -362,7 +363,7 @@ def test_the_system_view_shows_a_jail_bind_under_a_tree_it_leaves_out(system_vie
         system_view.jail_bind = (str(holder),)
         code, result = run_shell(f"cat {holder}/data.txt; ls /var; ls /var/tmp", system_view)
         assert "bound-under-var" in result
-        listed = result.split("--- stdout ---\n", 1)[1].split()
+        listed = result.split()
         assert "lib" not in listed and "cache" not in listed
 
         system_view.jail_bind = (f"{holder}:rw",)

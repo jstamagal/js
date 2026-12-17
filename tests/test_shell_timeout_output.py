@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import time
 
-from js.toolkit import ToolContext, shell as shell_module
+from js.toolkit import ToolContext, outcome, shell as shell_module
 from js.toolkit.core import for_model
 from js.toolkit.shell import shell as _shell
 
@@ -57,14 +57,14 @@ def test_command_outliving_the_wait_returns_a_handle_with_output_so_far(tmp_path
         timeout=1,
         context=context,
     )
-    assert "HANDLE" in result and "RUNNING" in result
+    assert outcome.shell_exit(result) is None
     assert "IMPORTANT_PROGRESS_LINE" in result
     assert "LATE_LINE" not in result
     handle = result.split("handle ", 1)[1].split(",", 1)[0]
 
     gate.touch()
     finished = shell(action="wait", handle=handle, timeout=30, context=context)
-    assert "exit=7" in finished
+    assert outcome.shell_exit(finished)[0] == 7
     assert "LATE_LINE" in finished
     # Already-delivered output is not repeated on the follow-up.
     assert "IMPORTANT_PROGRESS_LINE" not in finished
@@ -78,12 +78,12 @@ def test_poll_returns_new_output_without_blocking(tmp_path, monkeypatch):
     assert "one" in started
 
     polled = shell(action="poll", handle=handle, context=context)
-    assert "RUNNING" in polled
+    assert outcome.shell_exit(polled) is None
     assert "one" not in polled
 
     killed = shell(action="kill", handle=handle, context=context)
     assert killed.startswith("killed handle")
-    assert "exit=-9" in killed
+    assert outcome.shell_exit(killed)[0] == 128 + 9
 
 
 def test_handle_defaults_to_the_latest_running_job(tmp_path):

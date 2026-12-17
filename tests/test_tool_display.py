@@ -103,13 +103,13 @@ def test_escape_sequences_in_tool_arguments_do_not_reach_the_terminal():
         assert "\x1b" not in stripped
 
 
-def test_shell_envelope_is_dropped_and_exit_shown_only_when_nonzero():
-    ok = "shell=/bin/zsh\nexit=0\n--- stdout ---\nhello\nworld"
-    failed = "shell=/bin/zsh\nexit=2\n--- stdout ---\nhello\n--- stderr ---\nboom"
+def test_shell_exit_line_is_dropped_and_exit_shown_only_when_nonzero():
+    ok = "hello\nworld\n[exit 0, 0.2s]"
+    failed = "hello\nboom\n[exit 2, 0.2s]"
 
     shown = SGR.sub("", _shown("shell", ok, 3))
     assert "hello" in shown and "world" in shown
-    assert "shell=" not in shown and "---" not in shown and "exit" not in shown
+    assert "exit" not in shown
 
     for level in (1, 2, 3):
         assert re.search(r"\bexit 2\b", SGR.sub("", _shown("shell", failed, level)))
@@ -260,7 +260,7 @@ def test_the_output_of_a_command_still_running_can_be_read():
 def test_ctrl_o_unfolds_a_folded_tool_row_and_folds_it_back():
 
     scroll = screen_scrollback.Scrollback()
-    shell = "shell=bash\nexit=0\n--- stdout ---\n" + "\n".join(f"out {n}" for n in range(8)) + "\n"
+    shell = "\n".join(f"out {n}" for n in range(8)) + "\n[exit 0, 0.1s]"
     folded = tool_display.render_exchange("shell", {"command": "make"}, shell, level=1, width=60)
     whole = tool_display.render_exchange("shell", {"command": "make"}, shell, level=3, width=60)
     span = scroll.exchange_open(folded)
@@ -297,7 +297,7 @@ def test_a_level_one_exchange_hands_the_screen_its_whole_form(monkeypatch):
     telemetry.exchange_factory = Exchange
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
-    result = "shell=bash\nexit=0\n--- stdout ---\none\ntwo\nthree\n"
+    result = "one\ntwo\nthree\n[exit 0, 0.1s]"
     opened = console.trace_call(telemetry, context, "shell", {"command": "make"})
     console.trace_result(telemetry, context, "shell", result, args={"command": "make"}, exchange=opened)
     for name in ("read", "read"):
@@ -329,7 +329,7 @@ def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form(
     reading = console.trace_call(telemetry, context, "read", read_args)
     making = console.trace_call(telemetry, context, "shell", shell_args)
     console.trace_result(telemetry, context, "read", "1|alpha_line", args=read_args, exchange=reading)
-    console.trace_result(telemetry, context, "shell", "shell=bash\nexit=0\n--- stdout ---\nok\n",
+    console.trace_result(telemetry, context, "shell", "ok\n[exit 0, 0.1s]",
                           args=shell_args, exchange=making)
     console.settle_tool_trace(telemetry)
     reads = [expanded for rendered, expanded in closed if " read " in rendered]
@@ -379,7 +379,7 @@ def test_a_resumed_tool_row_folds_with_its_whole_form_like_a_live_one(monkeypatc
         def close(self, rendered, expanded=None):
             closed.append(expanded)
 
-    output = "shell=bash\nexit=0\n--- stdout ---\n" + "\n".join(f"line {n}" for n in range(20)) + "\n"
+    output = "\n".join(f"line {n}" for n in range(20)) + "\n[exit 0, 0.1s]"
     messages = [
         {"role": "user", "content": "build it"},
         {"role": "assistant", "content": "", "tool_calls": [
@@ -427,7 +427,7 @@ def test_a_finished_quiet_call_unfolds_before_its_run_ends(monkeypatch):
 
 
 def test_the_transcript_keeps_every_call_whole_at_every_level():
-    shell = "shell=bash\nexit=0\n--- stdout ---\nfirst_out\nsecond_out\nthird_out\n"
+    shell = "first_out\nsecond_out\nthird_out\n[exit 0, 0.1s]"
     for level in (1, 2):
         _, transcript = _traced([
             ("shell", {"command": "make"}, shell),

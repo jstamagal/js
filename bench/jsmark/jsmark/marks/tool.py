@@ -125,8 +125,8 @@ def _sample(env: Env, case: ToolCase, state: dict) -> tuple[float, str]:
     if len(records) != len(calls):
         return ms, f"{len(calls)} calls gave {len(records)} results"
     expects = case.expect if isinstance(case.expect, tuple) else (case.expect,) * len(calls)
-    for (pc, _args, _raw), result, want in zip(records, results, expects, strict=True):
-        got = js.tool_screen.outcome_of(pc.name, result).state
+    for (pc, args, _raw), result, want in zip(records, results, expects, strict=True):
+        got = js.tool_screen.outcome_of(pc.name, result, args).state
         if want != "any" and got != want:
             return ms, f"{pc.name} came out {got}, not {want}: {result_text(js, result)[:160]!r}"
     first = result_text(js, results[0]) if results else ""

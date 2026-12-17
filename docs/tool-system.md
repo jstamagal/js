@@ -392,45 +392,47 @@ supports:
 
 `shell` runs the `SHELL_PROGRAM` setting:
 
-- `bash -o pipefail -c` by default; zsh also gets `-o pipefail`, other
-  shells run with `-c` alone; `SHELL_PIPEFAIL off` drops `-o pipefail`
+- `bash -l -c` by default and `zsh -l -o nonomatch -c` for zsh: login shells,
+  so the profile's PATH (ROCm, nix, pnpm) is there. With `SHELL_MANAGED_PATH`
+  on, `tools/bin` is put back first after the profile. Other shells run with
+  `-c` alone.
+- A pipeline exits with its last stage, as in a terminal.
 
 It passes all of js's environment. With `PARANOID_MODE on` it passes only the
 `SHELL_ENV_KEEP` names; extra names can then be requested through the `env`
 parameter if the parent process has them, and a result names the filtered
 variables only when the command references one of them.
 
-The tool output includes:
-
-- shell path
-- exit code
-- optional description
-- stdout
-- stderr
+stderr goes into the same pipe as stdout, so the output reads in the order it
+was written, as in a terminal. A finished result is that output and one last
+line, `[exit N, X.Xs]`; a command killed by a signal shows 128+N. A
+`killed handle` line opens the result of `action="kill"`, and the
+`environment=filtered` line (only with `PARANOID_MODE on`) comes before the
+output. The model is not told whether an exit is an answer: the row's state
+(`js/toolkit/outcome.py`) reads that from the call's command and
+`SHELL_ANSWER_EXITS`.
 
 ANSI is stripped unless `keep_ansi=true`.
 
-Stdout and stderr together get a budget: `SHELL_OUTPUT_MAX`, or
-less when the result would otherwise pass `TOOL_RESULT_INLINE_MAX`.
-A stream under half the budget is shown whole and the other gets the rest.
-The budget counts raw bytes; when the rendered text is still larger than the
-inline limit (invalid UTF-8 renders as 3-byte U+FFFD, and the markers add
-their own bytes), the budget shrinks until it fits.
-A stream past its share shows its head and its tail, with a marker between
-them naming the byte range left out, the total, and the file holding the
-whole stream.
+The output gets a budget: `SHELL_OUTPUT_MAX`, or less when the result would
+otherwise pass `TOOL_RESULT_INLINE_MAX`. The budget counts raw bytes; when
+the rendered text is still larger than the inline limit (invalid UTF-8
+renders as 3-byte U+FFFD, and the marker adds its own bytes), the budget
+shrinks until it fits. Output past it shows its head and its tail, with a
+marker between them naming the byte range left out, the total, and the file
+holding all of it.
 
-The file is written by the reader thread, not from the clipped text. Each
-stream keeps its first and last `SHELL_OUTPUT_MAX / 2` bytes in memory;
-once it passes `SHELL_OUTPUT_MAX`, every byte from the first goes to
-`<state>/tool-results/shell-<handle>-<random>-stdout.log` (or `-stderr.log`)
-as it arrives, ANSI and all. A stream cut only by the inline limit has its
-file written when the result is cut. `read` with a `start_byte` range reaches
-any byte of it.
+The file is written by the reader thread, not from the clipped text. The
+output keeps its first and last `SHELL_OUTPUT_MAX / 2` bytes in memory; once
+it passes `SHELL_OUTPUT_MAX`, every byte from the first goes to
+`<state>/tool-results/shell-<handle>-<random>-stdout.log` as it arrives, ANSI
+and all. Output cut only by the inline limit has its file written when the
+result is cut. `read` with a `start_byte` range reaches any byte of it.
 
-A command still running when the call returns hands back a handle. Each poll
-or wait reports the output since the last report, cut the same way, with
-byte offsets that count from the start of the stream.
+A command still running when the call returns hands back its output so far
+and a `[still running after Ns: handle N, pid P. …]` line. Each poll or wait
+reports the output since the last report, cut the same way, with byte offsets
+that count from the start of the output.
 
 ## Wiki Tools
 

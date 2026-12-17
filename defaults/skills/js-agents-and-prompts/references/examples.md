@@ -957,7 +957,7 @@ The boss starts three workers in the background, sends one of them a
 steering message, waits with a timeout, polls, kills the one that is still
 blocked, and replaces it in the foreground. Setup writes the helper scripts
 into the chat workspace. The third worker is told to *wait* for its command:
-the shell tool hands a command back as a handle after `SHELL_WAIT` (30 s),
+the shell tool hands a command back as a handle after `SHELL_WAIT` (120 s),
 and a worker not told to wait just carries on, which is not a stall.
 
 ```text

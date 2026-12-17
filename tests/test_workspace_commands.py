@@ -83,9 +83,9 @@ def test_add_shows_a_path_and_drop_hides_it(monkeypatch, places, turns):
     repl(monkeypatch, ["-C", str(root)], [f"/add {extra}", "look", f"/drop {extra}", "look again"])
 
     shown, hidden = turns.results
-    assert "exit=0" in shown["shell"] and "extra-data" in shown["shell"]
+    assert "[exit 0, " in shown["shell"] and "extra-data" in shown["shell"]
     assert "extra-data" in shown["read"]
-    assert "exit=0" not in hidden["shell"]
+    assert "[exit 0, " not in hidden["shell"]
     assert hidden["read"].startswith("ERROR:")
     assert snippets.render('jail-path-added', PATH=extra, ACCESS="read-only") in turns.sent[0]
     assert snippets.render('jail-path-removed', PATH=extra) in turns.sent[1]
@@ -99,8 +99,8 @@ def test_add_is_read_only_unless_rw(monkeypatch, places, turns):
     repl(monkeypatch, ["-C", str(root)], [f"/add {extra}", "one", f"/add {extra}:rw", "two"])
 
     read_only, read_write = turns.results
-    assert "exit=0" not in read_only["touch"]
-    assert "exit=0" in read_write["touch"]
+    assert "[exit 0, " not in read_only["touch"]
+    assert "[exit 0, " in read_write["touch"]
     assert (extra / "new").exists()
 
 
@@ -111,7 +111,7 @@ def test_cd_moves_where_commands_run(monkeypatch, places, turns):
 
     repl(monkeypatch, ["-C", str(root)], ["/cd sub", "where"])
 
-    assert f"\n{(root / 'sub').resolve()}\n" in turns.results[0]["pwd"]
+    assert turns.results[0]["pwd"].startswith(f"{(root / 'sub').resolve()}\n")
     assert snippets.render('working-directory', PATH=(root / "sub").resolve()) in turns.sent[0]
 
 
@@ -122,7 +122,7 @@ def test_cd_outside_the_jail_is_refused(monkeypatch, places, turns):
 
     repl(monkeypatch, ["-C", str(root)], [f"/cd {extra}", "where"])
 
-    assert f"\n{root.resolve()}\n" in turns.results[0]["pwd"]
+    assert turns.results[0]["pwd"].startswith(f"{root.resolve()}\n")
     assert turns.sent == ["where"]
 
 
@@ -132,7 +132,7 @@ def test_cd_without_a_jail_moves_the_session(monkeypatch, places, turns):
 
     repl(monkeypatch, [], [f"/cd {extra}", "where"])
 
-    assert f"\n{extra.resolve()}\n" in turns.results[0]["pwd"]
+    assert turns.results[0]["pwd"].startswith(f"{extra.resolve()}\n")
 
 
 def test_add_and_drop_need_a_jail(monkeypatch, places, turns, capsys):
@@ -154,7 +154,7 @@ def test_the_root_cannot_be_dropped(monkeypatch, places, turns):
     repl(monkeypatch, ["-C", str(root)], [f"/drop {root}", "where"])
 
     assert turns.sent == ["where"]
-    assert f"\n{root.resolve()}\n" in turns.results[0]["pwd"]
+    assert turns.results[0]["pwd"].startswith(f"{root.resolve()}\n")
 
 
 @needs_bwrap
@@ -166,8 +166,8 @@ def test_a_resume_restores_the_binds_and_the_working_directory(monkeypatch, plac
     repl(monkeypatch, ["-C", str(root)], ["resumed"])
 
     after = turns.results[-1]
-    assert f"\n{extra.resolve()}\n" in after["pwd"]
-    assert "exit=0" in after["touch"]
+    assert after["pwd"].startswith(f"{extra.resolve()}\n")
+    assert "[exit 0, " in after["touch"]
     assert (extra / "resumed").exists()
     assert jail.active().added == [jail.Bind(extra, True)]
 
@@ -182,7 +182,7 @@ def test_a_resume_restores_the_working_directory(monkeypatch, places, turns):
 
     repl(monkeypatch, [], ["resumed"])
 
-    assert f"\n{(root / 'sub').resolve()}\n" in turns.results[-1]["pwd"]
+    assert turns.results[-1]["pwd"].startswith(f"{(root / 'sub').resolve()}\n")
 
 
 @needs_bwrap
@@ -192,6 +192,6 @@ def test_drop_keeps_the_path_the_working_directory_is_in(monkeypatch, places, tu
 
     repl(monkeypatch, ["-C", str(root)], [f"/add {extra}", f"/cd {extra}", f"/drop {extra}", "where"])
 
-    assert f"\n{extra.resolve()}\n" in turns.results[0]["pwd"]
+    assert turns.results[0]["pwd"].startswith(f"{extra.resolve()}\n")
     assert snippets.render('jail-path-removed', PATH=extra) not in turns.sent[0]
     assert jail.active().added == [jail.Bind(extra, False)]

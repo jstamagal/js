@@ -96,6 +96,6 @@ def test_shell_and_file_tools_share_selected_private_tmp(tmp_path, monkeypatch, 
     result = shell.shell('printf roundtrip > "$JS_HOME/tmp/check"; '
                                'cat "$JS_HOME/tmp/check"; test ! -e "$JS_HOME/etc/auth/sentinel"',
                                context=context)
-    assert 'exit=0' in result, result
+    assert '[exit 0, ' in result, result
     assert jail.active().confine(selected / 'tmp/check').read_text() == 'roundtrip'
     assert not (user / '.js').exists()

@@ -23,7 +23,7 @@ from js import (
     toolkit as runtime_tools,
 )
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import Tool, ToolContext, file_search, fs, fs_tools, patch, shell
+from js.toolkit import Tool, ToolContext, file_search, fs, fs_tools, outcome, patch, shell
 from js.toolkit.core import ToolResult
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
@@ -912,7 +912,7 @@ def test_shell_sanitizes_bool_command_and_invalid_timeouts(tmp_path, monkeypatch
 
     assert waits == [42, 42]
 
-def test_shell_runs_shell_program_with_dash_c_and_reports_shell(tmp_path, monkeypatch):
+def test_shell_runs_shell_program_with_dash_c(tmp_path, monkeypatch):
     fake_shell = tmp_path / "fake-shell"
     fake_shell.write_text(
         "#!/bin/sh\n"
@@ -926,15 +926,9 @@ def test_shell_runs_shell_program_with_dash_c_and_reports_shell(tmp_path, monkey
 
     actual = shell.shell("printf should-not-need-real-shell", context=context)
 
-    expected = (
-        f"shell={fake_shell}\n"
-        "exit=0\n"
-        "--- stdout ---\n"
-        f"argv0={fake_shell}\n"
-        "arg1=-c\n"
-        "arg2=printf should-not-need-real-shell\n"
-    )
-    assert actual == expected
+    assert outcome.shell_exit(actual) == (0, f"argv0={fake_shell}\n"
+                                              "arg1=-c\n"
+                                              "arg2=printf should-not-need-real-shell\n")
 
 
 def test_tool_result_record_keeps_image_as_media_ref(tmp_path):
@@ -1302,7 +1296,7 @@ def test_shell_returns_output_when_grandchild_holds_pipe(tmp_path, monkeypatch):
     monkeypatch.setattr(capped_process, "READER_GRACE_S", 0.1)
     context = ToolContext(cwd=tmp_path)
     out = shell.shell("sleep 30 & printf done", context=context, timeout=20)
-    assert "exit=0" in out
+    assert "[exit 0, " in out
     assert "done" in out
 
 

@@ -110,8 +110,8 @@ Every line: `{"id":<8 hex>,"parent":<id|null>,"kind":…,"ts":<epoch float>,…}
 | `usage` | per model call: `call` tokens/cost, `totals` running (the last one is the session total; subagent calls are also charged to every parent) |
 | `title`, `model_switch` | `/name`, `/model` |
 
-A tool error is a result whose text starts with `ERROR`. Shell results start
-`shell=…\nexit=N`. Full schema, replay algorithm, `session.txt` format and real
+A tool error is a result whose text starts with `ERROR`. Shell results end
+`[exit N, X.Xs]` (before 2026-12 they started `shell=…\nexit=N`). Full schema, replay algorithm, `session.txt` format and real
 lines: `reference/record-format.md`.
 
 ## Resuming and naming

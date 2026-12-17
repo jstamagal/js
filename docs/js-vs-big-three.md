@@ -69,7 +69,7 @@ pi retries once. Codex does not recover inside a normal turn.
 - A near-miss on smart quotes, Unicode dashes, no-break spaces or trailing whitespace still applies, and every line and character the edit kept is written back from the file (`patch._keep_untouched`, js-1g1.15).
 - Batch edits are all-or-nothing, and each edit sees the result of the one before it.
 
-**Shell never kills a long job.** It hands back `HANDLE n RUNNING` with poll, wait and kill, and later reads return only new bytes. This is on par with Claude Code and Codex. pi blocks.
+**Shell never kills a long job.** It hands back a handle with poll, wait and kill, and later reads return only new bytes. This is on par with Claude Code and Codex. pi blocks.
 
 **Tool descriptions adapt to the tools present.** The `{{#if read}}` blocks in `tool_descriptions/*.md` mean the shell text says "use fs_search, not grep" only when `fs_search` is on the surface. None of the others do this.
 

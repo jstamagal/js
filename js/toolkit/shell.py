@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import atexit
 import contextlib
-import json
 import os
 import re
 import secrets
@@ -24,7 +23,6 @@ from ..control_sequences import StreamCleaner
 from ..tool_binaries import TOOLS_DIR
 from .core import Tool, ToolContext, ToolOutput, view as _view
 from .descriptions import load_description, load_parameter_description
-from .outcome import ANSWER_LINES, COMPLETE_NOTE
 from .presentation import Presentation, looks_around
 from .sanitize import int_or_default, text_or_default
 
@@ -35,9 +33,6 @@ _ENV_ALLOW = tuple(_settings.default_value("SHELL_ENV_KEEP"))
 _TOOLCHAIN_ENV = ("RUSTUP_HOME", "CARGO_HOME")
 
 
-# Shells whose `-o pipefail` makes a pipeline fail when any stage fails, so
-# `false | cat` reports exit 1. Other shells run the command as given.
-_PIPEFAIL_SHELLS = frozenset({"bash", "zsh"})
 # `$NAME` and `${NAME...}` references in a command's text.
 _VAR_REF_RE = re.compile(r"\$\{?[#!]?([A-Za-z_][A-Za-z0-9_]*)")
 
@@ -48,12 +43,20 @@ def _resolve_shell(program: str) -> str | None:
     return shutil.which(program)
 
 
-def _shell_argv(shell_path: str, command: str, pipefail: bool | None = None) -> list[str]:
-    if pipefail is None:
-        pipefail = _settings.default_value("SHELL_PIPEFAIL")
-    flags = ["-o", "pipefail"] if pipefail and Path(shell_path).name in _PIPEFAIL_SHELLS else []
-    if Path(shell_path).name == "zsh":
+# Shells run as login shells (`-l`), so their profile puts on PATH what a
+# terminal has there (ROCm, nix, pnpm). Other shells run the command as given.
+_LOGIN_SHELLS = frozenset({"bash", "zsh"})
+
+
+def _shell_argv(shell_path: str, command: str, path_first: str = "") -> list[str]:
+    """The command line running ``command``. A login profile can put its own
+    directories ahead of PATH, so ``path_first`` is put back on top after it."""
+    name = Path(shell_path).name
+    flags = ["-l"] if name in _LOGIN_SHELLS else []
+    if name == "zsh":
         flags.extend(["-o", "nonomatch"])
+    if path_first and name in _LOGIN_SHELLS:
+        command = f'PATH={shlex.quote(path_first)}:"$PATH"; {command}'
     return [shell_path, *flags, "-c", command]
 
 
@@ -93,16 +96,14 @@ _BLOCKING: dict[int, list[tuple[str, CappedProcess]]] = {}
 
 class _ShellJob:
     def __init__(self, job_id: str, command: str, process: CappedProcess,
-                 shell_path: str, keep_ansi: bool, cap: int, owner: str, *, pipefail: bool) -> None:
+                 keep_ansi: bool, cap: int, owner: str) -> None:
         self.id = job_id
         self.owner = owner
         self.command = command
         self.process = process
-        self.shell_path = shell_path
-        self.pipefail = pipefail
         self.keep_ansi = keep_ansi
         self.cap = cap
-        self.delivered = (0, 0)     # bytes of (stdout, stderr) already handed to the model
+        self.delivered = 0          # bytes of output already handed to the model
         # True once the model has been given the finished result (exit code
         # and the last of the output). Until then the job is never pruned.
         self.result_returned = False
@@ -173,7 +174,7 @@ def live_tail(context: Any, command: Any, lines: int) -> tuple[list[str], float]
     if not jobs:
         return None
     process = jobs[-1]
-    text = b"".join(process.stream(name).snapshot()[0][-8192:] for name in ("stdout", "stderr"))
+    text = process.stream("stdout").snapshot()[0][-8192:]
     shown = [line for line in text.decode("utf-8", errors="replace").splitlines() if line.strip()]
     return (shown[-lines:], process.elapsed()) if shown else None
 
@@ -210,402 +211,114 @@ def _clean(raw: bytes, keep_ansi: bool) -> str:
     return cleaner.feed(text) + cleaner.flush()
 
 
-# Bytes held back from the inline limit for the stream labels and the HANDLE
-# line around the rendered output.
+# Bytes held back from the inline limit for the lines around the output.
 _FRAME_BYTES = 128
 
 
-def _output_room(context: Any, header: str) -> int | None:
-    """Bytes the rendered stdout and stderr together may take so the whole
-    result fits TOOL_RESULT_INLINE_MAX, or None without that
-    limit. Past it the runtime would spill the result again, and the preview
-    would lose the tail."""
+def _output_room(context: Any, frame: str) -> int | None:
+    """Bytes the rendered output may take so the whole result fits
+    TOOL_RESULT_INLINE_MAX, or None without that limit. Past it the runtime
+    would spill the result again, and the preview would lose the tail."""
     inline = int(getattr(context, "max_tool_result_inline_bytes", 0) or 0)
     if inline <= 0:
         return None
-    return max(0, inline - len(header.encode("utf-8")) - _FRAME_BYTES)
+    return max(0, inline - len(frame.encode("utf-8")) - _FRAME_BYTES)
 
 
-def _split_budget(sizes: tuple[int, int], budget: int) -> tuple[int, int]:
-    """Share ``budget`` between two streams: a stream under half keeps all of
-    it and the other gets the rest."""
-    out, err = sizes
-    if out + err <= budget:
-        return out, err
-    half = budget // 2
-    if out <= half:
-        return out, budget - out
-    if err <= half:
-        return budget - err, err
-    return half, budget - half
-
-
-def _render_stream(name: str, excerpt, keep_ansi: bool, knob: str) -> str:
+def _render_excerpt(excerpt, keep_ansi: bool, knob: str) -> str:
     if excerpt.omitted is None:
         return _clean(excerpt.head, keep_ansi)
     first, stop = excerpt.omitted
-    where = (f"the whole {name} is at {excerpt.path} — read it on with range "
-             f"{json.dumps({'start_byte': first})}" if excerpt.path is not None
-             else f"the whole {name} could not be saved")
-    marker = (f"[truncated: {knob} reached; {name} bytes {first}-{stop} of {excerpt.total} "
-              f"({stop - first} bytes) are not shown; {where}]")
+    where = (f"the whole output is in {excerpt.path}" if excerpt.path is not None
+             else "the whole output could not be saved")
+    marker = (f"[truncated at {knob}: bytes {first}-{stop} of {excerpt.total} "
+              f"are not shown; {where}]")
     head = _clean(excerpt.head, keep_ansi)
     tail = _clean(excerpt.tail, keep_ansi)
     head = f"{head}\n" if head and not head.endswith("\n") else head
     return f"{head}{marker}\n{tail}" if tail else f"{head}{marker}"
 
 
-def _job_output(job: _ShellJob, context: Any, header: str, *, since_last: bool
-                ) -> tuple[tuple[str, str], tuple[str, str] | None]:
-    """stdout and stderr to report to the model, from the last reported byte
-    when ``since_last``, else from the start. Past the budget each shows its
-    head and tail with a marker naming the bytes between them and the file
-    holding the whole stream. With them, when either was cut, both whole, read
-    back from memory or the spill file, for the operator; else None."""
-    streams = (job.process.stream("stdout"), job.process.stream("stderr"))
-    totals = tuple(stream.total for stream in streams)
-    starts = job.delivered if since_last else (0, 0)
-    job.delivered = totals
-    sizes = (totals[0] - starts[0], totals[1] - starts[1])
+def _job_output(job: _ShellJob, context: Any, frame: str, *, since_last: bool) -> tuple[str, str | None]:
+    """The output (stderr merged in) to report to the model, from the last
+    reported byte when ``since_last``, else from the start. Past the budget it
+    shows its head and tail with a marker naming the bytes between them and
+    the file holding the whole output. With it, when it was cut, the whole
+    output, read back from memory or the spill file, for the operator; else
+    None."""
+    stream = job.process.stream("stdout")
+    total = stream.total
+    start = job.delivered if since_last else 0
+    job.delivered = total
     budget, knob = job.cap, f"SHELL_OUTPUT_MAX ({job.cap})"
-    room = _output_room(context, header)
+    room = _output_room(context, frame)
     if room is not None and room < budget:
         budget = room
         knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
 
-    def render(budget: int) -> tuple[str, str]:
-        shares = _split_budget(sizes, budget)
-        return tuple(  # type: ignore[return-value]
-            _render_stream(name, stream.excerpt(start, share, end=total), job.keep_ansi, knob)
-            for name, stream, start, share, total in zip(("stdout", "stderr"), streams, starts, shares, totals)
-        )
+    def render(budget: int) -> str:
+        return _render_excerpt(stream.excerpt(start, budget, end=total), job.keep_ansi, knob)
 
     # The budget counts raw bytes. Rendered text can be larger (each invalid
-    # UTF-8 byte becomes a 3-byte U+FFFD, and the markers add their own), so
+    # UTF-8 byte becomes a 3-byte U+FFFD, and the marker adds its own), so
     # the budget shrinks until the rendered text fits the room.
     rendered = render(budget)
     while room is not None and budget > 0:
-        used = sum(len(text.encode("utf-8")) for text in rendered)
+        used = len(rendered.encode("utf-8"))
         if used <= room:
             break
         if knob.startswith("SHELL_OUTPUT_MAX"):
             knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
         budget = max(0, min(budget - 1, budget * room // used - 64))
         rendered = render(budget)
-    whole = tuple(_clean(stream.read(start, total), job.keep_ansi)
-                  for stream, start, total in zip(streams, starts, totals))
-    return rendered, (whole if whole != rendered else None)  # type: ignore[return-value]
+    whole = _clean(stream.read(start, total), job.keep_ansi)
+    return rendered, (whole if whole != rendered else None)
 
 
-_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-_GREPS = frozenset({"grep", "egrep", "fgrep", "rg"})
-# grep and rg short options that take a value, so the rest of a cluster
-# (`-e…`) is that value, not more options.
-_GREP_VALUE_OPTIONS = frozenset("efABCdDgtTMjrE")
-# A sed script whose last command is `q`/`Q` (`q`, `5q`, `/x/q`, `1,5p;5q`).
-_SED_QUIT_RE = re.compile(r"(?:^|[;{}\s/\d$])[qQ]\d*\s*\}?\s*$")
+def _framed(lead: list[str], output: str, last: str) -> str:
+    """``output`` between the ``lead`` lines and the ``last`` line, which
+    stands on its own line."""
+    if output and not output.endswith("\n"):
+        output += "\n"
+    return "".join(f"{line}\n" for line in lead) + output + last
 
 
-def _grep_stops_early(options: list[str]) -> bool:
-    """True when grep/rg ``options`` hold -q, --quiet, --silent or -m/--max-count."""
-    for word in options:
-        if word == "--":
-            return False
-        if word in ("--quiet", "--silent") or word.startswith("--max-count"):
-            return True
-        if word.startswith("-") and not word.startswith("--"):
-            for flag in word[1:]:
-                if flag in "qm":
-                    return True
-                if flag in _GREP_VALUE_OPTIONS:
-                    break
-    return False
-
-
-def _sed_quits(options: list[str]) -> bool:
-    """True when the sed script in ``options`` ends on a `q`/`Q` command."""
-    scripts: list[str] = []
-    words = iter(options)
-    for word in words:
-        if word in ("-e", "--expression"):
-            scripts.append(next(words, ""))
-        elif word.startswith("--expression="):
-            scripts.append(word.partition("=")[2])
-        elif word in ("-f", "--file"):
-            next(words, None)
-    if not scripts:
-        scripts = [next((word for word in options if not word.startswith("-")), "")]
-    return any(_SED_QUIT_RE.search(script) for script in scripts if script)
-
-
-# Commands that run the command after them and pass its exit on, and their
-# options that take a value.
-_WRAPPERS = {"env": {"-u", "--unset", "-C", "--chdir"}, "nice": {"-n", "--adjustment"},
-             "nohup": set(), "time": set(), "exec": {"-a"}, "stdbuf": {"-i", "-o", "-e"},
-             "timeout": {"-s", "--signal", "-k", "--kill-after"}}
-# Options of a program that take the next word as their value, skipped when
-# finding the program's subcommand (`git -C DIR grep`).
-_SUBCOMMAND_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
-
-
-# A conservative lexer for simple command lists. Operators are separate
-# tokens only outside quotes and escapes. Unsupported syntax leaves one
-# unmatched character and makes the result unavailable for attribution.
-_SHELL_TOKEN = re.compile(
-    r"""[ \t]+|(?P<comment>\#[^\n]*)"""
-    r"""|(?P<operator><<<?|>&|<&|>>?|\|&|\|\||&&|[|&;<>\n])"""
-    r"""|(?P<word>(?:'[^']*'|"(?:[^"\\$`]|\\.)*"|\\[^\n]|[^ \t\n\r'";&|<>()$\\`])+)"""
-)
-_LIST_JOINS = frozenset({";", "\n"})
-_PIPE_JOINS = frozenset({"|", "|&"})
-_REDIRECTS = frozenset({">", ">>", "<", ">&", "<&"})
-_CONTINUATION = _PIPE_JOINS | {"&&", "||"}
-_RESERVED = frozenset({
-    "!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until",
-    "for", "select", "case", "esac", "do", "done", "function", "coproc",
-})
-
-
-def _simple_commands(command: str) -> list[tuple[list[str], bool, str]]:
-    """Commands paired with their redirection flag and following operator."""
-    commands: list[tuple[list[str], bool, str]] = []
-    words: list[str] = []
-    redirected = False
-    offset = 0
-    while offset < len(command):
-        match = _SHELL_TOKEN.match(command, offset)
-        if match is None:
-            return []
-        offset = match.end()
-        kind, value = match.lastgroup, match.group()
-        if kind == "word":
-            words.append(shlex.split(value)[0])
-        elif kind == "operator":
-            if value in _REDIRECTS:
-                redirected = True
-            elif words and value in (_LIST_JOINS | _CONTINUATION):
-                if words[0] in _RESERVED:
-                    return []
-                commands.append((words, redirected, value))
-                words, redirected = [], False
-            elif value != "\n" or redirected:
-                return []
-    if words and words[0] not in _RESERVED:
-        commands.append((words, redirected, ""))
-    elif redirected or words or (commands and commands[-1][2] in _CONTINUATION):
-        return []
-    return commands
-
-
-def _unwrapped(words: list[str]) -> list[str]:
-    """``words`` without leading NAME=value assignments and the wrappers that
-    run the command after them (`timeout 30 rg …` is `rg …`)."""
-    while words:
-        if _ASSIGNMENT_RE.match(words[0]):
-            words = words[1:]
-            continue
-        valued = _WRAPPERS.get(Path(words[0]).name)
-        if valued is None:
-            return words
-        wrapper, words = Path(words[0]).name, words[1:]
-        while words and (words[0].startswith("-") or _ASSIGNMENT_RE.match(words[0])):
-            if wrapper == "exec" and words[0] not in {"-a", "-c", "-l", "--"}:
-                return []
-            words = words[2:] if words[0] in valued else words[1:]
-        if wrapper == "timeout" and words:
-            words = words[1:]  # the duration
-    return words
-
-
-def _command_keys(words: list[str]) -> tuple[str, ...]:
-    """How SHELL_ANSWER_EXITS can name the command ``words`` run: the
-    program and its subcommand, then the program alone."""
-    program = Path(words[0]).name
-    rest = iter(words[1:])
-    for word in rest:
-        if word in _SUBCOMMAND_VALUE_OPTIONS:
-            next(rest, None)
-        elif not word.startswith("-"):
-            return (f"{program} {word}", program)
-    return (program,)
-
-
-def _meaning(words: list[str], returncode: int, answers: dict) -> tuple[str, str] | None:
-    """(key, words) of the table entry for ``words`` exiting ``returncode``."""
-    for key in _command_keys(words):
-        exits = answers.get(key)
-        meaning = exits.get(returncode) if isinstance(exits, dict) else None
-        if isinstance(meaning, str) and meaning:
-            return key, meaning
-    return None
-
-
-def _quiet_pipeline_stage(words: list[str]) -> bool:
-    """Forms whose ordinary failures write a diagnostic."""
-    program, *args = words
-    if program in {"true", ":", "echo"}:
-        return True
-    if program == "printf":
-        return bool(args and re.fullmatch(r"(?:[^%*?\[\]{}~]|%[s%])+", args[0])
-                    and not args[0].startswith("-"))
-    if program == "cat":
-        return all(arg == "-" or not arg.startswith("-") for arg in args)
-    if program == "head":
-        return (not args
-                or (len(args) == 1 and re.fullmatch(r"-[0-9]+", args[0]) is not None)
-                or (len(args) == 2 and args[0] in {"-n", "-c"} and args[1].isascii()
-                    and args[1].isdecimal()))
-    return False
-
-
-def _pipeline_answer(commands: list[tuple[list[str], bool, str]], returncode: int,
-                     answers: dict, pipefail: bool) -> tuple[str, str] | None:
-    """A plain pipeline with one candidate and otherwise diagnostic stages."""
-    if not 0 < returncode < 126:
-        return None
-    candidate = None
-    last = len(commands) - 1
-    for index, (raw, redirected, join) in enumerate(commands):
-        if redirected or (index < last and join != "|"):
-            return None
-        words = _unwrapped(raw)
-        if not words:
-            return None
-        meaning = _meaning(words, returncode, answers)
-        if meaning is not None:
-            if candidate is not None or (index < last and not pipefail):
-                return None
-            candidate = meaning
-        elif not _quiet_pipeline_stage(raw):
-            return None
-    return candidate
-
-
-def answer(command: str, returncode: int, stderr_bytes: int, answers: Any, *,
-           pipefail: bool = True) -> tuple[str, str] | None:
-    """The table entry when a simple command list explains the exit."""
-    if not returncode or not isinstance(answers, dict):
-        return None
-    commands = _simple_commands(command)
-    if not commands or any(join in {"|&", "||"} for _, _, join in commands):
-        return None
-    # A glob can fail in the shell before the named command starts.
-    if stderr_bytes and (len(commands) > 1 or any(char in command for char in "*?[]{}~")):
-        return None
-    if any(join == "|" for _, _, join in commands):
-        return _pipeline_answer(commands, returncode, answers, pipefail)
-    candidates: list[tuple[str, str]] = []
-    for index, (raw, redirected, join) in enumerate(commands):
-        words = _unwrapped(raw)
-        if not words:
-            return None
-        if index < len(commands) - 1:
-            if join in _LIST_JOINS and raw[0] in {"echo", "printf", "true", ":"}:
-                candidates.clear()
-                continue
-            if join != "&&":
-                return None
-            if not redirected and raw in (["true"], [":"]):
-                continue
-        if redirected:
-            return None
-        if meaning := _meaning(words, returncode, answers):
-            candidates.append(meaning)
-        elif not (index == len(commands) - 1 and returncode == 1 and raw[0] == "echo" and candidates):
-            return None
-    if candidates and all(meaning == candidates[-1] for meaning in candidates):
-        return candidates[-1]
-    return None
-
-
-def _exit_line(command: str, returncode: int, stderr_bytes: int, answers: Any, *,
-               pipefail: bool = True) -> str:
-    """The lines a result carries for an exit that is not a failure: an
-    answer from SHELL_ANSWER_EXITS, or 141 (SIGPIPE) from a two-stage
-    pipefail pipeline with a reader that stops early. "" for any other exit."""
-    answered = answer(command, returncode, stderr_bytes, answers, pipefail=pipefail)
-    if answered is not None:
-        program, words = answered
-        return ANSWER_LINES.format(words=words, program=program, code=returncode)
-    if returncode != 141 or not pipefail:
-        return ""
-    commands = _simple_commands(command)
-    while commands and commands[0][2] in _LIST_JOINS:
-        raw, redirected, _join = commands[0]
-        if redirected or raw[0] not in {"echo", "printf", "true", ":"}:
-            return ""
-        commands = commands[1:]
-    # Pipefail returns the rightmost nonzero status. With multiple producers,
-    # a SIGPIPE can hide a different failure farther to the left.
-    if stderr_bytes or len(commands) != 2 or commands[0][2] not in _PIPE_JOINS:
-        return ""
-    words = _unwrapped(commands[-1][0])
-    if not words:
-        return ""
-    program, options = Path(words[0]).name, words[1:]
-    if (program in ("head", "tail")
-            or (program in _GREPS and _grep_stops_early(options))
-            or (program == "sed" and _sed_quits(options))):
-        return f'note={COMPLETE_NOTE}: exit 141 is SIGPIPE, which an earlier stage got when {program} stopped reading early'
-    return ""
-
-
-def _render_finished(job: _ShellJob, result: CappedProcessResult, description: str | None,
+def _render_finished(job: _ShellJob, result: CappedProcessResult,
                      allowed: set[str] | None, safe_env: dict[str, str], context: Any, *,
                      since_last: bool, preface: str = "") -> str | ToolOutput:
     job.result_returned = True
-    parts = [preface] if preface else []
-    parts += [f'shell={job.shell_path}', f'exit={result.returncode}']
-    note = _exit_line(job.command, result.returncode, job.process.stream("stderr").total,
-                      getattr(context, "shell_answer_exits", None), pipefail=job.pipefail)
-    if note:
-        parts.append(note)
-    if description:
-        # One line: a line of its own after it would read as one of the result's fields.
-        parts.append(f'description={" ".join(description.splitlines())}')
+    # A shell killed by a signal reads as 128+N, the way a shell reports it.
+    code = result.returncode if result.returncode >= 0 else 128 - result.returncode
+    lead = [preface] if preface else []
     # JS_HOME and the toolchain names reach the command without being allowed.
     filtered = [] if allowed is None else _filtered_references(job.command, allowed | set(safe_env))
     if filtered:
         allowed_names = ",".join(sorted(allowed)) or '<none>'
         present_names = ",".join(sorted(safe_env)) or '<none>'
-        parts.append(
+        lead.append(
             'environment=filtered unset={join_filtered} allowed={allowed_names} present={present_names}; names not allowed by SHELL_ENV_KEEP or the env parameter are unset'.format(join_filtered=','.join(filtered), allowed_names=allowed_names, present_names=present_names)
         )
-    (stdout, stderr), whole = _job_output(job, context, "\n".join(parts), since_last=since_last)
-    _view(command=job.command, handle=job.id, running=False, exit_code=result.returncode,
-         stdout=(whole or (stdout, stderr))[0], stderr=(whole or (stdout, stderr))[1])
-
-    def text(stdout: str, stderr: str) -> str:
-        rows = list(parts)
-        if stdout:
-            rows.append(f'--- stdout ---\n{stdout}')
-        if stderr:
-            rows.append(f'--- stderr ---\n{stderr}')
-        if not stdout and not stderr:
-            rows.append('(no output)')
-        return "\n".join(rows)
-
-    return text(stdout, stderr) if whole is None else ToolOutput(text(stdout, stderr), text(*whole))
+    last = f"[exit {code}, {job.process.elapsed():.1f}s]"
+    output, whole = _job_output(job, context, "\n".join([*lead, last]), since_last=since_last)
+    _view(command=job.command, handle=job.id, running=False, exit_code=code,
+          stdout=whole if whole is not None else output, stderr="")
+    text = _framed(lead, output, last)
+    return text if whole is None else ToolOutput(text, _framed(lead, whole, last))
 
 
-def _render_running(job: _ShellJob, waited: float, context: Any) -> str | ToolOutput:
-    head = (
-        f'command still running after {waited:.0f}s (handle {job.id}, pid {job.process.pid}). It keeps running. Poll it with action="poll", handle="{job.id}" for new output, action="wait", handle="{job.id}", timeout=N to block for it, or action="kill", handle="{job.id}" to stop it.'
-    )
-    (stdout, stderr), whole = _job_output(job, context, head, since_last=True)
+def _render_running(job: _ShellJob, context: Any) -> str | ToolOutput:
+    last = (f'[still running after {job.process.elapsed():.0f}s: handle {job.id}, pid {job.process.pid}. '
+            f'action="poll" or "wait" with handle="{job.id}" gets more, action="kill" stops it]')
+    output, whole = _job_output(job, context, last, since_last=True)
     _view(command=job.command, handle=job.id, running=True, exit_code=None,
-         stdout=(whole or (stdout, stderr))[0], stderr=(whole or (stdout, stderr))[1])
+          stdout=whole if whole is not None else output, stderr="")
+    text = _framed([], output, last)
+    return text if whole is None else ToolOutput(text, _framed([], whole, last))
 
-    def text(stdout: str, stderr: str) -> str:
-        parts = [head]
-        if stdout:
-            parts.append(f'--- stdout so far ---\n{stdout}')
-        if stderr:
-            parts.append(f'--- stderr so far ---\n{stderr}')
-        parts.append(f"HANDLE {job.id} RUNNING")
-        return "\n".join(parts)
 
-    return text(stdout, stderr) if whole is None else ToolOutput(text(stdout, stderr), text(*whole))
+def _managed_path(context: ToolContext, allowed: set[str] | None) -> bool:
+    """Whether the managed binaries' directory leads the command's PATH."""
+    return bool(context.shell_managed_path) and (allowed is None or "PATH" in allowed)
 
 
 def shell_environment(context: ToolContext, env: list[str] | None = None) -> tuple[set[str] | None, dict[str, str]]:
@@ -627,7 +340,7 @@ def shell_environment(context: ToolContext, env: list[str] | None = None) -> tup
     # The managed binaries are downloaded for a command to call by name, so the
     # directory holding them leads PATH. Without this fd, bat and fzf are
     # installed and unreachable.
-    if context.shell_managed_path and (allowed is None or "PATH" in allowed):
+    if _managed_path(context, allowed):
         managed_bin = str(TOOLS_DIR)
         inherited = safe_env.get("PATH", "")
         safe_env["PATH"] = f"{managed_bin}{os.pathsep}{inherited}" if inherited else managed_bin
@@ -640,7 +353,7 @@ def shell(
     timeout: int | None = None,
     keep_ansi: bool = False,
     env: list[str] | None = None,
-    description: str | None = None,
+    description: str | None = None,  # the row's label; the screen reads it from the call
     action: str = "run",
     handle: str | None = None,
     context: ToolContext | None = None,
@@ -648,7 +361,7 @@ def shell(
     assert context is not None
     action = (text_or_default(action, "run") or "run").strip().lower()
     if action in ("poll", "wait", "kill"):
-        return _shell_job_action(action, handle, timeout, description, context)
+        return _shell_job_action(action, handle, timeout, context)
     if action != "run":
         return f"ERROR: unknown action {action!r}; expected run, poll, wait, or kill"
     command = text_or_default(command)
@@ -667,7 +380,8 @@ def shell(
     context.invalidate_search_cache()
     job_id = _next_job_id()
     try:
-        argv = jail.wrap(_shell_argv(shell_path, command, context.shell_pipefail), context, cwd=workdir,
+        path_first = str(TOOLS_DIR) if _managed_path(context, allowed) else ""
+        argv = jail.wrap(_shell_argv(shell_path, command, path_first), context, cwd=workdir,
                          env=safe_env, extra_ro=(Path(shell_path),))
         process = start_capped(
             argv,
@@ -675,11 +389,11 @@ def shell(
             env=safe_env,
             cap=cap,
             spill_prefix=_spill_prefix(job_id, context),
+            merge_stderr=True,
         )
     except OSError as exc:
         return f"ERROR: {exc}"
-    job = _ShellJob(job_id, command, process, shell_path, keep_ansi, cap, context.task_owner,
-                    pipefail=bool(context.shell_pipefail and Path(shell_path).name in _PIPEFAIL_SHELLS))
+    job = _ShellJob(job_id, command, process, keep_ansi, cap, context.task_owner)
     job.allowed, job.safe_env = allowed, safe_env
     _register_job(job)
     with blocking_command(context, job.command, job.process):
@@ -691,12 +405,12 @@ def shell(
         # test run finishing on its own beats one killed at an arbitrary
         # deadline, and the model gets a handle to come back to it instead of
         # the operator sitting through the wait.
-        return _render_running(job, process.elapsed(), context)
-    return _render_finished(job, result, description, allowed, safe_env, context, since_last=False)
+        return _render_running(job, context)
+    return _render_finished(job, result, allowed, safe_env, context, since_last=False)
 
 
-def _shell_job_action(action: str, handle: str | None, timeout: int | None, description: str | None,
-                      context: ToolContext | None = None) -> str:
+def _shell_job_action(action: str, handle: str | None, timeout: int | None,
+                      context: ToolContext | None = None) -> str | ToolOutput:
     assert context is not None
     job = _find_job(handle, context.task_owner)
     if job is None:
@@ -710,7 +424,7 @@ def _shell_job_action(action: str, handle: str | None, timeout: int | None, desc
         result = job.process.kill()
         preface = (f"killed handle {job.id} after {job.process.elapsed():.0f}s" if was_running
                    else f"handle {job.id} had already exited")
-        return _render_finished(job, result, description, job.allowed, job.safe_env, context,
+        return _render_finished(job, result, job.allowed, job.safe_env, context,
                                 since_last=True, preface=preface)
     wait_s = 0 if action == "poll" else int_or_default(timeout, int(context.shell_wait_seconds), minimum=1)
     with blocking_command(context, job.command, job.process):
@@ -718,8 +432,8 @@ def _shell_job_action(action: str, handle: str | None, timeout: int | None, desc
     if result is None and action == "wait" and context.shell_kill_unfinished:
         result = job.process.kill()
     if result is None:
-        return _render_running(job, job.process.elapsed(), context)
-    return _render_finished(job, result, description, job.allowed, job.safe_env, context, since_last=True)
+        return _render_running(job, context)
+    return _render_finished(job, result, job.allowed, job.safe_env, context, since_last=True)
 
 
 def tools() -> tuple[Tool, ...]:

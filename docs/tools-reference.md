@@ -301,15 +301,17 @@ Parameters:
 - `command`
 - `cwd`
 - `timeout` — seconds the call blocks before returning a handle (default
-  `SHELL_WAIT`, 30). The command is never killed by this.
+  `SHELL_WAIT`, 120). The command is never killed by this.
 - `action` — `run` (default), `poll`, `wait`, `kill`
 - `handle` — job id for `poll`/`wait`/`kill`; defaults to the latest running job
 - `keep_ansi`
 - `env`
 - `description`
 
-A command that outlives the wait comes back as `HANDLE n RUNNING` with the
-output so far and keeps running. `poll` returns new output without blocking,
+A finished command comes back as its output, stderr merged in as written,
+then one line `[exit N, X.Xs]`. A command that outlives the wait comes back
+as its output so far and a `[still running after Ns: handle N, …]` line, and
+keeps running. `poll` returns new output without blocking,
 `wait` blocks up to `timeout` more seconds, `kill` stops the whole process
 tree. Finished jobs are kept for five more calls so a late `poll` still finds
 its output. Live jobs are killed when js exits. When ^C cancels the turn, the
@@ -319,18 +321,15 @@ already came back as a handle keep running.
 The command's stdin is `/dev/null` and it has no controlling terminal, so it
 never reads the keystrokes meant for js's input line.
 
-`shell` runs `SHELL_PROGRAM` (default `bash`) with `-c`. bash and zsh also get
-`-o pipefail` while `SHELL_PIPEFAIL` is on (the default), so a pipeline reports
-the failure of any stage. When a simple command returns an exit listed in
+`shell` runs `SHELL_PROGRAM` (default `bash`) with `-c`; bash and zsh run as
+login shells (`-l`), so PATH is what the profile makes it, with `tools/bin`
+put back first while `SHELL_MANAGED_PATH` is on. A pipeline exits with its
+last stage, as in a terminal. When a simple command returns an exit listed in
 `SHELL_ANSWER_EXITS` (for example, grep exits 1 when nothing matches), the
-result carries an `answer=` line and the call counts as an answer of no.
-This also covers an unconditional guard such as `true && grep pattern file`.
-For a plain `|` pipeline with empty stderr, js can report an answer when
-one stage matches the table and the other stages have recognized forms. With
-`SHELL_PIPEFAIL` off, only the final stage can supply that answer. With
-`SHELL_PIPEFAIL` on, js can also mark exit 141 as completed output for a
-two-stage pipeline ending in an early reader such as `head`. Shell commands
-run as written, with classification applied afterward.
+call's row counts it as an answer of no; the model sees only the exit. This
+also covers an unconditional guard such as `true && grep pattern file`, and a
+plain `|` pipeline that printed nothing whose last stage matches the table
+and whose other stages have recognized forms.
 
 The command gets all of js's environment, with the resolved `JS_HOME` and
 `JS_WORK`; the `env` parameter changes nothing. With `PARANOID_MODE on` it
@@ -338,7 +337,7 @@ gets only the names in `SHELL_ENV_KEEP` and the `env` parameter (plus
 `JS_HOME`, `JS_WORK`, `RUSTUP_HOME` and `CARGO_HOME`), and when the command
 text references (`$NAME`, `${NAME}`) a variable that js has but the command's
 environment does not, the result carries an
-`environment=filtered unset=NAME allowed=… present=…` line after the exit line.
+`environment=filtered unset=NAME allowed=… present=…` line before the output.
 
 Use `cwd` instead of writing `cd ... && ...` in the command.
 

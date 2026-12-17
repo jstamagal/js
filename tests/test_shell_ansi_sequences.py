@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from js.toolkit import shell
+from js.toolkit import outcome, shell
 from js.toolkit.core import ToolContext
 
 
@@ -30,10 +30,14 @@ def test_plain_shell_cleaning_and_exact_keep_ansi(tmp_path, text, expected):
 
     def stdout(keep_ansi):
         result = shell.shell(command=command, keep_ansi=keep_ansi, context=ToolContext(cwd=tmp_path))
-        return result.split("--- stdout ---\n", 1)[1]
+        return outcome.shell_exit(result)[1]
 
-    assert stdout(False) == expected
-    assert stdout(True) == text
+    # Output not ending in a newline gets one, so the exit line stands alone.
+    def ended(text):
+        return text if text.endswith("\n") else text + "\n"
+
+    assert stdout(False) == ended(expected)
+    assert stdout(True) == ended(text)
 
 
 @pytest.mark.parametrize("keep_ansi", [False, True])

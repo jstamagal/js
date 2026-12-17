@@ -13,41 +13,36 @@
 - `description`
 
 **The shell program**
-- The command runs as `[SHELL_PROGRAM, -o pipefail, -c, command]`. `SHELL_PROGRAM` defaults to `bash`.
-- `-o pipefail` is added for bash and zsh while `SHELL_PIPEFAIL` is on, which is the default. zsh also gets `-o nonomatch`.
+- The command runs as `[SHELL_PROGRAM, -l, -c, command]`: bash and zsh run as login shells, so the profile's PATH (ROCm, nix, pnpm) is there. zsh also gets `-o nonomatch`; other shells run with `-c` alone. `SHELL_PROGRAM` defaults to `bash`.
+- With `SHELL_MANAGED_PATH` on, the command text is prefixed with `PATH=<tools/bin>:"$PATH";` so `tools/bin` stays first after the profile.
+- A pipeline exits with its last stage, as in a terminal: `git log | head -5` is exit 0.
 - Every call is a fresh process, so `cd`, `export` and venv activation do not carry over. Use `cwd`, absolute paths, and full paths to venv tools.
 
 **Waits, handles and kills**
-- `timeout` defaults to `SHELL_WAIT` (30 s). It is how long the call **blocks**, not a time limit on the command. There is no `SHELL_TIMEOUT`. A command still running when the wait ends is left running unless `SHELL_KILL_UNFINISHED` is on (it is off by default). The call returns:
+- `timeout` defaults to `SHELL_WAIT` (120 s). It is how long the call **blocks**, not a time limit on the command. There is no `SHELL_TIMEOUT`. A command still running when the wait ends is left running unless `SHELL_KILL_UNFINISHED` is on (it is off by default). The call returns its output so far and one line:
   ```
-  command still running after 30s (handle 7, pid 556336). It keeps running. Poll it with action="poll", handle="7" for new output, action="wait", handle="7", timeout=N to block for it, or action="kill", handle="7" to stop it.
-  --- stdout so far ---
-  …
-  HANDLE 7 RUNNING
+  [still running after 120s: handle 7, pid 556336. action="poll" or "wait" with handle="7" gets more, action="kill" stops it]
   ```
 - `poll` returns at once. `wait` blocks for up to `timeout`. Both return only the output produced **since the last delivery**.
-- `kill` kills every process in the job's session and reports `killed handle N after Xs`, or `handle N had already exited`.
+- `kill` kills every process in the job's session and opens its result with `killed handle N after Xs`, or `handle N had already exited`.
 - To limit how long a command runs, put the limit in the command itself: `timeout 600 make test`.
 - Handle numbers come from one counter per js process, and the job table persists across turns. Jobs belong to their owner, so a subagent cannot see its parent's handles. With no `handle`, the call acts on your newest running job, or your newest job if none is running.
 - The 5 most recent finished jobs are kept. Other errors: `ERROR: no shell job 9 to poll`, `ERROR: shell job N already finished and its result was returned; nothing left to poll`.
 - ^C kills only the jobs a call is blocked on. Jobs that have already come back as handles keep running. Live jobs are killed when js exits.
 
-**Result header.** A finished command's result starts with:
-- `shell=<path>` and `exit=<rc>`
-- an optional `note=…` and `description=…`
-- an optional `environment=filtered …` line (only with `PARANOID_MODE on`)
-- then `--- stdout ---` / `--- stderr ---`, or `(no output)`.
+**The result.** A finished command's result is:
+- an optional `killed handle …` line (after `action=kill`) and an optional `environment=filtered …` line (only with `PARANOID_MODE on`)
+- the output, stderr merged into stdout in the order it was written
+- one last line `[exit N, X.Xs]`: the exit and how long the command ran. A shell killed by a signal shows 128+N (`[exit 137, …]` after `action=kill`).
+- The `description` parameter labels the row on the operator's screen; it is not echoed to the model.
 
-**Exit codes**
-- A command killed by a signal shows a **negative** code: `exit=-9` after `action=kill`, `-15` for SIGTERM. A signal delivered to a child inside bash still shows as 128+N.
-- rc 141 with `head`, `grep -q` or a similar early reader at the end of the pipeline gets `note=the output is complete: exit 141 is SIGPIPE, …`.
-- An exit that `SHELL_ANSWER_EXITS` lists for the command that set it is an answer, not a failure: the result carries `answer=WORDS` and `note=PROGRAM exits N for this: an answer, not an error` (rg/grep 1 `no match`, diff/cmp/git diff 1 `files differ`, test/[/[[ 1, pgrep 1, which 1, getent 2, jq 1, git merge-base 1, systemctl is-active 3, ...; `set SHELL_ANSWER_EXITS.pytest.5 "no tests"` adds one). The command that set it is the rightmost on the last line that does not only pass its input on (`rg x | head` under pipefail is rg's exit); it counts only when nothing else could have set the exit (no `exit` or `set -e`, a command before it in an `&&` chain is `cd`, a pass-through or lists the same exit, and unless it is the whole script, stderr is empty). The row shows it in `COLOR_WARN` with `EXCHANGE_MARK_NO`; `--json-stream`'s `tool_result` has `outcome: "no"` and `answer`. Any other non-zero exit is an error, and `ok` is false for it.
+**Answers of no.** An exit that `SHELL_ANSWER_EXITS` lists for the command that set it is an answer, not a failure (rg/grep 1 `no match`, diff/cmp/git diff 1 `files differ`, test/[/[[ 1, pgrep 1, which 1, getent 2, jq 1, git merge-base 1, systemctl is-active 3, ...; `set SHELL_ANSWER_EXITS.pytest.5 "no tests"` adds one). `js/toolkit/outcome.py` decides it from the call's command after the fact; the model sees only the exit. The command that set it is the rightmost on the last line (in a pipeline, the last stage); it counts only when nothing else could have set the exit (no `exit` or `set -e`, a command before it in an `&&` chain is `cd`, a pass-through or lists the same exit, and unless it is the whole script, the command printed nothing). The row shows it in `COLOR_WARN` with `EXCHANGE_MARK_NO`; `--json-stream`'s `tool_result` has `outcome: "no"` and `answer`. Any other non-zero exit is an error, and `ok` is false for it.
 
 **Output capture**
-- Each stream is kept up to `SHELL_OUTPUT_MAX` (262144) as a head and a tail. The budget is then fitted to `TOOL_RESULT_INLINE_MAX` and split between stdout and stderr.
-- If a stream is cut, its whole text is written to `<chat>/tool-results/shell-<job>-<8hex>-stdout.log` (or `-stderr.log`), or under `<JS_HOME>/tmp/tool-results/` when there is no chat. The marker names the file:
-  `[truncated: TOOL_RESULT_INLINE_MAX (51200) reached; stdout bytes 25358-1263541 of 1288895 (1238183 bytes) are not shown; the whole stdout is at /…/shell-1-5cbadd1e-stdout.log — read it on with range {"start_byte": 25358}]`
-- Read that file with `read` and a byte range. Piping through `head` to keep output short only loses information.
+- The output is kept up to `SHELL_OUTPUT_MAX` (262144) as a head and a tail. The budget is then fitted to `TOOL_RESULT_INLINE_MAX`.
+- If it is cut, its whole text is written to `<chat>/tool-results/shell-<job>-<8hex>-stdout.log`, or under `<JS_HOME>/tmp/tool-results/` when there is no chat. The marker names the file:
+  `[truncated at TOOL_RESULT_INLINE_MAX (51200): bytes 25358-1263541 of 1288895 are not shown; the whole output is in /…/shell-1-5cbadd1e-stdout.log]`
+- `read` with a byte range reaches any part of that file.
 - ANSI sequences are stripped unless `keep_ansi` is set.
 
 **The child's environment** (`shell_environment`)
@@ -76,7 +71,7 @@
 ## pi_bash (`js/toolkit/pi_bash.py`)
 
 - A synchronous port of Pi's bash tool. It takes `command` and an optional `timeout`; with no `timeout` it waits forever.
-- stderr is merged into stdout and there is no pipefail. It uses the same environment builder as `shell`, plus the `PI_*` variables.
+- stderr is merged into stdout and it runs `bash -c`, not a login shell. It uses the same environment builder as `shell`, plus the `PI_*` variables.
 - There are no handles. A timeout kills the process tree.
 - Output keeps the last 2000 lines or 50 KB, and the full text goes to `<chat>/tool-results/pi-bash-<hex>-stdout.log`.
 

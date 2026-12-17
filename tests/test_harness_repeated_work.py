@@ -30,7 +30,7 @@ from js import (
 
 RESULTS = {
     "read": ({"file_path": "src/app.py"}, "\n".join(f"{n}|\tvalue_{n} = {n}  # été" for n in range(1, 60))),
-    "shell": ({"command": "printf hi"}, "shell=sh\nexit=0\n--- stdout ---\nhi\n\x1b[31mred\x1b[0m\n"),
+    "shell": ({"command": "printf hi"}, "hi\n\x1b[31mred\x1b[0m\n[exit 0, 0.1s]"),
     "write": ({"file_path": "notes.md", "content": "# one\n\ntwo\n"}, "wrote notes.md (3 lines)"),
     "fs_search": ({"pattern": "def ", "path": "."}, "a.py:1:def f():\nb.py:9:def g():\n"),
 }

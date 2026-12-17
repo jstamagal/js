@@ -251,7 +251,7 @@ class ToolTrace:
             quiet = (fold is not None if opened is not None
                      else level == 1 and not malformed and self._factory() is not None
                      and call_kind(name, args, settings) == "quiet")
-            screen = tool_output(name, result)
+            screen = tool_output(name, result, args)
             failed = screen.failed
             if fold is None and quiet and not failed:
                 fold = self._folds.get(name)
@@ -649,7 +649,7 @@ def trace_result(telemetry: Telemetry, tool_context: ToolContext | None, name: s
     """Show a finished call. `exchange` is what `trace_call` returned for it;
     without one the call is shown whole now. `view` is what the tool handed
     the screen beside its result (`toolkit.core.view`)."""
-    screen = tool_output(name, result) if traced else None
+    screen = tool_output(name, result, args) if traced else None
     with output.LOCK:
         if exchange is None:
             exchange = trace_call(telemetry, tool_context, name, args, malformed=malformed,

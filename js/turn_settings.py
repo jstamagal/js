@@ -210,7 +210,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("grok_search_timeout", "GROK_SEARCH_TIMEOUT", integer, on_context=True),
     TurnSetting("shell_kill_unfinished", "SHELL_KILL_UNFINISHED", flag, on_context=True),
     TurnSetting("shell_managed_path", "SHELL_MANAGED_PATH", flag, on_context=True),
-    TurnSetting("shell_pipefail", "SHELL_PIPEFAIL", flag, on_context=True),
     TurnSetting("shell_answer_exits", "SHELL_ANSWER_EXITS", answer_exits, on_context=True),
     TurnSetting("search_one_file_system", "SEARCH_ONE_FILE_SYSTEM", flag, on_context=True),
     TurnSetting("search_deduplicate", "SEARCH_DEDUPLICATE", flag, on_context=True),

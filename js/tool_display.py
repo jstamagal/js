@@ -684,7 +684,7 @@ def render_exchange(name: str, args: dict | None, result: Any = None, *, level: 
             tail = [clean(line) for line in live][-int(setting(settings, "SHELL_LIVE_LINES_MAX")):]
             block.panel([Text(line, colours.panel_text) for line in tail])
         return block.render()
-    output = tool_output(name, result)
+    output = tool_output(name, result, args)
     block = _Block(width or block_width(), colours, _MARK_OF[output.state])
     block.whole = level >= 3
     block.plain = plain

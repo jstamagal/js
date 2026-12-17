@@ -1,8 +1,7 @@
 """Shell output past its budget keeps the head and the tail, and the whole raw
-stream is on disk, so every byte stays reachable with `read`."""
+output is on disk, so every byte stays reachable with `read`."""
 from __future__ import annotations
 
-import json
 import random
 import re
 import time
@@ -10,7 +9,7 @@ from pathlib import Path
 
 from js import paths
 from js.capped_process import _StreamCapture
-from js.toolkit import ToolContext, fs
+from js.toolkit import ToolContext, fs, outcome
 from js.toolkit.core import for_model
 from js.toolkit.shell import shell as _shell
 
@@ -20,12 +19,10 @@ def shell(*args, **kwargs):
     return for_model(_shell(*args, **kwargs))
 
 # The facts a marker carries, in order: the limit that cut the output, the
-# stream, the omitted byte range, the stream's total, the file with all of it,
-# and the read range that continues at the gap.
+# omitted byte range, the output's total and the file with all of it.
 MARKER_RE = re.compile(
-    r"\[truncated: (?P<knob>[\w.]+) \((?P<limit>\d+)\) reached\b[^\]]*?\b(?P<stream>stdout|stderr)\b"
-    r"[^\]]*?\b(?P<first>\d+)-(?P<stop>\d+)\b[^\]]*?\b(?P<total>\d+)\b[^\]]*?(?P<path>/\S+?\.log)"
-    r"[^\]]*?(?P<range>\{[^}]*\})\]"
+    r"\[truncated at (?P<knob>[\w.]+) \((?P<limit>\d+)\)[^\]]*?\b(?P<first>\d+)-(?P<stop>\d+)\b"
+    r"[^\]]*?\b(?P<total>\d+)\b[^\]]*?(?P<path>/\S+?\.log)\]"
 )
 
 # 1 MB of stdout: a first line, a middle token at a known offset, ANSI color
@@ -50,7 +47,7 @@ def test_a_megabyte_of_output_returns_head_and_tail_with_a_marker_naming_the_dro
     context = ToolContext(cwd=tmp_path)
     result = shell(MB_COMMAND, timeout=60, context=context)
 
-    assert "exit=0" in result
+    assert outcome.shell_exit(result)[0] == 0
     assert "FIRST_LINE" in result
     assert "LAST_LINE" in result
     assert "MIDDLE_TOKEN" not in result
@@ -58,9 +55,8 @@ def test_a_megabyte_of_output_returns_head_and_tail_with_a_marker_naming_the_dro
     first, stop, total = int(marker["first"]), int(marker["stop"]), int(marker["total"])
     assert total == len(MB_OUTPUT)
     assert 0 < first < stop < total
-    assert json.loads(marker["range"]) == {"start_byte": first}
     # What is shown is exactly the bytes around the named gap.
-    stdout = result.split("--- stdout ---\n", 1)[1]
+    stdout = outcome.shell_exit(result)[1]
     assert stdout.startswith(MB_OUTPUT[:first].decode())
     assert stdout.endswith(MB_OUTPUT[stop:].decode())
 
@@ -70,12 +66,12 @@ def test_binary_output_still_fits_the_inline_limit(tmp_path):
     context = ToolContext(cwd=tmp_path)
     for size in (30000, 400000):
         result = shell(f"head -c {size} /dev/urandom", timeout=60, context=context)
-        assert "exit=0" in result
+        assert outcome.shell_exit(result)[0] == 0
         assert len(result.encode()) <= context.max_tool_result_inline_bytes
         assert _marker(result)
 
 
-def test_both_streams_under_a_long_spill_path_fit_the_inline_limit(tmp_path, monkeypatch):
+def test_merged_streams_under_a_long_spill_path_fit_the_inline_limit(tmp_path, monkeypatch):
     deep = tmp_path / ("d" * 200) / ("e" * 60)
     monkeypatch.setattr(paths, "tool_results_dir", lambda chat=None: deep)
     context = ToolContext(cwd=tmp_path)
@@ -84,10 +80,8 @@ def test_both_streams_under_a_long_spill_path_fit_the_inline_limit(tmp_path, mon
         timeout=60, context=context,
     )
     assert len(result.encode()) <= context.max_tool_result_inline_bytes
-    markers = [match["stream"] for match in MARKER_RE.finditer(result)]
-    assert sorted(markers) == ["stderr", "stdout"]
-    stdout = result.split("--- stdout ---\n", 1)[1].split("--- stderr ---\n", 1)[0]
-    assert stdout.rstrip().endswith("50000")
+    assert len(MARKER_RE.findall(result)) == 1
+    assert outcome.shell_exit(result)[1].rstrip().endswith("50000")
 
 
 def test_the_spill_file_holds_the_full_raw_output(tmp_path):
@@ -120,13 +114,6 @@ def test_output_under_the_budget_is_whole_and_writes_no_file(tmp_path):
     assert set(spill_dir.glob("shell-*")) == before
 
 
-def test_a_small_stream_is_kept_whole_while_the_other_is_cut(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    result = shell("printf 'ERR_LINE\\n' >&2; " + MB_COMMAND, timeout=60, context=context)
-    stderr = result.split("--- stderr ---\n", 1)[1]
-    assert stderr == "ERR_LINE\n"
-    assert _marker(result)["stream"] == "stdout"
-
 
 def test_output_between_the_budget_and_the_cap_still_names_a_file_with_all_of_it(tmp_path):
     # 20 kB fits the in-memory cap but not an 8 kB inline limit: the file is
@@ -135,7 +122,7 @@ def test_output_between_the_budget_and_the_cap_still_names_a_file_with_all_of_it
     result = shell("head -c 20000 /dev/zero | tr '\\0' z; printf END", timeout=30, context=context)
     marker = _marker(result)
     assert Path(marker["path"]).read_bytes() == b"z" * 20000 + b"END"
-    assert result.rstrip().endswith("END")
+    assert outcome.shell_exit(result)[1].rstrip().endswith("END")
 
 
 def test_a_background_job_reports_head_and_tail_of_new_output_and_spills_it_whole(tmp_path):
@@ -145,7 +132,7 @@ def test_a_background_job_reports_head_and_tail_of_new_output_and_spills_it_whol
         "printf 'EARLY\\n'; while [ ! -e gate ]; do sleep 0.01; done; " + MB_COMMAND,
         timeout=1, context=context,
     )
-    assert "RUNNING" in started
+    assert outcome.shell_exit(started) is None
     handle = started.split("handle ", 1)[1].split(",", 1)[0]
     gate.touch()
     finished = shell(action="wait", handle=handle, timeout=60, context=context)
@@ -171,7 +158,6 @@ def test_a_poll_of_a_running_job_cuts_new_output_the_same_way(tmp_path):
     while "LAST_LINE" not in seen:
         assert time.monotonic() < deadline
         seen += shell(action="poll", handle=handle, context=context)
-    assert "RUNNING" in seen
     marker = _marker(seen)
     assert Path(marker["path"]).read_bytes().startswith(MB_OUTPUT[: int(marker["stop"])])
     gate.touch()

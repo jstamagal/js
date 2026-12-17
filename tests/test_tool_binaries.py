@@ -397,8 +397,7 @@ def test_shell_puts_the_managed_binary_directory_first_on_path(tmp_path, monkeyp
 
     result = shell.shell(command="printf %s \"$PATH\"", context=context)
 
-    assert str(tmp_path / "bin") in result
-    assert result.split("--- stdout ---")[-1].strip().startswith(str(tmp_path / "bin"))
+    assert result.startswith(str(tmp_path / "bin") + ":")
 
 
 def test_registered_download_policy_reaches_aria2_arguments(tmp_path):

@@ -142,7 +142,7 @@ def test_shell_command_does_not_read_the_operators_terminal(tmp_path):
         os.dup2(saved, 0)
         os.close(saved)
     try:
-        assert "exit=0" in out
+        assert "[exit 0, " in out
         assert "keystrokes" not in out
         assert elapsed < 4
         os.set_blocking(read_end, False)

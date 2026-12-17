@@ -281,8 +281,8 @@ ACP_STEER_TIMEOUT
 
 SHELL_PROGRAM
     Program the `shell` tool runs commands with: a name looked up on PATH,
-    or a path. bash and zsh run with `-o pipefail`, so a pipeline fails when
-    any stage fails.
+    or a path. bash and zsh run as login shells, so their profile sets PATH
+    as in a terminal.
 
 SHELL_WAIT
     Seconds a `shell` call waits for its command before returning a handle
@@ -794,20 +794,15 @@ NOTEBOOK_REQUIRE_READ
 NOTEBOOK_CLEAR_OUTPUTS
     on: editing a code cell clears its outputs and execution count.
 
-SHELL_PIPEFAIL
-    on: shell commands run with pipefail, so a failing stage fails the
-    pipeline.
-
 SHELL_ANSWER_EXITS
     Exits that are a command's answer, not a failure: a JSON object of
     commands, each a program or a program and its subcommand as "git diff",
-    to exit statuses and what each means. rg's 1 is "no match". A plain
-    pipeline can carry an answer when one stage explains the exit and
-    the other stages are recognized forms that diagnose their errors.
-    With pipefail off, the answer must come from the last stage. Pipelines
-    and command chains must have empty stderr. Such a call is drawn
-    in COLOR_WARN, its row says what the exit means, and the model is told
-    it is an answer. One more: set SHELL_ANSWER_EXITS.pytest.5 "no tests".
+    to exit statuses and what each means. rg's 1 is "no match". In a
+    plain pipeline the answer comes from the last stage, the others being
+    recognized forms that diagnose their errors. Pipelines and command
+    chains must print nothing. Such a call is drawn in COLOR_WARN and its
+    row says what the exit means; the model sees only the exit. One more:
+    set SHELL_ANSWER_EXITS.pytest.5 "no tests".
 
 SHELL_MANAGED_PATH
     on: js's managed tool directory is put at the front of PATH for shell

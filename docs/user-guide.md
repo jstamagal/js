@@ -1458,9 +1458,11 @@ value is `defaultagent`.
 
 The `shell` tool runs commands with the `SHELL_PROGRAM` setting:
 
-`bash -o pipefail -c` by default. `set SHELL_PROGRAM zsh` runs
-`zsh -o pipefail -c`; any other program (such as `sh`) runs with `-c` and no
-pipefail. A name is looked up on PATH; a path is used as given.
+`bash -lc` by default, a login shell, so PATH holds what the profile puts
+there (ROCm, nix, pnpm), with js's managed `tools/bin` still first.
+`set SHELL_PROGRAM zsh` runs `zsh -l -o nonomatch -c`; any other program
+(such as `sh`) runs with `-c`. A name is looked up on PATH; a path is used as
+given. A pipeline exits with its last stage, as in a terminal.
 
 The Python harness does not itself require `fzf` or `bat`. `fs_search` invokes the
 pinned `tools/bin/rg` installed by `just install`, falling back to `rg` on PATH

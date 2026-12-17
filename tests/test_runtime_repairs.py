@@ -14,7 +14,7 @@ from turn_driver import one_turn, recording, registry as turn_registry, run
 from js import runtime, tool_args, tool_errors
 from js.config import Config
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import Tool, ToolContext, fs, fs_tools, python_kernel, shell, web_search
+from js.toolkit import Tool, ToolContext, fs, fs_tools, outcome, python_kernel, shell, web_search
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
 
@@ -246,42 +246,13 @@ def test_a_repeated_error_steers_once_then_the_loop_continues(monkeypatch, tmp_p
     assert sum(1 for m in messages[:steers[0]] if m.get("role") == "tool") == 3
 
 
-# --- benign shell exits --------------------------------------------------------
+# --- pipelines ----------------------------------------------------------------
 
 
-def _exit_line(command: str, code: int, stderr_bytes: int = 0) -> str:
-    return shell._exit_line(command, code, stderr_bytes, ToolContext().shell_answer_exits)
-
-
-def test_sigpipe_from_an_early_reader_is_noted():
-    for command in ["yes | head -n 1", "cat big | tail -5", "yes | grep -m1 y", "yes | grep -q y",
-                    "yes | sed q", "seq 100 | sed -n '1,5p;5q'", "yes | /usr/bin/head -c 10 2>&1"]:
-        assert _exit_line(command, 141), command
-    assert _exit_line("yes | sort", 141) == ""
-    assert _exit_line("yes | grep y", 141) == ""
-    assert _exit_line("yes | head -n 1", 1) == ""
-
-
-def test_shell_result_notes_sigpipe_and_keeps_the_exit(tmp_path):
-    command = "yes | head -n 1"
-    result = str(shell.shell(command, context=ToolContext(cwd=tmp_path)))
-    assert "\nexit=141\n" in result
-    assert _exit_line(command, 141) in result
-
-
-def test_grep_with_no_match_is_noted():
-    assert _exit_line("cat f | grep zzz", 1)
-    assert _exit_line("cat f | grep zzz", 1, stderr_bytes=10) == ""
-    assert _exit_line("rg zzz src", 1)
-    assert _exit_line("grep zzz f", 2) == ""
-    assert _exit_line("false", 1) == ""
-
-
-def test_shell_result_notes_grep_no_match(tmp_path):
-    command = "true && grep zzz /dev/null"
-    result = str(shell.shell(command, context=ToolContext(cwd=tmp_path)))
-    assert "\nexit=1\n" in result
-    assert _exit_line(command, 1) in result
+def test_a_pipeline_whose_reader_stops_early_exits_0(tmp_path):
+    for command in ("yes | head -n 1", "yes | grep -m1 y", "seq 100000 | sed q"):
+        result = str(shell.shell(command, context=ToolContext(cwd=tmp_path)))
+        assert outcome.shell_exit(result)[0] == 0, result
 
 
 # --- tools that cannot run -----------------------------------------------------

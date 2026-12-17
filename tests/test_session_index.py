@@ -34,7 +34,7 @@ def _call(path: Path, label: str, command: str, output: str, call_id: str = "c1"
     M.append_message(path, {"role": "assistant", "content": label, "tool_calls": [
         {"id": call_id, "type": "function",
          "function": {"name": "shell", "arguments": json.dumps({"command": command})}}]}, STAMP)
-    M.append_message(path, {"role": "tool", "tool_call_id": call_id, "content": f"exit=0\n{output}"})
+    M.append_message(path, {"role": "tool", "tool_call_id": call_id, "content": f"{output}\n[exit 0, 0.1s]"})
 
 
 def _key(path: Path) -> str:

@@ -31,18 +31,21 @@ SGR = re.compile(r"\x1b\[[0-9;]*m")
 TABLE = ToolContext().shell_answer_exits
 
 
-def _shell_result(code: int, *lines: str, stderr: str = "") -> str:
-    head = ["shell=/usr/bin/bash", f"exit={code}", *lines]
-    return "\n".join([*head, "--- stderr ---\n" + stderr if stderr else "(no output)"])
+def _shell_result(code: int, output: str = "") -> str:
+    """A finished shell result as the shell tool writes it."""
+    return f"{output}\n[exit {code}, 0.1s]" if output else f"[exit {code}, 0.1s]"
 
 
-def _no(words: str = "no match", program: str = "rg", code: int = 1) -> str:
-    """A shell result whose exit is an answer, as the shell tool writes it."""
-    return _shell_result(code, outcome.ANSWER_LINES.format(words=words, program=program, code=code))
+def _no() -> str:
+    """What `rg` finding nothing returns: an answer of no for a call that ran `rg`."""
+    return _shell_result(1)
 
 
-def _answer(command: str, code: int = 1, stderr_bytes: int = 0, *, table=TABLE) -> str | None:
-    found = shell.answer(command, code, stderr_bytes, table)
+RG = {"command": "rg x"}
+
+
+def _answer(command: str, code: int = 1, printed: int = 0, *, table=TABLE) -> str | None:
+    found = outcome.answer(command, code, printed, table)
     return None if found is None else found[0]
 
 
@@ -67,7 +70,7 @@ def test_an_exit_the_table_lists_is_an_answer_of_the_command_that_set_it(command
     assert _answer(command) == program
 
 
-@pytest.mark.parametrize("command, code, stderr_bytes", [
+@pytest.mark.parametrize("command, code, printed", [
     ("grep absent [invalid\n# trailing comment", 1, 20),
     ("exec -a grep false", 1, 0),
     ("exec -ca grep false", 1, 0),
@@ -86,14 +89,14 @@ def test_an_exit_the_table_lists_is_an_answer_of_the_command_that_set_it(command
     ("python check.py &&\n  rg zzz f", 1, 0),     # one && chain over two lines
     ("sudo -u nobody rg zzz f", 1, 0),           # sudo exits 1 when it fails itself
     ("for f in *; do rg x $f; done", 1, 0),
-    ("rg zzz | head input.txt", 1, 0),           # the reader also opens a file
+    ("rg zzz | head input.txt", 1, 0),           # a pipeline exits with its last stage
     ("rg 'unclosed", 1, 0),
 ])
-def test_an_exit_that_is_not_an_answer_is_none(command, code, stderr_bytes):
-    assert _answer(command, code, stderr_bytes) is None
+def test_an_exit_that_is_not_an_answer_is_none(command, code, printed):
+    assert _answer(command, code, printed) is None
 
 
-def test_only_a_command_that_is_the_whole_script_answers_with_stderr():
+def test_only_a_command_that_is_the_whole_script_answers_with_output():
     assert _answer("which nosuchprogram", 1, 40) == "which"
     assert _answer("echo hi\nwhich nosuchprogram", 1, 40) is None
 
@@ -127,11 +130,15 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
 # --- what the shell tool tells the model --------------------------------------
 
 
+def _outcome(command: str, result, **answers) -> outcome.Outcome:
+    return outcome_of("shell", result, {"command": command})
+
+
 @pytest.mark.parametrize("command, state", [
-    ("printf 'a\\n' | rg zzz | head -3", outcome.NO),
     ("printf '%s\\n' a | # a continued pipe\n grep zzz", outcome.NO),
-    ("printf 'a\\n' | grep -c zzz | cat", outcome.NO),
     ("cat /dev/null | grep zzz", outcome.NO),
+    ("printf 'a\\n' | rg zzz | head -3", outcome.OK),       # head's exit
+    ("false | grep absent | head -3", outcome.OK),
     ("printf 'a\\n' |& grep zzz", outcome.ERROR),
     ("printf 'a\\n' | grep a | grep zzz", outcome.ERROR),
     ("printf 'a\\n' | grep zzz |", outcome.ERROR),
@@ -142,9 +149,6 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
     ("printf 'b\\na\\n' | grep . | sort -c 2>/dev/null", outcome.ERROR),
     ("false | grep absent", outcome.ERROR),
     ("false | # upstream failure\n grep absent", outcome.ERROR),
-    ("false | grep absent | head -3", outcome.ERROR),
-    ("cd . && grep absent /dev/null | wc -l", outcome.ERROR),
-    ("printf 'a\\n' | grep -c absent | sort | uniq # counts", outcome.ERROR),
     ("false && grep absent /dev/null | head -3", outcome.ERROR),
     ("false 2>/dev/null | grep absent /dev/null", outcome.ERROR),
     ("diff <(echo a) <(echo b)", outcome.ERROR),
@@ -162,46 +166,48 @@ def test_one_entry_is_set_on_top_of_the_table_and_a_bad_one_is_refused():
     ("rg zzz /no/such/directory", outcome.ERROR),
     ("exit 3", outcome.ERROR),
     ("printf start; yes | head -n 1", outcome.OK),
-    ("yes | head -n 1", outcome.OK),                   # SIGPIPE 141, the output is complete
+    ("yes | head -n 1", outcome.OK),
     ("true", outcome.OK),
 ])
 @pytest.mark.parametrize("program", ["bash", "zsh"])
-def test_a_shell_result_carries_its_outcome_for_the_model(tmp_path, command, state, program):
+def test_a_shell_call_comes_out_by_its_command_and_the_model_sees_only_the_exit(tmp_path, command, state, program):
     if shell._resolve_shell(program) is None:
         pytest.skip(f"{program} is unavailable")
     context = ToolContext(cwd=tmp_path)
     context.shell_program = program
     result = shell.shell(command, context=context)
-    assert outcome_of("shell", result).state == state
-    assert ("\nanswer=" in str(result)) == (state == outcome.NO)
+    came_out = _outcome(command, result)
+    assert came_out.state == state
+    assert outcome.shell_exit(str(result)) is not None
+    if came_out.words:
+        assert came_out.words not in str(result)
 
 
 @pytest.mark.parametrize("program", ["bash", "zsh"])
 @pytest.mark.parametrize("operator", ["|", "|&"])
 @pytest.mark.parametrize("pipeline, code, state", [
-    ("yes apple {pipe} head -n 1", 141, outcome.OK),
-    ("false {pipe} yes apple {pipe} head -n 1", 141, outcome.ERROR),
+    ("yes apple {pipe} head -n 1", 0, outcome.OK),
+    ("false {pipe} yes apple {pipe} head -n 1", 0, outcome.OK),
     ("yes apple {pipe} head -n invalid", 1, outcome.ERROR),
 ])
-def test_early_reader_completion_preserves_exit_and_output(tmp_path, program, operator, pipeline, code, state):
+def test_a_pipeline_reports_the_exit_and_merged_output_the_shell_gives(tmp_path, program, operator, pipeline,
+                                                                       code, state):
     shell_path = shell._resolve_shell(program)
     if shell_path is None:
         pytest.skip(f"{program} is unavailable")
     command = pipeline.format(pipe=operator)
-    context = ToolContext(cwd=tmp_path, shell_program=program, shell_pipefail=True)
+    context = ToolContext(cwd=tmp_path, shell_program=program)
     _, env = shell.shell_environment(context)
-    expected = subprocess.run([shell_path, "-o", "pipefail", "-c", command], stdin=subprocess.DEVNULL,
-                              capture_output=True, check=False, cwd=tmp_path, env=env, text=True)
+    expected = subprocess.run([shell_path, "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, check=False, cwd=tmp_path, env=env, text=True)
 
     result = shell.shell(command, context=context)
 
     assert expected.returncode == code
-    assert f"\nexit={code}\n" in str(result)
-    if expected.stdout:
-        assert str(result).partition("--- stdout ---\n")[2] == expected.stdout
-    if expected.stderr:
-        assert str(result).partition("--- stderr ---\n")[2] == expected.stderr
-    assert outcome_of("shell", result).state == state
+    exit_code, output = outcome.shell_exit(str(result))
+    assert exit_code == code
+    assert output.rstrip("\n") == expected.stdout.rstrip("\n")
+    assert _outcome(command, result).state == state
 
 
 @pytest.mark.parametrize("program", ["bash", "zsh", "/bin/sh"])
@@ -211,13 +217,13 @@ def test_early_reader_completion_preserves_exit_and_output(tmp_path, program, op
     ("cat missing.txt | grep absent", outcome.ERROR, 1),
     ("printf x | grep absent | head", outcome.OK, 0),
 ])
-def test_pipeline_answer_with_pipefail_disabled(tmp_path, program, command, state, code):
+def test_a_pipeline_answer_comes_from_its_last_stage(tmp_path, program, command, state, code):
     if shell._resolve_shell(program) is None:
         pytest.skip(f"{program} is unavailable")
-    context = ToolContext(cwd=tmp_path, shell_program=program, shell_pipefail=False)
+    context = ToolContext(cwd=tmp_path, shell_program=program)
     result = shell.shell(command, context=context)
-    assert f"\nexit={code}\n" in str(result)
-    assert outcome_of("shell", result).state == state
+    assert outcome.shell_exit(str(result))[0] == code
+    assert _outcome(command, result).state == state
 
 
 @pytest.mark.parametrize("command", [
@@ -228,13 +234,11 @@ def test_pipeline_answer_with_pipefail_disabled(tmp_path, program, command, stat
 def test_shell_tool_preserves_pipeline_execution(tmp_path, command):
     context = ToolContext(cwd=tmp_path, shell_program="bash")
     _, env = shell.shell_environment(context)
-    expected = subprocess.run(["bash", "-o", "pipefail", "-c", command], stdin=subprocess.DEVNULL,
-                              capture_output=True, check=False, cwd=tmp_path, env=env, text=True)
-    result = str(shell.shell(command, context=context)).splitlines()
-    assert int(result[1].removeprefix("exit=")) == expected.returncode
-    expected_output = ["--- stderr ---", *expected.stderr.splitlines()] if expected.stderr else ["(no output)"]
-    assert result[2:] == expected_output
-    assert expected.stdout == ""
+    expected = subprocess.run(["bash", "-l", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, check=False, cwd=tmp_path, env=env, text=True)
+    exit_code, output = outcome.shell_exit(str(shell.shell(command, context=context)))
+    assert exit_code == expected.returncode
+    assert output == expected.stdout
 
 
 @pytest.mark.parametrize("program", ["bash", "zsh"])
@@ -245,41 +249,43 @@ def test_classified_pipeline_preserves_stdout_and_runs_once(tmp_path, program):
     context = ToolContext(cwd=tmp_path, shell_program=program)
     _, env = shell.shell_environment(context)
     # The mapped stage checks input and records its invocations.
-    stage = "read -r input; printf '%s\\n' \"$input\" >> calls; printf 'visible\\n'; exit 1"
-    context.shell_answer_exits = {"sh": {1: "fixture answer"}}
-    command = f"printf 'input\\n' | sh -c {shlex.quote(stage)} | cat # trailing comment \\"
-    expected = subprocess.run([shell_path, "-o", "pipefail", "-c", command], stdin=subprocess.DEVNULL,
+    stage = "read -r input; printf '%s\\n' \"$input\" >> calls; exit 1"
+    command = f"printf 'input\\n' | sh -c {shlex.quote(stage)} # trailing comment \\"
+    expected = subprocess.run([shell_path, "-c", command], stdin=subprocess.DEVNULL,
                               capture_output=True, check=False, cwd=tmp_path, env=env, text=True)
     assert (tmp_path / "calls").read_text() == "input\n"
     (tmp_path / "calls").unlink()
     result = shell.shell(command, context=context)
-    assert expected.returncode == 1 and expected.stderr == ""
-    assert f"\nexit={expected.returncode}\n" in str(result)
-    assert str(result).endswith("--- stdout ---\n" + expected.stdout)
+    assert expected.returncode == 1 and expected.stderr == expected.stdout == ""
+    assert outcome.shell_exit(str(result)) == (1, "")
     assert (tmp_path / "calls").read_text() == "input\n"
-    assert outcome_of("shell", result) == outcome.Outcome(outcome.NO, "fixture answer")
+    came_out = outcome.of_text(str(result), False, command=True, script=command,
+                               answers={"sh": {1: "fixture answer"}})
+    assert came_out == outcome.Outcome(outcome.NO, "fixture answer")
 
 
 def test_a_command_named_with_its_subcommand_answers(tmp_path):
     subprocess.run("git init -q && echo a > f && git add f && echo b > f", shell=True, cwd=tmp_path, check=True)
     result = shell.shell("git diff --quiet", context=ToolContext(cwd=tmp_path))
-    assert outcome_of("shell", result) == outcome.Outcome(outcome.NO, "files differ")
+    assert _outcome("git diff --quiet", result) == outcome.Outcome(outcome.NO, "files differ")
 
 
-def test_a_description_cannot_add_a_field_to_the_result(tmp_path):
+def test_a_description_is_not_echoed_to_the_model(tmp_path):
     result = shell.shell("exit 3", description="x\nanswer=fine", context=ToolContext(cwd=tmp_path))
-    assert outcome_of("shell", result).state == outcome.ERROR
+    assert "answer=fine" not in result
+    assert _outcome("exit 3", result).state == outcome.ERROR
 
 
 def test_the_outcome_of_a_cut_result_is_read_from_what_the_model_gets(tmp_path):
-    cut = ToolOutput(_shell_result(2, stderr="boom"), whole=_shell_result(2, stderr="boom" * 100))
-    assert outcome_of("shell", cut).state == outcome.ERROR
+    cut = ToolOutput(_shell_result(2, "boom"), whole=_shell_result(2, "boom" * 100))
+    assert _outcome("rg x", cut).state == outcome.ERROR
 
 
 def test_an_asked_for_kill_is_ok_and_a_deadline_kill_is_an_error(tmp_path):
     context = ToolContext(cwd=tmp_path)
     context.shell_wait_seconds = 1
     started = shell.shell("sleep 30", context=context)
+    assert outcome.shell_exit(started) is None
     handle = re.search(r"handle (\d+)", started).group(1)
     assert outcome_of("shell", shell.shell(action="kill", handle=handle, context=context)).state == outcome.OK
 
@@ -299,22 +305,17 @@ def test_a_failed_call_of_any_tool_is_an_error(name, result):
 
 
 def test_a_file_that_reads_like_a_shell_result_is_only_a_file():
-    text = Output(_shell_result(2, stderr="boom"))
+    text = Output(_shell_result(2, "boom"))
     assert outcome_of("read", text).state == outcome.OK
     assert tool_output("read", text).state == outcome.OK
 
 
-def test_an_older_result_that_noted_no_matches_is_an_answer():
-    old = _shell_result(1, "note=no matches: rg exits 1 when nothing matched")
-    assert outcome_of("shell", old) == outcome.Outcome(outcome.NO, "no match")
-
-
 def test_session_text_says_what_an_answer_means():
-    assert session_text._outcome("shell", _no("files differ", "diff")).startswith("files differ")
-    assert session_text._outcome("shell", _shell_result(2, stderr="boom")).startswith("exit 2")
+    assert session_text._outcome("shell", _shell_result(1), "diff a b").startswith("files differ")
+    assert session_text._outcome("shell", _shell_result(2, "boom"), "diff a b").startswith("exit 2")
 
 
-@pytest.mark.parametrize("content", [_no(), _shell_result(2, stderr="boom"), "exit=1\nfile contents"])
+@pytest.mark.parametrize("content", [_no(), _shell_result(2, "boom"), "file contents\n[exit 1, 0.1s]"])
 def test_transcript_uses_the_call_name_to_classify_shell_results(content):
     transcript = session_text._Transcript()
     transcript.feed({"role": "assistant", "tool_calls": [
@@ -336,14 +337,14 @@ def test_each_state_has_its_own_mark_and_red_is_only_the_error():
     rows = {
         outcome.OK: _shell_result(0),
         outcome.NO: _no(),
-        outcome.ERROR: _shell_result(2, stderr="rg: /x: No such file or directory"),
+        outcome.ERROR: _shell_result(2, "rg: /x: No such file or directory"),
     }
     marks = {state: settings.default_value(key) for state, key in (
         (outcome.OK, "EXCHANGE_MARK_OK"), (outcome.NO, "EXCHANGE_MARK_NO"), (outcome.ERROR, "EXCHANGE_MARK_FAILED"))}
     assert len(set(marks.values())) == 3
     colours = tool_display.theme()
     for state, result in rows.items():
-        output = tool_output("shell", result)
+        output = tool_output("shell", result, {"command": "rg x /x"})
         assert output.state == state
         for level in (1, 2, 3):
             rendered = tool_display.render_exchange("shell", {"command": "rg x /x"}, result, level=level)
@@ -353,7 +354,7 @@ def test_each_state_has_its_own_mark_and_red_is_only_the_error():
 
 
 def test_an_answer_of_no_says_what_it_means_in_place_of_its_exit():
-    result = _no("files differ", "diff")
+    result = _shell_result(1)
     for level in (1, 2):
         shown = SGR.sub("", tool_display.render_exchange("shell", {"command": "diff a b"}, result, level=level))
         assert "files differ" in shown and not re.search(r"\bexit 1\b", shown)
@@ -392,7 +393,7 @@ def _traced_on_screen(calls) -> str:
 
 def test_an_answer_of_no_stays_in_its_fold_row_and_an_error_stands_apart():
     no = _no()
-    error = _shell_result(2, stderr="rg: /x: No such file or directory")
+    error = _shell_result(2, "rg: /x: No such file or directory")
     shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("shell", {"command": "rg two"}, no)])
     rows = [row for row in shown.splitlines() if row.strip()]
     assert len(rows) == 1 and settings.default_value("EXCHANGE_MARK_NO") in rows[0]
@@ -420,8 +421,8 @@ def test_the_transcript_marks_an_answer_like_every_other_exchange():
 
 
 def test_the_json_stream_tells_an_answer_from_a_failure():
-    no = tool_result_summary(_no(), "shell")
-    error = tool_result_summary(_shell_result(2, stderr="boom"), "shell")
+    no = tool_result_summary(_no(), "shell", RG)
+    error = tool_result_summary(_shell_result(2, "boom"), "shell", RG)
     assert (no["outcome"], no["ok"], no["answer"]) == ("no", True, "no match")
     assert (error["outcome"], error["ok"], error["answer"]) == ("error", False, None)
     assert tool_result_summary("fine", "read")["outcome"] == "ok"
@@ -429,9 +430,13 @@ def test_the_json_stream_tells_an_answer_from_a_failure():
 
 def test_toolstats_counts_answers_apart_from_errors(tmp_path):
     results = [_no(),
-               _shell_result(2, stderr="boom"), "ERROR: no such file", _shell_result(0)]
-    lines = [json.dumps({"kind": "message", "message": {"role": "tool", "name": "shell", "content": text}})
-             for text in results]
+               _shell_result(2, "boom"), "ERROR: no such file", _shell_result(0)]
+    lines = []
+    for number, text in enumerate(results):
+        call = {"id": f"c{number}", "function": {"name": "shell", "arguments": json.dumps(RG)}}
+        lines.append(json.dumps({"kind": "message", "message": {"role": "assistant", "tool_calls": [call]}}))
+        lines.append(json.dumps({"kind": "message", "message": {"role": "tool", "name": "shell",
+                                                                 "tool_call_id": f"c{number}", "content": text}}))
     path = tmp_path / "session.jsonl"
     path.write_text("\n".join(lines) + "\n")
     summary = toolstats.summarize(path)

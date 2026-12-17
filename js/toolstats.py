@@ -80,6 +80,7 @@ def summarize(path: Path) -> dict:
     errors: Counter = Counter()
     answers: Counter = Counter()
     habits: Counter = Counter()
+    shell_args: dict[str, dict] = {}    # a shell call's arguments by its id
     turns = 0
     args_bytes = 0
     result_bytes = 0
@@ -122,12 +123,13 @@ def summarize(path: Path) -> dict:
                         parsed = {}
                     if isinstance(parsed, dict):
                         habits.update(classify_shell_command(str(parsed.get("command") or "")))
+                        shell_args[str(call.get("id"))] = parsed
         elif role == "tool":
             content = message.get("content")
             text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
             result_bytes += len(text.encode("utf-8"))
             name = str(message.get("name") or "?")
-            state = outcome_of(name, text).state
+            state = outcome_of(name, text, shell_args.pop(str(message.get("tool_call_id")), None)).state
             if state == _outcome.ERROR:
                 errors[name] += 1
             elif state == _outcome.NO:

@@ -240,7 +240,7 @@ def test_prompt_mode_transcript_records_each_tool_call_whole(monkeypatch, tmp_pa
 
     log_dir = tmp_path / "transcripts"
     cfg = _cfg(tmp_path, log_dir)
-    result = "shell=bash\nexit=0\n--- stdout ---\n" + "\n".join(f"TOOL_LINE_{n}" for n in range(30)) + "\n"
+    result = "\n".join(f"TOOL_LINE_{n}" for n in range(30)) + "\n[exit 0, 0.1s]"
 
     def run_turn(cfg, system, messages, telemetry, **_kwargs):
         context = SimpleNamespace(config=SimpleNamespace(settings={"TOOLS_DISPLAY": 1}))

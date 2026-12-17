@@ -194,7 +194,7 @@ checkout), `JS_SHELL` and the full process environment.
 - An orchestrator in `-p` with wake on, whose next user file expects the
   workers to be finished.
 - Telling a worker to run a long command without saying to wait: the shell
-  tool hands back a handle after `SHELL_WAIT` (30 s) and the worker moves on.
+  tool hands back a handle after `SHELL_WAIT` (120 s) and the worker moves on.
 - Setting `task` `model`/`reasoning` without the operator asking; put the
   choice in each agent's `agent.yaml`.
 - Expecting `%%PROMPT%%` or the parent's conversation inside a worker.

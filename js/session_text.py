@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import sqlite3
 import threading
@@ -55,7 +54,6 @@ class TranscriptStyle:
 
 
 _INDENT = " " * 12
-_EXIT = re.compile(r"^exit=(-?\d+)$", re.MULTILINE)
 _START_FIELDS = ("agent", "cwd", "caller_key", "job_id", "model", "mode")
 _HEADING_WIDTH = 200
 
@@ -134,6 +132,17 @@ def _content_text(content: Any) -> str:
     return "\n".join(parts)
 
 
+def _script(arguments: Any) -> str:
+    """The command a call with ``arguments`` (a dict or its JSON) ran, or ""."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            return ""
+    command = arguments.get("command") if isinstance(arguments, dict) else None
+    return command if isinstance(command, str) else ""
+
+
 def _call_line(arguments: Any) -> str:
     """The first line of a call: `$ command` for a command, else its scalar arguments."""
     if isinstance(arguments, str):
@@ -157,18 +166,18 @@ def _call_line(arguments: Any) -> str:
     return line if len(line) <= _ARG_WIDTH else line[:_ARG_WIDTH - 1] + "…"
 
 
-def _outcome(name: str, content: Any) -> str:
+def _outcome(name: str, content: Any, script: str = "") -> str:
     from .toolkit.tool_screen import declared
 
     text = _content_text(content)
     size = f"{len(text.encode('utf-8', 'replace'))}B"
     if declared(name).result == "command":
-        answered = _outcomes.of_text(text, False, command=True)
+        answered = _outcomes.of_text(text, False, command=True, script=script)
         if answered.state == _outcomes.NO:
             return f"{answered.words}, {size}"
-        code = _EXIT.search("\n".join(text.split("\n", 6)[:6]))
-        if code is not None:
-            return f"exit {code.group(1)}, {size}"
+        finished = _outcomes.shell_exit(text)
+        if finished is not None:
+            return f"exit {finished[0]}, {size}"
     if text.lstrip().startswith("ERROR"):
         return f"error, {size}"
     return size
@@ -183,6 +192,7 @@ class _Call:
     model: str | None = None
     # The assistant message that made the call: its number and its lines.
     said: tuple[int, list[str]] | None = None
+    script: str = ""    # the command a command call ran
 
 
 @dataclass
@@ -417,6 +427,7 @@ class _Transcript:
                     lines[1:] if index == 0 else [],
                     model,
                     (number, lines),
+                    _script(function.get("arguments")),
                 )
         elif role == "tool":
             call = self.calls.pop(str(message.get("tool_call_id")), None)
@@ -424,7 +435,7 @@ class _Transcript:
             self.entries[number] = Row(
                 number, role, ts, f"tool:{name}", call.rest if call else [],
                 label=call.label if call else "", call=call.line if call else "",
-                outcome=_outcome(name, message.get("content")), model=call.model if call else None,
+                outcome=_outcome(name, message.get("content"), call.script if call else ""), model=call.model if call else None,
                 said=call.said if call else None)
         elif role == "system":
             lines = _lines(_content_text(message.get("content"))) or [""]

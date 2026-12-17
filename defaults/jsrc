@@ -99,7 +99,7 @@ set PYTHON_KERNEL_WAIT 5
 
 # --- shell ---
 set SHELL_PROGRAM bash
-set SHELL_WAIT 30
+set SHELL_WAIT 120
 
 # --- jail ---
 set JAIL_BIND ["~/.gitconfig", "~/.config/git", "~/.local/share/uv", "~/.cache/uv:rw"]
@@ -263,8 +263,6 @@ set READ_DEDUPLICATE on
 set SEARCH_DEDUPLICATE on
 
 set SEARCH_ONE_FILE_SYSTEM on
-
-set SHELL_PIPEFAIL on
 
 set SHELL_ANSWER_EXITS {"rg": {"1": "no match"}, "grep": {"1": "no match"}, "egrep": {"1": "no match"}, "fgrep": {"1": "no match"}, "zgrep": {"1": "no match"}, "git grep": {"1": "no match"}, "diff": {"1": "files differ"}, "cmp": {"1": "files differ"}, "git diff": {"1": "files differ"}, "test": {"1": "test false"}, "[": {"1": "test false"}, "[[": {"1": "test false"}, "pgrep": {"1": "no process"}, "pidof": {"1": "no process"}, "which": {"1": "not found"}, "getent": {"2": "not found"}, "jq": {"1": "false or null"}, "git merge-base": {"1": "not an ancestor"}, "git check-ignore": {"1": "not ignored"}, "systemctl is-active": {"3": "inactive"}, "systemctl is-enabled": {"1": "not enabled"}}
 

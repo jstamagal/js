@@ -54,12 +54,10 @@ from . import (
     text_layout,
     tool_display,
     transcript,
-    turn_settings,
 )
-from .toolkit import policy, shell, task_jobs
+from .toolkit import policy, task_jobs
 from .toolkit.core import ToolResult, TurnStatus
 from .toolkit.fs import unified_diff
-from .toolkit.outcome import ANSWER_LINES
 from .toolkit.presentation import PATH_ARGS
 from .toolkit.tool_screen import outcome_of, stock_tools
 
@@ -275,23 +273,10 @@ _PYTHON = 'from pathlib import Path\n\nfor path in sorted(Path("js").glob("*.py"
 _SCRIPT = 'set -e\nfor f in js/*.py; do\n  wc -l "$f"\ndone | sort -n | tail -3\n'
 
 
-def shell_result(stdout: str, *, exit_code: int = 0, stderr: str = "", command: str = "",
-                 answers: Any = None) -> str:
-    """A `shell` result as the tool writes it: its envelope, with the lines
-    an exit of ``command`` that ``answers`` (SHELL_ANSWER_EXITS) lists as an
-    answer carries (`shell.answer`), then each stream."""
-    rows = ["shell=/usr/bin/bash", f"exit={exit_code}"]
-    answered = shell.answer(command, exit_code, len(stderr.encode("utf-8")), answers) if command and exit_code else None
-    if answered is not None:
-        program, words = answered
-        rows.append(ANSWER_LINES.format(words=words, program=program, code=exit_code))
-    if stdout:
-        rows.append(f"--- stdout ---\n{stdout}")
-    if stderr:
-        rows.append(f"--- stderr ---\n{stderr}")
-    if not stdout and not stderr:
-        rows.append("(no output)")
-    return "\n".join(rows)
+def shell_result(output: str, *, exit_code: int = 0, seconds: float = 0.4) -> str:
+    """A `shell` result as the tool writes it: the output, then its exit line."""
+    output = f"{output}\n" if output and not output.endswith("\n") else output
+    return f"{output}[exit {exit_code}, {seconds:.1f}s]"
 
 
 def read_result(lines: Iterable[str], *, start: int = 1, total: int | None = None) -> str:
@@ -394,7 +379,7 @@ def _exchange(stage: Stage, context: Any, name: str, args: dict | None, result: 
     if finish:
         stage.emit("tool_result", call=call, name=name, args=args, result=result, malformed=malformed,
                    context=context, view=None)
-        stage.drawn["outcomes"].add(outcome_of(name, result).state)
+        stage.drawn["outcomes"].add(outcome_of(name, result, args).state)
 
 
 def _settle(stage: Stage) -> None:
@@ -440,12 +425,11 @@ def _states(stage: Stage, context: Any, level: int) -> None:
     _exchange(stage, context, "shell", command, shell_result("412 passed in 9.80s"))
     stage.item(msgs.DEMO_STATE_NO)
     search = {"command": "rg -n 'COLOUR_' js"}
-    _exchange(stage, context, "shell", search, shell_result("", exit_code=1, command=search["command"],
-                                                         answers=_answer_exits(settings)))
+    _exchange(stage, context, "shell", search, shell_result("", exit_code=1))
     stage.item(msgs.DEMO_STATE_FAILED)
     _exchange(stage, context, "shell", command,
-              shell_result("411 passed, 1 failed", exit_code=1,
-                           stderr="FAILED tests/test_demo.py::test_every_entry - KeyError: 'path'"))
+              shell_result("411 passed, 1 failed\nFAILED tests/test_demo.py::test_every_entry - KeyError: 'path'",
+                           exit_code=1, seconds=9.8))
     _exchange(stage, context, "read", {"file_path": "notes/missing.md"}, "ERROR: no such file: notes/missing.md")
     stage.item(msgs.DEMO_STATE_TRIES)
     from .tool_errors import ToolErrorTracker
@@ -454,7 +438,7 @@ def _states(stage: Stage, context: Any, level: int) -> None:
     _exchange(stage, context, "fetch", {"url": "https://example.com/gone"},
               tracker.record("fetch", "ERROR: HTTP 404 Not Found"))
     stage.item(msgs.DEMO_STATE_CANCELLED)
-    _exchange(stage, context, "shell", {"command": "sleep 600"}, shell_result("", exit_code=-9))
+    _exchange(stage, context, "shell", {"command": "sleep 600"}, shell_result("", exit_code=137, seconds=41.2))
     stage.notice(msgs.TURN_INTERRUPTED_KEPT)
     stage.item(msgs.DEMO_STATE_REFUSED)
     refused = {"command": "rm -rf build"}
@@ -463,9 +447,8 @@ def _states(stage: Stage, context: Any, level: int) -> None:
     _exchange(stage, context, "fetch", {"url": "https://example.com/slow"}, "ERROR: fetch timed out after 30 seconds")
     stage.item(msgs.DEMO_STATE_HANDLE)
     _exchange(stage, context, "shell", {"command": "just test-on vader"},
-              'command still running after 30s (handle 3, pid 4242). It keeps running. Poll it with action="poll", '
-              'handle="3" for new output, action="wait", handle="3", timeout=N to block for it, or '
-              'action="kill", handle="3" to stop it.\n--- stdout so far ---\nsyncing to vader\nHANDLE 3 RUNNING')
+              'syncing to vader\n[still running after 120s: handle 3, pid 4242. action="poll" or "wait" '
+              'with handle="3" gets more, action="kill" stops it]')
     stage.item(msgs.DEMO_STATE_MALFORMED)
     try:
         json.loads('{"command": "ls" "-la"}')
@@ -481,11 +464,6 @@ def _states(stage: Stage, context: Any, level: int) -> None:
                                        "agent_id": "explore"}, finish=False)
 
 
-def _answer_exits(settings: dict) -> Any:
-    """SHELL_ANSWER_EXITS as a turn reads it (`turn_settings.answer_exits`)."""
-    return turn_settings.answer_exits(_settings.knob(settings, "SHELL_ANSWER_EXITS"))
-
-
 def _quiet(stage: Stage, context: Any) -> None:
     for path in ("js/display.py", "js/fset.py", "js/tool_display.py"):
         _exchange(stage, context, "read", {"file_path": path}, read_result(_SOURCE[:2]))
@@ -493,8 +471,7 @@ def _quiet(stage: Stage, context: Any) -> None:
         _exchange(stage, context, "fs_search", {"pattern": pattern, "path": "defaults"}, "defaults/fset:20:fset ...")
     _exchange(stage, context, "shell", {"command": "git status --short"}, shell_result(" M js/demo.py"))
     _exchange(stage, context, "shell", {"command": "rg -l COLOUR_ defaults"},
-              shell_result("", exit_code=1, command="rg -l COLOUR_ defaults",
-                           answers=_answer_exits(context.config.settings)))
+              shell_result("", exit_code=1))
     _exchange(stage, context, "read", {"file_path": "js/missing.py"}, "ERROR: no such file: js/missing.py")
     _settle(stage)
 

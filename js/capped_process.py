@@ -396,6 +396,7 @@ class CappedProcess:
         self._threads = threads
         self._stop_readers = stop_readers
         self._result: CappedProcessResult | None = None
+        self._ended: float | None = None
         self._lock = threading.Lock()
 
     @property
@@ -406,7 +407,8 @@ class CappedProcess:
         return self._result is None and self.proc.poll() is None
 
     def elapsed(self) -> float:
-        return time.monotonic() - self.started
+        """Seconds it has run; once its exit is collected, how long it ran."""
+        return (self._ended or time.monotonic()) - self.started
 
     def stream(self, name: str) -> _StreamCapture:
         """The capture of ``stdout`` or ``stderr``."""
@@ -431,6 +433,7 @@ class CappedProcess:
     def _collect(self, rc: int) -> CappedProcessResult:
         with self._lock:
             if self._result is None:
+                self._ended = time.monotonic()
                 self._finish_readers()
                 stdout, stdout_truncated = self._captures["stdout"].snapshot()
                 stderr, stderr_truncated = self._captures["stderr"].snapshot()
