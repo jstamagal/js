@@ -263,6 +263,25 @@ def test_registry_renders_conditionals_for_selected_surface():
                     if spec["function"]["name"] == "subject") == expected
 
 
+def test_shell_description_tells_the_model_it_is_jailed_only_under_a_jail(tmp_path, monkeypatch):
+    from js import jail
+
+    registry = build_default_registry().select(["shell:eager"])
+
+    def shell_description() -> str:
+        return next(spec["function"]["description"] for spec in registry.openai_specs()
+                    if spec["function"]["name"] == "shell")
+
+    monkeypatch.setattr(jail, "ACTIVE", None)
+    assert "jail" not in shell_description().lower()
+
+    root = tmp_path / "work"
+    monkeypatch.setattr(jail, "ACTIVE", jail.Jail(root=root, bwrap="bwrap", private=tmp_path / "private"))
+    jailed = shell_description()
+    assert "jail" in jailed.lower() and str(root) in jailed
+    assert "{{" not in jailed
+
+
 def test_openai_specs_never_leak_raw_markers_on_any_surface():
     full = build_default_registry()
     surfaces = [

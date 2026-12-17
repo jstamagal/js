@@ -8,6 +8,11 @@ The call waits up to `timeout` seconds. A command still running then is not
 killed: you get its output so far and a handle. Call again with that `handle`
 and action="poll" for new output, "wait" to block up to `timeout` more, or
 "kill" to stop it.
+{{#if jail}}
+
+Commands run jailed: only {{JAIL_DIR}} (and bound paths) is writable, /tmp is
+private, the rest of the system is read-only, the network is on.
+{{/if}}
 
 <!--parameters-->
 

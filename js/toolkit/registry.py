@@ -12,7 +12,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
-from .. import messages as msgs, model_policy, output, paths, snippets
+from .. import jail, messages as msgs, model_policy, output, paths, snippets
 from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_skill
 from . import (
     browser,
@@ -158,11 +158,18 @@ class ToolRegistry:
         # path funnels through (select()'d surfaces and the raw full registry that
         # commit/wiki hand straight to the model), so it is leak-proof: a
         # {{#unless fs_search}} block never reaches the model unresolved.
+        # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
         present = frozenset(self.by_name)
+        jailed = jail.active()
+        if jailed is not None:
+            present |= {"jail"}
         specs = []
         for tool in self.tools:
             spec = tool.openai_spec()
-            spec["function"]["description"] = _rendered_description(tool.description, present, tool.name)
+            description = _rendered_description(tool.description, present, tool.name)
+            if jailed is not None:
+                description = description.replace("{{JAIL_DIR}}", str(jailed.root))
+            spec["function"]["description"] = description
             specs.append(spec)
         return specs
 
