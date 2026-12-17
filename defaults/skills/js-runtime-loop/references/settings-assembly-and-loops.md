@@ -57,7 +57,7 @@ Rows the loop itself reads:
 | `max_tool_results_per_turn_bytes` | `PARALLEL_RESULTS_MAX` | 200000 | `cap_batch_results` |
 | `max_tool_result_bytes` (ctx) | `TOOL_RESULT_MAX` | 262144 | `_run_call` cap |
 | `max_parallel_tools` (ctx) | `PARALLEL_TOOLS_MAX` | 8 | read groups |
-| `tool_errors_max` | `TOOL_ERRORS_MAX` | 3 | `ToolErrorTracker` (read via knob) |
+| `tool_errors_max` | `TOOL_ERRORS_MAX` | 4 | `ToolErrorTracker` (read via knob) |
 | `silent_overflow_recovery`, `signed_reasoning_recovery` | `SILENT_OVERFLOW_RECOVERY`, `SIGNED_REASONING_RECOVERY` | on | `CallLimits` |
 | `compaction_overflow_rounds_max` | `COMPACTION_OVERFLOW_ROUNDS_MAX` | 3 | `CallLimits` |
 | `max_output_tokens` | `OUTPUT_TOKENS_MAX` | unset | `ModelRequest.max_out` |

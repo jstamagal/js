@@ -1113,7 +1113,7 @@ def test_tool_retry_limit_appends_assistant_error_instead_of_silent_no_response(
         return model_tool_call_result("failing_tool", ["{}"], call_id=f"failure_{calls}")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
-    cfg = offline_config(tmp_path)
+    cfg = offline_config(tmp_path, settings={"TOOL_ERRORS_MAX": 3})
     messages = [{"role": "user", "content": "call failing tool repeatedly"}]
 
     one_turn(
@@ -1159,7 +1159,8 @@ def test_parallel_failing_calls_all_get_tool_messages_before_retry_limit_failure
         ])
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
-    cfg = offline_config(tmp_path)
+    # Three parallel failures reach a limit of three inside one batch.
+    cfg = offline_config(tmp_path, settings={"TOOL_ERRORS_MAX": 3})
     messages = [{"role": "user", "content": "fire three bad calls at once"}]
 
     one_turn(

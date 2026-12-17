@@ -33,7 +33,7 @@ NUMBERED_RE = re.compile(r"^1\|alpha$", re.MULTILINE)
 def test_numbered_read_patch_and_undo_are_grounded_in_temp_cwd(tmp_path):
     target = tmp_path / "sample.txt"
     target.write_text("alpha\nbeta\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
 
     unread_patch = patch.patch(path="sample.txt", old_string="alpha", new_string="ALPHA", context=context)
     assert unread_patch.startswith("ERROR") and "sample.txt" in unread_patch
@@ -218,7 +218,7 @@ def test_patch_rejects_mixing_the_scalar_form_with_edits(tmp_path):
 def test_patch_edits_list_still_requires_a_prior_read(tmp_path):
     target = tmp_path / "unread.txt"
     target.write_text("alpha\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
 
     result = patch.patch(
         file_path="unread.txt",
@@ -233,7 +233,7 @@ def test_patch_edits_list_still_requires_a_prior_read(tmp_path):
 def test_patch_refuses_a_match_outside_the_ranges_actually_read(tmp_path):
     target = tmp_path / "ranged.txt"
     target.write_text("one\ntwo\nthree\nfour\nfive\nsix\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read("ranged.txt", start_line=1, end_line=2, context=context)
 
     blocked = patch.patch(
@@ -268,7 +268,7 @@ def test_patch_accepts_target_covered_by_union_of_ranged_reads(tmp_path):
 def test_implicit_read_page_does_not_unlock_unrendered_remainder(tmp_path):
     target = tmp_path / "paged.txt"
     target.write_text("one\ntwo\nthree\nfour\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, max_read_lines=2)
+    context = ToolContext(cwd=tmp_path, max_read_lines=2, file_require_read=True)
     fs.fs_read("paged.txt", context=context)
 
     result = patch.patch(
@@ -366,7 +366,7 @@ def test_read_start_past_eof_returns_non_error_note(tmp_path):
 def test_write_replaces_an_existing_file_once_it_has_been_read(tmp_path):
     target = tmp_path / "known.txt"
     target.write_text("old\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
 
     assert fs.write("known.txt", "new\n", context=context).startswith("ERROR")
     assert fs.write("known.txt", "new\n", overwrite=True, context=context).startswith("ERROR")
@@ -686,8 +686,9 @@ def _spill_to(tmp_path, monkeypatch) -> None:
 
 
 def _clipping_config(tmp_path, read_lines: int):
-    """Reads of up to ``read_lines`` lines whose results spill past 2000 bytes."""
-    return turn_config(tmp_path, max_read_lines=read_lines, max_read_bytes=0,
+    """Reads of up to ``read_lines`` lines whose results spill past 2000 bytes,
+    with the read-before-edit guard on."""
+    return turn_config(tmp_path, file_require_read=True, max_read_lines=read_lines, max_read_bytes=0,
                        max_tool_result_inline_bytes=2000, max_tool_result_bytes=0)
 
 
@@ -1040,13 +1041,16 @@ def test_long_lines_are_returned_whole_for_every_suffix(tmp_path):
 
 
 def test_task_tool_calls_from_one_assistant_batch_run_in_parallel_and_restore_order(tmp_path, monkeypatch):
+    import time
+
     events: list[str] = []
+    spans: dict[str, tuple[float, float]] = {}
 
     def sleeper(label: str, context: ToolContext | None = None) -> str:
-        import time
-
+        started = time.perf_counter()
         time.sleep(0.15 if label == "slow" else 0.01)
         events.append(label)
+        spans[label] = (started, time.perf_counter())
         return label.upper()
 
     registry = ToolRegistry(
@@ -1054,16 +1058,18 @@ def test_task_tool_calls_from_one_assistant_batch_run_in_parallel_and_restore_or
         aliases={"task": "task"},
     )
 
-    started = __import__("time").perf_counter()
     turn = run_turn(tmp_path, monkeypatch, registry, [
         [("slow", "task", '{"label":"slow"}'), ("fast", "Task", '{"label":"fast"}')],
     ])
-    elapsed = __import__("time").perf_counter() - started
 
     assert [(message["tool_call_id"], message["content"]) for message in turn.messages
             if message.get("role") == "tool"] == [("slow", "SLOW"), ("fast", "FAST")]
     assert events == ["fast", "slow"]
-    assert elapsed < 0.25
+    # The fast call ran inside the slow one, and the batch took about as long
+    # as the slow call alone. Timed from the calls themselves: the turn around
+    # them first pays the process's one-time catalog and registry loads.
+    assert spans["slow"][0] < spans["fast"][1] < spans["slow"][1]
+    assert max(end for _, end in spans.values()) - min(start for start, _ in spans.values()) < 0.25
 
 
 def test_vision_enabled_for_model_detects_families(monkeypatch):
@@ -1418,7 +1424,7 @@ def test_patch_exact_long_match_needs_no_prior_read(tmp_path):
 def test_patch_fuzzy_match_still_requires_prior_read(tmp_path):
     target = tmp_path / "unread_fuzzy.txt"
     target.write_text("print(“hello there, world”)\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
 
     result = patch.patch(
         file_path="unread_fuzzy.txt",

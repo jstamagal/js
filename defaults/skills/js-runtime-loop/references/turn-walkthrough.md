@@ -242,7 +242,7 @@ transcript, it is the loop, not the operator.
 - `ToolErrorTracker`: each ERROR result from the same tool with the same
   signature (quotes, paths and numbers blanked) adds to a streak, and the result
   gets `<retry>attempts_left=N, allowed_max_attempts=LIMIT</retry>`. At
-  `TOOL_ERRORS_MAX` (3), one steered user message is sent, with one
+  `TOOL_ERRORS_MAX` (4), one steered user message is sent, with one
   `repeated-tool-error` line for each tool that is due ( "Stop retrying TOOL; the same error repeated COUNT
   times. Change approach. Repeating that error again ends this turn."). One
   more repeat ends the turn: an assistant record `ERROR: tool retry limit

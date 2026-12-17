@@ -624,7 +624,7 @@ Tool errors are tracked per tool, as a count of the same error in a row
 `ERROR` gets retry metadata:
 
 ```text
-<retry>attempts_left=2, allowed_max_attempts=3</retry>
+<retry>attempts_left=3, allowed_max_attempts=4</retry>
 ```
 
 When one error repeats `TOOL_ERRORS_MAX` times, the model is told once to stop

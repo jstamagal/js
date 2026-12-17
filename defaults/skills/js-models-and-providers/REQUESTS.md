@@ -105,7 +105,7 @@ Other request fields:
 - **Unset, on the Anthropic wire** (`max_tokens` is required), the first of:
   1. the login model cache's `max_output_tokens`;
   2. the models.dev output limit, ignored when it is ≥ the context window (a placeholder; kimi-k3 lists 1048576);
-  3. `ANTHROPIC_OUTPUT_TOKENS_MAX` (64000).
+  3. `ANTHROPIC_OUTPUT_TOKENS_MAX` (131072).
 
 **When a reply hits the cap** (`finish_reason` `length`, which becomes `incomplete:max_output_tokens`):
 1. **Escalation, once per turn, if nothing has been shown yet.** The new cap is min(`OUTPUT_TOKENS_RETRY_MAX` 64000, the model's ceiling, window − prompt).
@@ -177,7 +177,7 @@ for q in json.load(sys.stdin)['models']:
 | Need | Fallback |
 | --- | --- |
 | Context window | local probe → login cache → `CONTEXT_SIZE_UNKNOWN` 1000000 (set `CONTEXT_SIZE`) |
-| Output cap | none sent (non-Anthropic), or `ANTHROPIC_OUTPUT_TOKENS_MAX` 64000 (Anthropic) |
+| Output cap | none sent (non-Anthropic), or `ANTHROPIC_OUTPUT_TOKENS_MAX` 131072 (Anthropic) |
 | Vision | name hints (below) |
 | Price | `model_prices` returns None: the call has no catalog price |
 | Effort | the word as typed (the family tables in `reasoning.py` match by substring, not catalog) |

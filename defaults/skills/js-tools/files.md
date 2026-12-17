@@ -13,7 +13,7 @@ Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schem
 | `TOOL_RESULT_MAX` | 262144 | hard clip per result |
 | `PARALLEL_RESULTS_MAX` | 200000 | shared budget for one batch of parallel results |
 | `TOOL_MEDIA_MAX` | 5242880 | largest image block |
-| `FILE_REQUIRE_READ` | on | the read gate |
+| `FILE_REQUIRE_READ` | off | the read gate |
 | `WRITE_REQUIRE_OVERWRITE` | off | when on, overwriting needs `overwrite=true` |
 | `EDIT_READ_BYPASS_CHARACTERS` | 24 | an exact old_string this long needs no read |
 | `EDIT_FUZZY` | on | quote/dash/whitespace-tolerant patch matching |

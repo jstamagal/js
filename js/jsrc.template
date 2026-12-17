@@ -925,7 +925,7 @@
 
 # Times one tool may repeat the same error in a row before the model is told
 # to stop retrying it; one more repeat ends the turn.
-#set TOOL_ERRORS_MAX 3
+#set TOOL_ERRORS_MAX 4
 
 # /loop with a count gives up after count times this many attempts.
 #set LOOP_ATTEMPTS_MULTIPLIER 3
@@ -945,7 +945,7 @@
 
 # max_tokens sent on Anthropic-format endpoints, which require one, when
 # OUTPUT_TOKENS_MAX is unset and the model's output limit is unknown.
-#set ANTHROPIC_OUTPUT_TOKENS_MAX 64000
+#set ANTHROPIC_OUTPUT_TOKENS_MAX 131072
 
 # on: requests through a CLIProxyAPI login carry include_reasoning: true,
 # which the proxy needs to return Claude's thinking. No other endpoint gets it.
@@ -993,7 +993,7 @@
 
 # on: a file must be read in the session before it can be edited or
 # overwritten.
-#set FILE_REQUIRE_READ on
+#set FILE_REQUIRE_READ off
 
 # off: write() replaces an existing file the model has read. on: the call
 # must also set overwrite.

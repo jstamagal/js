@@ -241,7 +241,7 @@ carries the effort as `output_config.effort` (`js/reasoning.py`):
   `TOP_K`: Anthropic rejects either alongside budget thinking.
 - `max_tokens` is required on this wire: `OUTPUT_TOKENS_MAX` when set, else
   the model's known output limit (server cache, then models.dev), else
-  `ANTHROPIC_OUTPUT_TOKENS_MAX` (default 64000).
+  `ANTHROPIC_OUTPUT_TOKENS_MAX` (default 131072).
 
 A `thinking` object in `EXTRA_PARAMS` replaces the one js builds.
 
