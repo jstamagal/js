@@ -5,7 +5,7 @@ agent.yaml can name exactly the surface it needs. Every backend
 reads its API key from a setting or the environment at call time and fails with a plain
 ERROR string when the key is missing, so a surface can carry a tool the
 current shell cannot use without breaking registry assembly. grok_search
-falls back to the base URL and key of a saved login (GROK_SEARCH_LOGIN).
+uses the base URL and key of the saved `cpa` login (CLIProxyAPI).
 """
 
 from __future__ import annotations
@@ -140,7 +140,6 @@ API_KEY_SETTINGS = {
     "serper_search": "SERPER_API_KEY",
     "tavily_search": "TAVILY_API_KEY",
     "exa_search": "EXA_API_KEY",
-    "grok_search": "GROK_SEARCH_API_KEY",
 }
 
 
@@ -301,19 +300,18 @@ def exa_search(
     return truncate(_numbered(results, url_key="url", body_key="text"), context)
 
 
+# The saved login grok_search goes through: the CLIProxyAPI one.
+GROK_SEARCH_LOGIN = "cpa"
+
+
 def _grok_route(context: ToolContext) -> tuple[str, str, str]:
     """grok_search's base URL and key, and "" -- or "", "" and what is
-    missing. Each comes from its GROK_SEARCH_* setting, else from the
-    GROK_SEARCH_LOGIN login (a CLIProxyAPI logged in to xAI)."""
-    base_url = (context.grok_search_base_url or "").strip()
-    key = _key("GROK_SEARCH_API_KEY", context) or ""
-    if base_url and key:
-        return base_url, key, ""
-    login_name = (context.grok_search_login or "").strip()
-    login = _logins.load_logins().get(login_name) if login_name else None
+    missing. Both come from the saved `cpa` login (a CLIProxyAPI logged in
+    to xAI)."""
+    login = _logins.load_logins().get(GROK_SEARCH_LOGIN)
     if login is None:
-        return "", "", f"the {login_name} login" if login_name else "GROK_SEARCH_LOGIN"
-    return base_url or (login.provider_base_url or "").strip(), key or (login.provider_api_key or "").strip(), ""
+        return "", "", f"the {GROK_SEARCH_LOGIN} login"
+    return (login.provider_base_url or "").strip(), (login.provider_api_key or "").strip(), ""
 
 
 def _grok_domains(raw: Any, name: str) -> list[str] | str:
@@ -341,7 +339,7 @@ def grok_search(
         return "ERROR: question is required"
     base_url, key, missing = _grok_route(context)
     if missing:
-        return f"ERROR: {missing} is not set; add it with js --login, or set GROK_SEARCH_BASE_URL and GROK_SEARCH_API_KEY"
+        return f"ERROR: {missing} is not set; add it with js --login"
     web_tool: dict[str, Any] = {"type": "web_search"}
     filters: dict[str, list[str]] = {}
     for name, raw in (("allowed_domains", allowed_domains), ("excluded_domains", excluded_domains)):

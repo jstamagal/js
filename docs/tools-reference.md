@@ -441,10 +441,9 @@ Parameters:
   `web_search` tool's `filters`.
 - `x_search`: also search X, default `true`.
 
-Base URL and key come from the `GROK_SEARCH_LOGIN` login (default `cpa`),
-overridden by `GROK_SEARCH_BASE_URL` / `GROK_SEARCH_API_KEY`; the model is
+Base URL and key come from the saved `cpa` login (CLIProxyAPI); the model is
 `GROK_SEARCH_MODEL` (`grok-4.7`) and the timeout `GROK_SEARCH_TIMEOUT` (900 s).
-Without that login (and without both overrides) it returns one ERROR line
+Without that login it returns one ERROR line
 saying so, and is left off the agent's tools; otherwise it sends the request
 and a wrong endpoint answers with its own error. The endpoint is checked once,
 by `js --login`: a `cpa` login whose `GET /` does not answer

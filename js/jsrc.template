@@ -1101,17 +1101,6 @@
 # Key for exa_search. Empty = the EXA_API_KEY environment variable.
 #set EXA_API_KEY ""
 
-# The saved login whose base URL and key grok_search uses when
-# GROK_SEARCH_BASE_URL or GROK_SEARCH_API_KEY is empty: a CLIProxyAPI logged
-# in to xAI.
-#set GROK_SEARCH_LOGIN cpa
-
-# Server grok_search posts /v1/responses to. Empty = the login's base URL.
-#set GROK_SEARCH_BASE_URL ""
-
-# Bearer key for GROK_SEARCH_BASE_URL. Empty = the login's key.
-#set GROK_SEARCH_API_KEY ""
-
 # The Grok model grok_search asks.
 #set GROK_SEARCH_MODEL grok-4.7
 

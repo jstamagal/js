@@ -56,7 +56,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 
 Some tools are only published when something is present:
-- `exa_search`, `tavily_search` and `serper_search` are dropped from the surface without `EXA_API_KEY`, `TAVILY_API_KEY` or `SERPER_API_KEY`; `grok_search` without a key from `GROK_SEARCH_API_KEY` or the `GROK_SEARCH_LOGIN` login. `docs_search` works without `CONTEXT7_API_KEY`.
+- `exa_search`, `tavily_search` and `serper_search` are dropped from the surface without `EXA_API_KEY`, `TAVILY_API_KEY` or `SERPER_API_KEY`; `grok_search` without a `cpa` login. `docs_search` works without `CONTEXT7_API_KEY`.
 - `kernel` is dropped without `jupyter_client` and `ipykernel`.
 - `jev` stays published without `TYPESAFE_API_KEY` and errors when called.
 - `browse` needs obscura, `browser_probe` needs Playwright and Chromium, and `lsp` needs a server on PATH. These three only check when called.
