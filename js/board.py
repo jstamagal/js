@@ -169,7 +169,8 @@ def post(seat: swarm.Agent, body: str, kind: str = POST, *, deliver: bool = True
 
 
 def opening(seat: swarm.Agent, brief: str, model: str, effort: str) -> None:
-    """A worker's board opens with its brief, then the model and effort it runs on: both for the board alone."""
+    """A worker's board opens with its brief, then the model and effort it
+    runs on: both for the board alone."""
     post(seat, brief, BRIEF, deliver=False)
     post(seat, f"runs on {model}" + (f", effort {effort}" if effort else ""), START, deliver=False)
 
