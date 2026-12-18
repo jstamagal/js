@@ -279,9 +279,10 @@ def _seconds(limit: float | None) -> str:
     return "off" if limit is None else f"{limit:g}s"
 
 
-def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolContext, registry: ToolRegistry,
-                  resolve_window: Callable[[], int | None]) -> None:
-    """Show the run line: host, model, provider, window, output cap, effort, vision, memory, tools."""
+def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolContext,
+                  resolve_window: Callable[[], int | None], specs: list[dict]) -> None:
+    """Show the run line: host, model, provider, window, output cap, effort,
+    vision, memory, and the number of tool specs the turn's first request sends."""
     model, provider_id = request.model, request.provider_id
     if provider_id:
         provider_label = provider_id
@@ -319,11 +320,7 @@ def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolCont
     bits.append(f"connect_timeout={_seconds(clocks.connect)}")
     bits.append(f"first_byte_timeout={_seconds(clocks.first_byte)}")
     bits.append(f"vision={'on' if context.vision_enabled else 'off'}")
-    try:
-        ntools = len(registry.openai_specs())
-    except Exception:  # noqa: BLE001 — registry internals
-        ntools = "?"
-    bits.append(f"tools={ntools}")
+    bits.append(f"tools={len(specs)}")
     console.emit_event(telemetry, "run_line", fields=bits)
 
 
@@ -721,8 +718,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         trace = (trace_override if trace_override is not None
                  else _settings.display_value({"TRACE": cfg.trace}, "TRACE") is True)
         resolve_window = functools.partial(context_window.resolve_context_window, model, provider_id, request.base_url)
-        if trace:
-            _trace_banner(telemetry, request, active_context, active_registry, resolve_window)
 
         sink = StreamSink(telemetry, turn_status, events, settings=getattr(cfg, "settings", None),
                           suppress_output=suppress_output)
@@ -738,6 +733,10 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
             context=active_context, turn_status=turn_status, registry=active_registry,
             alias=functools.partial(tool_calls.aliased_tool_specs, alias_map=alias_map), mcp_host=mcp_host,
             call_stats=call_stats, trace=trace, suppress_output=suppress_output,
+            # The run line counts the specs the first request sends: the
+            # surface after the session's loads and `/tools` change.
+            on_first_specs=(functools.partial(_trace_banner, telemetry, request, active_context, resolve_window)
+                            if trace else None),
         )
         error_tracker = tool_errors.ToolErrorTracker.from_settings(getattr(cfg, "settings", None))
 

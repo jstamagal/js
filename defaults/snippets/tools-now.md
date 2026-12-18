@@ -1,1 +1,1 @@
-<js-reminder>Tools now: {{TOOLS}}.</js-reminder>
+<js-reminder>Tools now: {{TOOLS}}.{{CHANGES}}</js-reminder>

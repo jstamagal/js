@@ -72,6 +72,8 @@ class ReplState:
     aliases: dict[str, str] = field(default_factory=dict)
     # Reminders queued for the next user message.
     pending_notes: list[str] = field(default_factory=list)
+    # The tools the model last saw, while a `/tools` note waits in pending_notes.
+    tools_seen: list[str] = field(default_factory=list)
     auto_compact: AutoCompactState = field(default_factory=AutoCompactState)
     # The files `/load` and the jsrc run are reading, innermost last.
     load_stack: list = field(default_factory=list)

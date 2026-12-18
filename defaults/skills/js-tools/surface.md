@@ -147,7 +147,7 @@ ban:
 ## Inspecting a surface
 
 - In the REPL, `/tools` prints the model's tools now; `/tools rules` prints Tool / State / Decided by rows; `/tools show NAME` prints the rendered description and parameter schema the model is sent.
-- `/tools session +NAME -NAME` (globs; `-*` none, `+*` every tool js has) changes the tools for the rest of the chat and `/tools reset` undoes it. The change rides in the same `tool_surface:` mark as `operator: {add, remove}`, so a resumed chat keeps it, and the next user message carries a `tools-now`/`tools-none` reminder.
+- `/tools session +NAME -NAME` (globs; `-*` none, `+*` every tool js has) changes the tools for the rest of the chat and `/tools reset` undoes it. The change rides in the same `tool_surface:` mark as `operator: {add, remove}`, so a resumed chat keeps it, and the next user message carries a `tools-now`/`tools-none` reminder that also names the tools removed and added since the model last saw its tools (`tools-removed`, `tools-added`).
 - `/tools edit NAME` edits `~/.js/etc/tool_descriptions/NAME.md` (seeded from the copy js reads) and the live registry reads it again.
 - `just tool-bytes [--surface shell]` prints per-tool description and schema bytes (`js/tooldiag.py`).
 

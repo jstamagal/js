@@ -1,1 +1,1 @@
-<js-reminder>You have no tools now.</js-reminder>
+<js-reminder>You have no tools now.{{CHANGES}}</js-reminder>

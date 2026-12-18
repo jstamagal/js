@@ -75,8 +75,46 @@ def chat(tmp_path, monkeypatch):
                      tool_registry=self.state.tool_registry, tool_context=ToolContext(cwd=tmp_path))
             return seen
 
+        def run_line_tools(self):
+            """The tools= count on the turn's run line, and the tools its
+            first model call is sent."""
+            sink, seen = _Sink(), []
+
+            def stream(**kwargs):
+                seen.append([tool.name for tool in kwargs["tools"] or ()])
+                return _result(text="ok")
+
+            monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+            one_turn(cfg, "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None, sink=sink),
+                     tool_registry=self.state.tool_registry, tool_context=ToolContext(cwd=tmp_path),
+                     trace_override=True)
+            [fields] = [dict(event.fields)["fields"] for event in sink.events if event.name == "run_line"]
+            [count] = [int(bit.partition("=")[2]) for bit in fields if bit.startswith("tools=")]
+            return count, seen[0]
+
     yield Chat()
     reload_descriptions()
+
+
+class _Sink:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, event):
+        self.events.append(event)
+
+
+def note_parts(note):
+    """The one-line tools note by part: "Tools now", "Removed", "Added", each a set of names."""
+    assert "\n" not in note
+    body = note.removeprefix("<js-reminder>").removesuffix("</js-reminder>")
+    if body.startswith("You have no tools now."):
+        body = "Tools now: ." + body.removeprefix("You have no tools now.")
+    parts = {}
+    for part in body.split(". "):
+        label, _, names = part.rstrip(".").partition(": ")
+        parts[label] = {name for name in names.split(", ") if name}
+    return parts
 
 
 def names_of(said, entry):
@@ -89,7 +127,9 @@ def test_minus_star_leaves_no_tools_and_tells_the_model(chat):
     assert names_of(said, msgs.TOOLS_REMOVED) == {"shell", "read", "fs_search", "tool_discovery"}
     assert names_of(said, msgs.TOOLS_ADDED) == set()
     assert chat.sent_tools() == [[]]
-    assert chat.state.pending_notes == [repl_agent_commands.tools_note([])]
+    [note] = chat.state.pending_notes
+    assert note.startswith(repl_agent_commands.tools_note([]).removesuffix("</js-reminder>"))
+    assert note_parts(note) == {"Tools now": set(), "Removed": {"shell", "read", "fs_search", "tool_discovery"}}
 
 
 def test_plus_adds_a_tool_the_agent_does_not_have(chat):
@@ -99,7 +139,8 @@ def test_plus_adds_a_tool_the_agent_does_not_have(chat):
     assert names_of(said, msgs.TOOLS_REMOVED) == set()
     sent = chat.sent_tools()[0]
     assert "generate" in sent and {"shell", "read", "fs_search"} <= set(sent)
-    assert chat.state.pending_notes == [repl_agent_commands.tools_note(sent)]
+    [note] = chat.state.pending_notes
+    assert note_parts(note) == {"Tools now": set(sent), "Added": {"generate"}}
 
 
 def test_globs_add_and_remove_what_they_match(chat):
@@ -143,8 +184,46 @@ def test_reset_returns_to_the_agents_own_tools(chat):
     assert names_of(said, msgs.TOOLS_ADDED) == {"shell", "read", "fs_search", "tool_discovery"}
     assert chat.sent_tools() == before
     assert "operator" not in memory.load_tool_surface(chat.cfg.session_file)
-    # Only the latest note reaches the model.
+    # Only the latest note reaches the model, and the model saw no turn on
+    # the changed tools: nothing is removed or added since it last saw them.
     assert chat.state.pending_notes == [repl_agent_commands.tools_note(before[0])]
+
+
+def test_the_note_names_what_was_removed_and_added(chat):
+    chat.run("/tools session -* +shell +generate")
+
+    [note] = chat.state.pending_notes
+    assert note_parts(note) == {"Tools now": {"shell", "generate"},
+                                "Removed": {"read", "fs_search", "tool_discovery"}, "Added": {"generate"}}
+    assert note.index("Removed: ") < note.index("Added: ")
+
+
+def test_the_note_counts_changes_from_what_the_model_last_saw(chat):
+    chat.run("/tools session -read")
+    chat.run("/tools session +generate")
+
+    [note] = chat.state.pending_notes
+    assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery", "generate"},
+                                "Removed": {"read"}, "Added": {"generate"}}
+    repl._take_pending_notes(chat.cfg, chat.state, {"role": "user", "content": "hi"})
+    chat.sent_tools()
+
+    chat.run("/tools session -generate")
+
+    [note] = chat.state.pending_notes
+    assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery"}, "Removed": {"generate"}}
+
+
+def test_the_run_line_counts_the_tools_the_turn_sends(chat):
+    count, sent = chat.run_line_tools()
+    assert count == len(sent) == 4
+
+    chat.run("/tools session -* +shell")
+    assert chat.run_line_tools() == (1, ["shell"])
+
+    chat.run("/tools reset")
+    count, sent = chat.run_line_tools()
+    assert count == len(sent) == 4
 
 
 def test_a_resumed_chat_has_the_changed_tools(chat):

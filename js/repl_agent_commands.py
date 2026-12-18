@@ -156,20 +156,34 @@ def _changed(state: ReplState, journal: SurfaceJournal, surface: TurnToolSurface
         if not removed and not added:
             msgs.say(msgs.TOOLS_UNCHANGED)
         return
-    _queue_tools_note(state, after)
+    _queue_tools_note(state, before, after)
 
 
-def tools_note(names: list[str]) -> str:
-    """The note the model gets at its next user message: the tools it has now."""
-    return snippets.render("tools-now", TOOLS=", ".join(names)) if names else snippets.render("tools-none")
+def tools_note(names: list[str], removed: list[str] = (), added: list[str] = ()) -> str:
+    """The note the model gets at its next user message: the tools it has
+    now, and the ones removed and added since it last saw its tools."""
+    changes = "".join(" " + snippets.render(snippet, TOOLS=", ".join(part))
+                      for snippet, part in (("tools-removed", removed), ("tools-added", added)) if part)
+    if names:
+        return snippets.render("tools-now", TOOLS=", ".join(names), CHANGES=changes)
+    return snippets.render("tools-none", CHANGES=changes)
 
 
-def _queue_tools_note(state: ReplState, names: list[str]) -> None:
-    """Queue the tools note in place of an earlier one the model has not seen."""
-    lead = snippets.render("tools-now", TOOLS="\0").partition("\0")[0]
-    none = snippets.render("tools-none")
-    state.pending_notes[:] = [note for note in state.pending_notes if not (note.startswith(lead) or note == none)]
-    repl_state.queue_note(state, tools_note(names))
+def _is_tools_note(note: str) -> bool:
+    lead = snippets.render("tools-now", TOOLS="\0", CHANGES="").partition("\0")[0]
+    none = snippets.render("tools-none", CHANGES="\0").partition("\0")[0]
+    return note.startswith(lead) or note.startswith(none)
+
+
+def _queue_tools_note(state: ReplState, before: list[str], names: list[str]) -> None:
+    """Queue the tools note in place of an earlier one the model has not
+    seen; its changes count from the tools the model last saw."""
+    if not any(_is_tools_note(note) for note in state.pending_notes):
+        state.tools_seen = list(before)
+    state.pending_notes[:] = [note for note in state.pending_notes if not _is_tools_note(note)]
+    seen = state.tools_seen
+    repl_state.queue_note(state, tools_note(
+        names, removed=[name for name in seen if name not in names], added=[name for name in names if name not in seen]))
 
 
 def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = False) -> str | None:

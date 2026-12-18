@@ -155,13 +155,15 @@ class ModelReply:
 
 class ModelCaller:
     """Makes the model calls of one turn. ``registry`` lists the tool specs
-    and ``alias`` renames them as the request sends them. Overflow rounds and
+    and ``alias`` renames them as the request sends them; ``on_first_specs``
+    gets the specs the turn's first request sends. Overflow rounds and
     the one escalated resend are counted across the turn's calls."""
 
     def __init__(self, request: ModelRequest, limits: CallLimits, *, convo: TurnConvo, budget: TurnBudget,
                  sink: StreamSink, events: TurnEvents, telemetry: Any, context: Any, turn_status: Any,
                  registry: Any, alias: Callable[[list[dict]], list[dict]], mcp_host: Any = None,
-                 call_stats: list[dict] | None = None, trace: bool = False, suppress_output: bool = False):
+                 call_stats: list[dict] | None = None, trace: bool = False, suppress_output: bool = False,
+                 on_first_specs: Callable[[list[dict]], None] | None = None):
         self._request = request
         self._limits = limits
         self._convo = convo
@@ -180,6 +182,7 @@ class ModelCaller:
         self._trace_sink = getattr(telemetry, "trace_sink", None)
         self._overflow_rounds = 0
         self._escalated = False
+        self._on_first_specs = on_first_specs
 
     async def call(self, *, phase: str) -> ModelReply | None:
         """One model call. ``phase`` names the budget check before it:
@@ -204,6 +207,9 @@ class ModelCaller:
                 if self._mcp_host is not None:
                     await self._mcp_host.before_model_call()
                 specs = self._alias(self._registry.openai_specs())
+                if self._on_first_specs is not None:
+                    on_first_specs, self._on_first_specs = self._on_first_specs, None
+                    on_first_specs(specs)
                 if not budget_checked:
                     await self._budget.fit(phase=phase, specs=specs)
                     budget_checked = True
