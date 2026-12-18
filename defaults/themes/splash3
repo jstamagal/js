@@ -13,3 +13,6 @@ fset PALETTE_13 #0a2fb9
 fset PALETTE_14 #56585c
 fset PALETTE_93 #d8dde3
 fset PALETTE_94 #56585c
+
+# Code blocks in a style that reads on a light background.
+fset CODE_STYLE default

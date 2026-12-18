@@ -19,3 +19,6 @@ fset PALETTE_14 #555555
 fset PALETTE_15 #AAAAAA
 fset PALETTE_93 #555555
 fset PALETTE_94 #555555
+
+# Code blocks in a style that reads on a dark background.
+fset CODE_STYLE github-dark

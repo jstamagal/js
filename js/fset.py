@@ -193,7 +193,8 @@ def theme_entries(name: str) -> dict[str, str]:
 
 def theme_error(name: str) -> str | None:
     """Why ``name`` cannot be THEME, or None: no such theme, or a theme
-    file with an entry that is not a palette slot's colour."""
+    file with an entry that is neither a palette slot's colour nor its
+    CODE_STYLE (the Pygments style that reads on the theme's background)."""
 
     if not name:
         return None
@@ -205,6 +206,8 @@ def theme_error(name: str) -> str | None:
                                         searched=paths.searched("themes"))
     _themes.pop(path, None)
     for entry, value in theme_entries(name).items():
+        if entry == CODE_STYLE:
+            continue
         if not _PALETTE_NAME.fullmatch(entry) or int(entry[-2:]) >= PALETTE_SIZE or not _HEX.fullmatch(value):
             return _msgs.FSET_THEME_NOT_PALETTE.said(path=str(path), name=entry)
     return None
