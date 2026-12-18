@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `/cd` keeps the chat's `/tools session` change and its loaded tools: the session file's tool surface is kept per agent, no longer per agent and directory.
   - An MCP tool added with `/tools session` comes back on resume: its server is journaled with the change and connected before it is restored.
   - `/help` lists the commands under plain headings (Settings, aliases and scripts; Model and provider; This chat; Agent, tools and skills; Subagents, jobs and windows; Directories and shell; then your aliases, command files and what the prompt takes), each group in alphabetical order. `/source` has its own row.
+  - `/tools session` names a tool as the agent's tool policy does, through the same matcher: by its name, its aliases or the name the model sees.
   - Quitting (^C twice, ^D, `exit`) while a cancelled turn still waits on a tool that nothing can interrupt (a `fetch` to a server that never answers) quits: the turn stops waiting, `*** Quitting without waiting for fetch to return.` says so, and the process exit ends the call. The turn is kept as interrupted.
 
 - **Limits that cut work short are gone; what remains says what it did.** js held turns, replies, attachments and results to caps DeepSeek's harness, opencode and pi do not have, and they got in the way.

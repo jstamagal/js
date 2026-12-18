@@ -151,15 +151,14 @@ def _matches(pattern: str, known: list[str], surface: TurnToolSurface) -> list[s
 
 def _entry_names(rule: tool_policy.Rule, known: list[str], surface: TurnToolSurface,
                  full: ToolRegistry) -> list[str]:
-    """The known tools one expanded entry names: its NAME or glob, ignoring
-    case, over each tool's name and the name the model sees; for an
-    intrinsic tag, the tools that carry it; for `mcp` or an MCP server's
+    """The known tools one expanded entry names, matched as the agent's tool
+    policy matches them (`Rule.matches`): its NAME or glob, ignoring case,
+    over each tool's name and aliases and also the name the model sees; for
+    an intrinsic tag, the tools that carry it; for `mcp` or an MCP server's
     name, the tools of it the host knows."""
-    if rule.entry.noun == "tag":
-        return [name for name in known
-                if (tool := surface.tool_for(name) or full.by_name.get(name)) is not None and rule.matches(tool)]
     host = surface.host
-    if host is not None and not rule.entry.is_glob and rule.entry.noun not in full.by_name:
+    if (host is not None and rule.entry.noun != "tag" and not rule.entry.is_glob
+            and rule.entry.noun not in full.by_name):
         servers = {server.name: server.normalized_name for server in host.config.servers}
         named = [name for name, remote in host.remote_tools.items()
                  if rule.entry.noun in (tool_policy.MCP, servers.get(remote[0]))]
@@ -167,9 +166,13 @@ def _entry_names(rule: tool_policy.Rule, known: list[str], surface: TurnToolSurf
             named += [name for name, _ in host.control_tools()]
         if named:
             return named
-    return [name for name in known
-            if fnmatch.fnmatchcase(name.lower(), rule.entry.noun)
-            or fnmatch.fnmatchcase(surface.public_name(name).lower(), rule.entry.noun)]
+    named = []
+    for name in known:
+        tool = surface.tool_for(name) or full.by_name.get(name)
+        public = surface.public_name(name)
+        if rule.matches(tool, also=(public,)) if tool is not None else rule.matches_name(name, public):
+            named.append(name)
+    return named
 
 
 def _turn_running() -> bool:

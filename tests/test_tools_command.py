@@ -495,6 +495,25 @@ def test_an_mcp_tool_added_for_the_session_comes_back_on_resume(mcp_chat):
     asyncio.run(fresh.close())
 
 
+def test_tools_session_names_a_tool_as_the_agent_policy_does(tmp_path):
+    """One grammar, one matcher: an entry names a tool by its name, its
+    aliases or the name the model sees it by."""
+    from dataclasses import replace
+
+    from js.toolkit.registry import _registry_from_tools
+
+    stock = build_default_registry()
+    aliased = replace(stock.by_name["fs_search"], aliases=("grep",))
+    full = _registry_from_tools(tuple(aliased if tool.name == "fs_search" else tool for tool in stock.tools))
+    surface = full.select(AGENT_TOOLS, warn=False).lazy_surface(tmp_path)
+    known = repl_agent_commands._known(surface, full)
+
+    for text in ("grep:ban", "GREP", "gre*:lazy"):
+        [rule] = tool_policy.expand(tool_policy.parse_text(text, "test"), tool_policy.load_tools_config(), "test")
+        assert rule.matches(aliased)
+        assert repl_agent_commands._entry_names(rule, known, surface, full) == ["fs_search"]
+
+
 def test_an_unknown_verb_is_refused(chat):
     said = chat.run("/tools +shell")
 

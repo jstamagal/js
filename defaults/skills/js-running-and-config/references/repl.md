@@ -48,7 +48,8 @@ blocked (the old `--blocking` REPL is gone).
 | `/turns`, `/cost` | Message count; calls, tokens, cost by model. |
 | `/copy [N]` | Nth-last answer to the clipboard (`COPY_COMMAND`, wl-copy, xclip). |
 | `/view [N]` | Nth-last answer opened in the editor; nothing is sent or saved. |
-| `/persona`, `/tools` | First 2048 chars of the system prompt; the resolved tool table. |
+| `/persona` | First 2048 chars of the system prompt. |
+| `/tools [verb [NAME...]]` | Bare: the verbs and the model's tools now (and each MCP server, eager or lazy). `session ENTRY...` changes this chat's tools with agent.yaml's entries, matched as the agent's tool policy matches them (name, aliases, or the name the model sees); `show NAME` prints what the model is sent; `edit NAME` edits a description; `reset` goes back to the agent's own; `rules` prints the policy table. |
 | `/skill [name [request]]`, `/skills` | List / run a skill as a turn; skill picker (`SKILLS_DISABLED`). |
 | `/jobs`, `/cancel [id]`, `/flush` | Background jobs and task handles; cancel the turn or a job; drop queued lines. |
 | `/window …` | ircII window ops (`list new agent kill kill_finished closed reopen hide show swap goto next previous back up name size keys help …`, prefix-matched). |
