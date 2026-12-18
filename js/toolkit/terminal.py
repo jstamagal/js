@@ -225,7 +225,8 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
         env = paranoid.tool_environment(context, context.shell_env_allow)
     elif not context.terminal_environment_inherit:
         env = {key: os.environ[key] for key in context.shell_env_allow if key in os.environ}
-    argv = jail.wrap([shell, "-c", command], context, cwd=workdir, env=env, extra_ro=(Path(shell),))
+    argv = jail.wrap([shell, "-c", command], context, cwd=workdir, env=env, extra_ro=(Path(shell),),
+                     tty=True)
     recordings = paths.terminal_snapshots_dir(context.chat_dir)
     recordings.mkdir(parents=True, exist_ok=True)
     safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"

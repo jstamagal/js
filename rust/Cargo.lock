@@ -624,7 +624,7 @@ dependencies = [
 [[package]]
 name = "ptyd"
 version = "0.2.0"
-source = "git+https://github.com/jstamagal/ptyd#cd24a9332696df8b0600766932c5d3bca9d6ddb1"
+source = "git+https://github.com/jstamagal/ptyd#ad7b943643aa1e0c96cca1ab8bd82671c6eaee2d"
 dependencies = [
  "anyhow",
  "fontdue",

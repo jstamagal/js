@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - The answer is text, not JSON: a status line (foreground program and pid, size, cursor, modes, why the wait ended), numbered rows (a `send` shows the rows that changed), `highlights` and `styles`.
   - `keys` takes chords only (`enter`, `ctrl-c`, `alt-x`, one character, `comma`); a word in `keys` is an error and nothing is sent: type words with `text`. `ctrl-i`, `ctrl-m` and `ctrl-[` go out as Ghostty sends them (CSI u), not as Tab, Enter and Escape.
   - Each session records an asciicast in the chat's `probes/terminal/`.
+  - Under `js -C`, ^C and ^\ in a terminal session are the program's: they used to kill the jail around it too, taking down a program that handles them (a Python REPL, vim) with `killed by SIGINT`. A program that catches ^C now goes on, or exits with its own status.
   - Building it needs Zig 0.15.2, which `just rust-build` finds or fetches once (`scripts/ghostty-zig.sh`). pexpect and pyte are no longer js dependencies (the dev group keeps them for the REPL tests and JS Mark).
 
 - **The `lsp`, `plan` and `notebook_edit` tools are gone.** Across 4,073 chats `lsp` was called twice, both times failing for want of a language server, `plan` seven times and `notebook_edit` never. Their modules, descriptions, tests, docs and skill text are deleted, and so are the stock agents' `lsp:lazy` entries and the settings only they read: `LSP_SERVERS`, `LSP_TIMEOUT`, `LSP_ENVIRONMENT_INHERIT`, `LSP_ALLOW_HOME_ROOT`, `NOTEBOOK_REQUIRE_READ` and `NOTEBOOK_CLEAR_OUTPUTS`.

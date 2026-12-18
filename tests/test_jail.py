@@ -983,6 +983,36 @@ def test_jailed_kernel_environment_follows_paranoid_mode_and_restarts_on_a_flip(
 
 
 @needs_bwrap
+def test_ctrl_c_in_a_jailed_terminal_reaches_the_program_alone(jailed):
+    """The jail's own processes share the program's process group; ^C from
+    the terminal is the program's to handle, and does not take the jail and
+    the program down with it."""
+    try:
+        terminal.terminal_session(action="start", session="t", command="python3 -q", wait_for="^>>>",
+                                  context=jailed)
+        terminal.terminal_session(action="send", session="t", text="import time; time.sleep(30)\n",
+                                  wait_ms=300, context=jailed)
+        interrupted = terminal.terminal_session(action="send", session="t", keys="ctrl-c",
+                                                wait_for="KeyboardInterrupt", context=jailed)
+        alive = terminal.terminal_session(action="send", session="t", text="print('still' + ' here')\n",
+                                          wait_for="^still here", context=jailed)
+        trapped = terminal.terminal_session(
+            action="start", session="trap",
+            command="python3 -c 'import signal,sys,time; signal.signal(2, lambda *_: sys.exit(3)); "
+                    "print(\"ready\", flush=True); time.sleep(30)'",
+            wait_for="^ready", context=jailed)
+        ended = terminal.terminal_session(action="send", session="trap", keys="ctrl-c", until="exit",
+                                          context=jailed)
+    finally:
+        terminal.close_terminal_sessions(jailed)
+
+    assert "KeyboardInterrupt" in interrupted
+    assert "still here" in alive and "ERROR" not in alive
+    assert not trapped.startswith("ERROR")
+    assert "exit 3" in ended.splitlines()[0]
+
+
+@needs_bwrap
 def test_terminal_started_under_other_paranoid_mode_is_stopped(jailed):
     jailed.paranoid_mode = "off"
     try:

@@ -72,6 +72,11 @@ NETWORK_FS = frozenset({
 # includes bwrap; bwrap would die of it and take the kernel with it. ipykernel
 # installs its own SIGINT handler around each cell, so the cell still gets it.
 _IGNORE_SIGINT = ["/bin/sh", "-c", 'trap "" INT; exec "$@"', "sh"]
+# A terminal's ^C and ^\ go to its whole foreground process group: bwrap's
+# monitor too, and its death takes the command with it (--die-with-parent).
+# The monitor ignores them; `_SOCKET_GUARD --tty` gives the command back the
+# default action before it starts, so they are the command's to handle.
+_TTY_SIGNALS_TO_COMMAND = ["/bin/sh", "-c", 'trap "" INT QUIT; exec "$@"', "sh"]
 
 # Sockets of root daemons that run, for whoever connects, a container or a VM
 # outside the jail: root on the host. No jailed command may connect to one,
@@ -100,8 +105,11 @@ DAEMON_SOCKETS = (
 # Sockets a jailed process makes stay reachable inside its own domain.
 # Where the kernel lacks either, the command does not run.
 _SOCKET_GUARD = """\
-import ctypes, os, stat, struct, sys
+import ctypes, os, signal, stat, struct, sys
 args = sys.argv[1:]
+tty = args[:1] == ["--tty"]
+if tty:
+    args = args[1:]
 cut, end = args.index("--allow"), args.index("--")
 deny, allow, argv = set(args[:cut]), args[cut + 1:end], args[end + 1:]
 c = ctypes.CDLL(None, use_errno=True)
@@ -149,6 +157,9 @@ grant("/", REFER)
 if c.prctl(38, L(1), L(0), L(0), L(0)) or c.syscall(L(446), L(ruleset), L(0)):
     fail("landlock_restrict_self")
 os.close(ruleset)
+if tty:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGQUIT, signal.SIG_DFL)
 try:
     os.execvp(argv[0], argv)
 except OSError as exc:
@@ -755,7 +766,7 @@ class Jail:
     def argv(self, argv: list[str], *, cwd: Path | str | None = None, env_path: str = "",
              setting: object = (), extra_ro: tuple[Path, ...] = (),
              extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-             hide: object = None, view: str = "full") -> list[str]:
+             tty: bool = False, hide: object = None, view: str = "full") -> list[str]:
         """``argv`` wrapped to run in the jail, whose / is ``view``
         (`JAIL_ROOT`: `full` or `system`, `_root_args`).
 
@@ -764,7 +775,9 @@ class Jail:
         more paths for this one command (the kernel's interpreter, its sockets).
         Each ``hide`` path (`JAIL_HIDE`) a bind would show is mounted empty
         over it; what js binds inside one is bound again on top. The command
-        runs under `_SOCKET_GUARD`, on js's own interpreter."""
+        runs under `_SOCKET_GUARD`, on js's own interpreter. With ``tty`` it
+        runs on a terminal: ^C and ^\\ are the command's, not the jail's
+        (`_TTY_SIGNALS_TO_COMMAND`)."""
         extra_ro = (*extra_ro, Path(sys.executable), Path(sys.prefix), Path(sys.base_prefix))
         hidden = hidden_roots()
         home = paths.user_home()
@@ -839,9 +852,10 @@ class Jail:
             out += ["--remount-ro", "/"]
         if cwd is not None:
             out += ["--chdir", str(cwd)]
-        prefix = _IGNORE_SIGINT if ignore_sigint else []
+        prefix = _IGNORE_SIGINT if ignore_sigint else _TTY_SIGNALS_TO_COMMAND if tty else []
         deny, allow = self._socket_paths(setting, extra_rw)
-        guard = [sys.executable, "-I", "-S", "-c", _SOCKET_GUARD, *deny, "--allow", *allow]
+        guard = [sys.executable, "-I", "-S", "-c", _SOCKET_GUARD, *(["--tty"] if tty else []),
+                 *deny, "--allow", *allow]
         return [*prefix, *out, "--", *guard, "--", *argv]
 
     def _socket_paths(self, setting: object, extra_rw: tuple[Path, ...]) -> tuple[list[str], list[str]]:
@@ -1164,14 +1178,15 @@ def scratch_dir() -> Path:
 def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
          env: dict[str, str] | None = None, extra_ro: tuple[Path, ...] = (),
          extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-         map_env: bool = True) -> list[str]:
+         tty: bool = False, map_env: bool = True) -> list[str]:
     """``argv`` to run in the jail when there is one, else ``argv`` itself.
     ``env`` is the environment the command gets; its PATH decides which PATH
     directories are bound back, and under a jail it is given the context's
     `JAIL_ENV` variables. ``context`` is the ToolContext whose `JAIL_BIND`,
     `JAIL_HIDE` and `JAIL_ENV` apply, and whose `JAIL_ROOT` and model decide
     the root view (`root_view`). Callers with a resolved environment
-    snapshot pass ``map_env=False``."""
+    snapshot pass ``map_env=False``; a command on a terminal passes
+    ``tty=True`` (`Jail.argv`)."""
     jail = active()
     if jail is None:
         return list(argv)
@@ -1181,7 +1196,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     path_value = (env if env is not None else os.environ).get("PATH", "")
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),
-                     extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint,
+                     extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint, tty=tty,
                      hide=getattr(context, "jail_hide", None), view=root_view(context))
 
 
