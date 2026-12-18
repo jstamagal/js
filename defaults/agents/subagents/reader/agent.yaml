@@ -5,3 +5,4 @@ reasoning: xhigh
 tools:
   - read:eager
   - fs_search:eager
+  - jev:eager
