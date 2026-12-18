@@ -57,6 +57,8 @@ def tool_env(work: Path):
     from js.toolkit import jev, web_search
 
     jev._client = standins.JevClient
+    # grok_search goes through the saved cpa login; the bench home has none.
+    web_search._grok_route = lambda context: (f"http://127.0.0.1:{port}", "jsmark-standin-key", "")
     # browse hands obscura a fixed settle window (a constant, not a setting);
     # timed as written every browse case would measure that sleep.
     web_search._BROWSE_SETTLE_SECONDS = 0

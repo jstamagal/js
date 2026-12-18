@@ -550,6 +550,14 @@ def web_cases(env: Env) -> list[ToolCase]:
         ToolCase("tavily_search", "query", lambda e: [("tavily_search", {"query": "jsmark"})], contains="jsmark hit 0"),
         ToolCase("tavily_search", "max-results", lambda e: [("tavily_search", {"query": "jsmark", "max_results": 20})],
                  contains="jsmark hit 19"),
+        ToolCase("grok_search", "question", lambda e: [("grok_search", {"question": "jsmark"})],
+                 contains="jsmark grok answer"),
+        ToolCase("grok_search", "domains-no-x", lambda e: [("grok_search", {
+            "question": "jsmark", "allowed_domains": ["example.com"], "x_search": False})],
+                 contains='"allowed_domains": ["example.com"]', absent="x_search"),
+        ToolCase("grok_search", "excluded-domains", lambda e: [("grok_search", {
+            "question": "jsmark", "excluded_domains": ["example.org"]})],
+                 contains=('"excluded_domains": ["example.org"]', "x_search")),
         ToolCase("exa_search", "query", lambda e: [("exa_search", {"query": "jsmark"})], contains="jsmark hit 0"),
         ToolCase("exa_search", "num-text-chars", lambda e: [("exa_search", {"query": "jsmark", "num": 30,
                                                                             "text_chars": 300})],

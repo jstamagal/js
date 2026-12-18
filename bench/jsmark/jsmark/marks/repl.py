@@ -837,8 +837,12 @@ def window_cases(sf: dict) -> list[ReplCase]:
     }
     for op, run in splits.items():
         out.append(ReplCase("window-splits", op, run, covers={"op": [op]}))
-    out.append(ReplCase("window-splits", "key-hide", lambda s: (_two_filled(s), s.key(W + "h", c))[1],
+    # a marker first, as for key-list: without it the check holds before the key goes
+    out.append(ReplCase("window-splits", "key-hide", lambda s: (_two_filled(s), s.marker(), s.key(W + "h", c))[2],
                         covers={"action": ["window_hide"]}))
+    out.append(ReplCase("window-splits", "key-focus-next",
+                        lambda s: (_two_filled(s), s.marker(), s.key(W + "w", c))[2],
+                        covers={"action": ["window_focus_next"]}))
     out += [
         ReplCase("window-list", "list", lambda s: (with_two(s), s.line("/window list", c))[1], covers={"op": ["list"]}),
         ReplCase("window-list", "key-list", lambda s: (with_two(s), s.marker(), s.key(W + "l", c))[2],
@@ -852,6 +856,7 @@ def window_cases(sf: dict) -> list[ReplCase]:
                  covers={"op": ["number"]}),
         ReplCase("window-list", "move", lambda s: (_two_filled(s), s.line("/window move 1", c))[1], covers={"op": ["move"]}),
         ReplCase("window-list", "help", lambda s: s.line("/window help", c), covers={"op": ["help"]}),
+        L("window-list", "model", "/window model fake", c, covers={"op": ["model"]}),
         ReplCase("window-list", "overview-32", lambda s: (_windows(s, 32), s.line("/window list", c))[1], samples=2),
         ReplCase("many-windows", "list-100", lambda s: (_windows(s, 100), s.line("/window list", c))[1], samples=2),
         ReplCase("many-windows", "switch-100", lambda s: (_windows(s, 100), s.line("/window refnum 99", on_window(99)))[1],

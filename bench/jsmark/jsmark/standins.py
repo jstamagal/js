@@ -90,6 +90,13 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"answer": "jsmark answer",           # tavily
                                                "results": _hits(int(body.get("max_results", 8)), "url", "content")}).encode(),
                               "application/json")
+        if path == "/v1/responses":                                   # grok_search, through the cpa login
+            body = json.loads(sent or b"{}")
+            tools = " ".join(json.dumps(tool, sort_keys=True) for tool in body.get("tools") or [])
+            return self._send(200, json.dumps({"status": "completed", "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": f"jsmark grok answer; tools: {tools}",
+                 "annotations": [{"url": "https://example.com/jsmark"}]}]}],
+                "usage": {"num_server_side_tools_used": 1}}).encode(), "application/json")
         if path == "/api/v1/search":                                  # context7 search
             query = urllib.parse.parse_qs(url.query).get("query", [""])[0]
             if query == "nothing-at-all":
