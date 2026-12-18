@@ -109,7 +109,7 @@ def _sample(env: Env, case: ToolCase, state: dict) -> tuple[float, str]:
            for i, (name, args) in enumerate(calls)]
     registry = state["registry"]
     dispatch_registry = registry.dispatch_registry() if hasattr(registry, "dispatch_registry") else registry
-    pcs, _stats = js.tool_calls.normalize_tool_call_batch(pcs, dispatch_registry, 64, ctx)
+    pcs, _stats = js.tool_calls.normalize_tool_call_batch(pcs, dispatch_registry, ctx)
     tracker = js.tool_errors.ToolErrorTracker()
 
     async def run():
@@ -117,7 +117,8 @@ def _sample(env: Env, case: ToolCase, state: dict) -> tuple[float, str]:
             pcs, state["telemetry"], env.cfg.max_tool_result_bytes, False, tracker, dispatch_registry, ctx,
             env.loop)
         return js.result_caps.cap_batch_results([r for _, _, r in records],
-                                                getattr(env.cfg, "max_tool_results_per_turn_bytes", 0)), records
+                                                getattr(env.cfg, "max_tool_results_per_turn_bytes", 0),
+                                                context=ctx), records
 
     started = time.perf_counter_ns()
     results, records = env.loop.run_until_complete(run())

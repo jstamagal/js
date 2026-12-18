@@ -31,15 +31,15 @@ Paths below are relative to the js checkout. Line numbers drift, but names don't
 | 4 | Narrow the registry (`tool_ceiling`, alias profile), build `TurnConvo`, start an MCP host if the turn owns one, then `runnable` and `lazy_surface` | `run_turn_async` |
 | 5 | Copy this turn's settings onto the ToolContext | `runtime._prepare_turn_context` → `turn_settings.install` |
 | 6 | `turn_start` event; run line when TRACE is on; inside the `try`, restore the saved lazy tool surface | `TurnEvents.start`, `runtime._trace_banner`, `turn_surface.SurfaceJournal.restore` |
-| 7 | Loop `for iteration in range(cfg.max_tool_iterations)` (`TURN_ROUNDS_MAX`, default 500) | `run_turn_async` |
+| 7 | Loop `while True`: the turn ends when the model stops, never on a count | `run_turn_async` |
 | 8 | Model call: budget check (compaction), stream, retries, overflow / cap / reasoning / image recovery | `turn_call.ModelCaller.call`, `turn_budget.TurnBudget.fit` |
 | 9 | Record the assistant message: drop cut-off tool args, normalize the batch, append to history + SDK convo, `response` event | `runtime._record_assistant`, `tool_calls.normalize_tool_call_batch` |
 | 10 | No tool calls: a cap-cut reply gets a resume nudge (`OUTPUT_RESUMES_MAX`), else `turn_end` `stop` / `incomplete` | `runtime._send_resume_nudge` |
 | 11 | `tool_call` event per call (hooks may refuse/rewrite), then `approve` per call | `runtime._record_tool_results` |
 | 12 | Run the batch | `turn_dispatch.dispatch_batch` |
-| 13 | Cap results per batch, narrow read coverage, `tool_result` events, append all results in one go | `_record_tool_results` (its `finally`) |
+| 13 | Cap results per batch (a clipped one spills to a file), narrow read coverage, add the repeat-call reminder, `tool_result` events, append all results in one go | `_record_tool_results` (its `finally`), `tool_calls.RepeatedCalls` |
 | 14 | `checkpoint()` off the loop (saves the session mid-turn) | `run_turn_async` |
-| 15 | Repeated-error steer / end; then take a steer message at this tool boundary | `tool_errors.ToolErrorTracker`, `runtime._take_steer` |
+| 15 | Repeated-error steer; then take a steer message at this tool boundary | `tool_errors.ToolErrorTracker`, `runtime._take_steer` |
 | 16 | `finally`: close streams, reset context vars and turn status, close an MCP host the turn owns | `run_turn_async` |
 
 Full step-by-step with every branch: [references/turn-walkthrough.md](references/turn-walkthrough.md).
@@ -47,17 +47,17 @@ Full step-by-step with every branch: [references/turn-walkthrough.md](references
 ### How a turn ends (`turn_end` reason)
 
 `stop` · `incomplete` (cap or filter, no runnable calls, nudges spent) ·
-`max_iterations` (`TURN_ROUNDS_MAX` rounds) · `retry_budget_exhausted`
-(`ModelCaller.call` returned None) · `tool_error_limit` (same tool error after
-the steer) · `error` (provider error or exception, propagates) · `cancelled`
-(CancelledError / KeyboardInterrupt, propagates). Once the loop's `try`
+`retry_budget_exhausted` (`ModelCaller.call` returned None) · `error`
+(provider error or exception, propagates) · `cancelled` (CancelledError /
+KeyboardInterrupt, propagates). No count of rounds, calls or repeated errors
+ends a turn. Once the loop's `try`
 is entered, every `turn_start` gets exactly one `turn_end`. A failure in the
 few setup lines between `turn_start` and the `try` (run line, `CallLimits`,
 `ToolErrorTracker`) leaves `turn_start` unpaired.
 
-`TURN_ROUNDS_MAX` counts **loop rounds**, not HTTP requests. One round can
-send several requests (retries, overflow resends, one escalated resend), and a
-resume nudge uses up a round.
+A call made the same (tool and arguments, key order aside) 3, 5 and 8 times in
+a row across the turn's replies gets `repeated-tool-call` after its result; it
+always runs.
 
 ## Tool dispatch in one screen
 
@@ -65,8 +65,8 @@ resume nudge uses up a round.
    repair the JSON (`tool_args.repair_jsonish`), coerce stringified values to the
    schema (`coerce_to_schema`), drop undeclared `_`-keys, **drop exact
    duplicates** (same tool + same arguments), then check for unknown tools,
-   validate against the schema and apply tools.yaml argument bans, then cap at
-   `REPLY_TOOL_CALLS_MAX` (50), make duplicate ids unique. Invalid calls stay
+   validate against the schema and apply tools.yaml argument bans, then make
+   duplicate ids unique. Every distinct call runs; there is no per-reply cap. Invalid calls stay
    in the batch with `validation_error` set. The model reads that error as the
    call's result.
 2. Authorization is frozen to `registry.dispatch_registry()`, the surface that
@@ -171,7 +171,8 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 | Which calls count as read-only | the tool's `read_only=` / `read_only_when=` in `js/toolkit/*.py` |
 | Batch normalization, dedup, alias profiles | `js/tool_calls.py` |
 | JSON repair, string-to-type coercion, schema errors | `js/tool_args.py` |
-| Same-error counting and the `<retry>` note | `js/tool_errors.py` |
+| Same-error counting and its steer | `js/tool_errors.py` |
+| Repeated identical calls and their reminder | `js/tool_calls.py` `RepeatedCalls` |
 | Per-result / per-batch result caps | `js/result_caps.py` (`cap_result`, `cap_batch_results`) |
 | A setting the turn or a tool reads | `js/turn_settings.py` `TURN_SETTINGS` (+ `js/settings.py`, `defaults/jsrc`) |
 | How a run picks model, prompt and registry | `js/run_assembly.py` `settle` |

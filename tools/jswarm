@@ -171,8 +171,6 @@ def new_spec(args: argparse.Namespace, task: str, work: Path, chat: Path) -> dic
         if not sep:
             raise SystemExit(f"jswarm: --extra wants KEY=VALUE, not {item!r}")
         opts[key.strip()] = value
-    if args.max_turns:
-        opts["TURN_ROUNDS_MAX"] = str(args.max_turns)
     seats = chat / "seats"
     seats.mkdir(exist_ok=True)
     agents = []
@@ -544,7 +542,6 @@ def main() -> int:
                     help="endpoint, as js -u; repeat to mix, and mixes with -m")
     ap.add_argument("-r", "--reasoning", help="effort word, as js -r")
     ap.add_argument("--extra", action="append", default=[], metavar="KEY=VALUE", help="a js setting, as js --extra")
-    ap.add_argument("--max-turns", type=int, metavar="N", help="most model calls one turn makes, as js --max-turns")
     ap.add_argument("--slots", type=int, metavar="N", help="at most N agents mid-turn at once (0: no cap)")
     ap.add_argument("-t", "--minutes", type=float, metavar="M", help="stop the swarm after M minutes")
     ap.add_argument("-d", "--debug", action="store_true", help="show every tool call, whole messages, and stderr")

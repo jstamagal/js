@@ -38,7 +38,7 @@ def _run(tmp_path, monkeypatch, steps, *, context=None, between=None, **cfg_chan
         return next(results)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
-    cfg = replace(_cfg(tmp_path), max_tool_iterations=len(steps) + 2, **cfg_changes)
+    cfg = replace(_cfg(tmp_path), **cfg_changes)
     asyncio.run(runtime.run_turn_async(cfg, "system", messages, runtime.Telemetry(None),
                                        tool_registry=build_default_registry(), tool_context=context,
                                        suppress_output=True))

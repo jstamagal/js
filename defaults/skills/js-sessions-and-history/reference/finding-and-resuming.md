@@ -99,7 +99,7 @@ saved. Resume unavailable.`
   (`defaultagent`); a run of `defaultagent` under a jsrc that sets another
   `DEFAULT_AGENT` gets no `--agent`, and resuming from the line would switch
   agents.
-- **Not** carried: `-C`, `--extra`, `--preset`, `--max-out`, `--max-turns`,
+- **Not** carried: `-C`, `--extra`, `--preset`, `--max-out`,
   `--template-kwargs`, `-f`, `--debug*`, `--json*`. Add `-C` yourself when
   resuming a jailed run.
 - The REPL prints `Resume: js [--agent A] [--model M] [--home] [--isolate] --session NAME`

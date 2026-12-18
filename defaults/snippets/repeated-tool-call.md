@@ -1,0 +1,1 @@
+<js-reminder>You have made this same {{TOOL}} call, with the same arguments, {{COUNT}} times in a row. If its result is not what you need, asking again will not change it: change the arguments or the approach.</js-reminder>

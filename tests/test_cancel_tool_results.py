@@ -105,11 +105,12 @@ def test_cancel_retains_completed_fan_out_and_sync_results_with_batch_cap(tmp_pa
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: _result(
         ("f1", "fan", '{"n":1}'), ("f2", "fan", '{"n":2}'), ("l1", "leaf", '{}')))
     cfg = replace(_cfg(tmp_path), max_tool_results_per_turn_bytes=300)
+    context = ToolContext(cwd=tmp_path)
 
     async def run():
         job = asyncio.create_task(runtime.run_turn_async(
             cfg, "system", messages, runtime.Telemetry(None),
-            tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True))
+            tool_registry=registry, tool_context=context, suppress_output=True))
         while not entered.is_set():
             if job.done():
                 await job
@@ -126,7 +127,8 @@ def test_cancel_retains_completed_fan_out_and_sync_results_with_batch_cap(tmp_pa
     asyncio.run(run())
     answered = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
     assert list(answered) == ["f1", "l1"]
-    assert list(answered.values()) == result_caps.cap_batch_results(["F" * 1000, "L" * 1000], 300)
+    # What the batch cap clipped is in the turn's tool-results files.
+    assert list(answered.values()) == result_caps.cap_batch_results(["F" * 1000, "L" * 1000], 300, context=context)
     healed = memory.balance_orphaned_tool_calls(messages)
     assert next(m["content"] for m in healed if m.get("tool_call_id") == "f2") == (
         "ERROR: tool result was not recorded (session interrupted)"

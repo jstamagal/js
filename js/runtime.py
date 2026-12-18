@@ -54,10 +54,7 @@ from .mcp import host as mcp_hosts
 from .reasoning_display import ReasoningDisplay
 from .sampling import Sampling
 from .toolkit import policy as tool_policy
-from .toolkit.core import (
-    Output,
-    ToolContext,
-)
+from .toolkit.core import ToolContext
 from .toolkit.registry import ToolRegistry, registry_for_roots, stock_registry
 from .turn_budget import TurnBudget, TurnConvo, last_user_message_index as _last_user_message_index
 from .turn_call import (
@@ -372,18 +369,9 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
     # newly loaded tool is callable only after its schema is emitted on
     # the next model iteration.
     dispatch_registry = registry.dispatch_registry()
-    batch_diagnostic_suffix = ""
     if pending_calls:
         pending_calls, batch_stats = tool_calls.normalize_tool_call_batch(
-            pending_calls,
-            dispatch_registry,
-            getattr(
-                cfg,
-                "max_tool_calls_per_message",
-                _settings.default_value("REPLY_TOOL_CALLS_MAX"),
-            ),
-            context,
-        )
+            pending_calls, dispatch_registry, context)
         for received, tool in batch_stats.repaired:
             telemetry.event("tool_name_repaired", received=received, tool=tool)
         telemetry.event(
@@ -392,22 +380,11 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
             retained=batch_stats.retained,
             duplicate=batch_stats.duplicate,
             invalid=batch_stats.invalid,
-            capped=batch_stats.capped,
         )
-        if batch_stats.capped:
-            diagnostic = (
-                f'Tool-call batch limit reached: retained {batch_stats.retained} distinct calls and rejected {batch_stats.capped} beyond REPLY_TOOL_CALLS_MAX.'
-            )
-            batch_diagnostic_suffix = ("\n\n" if text else "") + diagnostic
-            text += batch_diagnostic_suffix
 
     assistant_message = assistant_message_override or result.assistant_message
     if result.tool_calls:
-        assistant_message = tool_calls.assistant_message_with_tool_calls(
-            assistant_message,
-            pending_calls,
-            diagnostic_suffix=batch_diagnostic_suffix,
-        )
+        assistant_message = tool_calls.assistant_message_with_tool_calls(assistant_message, pending_calls)
         text = assistant_message.text
     record, assistant_message = history_record.assistant_record(
         assistant_message,
@@ -462,7 +439,8 @@ def _send_resume_nudge(convo: TurnConvo, *, n: int, limit: int,
 async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], *, cfg: Config, trace: bool,
                                messages: list[dict], convo: TurnConvo, registry: ToolRegistry,
                                dispatch_registry: ToolRegistry, context: ToolContext,
-                               error_tracker: tool_errors.ToolErrorTracker, telemetry: Telemetry,
+                               error_tracker: tool_errors.ToolErrorTracker,
+                               repeats: tool_calls.RepeatedCalls, telemetry: Telemetry,
                                events: TurnEvents) -> list[tuple[tool_calls.PendingToolCall, dict, Any]]:
     """Run the batch and append its results to the history and the convo.
     Returns the (call, arguments, result) records of the calls that ran.
@@ -527,17 +505,16 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         capped = result_caps.cap_batch_results(
             [r for _, _, r in dispatch_records],
             getattr(cfg, "max_tool_results_per_turn_bytes", 0),
+            context=context,
         )
         reconciled: list[tuple[tool_calls.PendingToolCall, dict, Any]] = []
         for (pc, args, old_result), new_result in zip(dispatch_records, capped, strict=True):
-            turn_dispatch.reconcile_read_delivery(
-                tool_calls.canonical_tool_call_name(pc.name, registry),
-                args,
-                old_result,
-                new_result,
-                context,
-                pc.id,
-            )
+            name = tool_calls.canonical_tool_call_name(pc.name, registry)
+            turn_dispatch.reconcile_read_delivery(name, args, old_result, new_result, context, pc.id)
+            # Told after the caps, so no cut takes it away.
+            if (reminder := repeats.reminder(name, pc.arguments())) is not None:
+                new_result = tool_calls.with_reminder(new_result, reminder)
+                telemetry.event("tool_call_repeated", tool=name, call_id=pc.id, repeats=repeats.count)
             reconciled.append((pc, args, new_result))
         dispatch_records = reconciled
         context.reads.settle()
@@ -567,25 +544,6 @@ def _steer_off_repeated_errors(due: list[tuple[str, int]], *, convo: TurnConvo,
     convo.append(message_times.note_time(message))
     for name, count in due:
         telemetry.event("tool_error_steered", tool=name, repeats=count)
-
-
-def _record_tool_error_limit(name: str, dispatch_records: list[tuple[tool_calls.PendingToolCall, dict, Any]], *,
-                             registry: ToolRegistry, convo: TurnConvo, events: TurnEvents) -> None:
-    """End the turn on an assistant message naming ``name``, the tool that
-    repeated its error after being told to stop, and its last error."""
-    last_error = next(
-        (result_value
-         for pc, _, result_value in reversed(dispatch_records)
-         if tool_calls.canonical_tool_call_name(pc.name, registry) == name
-         and isinstance(result_value, str) and not isinstance(result_value, Output)
-         and result_value.startswith("ERROR")),
-        "",
-    )
-    failure = f'ERROR: tool retry limit reached: {name} repeated the same error after being told to stop retrying it\n{last_error}'
-    convo.append(message_times.note_time({"role": "assistant", "content": failure}),
-                 message=ai.messages.Message(role="assistant", parts=[ai.types.messages.TextPart(text=failure)]))
-    events.emit("error", error=failure, retryable=False)
-    events.end("tool_error_limit")
 
 
 async def _take_steer(steer: Callable[[], dict | None | Awaitable[dict | None]], convo: TurnConvo,
@@ -741,6 +699,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
                             if trace else None),
         )
         error_tracker = tool_errors.ToolErrorTracker.from_settings(getattr(cfg, "settings", None))
+        repeats = tool_calls.RepeatedCalls()
 
         output_token = output.set_sink(output.sink_of(telemetry))
         net_role_token = stream_transport.set_role(
@@ -767,7 +726,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         _note_user_skill(messages, active_registry)
         durable_side_effects_started = False
         resumes_sent = 0
-        for iteration in range(cfg.max_tool_iterations):
+        while True:
             reply = await caller.call(phase="midturn" if durable_side_effects_started else "preflight")
             if reply is None:
                 stream_transport.report_held_failure()
@@ -783,7 +742,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
             resuming = (
                 not pending_calls
                 and resumes_sent < limits.max_output_resumes
-                and iteration + 1 < cfg.max_tool_iterations
                 and cut_off_by_cap(incomplete_reason, [])
             )
             if incomplete_reason and not suppress_output and not resuming:
@@ -800,26 +758,18 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
                 else:
                     events.end("stop")
                 return
-            dispatch_records = await _record_tool_results(
+            await _record_tool_results(
                 pending_calls, cfg=cfg, trace=trace, messages=messages, convo=convo,
                 registry=active_registry, dispatch_registry=dispatch_registry, context=active_context,
-                error_tracker=error_tracker, telemetry=telemetry, events=events,
+                error_tracker=error_tracker, repeats=repeats, telemetry=telemetry, events=events,
             )
             if checkpoint is not None:
                 await asyncio.to_thread(checkpoint)
-            exhausted = error_tracker.exhausted()
-            if exhausted is not None:
-                _record_tool_error_limit(exhausted, dispatch_records, registry=active_registry,
-                                         convo=convo, events=events)
-                return
             due = error_tracker.steer_due()
             if due:
                 _steer_off_repeated_errors(due, convo=convo, telemetry=telemetry)
-            if steer is not None and iteration + 1 < cfg.max_tool_iterations:
+            if steer is not None:
                 await _take_steer(steer, convo, telemetry, suppress_output)
-
-        _notice(telemetry, msgs.MAX_ITERATIONS, limit=cfg.max_tool_iterations)
-        events.end("max_iterations")
     except BaseException as _turn_exc:  # noqa: BLE001
         if turn_approval is not None:
             turn_approval.cancel()

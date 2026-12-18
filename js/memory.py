@@ -1022,11 +1022,17 @@ def record_turn_mode(memory_file: Path, mode: str) -> str | None:
     A `turn_mode:` mark is appended only when the mode changes, so the newest
     one is always the mode of the last turn. A session with no mark yet reports
     no change."""
-    previous = _last_mark_payload(memory_file, _TURN_MODE_MARK) or None
+    previous = last_turn_mode(memory_file)
     if previous == mode:
         return None
     append_mark(memory_file, _TURN_MODE_MARK + mode)
     return previous
+
+
+def last_turn_mode(memory_file: Path) -> str | None:
+    """The mode the session's last turn ran in: the newest `turn_mode:` mark,
+    or None when no turn has recorded one."""
+    return _last_mark_payload(memory_file, _TURN_MODE_MARK) or None
 
 
 def first_turn_mode(memory_file: Path) -> str | None:

@@ -110,7 +110,7 @@ pi retries once. Codex does not recover inside a normal turn.
 - **Chars-per-token calibrated against the provider's real count,** invalidated by a fingerprint of the message prefix. The others use a fixed 4.
 - **A forensic record for every compaction attempt** (`compaction_flight.py`): inputs, request, response, commit, and the traceback if it failed.
 - **Per-model tool aliases** that also rewrite the backticked names inside descriptions.
-- **Tool-call batches are cleaned before dispatch:** made canonical, deduplicated, validated and capped at 50.
+- **Tool-call batches are cleaned before dispatch:** made canonical, deduplicated and validated.
 - **Read coverage is tracked by line range,** which is finer than Claude Code's per-file mtime.
 - **One discovery catalog for tools, skills and MCP servers,** paged by bytes.
 - **An MCP host that opens no connection until a scoped discovery,** so adding servers never grows the schema.

@@ -163,14 +163,6 @@ PARANOID_MODE
 EXTRA_PARAMS
     Free-form extra params passed through to the provider SDK.
 
-TURN_ROUNDS_MAX
-    Most model calls one turn makes; at this many the turn stops, and the
-    next message picks up from there. Also --max-turns.
-
-REPLY_TOOL_CALLS_MAX
-    Maximum distinct tool calls accepted from one assistant message;
-    duplicates are collapsed before this ceiling is applied.
-
 SHELL_OUTPUT_MAX
     Shell output shown per call, stdout and stderr together. Past it, the
     head and tail are shown and the whole stream is written to a file.
@@ -231,7 +223,8 @@ READ_BYTES_MAX
 
 PARALLEL_RESULTS_MAX
     Aggregate cap on the text of all tool results returned by one batch of
-    parallel calls; the largest results are clipped first. Images and audio
+    parallel calls; the largest results are clipped first, and a clipped
+    result's whole text goes to a file its preview names. Images and audio
     do not count. 0 = unlimited.
 
 SUBAGENT_DEPTH_MAX
@@ -250,11 +243,6 @@ SUBAGENT_TREE_MAX
     workers and every subagent below them. The main agent's own call is
     never refused; its workers count, and what they leave is what all of
     them may start between them. 0 = no cap.
-
-SUBAGENT_CHILDREN_MAX
-    Most subagents one subagent starts over its run, all its task calls
-    together; the main agent is held by SUBAGENT_TREE_MAX only. A call
-    asking for more than is left is refused. 0 = no cap.
 
 SUBAGENT_WAKE
     on: a background task that finishes while the REPL's main agent is idle
@@ -479,17 +467,13 @@ COMPACTION_REATTACH_FILE_TOKENS_MAX
 COMPACTION_CHARS_PER_TOKEN
     Fallback/self-calibrating character-to-token estimate.
 
-ATTACHMENT_CONTEXT_MAX
-    Share, 0 to 1, of the context left before compaction starts that the files
-    attached to one message may fill together; the rest is left for the
-    turn's tool calls. Oversized REPL @files are referenced by path and size.
-    Images still use vision. Headless text within ATTACHMENT_INLINE_MAX
-    is cut to fit.
-
 ATTACHMENT_INLINE_MAX
     Bytes per disk text file. Larger files are referenced by path and size
     so the model can read the parts it needs. 0 references any nonempty
-    disk text file. References leave room for other attachments.
+    disk text file. A file within it goes whole when it fits in what the
+    request has left: the context window less the reply reserve, the
+    headroom and the chat. One that does not fit is cut there, and js says
+    so with the numbers. An attachment never sets off a compaction.
 
 COMPACTION_EXTERNAL_MODEL
     Model used to write the compaction summary; 'same' = active model.
@@ -682,7 +666,7 @@ SIGNED_REASONING_RECOVERY
 
 TOOL_ERRORS_MAX
     Times one tool may repeat the same error in a row before the model is
-    told to stop retrying it; one more repeat ends the turn.
+    told to stop retrying it. The turn goes on either way.
 
 LOOP_ATTEMPTS_MULTIPLIER
     --loop with a count gives up after count times this many attempts.

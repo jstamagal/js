@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import clipimage, context_window, imagefit, media, messages as msgs
+from . import clipimage, context_budget, context_window, imagefit, media, messages as msgs
 from .config import Config
 from .toolkit.fs import detect_visual_mime
 
@@ -171,8 +171,7 @@ def build_user_message(
     cwd: Path | None = None,
     stdin_attachment: bytes | None = None,
     missing_ok: bool = False,
-    room_bytes: int | None = None,
-    reference_oversized: bool = False,
+    room: context_window.AttachmentRoom | None = None,
 ) -> dict:
     """Build one user message with optional file attachments.
 
@@ -180,15 +179,16 @@ def build_user_message(
     ``media``; the model gets it after the text. The same message is what the
     model gets on every turn and what the session keeps. With
     ``missing_ok`` a file that does not exist becomes a note in the text, not
-    an error. The text attachments share ``room_bytes``, by default the room
-    `context_window.attachment_room_bytes` gives a fresh context; one past it
-    is cut there. Text files above ``ATTACHMENT_INLINE_MAX`` become path
-    references. With ``reference_oversized``, a non-image disk file past
-    the remaining room also becomes a reference.
+    an error. The message fills at most ``room``, by default the room
+    `context_window.attachment_room` gives a fresh context: a text file that
+    fits goes whole, one past the room left is cut there and the operator is
+    told. Text files above ``ATTACHMENT_INLINE_MAX`` become path references.
     """
 
     paths = list(attachments or [])
-    room = context_window.attachment_room_bytes(cfg) if room_bytes is None else max(0, room_bytes)
+    room = context_window.attachment_room(cfg) if room is None else room
+    left = room.tokens - context_budget.estimate_message_tokens(
+        {"role": "user", "content": prompt}, chars_per_token=room.chars_per_token)
     text_blocks: list[str] = []
     file_parts: list[dict] = []
     if prompt:
@@ -201,10 +201,10 @@ def build_user_message(
             cwd=cwd,
             stdin_attachment=stdin_attachment if raw_path == "-" else None,
             missing_ok=missing_ok,
-            cap=room,
-            reference_oversized=reference_oversized,
+            # Less the token of the blank line that joins it to the text before.
+            room=_Room(room, max(0, left - 1)),
         )
-        room = max(0, room - prepared.text_bytes)
+        left -= prepared.tokens + 1
         text_blocks.append(prepared.text)
         if prepared.file_part is not None:
             file_parts.append(prepared.file_part)
@@ -219,11 +219,26 @@ def build_user_message(
 
 
 @dataclass(frozen=True)
+class _Room:
+    """The tokens ``left`` for one attachment in the message's ``whole`` room."""
+
+    whole: context_window.AttachmentRoom
+    left: int
+
+    def cost(self, text: str) -> int:
+        return context_budget.estimate_text_tokens(text, chars_per_token=self.whole.chars_per_token)
+
+
+@dataclass(frozen=True)
 class _PreparedAttachment:
     text: str
     file_part: dict | None = None
-    # Bytes of file text inlined, which the message's room pays for.
-    text_bytes: int = 0
+    # Tokens the attachment takes from the message's room.
+    tokens: int = 0
+
+
+def _note(text: str, room: _Room) -> _PreparedAttachment:
+    return _PreparedAttachment(text, tokens=room.cost(text))
 
 
 def _prepare_attachment(
@@ -233,16 +248,15 @@ def _prepare_attachment(
     cwd: Path | None,
     stdin_attachment: bytes | None,
     missing_ok: bool = False,
-    cap: int,
-    reference_oversized: bool,
+    room: _Room,
 ) -> _PreparedAttachment:
     if raw_path == "-":
         if stdin_attachment is None:
             raise AttachmentError(msgs.STDIN_ATTACHMENT_NOT_PIPED.said())
-        return _prepare_bytes(STDIN_ATTACHMENT_NAME, Path(STDIN_ATTACHMENT_NAME), stdin_attachment, cfg, cap=cap)
+        return _prepare_bytes(STDIN_ATTACHMENT_NAME, Path(STDIN_ATTACHMENT_NAME), stdin_attachment, cfg, room=room)
     pasted = clipimage.lookup(raw_path)
     if pasted is not None:
-        return _prepare_bytes(raw_path, Path(raw_path), pasted, cfg, cap=cap)
+        return _prepare_bytes(raw_path, Path(raw_path), pasted, cfg, room=room)
 
     path = _resolve_path(raw_path, cwd or Path.cwd())
     try:
@@ -251,10 +265,10 @@ def _prepare_attachment(
         if not missing_ok:
             raise AttachmentError(msgs.ATTACHMENT_NOT_FOUND.said(path=raw_path)) from exc
         msgs.warn(msgs.ATTACHMENT_NOT_FOUND, path=raw_path)
-        return _PreparedAttachment(f'[Attachment {raw_path} not found: nothing was attached.]')
+        return _note(f'[Attachment {raw_path} not found: nothing was attached.]', room)
     if stat.S_ISDIR(info.st_mode):
         # A directory is a place the user points at, not content to inline.
-        return _PreparedAttachment(f'[User referred to directory {path}]')
+        return _note(f'[User referred to directory {path}]', room)
     if not stat.S_ISREG(info.st_mode):
         raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
     try:
@@ -265,32 +279,29 @@ def _prepare_attachment(
             header = fh.read(16)
             if mime := _image_mime(header):
                 data = header + fh.read()
-                return _prepare_image(str(path), mime, len(data), data, cfg)
-            if reference_oversized and opened.st_size > cap:
-                return _reference_attachment(path, opened.st_size, cap)
+                return _prepare_image(str(path), mime, len(data), data, cfg, room)
             inline_max = cfg.attachment_inline_max
             if opened.st_size > inline_max:
                 header += fh.read(_TEXT_SNIFF_BYTES - len(header))
                 if _looks_text(header):
-                    return _reference_attachment(path, opened.st_size, inline_max)
-            # Read one byte beyond the cap to catch growth since open. Keep
-            # enough of the head for text detection even with a tiny cap.
-            data = header + fh.read(max(0, max(cap, 16) + 1 - len(header)))
-            if reference_oversized and len(data) > cap:
-                return _reference_attachment(path, max(len(data), os.fstat(fh.fileno()).st_size), cap)
+                    return _reference_attachment(path, opened.st_size, inline_max, room)
+            # One byte beyond the inline cap catches growth since open; a
+            # binary file is only sniffed, never inlined.
+            data = header + fh.read(max(0, inline_max + 1 - len(header)))
             if len(data) > inline_max and _looks_text(data[:_TEXT_SNIFF_BYTES]):
-                return _reference_attachment(path, max(len(data), os.fstat(fh.fileno()).st_size), inline_max)
+                return _reference_attachment(path, max(len(data), os.fstat(fh.fileno()).st_size), inline_max, room)
     except OSError as exc:
         raise AttachmentError(msgs.ATTACHMENT_UNREADABLE.said(path=path, error=exc)) from exc
-    return _prepare_bytes(str(path), path, data, cfg, total_size=opened.st_size, cap=cap)
+    return _prepare_bytes(str(path), path, data, cfg, total_size=opened.st_size, room=room)
 
 
-def _reference_attachment(path: Path, size: int, cap: int) -> _PreparedAttachment:
+def _reference_attachment(path: Path, size: int, cap: int, room: _Room) -> _PreparedAttachment:
     msgs.warn(msgs.ATTACHMENT_REFERENCED, path=path, size=size, cap=cap)
-    return _PreparedAttachment(
+    return _note(
         f"Referenced file: {path} ({size} bytes). Its contents exceed the inline attachment budget. "
         "Use available file tools to read the relevant portions, or ask the user for an excerpt "
-        "if you cannot access the file."
+        "if you cannot access the file.",
+        room,
     )
 
 
@@ -301,38 +312,66 @@ def _prepare_bytes(
     cfg: Config,
     *,
     total_size: int | None = None,
-    cap: int,
+    room: _Room,
 ) -> _PreparedAttachment:
     size = len(data) if total_size is None else total_size
     mime = _image_mime(data[:16])
     if mime:
-        return _prepare_image(display_path, mime, size, data, cfg)
+        return _prepare_image(display_path, mime, size, data, cfg, room)
 
-    sample = data[: max(cap, 16) + 1]
-    if _looks_text(sample):
-        truncated = len(sample) > cap or (total_size is not None and total_size > cap)
-        kept = _strip_incomplete_utf8_tail(sample[:cap]) if truncated else sample[:cap]
-        text = kept.decode("utf-8", errors="replace")
-        if truncated:
-            msgs.warn(msgs.ATTACHMENT_TRUNCATED, path=display_path, size=size, cap=len(kept))
-        return _PreparedAttachment(_format_text_attachment(display_path, text, size, truncated, len(kept)),
-                                   text_bytes=len(kept))
+    if _looks_text(data):
+        whole = _format_text_attachment(display_path, data.decode("utf-8", errors="replace"), size, None)
+        need = room.cost(whole)
+        if need <= room.left:
+            return _PreparedAttachment(whole, tokens=need)
+        kept = _longest_fitting(display_path, data, size, room)
+        text = _format_text_attachment(display_path, kept.decode("utf-8", errors="replace"), size, len(kept))
+        msgs.warn(msgs.ATTACHMENT_TRUNCATED, path=display_path, kept=len(kept), size=size, need=need,
+                  left=room.left, used=room.whole.used, limit=room.whole.limit)
+        return _PreparedAttachment(text, tokens=room.cost(text))
 
     guessed, _ = mimetypes.guess_type(str(path))
     file_type = guessed or "application/octet-stream"
-    return _PreparedAttachment(
-        f'ATTACHED_BINARY_FILE {display_path} type={file_type} size={size} bytes (content not inlined)'
-    )
+    return _note(
+        f'ATTACHED_BINARY_FILE {display_path} type={file_type} size={size} bytes (content not inlined)', room)
 
 
-def _prepare_image(display_path: str, mime: str, size: int, data: bytes, cfg: Config) -> _PreparedAttachment:
+def _longest_fitting(display_path: str, data: bytes, size: int, room: _Room) -> bytes:
+    """The longest head of ``data``, cut on a character boundary, whose
+    attachment text fits ``room``; empty when not even its header does. The
+    estimate never counts fewer tokens for more text, so a bisection finds it.
+    It counts a token at least every ``chars_per_token`` characters, and a
+    character is at most four bytes, which bounds the search."""
+
+    def head(n: int) -> bytes:
+        return _strip_incomplete_utf8_tail(data[:n])
+
+    def fits(n: int) -> bool:
+        kept = head(n)
+        text = _format_text_attachment(display_path, kept.decode("utf-8", errors="replace"), size, len(kept))
+        return room.cost(text) <= room.left
+
+    low, high = 0, min(len(data), int(room.left * room.whole.chars_per_token * 4) + 4)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(middle):
+            low = middle
+        else:
+            high = middle - 1
+    return head(low)
+
+
+def _prepare_image(display_path: str, mime: str, size: int, data: bytes, cfg: Config,
+                   room: _Room) -> _PreparedAttachment:
     stub = f'VISUAL_FILE {display_path} mime={mime} size={size} bytes'
     if not getattr(cfg, "vision_enabled", False):
-        return _PreparedAttachment(f'{stub} (vision disabled; image bytes not sent)')
+        return _note(f'{stub} (vision disabled; image bytes not sent)', room)
     fitted = imagefit.fit(data, mime)
     if fitted is not None and fitted.changed:
-        return _PreparedAttachment(f"{stub} {fitted.note}", media.store(fitted.data, fitted.mime))
-    return _PreparedAttachment(stub, media.store(data, mime))
+        stub, data, mime = f"{stub} {fitted.note}", fitted.data, fitted.mime
+    # An image is never cut: it takes its tokens from the room and goes whole.
+    return _PreparedAttachment(stub, media.store(data, mime),
+                               tokens=room.cost(stub) + context_budget.media_tokens(mime, len(data)))
 
 
 def _resolve_path(raw_path: str, cwd: Path) -> Path:
@@ -368,11 +407,13 @@ def _looks_text(data: bytes) -> bool:
     return True
 
 
-def _format_text_attachment(display_path: str, text: str, size: int, truncated: bool, cap: int) -> str:
+def _format_text_attachment(display_path: str, text: str, size: int, kept: int | None) -> str:
+    """The attachment's text: a header naming the file, then its text fenced.
+    ``kept`` is the bytes of a file that was cut; None when it goes whole."""
     fence = _fence_for(text)
     header = f'Attached file: {display_path} ({size} bytes)'
-    if truncated:
-        header += f' [truncated to {cap} bytes]'
+    if kept is not None:
+        header += f' [cut to its first {kept} bytes: the rest did not fit in the context window]'
     return f'{header}\n{fence}\n{text}\n{fence}'
 
 

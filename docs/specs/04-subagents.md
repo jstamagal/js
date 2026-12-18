@@ -25,12 +25,10 @@ A subagent runs inside the js process that started it, so a restart kills it. On
 - the `/agents` pane for the human (Ctrl-W a);
 - notices name who started a subagent and what for;
 - a subagent's kernel output stays in its own window;
-- Descendant budgets default to 12 workers per task tree
-  (`SUBAGENT_TREE_MAX`) and 2 starts over each subagent's run
-  (`SUBAGENT_CHILDREN_MAX`). The main agent's initial fan-out counts toward
+- The descendant budget defaults to 12 workers per task tree
+  (`SUBAGENT_TREE_MAX`). The main agent's initial fan-out counts toward
   the tree budget and can exceed it. Further starts by workers must fit
-  both budgets, including starts that have already finished. Zero disables
-  either budget. `SUBAGENT_DEPTH_MAX` and the process-wide concurrent
+  it, including starts that have already finished. Zero disables it. `SUBAGENT_DEPTH_MAX` and the process-wide concurrent
   `SUBAGENT_WORKERS_MAX` are separate limits.
 
 ## D. Lessons for whoever orchestrates

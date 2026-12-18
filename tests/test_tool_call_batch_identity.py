@@ -43,7 +43,7 @@ def test_malformed_identity_leaves_valid_duplicates_folded():
     calls = [P(str(index), "write", [raw]) for index, raw in enumerate([
         '{"path":"ok"}', '{ "path": "ok" }', '{"path":"a', '{"path":"b',
     ])]
-    retained, stats = tool_calls.normalize_tool_call_batch(calls, ToolRegistry(tools=(tool,), aliases={}), 10)
+    retained, stats = tool_calls.normalize_tool_call_batch(calls, ToolRegistry(tools=(tool,), aliases={}))
     assert [call.id for call in retained] == ["0", "2", "3"]
     assert (stats.duplicate, stats.invalid) == (1, 2)
 
@@ -54,7 +54,7 @@ def test_unknown_tool_keeps_its_parse_failure():
         tool_calls.repair_jsonish(raw)
     empty = ToolRegistry(tools=(), aliases={})
     retained, stats = tool_calls.normalize_tool_call_batch(
-        [P("bad", "unknown_tool", [raw]), P("valid", "unknown_tool", ["{}"])], empty, 10)
+        [P("bad", "unknown_tool", [raw]), P("valid", "unknown_tool", ["{}"])], empty)
     assert str(failure.value) in retained[0].validation_error
     assert retained[1].validation_error == empty.unavailable_error("unknown_tool")
     assert all(call.unavailable for call in retained)
@@ -82,7 +82,7 @@ def test_calls_sharing_an_id_get_results_of_their_own(tmp_path, monkeypatch, ide
         assert sorted(args["path"] for args in received) == ["A", "B"]
 
 
-def test_positions_survive_dedup_cap_and_ids_already_in_the_batch():
+def test_positions_survive_dedup_and_ids_already_in_the_batch():
     raw = [("same", '{"path":"A"}'), ("same", '{"path":"A"}'),
            ("same", '{"path":"B"}'), ("same_2", '{"path":"C"}'),
            ("same", '{"path":"D"}')]
@@ -90,18 +90,18 @@ def test_positions_survive_dedup_cap_and_ids_already_in_the_batch():
     message = ai.assistant_message(*[ai.types.messages.ToolCallPart(
         tool_call_id=identifier, tool_name="read", tool_args=args, provider_metadata={"source": index},
     ) for index, (identifier, args) in enumerate(raw)])
-    retained, stats = tool_calls.normalize_tool_call_batch(calls, _read_registry(), limit=3)
-    assert [call.id for call in retained] == ["same", "same_3", "same_2"]
-    assert stats.duplicate == 1 and stats.capped == 1
+    retained, stats = tool_calls.normalize_tool_call_batch(calls, _read_registry())
+    assert [call.id for call in retained] == ["same", "same_3", "same_2", "same_4"]
+    assert stats.duplicate == 1
     projected = tool_calls.assistant_message_with_tool_calls(message, retained)
-    assert [part.tool_call_id for part in projected.tool_calls] == ["same", "same_3", "same_2"]
-    assert [part.provider_metadata["source"] for part in projected.tool_calls] == [0, 2, 3]
-    assert [part.tool_args for part in projected.tool_calls] == [args for _, args in (raw[0], raw[2], raw[3])]
+    assert [part.tool_call_id for part in projected.tool_calls] == ["same", "same_3", "same_2", "same_4"]
+    assert [part.provider_metadata["source"] for part in projected.tool_calls] == [0, 2, 3, 4]
+    assert [part.tool_args for part in projected.tool_calls] == [args for _, args in (raw[0], *raw[2:])]
 
 
 def test_signed_reasoning_after_a_renamed_call_is_left_out():
     calls = [P("same", "read", [raw]) for raw in ['{"path":"a', '{"path":"b']]
-    retained, _ = tool_calls.normalize_tool_call_batch(calls, _read_registry(), limit=10)
+    retained, _ = tool_calls.normalize_tool_call_batch(calls, _read_registry())
     assert len({call.id for call in retained}) == 2
     signed = ai.types.messages.ReasoningPart(text="signed", provider_metadata={"sig": "opaque"})
     preceding = ai.types.messages.ReasoningPart(text="before", provider_metadata={"sig": "before"})

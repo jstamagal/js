@@ -25,7 +25,7 @@ def test_collect_settings_layers_global_project_and_local_with_env_cli(monkeypat
     (project / ".js").mkdir(parents=True)
     (project / ".git").mkdir()
     (global_js / "jsrc").write_text("set MODEL global\nset FETCH_TIMEOUT 20\n", encoding="utf-8")
-    (project / ".js" / "jsrc").write_text("set MODEL project\nset TURN_ROUNDS_MAX 9\n", encoding="utf-8")
+    (project / ".js" / "jsrc").write_text("set MODEL project\nset PARALLEL_RESULTS_MAX 9\n", encoding="utf-8")
     (project / ".js" / "jsrc.local").write_text("set MODEL local\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("JS_MODEL", "env")
@@ -35,7 +35,7 @@ def test_collect_settings_layers_global_project_and_local_with_env_cli(monkeypat
 
     assert cfg.model == "cli"
     assert cfg.fetch_timeout_s == 20
-    assert cfg.max_tool_iterations == 9
+    assert cfg.max_tool_results_per_turn_bytes == 9
     assert cfg.prompt_roots[1:] == (
         global_js / "etc" / "agents",
         project / ".js" / "etc" / "agents",
@@ -120,7 +120,6 @@ def _compact_test_cfg(tmp_path, compact: dict) -> Config:
         provider_api_key=None,
         reasoning_effort=None,
         max_output_tokens=None,
-        max_tool_iterations=5,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,

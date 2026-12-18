@@ -199,7 +199,7 @@ def test_collect_settings_extra_beats_env_and_jsrc_with_int_coercion(tmp_path):
 
     out = setting_layers.collect_settings(
         config_paths=[cfg],
-        env={"JS_TURN_ROUNDS_MAX": "9"},  # unrelated env, just present
+        env={"JS_PARALLEL_RESULTS_MAX": "9"},  # unrelated env, just present
         extras=["SUBAGENT_DEPTH_MAX=3"],
     )
 

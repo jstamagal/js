@@ -92,8 +92,8 @@ def test_from_env_jsrc_boolean_numeric_settings_fall_back_to_defaults(monkeypatc
     monkeypatch.delenv("JS_SESSION", raising=False)
     for name in (
         "JS_MAX_OUTPUT_TOKENS",
-        "JS_TURN_ROUNDS_MAX",
-        "JS_REPLY_TOOL_CALLS_MAX",
+        "JS_PARALLEL_RESULTS_MAX",
+        "JS_PARALLEL_TOOLS_MAX",
         "JS_SHELL_OUTPUT_MAX",
         "JS_TOOL_RESULT_MAX",
         "JS_FETCH_TIMEOUT",
@@ -104,8 +104,8 @@ def test_from_env_jsrc_boolean_numeric_settings_fall_back_to_defaults(monkeypatc
     config_dir.mkdir(parents=True)
     (config_dir / "jsrc").write_text(
         """set OUTPUT_TOKENS_MAX true
-set TURN_ROUNDS_MAX true
-set REPLY_TOOL_CALLS_MAX true
+set PARALLEL_RESULTS_MAX true
+set PARALLEL_TOOLS_MAX true
 set SHELL_OUTPUT_MAX true
 set TOOL_RESULT_MAX true
 set FETCH_TIMEOUT true
@@ -120,8 +120,8 @@ set SUBAGENT_DEPTH_MAX true
     actual = from_env(save_session=False)
 
     assert actual.max_output_tokens is None
-    assert actual.max_tool_iterations == settings.default_value("TURN_ROUNDS_MAX")
-    assert actual.max_tool_calls_per_message == settings.default_value("REPLY_TOOL_CALLS_MAX")
+    assert actual.max_tool_results_per_turn_bytes == settings.default_value("PARALLEL_RESULTS_MAX")
+    assert actual.max_parallel_tools == settings.default_value("PARALLEL_TOOLS_MAX")
     assert actual.max_bash_output_bytes == settings.default_value("SHELL_OUTPUT_MAX")
     assert actual.max_tool_result_bytes == settings.default_value("TOOL_RESULT_MAX")
     assert actual.fetch_timeout_s == settings.default_value("FETCH_TIMEOUT")
@@ -141,8 +141,8 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     monkeypatch.setenv("JS_TRACE", "0")
     monkeypatch.setenv("JS_REASONING", "max")
     monkeypatch.setenv("JS_MAX_OUTPUT_TOKENS", "1234")
-    monkeypatch.setenv("JS_TURN_ROUNDS_MAX", "7")
-    monkeypatch.setenv("JS_REPLY_TOOL_CALLS_MAX", "23")
+    monkeypatch.setenv("JS_PARALLEL_RESULTS_MAX", "7")
+    monkeypatch.setenv("JS_PARALLEL_TOOLS_MAX", "23")
     monkeypatch.setenv("JS_SHELL_OUTPUT_MAX", "4567")
     monkeypatch.setenv("JS_TOOL_RESULT_MAX", "8910")
     monkeypatch.setenv("JS_FETCH_TIMEOUT", "42")
@@ -169,8 +169,8 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     # `max` is a real ladder stop (reasoning.py), kept as it is.
     assert actual.reasoning_effort == "max"
     assert actual.max_output_tokens == 1234
-    assert actual.max_tool_iterations == 7
-    assert actual.max_tool_calls_per_message == 23
+    assert actual.max_tool_results_per_turn_bytes == 7
+    assert actual.max_parallel_tools == 23
     assert actual.max_bash_output_bytes == 4567
     assert actual.max_tool_result_bytes == 8910
     assert actual.fetch_timeout_s == 42

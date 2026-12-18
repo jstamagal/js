@@ -294,7 +294,9 @@ def test_wiki_finish_ingest_reports_a_failed_commit_as_an_error(tmp_path):
     result = wiki_finish_ingest(str(vault), "u1", "Mixed", context=_ctx(tmp_path))
 
     # ToolErrorTracker.record is where the runtime decides a result is an error.
-    assert ToolErrorTracker().record("wiki_finish_ingest", result).startswith("ERROR")
+    tracker = ToolErrorTracker()
+    tracker.record("wiki_finish_ingest", result)
+    assert "wiki_finish_ingest" in tracker.errors
     assert "archived:" in result
 
 

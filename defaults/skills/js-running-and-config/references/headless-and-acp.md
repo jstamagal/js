@@ -93,7 +93,7 @@ piped they get `Prompt is empty.` and exit 2.
 
 | Code | Meaning |
 |---|---|
-| 0 | Answered (also when `--max-turns` was hit). |
+| 0 | Answered. |
 | 1 | No answer, a provider/turn error, a stats file not written. |
 | 2 | Usage or config error: bad flag, empty prompt, unknown agent, bad `-C`, session not found, `--last` with none, bad `--extra`. Some of these (a bad `--extra`) are 1 under `--json`/`--json-stream`: trust the object's `exit_code`. |
 | 130 | ^C, **or SIGTERM** during a turn (so `timeout 60 js …` looks like ^C); the session is saved. A SIGTERM before the turn starts gives 143. |
@@ -117,8 +117,7 @@ piped they get `Prompt is empty.` and exit 2.
 
 - `ok` and `exit_code` are always present. `session` is null under `-n`.
   `usage` is the whole session's totals.
-- `stop_reason` appears **only when set**: `max_tokens`,
-  `max_turn_requests`, `refusal`.
+- `stop_reason` appears **only when set**: `max_tokens`, `refusal`.
 - **The error message is not in the object**; it is on stderr only. A run
   that fails before its result gives the short form
   `{"answer": "", "session": …, "provider": …, "model": …, "effort": …, "usage": …, "ok": false, "exit_code": 2}`.

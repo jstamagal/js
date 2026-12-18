@@ -80,9 +80,9 @@ def test_verify_validates_effective_agent_tool_policies(layers, manifest):
 
 def test_verify_keeps_active_preset_scope_without_descending_worktrees(layers):
     _, profile, project = layers
-    nested = _write(profile / 'worktrees/other/jsrc', 'set TURN_ROUNDS_MAX invalid\n')
-    own = _write(profile / 'jsrc.broken', 'set TURN_ROUNDS_MAX invalid\n')
-    local = _write(project / 'jsrc.broken', 'set TURN_ROUNDS_MAX invalid\n')
+    nested = _write(profile / 'worktrees/other/jsrc', 'set PARALLEL_RESULTS_MAX invalid\n')
+    own = _write(profile / 'jsrc.broken', 'set PARALLEL_RESULTS_MAX invalid\n')
+    local = _write(project / 'jsrc.broken', 'set PARALLEL_RESULTS_MAX invalid\n')
     errors = verify()
     assert any(str(own) in error for error in errors)
     assert any(str(local) in error for error in errors)

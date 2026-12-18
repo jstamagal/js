@@ -46,7 +46,7 @@ guide; `js --help-full` prints this list with the parser's own wording.
 
 ### Which flag beats which
 
-Sampling and run flags (`-r`, `--max-out`, `--max-turns`,
+Sampling and run flags (`-r`, `--max-out`,
 `--template-kwargs`, `--temperature` …) are turned into `--extra` entries
 appended **after** yours, so a flag beats an `--extra` of the same key.
 `-u SPEC` becomes MODEL/PROVIDER/BASE_URL/API_KEY entries **prepended**, so
@@ -66,7 +66,6 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `-u`, `--url SPEC` | Endpoint with no saved login: `[wire+]scheme://model[:key]@host/path`. Wire `openai+`, `responses+` or `anthropic+`; none means a path ending `/v1` is OpenAI chat-completions, anything else Anthropic. The text after the last `:` is the key only when it looks like a secret, so `qwen3:27b` and `x:free` stay model ids. No key: `JS_API_KEY`, else a dummy. No `@`: the model is `JS_MODEL`. E.g. `-u http://qwen3:27b@box:11434/v1`. |
 | `-C DIR` | Work in DIR with every tool jailed there (bubblewrap). Every mode. See jail-and-home.md. |
 | `--max-out N` | Output token cap per call. |
-| `--max-turns N` | `TURN_ROUNDS_MAX`: most model calls in one turn (stock 500). Hitting it still exits 0, `stop_reason: max_turn_requests`. |
 | `--list-agents [FILTER]` | The agent catalog: each agent's kind, description and problems, grouped by namespace; FILTER takes kinds and health words (`subagent,healthy`). `--json` gives `{"agents": [...]}`. |
 
 ### PROMPT

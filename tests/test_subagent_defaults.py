@@ -277,15 +277,14 @@ def test_a_model_that_does_not_route_starts_no_session(parent_cfg, child_turns, 
 
 
 # --------------------------------------------------------------------------
-# How many: the tree budget, the per-subagent cap, the depth
+# How many: the tree budget, the depth
 # --------------------------------------------------------------------------
 
 
-def _context(depth: int, *, tree_max: int = 12, children_max: int = 2, worker=None) -> ToolContext:
+def _context(depth: int, *, tree_max: int = 12, worker=None) -> ToolContext:
     context = ToolContext()
     context.task_depth = depth
     context.subagent_tree_max = tree_max
-    context.subagent_children_max = children_max
     context.task_worker = worker
     return context
 
@@ -307,28 +306,27 @@ def test_the_main_agents_call_is_never_refused_and_its_workers_count(tmp_path):
     assert isinstance(root, task_jobs.TaskJob)
     first = root.workers[0]
     assert subagent_budget.held(first, 3) == (5, 3)
-    assert subagent_budget.left(first, 2, 3) == 0
+    assert subagent_budget.left(first, 3) == 0
 
 
-def test_a_subagent_is_held_to_its_own_cap_and_its_trees(tmp_path):
+def test_a_subagent_is_held_to_its_tree_only(tmp_path):
     root = _open(_context(0, tree_max=6), 3, tmp_path)
     first, second = root.workers[:2]
 
-    assert isinstance(_open(_context(1, worker=first), 3, tmp_path), str)  # over its own 2
-    assert isinstance(_open(_context(1, worker=first), 2, tmp_path), task_jobs.TaskJob)
-    assert isinstance(_open(_context(1, worker=second), 2, tmp_path), str)  # the tree has 1 left
-    assert isinstance(_open(_context(1, worker=second), 1, tmp_path), task_jobs.TaskJob)
+    # The tree has 3 left; however many a subagent started before, that is all.
+    assert "your tree has 3 of 6 starts left (SUBAGENT_TREE_MAX)" in _open(_context(1, worker=first), 4, tmp_path)
+    assert isinstance(_open(_context(1, worker=first), 3, tmp_path), task_jobs.TaskJob)
+    assert isinstance(_open(_context(1, worker=second), 1, tmp_path), str)  # the tree is full
     # The tree's own nodes are what it counts.
-    assert (len(root.nodes()), first.started_count(), second.started_count()) == (6, 2, 1)
+    assert (len(root.nodes()), len(first.descendants()), len(second.descendants())) == (6, 3, 0)
     uncapped = _open(_context(0, tree_max=0), 1, tmp_path)
-    assert isinstance(_open(_context(1, tree_max=0, children_max=0, worker=uncapped.workers[0]), 50, tmp_path),
+    assert isinstance(_open(_context(1, tree_max=0, worker=uncapped.workers[0]), 50, tmp_path),
                       task_jobs.TaskJob)
 
 
 def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
-    # Five workers each try to start three helpers, then two, then one: no
-    # worker starts more than SUBAGENT_CHILDREN_MAX, and the tree holds
-    # SUBAGENT_TREE_MAX in all.
+    # Five workers each try to start three helpers, then two, then one: the
+    # tree holds SUBAGENT_TREE_MAX in all.
     helpers: list[int] = []
     roots: list[task_jobs.TaskJob] = []
 
@@ -340,7 +338,7 @@ def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
             roots.append(child.task_worker.job.root())
             for width in (3, 2, 1):
                 await subagents.task_async(tasks=["help"] * width, agent_id="coder", context=child)
-            helpers.append(child.task_worker.started_count())
+            helpers.append(len(child.task_worker.descendants()))
         return "done"
 
     main = _context(0)
@@ -349,7 +347,6 @@ def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
     asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="coder", context=main))
 
     assert len(helpers) == 5
-    assert max(helpers) <= 2
     assert 5 + sum(helpers) == 12
     assert len(roots[0].nodes()) == 12
 
@@ -367,7 +364,7 @@ def test_a_subagent_at_the_deepest_level_has_no_tools_to_start_subagents(parent_
     assert ("task" in child["tools"]) is has_task
     assert "read" in child["tools"]
     # Only a subagent that can start subagents is told its budget.
-    assert ("SUBAGENT_CHILDREN_MAX" in child["system"]) is has_task
+    assert ("SUBAGENT_TREE_MAX" in child["system"]) is has_task
     assert child["system"].rstrip().endswith("WORKER PROMPT")
     assert child["task"] == "work"
 

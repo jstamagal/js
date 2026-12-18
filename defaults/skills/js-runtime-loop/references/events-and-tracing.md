@@ -38,7 +38,7 @@ before the batch when the reply has text and tool calls.
 | `response` | `_record_assistant`, only when there is text | text, finish_reason[, incomplete_reason] |
 | `tool_call` | `_record_tool_results` | id, name (canonical), arguments (JSON text) |
 | `tool_result` | `_record_tool_results` `finally` | id, name, result |
-| `error` | `ModelCaller._fail`, `_record_tool_error_limit` | error, retryable |
+| `error` | `ModelCaller._fail` | error, retryable |
 | `turn_end` | `TurnEvents.end` | reason, model, provider_id, + extras (`finish_reason`, `incomplete_reason`, `error`); the sink also gets `usage` |
 | `pre_compact` / `post_compact` | `compaction` via `TurnBudget` (`emit=events.emit`) | phase, forced, focus, model, messages, keep_from / summarized |
 | `mcp_log`, `mcp_progress`, `mcp_resource_updated`, `mcp_server_error`, `mcp_catalog_collision` | `mcp/host.py` (`mcp_host.event_sink = events.emit`) | notification params + server |
@@ -50,8 +50,8 @@ The last three go through `repl_state.emit_repl_event` / `emit_session_event`:
 they reach **hooks only**, not `event_sink`. `usage` is not a canonical event.
 It reaches only `event_sink`, once per model call (`TurnEvents.on_usage`).
 
-`turn_end` reasons: `stop`, `incomplete`, `max_iterations`,
-`retry_budget_exhausted`, `tool_error_limit`, `error`, `cancelled`.
+`turn_end` reasons: `stop`, `incomplete`, `retry_budget_exhausted`, `error`,
+`cancelled`.
 
 To add an event, add the name to `CANONICAL_EVENT_NAMES` and emit it through
 the turn's `TurnEvents` (`events.emit(...)`). Then it reaches both hooks and
@@ -96,8 +96,7 @@ writes one JSON object per line, `{..., "type": kind}`:
 | `error` `{message, retryable}` | `error` |
 | `end` `{answer, session, provider, model, effort, usage, ok, exit_code[, stop_reason]}` | `json_run` at exit |
 
-`stop_reason`: `max_iterations` → `max_turn_requests`; `incomplete` from a cap →
-`max_tokens`; content filter / refusal → `refusal`. A run that ends on
+`stop_reason`: `incomplete` from a cap → `max_tokens`; content filter / refusal → `refusal`. A run that ends on
 `%%LOOP%%` and its repeats report as one run.
 
 ## Telemetry flight records
@@ -113,7 +112,7 @@ Kinds the loop files write:
 - budget: `context_budget` (phase, context_tokens, context_window, effective_input_limit, tokens_until_compaction, used_provider_usage), `context_clearing_deferred`, `context_results_cleared`, `context_compacted`, `context_compaction_skipped`, `context_compaction_failed`, `context_clear_failed`
 - recording: `tool_call_dropped`, `tool_call_batch_normalized`, `tool_name_repaired`, `max_output_resume`
 - tools: `tool_unpublished`, `tool_scheduled`, `tool_call_refused`, `tool_call_rewritten`, `tool_invalid`, `tool_unknown`, `tool_error`, `tool_ok`, `tool_exception` (`via: "kernel"` for kernel-cell calls)
-- loop: `tool_error_steered`, `steered`
+- loop: `tool_error_steered`, `tool_call_repeated` (tool, call_id, repeats), `steered`
 - events: `event_handler_error`, `event_sink_error`
 
 Real records from an offline run:
@@ -121,7 +120,7 @@ Real records from an offline run:
 ```json
 {"ts": 1795971089.158, "kind": "context_budget", "phase": "preflight", "context_tokens": 31672, "context_window": 1000000, "effective_input_limit": 995904, ...}
 {"ts": 1795971089.158, "kind": "turn_complete", "model": "offline-test", "latency_ms": 9, "finish_reason": "tool_calls", "n_tool_calls": 1, ...}
-{"ts": 1795971089.173, "kind": "tool_call_batch_normalized", "received": 1, "retained": 1, "duplicate": 0, "invalid": 0, "capped": 0}
+{"ts": 1795971089.173, "kind": "tool_call_batch_normalized", "received": 1, "retained": 1, "duplicate": 0, "invalid": 0}
 {"ts": 1795971089.174, "kind": "tool_scheduled", "tool": "read", "call_id": "c1"}
 {"ts": 1795971089.175, "kind": "tool_ok", "tool": "read", "call_id": "c1", "latency_ms": 0}
 ```

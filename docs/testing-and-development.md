@@ -143,7 +143,7 @@ The offline suite covers:
 - Session path confinement.
 - Runtime context cap hydration.
 - Claude provider-facing names with canonical persisted history.
-- Tool retry limit final error behavior.
+- Repeated tool errors and repeated calls: reminders, never a turn's end.
 - Filesystem read/write/patch/remove/undo behavior, including multi-edit atomicity.
 - Image result dehydration.
 - Registry generation and tool selector behavior.

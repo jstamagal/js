@@ -453,7 +453,7 @@ def test_still_cut_off_after_escalation_gets_three_resume_nudges(monkeypatch, tm
     events = _Events()
     messages = [{"role": "user", "content": "go"}]
 
-    asyncio.run(_run(_config(tmp_path, max_output_tokens=1000, max_tool_iterations=20), messages, events))
+    asyncio.run(_run(_config(tmp_path, max_output_tokens=1000), messages, events))
 
     # One escalated resend, then three nudges at the configured cap, then the turn ends.
     assert [c["max_output_tokens"] for c in calls] == [1000, 64000, 1000, 1000, 1000]

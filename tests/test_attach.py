@@ -21,6 +21,7 @@ from js import (
     attach,
     cli,
     compaction_summary,
+    context_window,
     history_record,
     media,
     messages as msgs,
@@ -57,7 +58,6 @@ def _cfg(tmp_path: Path, *, model: str = "offline-test-model", vision: bool = Fa
         provider_api_key=None,
         reasoning_effort=None,
         max_output_tokens=None,
-        max_tool_iterations=5,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
@@ -109,15 +109,14 @@ def test_prompt_file_text_attachment_inlines_content(monkeypatch, tmp_path, caps
     assert persisted[0] == {"role": "user", "content": seen[0]}
 
 
-@pytest.mark.parametrize(("share", "keeps_prefix"), [(0.5, True), (0, False)])
-def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path, share, keeps_prefix):
+@pytest.mark.parametrize(("window", "whole"), [(100_000, True), (400, False)])
+def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path, window, whole):
     note = tmp_path / "note.txt"
     note.write_text("UNIQUE PREFIX\n" + "x" * 2_000 + "UNIQUE SUFFIX", encoding="utf-8")
     cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
-        "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": 1_000},
+        "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": window},
         "CONTEXT_SIZE_UNKNOWN": 100_000,
         "COMPACTION_HEADROOM_TOKENS": 0,
-        "ATTACHMENT_CONTEXT_MAX": share,
     })
     seen = []
 
@@ -130,15 +129,45 @@ def test_headless_attachment_budget_uses_the_model_window(monkeypatch, tmp_path,
 
     assert js(monkeypatch, "--file", str(note), "-p", "summarize") == 0
     [content] = seen
-    assert ("UNIQUE PREFIX" in content) is keeps_prefix
-    assert "UNIQUE SUFFIX" not in content
+    assert ("UNIQUE SUFFIX" in content) is whole
+    assert ("[cut to its first" in content) is not whole
 
 
-def test_first_repl_attachment_references_files_past_the_model_window(monkeypatch, tmp_path):
+def test_a_chat_past_the_compaction_line_gets_a_file_that_fits_whole(monkeypatch, tmp_path):
+    """The chat sits past COMPACTION_START_AT, under the hard input limit: the
+    attached file fits in what is left, goes whole, and the request carries
+    it with the chat as it was, nothing compacted first."""
+    note = tmp_path / "note.txt"
+    note.write_text("FIRST LINE\n" + "word " * 800 + "\nLAST LINE\n", encoding="utf-8")
+    cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
+        "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": 100_000},
+        "COMPACTION_HEADROOM_TOKENS": 0,
+        "COMPACTION_START_AT": 0.8,
+    })
+    history = "h" * 340_000  # 85,000 tokens of the 100,000
+    append_message(cfg.session_file, {"role": "user", "content": history})
+    append_message(cfg.session_file, {"role": "assistant", "content": "noted"})
+    seen = []
+
+    def stream_model_stub(**kwargs):
+        seen.append(list(kwargs["messages"]))
+        return _fake_stream_result()
+
+    monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
+
+    assert js(monkeypatch, "-n", "--file", str(note), "-p", "quote the last line") == 0
+    [request] = seen
+    assert request[1].parts[0].text == history
+    sent = request[-1].parts[0].text
+    assert "FIRST LINE" in sent and "LAST LINE" in sent and "[cut to" not in sent
+
+
+def test_first_repl_attachment_is_cut_to_the_model_window(monkeypatch, tmp_path):
     note = tmp_path / "note.txt"
     note.write_text("UNIQUE PREFIX\n" + "x" * 2_000 + "UNIQUE SUFFIX", encoding="utf-8")
     cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
-        "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": 1_000},
+        "CONTEXT_SIZE_PER_MODEL": {"offline-test-model": 400},
         "CONTEXT_SIZE_UNKNOWN": 100_000,
         "COMPACTION_HEADROOM_TOKENS": 0,
     })
@@ -151,7 +180,7 @@ def test_first_repl_attachment_references_files_past_the_model_window(monkeypatc
     run_async(monkeypatch, cfg, [f"summarize @{note}"], wait=True)
     [content] = seen
     assert str(note) in content
-    assert "UNIQUE PREFIX" not in content
+    assert "[cut to its first" in content
     assert "UNIQUE SUFFIX" not in content
 
 
@@ -430,21 +459,26 @@ def test_split_repl_attachments_quoted_path_with_spaces_still_works():
     assert "my file.png" not in prompt
 
 
-def _inlined(tmp_path, data: bytes, cap: int, marker: str) -> bool:
-    """Whether ``marker`` is inlined when a file of ``data`` is attached under
-    a text cap of ``cap`` bytes."""
+def _room(tokens: int) -> context_window.AttachmentRoom:
+    """A room of ``tokens`` for a message after an empty chat."""
+    return context_window.AttachmentRoom(tokens, 0)
+
+
+def _inlined(tmp_path, data: bytes, tokens: int, marker: str) -> bool:
+    """Whether ``marker`` is inlined when a file of ``data`` is attached in a
+    room of ``tokens``."""
     path = tmp_path / "sample.dat"
     path.write_bytes(data)
-    return marker in attach.build_user_message("read", [str(path)], _cfg(tmp_path), room_bytes=cap)["content"]
+    return marker in attach.build_user_message("read", [str(path)], _cfg(tmp_path), room=_room(tokens))["content"]
 
 
 def test_looks_text_accepts_utf8_split_at_read_boundary(tmp_path):
-    """A valid-UTF8 sample whose trailing multibyte char is cut by the byte cap must
-    still classify as text; only genuinely invalid bytes should read as binary."""
+    """A valid-UTF8 sample whose trailing multibyte char is cut by a read
+    must still classify as text; only genuinely invalid bytes read as binary."""
     full = ("x" * 16 + "€").encode("utf-8")   # € is 3 bytes: \xe2\x82\xac
-    assert _inlined(tmp_path, full, 17, "x" * 16) is True   # the sample drops the last byte of €
-    assert _inlined(tmp_path, full, 16, "x" * 16) is True   # the sample drops two bytes of €
-    assert _inlined(tmp_path, b"qq\xffzz", 100, "qq") is False  # invalid byte mid-content
+    assert attach._looks_text(full[:-1]) and attach._looks_text(full[:-2])
+    assert _inlined(tmp_path, full, 1000, "x" * 16 + "€") is True
+    assert _inlined(tmp_path, b"qq\xffzz", 1000, "qq") is False  # invalid byte mid-content
 
 
 def test_split_repl_attachments_bare_at_signs_are_prose():
@@ -504,7 +538,7 @@ def test_real_png_still_attaches_as_image(tmp_path):
     png = tmp_path / "shot.png"
     png.write_bytes(_TINY_PNG)
     message = attach.build_user_message(
-        "look", [str(png)], _cfg(tmp_path, vision=True), room_bytes=0, reference_oversized=True,
+        "look", [str(png)], _cfg(tmp_path, vision=True), room=_room(0),
     )
     [part] = message["media"]
     assert part["mime"] == "image/png"
@@ -536,8 +570,8 @@ def test_truncated_text_attachment_does_not_end_in_a_replacement_char(tmp_path):
     note = tmp_path / "long.txt"
     note.write_bytes(b"x" + ("é" * 50000).encode("utf-8"))  # odd offset: the cap lands mid-character
     cfg = replace(_cfg(tmp_path), attachment_inline_max=1_000_000)
-    text = attach.build_user_message("read", [str(note)], cfg, room_bytes=65536)["content"]
-    assert "[truncated to" in text
+    text = attach.build_user_message("read", [str(note)], cfg, room=_room(16384))["content"]
+    assert "[cut to its first" in text
     assert "\ufffd" not in text
 
 
@@ -659,35 +693,23 @@ def test_view_requires_a_screen(monkeypatch, tmp_path):
 
 
 def test_the_files_of_one_message_share_its_room(tmp_path):
-    (tmp_path / "a.txt").write_text("A" * 60)
-    (tmp_path / "b.txt").write_text("B" * 60)
-    content = attach.build_user_message(
-        "read", ["a.txt", "b.txt"], _cfg(tmp_path), cwd=tmp_path, room_bytes=100)["content"]
-    assert "A" * 60 in content
-    assert "B" * 40 in content
-    assert "B" * 41 not in content
+    from js import context_budget
+
+    (tmp_path / "a.txt").write_text("A" * 4000)
+    (tmp_path / "b.txt").write_text("B" * 4000)
+    message = attach.build_user_message("read", ["a.txt", "b.txt"], _cfg(tmp_path), cwd=tmp_path, room=_room(1500))
+    content = message["content"]
+    assert "A" * 4000 in content
+    assert "B" * 1000 in content and "B" * 4000 not in content
+    assert context_budget.estimate_message_tokens(message) <= 1500
 
 
-def test_repl_oversized_reference_leaves_inline_room_for_later_files(tmp_path):
-    (tmp_path / "a.txt").write_text("A" * 101)
-    (tmp_path / "b.txt").write_text("B" * 100)
-    content = attach.build_user_message(
-        "", ["a.txt", "b.txt"], _cfg(tmp_path), cwd=tmp_path, room_bytes=100, reference_oversized=True,
-    )["content"]
-    assert "A" * 100 not in content
-    assert "B" * 100 in content
-
-
-@pytest.mark.parametrize("reference_oversized", [False, True])
-def test_inline_size_limit_references_larger_text_in_either_mode(tmp_path, reference_oversized):
+def test_inline_size_limit_references_larger_text(tmp_path):
     cfg = replace(_cfg(tmp_path), attachment_inline_max=100)
     big = tmp_path / "big.log"
     big.write_bytes(b"A" * 101)
     (tmp_path / "small.txt").write_bytes(b"B" * 100)
-    content = attach.build_user_message(
-        "read", ["big.log", "small.txt"], cfg, cwd=tmp_path, room_bytes=200,
-        reference_oversized=reference_oversized,
-    )["content"]
+    content = attach.build_user_message("read", ["big.log", "small.txt"], cfg, cwd=tmp_path, room=_room(200))["content"]
     assert str(big) in content and "101 bytes" in content
     assert "A" * 50 not in content
     assert "B" * 100 in content
@@ -696,29 +718,31 @@ def test_inline_size_limit_references_larger_text_in_either_mode(tmp_path, refer
 def test_inline_size_limit_keeps_binary_metadata(tmp_path):
     cfg = replace(_cfg(tmp_path), attachment_inline_max=100)
     (tmp_path / "blob.bin").write_bytes(b"\x00" * 120)
-    content = attach.build_user_message(
-        "read", ["blob.bin"], cfg, cwd=tmp_path, room_bytes=200, reference_oversized=True,
-    )["content"]
+    content = attach.build_user_message("read", ["blob.bin"], cfg, cwd=tmp_path, room=_room(200))["content"]
     assert "application/octet-stream" in content
 
 
-def test_the_room_is_a_share_of_the_context_left_before_compaction(tmp_path):
-    from js import context_window
-
+def test_the_room_is_what_the_request_holds_after_the_chat(tmp_path):
     cfg = replace(_cfg(tmp_path), max_output_tokens=0, settings={
-        "CONTEXT_SIZE": 100_000, "COMPACTION_START_AT": 0.8, "COMPACTION_HEADROOM_TOKENS": 0,
-        "ATTACHMENT_CONTEXT_MAX": 0.5, "COMPACTION_CHARS_PER_TOKEN": 4.0,
+        "CONTEXT_SIZE": 100_000, "COMPACTION_START_AT": 0.5, "COMPACTION_HEADROOM_TOKENS": 0,
+        "COMPACTION_CHARS_PER_TOKEN": 4.0,
     })
-    fresh = context_window.attachment_room_bytes(cfg)
-    assert fresh == 40_000 * 4
-    history = [{"role": "user", "content": "h" * 100_000}]
-    assert context_window.attachment_room_bytes(cfg, "", history) < fresh
+    fresh = context_window.attachment_room(cfg)
+    assert (fresh.limit, fresh.used, fresh.tokens) == (100_000, 0, 100_000)
+    # Past COMPACTION_START_AT the chat still has the rest of the window.
+    history = [{"role": "user", "content": "h" * 300_000}]
+    room = context_window.attachment_room(cfg, "", history)
+    assert room.used > 75_000 and room.tokens == 100_000 - room.used
     full = [{"role": "user", "content": "h" * 400_000}]
-    assert context_window.attachment_room_bytes(cfg, "", full) == 0
+    assert context_window.attachment_room(cfg, "", full).tokens == 0
 
 
 def test_a_cut_attachment_is_named_to_the_operator(tmp_path, monkeypatch):
     warned = []
     monkeypatch.setattr(attach.msgs, "warn", lambda message, **fields: warned.append((message, fields)))
-    _inlined(tmp_path, b"a" * 50, 10, "a")
-    assert warned == [(attach.msgs.ATTACHMENT_TRUNCATED, {"path": str(tmp_path / "sample.dat"), "size": 50, "cap": 10})]
+    assert _inlined(tmp_path, b"a" * 400, 120, "a" * 100)
+    [(message, fields)] = warned
+    assert message is attach.msgs.ATTACHMENT_TRUNCATED
+    assert fields["path"] == str(tmp_path / "sample.dat") and fields["size"] == 400
+    assert 100 <= fields["kept"] < 400
+    assert fields["need"] > fields["left"] and (fields["used"], fields["limit"]) == (0, 120)

@@ -335,15 +335,6 @@
 #  TOOLS  --  how far the model can go in one turn
 ################################################################################
 
-# Most tool calls the model may make in one turn before js stops it with
-# "Tool loop hit max iterations".
-#   example:  set TURN_ROUNDS_MAX 1000
-#set TURN_ROUNDS_MAX 500
-
-# Most separate tool calls js accepts from one reply. Exact duplicates are
-# merged first. The rest are refused with a note to the model.
-#set REPLY_TOOL_CALLS_MAX 50
-
 # How many read-only calls from one reply run at the same time (reads,
 # searches, fetches). A call that writes always runs alone, in order.
 # 1: everything runs one after another.
@@ -360,9 +351,6 @@
 # Most subagents one task call of the main agent leads to in all: its own
 # workers plus everything they start. 0: no limit.
 #set SUBAGENT_TREE_MAX 12
-
-# Most subagents one subagent may start over its run. 0: no limit.
-#set SUBAGENT_CHILDREN_MAX 2
 
 # When background subagents finish while the main agent sits idle, start a
 # turn that hands it their result, instead of waiting for your next line.
@@ -413,7 +401,8 @@
 #set TOOL_MEDIA_MAX 5242880
 
 # Cap on all results from one batch of parallel calls added together, in
-# bytes. The biggest results are cut first. 0: no cap.
+# bytes. The biggest results are cut first; what a cut leaves out is kept in a
+# file the model is pointed to. 0: no cap.
 #set PARALLEL_RESULTS_MAX 200000
 
 
@@ -759,12 +748,10 @@
 # provider.
 #set COMPACTION_CHARS_PER_TOKEN 4.0
 
-# Share of the room left before compaction starts that the files attached to
-# one message may fill together; the rest is the turn's, for its tool calls.
-#set ATTACHMENT_CONTEXT_MAX 0.5
-
 # A text file larger than this many bytes is named in the message, with its
-# size, and its text is left out; the model reads the parts it needs.
+# size, and its text is left out; the model reads the parts it needs. A file
+# within it goes whole when it fits in what the request has left after the
+# chat; one that does not is cut there, and js says so.
 #set ATTACHMENT_INLINE_MAX 65536
 
 
@@ -920,7 +907,7 @@
 #set SIGNED_REASONING_RECOVERY on
 
 # Times one tool may repeat the same error in a row before the model is told
-# to stop retrying it; one more repeat ends the turn.
+# to stop retrying it. The turn goes on either way.
 #set TOOL_ERRORS_MAX 4
 
 # /loop with a count gives up after count times this many attempts.

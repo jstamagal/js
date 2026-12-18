@@ -14,7 +14,7 @@
     {
      "kind": "text",
      "provider_metadata": null,
-     "text": "A\n\nTool-call batch limit reached: retained 1 distinct calls and rejected 1 beyond REPLY_TOOL_CALLS_MAX."
+     "text": "A"
     },
     {
      "kind": "tool_call",
@@ -58,7 +58,7 @@
      "type": "thinking"
     },
     {
-     "text": "A\n\nTool-call batch limit reached: retained 1 distinct calls and rejected 1 beyond REPLY_TOOL_CALLS_MAX.",
+     "text": "A",
      "type": "text"
     },
     {
@@ -79,7 +79,7 @@
  ],
  "records": [
   {
-   "content": "A\n\nTool-call batch limit reached: retained 1 distinct calls and rejected 1 beyond REPLY_TOOL_CALLS_MAX.B",
+   "content": "AB",
    "provider_metadata": {
     "anthropic": {
      "signature": "S1"
@@ -92,7 +92,7 @@
    },
    "reasoning_layout": [
     "reasoning",
-    103,
+    1,
     "tool_call",
     1
    ],
@@ -114,7 +114,7 @@
       "name": "no_such_tool"
      },
      "id": "toolu_1",
-     "text_before": 103,
+     "text_before": 1,
      "type": "function"
     }
    ]
@@ -135,7 +135,7 @@
     {
      "kind": "text",
      "provider_metadata": null,
-     "text": "A\n\nTool-call batch limit reached: retained 1 distinct calls and rejected 1 beyond REPLY_TOOL_CALLS_MAX."
+     "text": "A"
     },
     {
      "kind": "tool_call",
@@ -169,7 +169,7 @@
      "type": "thinking"
     },
     {
-     "text": "A\n\nTool-call batch limit reached: retained 1 distinct calls and rejected 1 beyond REPLY_TOOL_CALLS_MAX.",
+     "text": "A",
      "type": "text"
     },
     {

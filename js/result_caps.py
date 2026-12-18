@@ -12,7 +12,10 @@ from . import imagefit, tool_result_messages, toolkit as T
 from .media import IMAGE_RESULT_PREFIX
 from .text_bytes import byte_size, cap_text, well_formed
 from .toolkit.core import Output, ToolContext, ToolResult
-from .toolkit.results import cap_result_text, spill_oversized_result
+from .toolkit.results import cap_result_text, is_spilled, spill_oversized_result
+
+# What a batch's clipped result was over, as its spill notice names it.
+_BATCH_SHARE = "its share of PARALLEL_RESULTS_MAX"
 
 # Blocks a model sees as media, not text: TOOL_MEDIA_MAX caps them, and the
 # text budgets (TOOL_RESULT_MAX, PARALLEL_RESULTS_MAX) do not count them. An
@@ -323,7 +326,9 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     inline_cap (TOOL_RESULT_INLINE_MAX) sends anything larger to a
     file first, so what the model loses is only its position in the text, not
     the text. cap_bytes bounds the preview after that; a recovery notice alone
-    may exceed it so the full result remains reachable.
+    may exceed it so the full result remains reachable. A ToolResult (an MCP
+    tool's, pi_read's paged text) is not held to inline_cap: past cap_bytes
+    its text is spilled the same way.
 
     Original contract below: clip to the byte cap, leaving a visible marker when the slice
     actually shortens it — same wording the subagent layer uses (subagents.py) so a
@@ -334,6 +339,12 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
         # TOOL_MEDIA_MAX of the context running the call.
         media_context = context if context is not None else T.STOCK_CONTEXT
         result = _cap_media(_fit_images(result), _limit(int(getattr(media_context, "max_tool_media_bytes", 0) or 0)))
+        # Past the cap its text is spilled whole to a file, so the preview
+        # the model gets loses nothing; the cut below is for a spill that
+        # cannot be written.
+        if cap_bytes > 0 and (spilled := _spill_tool_result(result, cap_bytes, "TOOL_RESULT_MAX", context)) is not result:
+            # Its notice stays whole even past a cap too small to hold it.
+            return spilled
         if cap_bytes > 0 and _tool_result_content_size(result) > cap_bytes:
             marker = f'\n[truncated: TOOL_RESULT_MAX ({cap_bytes}) reached]'
             return _dehydrate_capped_result(result, cap_bytes, marker)
@@ -361,6 +372,25 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     return Output(result) if is_content and not isinstance(result, Output) else result
 
 
+def _spill_tool_result(result: ToolResult, budget: int, limit_name: str,
+                       context: ToolContext | None) -> ToolResult:
+    """``result`` with its text spilled to a tool-results file when it does
+    not fit ``budget`` bytes: a head of the text and the notice naming the file
+    in place of its text blocks, its media and js's media notices after them.
+    Unchanged (same object) when it fits or the file cannot be written."""
+    if _tool_result_content_size(result) <= budget:
+        return result
+    kept = [block for block in result.blocks if _media_payload(block) is not None or _is_media_notice(block)]
+    text = ToolResult([block for block in result.blocks if block not in kept], is_error=result.is_error).dehydrated()
+    room = budget - (_tool_result_content_size(ToolResult(kept, is_error=result.is_error)) + 1 if kept else 0)
+    spilled = spill_oversized_result(text, max(1, room), limit_name=limit_name,
+                                     registry=getattr(context, "tool_registry", None),
+                                     spill_dir=getattr(context, "tool_results_dir", None))
+    if spilled is text:
+        return result
+    return replace(result, blocks=[{"type": "text", "text": spilled}, *kept])
+
+
 def _fair_share_ceiling(sizes: list[int], budget: int) -> int:
     """Largest per-result allowance L where sum(min(size, L)) <= budget.
 
@@ -377,13 +407,16 @@ def _fair_share_ceiling(sizes: list[int], budget: int) -> int:
     return -1
 
 
-def cap_batch_results(results: list[Any], cap_bytes: int) -> list[Any]:
+def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContext | None = None) -> list[Any]:
     """Clip one turn's batch of tool results down to an aggregate budget.
 
     The per-result cap (max_tool_result_bytes) can't stop N parallel calls from
     each returning a legal 256 KB and burying the turn under 2 MB, so the batch
     gets its own ceiling. Biggest results lose bytes first — a turn of one fat
-    result and six small ones only clips the fat one. 0 or less = unlimited.
+    result and six small ones only clips the fat one. A clipped text is
+    spilled whole to a tool-results file of ``context`` first, so its preview
+    names where the rest is; one already spilled keeps its notice. 0 or less
+    = unlimited.
     """
     if cap_bytes <= 0:
         return results
@@ -399,10 +432,15 @@ def cap_batch_results(results: list[Any], cap_bytes: int) -> list[Any]:
         if size <= allowance:
             capped.append(result)
         elif isinstance(result, ToolResult):
-            capped.append(_dehydrate_capped_result(result, allowance, marker))
+            spilled = _spill_tool_result(result, allowance, _BATCH_SHARE, context)
+            capped.append(spilled if spilled is not result else _dehydrate_capped_result(result, allowance, marker))
         elif _image_marker_stub(result) is not None:
             capped.append(_cap_image_marker(result, allowance, None))
         else:
+            if not is_spilled(result):
+                result = spill_oversized_result(result, allowance, limit_name=_BATCH_SHARE,
+                                                registry=getattr(context, "tool_registry", None),
+                                                spill_dir=getattr(context, "tool_results_dir", None))
             text = cap_result_text(result, allowance, marker)
             capped.append(Output(text) if isinstance(result, Output) and not isinstance(text, Output) else text)
     return capped

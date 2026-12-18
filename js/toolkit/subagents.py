@@ -229,18 +229,14 @@ def _place_note(total: int, parent: ToolContext, node: task_jobs.Worker | None, 
         who = f"{parent_agent} at depth {parent.task_depth}" if parent_agent else f"the subagent at depth {parent.task_depth}"
     budget = ""
     if delegates:
-        children_max, tree_max = subagent_budget.children_cap(parent), subagent_budget.tree_cap(parent)
-        left = subagent_budget.left(node, children_max, tree_max)
-        limits = []
-        if children_max > 0:
-            limits.append(f"your own cap is {children_max}, SUBAGENT_CHILDREN_MAX")
+        tree_max = subagent_budget.tree_cap(parent)
+        left = subagent_budget.left(node, tree_max)
         held, cap = subagent_budget.held(node, tree_max)
-        if cap > 0:
-            limits.append(f"your tree has {max(0, cap - held)} of {cap} starts left, "
-                          "shared with every agent in it, SUBAGENT_TREE_MAX")
+        limits = (f"your tree has {max(0, cap - held)} of {cap} starts left, "
+                  "shared with every agent in it, SUBAGENT_TREE_MAX") if cap > 0 else "no cap is set"
         budget = " " + snippets.render(
             "subagent-budget", LEFT="any number of" if left is None else ("no" if left == 0 else f"up to {left}"),
-            LIMITS="; ".join(limits) or "no cap is set").strip()
+            LIMITS=limits).strip()
     siblings = "" if total <= 1 else f" with {total - 1} other{'s' if total > 2 else ''} in one call"
     return snippets.render("subagent-place", PARENT=who, SIBLINGS=siblings, DEPTH=parent.task_depth + 1,
                            DEPTH_MAX=_depth_cap(parent), BUDGET=budget).strip()
@@ -987,8 +983,7 @@ def _left(context: ToolContext) -> int | None:
     main agent, or when nothing caps it."""
     if context.task_depth == 0:
         return None
-    return subagent_budget.left(context.task_worker, subagent_budget.children_cap(context),
-                                subagent_budget.tree_cap(context))
+    return subagent_budget.left(context.task_worker, subagent_budget.tree_cap(context))
 
 
 def _budget(context: ToolContext, n: int) -> dict[str, Any]:

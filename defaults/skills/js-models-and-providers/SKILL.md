@@ -178,7 +178,7 @@ appended after the `--extra` entries. Settings in general:
 | `Provider 'x' is not logged in` | Known prefix with no login and no pin | `js --login x`, or pin `PROVIDER x` |
 | `Model '...' has no provider and no login` | Bare or unknown-prefix id with no `PROVIDER` and no `BASE_URL` | Prefix a logged-in provider, use `-u`, or set `PROVIDER` |
 | 404 on `/v1/messages` from an OpenAI server | `-u` path lacked `/v1` → Anthropic wire | Add `/v1` or `openai+` |
-| `The model returned no answer.` (exit 1) | Last assistant text empty: reasoning ate the cap, content filter, an empty `stop`, or the round/retry limit | Read `ERRORS.md` § No answer; raise `--max-out` or lower `-r` |
+| `The model returned no answer.` (exit 1) | Last assistant text empty: reasoning ate the cap, content filter, an empty `stop`, or the retry limit | Read `ERRORS.md` § No answer; raise `--max-out` or lower `-r` |
 | `Retry n/3 in 8.0s: ... RemoteProtocolError` then give-up | Mid-stream drop. Retried from scratch, never resumed | Check the server or proxy; raise `RETRY_COUNT_MAX` |
 | 400 naming effort/`reasoning_effort` | Endpoint does not serve that word | `-r` with a level it serves |
 | Images silently not sent | `vision=off`: catalog says text-only, or the name gives no hint | `set VISION on` (or `JS_VISION=1`) |

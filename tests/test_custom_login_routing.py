@@ -671,7 +671,7 @@ def test_an_env_value_equal_to_a_default_still_beats_the_next_models_default(mon
 def test_a_setting_flag_beats_the_saved_login_defaults(monkeypatch, tmp_path, attr, key):
     from js import login_defaults, settings
 
-    values = {"EFFORT": "max", "OUTPUT_TOKENS_MAX": 42, "TURN_ROUNDS_MAX": 7,
+    values = {"EFFORT": "max", "OUTPUT_TOKENS_MAX": 42, "PARALLEL_RESULTS_MAX": 7,
               "TEMPLATE_KWARGS": "enable_thinking=false", "DRY_SEQUENCE_BREAKERS": '["\\n", ":"]'}
     login_values = {"EFFORT": "low", "OUTPUT_TOKENS_MAX": 1000, "TEMPERATURE": 0.9, "TOP_K": 9,
                     "DRY_SEQUENCE_BREAKERS": ["x"]}

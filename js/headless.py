@@ -112,9 +112,7 @@ class JsonEvents:
             self.stop_reason = None
         elif event == "turn_end":
             reason = payload.get("reason")
-            if reason == "max_iterations":
-                self.stop_reason = "max_turn_requests"
-            elif reason == "incomplete":
+            if reason == "incomplete":
                 reasons = (payload.get("incomplete_reason"), payload.get("finish_reason"))
                 if any(provider_errors.is_max_output_incomplete(value) for value in reasons):
                     self.stop_reason = "max_tokens"

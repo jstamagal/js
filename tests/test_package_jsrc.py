@@ -270,7 +270,7 @@ def test_config_and_tool_context_defaults_come_from_package_jsrc(monkeypatch, tm
     cfg = Config(
         agent_id="a", agent_dir=d, model="m", provider_id=None, provider_base_url=None,
         provider_api_key=None, reasoning_effort=None, max_output_tokens=None,
-        max_tool_iterations=5, max_bash_output_bytes=1, max_tool_result_bytes=1,
+        max_bash_output_bytes=1, max_tool_result_bytes=1,
         fetch_timeout_s=1, debug_log=None, trace=False, history_file=d / ".history",
         sessions_dir=d, session_file=d / "s.jsonl", prompts_dir=tmp_path,
     )
@@ -317,24 +317,27 @@ def test_fetch_sends_the_configured_user_agent(monkeypatch, tmp_path):
     assert seen["agent"] == "knob-agent/2"
 
 
-def test_text_attachment_room_follows_its_setting(monkeypatch, tmp_path):
-    from js import attach
+def test_text_attachment_room_is_what_the_configured_window_holds(monkeypatch, tmp_path):
+    from js import attach, context_budget
 
     project = _isolated_home(monkeypatch, tmp_path)
     user = tmp_path / "home" / ".js" / "jsrc"
     user.parent.mkdir(parents=True)
-    # 1000 tokens, all of it before compaction, a share of 1/400: 10 bytes.
-    user.write_text("set CONTEXT_SIZE 1000\nset COMPACTION_START_AT 1.0\nset COMPACTION_WARN_AT 0.5\n"
-                    "set COMPACTION_FORCE_AT 1.0\nset COMPACTION_HEADROOM_TOKENS 0\n"
-                    "set COMPACTION_REPLY_RESERVE_TOKENS 0\nset COMPACTION_CHARS_PER_TOKEN 4.0\n"
-                    "set ATTACHMENT_CONTEXT_MAX 0.0025\n", encoding="utf-8")
+    # 1000 tokens, none of them held back for the reply or as headroom.
+    user.write_text("set CONTEXT_SIZE 1000\nset COMPACTION_HEADROOM_TOKENS 0\n"
+                    "set COMPACTION_REPLY_RESERVE_TOKENS 0\nset COMPACTION_CHARS_PER_TOKEN 4.0\n",
+                    encoding="utf-8")
     cfg = from_env(save_session=False, cwd=project)
-    (project / "a.txt").write_text("q" * 100, encoding="utf-8")
+    (project / "small.txt").write_text("q" * 3000, encoding="utf-8")
+    (project / "big.txt").write_text("q" * 5000, encoding="utf-8")
 
-    content = attach.build_user_message("look", ["a.txt"], cfg, cwd=project)["content"]
+    whole = attach.build_user_message("look", ["small.txt"], cfg, cwd=project)
+    cut = attach.build_user_message("look", ["big.txt"], cfg, cwd=project)
 
-    assert "q" * 10 in content
-    assert "q" * 11 not in content
+    assert "q" * 3000 in whole["content"]
+    assert "q" * 3500 in cut["content"] and "q" * 5000 not in cut["content"]
+    assert "[cut to its first" in cut["content"]
+    assert context_budget.estimate_message_tokens(cut) <= 1000
 
 
 @pytest.mark.parametrize(("max_files", "reattached"), [("0", False), ("5", True)])

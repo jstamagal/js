@@ -9,7 +9,7 @@ from typing import Any
 import ai
 
 from . import held, snippets, tool_args
-from .toolkit.core import ToolContext, compact_json
+from .toolkit.core import Output, ToolContext, ToolResult, compact_json
 from .toolkit.registry import ToolRegistry
 from .turn_call import dangling_arguments
 
@@ -151,7 +151,6 @@ class _ToolBatchStats:
     retained: int
     duplicate: int
     invalid: int
-    capped: int
     # (name the model sent, published tool it was dispatched as) per call
     # whose proxy-cloaked name was repaired.
     repaired: tuple[tuple[str, str], ...] = ()
@@ -160,13 +159,14 @@ class _ToolBatchStats:
 def normalize_tool_call_batch(
     calls: list[PendingToolCall],
     registry: ToolRegistry,
-    limit: int,
     context: ToolContext | None = None,
 ) -> tuple[list[PendingToolCall], _ToolBatchStats]:
-    """Canonicalize, deduplicate, validate, and cap one assistant batch."""
+    """Canonicalize, deduplicate and validate one assistant batch. A call
+    with the tool and arguments of one before it in the batch is answered by
+    that one: it is dropped, not run twice."""
     retained: list[PendingToolCall] = []
     seen: set[tuple[str, str]] = set()
-    duplicate = invalid = capped = 0
+    duplicate = invalid = 0
     repaired: list[tuple[str, str]] = []
     scheduled_loads = set()
     reserved_ids = {call.id for call in calls}
@@ -242,9 +242,6 @@ def normalize_tool_call_batch(
             if canonical_name == "write":
                 validation_error += held.hold_failed_call(context, raw_args, arguments)
 
-        if len(retained) >= limit:
-            capped += 1
-            continue
         # A second call under an id already given out gets the id with a
         # suffix no call in the batch has, so each result answers one call.
         identifier = call.id
@@ -274,7 +271,6 @@ def normalize_tool_call_batch(
         retained=len(retained),
         duplicate=duplicate,
         invalid=invalid,
-        capped=capped,
         repaired=tuple(repaired),
     )
 
@@ -282,15 +278,13 @@ def normalize_tool_call_batch(
 def assistant_message_with_tool_calls(
     message: ai.messages.Message,
     calls: list[PendingToolCall],
-    *,
-    diagnostic_suffix: str = "",
 ) -> ai.messages.Message:
     """Replace raw SDK tool-call parts with the normalized batch.
 
-    Parts keep their order and the diagnostic text goes before the first call.
-    A call normalization numbered is matched to its part by position, others
-    by id. A signed reasoning part after a call the batch dropped or gave a
-    new id is left out: its signature covers the parts before it.
+    Parts keep their order. A call normalization numbered is matched to its
+    part by position, others by id. A signed reasoning part after a call the
+    batch dropped or gave a new id is left out: its signature covers the
+    parts before it.
     """
     by_source = {call.source_index: call for call in calls if call.source_index is not None}
     kept = {call.id: call for call in calls if call.source_index is None}
@@ -298,20 +292,8 @@ def assistant_message_with_tool_calls(
     parts: list[Any] = []
     placed: set[str] = set()
     dropped_call = False
-    suffix = diagnostic_suffix
-
-    def _place_suffix() -> None:
-        nonlocal suffix
-        if suffix:
-            if parts and isinstance(parts[-1], ai.types.messages.TextPart):
-                parts[-1] = parts[-1].model_copy(update={"text": parts[-1].text + suffix})
-            else:
-                parts.append(ai.types.messages.TextPart(text=suffix))
-            suffix = ""
-
     for part in message.parts:
         if isinstance(part, ai.types.messages.ToolCallPart):
-            _place_suffix()
             call = by_source.get(source_index) or kept.get(part.tool_call_id)
             source_index += 1
             if call is None or call.id in placed:
@@ -327,7 +309,6 @@ def assistant_message_with_tool_calls(
             continue
         else:
             parts.append(part)
-    _place_suffix()
     for call in calls:
         if call.id not in placed:
             parts.append(ai.types.messages.ToolCallPart(
@@ -338,6 +319,46 @@ def assistant_message_with_tool_calls(
     if not parts:
         parts.append(ai.types.messages.TextPart(text=""))
     return message.model_copy(update={"parts": parts})
+
+
+# How many times in a row one call is made when its result tells the model so.
+REPEAT_REMINDED_AT = frozenset({3, 5, 8})
+
+
+@dataclass
+class RepeatedCalls:
+    """A turn's run of one tool call made again and again: the same tool with
+    the same arguments, one call after another across its replies. A call
+    reaching `REPEAT_REMINDED_AT` in a row gets a reminder with its result;
+    the call itself always runs."""
+
+    last: tuple[str, str] | None = None
+    count: int = 0
+
+    def reminder(self, name: str, arguments: str) -> str | None:
+        """Count the call to ``name`` with ``arguments``; the reminder its
+        result carries, or None."""
+        try:
+            identity = json.dumps(repair_jsonish(arguments), ensure_ascii=False, separators=(",", ":"),
+                                  sort_keys=True)
+        except ValueError:
+            identity = arguments
+        key = (name, identity)
+        self.count = self.count + 1 if key == self.last else 1
+        self.last = key
+        if self.count not in REPEAT_REMINDED_AT:
+            return None
+        return snippets.render("repeated-tool-call", TOOL=name, COUNT=self.count)
+
+
+def with_reminder(result: Any, reminder: str) -> Any:
+    """``result`` with ``reminder`` after its text, of the kind it was."""
+    if isinstance(result, ToolResult):
+        return replace(result, blocks=[*result.blocks, {"type": "text", "text": reminder}])
+    if not isinstance(result, str):
+        return result
+    text = f"{result}\n\n{reminder}" if result else reminder
+    return Output(text) if isinstance(result, Output) else text
 
 
 def incomplete_has_dangling_tool_args(pending_calls: list[PendingToolCall]) -> bool:

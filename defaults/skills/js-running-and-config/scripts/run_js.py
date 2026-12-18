@@ -7,7 +7,7 @@ while the stream carries it as an `error` event.
 
     python3 run_js.py "summarise README.md"                  # answer on stdout
     python3 run_js.py -C ~/some/repo --session audit-1 "go on"
-    python3 run_js.py --js "just run" --extra TURN_ROUNDS_MAX=40 "task"
+    python3 run_js.py --js "just run" --extra EFFORT=high "task"
 
 As a library:
 

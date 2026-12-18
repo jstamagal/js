@@ -40,9 +40,13 @@ effective; between-turn compaction starts near 140.7k.
 change in system prompt/tool size. With no valid anchor it uses the lexical
 estimator; the chars/token ratio is calibrated (clamped 1–20).
 
-**Attachment room**: one message's attachments may take `ATTACHMENT_CONTEXT_MAX`
-(0.5) of `effective × COMPACTION_START_AT − current prompt`, converted to bytes;
-the rest is left for the turn's tool calls.
+**Attachment room** (`context_window.attachment_room`): `effective − current`,
+the current context counted as the turn's budget check counts it (the provider
+anchor when there is one, the system prompt and tool specs included). A message
+that fills no more never makes the check compact before the model sees it, so
+an attachment never sets off a compaction; the between-turn trigger after the
+turn reads the chat as usual. The files re-attached after a compaction are held
+to the same room, measured on the compacted history.
 
 ## Triggers
 
@@ -203,7 +207,6 @@ it holds the exact before and after.**
 | `COMPACTION_HINT_COMMAND` / `COMPACTION_HINT_SHELL_PROGRAM` / `COMPACTION_HINT_TIMEOUT` | unset / "" / 30 |
 | `COMPACTION_LOG_DIR` | unset |
 | `CONTEXT_SIZE` / `CONTEXT_SIZE_PER_MODEL` / `CONTEXT_SIZE_UNKNOWN` | unset / {} / 1000000 |
-| `ATTACHMENT_CONTEXT_MAX` | 0.5 |
 | `ATTACHMENT_INLINE_MAX` | 65536 |
 | `CACHE_KEEPALIVE` / `CACHE_KEEPALIVE_IDLE_MAX` / `CACHE_KEEPALIVE_COMPACTION` / `CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN` | on / 3600 / on / 50000 |
 | `SILENT_OVERFLOW_RECOVERY`, `ANTHROPIC_PROMPT_CACHE` | on, on |

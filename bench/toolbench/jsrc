@@ -2,7 +2,6 @@
 # from the environment (sandbox.sh forwards JS_*), so this only carries the
 # limits, mirroring the owner's daily jsrc so the bench measures the same js.
 set EFFORT high
-set TURN_ROUNDS_MAX 99
 set SHELL_OUTPUT_MAX 40000
 set TOOL_RESULT_MAX 262144
 set TOOL_RESULT_INLINE_MAX 51200

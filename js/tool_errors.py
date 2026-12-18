@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from . import (
@@ -44,9 +44,9 @@ class _ErrorStreak:
 @dataclass
 class ToolErrorTracker:
     """Counts, per tool, the ERROR results in a row that carry the same
-    error. At `limit` the model is told once to change approach; one more
-    repeat of that error ends the turn. A different error or a result that
-    is not an error starts the count over."""
+    error. At `limit` the model is told once to change approach; the turn
+    goes on whatever it does next. A different error or a result that is not
+    an error starts the count over."""
     limit: int = field(default_factory=lambda: _settings.default_value("TOOL_ERRORS_MAX"))
     errors: dict[str, _ErrorStreak] = field(default_factory=dict)
     # Under the REPL's supervisor a turn's leaf tools dispatch in an
@@ -60,36 +60,35 @@ class ToolErrorTracker:
         return cls(limit=int(_settings.knob(settings, "TOOL_ERRORS_MAX")))
 
     def record(self, tool_name: str, result: Any) -> Any:
-        """``result`` with its retry note when it is an error: an ``ERROR``
-        string, or a ToolResult marked ``is_error`` (an MCP tool's failure)."""
+        """Count ``result`` against ``tool_name``'s streak when it is an
+        error: an ``ERROR`` string, or a ToolResult marked ``is_error`` (an
+        MCP tool's failure). Returns ``result`` as it was."""
         if isinstance(result, _jail.Refusal):
             return result
         if isinstance(result, ToolResult):
-            if not result.is_error:
+            if result.is_error:
+                self._count(tool_name, "\n".join(str(block.get("text", "")) for block in result.blocks
+                                                 if block.get("type") == "text"))
+            else:
                 with self._lock:
                     self.errors.pop(tool_name, None)
-                return result
-            text = "\n".join(str(block.get("text", "")) for block in result.blocks
-                             if block.get("type") == "text")
-            note = self._count(tool_name, text)
-            return replace(result, blocks=[*result.blocks, {"type": "text", "text": note}])
+            return result
         if not isinstance(result, str) or isinstance(result, Output) or not result.startswith("ERROR"):
             with self._lock:
                 self.errors.pop(tool_name, None)
             return result
-        return f"{result}\n{self._count(tool_name, result)}"
+        self._count(tool_name, result)
+        return result
 
-    def _count(self, tool_name: str, error: str) -> str:
-        """Count ``error`` against ``tool_name``'s streak; the retry note."""
+    def _count(self, tool_name: str, error: str) -> None:
+        """Count ``error`` against ``tool_name``'s streak."""
         with self._lock:
             signature = _error_signature(error)
             streak = self.errors.get(tool_name)
             if streak is not None and streak.signature == signature:
                 streak.count += 1
             else:
-                streak = self.errors[tool_name] = _ErrorStreak(signature)
-            attempts_left = max(self.limit - streak.count, 0)
-            return f'<retry>attempts_left={attempts_left}, allowed_max_attempts={self.limit}</retry>'
+                self.errors[tool_name] = _ErrorStreak(signature)
 
     def steer_due(self) -> list[tuple[str, int]]:
         """(tool, repeats) for each tool whose same error reached the limit
@@ -101,13 +100,3 @@ class ToolErrorTracker:
                     streak.steered_at = streak.count
                     due.append((name, streak.count))
         return due
-
-    def exhausted(self) -> str | None:
-        """The tool that repeated its error after being told to change
-        approach, or None."""
-        with self._lock:
-            return next((name for name, streak in self.errors.items()
-                         if streak.steered_at is not None and streak.count > streak.steered_at), None)
-
-    def limit_reached(self) -> bool:
-        return self.exhausted() is not None

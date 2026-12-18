@@ -286,8 +286,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("EXTRA_PARAMS", "map",
                 empty=EMPTY_NONE, secret=True, group="providers"),
     # --- limits ---
-    SettingSpec("TURN_ROUNDS_MAX", "int", group="limits"),
-    SettingSpec("REPLY_TOOL_CALLS_MAX", "int", group="limits"),
     SettingSpec("SHELL_OUTPUT_MAX", "int", group="limits"),
     SettingSpec("TOOL_RESULT_INLINE_MAX", "int", group="limits"),
     SettingSpec("TOOL_RESULT_MAX", "int", group="limits"),
@@ -305,7 +303,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SUBAGENT_DEPTH_MAX", "int", group="limits"),
     SettingSpec("SUBAGENT_WORKERS_MAX", "int", group="limits"),
     SettingSpec("SUBAGENT_TREE_MAX", "int", group="limits"),
-    SettingSpec("SUBAGENT_CHILDREN_MAX", "int", group="limits"),
     # --- swarm ---
     SettingSpec("SWARM_ACTIVE_MAX", "int", group="shell"),
     SettingSpec("SWARM_PROCESSES", "int", group="shell"),
@@ -365,7 +362,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("COMPACTION_REATTACH_TOKENS_MAX", "int", group="compaction"),
     SettingSpec("COMPACTION_REATTACH_FILE_TOKENS_MAX", "int", group="compaction"),
     SettingSpec("COMPACTION_CHARS_PER_TOKEN", "float", group="compaction"),
-    SettingSpec("ATTACHMENT_CONTEXT_MAX", "float", group="compaction"),
     SettingSpec("ATTACHMENT_INLINE_MAX", "int", group="compaction"),
     SettingSpec("COMPACTION_EXTERNAL_MODEL", "str", group="compaction"),
     SettingSpec("COMPACTION_SUMMARY_TOKENS_MAX", "int", group="compaction"),

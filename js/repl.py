@@ -387,14 +387,20 @@ def _discard_unstarted_turn(cfg: Config, messages: list[dict], user_message: dic
     _persist_turn_messages(cfg, messages)
 
 
+def _attachment_room(cfg: Config, state: ReplState, messages: list[dict]) -> context_window.AttachmentRoom:
+    """The room a message after ``messages`` has in the main agent's next request."""
+    return context_window.attachment_room(cfg, state.system, messages, context=runtime.T.STOCK_CONTEXT,
+                                          registry=state.tool_registry)
+
+
 def _finished_task_notes(cfg: Config, state: ReplState, message: dict | None = None) -> list[str]:
     """One note, with its result, for each background task of the main agent
     that finished unread."""
     main = runtime.T.STOCK_CONTEXT
     return task_jobs.completion_notes(
         main.task_owner, int(main.max_tool_result_bytes or 0),
-        room_bytes=lambda: context_window.attachment_room_bytes(
-            cfg, state.system, state.messages if message is None else [*state.messages, message]),
+        room_bytes=lambda: _attachment_room(
+            cfg, state, state.messages if message is None else [*state.messages, message]).bytes,
     )
 
 
@@ -642,9 +648,13 @@ async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, 
         if external_message is None:
             prompt_text = _expand_skill_line(prompt_text, state)
         turn_cfg = await asyncio.to_thread(_live_cfg_snapshot, cfg, state)
+        # The notes that will follow the attachments take their room first.
+        notes = [note for note in (conversation.mode_switch_note(cfg, "repl"),
+                                   conversation.model_switch_note(turn_cfg), *state.pending_notes) if note]
         user_message = external_message or attach.build_user_message(
-            prompt_text, line_attachments, turn_cfg, missing_ok=True, reference_oversized=True,
-            room_bytes=context_window.attachment_room_bytes(turn_cfg, state.system, state.messages))
+            prompt_text, line_attachments, turn_cfg, missing_ok=True,
+            room=_attachment_room(turn_cfg, state, [*state.messages, {"role": "user", "content": "\n\n".join(notes)}]
+                                  if notes else state.messages))
     except snippets.SnippetError:
         raise
     except ValueError as e:
@@ -683,8 +693,7 @@ async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, 
                 None,
                 lambda: attach.build_user_message(
                     _expand_skill_line(steer_text, state), steer_attachments, turn_cfg,
-                    missing_ok=True, reference_oversized=True,
-                    room_bytes=context_window.attachment_room_bytes(turn_cfg, state.system, state.messages),
+                    missing_ok=True, room=_attachment_room(turn_cfg, state, state.messages),
                 ),
             )
         except snippets.SnippetError:

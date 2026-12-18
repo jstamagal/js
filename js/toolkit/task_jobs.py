@@ -224,11 +224,6 @@ class Worker:
                 found.extend(worker.descendants())
         return found
 
-    def started_count(self) -> int:
-        """How many subagents its turns have started: the workers of every job
-        it opened (`subagent_budget`, SUBAGENT_CHILDREN_MAX)."""
-        return sum(len(job.workers) for job in list(self.children))
-
     def descendant_jobs(self) -> list[TaskJob]:
         found: list[TaskJob] = []
         for job in list(self.children):

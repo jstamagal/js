@@ -246,7 +246,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("task_max_depth", "SUBAGENT_DEPTH_MAX", integer, on_context=True),
     TurnSetting("subagent_max_workers", "SUBAGENT_WORKERS_MAX", integer, on_context=True),
     TurnSetting("subagent_tree_max", "SUBAGENT_TREE_MAX", integer, on_context=True),
-    TurnSetting("subagent_children_max", "SUBAGENT_CHILDREN_MAX", integer, on_context=True),
     TurnSetting("shell_env_allow", "SHELL_ENV_KEEP", names, on_context=True),
     TurnSetting("user_agent", "HTTP_USER_AGENT", text, on_context=True),
     TurnSetting("terminal_cols", "TERMINAL_COLUMNS", integer, on_context=True),
@@ -265,8 +264,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     # --- on the Config only ---
     TurnSetting("silent_overflow_recovery", "SILENT_OVERFLOW_RECOVERY", flag),
     TurnSetting("signed_reasoning_recovery", "SIGNED_REASONING_RECOVERY", flag),
-    TurnSetting("max_tool_iterations", "TURN_ROUNDS_MAX", integer),
-    TurnSetting("max_tool_calls_per_message", "REPLY_TOOL_CALLS_MAX", integer),
     TurnSetting("max_tool_results_per_turn_bytes", "PARALLEL_RESULTS_MAX", integer),
     TurnSetting("inline_code_timeout_s", "INLINE_CODE_TIMEOUT", integer),
     TurnSetting("max_output_tokens", "OUTPUT_TOKENS_MAX", optional_integer),

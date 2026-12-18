@@ -23,7 +23,7 @@ back in `_record_tool_results` (batch cap, `tool_result` events, history records
 
 Input: `PendingToolCall(id, name, arg_chunks)` for each call in the reply.
 Output: the retained calls plus `_ToolBatchStats(received, retained, duplicate,
-invalid, capped, repaired)`, logged as the `tool_call_batch_normalized` flight
+invalid, repaired)`, logged as the `tool_call_batch_normalized` flight
 record. Each repaired name also gets a `tool_name_repaired` record.
 
 For each call, in order:
@@ -51,9 +51,7 @@ For each call, in order:
    (`refused=True`).
 9. An invalid `write` holds its content (`held.hold_failed_call`), so the model
    can resend it with `from_held` instead of resending the whole file.
-10. Over `REPLY_TOOL_CALLS_MAX` (`cfg.max_tool_calls_per_message`, 50): counted
-    as `capped` and dropped. A notice is appended to the assistant text.
-11. A repeated id gets `<id>_2`, `_3`... so each result answers exactly one call.
+10. A repeated id gets `<id>_2`, `_3`... so each result answers exactly one call.
     `source_index` keeps the position in the batch.
 
 Invalid calls **stay in the batch**. `_dispatch_tool_calls` turns their
@@ -188,10 +186,15 @@ not scoped, no read reconciliation). Steps:
 In `_record_tool_results`'s `finally`, which also runs on cancellation:
 
 1. `dispatch_records` = the outcomes in `progress.records`, in model order.
-2. `result_caps.cap_batch_results(results, PARALLEL_RESULTS_MAX)` (200000
-   bytes for the whole batch). The biggest results lose bytes first, with the
-   marker `[truncated: PARALLEL_RESULTS_MAX (N) reached]`. Read coverage is
-   reconciled again.
+2. `result_caps.cap_batch_results(results, PARALLEL_RESULTS_MAX, context=)`
+   (200000 bytes for the whole batch). The biggest results lose bytes first:
+   a clipped result is spilled whole to the chat's `tool-results/` and keeps a
+   head and the notice naming the file ("over its share of
+   PARALLEL_RESULTS_MAX"); one already spilled keeps its notice. Only when the
+   file cannot be written is it cut with `[truncated: PARALLEL_RESULTS_MAX (N)
+   reached]`. Read coverage is reconciled again. A call made the same 3, 5 or
+   8 times in a row then gets the `repeated-tool-call` reminder after its
+   result (`tool_calls.RepeatedCalls`).
 3. `context.reads.settle()`.
 4. For each: the `tool_result` event (`id`, canonical `name`, `result`), then
    `tool_result_messages.tool_result_record(id, name, result)` timestamped
@@ -207,12 +210,11 @@ while that result is still in the history the model sees.
 
 | Setting (default) | Applies to | Where |
 |---|---|---|
-| `TOOL_RESULT_MAX` (262144) | one result | `cap_result` in `_run_call` |
+| `TOOL_RESULT_MAX` (262144) | one result; a ToolResult (MCP) past it spills its text to a file | `cap_result` in `_run_call` |
 | `TOOL_RESULT_INLINE_MAX` (51200) | inline part before spilling to a file | `cap_result` |
 | `PARALLEL_RESULTS_MAX` (200000) | sum of one batch | `cap_batch_results` |
 | `TOOL_MEDIA_MAX` | media block data | `result_caps._cap_media` |
 | `SHELL_OUTPUT_MAX` | shell's own output | `toolkit/shell.py` |
-| `REPLY_TOOL_CALLS_MAX` (50) | calls per reply | `normalize_tool_call_batch` |
 
 ## 8. Error streaks
 
@@ -220,10 +222,9 @@ while that result is still in the history the model sees.
 from different threads):
 - `record(tool, result)`: a non-ERROR result or an `Output` resets the
   tool's streak. An ERROR with the same signature as the last one adds to it.
-  It returns the result with `<retry>attempts_left=..., allowed_max_attempts=...</retry>`.
-- `steer_due()` → `runtime._steer_off_repeated_errors` (once per tool, at
-  `TOOL_ERRORS_MAX`).
-- `exhausted()` → `runtime._record_tool_error_limit` → `turn_end tool_error_limit`.
+  It returns the result as it was.
+- `steer_due()` → `runtime._steer_off_repeated_errors` (once per streak, at
+  `TOOL_ERRORS_MAX`). Nothing ends the turn.
 
 ## 9. Cancellation inside a batch
 

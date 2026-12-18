@@ -127,7 +127,7 @@ js -C ~/benchmarks/pelican/qwen3-27b -n -p "Draw a pelican on a bicycle as pelic
 
 | Scope | How |
 |---|---|
-| One run | `--extra KEY=VALUE` (repeatable; beats env and every jsrc), a dedicated flag (`-r high`, `--max-turns 50`, `--temperature 0.2`, which beat `--extra`), or `JS_KEY=VALUE js …`. On a resumed session the model and effort move only with `-m`/`-r`. |
+| One run | `--extra KEY=VALUE` (repeatable; beats env and every jsrc), a dedicated flag (`-r high`, `--max-out 8000`, `--temperature 0.2`, which beat `--extra`), or `JS_KEY=VALUE js …`. On a resumed session the model and effort move only with `-m`/`-r`. |
 | A named bundle | `~/.js/jsrc.NAME` or `.js/jsrc.NAME`, then `--preset NAME`. |
 | A project (shared) | `set KEY VALUE` in `<repo>/.js/jsrc` (`js init` makes it). |
 | A project (you only) | `<repo>/.js/jsrc.local` (wins over `.js/jsrc`; `js init --full` gitignores it). |
@@ -141,7 +141,7 @@ setting at its stock value) and `defaults/help/set.txt`.
 Examples: the context window is `CONTEXT_SIZE` (env `JS_CONTEXT_SIZE`;
 the older `JS_CONTEXT_WINDOW` is still read), and per model
 `CONTEXT_SIZE_PER_MODEL {"provider/model": 524288}`. The agent is
-`DEFAULT_AGENT`. The turn cap is `TURN_ROUNDS_MAX`.
+`DEFAULT_AGENT`. A turn has no cap on model calls: it ends when the model stops.
 
 ### Resume what you ran
 

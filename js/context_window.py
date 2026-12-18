@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
 from . import (
@@ -167,11 +168,37 @@ def effective_context_window(cfg: Config, context_window: int) -> int:
     return max(context_window // 2, context_window - reserve - buffer_tokens)
 
 
-def attachment_room_bytes(cfg: Config, system: str = "", messages: list[dict] | None = None) -> int:
-    """Bytes of file text one message's attachments may take together:
-    ATTACHMENT_CONTEXT_MAX of the room left before compaction starts, after
-    ``system`` and ``messages``, at COMPACTION_CHARS_PER_TOKEN. The rest of
-    that room is the turn's own, for its tool calls and their results."""
+@dataclass(frozen=True)
+class AttachmentRoom:
+    """What one user message may still add to a request. ``limit`` is the
+    tokens the request may hold: the window after the reply reserve and the
+    headroom (`effective_context_window`), the line past which a turn's budget
+    check compacts. ``used`` is what the system prompt, the tool specs and the
+    chat already take there, counted at ``chars_per_token`` the way that check
+    counts them."""
+
+    limit: int
+    used: int
+    chars_per_token: float = 4.0
+
+    @property
+    def tokens(self) -> int:
+        """Tokens left for the message."""
+        return max(0, self.limit - self.used)
+
+    @property
+    def bytes(self) -> int:
+        """``tokens`` as characters of plain text."""
+        return int(self.tokens * self.chars_per_token)
+
+
+def attachment_room(cfg: Config, system: str = "", messages: list[dict] | None = None, *,
+                    context: Any = None, registry: Any = None) -> AttachmentRoom:
+    """The room a user message has in the next request after ``system`` and
+    ``messages``. Measured as the turn's budget check measures: against the
+    provider's count of the last request when ``context`` holds one, with the
+    tool specs of ``context``'s last turn, else of ``registry``. Whatever
+    fits in it is sent without a compaction."""
     token = _CONTEXT_WINDOW_OVERRIDES.set(None)
     try:
         install_context_window_overrides(cfg)
@@ -179,12 +206,21 @@ def attachment_room_bytes(cfg: Config, system: str = "", messages: list[dict] | 
             cfg, lambda: resolve_context_window(cfg.model, cfg.provider_id, getattr(cfg, "provider_base_url", None)))
     finally:
         _CONTEXT_WINDOW_OVERRIDES.reset(token)
-    _, start_at, _ = thresholds(cfg)
-    used = estimated_prompt_tokens(cfg, system, messages) if system or messages else 0
-    room_tokens = int(effective_context_window(cfg, window) * start_at) - used
-    share = compaction_settings.get_float(cfg, "ATTACHMENT_CONTEXT_MAX", max_value=1.0, allow_zero=True)
-    chars_per_token = compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN")
-    return max(0, int(room_tokens * share * chars_per_token))
+    registry = getattr(context, "tool_registry", None) or registry
+    tracker = getattr(context, "context_budget_state", None)
+    chars_per_token = (tracker.chars_per_token if tracker is not None
+                       else compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN"))
+    try:
+        tools = model_client.tool_specs_to_ai_tools(registry.openai_specs()) if registry is not None else None
+        if tracker is not None:
+            used, _, _ = tracker.current_context_tokens(system=system, messages=messages or [], tools=tools)
+        else:
+            used = context_budget.estimate_request_tokens(
+                system=system, messages=messages or [], tools=tools, chars_per_token=chars_per_token).total_tokens
+    except Exception as exc:  # noqa: BLE001 - an estimate must never block a message
+        output.failed_once("attachment room estimate", exc)
+        used = estimated_prompt_tokens(cfg, system, messages or [])
+    return AttachmentRoom(effective_context_window(cfg, window), used, chars_per_token)
 
 
 def message_text_for_estimate(message: dict) -> str:

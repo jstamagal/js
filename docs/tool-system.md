@@ -334,12 +334,14 @@ Dispatch rules:
   - `PARALLEL_TOOLS_MAX 1` runs every call in turn
 - results are appended in original tool-call order
 - tool result content is capped, per result and then per batch
-  (`PARALLEL_RESULTS_MAX` covers the whole batch)
+  (`PARALLEL_RESULTS_MAX` covers the whole batch); a result the batch cap
+  clips is spilled whole to a tool-results file its preview names
 - ^C starts no queued call; calls already running finish and their results
   are kept (the shell command, kernel cell, search process or generate
   request a running call waits on is interrupted first)
-- repeated tool errors get retry metadata
-- a repeated-error limit appends a final assistant error
+- a tool error repeated `TOOL_ERRORS_MAX` times in a row steers the model off
+  it once; a call made the same 3, 5 and 8 times in a row carries a reminder
+  in its result; neither ends the turn
 
 A call is read-only when its tool sets `read_only` (`read`, `fs_search`,
 `skill`, `jev`, `docs_search`, `exa_search`, `serper_search`,

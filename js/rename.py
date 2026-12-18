@@ -87,8 +87,6 @@ RENAMED_SETTINGS: dict[str, str] = {
     "provider.base_url": "BASE_URL",
     "provider.api_key": "API_KEY",
     "provider.extra": "EXTRA_PARAMS",
-    "limits.max_tool_iterations": "TURN_ROUNDS_MAX",
-    "limits.max_tool_calls_per_message": "REPLY_TOOL_CALLS_MAX",
     "limits.max_bash_output_bytes": "SHELL_OUTPUT_MAX",
     "limits.max_tool_result_inline_bytes": "TOOL_RESULT_INLINE_MAX",
     "limits.max_tool_result_bytes": "TOOL_RESULT_MAX",
@@ -164,7 +162,8 @@ RENAMED_SETTINGS: dict[str, str] = {
 
 # Settings that were removed, not renamed.
 DELETED_SETTINGS: tuple[str, ...] = ("compact.context_window", "limits.max_bash_output_ceiling", "limits.max_text_attachment_bytes",
-                                     "lsp.servers", "lsp.timeout_s", "mcp.agents")
+                                     "lsp.servers", "lsp.timeout_s", "mcp.agents", "limits.max_tool_iterations",
+                                     "limits.max_tool_calls_per_message")
 
 # Old env var names and the ones that replaced them. js itself still reads
 # the three that `SettingSpec.env` names.
@@ -182,8 +181,6 @@ RENAMED_ENV: dict[str, str] = {
     "JS_DEBUG": "JS_DEBUG_LOG",
     "JS_DEBUG_AUTOLOG": "JS_REQUEST_LOG",
     "JS_DEBUG_AUTOLOG_DIR": "JS_REQUEST_LOG_DIR",
-    "JS_MAX_TOOL_ITERATIONS": "JS_TURN_ROUNDS_MAX",
-    "JS_MAX_TOOL_CALLS_PER_MESSAGE": "JS_REPLY_TOOL_CALLS_MAX",
     "JS_MAX_BASH_OUTPUT_BYTES": "JS_SHELL_OUTPUT_MAX",
     "JS_MAX_TOOL_RESULT_BYTES": "JS_TOOL_RESULT_MAX",
     "JS_MAX_DOWNLOAD_BYTES": "JS_DOWNLOAD_MAX",
@@ -204,7 +201,8 @@ for _old, _new in RENAMED_SETTINGS.items():
 
 # Env names of deleted settings and of colour entries: reported, never renamed.
 DELETED_ENV: tuple[str, ...] = tuple(_canonical_env(key) for key in DELETED_SETTINGS) + tuple(
-    _canonical_env(old) for old, new in RENAMED_SETTINGS.items() if "." in old and new not in SPEC_BY_KEY)
+    _canonical_env(old) for old, new in RENAMED_SETTINGS.items() if "." in old and new not in SPEC_BY_KEY) + (
+    "JS_MAX_TOOL_ITERATIONS", "JS_MAX_TOOL_CALLS_PER_MESSAGE")
 
 
 def renamed_key(old: str) -> str | None:

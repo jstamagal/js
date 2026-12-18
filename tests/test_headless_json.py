@@ -155,7 +155,6 @@ def test_a_failure_before_the_turn_still_ends_with_error_and_result(monkeypatch,
     ["--template-kwargs", "a=1,a=2"],
     ["--top-k", "many"],
     ["--dry-sequence-breakers", "nope"],
-    ["--max-turns", "x"],
     ["--reasoning", "two words"],
 ])
 def test_a_malformed_sampling_or_effort_flag_exits_2_naming_it(monkeypatch, capsys, argv):

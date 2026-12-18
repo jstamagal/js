@@ -65,7 +65,6 @@ def config(tmp_path: Path, settings: dict | None = None, **fields) -> Config:
         provider_api_key=None,
         reasoning_effort=None,
         max_output_tokens=None,
-        max_tool_iterations=8,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,

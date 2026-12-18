@@ -1109,7 +1109,6 @@ OPT_REASONING = Message(
     "Thinking effort word, sent as typed: off|minimal|low|medium|high|xhigh|max or any other word. "
     "A model js recognizes may take it as its nearest effort; the banner shows what was sent.")
 OPT_MAX_OUT = Message("Max output tokens per call.")
-OPT_MAX_TURNS = Message("Set TURN_ROUNDS_MAX, the most model calls one turn makes.")
 OPT_TEMPLATE_KWARGS = Message(
     "Set TEMPLATE_KWARGS: key=value entries sent as chat_template_kwargs, e.g. enable_thinking=false. "
     "A value is read as JSON; one that is not JSON is a string.")
@@ -1386,7 +1385,7 @@ STDIN_TWICE = Message("stdin cannot be both the prompt and an attachment.")
 STDIN_ATTACHMENT_NOT_PIPED = Message("-f - requires piped stdin bytes.")
 # Raised as exception text and shown through FAILED.
 ATTACHMENT_NOT_FOUND = Message("Attachment not found: {path}")
-ATTACHMENT_TRUNCATED = Message("Attachment {path} cut to {cap} of {size} bytes: past ATTACHMENT_CONTEXT_MAX of the context left before compaction.")
+ATTACHMENT_TRUNCATED = Message("Attachment {path} cut to {kept} of {size} bytes: the whole file needs about {need} tokens, and {left} are left for it in a request whose chat already takes {used} of {limit}.")
 ATTACHMENT_REFERENCED = Message("Attachment {path} referenced by path ({size} bytes exceeds the {cap}-byte inline budget).")
 ATTACHMENT_NOT_A_FILE = Message("Attachment is not a regular file: {path}")
 ATTACHMENT_UNREADABLE = Message("Attachment {path} not read: {error}")
@@ -1430,7 +1429,6 @@ RUN_LINE = Message("run  {fields}")
 CALL_STATS = Message("{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok  {tps:.1f} tok/s{ttft}{cache}")
 RETRY_BUDGET_EXHAUSTED = Message("Turn stopped: the model call failed on every retry.")
 MCP_EAGER_SERVER_DOWN = Message("MCP server {server!r} is eager but did not start, so its tools are not on the surface: {error}")
-MAX_ITERATIONS = Message("Turn stopped at TURN_ROUNDS_MAX, {limit} model calls; the next message picks up from there.")
 RESPONSE_INCOMPLETE = Message("Response incomplete: {reason}")
 MAX_OUTPUT_ESCALATED = Message("Reply hit its output cap of {before}; sending again with {after}.")
 MAX_OUTPUT_DEFAULT_ESCALATED = Message("Reply hit the provider's default output cap; sending again with {after}.")

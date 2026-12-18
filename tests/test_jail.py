@@ -547,14 +547,13 @@ def test_an_image_read_under_the_jail_tmp_keeps_the_host_path_for_the_model_clie
     assert f"/tmp/{image.name}" in stub
 
 
-def test_a_jail_refusal_gets_no_retry_count_and_other_errors_do():
+def test_a_jail_refusal_is_not_counted_as_a_repeated_error_and_other_errors_are():
     tracker = tool_errors.ToolErrorTracker()
 
-    refused = tracker.record("read", jail.Refusal("ERROR: /x is outside the jail"))
-    failed = tracker.record("read", "ERROR: no such file: /y")
-
-    assert "<retry>" not in refused
-    assert "<retry>" in failed
+    tracker.record("read", jail.Refusal("ERROR: /x is outside the jail"))
+    assert not tracker.errors
+    tracker.record("read", "ERROR: no such file: /y")
+    assert "read" in tracker.errors
 
 
 @needs_bwrap

@@ -37,7 +37,7 @@ def _repl_cfg(tmp_path) -> Config:
     return Config(
         agent_id="a", agent_dir=d, model="offline-test-model", provider_id=None,
         provider_base_url=None, provider_api_key=None, reasoning_effort=None,
-        max_output_tokens=None, max_tool_iterations=5, max_bash_output_bytes=65536,
+        max_output_tokens=None, max_bash_output_bytes=65536,
         max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None, trace=False,
         history_file=d / ".history", sessions_dir=d, session_file=d / "s.jsonl",
         prompts_dir=tmp_path / "prompts",

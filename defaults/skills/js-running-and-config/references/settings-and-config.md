@@ -54,12 +54,12 @@ defaults/jsrc
         <home>/jsrc.NAME, then each chain .js/jsrc.NAME root→start
   < env JS_NAME (then the older env name)
   < --extra KEY=VALUE
-  < run flags (-r, --max-out, --max-turns, --template-kwargs, sampling flags)
+  < run flags (-r, --max-out, --template-kwargs, sampling flags)
 ```
 
-Checked with TURN_ROUNDS_MAX in a repo `r/` started in `r/sub/`: home 11 <
+Checked with SHELL_WAIT in a repo `r/` started in `r/sub/`: home 11 <
 `r/.js/jsrc` 22 < `r/.js/jsrc.local` 33 < `r/sub/.js/jsrc` 44 < preset
-`jsrc.fast` 55 < `JS_TURN_ROUNDS_MAX=66` < `--extra TURN_ROUNDS_MAX=77`.
+`jsrc.fast` 55 < `JS_SHELL_WAIT=66` < `--extra SHELL_WAIT=77`.
 
 **The per-turn model settings have more layers.** For `EFFORT`,
 `CONTEXT_SIZE`, `OUTPUT_TOKENS_MAX`, `VISION`, `THINKING_BUDGET` and the
@@ -81,7 +81,7 @@ routing itself is the models skill's subject.
 - `set -KEY` **typed in the REPL** puts KEY back to the value the session
   started with (all layers, env and `--extra` included).
 - A bad env value is ignored with a notice
-  (`*** JS_TURN_ROUNDS_MAX: expected an integer. Ignored.`); the layers below
+  (`*** JS_SHELL_WAIT: expected an integer. Ignored.`); the layers below
   stand. A bad `--extra` exits 2 (1 under `--json`/`--json-stream`, with the
   error in the stream). A bad jsrc line warns (banner) and the file
   goes on; inside a `load`ed file the first bad line stops that file.
@@ -96,8 +96,8 @@ A jsrc is a script of commands, one per line (`js/setting_layers.py`,
 ```
 # Comments are whole lines only. A trailing "# ..." is part of the value:
 #   set BANNER hi # c        -> BANNER is "hi # c"
-#   set TURN_ROUNDS_MAX 200 # c   -> error: expected an integer
-set TURN_ROUNDS_MAX 200
+#   set SHELL_WAIT 200 # c   -> error: expected an integer
+set SHELL_WAIT 200
 set MODEL cpa/claude-opus-5-5
 # short-name verbs: model, provider, baseurl, apikey
 model cpa/claude-opus-5-5
@@ -172,7 +172,7 @@ warns (`*** --preset zzz: no jsrc.zzz. Looked in …`). `js --verify` checks
 every `jsrc.*`.
 
 ```bash
-printf 'set EFFORT high\nset TURN_ROUNDS_MAX 900\n' > ~/.js/jsrc.deep
+printf 'set EFFORT high\nset OUTPUT_TOKENS_MAX 64000\n' > ~/.js/jsrc.deep
 js --preset deep -p "…"
 ```
 

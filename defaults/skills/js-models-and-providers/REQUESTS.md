@@ -228,8 +228,8 @@ With vision off, images are not sent. The banner shows `vision=off`.
 - **On the wire.** Neither js nor the `ai` SDK sends `parallel_tool_calls` or `disable_parallel_tool_use`; the provider's default applies. To force it: `set EXTRA_PARAMS {"parallel_tool_calls": false}`.
 - **What js controls** is execution:
   - `PARALLEL_TOOLS_MAX 8`: how many calls from one reply run at once.
-  - `REPLY_TOOL_CALLS_MAX 50`: calls past this in one reply are rejected with a notice.
-  - `PARALLEL_RESULTS_MAX 200000`.
+  - Every distinct call of a reply runs; exact duplicates in one reply run once.
+  - `PARALLEL_RESULTS_MAX 200000`: what it clips is spilled to a file the model is pointed to.
 - **Why a model makes fewer calls per reply** under js than under another harness: the difference lies in the request (prompt and tool descriptions, provider default), not in a js limit below 8.
 
 ## 9. Headers

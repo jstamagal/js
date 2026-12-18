@@ -50,8 +50,7 @@ def test_steers_during_worker_attach_arrive_once_in_order():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("limited", [False, True])
-def test_saved_literal_prompt_and_runtime_denial(tmp_path, monkeypatch, acp_provider, limited):
+def test_saved_literal_prompt_and_runtime_denial(tmp_path, monkeypatch, acp_provider):
     base_url, requests = acp_provider
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -82,22 +81,15 @@ def test_saved_literal_prompt_and_runtime_denial(tmp_path, monkeypatch, acp_prov
         return "Permission denied by test"
 
     async def run():
-        prompts = (text,) if limited else (text, "Recall the previous request.")
-        options = ["--extra", "TURN_ROUNDS_MAX=1"] if limited else []
-        for prompt in prompts:
+        for prompt in (text, "Recall the previous request."):
             async with asyncio.timeout(20):
                 await acp_turn.run_turn(cwd=workspace, session_id=session_id, text=prompt,
-                                       options=options, mcp_servers={}, emit=emit, approve=deny)
+                                       options=[], mcp_servers={}, emit=emit, approve=deny)
 
     asyncio.run(run())
     assert len(approvals) == 1
     assert approvals[0]["name"] == "read"
     assert json.loads(approvals[0]["arguments"]) == {"file_path": "workspace-note.txt"}
-    if limited:
-        assert output[-1]["stop_reason"] == "max_turn_requests"
-        assert output[-1]["answer"] == ""
-        assert any(event["type"] == "tool_result" for event in output)
-        return
     assert any("Permission denied by test" in str(message) for message in requests[1][1]["messages"])
     for _, request in requests:
         assert marker not in str(request)

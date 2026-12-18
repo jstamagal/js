@@ -12,7 +12,7 @@ from js import media, result_caps, runtime, settings, tool_result_messages
 from js.mcp.host import mcp_tool_result
 from js.mcp.types import CallToolResult
 from js.text_bytes import byte_size, cap_text
-from js.toolkit.core import Tool, ToolResult
+from js.toolkit.core import Tool, ToolContext, ToolResult
 
 
 @pytest.mark.parametrize("cap", [1, 10, 64, 129])
@@ -59,11 +59,39 @@ def test_dispatch_spills_by_the_active_context_inline_limit(tmp_path, monkeypatc
     assert str(saved) in delivered
 
 
-def test_batch_caps_multibyte_and_structured_text():
-    results = ["😀" * 100, ToolResult.text("é" * 100), "ok"]
-    capped = result_caps.cap_batch_results(results, 180)
-    assert sum(byte_size(r.dehydrated() if isinstance(r, ToolResult) else r) for r in capped) <= 180
+def test_an_mcp_result_past_the_result_cap_is_spilled_whole(tmp_path, monkeypatch):
+    """What an MCP tool returns past TOOL_RESULT_MAX reaches a file whole and
+    the model gets its head and the file's path, as any other tool's result;
+    its image goes along."""
+    page = "".join(f"line {n}\n" for n in range(60_000))
+    shot = base64.b64encode(_png(64, 1)).decode()
+
+    def browse():
+        return mcp_tool_result(CallToolResult.from_wire({"content": [
+            {"type": "text", "text": page}, {"type": "image", "data": shot, "mimeType": "image/png"}]}))
+
+    cfg = config(tmp_path, settings={"VISION": True}, max_tool_result_bytes=settings.default_value("TOOL_RESULT_MAX"))
+    turn = run(tmp_path, monkeypatch, registry(Tool("browse", "test", browse, {})), [[("b", "browse", "{}")]], cfg=cfg)
+
+    [record] = [m for m in turn.messages if m.get("role") == "tool"]
+    assert byte_size(record["content"]) <= settings.default_value("TOOL_RESULT_MAX")
+    assert record["content"].startswith("line 0\nline 1\n")
+    [saved] = tmp_path.rglob("result-*.txt")
+    assert saved.read_text(encoding="utf-8") == page
+    assert str(saved) in record["content"] and "over TOOL_RESULT_MAX" in record["content"]
+    assert record.get(media.MEDIA_KEY)
+
+
+def test_batch_caps_multibyte_and_structured_text(tmp_path):
+    results = ["😀" * 1000, ToolResult.text("é" * 1000), "ok"]
+    capped = result_caps.cap_batch_results(results, 2000, context=ToolContext(cwd=tmp_path))
+    assert sum(byte_size(r.dehydrated() if isinstance(r, ToolResult) else r) for r in capped) <= 2000
     assert capped[-1] == "ok"
+    # What the cap took is in the file each clipped result names.
+    for whole, clipped in zip(("😀" * 1000, "é" * 1000), capped, strict=False):
+        text = clipped.dehydrated() if isinstance(clipped, ToolResult) else clipped
+        [path] = [p for p in tmp_path.rglob("result-*.txt") if str(p) in text]
+        assert path.read_text(encoding="utf-8") == whole
 
 
 def test_cap_text_zero_means_no_share_not_unlimited():
@@ -144,7 +172,7 @@ def test_the_media_notice_survives_text_clipping(monkeypatch):
                          {"type": "image", "data": "y" * 5000, "mimeType": "image/png"}])
     capped = result_caps.cap_result(result, 1000)
     assert "TOOL_MEDIA_MAX" in capped.dehydrated()
-    assert "truncated" in capped.dehydrated()
+    assert "the full text is at" in capped.dehydrated()
 
 
 def _sent(result) -> tuple[list[str], bool]:

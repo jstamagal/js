@@ -184,9 +184,8 @@ worker at the deepest level gets no tool that starts subagents (a call
 that reaches past it anyway gets `ERROR: task recursion depth limit
 reached (2)`). So main → worker → worker is the deepest chain. A tree, one
 main-agent call and everything below it, holds at most
-`SUBAGENT_TREE_MAX` (12) subagents, and each subagent starts at most
-`SUBAGENT_CHILDREN_MAX` (2) over its run; the main agent's own call is never
-refused, and a subagent's system prompt opens with its place and what it
+`SUBAGENT_TREE_MAX` (12) subagents, however they share them; the main
+agent's own call is never refused, and a subagent's system prompt opens with its place and what it
 may still start. Nested `js` processes run
 from inline code or a shell tool are new top-level runs and start again at
 depth 0.
@@ -236,7 +235,6 @@ job id `/jobs` shows.
 |---|---|---|
 | `SUBAGENT_DEPTH_MAX` | 2 | deepest worker level |
 | `SUBAGENT_TREE_MAX` | 12 | subagents in one tree (one main-agent call and all below it) |
-| `SUBAGENT_CHILDREN_MAX` | 2 | subagents one subagent starts over its run |
 | `SUBAGENT_WORKERS_MAX` | 8 | concurrent workers, process-wide |
 | `SUBAGENT_WAKE` | on | deliver results to the top-level agent (and make its calls background) |
 | `SUBAGENT_INHERIT_MODEL` | off | workers run on the parent's model, ignoring their `model:` |

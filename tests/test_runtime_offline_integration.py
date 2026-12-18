@@ -148,7 +148,6 @@ def offline_config(tmp_path, model: str = "offline-test-model", settings: dict |
         provider_api_key=None,
         reasoning_effort=None,
         max_output_tokens=None,
-        max_tool_iterations=5,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
@@ -1008,11 +1007,11 @@ def test_duplicate_invalid_tool_batch_is_retained_once_without_handler_side_effe
     normalized = next(record for record in records if record["kind"] == "tool_call_batch_normalized" and record["received"] == 200)
     assert {
         key: normalized[key]
-        for key in ("received", "retained", "duplicate", "invalid", "capped")
-    } == {"received": 200, "retained": 1, "duplicate": 199, "invalid": 1, "capped": 0}
+        for key in ("received", "retained", "duplicate", "invalid")
+    } == {"received": 200, "retained": 1, "duplicate": 199, "invalid": 1}
 
 
-def test_tool_batch_aliases_and_json_formatting_deduplicate_before_cap(monkeypatch, tmp_path):
+def test_tool_batch_aliases_and_json_formatting_deduplicate(monkeypatch, tmp_path):
     ran: list[dict] = []
     tool = Tool(
         name="write",
@@ -1022,8 +1021,7 @@ def test_tool_batch_aliases_and_json_formatting_deduplicate_before_cap(monkeypat
         required=("path",),
         aliases=("Write",),
     )
-    cfg = turn_config(tmp_path, {"TOOL_ALIASES": [{"match": ["offline"], "aliases": {"write": "Write"}}]},
-                      max_tool_calls_per_message=1)
+    cfg = turn_config(tmp_path, {"TOOL_ALIASES": [{"match": ["offline"], "aliases": {"write": "Write"}}]})
 
     turn = run_scripted_turn(tmp_path, monkeypatch, ToolRegistry(tools=(tool,), aliases={"write": "write"}), [[
         ("first", "Write", '{"path":"a"}'),
@@ -1031,20 +1029,16 @@ def test_tool_batch_aliases_and_json_formatting_deduplicate_before_cap(monkeypat
         ("third", "write", '{"path":"b"}'),
     ]], cfg=cfg)
 
-    assert turn.calls() == [("first", "write", '{"path":"a"}')]
-    assert ran == [{"path": "a"}]
+    assert turn.calls() == [("first", "write", '{"path":"a"}'), ("third", "write", '{"path":"b"}')]
+    assert ran == [{"path": "a"}, {"path": "b"}]
     (normalized,) = turn.events("tool_call_batch_normalized")
     assert {
         key: normalized[key]
-        for key in ("received", "retained", "duplicate", "invalid", "capped")
-    } == {"received": 3, "retained": 1, "duplicate": 1, "invalid": 0, "capped": 1}
+        for key in ("received", "retained", "duplicate", "invalid")
+    } == {"received": 3, "retained": 2, "duplicate": 1, "invalid": 0}
 
 
-def test_distinct_tool_batch_cap_executes_limit_and_reports_one_diagnostic(
-    monkeypatch, tmp_path
-):
-    from dataclasses import replace
-
+def test_every_distinct_call_of_a_reply_runs_however_many(monkeypatch, tmp_path):
     from ai.providers import history_utils
 
     executed: list[int] = []
@@ -1068,20 +1062,15 @@ def test_distinct_tool_batch_cap_executes_limit_and_reports_one_diagnostic(
         model_calls += 1
         if model_calls == 1:
             return model_parallel_tool_calls_result(
-                [
-                    (f"call_{value}", "numbered", json.dumps({"value": value}))
-                    for value in range(5)
-                ]
+                [(f"call_{value}", "numbered", json.dumps({"value": value})) for value in range(60)]
             )
         history_utils.validate(kwargs["messages"])
-        assert "retained 2 distinct calls and rejected 3" in kwargs["messages"][-3].text
         return model_text_result("done")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
-    cfg = replace(offline_config(tmp_path), max_tool_calls_per_message=2)
     messages = [{"role": "user", "content": "record numbers"}]
     one_turn(
-        cfg,
+        offline_config(tmp_path),
         "system",
         messages,
         runtime.Telemetry(None),
@@ -1091,14 +1080,15 @@ def test_distinct_tool_batch_cap_executes_limit_and_reports_one_diagnostic(
         suppress_output=True,
     )
 
-    assert executed == [0, 1]
+    assert sorted(executed) == list(range(60))
     assistant = next(message for message in messages if message.get("tool_calls"))
-    assert len(assistant["tool_calls"]) == 2
-    assert "retained 2 distinct calls and rejected 3" in assistant["content"]
-    assert len([message for message in messages if message.get("role") == "tool"]) == 2
+    assert len(assistant["tool_calls"]) == 60
+    assert not assistant.get("content")
+    assert len([message for message in messages if message.get("role") == "tool"]) == 60
+    assert messages[-1] == {"role": "assistant", "content": "done"}
 
 
-def test_tool_retry_limit_appends_assistant_error_instead_of_silent_no_response(monkeypatch, tmp_path):
+def test_a_repeated_tool_error_steers_once_and_the_turn_goes_on(monkeypatch, tmp_path):
     registry = ToolRegistry(
         (Tool("failing_tool", "Fails after dispatch",
               lambda **kwargs: "ERROR: deliberate handler failure",
@@ -1110,6 +1100,8 @@ def test_tool_retry_limit_appends_assistant_error_instead_of_silent_no_response(
     def stream_stub(**kwargs):
         nonlocal calls
         calls += 1
+        if calls > 6:
+            return model_text_result("gave up on it")
         return model_tool_call_result("failing_tool", ["{}"], call_id=f"failure_{calls}")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
@@ -1127,20 +1119,19 @@ def test_tool_retry_limit_appends_assistant_error_instead_of_silent_no_response(
         tool_registry=registry,
     )
 
-    # Three repeats steer the model once; the fourth repeat ends the turn.
-    assert calls == 4
-    assert sum(1 for m in messages if m.get("steered")) == 1
-    assert messages[-1]["role"] == "assistant"
-    assert messages[-1]["content"].startswith("ERROR: tool retry limit reached")
-    assert "failing_tool" in messages[-1]["content"]
-    assert "deliberate handler failure" in messages[-1]["content"]
+    # Three repeats steer the model once; more repeats do not end the turn.
+    assert calls == 7
+    steered = [m for m in messages if m.get("steered")]
+    assert len(steered) == 1 and "failing_tool" in steered[0]["content"]
+    assert sum(1 for m in messages if m.get("role") == "tool") == 6
+    assert messages[-1] == {"role": "assistant", "content": "gave up on it"}
+    assert not any("retry limit" in str(m.get("content")) for m in messages)
 
 
-def test_parallel_failing_calls_all_get_tool_messages_before_retry_limit_failure(monkeypatch, tmp_path):
-    """Regression: 3 parallel calls of one tool can saturate the error tracker inside a
-    single batch. The old code returned after appending only the FIRST tool message,
-    orphaning the other tool_call_ids — DeepSeek/OpenAI then 400 the whole session.
-    The first batch reaches the limit and steers; the second batch ends the turn."""
+def test_parallel_failing_calls_all_get_tool_messages_and_the_turn_goes_on(monkeypatch, tmp_path):
+    """3 parallel calls of one tool can saturate the error tracker inside a
+    single batch: every call of every batch is answered, the model is steered
+    once, and the turn ends when the model stops."""
     registry = ToolRegistry(
         (Tool("failing_tool", "Fails after dispatch",
               lambda **kwargs: "ERROR: deliberate handler failure",
@@ -1152,6 +1143,8 @@ def test_parallel_failing_calls_all_get_tool_messages_before_retry_limit_failure
     def stream_stub(**kwargs):
         nonlocal calls
         calls += 1
+        if calls > 2:
+            return model_text_result("stopped")
         return model_parallel_tool_calls_result([
             ("orphan_1", "failing_tool", '{"attempt":1}'),
             ("orphan_2", "failing_tool", '{"attempt":2}'),
@@ -1174,8 +1167,10 @@ def test_parallel_failing_calls_all_get_tool_messages_before_retry_limit_failure
         tool_registry=registry,
     )
 
-    assert calls == 2
-    for batch in (m for m in messages if m.get("tool_calls")):
+    assert calls == 3
+    batches = [m for m in messages if m.get("tool_calls")]
+    assert len(batches) == 2
+    for batch in batches:
         call_ids = [c["id"] for c in batch["tool_calls"]]
         assert call_ids == ["orphan_1", "orphan_2", "orphan_3"]
         batch_idx = messages.index(batch)
@@ -1183,8 +1178,7 @@ def test_parallel_failing_calls_all_get_tool_messages_before_retry_limit_failure
         assert [m.get("tool_call_id") for m in following] == call_ids
         assert all(m["role"] == "tool" for m in following)
     assert sum(1 for m in messages if m.get("steered")) == 1
-    assert messages[-1]["role"] == "assistant"
-    assert messages[-1]["content"].startswith("ERROR: tool retry limit reached")
+    assert messages[-1] == {"role": "assistant", "content": "stopped"}
 
 
 def test_run_turn_streams_tool_call_dispatches_real_read_then_final_text(monkeypatch, tmp_path):
@@ -1216,7 +1210,6 @@ def test_run_turn_streams_tool_call_dispatches_real_read_then_final_text(monkeyp
         provider_api_key=None,
         reasoning_effort=None,
         max_output_tokens=None,
-        max_tool_iterations=5,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,

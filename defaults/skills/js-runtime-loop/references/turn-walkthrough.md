@@ -114,18 +114,16 @@ async def run_turn_async(cfg, system, messages, telemetry,
 ## The round
 
 ```text
-for iteration in range(cfg.max_tool_iterations):           # TURN_ROUNDS_MAX
+while True:                                     # ends when the model stops
     reply = await caller.call(phase="preflight" | "midturn")
     None  → notice RETRY_BUDGET_EXHAUSTED, turn_end retry_budget_exhausted
     pending, incomplete, dispatch_registry = _record_assistant(reply, ...)
     resuming? → _send_resume_nudge; continue
     no pending → turn_end "incomplete" | "stop"; return
-    records = await _record_tool_results(pending, ...)
+    await _record_tool_results(pending, ..., repeats=RepeatedCalls)
     checkpoint (to_thread)
-    tracker.exhausted() → _record_tool_error_limit → turn_end tool_error_limit; return
     tracker.steer_due() → _steer_off_repeated_errors
-    steer and another round follows → _take_steer
-notice MAX_ITERATIONS; turn_end max_iterations
+    steer → _take_steer
 ```
 
 `phase` is `"preflight"` before the first reply is recorded and `"midturn"`
@@ -205,9 +203,8 @@ compaction is not done here. That is `Conversation.maybe_compact` /
    content held (`held.hold_failed_call`), so the model can finish it with
    `from_held`. Flight record: `tool_call_dropped`.
 3. `dispatch_registry = registry.dispatch_registry()` freezes what may run.
-4. `tool_calls.normalize_tool_call_batch(...)` (see tool-dispatch.md). If
-   calls were capped, the text gets "Tool-call batch limit reached: retained N
-   distinct calls and rejected M beyond REPLY_TOOL_CALLS_MAX."
+4. `tool_calls.normalize_tool_call_batch(...)` (see tool-dispatch.md): every
+   distinct call is kept; an exact duplicate in the same reply is dropped.
 5. `assistant_message_with_tool_calls` rewrites the SDK message to the
    normalized calls. A signed reasoning part after a dropped or renamed call is
    left out, because its signature no longer matches.
@@ -224,7 +221,7 @@ compaction is not done here. That is `Conversation.maybe_compact` /
 | Situation | What happens | Shown |
 |---|---|---|
 | Reply cut by cap, nothing shown yet, first time this turn | resend once with the escalated cap | `Reply hit its output cap of N; sending again with M.` |
-| Still cut, no tool calls, `OUTPUT_RESUMES_MAX` (3) not spent, a round left | keep the partial reply; append user message `output-limit-resume` with `"resume_nudge": True`; next round | `Reply hit its output cap; asking the model to resume, n of 3.` (stderr) |
+| Still cut, no tool calls, `OUTPUT_RESUMES_MAX` (3) not spent | keep the partial reply; append user message `output-limit-resume` with `"resume_nudge": True`; next round | `Reply hit its output cap; asking the model to resume, n of 3.` (stderr) |
 | Cut with dangling tool args | drop the calls and append the notice to the reply text | the notice in the answer |
 | Incomplete and not resuming | ends `incomplete` when there are no calls | `Response incomplete: REASON` (stderr) |
 
@@ -240,19 +237,19 @@ transcript, it is the loop, not the operator.
   `memory.persist_messages(..., refresh_text=False)`. The REPL passes
   `_persist_turn_messages`. A killed process keeps every completed batch.
 - `ToolErrorTracker`: each ERROR result from the same tool with the same
-  signature (quotes, paths and numbers blanked) adds to a streak, and the result
-  gets `<retry>attempts_left=N, allowed_max_attempts=LIMIT</retry>`. At
+  signature (quotes, paths and numbers blanked) adds to a streak. At
   `TOOL_ERRORS_MAX` (4), one steered user message is sent, with one
-  `repeated-tool-error` line for each tool that is due ( "Stop retrying TOOL; the same error repeated COUNT
-  times. Change approach. Repeating that error again ends this turn."). One
-  more repeat ends the turn: an assistant record `ERROR: tool retry limit
-  reached: ...`, an `error` event, and `turn_end tool_error_limit`. A different
-  error or a success resets the streak. `jail.Refusal` results are not counted.
-  This steer has no last-round guard, so unlike the user steer it can be
-  appended on the final round.
-- `steer`: only if `iteration + 1 < max_tool_iterations`. A returned dict is
-  appended with a timestamp, plus a `steered` flight record and the `Steered.`
-  notice.
+  `repeated-tool-error` line for each tool that is due ("Stop retrying TOOL;
+  the same error repeated COUNT times. Change approach."). The turn goes on
+  whatever the model does next. A different error or a success resets the
+  streak. `jail.Refusal` results are not counted.
+- `RepeatedCalls` (in `_record_tool_results`, after the batch cap): a call with
+  the tool and arguments of the one before it (key order aside), across
+  replies, extends a run. At 3, 5 and 8 in a row its result ends with the
+  `repeated-tool-call` reminder and a `tool_call_repeated` flight record. The
+  call always runs.
+- `steer`: a returned dict is appended with a timestamp, plus a `steered`
+  flight record and the `Steered.` notice.
 
 ## Exit paths
 

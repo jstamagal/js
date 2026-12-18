@@ -68,7 +68,6 @@ def parser() -> argparse.ArgumentParser:
     groups['OUTPUT & DEBUG'].add_argument("-q", "--quiet", action="store_true", help=msgs.OPT_QUIET.words())
     groups['SAMPLING'].add_argument("-r", "--reasoning", help=msgs.OPT_REASONING.words())
     groups['RUNNING'].add_argument("--max-out", dest="max_out", type=int, help=msgs.OPT_MAX_OUT.words())
-    groups['RUNNING'].add_argument("--max-turns", dest="max_turns", metavar="N", help=msgs.OPT_MAX_TURNS.words())
     groups['SAMPLING'].add_argument("--template-kwargs", dest="template_kwargs", metavar="KEY=VALUE[,...]",
                         help=msgs.OPT_TEMPLATE_KWARGS.words())
     for field in sampling_mod.SAMPLING_FIELDS:
@@ -287,7 +286,7 @@ INVOKED: list[str] = []
 # agent, directory, prompt or mode it starts. A js started again in a new chat
 # of the same run (`/agent NAME` in window 1, `/wipe`) is given them again.
 RUN_OPTION_DESTS = frozenset({
-    "model", "url", "reasoning", "max_out", "max_turns", "template_kwargs", *sampling_mod.SAMPLING_FIELDS,
+    "model", "url", "reasoning", "max_out", "template_kwargs", *sampling_mod.SAMPLING_FIELDS,
     "system_prompt_file", "system_prompt", "you_are", "append_system_prompt", "no_env", "chat", "tools",
     "no_tools", "pi", "pi_strict", "no_agents_md", "no_skills", "no_mcp", "debug", "debug_file", "quiet",
     "extras", "presets", "no_local_config", "no_global_config", "im_a_pussy", "no_shell_history",

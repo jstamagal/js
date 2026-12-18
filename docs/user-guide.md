@@ -1054,17 +1054,17 @@ was. Placeholders count up for the whole run, so a line recalled from history
 still carries its image.
 
 - Disk text files larger than `ATTACHMENT_INLINE_MAX` (65536 bytes by default)
-  become references. The files of one message also share
-  `ATTACHMENT_CONTEXT_MAX` (half by default) of the context left before
-  compaction starts. A REPL `@path` beyond the remaining room becomes a reference
-  as well. References give the model the path and size so it can read relevant
-  portions or ask for an excerpt, and leave room for other attachments.
-  Headless text within the per-file limit is truncated to fit the remaining
-  room and named on stderr.
+  become references: the model gets the path and size so it can read relevant
+  portions or ask for an excerpt. A file within it goes whole when it fits in
+  what the request has left: the context window less the reply reserve, the
+  headroom and the chat. The files of one message share that room; one that
+  does not fit is cut there, and a line on stderr says how much was kept and
+  why. The same holds for `-f`, stdin (`-f -`), REPL `@path` and steered lines.
+  An attachment never sets off a compaction.
 - Images attach as vision input when the active model supports vision; otherwise
   you get a note that vision is off and the bytes are not sent.
-- Other binaries that fit the attachment room get a short descriptor (path,
-  type, size). Oversized REPL mentions use the path and size reference.
+- Other binaries get a short descriptor (path, type, size); their bytes are
+  not sent.
 
 The `fetch` tool covers the network side — methods, headers, raw/JSON body,
 `file://`, downloads to disk, binary descriptors, and image-for-vision.

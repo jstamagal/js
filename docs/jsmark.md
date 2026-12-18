@@ -173,7 +173,7 @@ covering every way that tool can be used as described above. Plus:
 | Test | Cases |
 |---|---|
 | Start | 1, 8 and 32 workers started; time to each one's first request |
-| Nesting | workers starting workers to the depth limit; the tree and children caps |
+| Nesting | workers starting workers to the depth limit, and one past it |
 | Background | background tasks, their results delivered |
 | Watching | list and poll on a worker, a task, a subtree, with 32 running |
 | Steering | send to a running worker, to a task, to a finished worker |
@@ -463,12 +463,9 @@ each test's cases pooled over the runs.
 - browse's fixed settle window (`_BROWSE_SETTLE_SECONDS`, 5 s, a constant) is
   set to 0 in the child, because timed as written every browse case would
   measure that sleep.
-- REPL Mark's home raises TURN_ROUNDS_MAX: a hammer worker is one turn of a
-  round a second, and at the stock 500 it ends a quarter of an hour into a
-  pass.
 - Agent Mark raises SUBAGENT_WORKERS_MAX to 96 and SUBAGENT_TREE_MAX to 64 so
-  32 workers fit in one call with the watched ones beside them; the depth and
-  children caps are js's own.
+  32 workers fit in one call with the watched ones beside them; the depth cap
+  is js's own.
 - "Any single mark in about two minutes" does not hold for REPL Mark, which
   has hundreds of cases under three conditions, five runs each (see the
   report for the measured time).

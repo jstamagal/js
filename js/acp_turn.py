@@ -239,7 +239,7 @@ def _worker() -> int:
         async def approve(call: dict) -> str | None:
             return await asyncio.to_thread(request_approval, call)
 
-        def take_steer(cfg) -> dict | None:
+        def take_steer(cfg, room) -> dict | None:
             taken = [steers.pop(0) for _ in range(len(steers))]
             if not taken:
                 return None
@@ -250,7 +250,7 @@ def _worker() -> int:
             files = [path for steer in taken for path in steer.get("files", ())]
             if not files:
                 return {"role": "user", "content": text}
-            return attach.build_user_message(text, files, cfg, missing_ok=True)
+            return attach.build_user_message(text, files, cfg, missing_ok=True, room=room())
 
         client = prompt_run.PromptClient(request["mcp_servers"], approve if request["approval"] else None,
                                          take_steer)

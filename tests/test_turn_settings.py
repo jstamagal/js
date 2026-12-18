@@ -73,13 +73,13 @@ def test_an_unset_optional_integer_stays_unset():
 
 def test_install_copies_only_context_rows_the_cfg_has():
     context = SimpleNamespace(fetch_timeout_s=1, user_agent="kept")
-    cfg = SimpleNamespace(fetch_timeout_s=42, max_tool_iterations=3)
+    cfg = SimpleNamespace(fetch_timeout_s=42, max_tool_results_per_turn_bytes=3)
 
     install(context, cfg)
 
     assert context.fetch_timeout_s == 42
     assert context.user_agent == "kept"
-    assert not hasattr(context, "max_tool_iterations")
+    assert not hasattr(context, "max_tool_results_per_turn_bytes")
 
 
 def test_inherit_returns_the_context_rows_of_the_parent():

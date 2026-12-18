@@ -635,25 +635,21 @@ def test_sanitize_assistant_message_repairs_sdk_tool_call_parts():
     assert tool_calls.sanitize_assistant_message(good) is good
 
 
-def test_retry_metadata_is_appended_and_resets_after_success():
+def test_an_error_streak_steers_at_its_limit_and_resets_after_success():
     tracker = tool_errors.ToolErrorTracker(limit=2)
 
-    assert tracker.record("read", "ERROR: bad path") == (
-        "ERROR: bad path\n<retry>attempts_left=1, allowed_max_attempts=2</retry>"
-    )
-    assert tracker.record("read", "ERROR: bad path") == (
-        "ERROR: bad path\n<retry>attempts_left=0, allowed_max_attempts=2</retry>"
-    )
+    assert tracker.record("read", "ERROR: bad path") == "ERROR: bad path"
+    assert tracker.steer_due() == []
+    assert tracker.record("read", "ERROR: bad path") == "ERROR: bad path"
     assert tracker.steer_due() == [("read", 2)]
 
     assert tracker.record("read", "ok") == "ok"
-    assert tracker.record("read", "ERROR: bad path").endswith(
-        "<retry>attempts_left=1, allowed_max_attempts=2</retry>"
-    )
-    assert tracker.steer_due() == []
+    tracker.record("read", "ERROR: bad path")
+    tracker.record("read", "ERROR: bad path")
+    assert tracker.steer_due() == [("read", 2)]
 
 
-def test_dispatch_uses_canonical_name_repairs_args_and_adds_retry_metadata(tmp_path, monkeypatch):
+def test_dispatch_uses_canonical_name_and_repairs_args(tmp_path, monkeypatch):
     context = ToolContext(cwd=tmp_path)
 
     turn = run_turn(tmp_path, monkeypatch, build_default_registry().select(["read:eager", "write:eager"]), [
@@ -671,9 +667,7 @@ def test_dispatch_uses_canonical_name_repairs_args_and_adds_retry_metadata(tmp_p
     error = results["missing"]
     assert "unknown tool" in error and "missing_tool" in error
     assert "tool_discovery" not in error
-    assert "<retry>" not in error
-
-    assert results["read"].endswith("<retry>attempts_left=1, allowed_max_attempts=2</retry>")
+    assert results["read"].startswith("ERROR")
 
 
 def _spill_to(tmp_path, monkeypatch) -> None:
@@ -1144,7 +1138,6 @@ def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkey
         provider_api_key=None,
         reasoning_effort=None,
         max_output_tokens=64,
-        max_tool_iterations=5,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=256 * 1024,
         fetch_timeout_s=5,
@@ -1244,7 +1237,6 @@ def test_parallel_image_reads_keep_tool_results_contiguous(tmp_path, monkeypatch
         provider_api_key=None,
         reasoning_effort=None,
         max_output_tokens=64,
-        max_tool_iterations=5,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=256 * 1024,
         fetch_timeout_s=5,
@@ -1342,19 +1334,25 @@ def test_whole_file_read_under_cap_is_untouched(tmp_path):
          "[embedded resource file:///x]\n" + "x" * 16),
     ],
 )
-def test_tool_result_cap_preserves_boundary_and_dehydrates_oversized_content(block, payload):
+def test_tool_result_cap_preserves_boundary_and_spills_oversized_content(block, payload, tmp_path, monkeypatch):
     cap = len(payload)
     result = ToolResult([block])
+    context = ToolContext(cwd=tmp_path)
 
-    assert result_caps.cap_result(result, cap) is result
-    capped = result_caps.cap_result(result, cap - 1)
+    assert result_caps.cap_result(result, cap, context=context) is result
+    capped = result_caps.cap_result(result, cap - 1, context=context)
 
     assert isinstance(capped, ToolResult)
-    assert len(capped.blocks) == 1
-    assert capped.blocks[0]["type"] == "text"
-    assert "truncated" in capped.dehydrated()
-    assert len(capped.dehydrated().encode("utf-8")) <= cap - 1
-    assert all(item.get("type") not in {"image", "audio", "resource", "structured"} for item in capped.blocks)
+    assert [item["type"] for item in capped.blocks] == ["text"]
+    [spilled] = tmp_path.rglob("result-*.txt")
+    assert str(spilled) in capped.dehydrated() and "over TOOL_RESULT_MAX" in capped.dehydrated()
+    assert spilled.read_text(encoding="utf-8") == payload
+    # A spill that cannot be written leaves the cut, inside the cap.
+    monkeypatch.setattr(result_caps, "spill_oversized_result", lambda text, *args, **kwargs: text)
+    cut = result_caps.cap_result(result, cap - 1, context=context)
+    assert [item["type"] for item in cut.blocks] == ["text"]
+    assert "truncated" in cut.dehydrated()
+    assert len(cut.dehydrated().encode("utf-8")) <= cap - 1
 
 
 @pytest.mark.parametrize(
@@ -1367,28 +1365,38 @@ def test_tool_result_cap_preserves_boundary_and_dehydrates_oversized_content(blo
          "[embedded resource file:///x]\n" + "x" * 16),
     ],
 )
-def test_batch_cap_preserves_tool_result_at_boundary_and_dehydrates_when_over(block, payload):
+def test_batch_cap_preserves_tool_result_at_boundary_and_spills_when_over(block, payload, tmp_path, monkeypatch):
     result = ToolResult([block])
     size = len(payload)
+    context = ToolContext(cwd=tmp_path)
 
-    assert result_caps.cap_batch_results([result], size) == [result]
-    capped = result_caps.cap_batch_results([result], size - 1)
+    assert result_caps.cap_batch_results([result], size, context=context) == [result]
+    capped = result_caps.cap_batch_results([result], size - 1, context=context)
 
     assert isinstance(capped[0], ToolResult)
     assert capped[0].blocks[0]["type"] == "text"
-    assert "[truncated]" in capped[0].dehydrated()
-    assert len(capped[0].dehydrated().encode("utf-8")) <= size - 1
+    [spilled] = tmp_path.rglob("result-*.txt")
+    assert str(spilled) in capped[0].dehydrated()
+    assert spilled.read_text(encoding="utf-8") == payload
+    monkeypatch.setattr(result_caps, "spill_oversized_result", lambda text, *args, **kwargs: text)
+    cut = result_caps.cap_batch_results([result], size - 1, context=context)
+    assert "[truncated]" in cut[0].dehydrated()
+    assert len(cut[0].dehydrated().encode("utf-8")) <= size - 1
 
 
-def test_batch_result_cap_clips_the_fat_result_and_spares_the_small_ones():
+def test_batch_result_cap_clips_the_fat_result_and_spares_the_small_ones(tmp_path):
     # One runaway result in a turn of seven must not cost the other six their
-    # content — the aggregate cap takes bytes off the biggest first.
+    # content — the aggregate cap takes bytes off the biggest first, and what
+    # it takes goes to a file the preview names.
     results = ["x" * 400_000] + ["small"] * 6
-    capped = result_caps.cap_batch_results(results, 200_000)
+    capped = result_caps.cap_batch_results(results, 200_000, context=ToolContext(cwd=tmp_path))
 
     assert capped[1:] == ["small"] * 6
-    assert capped[0] != results[0]
-    assert "[truncated: PARALLEL_RESULTS_MAX (200000) reached]" in capped[0]
+    assert capped[0].startswith("x" * 1000)
+    assert "over its share of PARALLEL_RESULTS_MAX" in capped[0]
+    [spilled] = tmp_path.rglob("result-*.txt")
+    assert str(spilled) in capped[0]
+    assert spilled.read_text() == results[0]
     assert sum(len(r) for r in capped) <= 200_000
 
 

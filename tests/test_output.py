@@ -74,7 +74,7 @@ def _offline_config(tmp_path, *, trace: bool, settings: dict):
     home = tmp_path / ".js" / "var" / "sessions" / "a"
     return Config(agent_id="a", agent_dir=home, model="offline-model", provider_id=None,
                   provider_base_url=None, provider_api_key=None, reasoning_effort=None,
-                  max_output_tokens=None, max_tool_iterations=6, max_bash_output_bytes=65536,
+                  max_output_tokens=None, max_bash_output_bytes=65536,
                   max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None, trace=trace,
                   history_file=tmp_path / ".history", sessions_dir=home, session_file=home / "s.jsonl",
                   prompts_dir=tmp_path / "prompts", settings=settings)

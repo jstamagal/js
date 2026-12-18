@@ -96,14 +96,11 @@ every subagent they start, at any depth.
   workers included. The main agent's call is never refused by it; its
   workers count, and what they leave is what all of them may start between
   them.
-- `SUBAGENT_CHILDREN_MAX` (stock 2): the most subagents one subagent starts
-  over its run, all its calls together.
 
-0 is no cap for either. A start is reserved in `_prepare_fan_out` before the
+0 is no cap. A start is reserved in `_prepare_fan_out` before the
 subagents run, under the tree's lock; a call that asks for more than is left
-is refused with what is left. Each subagent's context carries its
-`subagent_budget.Place` (tree, depth, parent's place, how many it started,
-how many run below it).
+is refused with what is left. Each worker is a node of the task tree
+(`task_jobs.Worker`); the tree's nodes are what the cap counts.
 
 What a subagent is told: its system prompt opens with the `subagent-place`
 snippet (who started it and with how many others, its depth, that its answer

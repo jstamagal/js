@@ -65,6 +65,11 @@ class _SpilledOutput(_SpilledResult, Output):
     pass
 
 
+def is_spilled(result: Any) -> bool:
+    """Whether ``result`` is the preview of a text spilled to a file."""
+    return isinstance(result, _SpilledResult)
+
+
 def cap_result_text(result: str, budget: int, marker: str) -> str:
     """``result`` cut to ``budget`` bytes, ending in ``marker`` when cut. A
     spilled preview keeps its recovery notice in place of the marker."""

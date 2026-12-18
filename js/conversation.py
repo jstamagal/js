@@ -167,41 +167,56 @@ def _mode_switch_notice(started: str, previous: str, now: str) -> str:
         "mode-presence-chat" if now == "repl" else "mode-presence-prompt"))
 
 
-def note_mode_switch(cfg: Config, message: dict, mode: str) -> dict:
-    """Record that this turn runs in ``mode`` ("repl" or "-p"). When the last
-    turn ran in the other mode, this turn's user message carries the
-    mode-switch reminder, which names the mode of the session's first turn."""
+def mode_switch_note(cfg: Config, mode: str) -> str | None:
+    """The mode-switch reminder a turn in ``mode`` ("repl" or "-p") gets when
+    the last turn ran in the other mode, naming the mode of the session's
+    first turn; None when it gets none. Records nothing."""
     if cfg.session_file == Path(os.devnull):
-        return message
-    previous = memory.record_turn_mode(cfg.session_file, mode)
-    if previous is None:
-        return message
+        return None
+    previous = memory.last_turn_mode(cfg.session_file)
+    if previous is None or previous == mode:
+        return None
     started = memory.first_turn_mode(cfg.session_file)
     if started not in _MODE_PLACES:
         started = previous
-    return attach.with_note(message, _mode_switch_notice(started, previous, mode))
+    return _mode_switch_notice(started, previous, mode)
+
+
+def note_mode_switch(cfg: Config, message: dict, mode: str) -> dict:
+    """Record that this turn runs in ``mode``; ``message`` with the
+    `mode_switch_note` the turn gets."""
+    note = mode_switch_note(cfg, mode)
+    if cfg.session_file != Path(os.devnull):
+        memory.record_turn_mode(cfg.session_file, mode)
+    return message if note is None else attach.with_note(message, note)
 
 
 def stamp_label(model: str | None, provider: str | None) -> str:
     return f"{provider}/{model}" if provider else str(model)
 
 
-def note_model_switch(cfg: Config, message: dict) -> dict:
-    """When the session's newest reply came from a model other than the one
-    ``cfg`` runs this turn on, this turn's user message carries the
-    model-switch reminder. A stamp without a provider compares on the model id."""
+def model_switch_note(cfg: Config) -> str | None:
+    """The model-switch reminder when the session's newest reply came from a
+    model other than the one ``cfg`` runs this turn on; None when it did not.
+    A stamp without a provider compares on the model id."""
     if cfg.session_file == Path(os.devnull):
-        return message
+        return None
     stamp = memory.last_reply_stamp(cfg.session_file)
     if stamp is None:
-        return message
+        return None
     provider = stamp.get("provider") if isinstance(stamp.get("provider"), str) else None
     if stamp["model"] == cfg.model and (provider is None or provider == cfg.provider_id):
-        return message
-    return attach.with_note(message, snippets.render("model-changed",
+        return None
+    return snippets.render("model-changed",
         PREVIOUS=stamp_label(stamp["model"], provider),
         CURRENT=stamp_label(cfg.model, cfg.provider_id),
-    ))
+    )
+
+
+def note_model_switch(cfg: Config, message: dict) -> dict:
+    """``message`` with the `model_switch_note` this turn gets."""
+    note = model_switch_note(cfg)
+    return message if note is None else attach.with_note(message, note)
 
 
 def append_turn(cfg: Config, message: dict) -> None:

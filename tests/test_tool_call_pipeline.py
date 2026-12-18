@@ -7,19 +7,17 @@ loop. Each case below runs once per way.
 
 from __future__ import annotations
 
-import re
-
 import pytest
 from turn_driver import config, run
 
+from js import tool_calls
 from js.text_bytes import byte_size
 from js.toolkit import subagents
 from js.toolkit.core import Tool
 from js.toolkit.registry import ToolRegistry
 
 KINDS = ("sync", "async", "fan_out")
-RETRY = re.compile(r"<retry>attempts_left=(\d+), allowed_max_attempts=(\d+)</retry>$")
-# The retry notes and the steer below are written against a limit of three.
+# The steer below is written against a limit of three.
 SETTINGS = {"TOOL_ERRORS_MAX": 3}
 CAP = 300
 
@@ -74,11 +72,6 @@ def _one(tmp_path, monkeypatch, kind: str, args: str, cfg=None) -> tuple[str, li
     return received[0]["c1"], ran
 
 
-def _retry(result: str) -> tuple[int, int] | None:
-    match = RETRY.search(result)
-    return (int(match[1]), int(match[2])) if match else None
-
-
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_successful_call_reaches_the_model_unchanged(tmp_path, monkeypatch, kind):
     result, ran = _one(tmp_path, monkeypatch, kind, '{"mode":"ok"}')
@@ -92,14 +85,12 @@ def test_a_tool_that_raises_reaches_the_model_as_a_tracked_error(tmp_path, monke
     assert ran == ["raise"]
     assert result.startswith("ERROR")
     assert "ValueError: boom" in result
-    assert _retry(result) == (2, 3)
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_an_error_result_carries_the_retry_note(tmp_path, monkeypatch, kind):
+def test_an_error_result_reaches_the_model_as_it_is(tmp_path, monkeypatch, kind):
     result, _ = _one(tmp_path, monkeypatch, kind, '{"mode":"error"}')
-    assert result.startswith(_behave("error") + "\n")
-    assert _retry(result) == (2, 3)
+    assert result == _behave("error")
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -107,7 +98,6 @@ def test_malformed_arguments_are_a_tracked_error_and_the_tool_never_runs(tmp_pat
     result, ran = _one(tmp_path, monkeypatch, kind, "not json")
     assert ran == []
     assert result.startswith("ERROR")
-    assert _retry(result) == (2, 3)
 
 
 def test_an_unknown_tool_is_an_error_the_tracker_does_not_count(tmp_path, monkeypatch):
@@ -117,7 +107,7 @@ def test_an_unknown_tool_is_an_error_the_tracker_does_not_count(tmp_path, monkey
     results = [message["content"] for message in messages if message["role"] == "tool"]
     assert ran == []
     assert len(results) == 4
-    assert all(result.startswith("ERROR") and _retry(result) is None for result in results)
+    assert all(result.startswith("ERROR") for result in results)
     assert not any(message.get("steered") for message in messages)
 
 
@@ -134,26 +124,47 @@ def test_an_oversized_error_is_counted_whole_then_cut_to_the_result_cap(tmp_path
     cfg = config(tmp_path, max_tool_result_bytes=CAP)
     result, _ = _one(tmp_path, monkeypatch, kind, '{"mode":"big_error"}', cfg)
     assert result.startswith("ERROR: " + "y" * 100)
-    # The retry note is cut off with the tail.
     assert byte_size(result) <= CAP
-    assert _retry(result) is None
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_repeated_error_counts_down_then_steers_then_ends_the_turn(tmp_path, monkeypatch, kind):
+def test_a_repeated_error_steers_once_and_never_ends_the_turn(tmp_path, monkeypatch, kind):
     ran: list[str] = []
-    batches = [[(f"c{n}", "probe", '{"mode":"error"}')] for n in range(1, 6)]
+    batches = [[(f"c{n}", "probe", '{"mode":"error"}')] for n in range(1, 7)]
     received, messages = _run(tmp_path, monkeypatch, _registry(kind, monkeypatch, ran), batches)
-    assert len(ran) == 4
+    assert len(ran) == 6
     results = {message["tool_call_id"]: message["content"] for message in messages if message["role"] == "tool"}
-    assert [_retry(result) for result in results.values()] == [(2, 3), (1, 3), (0, 3), (0, 3)]
+    assert all(result.startswith(_behave("error")) for result in results.values())
     # The model received each result before its next call.
-    assert all(received[n][f"c{n + 1}"] == results[f"c{n + 1}"] for n in range(3))
+    assert all(received[n][f"c{n + 1}"] == results[f"c{n + 1}"] for n in range(6))
     steered = [index for index, message in enumerate(messages) if message.get("steered")]
     assert len(steered) == 1
     # The steer follows the third result and precedes the fourth call.
     assert messages[steered[0] - 1]["tool_call_id"] == "c3"
     assert messages[steered[0] + 1].get("tool_calls")[0]["id"] == "c4"
-    assert messages[-1]["role"] == "assistant"
-    assert messages[-1]["content"].startswith("ERROR")
-    assert _behave("error") in messages[-1]["content"]
+    assert messages[-1] == {"role": "assistant", "content": "done"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_same_call_made_again_and_again_is_told_so_and_still_runs(tmp_path, monkeypatch, kind):
+    ran: list[str] = []
+    same = [[(f"c{n}", "probe", '{"mode": "ok"}' if n % 2 else '{"mode":"ok"}')] for n in range(1, 10)]
+    batches = [*same[:4], [("other", "probe", '{"mode":"other"}')], *same[4:]]
+    _, messages = _run(tmp_path, monkeypatch, _registry(kind, monkeypatch, ran), batches)
+    assert len(ran) == 10
+    results = {message["tool_call_id"]: message["content"] for message in messages if message["role"] == "tool"}
+    told = [call_id for call_id, result in results.items() if "times in a row" in result]
+    # A different call starts the run over: c5 is the first again.
+    assert told == ["c3", "c7", "c9"]
+    assert results["c3"].startswith("fine\n\n<js-reminder>")
+    assert "probe call, with the same arguments, 3 times in a row" in results["c3"]
+    assert "5 times in a row" in results["c9"]
+    assert messages[-1] == {"role": "assistant", "content": "done"}
+
+
+def test_a_run_of_one_call_is_told_at_three_five_and_eight():
+    repeats = tool_calls.RepeatedCalls()
+    told = [n for n in range(1, 13) if repeats.reminder("read", '{"path": "a", "n": 1}' if n % 2 else '{"n":1,"path":"a"}')]
+    assert told == [3, 5, 8]
+    assert repeats.reminder("read", '{"path": "b"}') is None and repeats.count == 1
+    assert repeats.reminder("shell", '{"path": "b"}') is None and repeats.count == 1

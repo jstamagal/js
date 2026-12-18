@@ -114,7 +114,7 @@ def _nested_probe(cap: int, depth_max: int, width: int, seen: list[int]):
         child.subagent_assembly = context.subagent_assembly
         child.subagent_max_workers = cap
         child.task_max_depth = depth_max
-        child.subagent_tree_max = child.subagent_children_max = 0
+        child.subagent_tree_max = 0
         child.task_depth = getattr(context, "task_depth", 0) + 1
         seen.append(subagent_gate.GATE.running)
         await asyncio.sleep(0.005)
@@ -128,12 +128,11 @@ def _nested_probe(cap: int, depth_max: int, width: int, seen: list[int]):
 
 def _tree_ctx(cap: int, depth_max: int, worker=_echo) -> ToolContext:
     """A context whose subagents run at most ``cap`` at once, ``depth_max``
-    deep, with no cap on how many start (SUBAGENT_TREE_MAX and
-    SUBAGENT_CHILDREN_MAX 0)."""
+    deep, with no cap on how many start (SUBAGENT_TREE_MAX 0)."""
     ctx = _ctx(worker)
     ctx.subagent_max_workers = cap
     ctx.task_max_depth = depth_max
-    ctx.subagent_tree_max = ctx.subagent_children_max = 0
+    ctx.subagent_tree_max = 0
     return ctx
 
 

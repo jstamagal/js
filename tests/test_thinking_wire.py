@@ -436,6 +436,20 @@ def _turn(cfg, messages, context, **kwargs):
                      tool_context=context, trace_override=False, suppress_output=True, **kwargs)
 
 
+class _Killed(Exception):
+    pass
+
+
+def _first_round(cfg, messages, context):
+    """One model call and its tool results: the history a process killed
+    after its first batch of tool calls leaves."""
+    def killed():
+        raise _Killed
+
+    with pytest.raises(_Killed):
+        _turn(cfg, messages, context, checkpoint=killed)
+
+
 def _assistant_blocks(body: dict) -> list[list[dict]]:
     return [m["content"] for m in body["messages"] if m["role"] == "assistant"]
 
@@ -714,7 +728,7 @@ def test_a_tool_continuation_keeps_original_thinking_or_restarts_with_completed_
     wire.script = [{"blocks": reply, "stop": "tool_use"}, {}]
     wire.original_replies["toolu_1"] = reply
     messages = [{"role": "user", "content": "go"}]
-    _turn(replace(cfg, max_tool_iterations=1), messages, context)
+    _first_round(cfg, messages, context)
     if lost_redacted:
         # A record from a session whose parser lost the opaque blocks.
         messages[1]["reasoning_parts"] = [p for p in messages[1]["reasoning_parts"]
@@ -759,12 +773,11 @@ def test_a_normalized_batch_keeps_each_signed_part_between_its_calls():
 def test_a_signed_part_after_a_dropped_call_is_left_out():
     message = ai.assistant_message(_signed("a", "S1"), _call("c1"), _call("dup"), _signed("b", "S2"), _call("c2"))
     calls = [tool_calls.PendingToolCall(id=c, name="read", arg_chunks=["{}"]) for c in ("c1", "c2")]
-    normalized = tool_calls.assistant_message_with_tool_calls(message, calls, diagnostic_suffix="capped")
+    normalized = tool_calls.assistant_message_with_tool_calls(message, calls)
 
-    shape = [p.provider_metadata["anthropic"]["signature"] if p.kind == "reasoning"
-             else p.tool_call_id if p.kind == "tool_call" else p.text
+    shape = [p.provider_metadata["anthropic"]["signature"] if p.kind == "reasoning" else p.tool_call_id
              for p in normalized.parts]
-    assert shape == ["S1", "capped", "c1", "c2"]
+    assert shape == ["S1", "c1", "c2"]
 
 
 def test_text_between_signed_thinking_blocks_replays_in_the_order_it_came(monkeypatch):
@@ -801,25 +814,25 @@ def test_a_reply_cut_off_after_its_tool_calls_replays_with_its_blocks_in_order(c
     ]
     wire.script = [{"blocks": reply, "stop": "tool_use"}, {}]
     messages = [{"role": "user", "content": "go"}]
-    _turn(replace(cfg, max_tool_iterations=1), messages, context)
+    _first_round(cfg, messages, context)
     messages.append({"role": "user", "content": "go on"})
     _turn(cfg, messages, context)
 
     assert _assistant_blocks(wire.bodies[1])[-1] == reply
 
 
-def test_a_capped_batch_stores_text_in_the_same_order_as_its_call_offsets(claude):
+def test_a_deduplicated_batch_stores_text_in_the_same_order_as_its_call_offsets(claude):
     cfg, wire, context = claude
     reply = [
         _SIGNED_BLOCK,
         {"type": "text", "text": "A"},
         {"type": "tool_use", "id": "toolu_1", "name": "no_such_tool", "input": {"path": "a"}},
         {"type": "text", "text": "B"},
-        {"type": "tool_use", "id": "toolu_2", "name": "no_such_tool", "input": {"path": "b"}},
+        {"type": "tool_use", "id": "toolu_2", "name": "no_such_tool", "input": {"path": "a"}},
     ]
     wire.script = [{"blocks": reply, "stop": "tool_use"}, {}]
     messages = [{"role": "user", "content": "go"}]
-    _turn(replace(cfg, max_tool_iterations=1, max_tool_calls_per_message=1), messages, context)
+    _first_round(cfg, messages, context)
     record = messages[1]
     messages.append({"role": "user", "content": "go on"})
     _turn(cfg, messages, context)
@@ -877,7 +890,7 @@ def test_resume_preserves_adjacent_text_blocks_and_drops_empty_ones_before_think
     wire.script = [{"blocks": reply, "stop": "tool_use"}, {}]
     wire.original_replies = {"toolu_1": sent}
     messages = [{"role": "user", "content": "go"}]
-    _turn(replace(cfg, max_tool_iterations=1), messages, context)
+    _first_round(cfg, messages, context)
     memory.persist_messages(cfg.session_file, messages)
     resumed = memory.load_replay_messages(cfg.session_file)
 

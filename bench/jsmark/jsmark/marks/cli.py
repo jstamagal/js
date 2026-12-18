@@ -169,7 +169,6 @@ def print_cases(setup_values: dict) -> list[CliCase]:
                 contains="jsmark-answer"),
         CliCase(T, "cd", lambda s, slot, home: ["-C", str(s.project / "sub"), "-p", "x"], contains="jsmark-answer"),
         CliCase(T, "max-out", run_prompt("--max-out", "200"), contains="jsmark-answer"),
-        CliCase(T, "max-turns", run_prompt("--max-turns", "3"), contains="jsmark-answer"),
         CliCase(T, "reasoning", run_prompt("-r", "low"), contains="jsmark-answer"),
         CliCase(T, "reasoning-long", run_prompt("--reasoning", "high"), contains="jsmark-answer"),
         CliCase(T, "template-kwargs", run_prompt("--template-kwargs", "enable_thinking=false"), contains="jsmark-answer"),

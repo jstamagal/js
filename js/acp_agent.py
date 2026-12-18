@@ -265,7 +265,7 @@ class TurnUpdates:
             if event.get("ok") and not self.streamed_text and (answer := event.get("answer")):
                 await self.send(acp.AgentMessageChunk(content=acp.TextContentBlock(text=answer)))
             reason = event.get("stop_reason")
-            if reason in {"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"}:
+            if reason in {"end_turn", "max_tokens", "refusal", "cancelled"}:
                 self.stop_reason = reason
 
 

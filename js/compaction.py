@@ -24,6 +24,7 @@ from . import (
     compaction_flight,
     compaction_settings,
     compaction_summary,
+    context_budget,
     context_window,
     jail,
     memory as M,
@@ -134,6 +135,7 @@ def _post_compact_rehydration(
     max_files: int | None = None,
     token_budget: int | None = None,
     per_file_tokens: int | None = None,
+    room: context_window.AttachmentRoom | None = None,
 ) -> dict | None:
     """Build one user message re-attaching recently read files, or None.
 
@@ -141,7 +143,10 @@ def _post_compact_rehydration(
     content is current — the model may have edited the file since. Files that
     are unavailable, non-text, or exceed a reattachment budget are named with
     omission notices rather than inlined. Jail-denied paths remain omitted.
-    A budget left None is its compact.rehydrate_* value in js/jsrc.
+    A budget left None is its COMPACTION_REATTACH_* value in js/jsrc.
+    ``room`` is what the whole message may take in the next request
+    (`context_window.attachment_room`), None for no bound: a file past it is
+    named as over the budget, and a notice past it is left out.
     """
     if max_files is None:
         max_files = _settings.default_value("COMPACTION_REATTACH_FILES_MAX")
@@ -168,6 +173,23 @@ def _post_compact_rehydration(
     sections: list[str] = []
     spent = 0
     ratio = max(1.0, chars_per_token)
+    left: int | None = None
+
+    def add(section: str) -> bool:
+        """Put ``section`` in the message when the room holds it."""
+        nonlocal left
+        if room is not None:
+            if left is None:
+                left = room.tokens - context_budget.estimate_message_tokens(
+                    {"role": "user", "content": snippets.render("compaction-rehydrate", FILES="")},
+                    chars_per_token=room.chars_per_token)
+            cost = context_budget.estimate_text_tokens(section, chars_per_token=room.chars_per_token) + 1
+            if cost > left:
+                return False
+            left -= cost
+        sections.append(section)
+        return True
+
     # The estimate floors character/ratio; UTF-8 needs at most four bytes per character.
     character_limit = max(0, math.ceil((per_file_tokens + 1) * ratio) - 1)
     byte_limit = character_limit * 4
@@ -175,34 +197,33 @@ def _post_compact_rehydration(
         try:
             header = file_bytes.read_regular_bytes(path, 4096)
             if detect_visual_mime(path, header) or b"\x00" in header:
-                sections.append(snippets.render('compaction-file-nontext', PATH=path))
+                add(snippets.render('compaction-file-nontext', PATH=path))
                 continue
             if path.stat().st_size > byte_limit:
-                sections.append(snippets.render('compaction-file-too-large', PATH=path))
+                add(snippets.render('compaction-file-too-large', PATH=path))
                 continue
             data = file_bytes.read_regular_bytes(path, byte_limit + 1)
             if len(data) > byte_limit:
-                sections.append(snippets.render('compaction-file-too-large', PATH=path))
+                add(snippets.render('compaction-file-too-large', PATH=path))
                 continue
             if b"\x00" in data:
-                sections.append(snippets.render('compaction-file-nontext', PATH=path))
+                add(snippets.render('compaction-file-nontext', PATH=path))
                 continue
             body = data.decode("utf-8")
         except UnicodeError:
-            sections.append(snippets.render('compaction-file-nontext', PATH=path))
+            add(snippets.render('compaction-file-nontext', PATH=path))
             continue
         except OSError:
-            sections.append(snippets.render('compaction-file-unavailable', PATH=path))
+            add(snippets.render('compaction-file-unavailable', PATH=path))
             continue
         est = max(1, int(len(body) / ratio))
         if est > per_file_tokens:
-            sections.append(snippets.render('compaction-file-too-large', PATH=path))
+            add(snippets.render('compaction-file-too-large', PATH=path))
             continue
-        if spent + est > token_budget:
-            sections.append(snippets.render('compaction-file-budget', PATH=path))
+        if spent + est > token_budget or not add(f'### {path}\n{body}'):
+            add(snippets.render('compaction-file-budget', PATH=path))
             continue
         spent += est
-        sections.append(f'### {path}\n{body}')
     if not sections:
         return None
     return {
@@ -362,12 +383,17 @@ async def compact_now(
                                                      cached=owner.cached_request, history=messages)
         recorded_trigger = {**(trigger or {"phase": "manual"}), "attempt_id": flight.id,
                             **({"flight_path": str(flight.path)} if flight.path else {})}
+        # The re-attached files fill no more than the request holds after the
+        # summary and the tail, so they never set off another compaction.
+        _, summarized = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
+                                          trigger=recorded_trigger)
         rehydrated = _post_compact_rehydration(
             context or T.STOCK_CONTEXT,
             chars_per_token=chars_per_token,
             max_files=compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_FILES_MAX"),
             token_budget=compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_TOKENS_MAX"),
             per_file_tokens=compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REATTACH_FILE_TOKENS_MAX"),
+            room=context_window.attachment_room(cfg, system, summarized, context=context or T.STOCK_CONTEXT),
         )
         marker, after = M.compaction_mark(messages, keep_from, summary=summary, forced=forced,
                                           trigger=recorded_trigger, rehydrated=rehydrated)

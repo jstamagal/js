@@ -211,7 +211,6 @@ def _read_stdin_attachment_if_piped() -> bytes:
 SETTING_FLAGS: tuple[tuple[str, str], ...] = (
     ("reasoning", "EFFORT"),
     ("max_out", "OUTPUT_TOKENS_MAX"),
-    ("max_turns", "TURN_ROUNDS_MAX"),
     ("template_kwargs", "TEMPLATE_KWARGS"),
     *((field, field.upper()) for field in sampling_mod.SAMPLING_FIELDS),
 )

@@ -499,8 +499,10 @@ tool_result event carries them as `view`.
 3. Streams events; `model_client` aggregates text, reasoning content, and fragmented tool calls.
 4. Parses each completed tool-call argument string with `tool_calls.repair_jsonish`.
 5. Dispatches through `call_tool` (`js/turn_dispatch.py`) and appends tool-result messages.
-6. Repeats until the model returns a stop or `TURN_ROUNDS_MAX` model calls are spent.
-7. Stops on tool retry limit or max iterations.
+6. Repeats until the model returns a stop: no count of calls or errors ends a turn.
+7. A tool call made the same, with the same arguments, 3, 5 and 8 times in a row
+   gets a reminder with its result saying so (`tool_calls.RepeatedCalls`); the
+   call still runs.
 The model-client stream scope owns HTTP response byte iterators for the OpenAI
 and Anthropic SDKs. `stream_transport.py` closes each iterator before its pool
 entry on normal completion or cancellation. This covers SSE termination before
@@ -625,17 +627,10 @@ and, if need be, its first `<word>_`, it dispatches when it names exactly one
 published tool, and the flight log records `tool_name_repaired`.
 
 Tool errors are tracked per tool, as a count of the same error in a row
-(numbers, paths and quoted text do not make two errors different). Each
-`ERROR` gets retry metadata:
-
-```text
-<retry>attempts_left=3, allowed_max_attempts=4</retry>
-```
-
-When one error repeats `TOOL_ERRORS_MAX` times, the model is told once to stop
-retrying that tool and change approach. A different error or a success starts
-the count over. One more repeat of the same error ends the turn on a final
-assistant error instead of surfacing "no assistant response".
+(numbers, paths and quoted text do not make two errors different). When one
+error repeats `TOOL_ERRORS_MAX` times, the model is told once to stop retrying
+that tool and change approach. A different error or a success starts the count
+over. The turn goes on whatever the model does next.
 
 ## Task and Read-Only Parallelism
 
@@ -652,8 +647,7 @@ as read-only and how shared state is kept consistent.
 Inside the `task` tool, multiple task strings run concurrently on the parent's
 event loop. `SUBAGENT_WORKERS_MAX` caps the subagents running at once across
 the whole process; a parent blocked on its children lends them its slot.
-`SUBAGENT_TREE_MAX` and `SUBAGENT_CHILDREN_MAX` cap how many start
-(`js/toolkit/subagent_budget.py`).
+`SUBAGENT_TREE_MAX` caps how many start (`js/toolkit/subagent_budget.py`).
 Cancelling the parent cancels
 its foreground children in both the REPL and one-shot mode.
 

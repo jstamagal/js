@@ -40,13 +40,14 @@ What each target becomes (blocks joined with `\n\n`, prompt first):
 | missing | REPL: warning + `[Attachment X not found: nothing was attached.]` in the text. `-p`: exit 2 |
 | fifo etc. | error `ATTACHMENT_NOT_A_FILE` |
 
-All text attachments of one message share the attachment room
-(`ATTACHMENT_CONTEXT_MAX`, see `compaction-and-context.md`). In the REPL,
-including steering, a disk file over the remaining room becomes a reference
-and leaves the room for other attachments. Images still use the vision path.
-Disk text larger than `ATTACHMENT_INLINE_MAX` (65536 bytes by default) becomes
-a reference in any mode. Headless text within that limit is cut to the room
-at a UTF-8 boundary with an `ATTACHMENT_TRUNCATED` warning.
+All text attachments of one message share the attachment room (see
+`compaction-and-context.md`): what the request has left after the chat. A file
+that fits goes whole; one that does not is cut to the room at a UTF-8 boundary
+with an `ATTACHMENT_TRUNCATED` warning that gives the file's size, what was
+kept, the tokens it needed and the tokens left. That holds in every mode: `-f`,
+stdin, REPL `@path`, steered lines, an ACP steer. Images use the vision path and
+take their tokens from the room, uncut. Disk text larger than
+`ATTACHMENT_INLINE_MAX` (65536 bytes by default) becomes a reference.
 
 **There is no reliable escape for a literal `@`.** `\@x` and `'@x'` are still
 attached (the shell-word parse removes the quoting). Keep `@` from starting the

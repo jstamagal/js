@@ -11,8 +11,8 @@ less the model's time before it.
 
 The actions come from the task tool's schema (``action``'s enum); the
 completeness test fails for an action no case fires. The bench raises SUBAGENT_WORKERS_MAX and
-SUBAGENT_TREE_MAX to fit 32 workers in a call and the watched ones beside them; the depth and children caps are
-js's own, and the refusal cases hit them.
+SUBAGENT_TREE_MAX to fit 32 workers in a call and the watched ones beside them; the depth cap is js's own, and
+the refusal case hits it.
 """
 
 from __future__ import annotations
@@ -76,9 +76,6 @@ class Agents:
 
     def depth_max(self) -> int:
         return int(self.settings.default_value("SUBAGENT_DEPTH_MAX"))
-
-    def children_max(self) -> int:
-        return int(self.settings.default_value("SUBAGENT_CHILDREN_MAX"))
 
     def chat(self, registry=None):
         """A main agent's conversation; ``registry`` in place of its agent's
@@ -287,7 +284,7 @@ def _finished(ax: Agents, state: dict) -> None:
 
 
 def cases_of(ax: Agents) -> list[AgentCase]:
-    depth, children = ax.depth_max(), ax.children_max()
+    depth = ax.depth_max()
     out = [
         AgentCase("start", "workers-1", _start(1), covers={"action": "run", "target": "task", "width": 1}),
         AgentCase("start", "workers-8", _start(8), covers={"action": "run", "target": "task", "width": 8}),
@@ -304,13 +301,11 @@ def cases_of(ax: Agents) -> list[AgentCase]:
             lambda a, s: task([worker("x")], agent_id="defaultagent"), refuse=True)(ax, {"chat": ax.chat()}),
             covers={"worker": "outside-subagents"}),
     ]
-    # Nesting: to the depth limit, past it, past the children cap
+    # Nesting: to the depth limit, and past it
     out += [
         AgentCase("nesting", f"depth-{depth}", lambda ax, st: _nested(ax, depth - 1), samples=3,
                   covers={"nest": depth}),
         AgentCase("nesting", "past-depth", lambda ax, st: _past_depth(ax, depth), samples=3, covers={"nest": "past"}),
-        AgentCase("nesting", "past-children-cap", lambda ax, st: _past_children(ax, children), samples=3,
-                  covers={"nest": "children"}),
     ]
     # Background: results delivered
     out += [
@@ -430,24 +425,6 @@ def _past_depth(ax: Agents, depth: int) -> tuple[list[float], str]:
 def _requested(ax: Agents, wid: str, since: int) -> bool:
     return any(json.loads(line)["agent"] == wid and json.loads(line)["t0"] >= since
                for line in ax.log.read_text().splitlines())
-
-
-def _past_children(ax: Agents, children: int) -> tuple[list[float], str]:
-    """A worker that asks for one more child than SUBAGENT_CHILDREN_MAX: refused."""
-    chat = ax.chat()
-    top = ax.ids(1, "c")[0]
-    kids = [worker(f"{top}.k{k}") for k in range(children + 1)]
-    starter = f"jsmark:calls rounds=1 b64={model_mod.encode(task(kids))}"
-    started, _ended, _result = ax.turn(chat, task([starter], agent_id=NESTING_AGENT))
-    try:
-        ax.wait_all(chat)
-        ended = time.monotonic_ns()
-        ran = [k for k in range(children + 1) if _requested(ax, f"{top}.k{k}", started)]
-        if ran:
-            return [], f"{len(ran)} children past the cap ran"
-        return [ax.js_ms(started, ended)], ""
-    finally:
-        ax.stop_all(chat)
 
 
 def _delivered(ax: Agents, count: int, *, background: bool | None = None, on: str = "task") -> tuple[list[float], str]:

@@ -212,7 +212,7 @@ def test_finished_tasks_share_the_repl_models_remaining_room(workers, ctx, monke
 
     [sent] = _sent(monkeypatch, tmp_path, "next")
     cfg = offline_config(tmp_path)
-    room = context_window.attachment_room_bytes(cfg, "sys", [{"role": "user", "content": "next"}])
+    room = context_window.attachment_room(cfg, "sys", [{"role": "user", "content": "next"}]).bytes
     sizes = [sent.count(letter) * len(letter.encode()) for letter in ("界", "語")]
     assert all(sizes) and sum(sizes) <= room
     assert all(str(job.result_path) in sent for job in jobs)
@@ -276,7 +276,7 @@ def test_reset_drops_the_reminder_and_preserves_control(workers, ctx, monkeypatc
 def test_finished_subagent_tasks_do_not_pile_up(workers, ctx):
     workers.release.set()
     child = _subagent_ctx()
-    child.subagent_tree_max = child.subagent_children_max = 0  # no cap on how many it starts
+    child.subagent_tree_max = 0  # no cap on how many it starts
     for _ in range(task_jobs.KEEP_FINISHED_JOBS + 4):
         handle = _handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=child))
         _job(handle, child).future.result(timeout=5)
@@ -336,7 +336,6 @@ def test_reset_retains_the_latest_completion_per_owner(ctx, loop_sup, monkeypatc
         assert len(results) == len(batches)
         for key in ("2", "3", "4"):
             assert not results[key].startswith("ERROR")
-            assert "<retry>" not in results[key]
 
     _on_loop(loop, exercise())
 
@@ -351,15 +350,17 @@ def test_poll_misses_do_not_use_the_tool_retry_budget(ctx, loop_sup, monkeypatch
             [("poll", "t999.1")] * 4 + [("poll", "t999.x"), ("kill", "t999")]
         )
     ]
-    turn = _on_loop(loop, run_turn_async(tmp_path, monkeypatch, registry, [[call] for call in calls], context=ctx))
+    # Counted, the four identical misses would steer the model off at two.
+    cfg = turn_config(tmp_path, settings={"TOOL_ERRORS_MAX": 2})
+    turn = _on_loop(loop, run_turn_async(tmp_path, monkeypatch, registry, [[call] for call in calls], cfg=cfg,
+                                         context=ctx))
     results = turn.results()
     assert len(results) == len(calls)
     for key in ("0", "1", "2", "3"):
         assert "t999.1" in results[key]
-        assert "<retry>" not in results[key]
     for key in ("4", "5"):
         assert results[key].startswith("ERROR")
-        assert "<retry>" in results[key]
+    assert not any(message.get("steered") for message in turn.messages)
 
 
 def test_explicit_blank_handles_do_not_target_the_default(workers, ctx, loop_sup, monkeypatch, tmp_path):
@@ -754,7 +755,7 @@ def test_a_prompt_run_limits_background_results_to_the_models_remaining_room(
     history = "previous prompt" if has_room else "previous prompt " * 1050
     chat = Conversation(cfg, "sys", context=ctx, messages=[{"role": "user", "content": history}])
     turns = record_turns(monkeypatch)
-    room = context_window.attachment_room_bytes(cfg, chat.system, chat.messages)
+    room = context_window.attachment_room(cfg, chat.system, chat.messages, context=chat.context).bytes
     prepared = types.SimpleNamespace(cfg=cfg, inputs=types.SimpleNamespace(save=False))
     job = _job(_handle(subagents.task(tasks=["界" * 40000], agent_id="coder", background=True, context=ctx)), ctx)
     workers.release.set()

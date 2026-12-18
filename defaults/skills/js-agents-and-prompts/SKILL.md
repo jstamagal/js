@@ -139,9 +139,8 @@ message with the facts already in it.
     orchestrators with wake off.
 13. **Depth limit 2**: main → worker → worker; the deepest worker has no
     tool that starts subagents. A tree (one main-agent call and all below
-    it) holds `SUBAGENT_TREE_MAX` (12) subagents and each subagent starts
-    `SUBAGENT_CHILDREN_MAX` (2). Nested `js` processes started from inline
-    code are new top-level runs.
+    it) holds `SUBAGENT_TREE_MAX` (12) subagents. Nested `js` processes
+    started from inline code are new top-level runs.
 14. **To continue a finished worker, `run` with `session_id: "<name>-NN"`.**
     `send` reaches running workers; `send` to a finished one currently fails
     with `Not a session name: 'session.jsonl'`.

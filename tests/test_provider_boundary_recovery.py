@@ -315,7 +315,7 @@ def test_overflow_clearing_is_visible_with_stdout_redirected(monkeypatch, tmp_pa
 def test_cached_agent_loop_keeps_context_without_repeated_summaries(monkeypatch, tmp_path):
     from ai.types.usage import Usage
 
-    cfg = replace(_config(tmp_path), max_tool_iterations=20, max_output_tokens=None,
+    cfg = replace(_config(tmp_path), max_output_tokens=None,
                   settings={"CONTEXT_SIZE_UNKNOWN": 128000})
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: None)
     monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: None)

@@ -10,8 +10,8 @@ Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schem
 | `READ_BYTES_MAX` | 262144 | largest whole-file read with no range |
 | `FILE_BYTES_MAX` | 2000000 | above this, line ranges stream and record no read coverage |
 | `TOOL_RESULT_INLINE_MAX` | 51200 | spill threshold |
-| `TOOL_RESULT_MAX` | 262144 | hard clip per result |
-| `PARALLEL_RESULTS_MAX` | 200000 | shared budget for one batch of parallel results |
+| `TOOL_RESULT_MAX` | 262144 | hard clip per result; an MCP result past it spills |
+| `PARALLEL_RESULTS_MAX` | 200000 | shared budget for one batch of parallel results; what it clips spills |
 | `TOOL_MEDIA_MAX` | 5242880 | largest image block |
 | `FILE_REQUIRE_READ` | off | the read gate |
 | `WRITE_REQUIRE_OVERWRITE` | off | when on, overwriting needs `overwrite=true` |
@@ -181,7 +181,9 @@ It also accepts the short forms `-A`, `-B`, `-C`, `-n`, `-i` and `type`.
 3. The result is clipped at `TOOL_RESULT_MAX` with `[truncated: TOOL_RESULT_MAX (N) reached]`.
 4. Images larger than `TOOL_MEDIA_MAX` are dropped, with a notice.
 
-**Parallel batches.** One batch of parallel results shares `PARALLEL_RESULTS_MAX`. The largest results are cut first, marked `[truncated: PARALLEL_RESULTS_MAX (N) reached]`.
+**Parallel batches.** One batch of parallel results shares `PARALLEL_RESULTS_MAX`. The largest results are cut first. A cut result is spilled whole to a tool-results file first, so it keeps a head and a notice naming the file (`over its share of PARALLEL_RESULTS_MAX`); a result already spilled keeps its notice. Nothing the cap takes is lost.
+
+**MCP results.** An MCP tool's result past `TOOL_RESULT_MAX` has its text spilled the same way, its images kept beside the preview.
 
 **Tools with their own cap**
 - `shell`: head and tail with a spill log (see shell-and-net.md).

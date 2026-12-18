@@ -96,8 +96,9 @@ class PromptClient:
 
     mcp_servers: dict
     approve: events.Approve | None
-    # Called with the turn's config at each tool boundary.
-    steer: Callable[[Config], dict | None] | None = None
+    # Called at each tool boundary with the turn's config and what gives the
+    # room its message has (`context_window.attachment_room`).
+    steer: Callable[[Config, Callable[[], context_window.AttachmentRoom]], dict | None] | None = None
 
 
 prompt_client: ContextVar[PromptClient | None] = ContextVar("prompt_client", default=None)
@@ -355,13 +356,22 @@ def _build_user_message(prepared: _PreparedRun, cut_off: bool) -> None:
             M.record_turn_mode(prepared.cfg.session_file, "-p")
         return
     settled_cfg = prepared.settled.config
+    # The notes that follow the attachments take their room first: measured
+    # here, added below.
+    notes = [note for note in (
+        conversation.mode_switch_note(prepared.cfg, "-p") if inputs.save else None,
+        conversation.model_switch_note(settled_cfg),
+        snippets.render('turn-cut-off') if cut_off else None,
+        task_records.reminder(prepared.interrupted) if prepared.interrupted else None,
+    ) if note]
     user_message = attach.build_user_message(
         prepared.prompt,
         prepared.attachments,
         settled_cfg,
         stdin_attachment=inputs.stdin_attachment,
-        room_bytes=context_window.attachment_room_bytes(
-            settled_cfg, prepared.settled.system, prepared.messages),
+        room=context_window.attachment_room(
+            settled_cfg, prepared.settled.system, _with_notes_message(prepared.messages, notes),
+            registry=prepared.settled.registry),
     )
     if inputs.save:
         user_message = conversation.note_mode_switch(prepared.cfg, user_message, "-p")
@@ -371,6 +381,12 @@ def _build_user_message(prepared: _PreparedRun, cut_off: bool) -> None:
     if prepared.interrupted:
         user_message = attach.with_note(user_message, task_records.reminder(prepared.interrupted))
     prepared.user_message = user_message
+
+
+def _with_notes_message(messages: list[dict], notes: list[str]) -> list[dict]:
+    """``messages`` and one more holding ``notes``: what the room of a
+    message they will follow is measured against."""
+    return [*messages, {"role": "user", "content": "\n\n".join(notes)}] if notes else messages
 
 
 def _open_live_state(prepared: _PreparedRun) -> None:
@@ -396,7 +412,8 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     if inputs.client is not None:
         turn_kwargs["approve"] = inputs.client.approve
         if inputs.client.steer is not None:
-            turn_kwargs["steer"] = lambda: inputs.client.steer(prepared.cfg)
+            turn_kwargs["steer"] = lambda: inputs.client.steer(prepared.cfg, lambda: context_window.attachment_room(
+                prepared.cfg, chat.system, chat.messages, context=chat.context))
     if inputs.maxout is not None:
         turn_kwargs["max_output_override"] = inputs.maxout
     prepared.started_at = time.time()
@@ -532,7 +549,8 @@ def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: 
 def _finished_task_notes(chat: Conversation) -> list[str]:
     return task_jobs.completion_notes(
         chat.context.task_owner, int(chat.context.max_tool_result_bytes or 0),
-        room_bytes=lambda: context_window.attachment_room_bytes(chat.cfg, chat.system, chat.messages),
+        room_bytes=lambda: context_window.attachment_room(
+            chat.cfg, chat.system, chat.messages, context=chat.context).bytes,
     )
 
 

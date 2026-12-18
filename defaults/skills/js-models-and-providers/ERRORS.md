@@ -66,9 +66,7 @@ A resume nudge counts as a user record. The causes in the code:
 | Reasoning used the whole output budget, every attempt | finish `incomplete:max_output_tokens`, reasoning tokens high, text empty | raise `--max-out`; lower `-r`; on Anthropic set `THINKING_BUDGET`; on DeepSeek lower `DEEPSEEK_REASONING_TOKENS_MAX`; raise `OUTPUT_RESUMES_MAX` |
 | Content filter | `Response incomplete: content_filter` | rephrase or change model; js does not retry it |
 | Model ended cleanly with empty text (finish `stop`) | no notice at all | no recovery path exists. Usually a chat-template or proxy issue (reasoning in the wrong field, `enable_thinking` template). Try `--template-kwargs enable_thinking=false`, check with `-d` |
-| `TURN_ROUNDS_MAX` (500) hit | `Turn stopped at TURN_ROUNDS_MAX, 500 model calls; the next message picks up from there.` | raise `--max-turns`, or fix the loop |
 | Retry loop ran out | `Turn stopped: the model call failed on every retry.` | see § 1 |
-| Tool-error limit ended the turn | a tool-error-limit notice | fix the failing tool calls |
 
 The model-output-limit nudge text is the snippet `output-limit-resume` ("Output token limit hit. Resume directly...").
 

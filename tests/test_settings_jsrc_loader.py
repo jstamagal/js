@@ -45,7 +45,6 @@ def _build_config(
         provider_api_key=provider_api_key,
         reasoning_effort=None,
         max_output_tokens=max_output_tokens,
-        max_tool_iterations=5,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
@@ -62,8 +61,8 @@ def _build_config(
 def test_collect_settings_uses_built_in_default_when_no_file_or_env():
     out = setting_layers.collect_settings(config_paths=[], env={})
     assert out["MODEL"] == settings.default_value("MODEL")
-    assert out["TURN_ROUNDS_MAX"] == settings.default_value("TURN_ROUNDS_MAX")
-    assert out["REPLY_TOOL_CALLS_MAX"] == settings.default_value("REPLY_TOOL_CALLS_MAX")
+    assert out["PARALLEL_RESULTS_MAX"] == settings.default_value("PARALLEL_RESULTS_MAX")
+    assert out["PARALLEL_TOOLS_MAX"] == settings.default_value("PARALLEL_TOOLS_MAX")
 
 
 def test_collect_settings_reads_jsrc_set_lines(tmp_path):
@@ -136,7 +135,7 @@ def test_collect_settings_layers_global_project_and_local_jsrc(tmp_path):
     global_cfg.parent.mkdir(parents=True)
     project_cfg.parent.mkdir(parents=True)
     global_cfg.write_text("set MODEL global-model\nset FETCH_TIMEOUT 20\nset INLINE_CODE_TIMEOUT 222\n", encoding="utf-8")
-    project_cfg.write_text("set MODEL project-model\nset TURN_ROUNDS_MAX 7\n", encoding="utf-8")
+    project_cfg.write_text("set MODEL project-model\nset PARALLEL_RESULTS_MAX 7\n", encoding="utf-8")
     local_cfg.write_text("set MODEL local-model\n", encoding="utf-8")
 
     out = setting_layers.collect_settings(config_paths=[global_cfg, project_cfg, local_cfg], env={})
@@ -144,7 +143,7 @@ def test_collect_settings_layers_global_project_and_local_jsrc(tmp_path):
     assert out["MODEL"] == "local-model"
     assert out["FETCH_TIMEOUT"] == 20
     assert out["INLINE_CODE_TIMEOUT"] == 222
-    assert out["TURN_ROUNDS_MAX"] == 7
+    assert out["PARALLEL_RESULTS_MAX"] == 7
 
 
 def test_from_env_uses_the_js_home_and_writes_no_global_jsrc(monkeypatch, tmp_path):
@@ -169,12 +168,12 @@ def test_from_env_reads_global_jsrc(monkeypatch, tmp_path):
     config_home, _data_home = _env_dirs(monkeypatch, tmp_path)
     global_cfg = config_home / "jsrc"
     global_cfg.parent.mkdir(parents=True)
-    global_cfg.write_text("set MODEL global-model\nset TURN_ROUNDS_MAX 8\n", encoding="utf-8")
+    global_cfg.write_text("set MODEL global-model\nset PARALLEL_RESULTS_MAX 8\n", encoding="utf-8")
 
     cfg = from_env(save_session=False)
 
     assert cfg.model == "global-model"
-    assert cfg.max_tool_iterations == 8
+    assert cfg.max_tool_results_per_turn_bytes == 8
     assert global_cfg.read_text(encoding="utf-8").startswith("set MODEL global-model")
 
 
@@ -345,7 +344,7 @@ def test_loading_a_jsrc_with_old_names_leaves_it_as_written(tmp_path):
 
 def test_save_resets_the_first_setting_in_a_bom_prefixed_jsrc(tmp_path):
     path = tmp_path / "jsrc"
-    path.write_text("set FETCH_TIMEOUT 19\nset TURN_ROUNDS_MAX 17\n", encoding="utf-8-sig")
+    path.write_text("set FETCH_TIMEOUT 19\nset PARALLEL_RESULTS_MAX 17\n", encoding="utf-8-sig")
     assert setting_layers.collect_settings([path], env={})["FETCH_TIMEOUT"] == 19
 
     stock = settings.seed_defaults()
@@ -353,5 +352,5 @@ def test_save_resets_the_first_setting_in_a_bom_prefixed_jsrc(tmp_path):
 
     loaded = setting_layers.collect_settings([path], env={})
     assert loaded["FETCH_TIMEOUT"] == stock["FETCH_TIMEOUT"]
-    assert loaded["TURN_ROUNDS_MAX"] == 17
+    assert loaded["PARALLEL_RESULTS_MAX"] == 17
     assert path.read_bytes().startswith(b"\xef\xbb\xbf")

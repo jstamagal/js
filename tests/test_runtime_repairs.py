@@ -37,7 +37,6 @@ def _config(tmp_path, settings: dict | None = None, **fields) -> Config:
         provider_api_key=None,
         reasoning_effort=None,
         max_output_tokens=None,
-        max_tool_iterations=8,
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
@@ -204,21 +203,19 @@ def test_a_different_error_or_a_success_starts_the_count_over():
     tracker.record("read", "ERROR: permission denied")
     assert tracker.steer_due() == [("read", 2)]
     assert tracker.steer_due() == []
-    assert not tracker.limit_reached()
     tracker.record("read", "ok")
     tracker.record("read", "ERROR: permission denied")
     assert tracker.steer_due() == []
-    assert not tracker.limit_reached()
 
 
-def test_the_same_error_after_the_steer_ends_the_turn():
+def test_the_same_error_after_the_steer_is_not_told_again():
     tracker = tool_errors.ToolErrorTracker(limit=2)
     tracker.record("read", "ERROR: no such file")
     tracker.record("read", "ERROR: no such file")
     assert tracker.steer_due() == [("read", 2)]
-    assert not tracker.limit_reached()
-    tracker.record("read", "ERROR: no such file")
-    assert tracker.exhausted() == "read"
+    for _ in range(5):
+        tracker.record("read", "ERROR: no such file")
+    assert tracker.steer_due() == []
 
 
 def test_varied_errors_do_not_end_the_turn(monkeypatch, tmp_path):

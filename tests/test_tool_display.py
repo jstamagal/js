@@ -15,7 +15,6 @@ from js import (
     runtime,
     screen_scrollback,
     tool_display,
-    tool_errors,
 )
 from js.toolkit import Tool, ToolContext, tool_screen
 from js.toolkit.registry import ToolRegistry
@@ -169,8 +168,9 @@ def test_level_three_read_highlights_the_file_text_and_keeps_it_all():
     assert SGR.search(code_row[code_row.index("def"):])
 
 
-def test_a_failed_call_shows_the_error_without_the_retry_note_for_the_model():
-    result = tool_errors.ToolErrorTracker().record("write", "ERROR: You must read the file first.\n")
+def test_a_failed_call_saved_with_a_retry_note_shows_the_error_without_it():
+    # js no longer writes the note; chats saved while it did still carry it.
+    result = "ERROR: You must read the file first.\n\n<retry>attempts_left=3, allowed_max_attempts=4</retry>"
 
     for level in (1, 2, 3):
         shown = _shown("write", result, level, width=80)

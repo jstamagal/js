@@ -17,7 +17,6 @@ def test_output_content_is_not_an_error(content):
     for _ in range(3):
         assert tracker.record("read", result) is result
     assert not tracker.errors
-    assert not tracker.limit_reached()
     assert result_text(result, screen=True) == (content, False)
     assert result_text(result) == (content, False)
 
@@ -30,7 +29,9 @@ def test_output_semantics_survive_result_caps(cap):
     assert not result_text(capped, screen=True)[1]
     batch = result_caps.cap_batch_results([result], 40)
     assert isinstance(batch[0], Output)
-    assert not tool_errors.ToolErrorTracker(limit=1).record("read", batch[0]).endswith("</retry>")
+    tracker = tool_errors.ToolErrorTracker(limit=1)
+    tracker.record("read", batch[0])
+    assert not tracker.errors
 
 
 @pytest.mark.parametrize("content", ["ERROR " + "line\n" * 1000, "ERROR \udc80 malformed log"])
@@ -41,7 +42,7 @@ def test_output_semantics_survive_spill_and_sanitizing(content, tmp_path, monkey
     assert not result_text(capped, screen=True)[1]
     tracker = tool_errors.ToolErrorTracker(limit=1)
     assert tracker.record("read", capped) is capped
-    assert not tracker.limit_reached()
+    assert not tracker.errors
 
 
 @pytest.mark.parametrize("is_content", [False, True])
@@ -95,8 +96,7 @@ def test_a_spilled_result_survives_a_copy_of_the_history(result, tmp_path):
 
 def test_actual_error_still_counts():
     tracker = tool_errors.ToolErrorTracker(limit=1)
-    result = tracker.record("read", "ERROR: missing file")
-    assert result.endswith("</retry>")
+    tracker.record("read", "ERROR: missing file")
     assert tracker.steer_due() == [("read", 1)]
     assert result_text("ERROR: missing file", screen=True)[1]
     assert result_text("ERROR: missing file")[1]

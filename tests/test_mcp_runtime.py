@@ -670,7 +670,7 @@ def test_runtime_reuses_borrowed_host_across_turns_and_closes_owned_host(monkeyp
         cfg = Config(
             agent_id="test", agent_dir=tmp_path, model="offline", provider_id=None,
             provider_base_url=None, provider_api_key=None, reasoning_effort=None,
-            max_output_tokens=10, max_tool_iterations=1, max_bash_output_bytes=65536,
+            max_output_tokens=10, max_bash_output_bytes=65536,
             max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None, trace=False,
             history_file=tmp_path / "history", sessions_dir=tmp_path,
             session_file=tmp_path / "session.jsonl", prompts_dir=tmp_path,
@@ -860,7 +860,7 @@ def test_runtime_delivers_all_mcp_events_through_strict_hooks(monkeypatch, confi
         cfg = Config(
             agent_id="test", agent_dir=tmp_path, model="offline", provider_id=None,
             provider_base_url=None, provider_api_key=None, reasoning_effort=None,
-            max_output_tokens=10, max_tool_iterations=1, max_bash_output_bytes=65536,
+            max_output_tokens=10, max_bash_output_bytes=65536,
             max_tool_result_bytes=65536, fetch_timeout_s=5, debug_log=None, trace=False,
             history_file=tmp_path / "history", sessions_dir=tmp_path,
             session_file=tmp_path / "session.jsonl", prompts_dir=tmp_path,

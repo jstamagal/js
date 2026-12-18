@@ -144,7 +144,8 @@ class ScreenResult:
         return self.outcome.words if self.state == _outcome.NO else ""  # type: ignore[union-attr]
 
 
-# The count `tool_errors.ToolErrorTracker` appends to a failed result for the model.
+# The count js appended to a failed result for the model while a repeated
+# error could end the turn; chats saved then still carry it.
 _RETRY_NOTE = re.compile(r"\s*<retry>attempts_left=(\d+), allowed_max_attempts=(\d+)</retry>\s*$")
 
 

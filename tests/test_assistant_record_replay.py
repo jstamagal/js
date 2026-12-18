@@ -208,13 +208,13 @@ CASES: dict[str, Case] = {
         {"type": "thinking", "thinking": "weigh it", "signature": "S1"},
         {"type": "tool_use", "id": "toolu_1", "name": "no_such_tool", "input": {"path": "a"}},
     ], "tool_use"), _anthropic_ok()),
-    "anthropic_capped_batch": _case(_ANTHROPIC, _anthropic([
+    "anthropic_duplicate_batch": _case(_ANTHROPIC, _anthropic([
         {"type": "thinking", "thinking": "weigh it", "signature": "S1"},
         {"type": "text", "text": "A"},
         {"type": "tool_use", "id": "toolu_1", "name": "no_such_tool", "input": {"path": "a"}},
         {"type": "text", "text": "B"},
-        {"type": "tool_use", "id": "toolu_2", "name": "no_such_tool", "input": {"path": "b"}},
-    ], "tool_use"), _anthropic_ok(), extras=("REPLY_TOOL_CALLS_MAX=1",)),
+        {"type": "tool_use", "id": "toolu_2", "name": "no_such_tool", "input": {"path": "a"}},
+    ], "tool_use"), _anthropic_ok()),
     "anthropic_cut_off_text": _case(_ANTHROPIC, _anthropic([
         {"type": "thinking", "thinking": "weigh it", "signature": "S1"},
         {"type": "text", "text": "the first half"},

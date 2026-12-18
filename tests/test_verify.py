@@ -10,7 +10,7 @@ def test_verify_ignores_configuration_inside_home_worktrees(monkeypatch, tmp_pat
     monkeypatch.chdir(tmp_path)
     nested = paths.home() / "worktrees" / "x" / "jsrc"
     nested.parent.mkdir(parents=True)
-    nested.write_text("set TURN_ROUNDS_MAX invalid\n")
+    nested.write_text("set PARALLEL_RESULTS_MAX invalid\n")
 
     errors = verify()
 
@@ -23,8 +23,8 @@ def test_verify_checks_presets_in_configuration_directory(monkeypatch, tmp_path,
     directory = paths.home() if layer == "home" else tmp_path / ".js"
     directory.mkdir(parents=True)
     preset = directory / "jsrc.broken"
-    preset.write_text("set TURN_ROUNDS_MAX invalid\n")
+    preset.write_text("set PARALLEL_RESULTS_MAX invalid\n")
 
     errors = verify()
 
-    assert any(str(preset) in error and "TURN_ROUNDS_MAX" in error for error in errors)
+    assert any(str(preset) in error and "PARALLEL_RESULTS_MAX" in error for error in errors)

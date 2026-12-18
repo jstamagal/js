@@ -80,7 +80,6 @@ def _cfg(tmp_path, port: int, model: str) -> Config:
         provider_api_key="fixture",
         reasoning_effort=None,
         max_output_tokens=100,
-        max_tool_iterations=8,
         max_bash_output_bytes=100000,
         max_tool_result_bytes=100000,
         fetch_timeout_s=1,
