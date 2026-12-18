@@ -852,8 +852,9 @@ and the price tier whose `min_context` the prompt reaches. The price is the
 model's, not the route's: route prefixes are dropped (`cpa/exp/free/`), known
 other spellings of a model count as it (`deepseek-flash-latest` and
 `deepseek-v4.1-1214` are DeepSeek V4.1 Flash), and the maker's row prices it
-first (claude: anthropic, deepseek: deepseek, glm: zai), then opencode's,
-then openrouter's, then any seller's. The user's own hardware, the `local`
+first (claude: anthropic, deepseek: deepseek, glm: zai), then the route's own
+row of that model (opencode-go's), then opencode's, then openrouter's, then
+any seller's. The user's own hardware, the `local`
 login and a local server provider (ollama, llama.cpp), costs $0. A model
 with no price counts tokens only and adds to `unpriced_calls`.
 

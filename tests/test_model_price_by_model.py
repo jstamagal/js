@@ -13,6 +13,8 @@ ANTHROPIC_OPUS = Cost(input=5.0, output=25.0, min_context=0)
 ANTHROPIC_OPUS_LONG = Cost(input=10.0, output=50.0, min_context=200_000)
 DEEPSEEK_FLASH = Cost(input=0.15, output=0.6, min_context=0)
 OPENCODE_FLASH = Cost(input=0.12, output=0.48, min_context=0)
+OPENCODE_GO_FLASH = Cost(input=0.2, output=0.8, min_context=0)
+OPENCODE_GO_FAST = Cost(input=0.3, output=1.2, min_context=0)
 
 # Every row of a small catalog, and its price (None: listed, not priced).
 CATALOG = {
@@ -23,7 +25,11 @@ CATALOG = {
     "deepseek:deepseek-flash": [DEEPSEEK_FLASH],
     "aaa-reseller:deepseek-v4.1-flash": [Cost(input=9.0, output=9.0, min_context=0)],
     "opencode:deepseek-v4.1-flash": [OPENCODE_FLASH],
-    "opencode-go:deepseek-v4.1-flash": [Cost(input=0.2, output=0.8, min_context=0)],
+    "opencode-go:deepseek-v4.1-flash": [OPENCODE_GO_FLASH],
+    # Nobody's maker row: opencode-go's own price is what the owner pays there.
+    "opencode:deepseek-v4.1-flash-fast": [Cost(input=0.6, output=2.4, min_context=0)],
+    "opencode-go:deepseek-v4.1-flash-fast": [OPENCODE_GO_FAST],
+    "baseten:deepseek-v4.1-flash-fast": [Cost(input=0.1, output=0.1, min_context=0)],
     "openrouter:deepseek/deepseek-v4.1-flash-1214": [Cost(input=0.03, output=0.4, min_context=0)],
     "zai:glm-5.3": [Cost(input=1.4, output=4.4, min_context=0)],
     "zhipuai:glm-5.3": [Cost(input=1.2, output=4.2, min_context=0)],
@@ -87,6 +93,8 @@ DEEPSEEK_FLASH_SPELLINGS = [
     ("deepseek-v4.1-1214", "cpa"),
     ("deepeek-v4.1-1214", "cpa"),
     ("exp/uncensored/deepeek-v4.1-1214", "cpa"),
+    ("exp/fast/uncensored/deepseek-v4.1", "cpa"),
+    ("uncensored/deepseek-v4.1", "cpa"),
     ("deepseek-v4.1-flash-1214", "openrouter"),
     ("cpa/free/uncensored/deepseek-v4.1-1214", None),
 ]
@@ -97,10 +105,34 @@ def test_every_spelling_of_deepseek_v4_1_flash_costs_what_deepseek_charges(model
     assert _first(model, provider) == DEEPSEEK_FLASH
 
 
-@pytest.mark.parametrize("model,provider", DEEPSEEK_FLASH_SPELLINGS)
+@pytest.mark.parametrize("model,provider", [
+    (model, provider) for model, provider in DEEPSEEK_FLASH_SPELLINGS if provider in ("cpa", None)])
 def test_a_model_its_maker_does_not_price_takes_opencodes_price(monkeypatch, model, provider):
     _install(monkeypatch, {**CATALOG, "deepseek:deepseek-flash": None})
     assert _first(model, provider) == OPENCODE_FLASH
+
+
+@pytest.mark.parametrize("model,provider", [
+    ("deepseek-v4.1-flash", "opencode-go"),
+    ("opencode-go/deepseek-v4.1-flash", None),
+    ("opencode-go/deepseek-v4.1-flash", "cpa"),  # cpa passing it on to opencode-go
+])
+def test_a_model_its_maker_does_not_price_takes_the_routes_own_price_first(monkeypatch, model, provider):
+    _install(monkeypatch, {**CATALOG, "deepseek:deepseek-flash": None})
+    assert _first(model, provider) == OPENCODE_GO_FLASH
+
+
+def test_the_makers_price_still_beats_the_routes():
+    assert _first("deepseek-v4.1-flash", "opencode-go") == DEEPSEEK_FLASH
+
+
+@pytest.mark.parametrize("model,provider,price", [
+    ("deepseek-v4.1-flash-fast", "opencode-go", OPENCODE_GO_FAST),
+    ("opencode-go/deepseek-v4.1-flash-fast", "cpa", OPENCODE_GO_FAST),
+    ("deepseek-v4.1-flash-fast", "cpa", Cost(input=0.6, output=2.4, min_context=0)),  # opencode's
+])
+def test_opencode_go_flash_fast_costs_what_opencode_go_charges(model, provider, price):
+    assert _first(model, provider) == price
 
 
 def test_glm_costs_what_zai_charges_even_under_a_resellers_maker_word():

@@ -1173,7 +1173,8 @@ def resolve_max_output(model_id: str, provider_id: str | None = None) -> int | N
 # `local` (ollama, llama.cpp) is a server on this box.
 OWN_HARDWARE_PROVIDERS = frozenset({"local"})
 FREE_TIERS = (modelsdotdev.Cost(input=0.0, output=0.0, min_context=0, cache_read=0.0, cache_write=0.0),)
-# Whose row prices a model its maker does not price, before any other seller.
+# Whose row prices a model its maker does not price, after the route's own
+# and before any other seller.
 PRICE_FALLBACK_PROVIDERS = ("opencode", "openrouter")
 
 
@@ -1184,7 +1185,9 @@ def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ..
 
     The price is the MODEL's, whatever route the call took: `cpa/claude-opus-5`
     costs what anthropic charges, and `cpa/exp/free/deepseek-flash-latest`
-    what deepseek charges for DeepSeek V4.1 Flash (`price_rows`). The one
+    what deepseek charges for DeepSeek V4.1 Flash (`price_rows`). A model its
+    maker does not price costs what the route charges when the catalog has
+    the route's row of it, else opencode's, openrouter's, any seller's. The one
     exception is the user's own hardware (`OWN_HARDWARE_PROVIDERS`), which
     costs $0. A stale catalog is refreshed in the background when
     auto-refresh is enabled.
@@ -1213,10 +1216,24 @@ def _rows_by_name() -> dict[str, tuple[_ModelRow, ...]]:
     return {name: tuple(rows) for name, rows in found.items()}
 
 
-def price_rows(model_id: str) -> list[str]:
+def _routes(model_id: str, provider_id: str | None) -> tuple[str, ...]:
+    """The catalog providers a call goes through: its provider, and a provider
+    named by a route segment of the model id (`opencode-go` in cpa's
+    `opencode-go/deepseek-v4.1-flash`)."""
+    found = list(_provider_candidates(provider_id, include_sdk=False))
+    for segment in model_id.split("/")[:-1]:
+        normalized = providers.normalize_provider_id(segment)
+        if normalized and providers.get_provider(normalized) is not None:
+            found += _provider_candidates(normalized, include_sdk=False)
+    return tuple(dict.fromkeys(found))
+
+
+def price_rows(model_id: str, routes: tuple[str, ...] = ()) -> list[str]:
     """The catalog rows (`provider:model`) that may price ``model_id``, best
     first: the rows of every spelling of the model (`model_matching.same_model`),
     its maker's first (claude: anthropic, deepseek: deepseek, glm: zai), then
+    the row of a provider in ``routes`` the call went through, which is what
+    it charged (opencode-go's deepseek-v4.1-flash-fast), then
     `PRICE_FALLBACK_PROVIDERS`, then every other seller by name. A name the
     catalog does not know is retried without a `:tag` (`gpt-5:cloud`), then
     without an effort suffix (`gpt-6-luna-high`)."""
@@ -1239,6 +1256,7 @@ def price_rows(model_id: str) -> list[str]:
         provider = row.provider_id
         return (
             maker.index(provider) if provider in maker else len(maker),
+            routes.index(provider) if provider in routes else len(routes),
             fallback.index(provider) if provider in fallback else len(fallback),
             provider,
             names.index(model_matching.name_key(row.model_id)),
@@ -1256,7 +1274,7 @@ def _model_prices(model_id: str, provider_id: str | None) -> tuple[Any, ...] | N
     # Last, the route's own row of the id as asked: a model the catalog
     # knows by no name of its own.
     own = [f"{candidate}:{model_id}" for candidate in _provider_candidates(provider_id, include_sdk=False)]
-    for name in dict.fromkeys([*price_rows(model_id), *own]):
+    for name in dict.fromkeys([*price_rows(model_id, _routes(model_id, provider_id)), *own]):
         model = modelsdotdev.get_model_by_id(name)
         tiers = getattr(model, "cost", None) if model is not None else None
         if tiers:

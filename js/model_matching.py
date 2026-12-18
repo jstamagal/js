@@ -102,11 +102,12 @@ def issuer_rank(row: Any) -> int:
 # deepseek row of DeepSeek V4.1 Flash is `deepseek-flash`, opencode's is
 # `deepseek-v4.1-flash`, and both are named "DeepSeek V4.1 Flash 1214";
 # CLIProxyAPI routes it as `deepseek-flash-latest`, `deepseek-v4.1-1214` and,
-# misspelt, `deepeek-v4.1-1214`. Mistral Large 4 is named by its size on
+# misspelt, `deepeek-v4.1-1214`; and `deepseek-v4.1` is it too, DeepSeek
+# selling no other V4.1. Mistral Large 4 is named by its size on
 # Hugging Face.
 SAME_MODEL: tuple[tuple[str, ...], ...] = (
     ("deepseek-v4.1-flash", "deepseek-flash", "deepseek-flash-latest", "deepseek-v4.1-flash-1214",
-     "deepseek-v4.1-1214", "deepeek-v4.1-1214"),
+     "deepseek-v4.1-1214", "deepeek-v4.1-1214", "deepseek-v4.1"),
     ("mistral-large-4", "mistral-large-4-1t-a52b"),
 )
 # A maker's name a reseller puts before the model's own: Mistral's `zai-glm-5-3`.
