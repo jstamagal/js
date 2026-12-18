@@ -46,8 +46,9 @@ kind. agent_catalog.py lists them.
 • Project chain (paths.py): in a repo, each .js/ from the root (nearest .git) to
 cwd layers over home; outside a repo, each .js/ from cwd up to (not including)
 $HOME. Nearest wins; .isolate hides everything above it.
-• Config, low to high: defaults/jsrc, home jsrc, chain .js/jsrc and jsrc.local,
-presets, env, --extra, sampling flags.
+• Config, low to high: defaults/settings.json, home settings.json then jsrc, each
+chain .js/ (settings.json, jsrc, settings.local.json, jsrc.local), presets, env,
+--extra, sampling flags. Settings go in settings.json; jsrc is boot commands.
 • Chats: var/sessions/<project>/<chat>/. No lock files: a lock is flock on the
 file or directory it guards (oslock.py).
 • promptexpand.py stays single-pass: that is the injection guard.
@@ -55,7 +56,7 @@ file or directory it guards (oslock.py).
 etc/ replaces the stock file at the same path in defaults/.
 
 Settings
-• Register every setting in settings.py; env-only or hardcoded means unfinished. A setting a turn reads also needs a TurnSetting row in turn_settings.py.
+• Register every setting in settings.py, its value and help in its section of defaults/settings.json; env-only or hardcoded means unfinished. A setting a turn reads also needs a TurnSetting row in turn_settings.py.
 • Names: UPPER_SNAKE, full words (ENV, URL, API allowed). Suffixes: _MAX a cap, _TIMEOUT a timeout that kills, _WAIT a wait that returns a handle (both in seconds), _FILE a file, _DIR a directory. Env var: JS_<NAME>. Otherwise follow unix/C convention.
 
 Docs and issues
