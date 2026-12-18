@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
@@ -96,6 +97,10 @@ class ReplState:
     running: bool = True
     # The session `/session` chose to continue in.
     switch_session: SessionTarget | None = None
+    # When this REPL run started (epoch): what /stats and the exit summary cover.
+    started: float = field(default_factory=time.time)
+    # The run named its endpoint (-u): the resume command names it too.
+    explicit_endpoint: bool = False
 
     def config_for_turn(self, cfg: Config) -> Config:
         """The Config a turn started now runs with: ``cfg`` on the live route

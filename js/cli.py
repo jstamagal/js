@@ -859,7 +859,7 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
                             files=args.files,
                             stdin_attachment=stdin_attachment,
                             stats_json=args.stats_json, stats_csv=args.stats_csv,
-                            events=headless.active)
+                            events=headless.active, plain=True)
     if args.no_save:
         msgs.warn(msgs.NOT_SAVED_NO_RESUME)
     return result

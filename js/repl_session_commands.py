@@ -1,5 +1,5 @@
 """The REPL's session and conversation commands: /reset, /wipe, /turns,
-/cost, /copy, /view, /session, /name, /compact and /quit."""
+/cost, /stats, /copy, /view, /session, /name, /compact and /quit."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from . import (
     screen,
     session_picker,
     session_store,
+    session_summary,
     settings,
     snippets,
     stream_transport,
@@ -104,6 +105,15 @@ def _cmd_cost(arg: str, state: ReplState | None, cfg: Config) -> str | None:
     for model, tally in live.by_model.items():
         msgs.say(msgs.COST_MODEL, model=model, calls=msgs.plural(tally.calls, "call"),
                  tokens=f"{tally.input_tokens + tally.output_tokens:,}", cost=_cost_text(tally))
+    return None
+
+
+def _cmd_stats(arg: str, state: ReplState, cfg: Config) -> str | None:
+    """The box the REPL prints when it ends, for this run so far."""
+    from . import repl  # repl loads this module's table
+
+    session_summary.print_box(cfg.session_file, state.started,
+                              resume=repl.resume_command(cfg, state, explicit_endpoint=state.explicit_endpoint))
     return None
 
 
@@ -301,6 +311,7 @@ COMMANDS: dict[str, Command] = {
     "turns": Command(lambda arg, state, cfg: msgs.say(msgs.TURNS_COUNT, messages=msgs.plural(len(state.messages), "message")),
                      "turns", msgs.CMD_TURNS),
     "cost": Command(_cmd_cost, "cost", msgs.CMD_COST, stands_alone=True),
+    "stats": Command(_cmd_stats, "stats", msgs.CMD_STATS),
     "copy": Command(_cmd_copy, "copy [N]", msgs.CMD_COPY),
     "view": Command(_cmd_view, "view [N]", msgs.CMD_VIEW),
     "session": Command(_cmd_session, "session [query]", msgs.CMD_SESSION, turn_state=True),

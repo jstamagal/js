@@ -64,7 +64,7 @@ persists each completed turn.
 | `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/demo`, the demo's window |
 | `js/demo.py`, `js/demo_cli.py` | the demo: one of everything js draws, through the console sink, the screen's surfaces and `screen.snapshot`, into a scrollback; its walks (every message, stock tool, colour, display setting and console event) recorded in `Stage.drawn`; the `/demo` window (`DemoWindow`), redrawn by a changed setting (`apply_settings_result`); `js demo`, the same printed |
 | `js/repl_model_commands.py` | `/model`, `/pick-model`, `/provider`, `/baseurl`, `/apikey`, `/login`, `/logout`, `/models`, `/refresh-model-catalog`; the model stamp a turn would write (`live_stamp`) |
-| `js/repl_session_commands.py` | `/reset`, `/wipe`, `/turns`, `/cost`, `/copy`, `/view`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
+| `js/repl_session_commands.py` | `/reset`, `/wipe`, `/turns`, `/cost`, `/stats`, `/copy`, `/view`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
 | `js/repl_settings_commands.py` | `/set`, `/fset`, `/show`, `/save`, `/compact-auto`: the effective `/set` view, what `/save` compares against (`mark_saved`), and live state following a changed setting (`apply_settings_result`) |
 | `js/repl_workspace_commands.py` | `/cd`, `/add`, `/drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, the command-table row (`Command`), and carrying live settings into the route and tool registry |
@@ -115,6 +115,7 @@ persists each completed turn.
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
 | `js/compaction_flight.py` | the flight record of every compaction attempt (`flight_log_dir`, `printing`) |
 | `js/usage.py` | per-session token and cost totals, the `usage` records, the meter a turn charges its calls to |
+| `js/session_summary.py` | the run's summary from the chat's records, subagents' included: the box `/stats` and the REPL's exit print, the `-:-` lines of `js -p -d` |
 | `js/headless.py` | `js -p --json-stream`: typed runtime events as JSON Lines (docs/headless-json.md); `json_run` wraps a run so stdout ends with its result |
 | `js/messages.py` | every string the operator reads, as named entries; the banner slot; each entry's default format |
 | `js/persona.py` | prompt-directory concatenation and `agent.yaml` |

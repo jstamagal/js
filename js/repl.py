@@ -73,6 +73,7 @@ from . import (
     session_catalog,
     session_picker,
     session_store,
+    session_summary,
     setcmd,
     setting_values,
     settings,
@@ -96,10 +97,16 @@ def print_resume_hint(cfg: Config, state: ReplState, *, explicit_endpoint: bool 
     """Print the command that reopens this session.
 
     Without it the name is only recoverable by hunting through the sessions
-    directory, and the session is effectively lost the moment the screen scrolls.
-    The model is folded in so the resume comes back on the one in use."""
+    directory, and the session is effectively lost the moment the screen scrolls."""
+    if (command := resume_command(cfg, state, explicit_endpoint=explicit_endpoint)) is not None:
+        msgs.say(msgs.RESUME_HINT, command=command)
+
+
+def resume_command(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> str | None:
+    """The command that reopens this session, None when there is none to
+    reopen. The model is folded in so the resume comes back on the one in use."""
     if cfg.session_file == Path(os.devnull) or not state.messages:
-        return
+        return None
     # A bare `js --session` runs the `DEFAULT_AGENT` setting, so the hint names the
     # agent unless both this run and that setting are on the js/jsrc default.
     stock = settings.default_value("DEFAULT_AGENT")
@@ -116,7 +123,18 @@ def print_resume_hint(cfg: Config, state: ReplState, *, explicit_endpoint: bool 
               *command_line.argv(("--home", str(_paths.home()) if _paths.custom_home() else None),
                                  *command_line.isolate_argv(),
                                  ("--session", session_store.session_hint_arg(cfg)))]
-    msgs.say(msgs.RESUME_HINT, command=shlex.join(["js", *resume]))
+    return shlex.join(["js", *resume])
+
+
+def print_exit_summary(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
+    """What the REPL leaves in the scrollback when it ends: the session
+    summary box, resume command included, when this run made a model or tool
+    call; else, and when it ends to switch chats, just the resume command."""
+    if state.switch_session is None and session_summary.print_box(
+            cfg.session_file, state.started, only_if_used=True,
+            resume=resume_command(cfg, state, explicit_endpoint=explicit_endpoint)):
+        return
+    print_resume_hint(cfg, state, explicit_endpoint=explicit_endpoint)
 
 
 def _debug_log_from_live_settings(cfg: Config, live_settings: dict) -> Path | None:
@@ -1386,6 +1404,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         tool_registry=settled.registry,
     )
     state.keymap = keymap
+    state.explicit_endpoint = sources.explicit_endpoint
     state.debug_file = Path(args.debug_file).expanduser() if args.debug_file else None
     # A resumed session's reasoning is this session's own choice.
     state.live_resume = resumed.layer
@@ -1411,6 +1430,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         owning_loop.run_owning_loop(session.run())
     finally:
         transcript_stack.close()
-    print_resume_hint(cfg, state, explicit_endpoint=sources.explicit_endpoint)
+    print_exit_summary(cfg, state, explicit_endpoint=sources.explicit_endpoint)
     _queue_switch(state)
     return 0

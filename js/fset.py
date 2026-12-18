@@ -33,6 +33,9 @@ may contain spaces.
   $N-       word N through the end of the line.
   $*        the whole line.
   %Cnn      what follows is drawn in palette slot nn, 00 to 98.
+  %{NAME}   what follows is drawn in colour entry NAME, a role such as
+            COLOR_DIM, HOST_COLOR or a PALETTE_nn, read when it is drawn.
+  %{*NAME}  the same in bold.
   %C        what follows is drawn in the terminal's own colour.
   %G        the banner glyph, the BANNER setting.
   %%  $$    a literal % and $.
@@ -69,6 +72,8 @@ PACKAGE_FSET = paths.defaults_dir() / "fset"
 
 RESET = "\x1b[0m"
 BOLD = "\x1b[1m"
+# How a run's colour says bold (`%{*NAME}`): "bold #rrggbb".
+BOLD_STYLE = "bold"
 
 # Every colour role; `defaults/help/fset.txt` says what each paints.
 ROLES: tuple[str, ...] = (
@@ -77,6 +82,8 @@ ROLES: tuple[str, ...] = (
     "COLOR_TOOL_OUTPUT", "COLOR_PANEL", "COLOR_ACCENT", "COLOR_ADDED", "COLOR_REMOVED", "COLOR_CODE",
     "COLOR_REASONING", "COLOR_SEPARATOR", "COLOR_STATUS_BACKGROUND", "COLOR_STATUS_TEXT",
     "COLOR_STATUS_ACCENT", "COLOR_TURN_RULE", "COLOR_PANE_BG",
+    "COLOR_SUMMARY_FRAME", "COLOR_SUMMARY_TITLE", "COLOR_SUMMARY_LABEL", "COLOR_SUMMARY_VALUE",
+    "COLOR_SUMMARY_QUIET", "COLOR_SUMMARY_MONEY", "COLOR_SUMMARY_GOOD", "COLOR_SUMMARY_BAD", "COLOR_SUMMARY_BAR",
 )
 
 THEME = "THEME"
@@ -99,7 +106,7 @@ _PALETTE_NAME = re.compile(r"PALETTE_(\d\d)")
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 _DIGITS = re.compile(r"[0-9]+")
 _SLOT = re.compile(r"\d\d")
-_TOKEN = re.compile(r"%%|%G|%C(\d\d)?|\$\$|\$\*|\$(\d)(-)?")
+_TOKEN = re.compile(r"%%|%G|%C(\d\d)?|\$\$|\$\*|\$(\d)(-)?|%\{(\*?)([A-Za-z0-9_]*)\}")
 # Variation selectors and skin-tone modifiers: terminals disagree on their width.
 _MARK_MODIFIER = re.compile("[\uFE0E\uFE0F\U0001F3FB-\U0001F3FF]")
 
@@ -504,7 +511,8 @@ def escape(text: str) -> str:
 
 
 # A run of text and the colour it is drawn in: "#rrggbb", or "" for the
-# terminal's own. What a format renders to, before any output target sees it.
+# terminal's own; "bold #rrggbb" (or "bold" alone) draws it in bold too, a
+# style rich reads as it is. What a format renders to, before any output target sees it.
 Run = tuple[str, str]
 # A word an event passes: text, or runs (a message inside another, which
 # keeps its own colours).
@@ -554,6 +562,8 @@ def format_error(fmt: str, fields: int) -> str | None:
                     else _msgs.FSET_BAD_HOLE.said(hole=token, last=fields - 1))
         if token == "$*" and not fields:
             return _msgs.FSET_NO_HOLES.said(hole=token)
+        if match.group(5) is not None and not is_colour_name(match.group(5)):
+            return _msgs.FSET_BAD_COLOUR_CODE.said(code=token)
     stray = re.search(r"[%$]", fmt[pos:])
     if stray:
         return _msgs.FSET_BAD_CODE.said(code=fmt[pos + stray.start():pos + stray.start() + 2])
@@ -575,7 +585,8 @@ def runs(fmt: str, line: list[Word]) -> list[Run]:
     """Format ``fmt`` drawn with ``line``, the words its event passes
     (`words`), as runs. `$N` is word N, `$N-` word N through the end of the
     line, `$*` the whole line; a hole past the line is empty. `%Cnn` turns
-    what follows to palette slot nn, `%C` back to the terminal's own colour,
+    what follows to palette slot nn, `%{NAME}` to colour entry NAME (a
+    role), `%{*NAME}` to it in bold, `%C` back to the terminal's own colour,
     `%G` is the banner glyph. A hole given runs keeps each run's own colour
     and takes the one in force where a run has none. Trailing spaces are
     trimmed. Never raises: a code it cannot read is drawn as written."""
@@ -597,6 +608,11 @@ def runs(fmt: str, line: list[Word]) -> list[Run]:
             add(current, token[0])
         elif token == "%G":
             add(current, banner_text())
+        elif match.group(5) is not None:
+            name = match.group(5)
+            if is_colour_name(name):
+                colour = hex_for(name_for(name) or name) or ""
+                current = (f"{BOLD_STYLE} {colour}".rstrip() if match.group(4) else colour)
         elif token.startswith("%C"):
             slot = match.group(1)
             if slot is None:
@@ -669,7 +685,16 @@ def to_ansi(parts: list[Run]) -> str:
     index), for stdout, stderr and the scrollback."""
     if not colour_on():
         return to_plain(parts)
-    return "".join(f"\x1b[38;2;{_rgb(colour)}m{text}{RESET}" if colour else text for colour, text in parts)
+    return "".join(_ansi_run(colour, text) for colour, text in parts)
+
+
+def _ansi_run(colour: str, text: str) -> str:
+    if not colour:
+        return text
+    bold = colour.startswith(BOLD_STYLE)
+    colour = colour.removeprefix(BOLD_STYLE).strip()
+    code = (BOLD if bold else "") + (f"\x1b[38;2;{_rgb(colour)}m" if colour else "")
+    return f"{code}{text}{RESET}"
 
 
 def to_rich(parts: list[Run], style: str = "") -> Any:

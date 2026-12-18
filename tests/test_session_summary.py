@@ -1,0 +1,355 @@
+"""The session summary: the box /stats and the REPL's exit print, and the
+lines a `js -p -d` run ends with, summed from the chat's own records."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from test_cli_prompt_mode import _fake_stream_result
+from turn_driver import js
+
+from js import (
+    commit_cli,
+    fset,
+    messages as msgs,
+    paths,
+    prompt_run,
+    repl,
+    repl_session_commands,
+    runtime,
+    session_summary,
+    usage,
+)
+from js.repl_state import ReplState
+
+START = 1_800_000_000.0
+NOW = START + 600
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    monkeypatch.setattr(usage, "_TOTALS", {})
+    monkeypatch.setattr(session_summary.time, "time", lambda: NOW)
+    with fset.held():
+        yield
+
+
+def _append(path: Path, record: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record) + "\n")
+
+
+def _message(path: Path, ts: float, message: dict) -> None:
+    _append(path, {"kind": "message", "version": 1, "ts": ts, "message": message})
+
+
+def _tool_batch(path: Path, ts: float, results: list[tuple[str, str]], took: float) -> None:
+    """An assistant message calling `shell` once per result, and the results
+    ``took`` seconds later."""
+    calls = [{"id": f"c{ts}-{i}", "type": "function",
+              "function": {"name": "shell", "arguments": json.dumps({"command": "true"})}}
+             for i in range(len(results))]
+    _message(path, ts, {"role": "assistant", "content": "", "tool_calls": calls})
+    for call, (_kind, text) in zip(calls, results, strict=True):
+        _message(path, ts + took, {"role": "tool", "tool_call_id": call["id"], "name": "shell", "content": text})
+
+
+def _call(model="gpt-5", provider="openai", input_tokens=1_000_000, output=100_000, read=400_000):
+    return usage.call_usage(SimpleNamespace(input_tokens=input_tokens, output_tokens=output, cache_read_tokens=read,
+                                            cache_write_tokens=0, reasoning_tokens=0, raw=None),
+                            model=model, provider_id=provider, at=START)
+
+
+OK = "fine\n[exit 0, 0.1s]"
+FAILED = "boom\n[exit 2, 0.1s]"
+
+
+def _chat(tmp_path: Path) -> tuple[Path, Path]:
+    """A chat whose run made one gpt-5 call of its own, one unpriced call,
+    two tool calls (one failed), and started a subagent that made one gpt-5
+    call charged to both chats, as `usage.record` charges it."""
+    chat = tmp_path / "var" / "sessions" / "-proj" / "repl-2026-12-17-16-01"
+    parent = chat / "session.jsonl"
+    child = chat / paths.AGENTS_DIR / "subagents__coder-01" / "session.jsonl"
+    _append(parent, {"kind": "session_metadata", "ts": START, "agent": "defaultagent"})
+    _message(parent, START + 1, {"role": "user", "content": "go"})
+    usage.charge(parent, _call(), ts=START + 5, seconds=4.0)
+    _tool_batch(parent, START + 6, [("ok", OK), ("failed", FAILED)], took=3.0)
+    usage.charge(parent, _call(model="no-such-model-xyz", provider=None), ts=START + 20, seconds=2.0)
+    _append(child, {"kind": "session_metadata", "ts": START + 30, "agent": "subagents/coder"})
+    _tool_batch(child, START + 31, [("ok", OK)], took=1.0)
+    sub = _call(input_tokens=200_000, output=10_000, read=100_000)
+    for path in (child, parent):
+        usage.charge(path, sub, ts=START + 40, seconds=5.0)
+    return parent, child
+
+
+def test_the_totals_add_up_from_the_records_subagent_included(tmp_path):
+    parent, _child = _chat(tmp_path)
+
+    summary = session_summary.collect(parent, START)
+
+    rows = {(row.model, row.subagent): row.tally for row in summary.rows}
+    assert set(rows) == {("gpt-5", False), ("no-such-model-xyz", False), ("gpt-5", True)}
+    assert rows[("gpt-5", True)].calls == 1 and rows[("gpt-5", True)].input_tokens == 200_000
+    assert rows[("gpt-5", False)].calls == 1 and rows[("gpt-5", False)].input_tokens == 1_000_000
+    # The parent's own running totals already hold the subagent's call: the
+    # summary's rows add up to them, the subagent's call counted once.
+    recorded = usage.load(parent)
+    total = summary.total
+    assert (total.calls, total.input_tokens, total.output_tokens, total.cache_read_tokens) == (
+        recorded.calls, recorded.input_tokens, recorded.output_tokens, recorded.cache_read_tokens)
+    assert total.cost == pytest.approx(recorded.cost)
+    assert (summary.tools.calls, summary.tools.failed) == (2, 1)
+    assert (summary.subagent_tools.calls, summary.subagent_tools.failed) == (1, 0)
+    assert summary.subagent_runs == {"subagents/coder": 1}
+    # API time is the main chat's recorded call seconds; tool time from the
+    # call to its last result, parallel calls once.
+    assert summary.api_s == pytest.approx(6.0)
+    assert summary.tool_s == pytest.approx(3.0)
+    assert summary.wall_s == pytest.approx(600)
+
+
+def test_cost_and_cache_savings_are_js_s_own_prices(tmp_path):
+    parent, _child = _chat(tmp_path)
+
+    summary = session_summary.collect(parent, START)
+
+    main = next(r for r in summary.rows if r.model == "gpt-5" and not r.subagent)
+    # models.dev: openai gpt-5 is $1.25 in, $0.125 cache read, $10 out per million.
+    assert main.tally.cost == pytest.approx(_call().cost) == pytest.approx(0.6 * 1.25 + 0.4 * 0.125 + 0.1 * 10)
+    assert main.savings == pytest.approx(0.4 * (1.25 - 0.125))
+    sub = next(r for r in summary.rows if r.subagent)
+    assert sub.savings == pytest.approx(0.1 * (1.25 - 0.125))
+    assert summary.savings == pytest.approx(0.5 * 1.125)
+    text = "\n".join(fset.to_plain(line) for line in session_summary.box_runs(summary))
+    total = main.tally.cost + sub.tally.cost
+    assert f"total: ${total:.2f}" in text
+    without = total + summary.savings
+    assert f"cache saved: ${summary.savings:.2f} ({summary.savings / without:.0%} off ${without:.2f})" in text
+
+
+def test_an_unpriced_model_shows_tokens_and_no_cost_and_the_total_counts_it(tmp_path):
+    parent, _child = _chat(tmp_path)
+
+    summary = session_summary.collect(parent, START)
+    lines = [fset.to_plain(line) for line in session_summary.box_runs(summary)]
+
+    [row] = [line for line in lines if "no-such-model-xyz" in line]
+    assert " — " in row and "1 req ·" in row and "1.0M in" in row
+    [total] = [line for line in lines if "total:" in line]
+    assert "(1 row unpriced)" in total
+    assert summary.total.unpriced_calls == 1
+
+
+def test_a_run_counts_only_records_from_its_start(tmp_path):
+    parent, _child = _chat(tmp_path)
+
+    summary = session_summary.collect(parent, START + 30)
+
+    assert [(r.model, r.subagent) for r in summary.rows] == [("gpt-5", True)]
+    assert summary.tools.calls == 0
+    assert summary.resumed
+
+
+def _repl(parent: Path):
+    cfg = SimpleNamespace(session_file=parent, agent_id="defaultagent", settings={}, literal_model=False)
+    state = ReplState(messages=[{"role": "user", "content": "go"}], model="openai/gpt-5")
+    state.started = START
+    return cfg, state
+
+
+def test_stats_prints_the_box_the_exit_prints(tmp_path, monkeypatch, capsys):
+    parent, _child = _chat(tmp_path)
+    monkeypatch.setattr(paths, "sessions_root", lambda: tmp_path / "var" / "sessions")
+    cfg, state = _repl(parent)
+
+    repl_session_commands.COMMANDS["stats"].run("", state, cfg)
+    shown = capsys.readouterr().out
+    repl.print_exit_summary(cfg, state)
+    at_exit = capsys.readouterr().out
+
+    assert shown == at_exit
+    assert "chat     : repl-2026-12-17-16-01" in shown
+    assert "resume   : " + repl.resume_command(cfg, state) in shown
+    assert "tools    : 2 calls · 1 ok · 1 failed · 50.0%" in shown
+
+
+def test_the_exit_prints_only_the_resume_line_when_the_run_made_no_call(tmp_path, monkeypatch, capsys):
+    parent, _child = _chat(tmp_path)
+    cfg, state = _repl(parent)
+    state.started = NOW
+
+    repl.print_exit_summary(cfg, state)
+
+    out = capsys.readouterr().out
+    assert msgs.RESUME_HINT.text(command="") in out and "js session" not in out
+
+
+def test_an_fset_format_and_a_colour_role_change_the_next_box(tmp_path, monkeypatch, capsys):
+    parent, _child = _chat(tmp_path)
+    monkeypatch.setattr(session_summary.msgs, "is_terminal", lambda stream: True)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    session_summary.print_box(parent, START)
+    before = capsys.readouterr().out
+    assert fset.set_entry("SUMMARY_BAR_FILL", "#") is None
+    assert fset.set_entry("COLOR_SUMMARY_MONEY", "#123456") is None
+    session_summary.print_box(parent, START)
+    after = capsys.readouterr().out
+
+    assert "▓" in before
+    assert "\x1b[38;2;214;178;110m" in before and "\x1b[38;2;18;52;86m" not in before
+    assert "\x1b[38;2;18;52;86m" in after and "\x1b[38;2;214;178;110m" not in after
+    assert "▓" not in after and "################" in fset.plain(after)
+
+
+def test_a_role_code_names_a_colour_entry_or_is_refused():
+    assert fset.format_error("%{COLOR_DIM}x", 0) is None
+    assert fset.format_error("%{*COLOR_DIM}x", 0) is None
+    assert fset.format_error("%{*NOT_A_COLOUR}x", 0) is not None
+    assert fset.format_error("%{colour_summary_money}x", 0) is None
+    assert fset.format_error("%{NOT_A_COLOUR}x", 0) is not None
+
+
+# --- js -p -d -------------------------------------------------------------------
+
+def _prompt(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **_k: _fake_stream_result("DONE_OK"))
+    monkeypatch.setattr(session_summary.time, "time", __import__("time").time)
+
+
+def test_a_prompt_run_under_d_ends_with_the_summary_on_stderr(monkeypatch, tmp_path, capsys):
+    _prompt(monkeypatch, tmp_path)
+
+    assert js(monkeypatch, "--session", "done", "-d", "-p", "Reply with DONE_OK") == 0
+
+    captured = capsys.readouterr()
+    done = [line for line in captured.err.splitlines() if line.startswith("-:- done in ")]
+    assert len(done) == 1
+    assert "1 call" in captured.err
+    assert "-:-" not in captured.out and "js session" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("flags", [(), ("--json", "-d")])
+def test_a_prompt_run_without_d_or_under_json_prints_no_summary(monkeypatch, tmp_path, capsys, flags):
+    _prompt(monkeypatch, tmp_path)
+
+    js(monkeypatch, "--session", "quiet", *flags, "-p", "Reply with DONE_OK")
+
+    captured = capsys.readouterr()
+    assert "-:-" not in captured.out + captured.err
+    assert "done in" not in captured.out + captured.err
+
+
+# --- counts read right in one and in many ----------------------------------------------
+
+def _one_of_each(tmp_path: Path) -> Path:
+    """A run with one tool call, one priced and one unpriced model call, and
+    one subagent run with one tool call."""
+    chat = tmp_path / "var" / "sessions" / "-proj" / "repl-2026-12-17-16-02"
+    parent = chat / "session.jsonl"
+    child = chat / paths.AGENTS_DIR / "subagents__coder-01" / "session.jsonl"
+    _tool_batch(parent, START + 1, [("ok", OK)], took=1.0)
+    usage.charge(parent, _call(), ts=START + 5, seconds=1.0)
+    usage.charge(parent, _call(model="no-such-model-xyz", provider=None), ts=START + 6, seconds=1.0)
+    _append(child, {"kind": "session_metadata", "ts": START + 7, "agent": "subagents/coder"})
+    _tool_batch(child, START + 8, [("ok", OK)], took=1.0)
+    return parent
+
+
+def _plain(lines) -> list[str]:
+    return [fset.to_plain(line) for line in lines]
+
+
+def test_a_count_of_one_reads_singular_and_more_reads_plural(tmp_path):
+    summary = session_summary.collect(_one_of_each(tmp_path), START)
+
+    box = "\n".join(_plain(session_summary.box_runs(summary)))
+    assert "tools    : 1 call · 1 ok" in box
+    assert "subagents: 1 run · 1 call · 1 ok" in box
+    assert "1 req · 1.0M in" in box
+    assert "(1 row unpriced)" in box
+    run = _plain(session_summary.run_runs(summary))
+    assert "· 2 tool calls, 2 ok" in run[0] and "· 1 model unpriced" in run[0]
+    assert all(line.endswith(" 1 call") for line in run[1:])
+
+    parent, _child = _chat(tmp_path / "more")
+    usage.charge(parent, _call(model="other-unpriced-xyz", provider=None), ts=START + 50)
+    more = session_summary.collect(parent, START)
+    box = "\n".join(_plain(session_summary.box_runs(more)))
+    assert "tools    : 2 calls" in box and "(2 rows unpriced)" in box
+    run = _plain(session_summary.run_runs(more))
+    assert "· 3 tool calls," in run[0] and "· 2 models unpriced" in run[0]
+
+
+def test_the_counted_words_are_fset_formats(tmp_path):
+    summary = session_summary.collect(_one_of_each(tmp_path), START)
+
+    assert fset.set_entry("SUMMARY_REQS_ONE", "$0- request") is None
+    assert fset.set_entry("RUN_TOOL_CALLS_MANY", "$0- tools run") is None
+
+    assert "1 request · 1.0M in" in "\n".join(_plain(session_summary.box_runs(summary)))
+    assert "· 2 tools run, 2 ok" in _plain(session_summary.run_runs(summary))[0]
+
+
+# --- bold -----------------------------------------------------------------------------
+
+def test_bold_is_drawn_where_a_format_asks_for_it(tmp_path, monkeypatch, capsys):
+    parent, _child = _chat(tmp_path)
+    monkeypatch.setattr(session_summary.msgs, "is_terminal", lambda stream: True)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    bold_money = re.compile(r"\x1b\[1m\x1b\[38;2;214;178;110m\$[0-9.,]+")
+    plain_label = "\x1b[38;2;80;200;220mtotal"
+
+    session_summary.print_box(parent, START)
+    before = capsys.readouterr().out
+    assert fset.set_entry("SUMMARY_TOTAL", fset.defaults()["SUMMARY_TOTAL"].replace(
+        "%{*COLOR_SUMMARY_MONEY}", "%{COLOR_SUMMARY_MONEY}")) is None
+    session_summary.print_box(parent, START)
+    after = capsys.readouterr().out
+
+    def total(out: str) -> str:
+        return next(line for line in out.splitlines() if "total" in fset.plain(line))
+
+    assert bold_money.search(total(before)) and plain_label in total(before)
+    assert "\x1b[1m\x1b[38;2;80;200;220m" not in before
+    assert not bold_money.search(total(after))
+    assert re.search(r"\x1b\[38;2;214;178;110m\$[0-9.,]+", total(after))
+    # The model rows' costs keep their own format's bold.
+    assert bold_money.search(after)
+    assert fset.plain(before) == fset.plain(after)
+
+
+# --- only a plain js -p -d ----------------------------------------------------------------
+
+def test_a_run_through_prompt_run_in_a_side_mode_prints_no_summary(monkeypatch, tmp_path, capsys):
+    _prompt(monkeypatch, tmp_path)
+
+    assert prompt_run.run("Reply with DONE_OK", debug=True, session="side") == 0
+
+    assert "-:-" not in capsys.readouterr().err
+
+
+def test_js_commit_under_d_prints_no_summary(monkeypatch, tmp_path, capsys):
+    _prompt(monkeypatch, tmp_path)
+    target = tmp_path / "work"
+    target.mkdir()
+    (target / "work.txt").write_text("hello\n")
+
+    commit_cli.run_commit(str(target), debug=True, model="cpa/claude-opus-5-5")
+
+    captured = capsys.readouterr()
+    # The commit chat made a model call: a plain -p -d run would sum it.
+    charged = [path for path in tmp_path.rglob("session.jsonl") if usage.load(path).calls]
+    assert charged
+    assert "-:-" not in captured.out + captured.err and "done in" not in captured.err
