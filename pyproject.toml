@@ -1,27 +1,27 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "js"
-version = "0.2.6"
+version = "0.2.7"
 description = "Personal terminal LLM harness with hacking tools"
 requires-python = ">=3.12"
 dependencies = [
-    "ai[openai,anthropic]>=0.10.1",
-    "openai>=3.61.0",
+    "ai[openai,anthropic]>=0.12.0",
+    "openai>=3.73.0",
     "anthropic>=1.17.0",
     "httpx>=0.29.0",
     "prompt_toolkit>=3.0",
-    "PyYAML>=6.0",
+    "PyYAML>=6.0.5",
     "rich>=13.0",
     "tomli_w>=1.0",
     # Core tool argument validation; referencing brings native rpds-py.
     "jsonschema>=4.26.0",
-    "httpx2>=2.17.0",
+    "httpx2>=2.18.1",
     # The jev tool.
     "typesafe-sdk>=0.7.6",
-    "markdown-it-py>=3.0",
+    "markdown-it-py>=4.4.0",
     "agent-client-protocol>=1.1.0",
 ]
 
@@ -35,12 +35,12 @@ vision = [
 ]
 browser = [
     "js[vision]",
-    "playwright>=1.65.2; sys_platform != 'android'",
+    "playwright>=1.66.0; sys_platform != 'android'",
 ]
 test = [
     "js[kernel,vision,browser]",
     "pytest>=9.0",
-    "pytest-xdist>=3.6",
+    "pytest-xdist>=3.9.0",
 ]
 
 [project.scripts]
@@ -72,7 +72,7 @@ markers = [
 # venv PATH and js agents can call it through the shell tool directly.
 [dependency-groups]
 dev = [
-    "ruff>=0.16",
+    "ruff>=0.17.8",
     # The REPL tests and JS Mark drive js on a pty and read its screen; js's
     # own terminal tools use its terminal engine (rust/term).
     "pexpect>=4.9.0",

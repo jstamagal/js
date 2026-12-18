@@ -117,8 +117,8 @@ def friendly_provider_error(
 
 # Anthropic's error types and the HTTP status each stands for. A stream that
 # already answered 200 reports a failure as an `error` event, and the SDK
-# raises it with the stream's status, 200. A proxy relays an upstream failure
-# the same way.
+# raises it with the stream's status, 200, or ai with no status at all. A proxy
+# relays an upstream failure the same way.
 _ERROR_TYPE_STATUS = {
     "invalid_request_error": 400,
     "authentication_error": 401,
@@ -145,11 +145,12 @@ def _error_detail(exc: BaseException) -> dict:
 
 def error_status(exc: BaseException) -> int | None:
     """The HTTP status ``exc`` stands for: its response's, or for an error
-    event in a stream that answered 200, the status of the event's type."""
+    event in a stream that answered 200 (raised with that 200 or with no
+    status), the status of the event's type."""
     status = getattr(getattr(exc, "http_context", None), "status_code", None)
     if not isinstance(status, int):
-        return None
-    if status < 400:
+        status = None
+    if status is None or status < 400:
         # The event names its failure by type (Anthropic) or by code (OpenAI
         # and the proxies that relay an upstream rate limit mid-stream).
         detail = _error_detail(exc)

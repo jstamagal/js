@@ -185,14 +185,20 @@ def resolve_model(
         )
     route_headers = tuple(sorted((name.lower(), value) for name, value in headers.items()))
     client_key = wire.sdk, wire.provider_id, provider_base_url, provider_api_key, route_headers
-    provider = ai.get_provider(
-        wire.sdk,
-        client=_shared_http_client(client_key),
-        base_url=provider_base_url,
-        api_key=providers.sdk_api_key(wire.sdk, wire.provider, provider_api_key),
-        headers=_without_framing(with_extra_headers(request_defaults, headers)) or None,
-        protocol=protocol,
-    )
+    client = _shared_http_client(client_key)
+    settings = {
+        "base_url": provider_base_url,
+        "api_key": providers.sdk_api_key(wire.sdk, wire.provider, provider_api_key),
+        "headers": _without_framing(with_extra_headers(request_defaults, headers)) or None,
+        "protocol": protocol,
+    }
+    provider = ai.get_provider(wire.sdk, client=client, **settings)
+    if not provider.api_key and client is not None:
+        # ai streams from a provider with no key only through an SDK client the
+        # caller hands it. A keyless route (llama-server, a local proxy) is
+        # deliberate: hand it the SDK client it built on the shared HTTP client,
+        # which js closes, as before, with the loop's other clients.
+        provider = ai.get_provider(wire.sdk, client=provider.sdk_client, **settings)
     return ai.Model(id=model_id, provider=provider)
 
 

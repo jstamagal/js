@@ -323,7 +323,7 @@ def test_openrouter_lists_models_using_its_env_key(monkeypatch, tmp_path, capsys
 
 
 def test_openrouter_uses_its_catalog_limits_and_prices():
-    model = "openrouter/google/gemini-2.5-flash"
+    model = "openrouter/google/gemini-4-neon"
     limits = model_metadata.lookup_limits(model)
     assert limits is not None
     assert limits.provider_id == "openrouter"

@@ -671,10 +671,10 @@ class TurnToolSurface:
             ]
             if not matched:
                 return ""
-            for item_id, skill in matched:
-                self._offered_skills.add(skill.name)
+            for item_id, entry in matched:
+                self._offered_skills.add(entry.name)
                 if item_id not in self._loaded_ids:
-                    offers.append((item_id, skill))
+                    offers.append((item_id, entry))
             self._state_changed()
         lines = [
             snippets.render('skill-offer', SKILL=skill.name, PATH=relative, DESCRIPTION=' '.join(skill.description.split()), CATALOG_ID=item_id)

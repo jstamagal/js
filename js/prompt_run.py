@@ -730,8 +730,8 @@ def say_continue(telemetry: runtime.Telemetry, hint: str, *, resume_prefix: str 
             words += ["--model", route]
         effort = reasoning if reasoning is not None else cfg.reasoning_effort
         words += ["-r", effort or "off"]
-        for field, value in login_defaults.sampling(cfg).as_dict_nonnull().items():
-            words += [command_line.flag(field),
+        for setting, value in login_defaults.sampling(cfg).as_dict_nonnull().items():
+            words += [command_line.flag(setting),
                       json.dumps(list(value)) if isinstance(value, tuple) else str(value)]
     elif model:
         words += ["--model", model]
