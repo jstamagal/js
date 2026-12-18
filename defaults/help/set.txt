@@ -553,8 +553,8 @@ OBSERVER
     snippet observer as the user message, where only jev may run. Its
     report is saved beside the worker's chat as observer-<model>.txt and
     its flag line goes on the worker's board to the agent that started it:
-    flag: none is handed over at that agent's next tool call, any other
-    flag wakes it. An agent waits for the observers of its workers before
+    flag: none only on the board log, never in that agent's context; any
+    other flag is delivered and wakes it. An agent waits for the observers of its workers before
     it ends. off: no observer runs.
 
 OBSERVER_MODEL

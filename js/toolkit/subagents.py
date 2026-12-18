@@ -644,8 +644,11 @@ async def _run_one_task_async(
         # Its chat is let go: the observer reads it in the background.
         observer.observe(seat, job_worker.job.owner, chat, turn_kwargs)
     earlier = [answer for answer in answered if answer]
+    # Its result ends with a digest of what js posted for it, its last changes included.
+    board_watch.unwatch(seat)
+    told = board.digest(seat)
     if error is not None and not answered:
-        return task_jobs.WorkerFailure(error)
+        return task_jobs.WorkerFailure(f"{error}\n\n{told}" if told else error)
 
     # Give each child a FAIR SHARE of the aggregate budget, not the whole thing.
     # The parent's dispatch layer re-clips the joined TASK_RESULTS at
@@ -659,12 +662,17 @@ async def _run_one_task_async(
     budget = int(parent_context.max_tool_result_bytes or 0)
     cap = budget // max(1, total) if budget > 0 and parent_context.subagent_result_share else 0
     marker = f"\n[truncated: TOOL_RESULT_MAX ({cap}) reached]"
+    if told and cap:
+        # The digest comes out of its share, when it leaves the answer most of it.
+        told = told if byte_size(told) + 2 <= cap // 4 else ""
+        cap -= byte_size(told) + 2 if told else 0
+    ending = f"\n\n{told}" if told else ""
     if error is not None:
         # A further turn that failed leads with its error, so the result reads
         # as one that failed and the cap keeps the error; the answers before
         # it follow.
         final = "\n\n".join([error, *earlier])
-        return task_jobs.WorkerFailure(cap_text(final, cap, marker) if cap else final)
+        return task_jobs.WorkerFailure((cap_text(final, cap, marker) if cap else final) + ending)
     last = chat.answer().strip() or "(no final response)"
     before = "\n\n".join(earlier)
     if cap:
@@ -673,7 +681,7 @@ async def _run_one_task_async(
         last = cap_text(last, cap, marker)
         room = cap - byte_size(last) - 2
         before = cap_text(before, room, marker) if before and room > 0 else ""
-    return f"{before}\n\n{last}" if before else last
+    return (f"{before}\n\n{last}" if before else last) + ending
 
 
 def _waited_on(owner: str) -> bool:

@@ -114,14 +114,15 @@ def test_only_jev_runs_every_other_call_is_refused_as_an_error(tmp_path, monkeyp
         assert approve({"name": name, "arguments": "{}"}).startswith("ERROR: refused")
 
 
-def test_flag_none_reaches_the_parent_quietly(tmp_path, monkeypatch):
+def test_flag_none_is_on_the_board_and_never_in_the_parents_context(tmp_path, monkeypatch):
     _answers(monkeypatch, "flag: none\n\nNothing I said goes past what I did.")
     main, worker = _tree(tmp_path)
     observer.observe(worker, "owner-2", _worker_chat(tmp_path), {})
     observer.wait("owner-2")
     assert not board.wake_due(main)
-    [note] = board.notes(main)
-    assert "observer-clean t1.1 -> you" in note and "flag: none" in note
+    assert board.notes(main) == []
+    assert "t1.1 -> main observer-clean: js's observer (offline-test-model) read this worker's chat: flag: none" \
+        in board.log_file().read_text()
 
 
 def test_a_turn_that_fails_wakes_the_parent_with_why(tmp_path, monkeypatch):
@@ -293,7 +294,7 @@ def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_append
             started = asyncio.run_coroutine_threadsafe(
                 subagents.task_async(tasks=["fix it"], agent_id=agent, context=main), repl_loop).result(timeout=20)
             job = _job(started.split("HANDLE ")[1].split()[0], main)
-            assert job.future.result(timeout=20) == "I ran the tests; they pass."
+            assert job.future.result(timeout=20).startswith("I ran the tests; they pass.")
             return job.workers[0]
 
         server.replies.insert(0, _stream("I ran the tests; they pass."))

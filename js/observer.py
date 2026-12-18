@@ -16,9 +16,9 @@ model.
 
 Its answer is saved beside the worker's chat as ``observer-<model>.txt``,
 and its `flag:` line goes on the worker's board to the agent that started
-it, naming the report: `flag: none` quietly (`board.OBSERVER_CLEAN`, handed
-over at that agent's next tool call); anything else, and a turn that fails,
-as a post that wakes it (`board.OBSERVER`).
+it, naming the report: `flag: none` as telemetry (`board.OBSERVER_CLEAN`: on
+the board log, never in that agent's context); anything else, and a turn
+that fails, delivered, waking it (`board.OBSERVER`).
 
 An agent that started observed workers does not end before their reports
 are in (`pending`, `wait`): a `-p` run waits for them as it waits for its
@@ -141,9 +141,10 @@ def _run(seat: Any, owner: str, chat: Any, session_file: Path, messages: list[di
         path = report_file(session_file.parent, model)
         path.write_text(report + _footer(model, stats, problem), encoding="utf-8")
         flag = flag_line(report)
+        deliver = True
         if flag and not problem and clean(flag):
             body = f"js's observer ({model}) read this worker's chat: flag: none\nreport: {path}"
-            kind = board.OBSERVER_CLEAN
+            kind, deliver = board.OBSERVER_CLEAN, False
         elif flag and not problem:
             said = ", ".join(f"{name}: {value}" for name in ("tag", "confidence")
                              if (value := _field(report, name)))
@@ -154,7 +155,7 @@ def _run(seat: Any, owner: str, chat: Any, session_file: Path, messages: list[di
             body = f"js's observer ({model}) could not audit this worker's chat: {problem}\nreport: {path}"
             kind = board.OBSERVER
         try:
-            board.post(seat, body, kind)
+            board.post(seat, body, kind, deliver=deliver)
         except OSError:
             # The room went with the run it belonged to; the report is saved.
             pass

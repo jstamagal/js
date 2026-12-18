@@ -255,8 +255,8 @@ background, on a copy of its chat, with the snippet `observer` appended
 (`etc/snippets/observer.md` in the home replaces it) and only jev allowed to
 run; on the worker's own model the chat is a cache read. The report is saved
 beside the worker's chat as `observer-<model>.txt`; its `flag:` line goes on
-the worker's board to the agent that started it, `flag: none` quietly,
-anything else as a post that wakes it. An agent waits for the observers of
+the worker's board to the agent that started it, `flag: none` only on the
+board log, anything else delivered, waking it. An agent waits for the observers of
 its workers before it ends (`docs/board.md`).
 
 ## Swarm, briefly

@@ -1,4 +1,5 @@
-"""The files a worker changes outside its own folder, posted to its board.
+"""The files a worker changes, posted to its board: those outside its own
+places for its parent, those in them for the board alone.
 
 Every program a worker's tools start (its shell commands, its terminal
 sessions, its kernel, and whatever those run in turn) carries js's board
@@ -8,8 +9,7 @@ file the program opens for writing, creates, renames onto or removes, and
 each directory it makes: `sed -i`'s rename, a Python `open`, a shell
 redirect, a `cp`, `rm` or `mkdir`. The worker's file tools add theirs to the
 same log (`noted`, from `ToolContext.snapshot`). One thread of js reads the
-logs while any worker runs and posts, a burst at a time, the changes outside
-the worker's own folder (`post_changes`).
+logs while any worker runs and posts them a burst at a time (`post_changes`).
 
 Why this way: the log is written by the worker's own processes, so a line is
 that worker's and no one else's, whatever else runs on the machine at the
@@ -27,11 +27,16 @@ off the real files. What the shim does not see: a statically linked program
 `sudo`), and anything in a `-C` jail, which cannot write outside its
 directory anyway.
 
-A worker's own folder is its working directory (unless that is the home
-directory or /), the js workspace of its agent, and every directory it made
-while it ran. Changes there, and in caches, build output, `.git` (git's own
-lines come from its hooks, `js.board_hook`), /tmp and js's own files, are its
-own business and are not posted.
+A worker's own places are its working directory (unless that is the home
+directory or /) with the git repository or worktree that holds it, every js
+workspace, the trash, uv's tools and Pythons, every directory it made and
+every git worktree or clone it added (git's post-checkout hook,
+`js.board_hook`). What it made or added is kept in its chat
+(`paths.OWN_FOLDERS_FILE`), so a run that resumes the chat has it too; a
+directory it makes in js's own configuration stays the owner's. A change
+outside its own places is handed to the agent it reports to; a change in them
+is telemetry, for the board alone. Caches, build output, `.git` (git's own
+lines come from its hooks), /tmp and js's var files are not posted at all.
 """
 
 from __future__ import annotations
@@ -47,10 +52,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import board, paths, swarm
+from . import board, paths, session_store, swarm
+from .board_hook import OWN, WRITES
 
-# The log each worker's programs write their changes to, in its seat's directory.
-WRITES = "writes"
 # How often the logs are read, and how long a burst of changes is gathered
 # before it is posted (one line for a whole `sed -i *.yaml`).
 TICK_S = 0.5
@@ -78,6 +82,8 @@ _SYSTEM = (Path("/dev"), Path("/proc"), Path("/sys"), Path("/run"), Path("/tmp")
 class _Watched:
     seat: swarm.Agent
     own: list[Path]
+    # Where the folders it makes are kept for a later run of its chat; None for a chat not saved.
+    kept: Path | None = None
     at: int = 0
     # (op, path, when the line was read), not yet posted.
     pending: list[tuple[str, Path, float]] = field(default_factory=list)
@@ -94,16 +100,48 @@ def log_of(seat: swarm.Agent) -> Path:
 
 
 def own_folders(context: Any) -> list[Path]:
-    """A worker's own folder from the start: its working directory unless
-    that is the home directory or /, and its agent's js workspace."""
+    """A worker's own places from the start: its working directory unless
+    that is the home directory or /, with the git repository or worktree that
+    holds it; every js workspace (``home/`` of the js home); the trash; uv's
+    tools and Pythons; and the folders earlier runs of its chat made or added
+    (`kept_in`)."""
     own = []
+    home = paths.user_home().resolve()
     cwd = Path(getattr(context, "cwd", "") or "/").resolve()
-    if cwd not in (Path("/"), paths.user_home().resolve()):
+    if cwd not in (Path("/"), home):
         own.append(cwd)
-    agent = getattr(getattr(context, "config", None), "agent_id", "") or getattr(context, "agent_id", "") or ""
-    if agent:
-        own.append((paths.work_dir() / paths.agent_slug(agent)).resolve())
-    return own
+        # The repository or worktree it works in: its build output and caches at the top are its own.
+        top = next((d for d in (cwd, *cwd.parents) if d in (Path("/"), home) or (d / ".git").exists()), None)
+        if top is not None and top not in (Path("/"), home, cwd):
+            own.append(top)
+    share = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    own += [paths.work_dir().resolve(), share / "Trash", share / "uv"]
+    kept = kept_in(context)
+    if kept is not None:
+        with contextlib.suppress(OSError):
+            own.extend(Path(line) for line in kept.read_text(encoding="utf-8").splitlines() if line.startswith("/"))
+    return list(dict.fromkeys(own))
+
+
+def _may_own(path: Path) -> bool:
+    """Whether a folder a worker makes or adds becomes its own: anywhere but
+    js's own configuration (its agents, jsrc, settings), where what it does
+    stays the owner's business."""
+    js_home = paths.home()
+    return not path.is_relative_to(js_home) or path.is_relative_to(paths.work_dir())
+
+
+def _within(path: Path, folders: list[Path]) -> bool:
+    return any(path == folder or path.is_relative_to(folder) for folder in folders)
+
+
+def kept_in(context: Any) -> Path | None:
+    """The file in ``context``'s chat that keeps the folders its runs made
+    or added; None for a run that saves no chat."""
+    session = getattr(getattr(context, "config", None), "session_file", None)
+    if not session or Path(session) == Path(os.devnull):
+        return None
+    return session_store.chat_of(Path(session)) / paths.OWN_FOLDERS_FILE
 
 
 def watch(seat: swarm.Agent, context: Any) -> None:
@@ -113,7 +151,7 @@ def watch(seat: swarm.Agent, context: Any) -> None:
     log.parent.mkdir(parents=True, exist_ok=True)
     log.touch()
     with _lock:
-        _watched[id(seat)] = _Watched(seat, own_folders(context))
+        _watched[id(seat)] = _Watched(seat, own_folders(context), kept_in(context))
         if _reader is None:
             _reader = threading.Thread(target=_read_logs, name="js-board-writes", daemon=True)
             _reader.start()
@@ -198,23 +236,31 @@ def _shown(path: Path) -> str:
 
 
 def post_changes(watched: _Watched) -> None:
-    """Post what ``watched``'s log gathered outside its own folder, as one line."""
+    """Post what ``watched``'s log gathered: the changes outside its own
+    places as one line handed to the agent it reports to, the changes in them
+    as one line for the board alone."""
     batch, watched.pending = watched.pending, []
-    made: list[Path] = []
+    # A git worktree or clone it added (`js.board_hook`) is its own from the start of the burst.
+    added = [path for op, path, _at in batch if op == OWN and _may_own(path) and not _within(path, watched.own)]
+    # The directories it made, first made first: (path, whether it is its own).
+    made: list[tuple[Path, bool]] = []
     final: dict[Path, str] = {}
     oldest = min((at for _op, _path, at in batch), default=time.monotonic())
     fresh = time.time() - (time.monotonic() - oldest) - FRESH_S
     for op, path, _at in batch:
-        if _skipped(path) or any(path == own or path.is_relative_to(own) for own in watched.own + made):
+        if op == OWN or _skipped(path):
             continue
         if op == "mkdir":
-            if path.is_dir():
-                made.append(path)
+            if path.is_dir() and not _within(path, [p for p, _mine in made]):
+                made.append((path, _within(path, watched.own + added) or _may_own(path)))
             continue
         final[path] = op
-    lines = [f"made {_shown(p)}/" for p in made if not any(p != q and p.is_relative_to(q) for q in made)]
+    gained = [p for p, mine in made if mine and not _within(p, watched.own + added)] + added
+    own = watched.own + gained
+    mine_lines = [f"made {_shown(p)}/" for p, mine in made if mine]
+    foreign_lines = [f"made {_shown(p)}/" for p, mine in made if not mine]
     for path, op in final.items():
-        if any(path.is_relative_to(d) for d in made):
+        if _within(path, [p for p, _mine in made]):
             continue
         try:
             changed = path.lstat().st_mtime >= fresh
@@ -222,21 +268,35 @@ def post_changes(watched: _Watched) -> None:
         except OSError:
             changed = exists = False
         if op == "remove" and not exists:
-            lines.append(f"removed {_shown(path)}")
+            line = f"removed {_shown(path)}"
         elif op == "write" and exists and changed:
-            lines.append(f"wrote {_shown(path)}")
-    # The directories it made are its own folder from now on.
-    watched.own.extend(made)
-    if not lines:
-        return
-    # The first line says it all for one change, and leads the list of several.
+            line = f"wrote {_shown(path)}"
+        else:
+            continue
+        (mine_lines if _within(path, own) else foreign_lines).append(line)
+    # What it made or added is its own from now on, in this run and every later run of its chat.
+    watched.own.extend(gained)
+    if gained and watched.kept is not None and watched.kept.parent.is_dir():
+        with contextlib.suppress(OSError), open(watched.kept, "a", encoding="utf-8") as f:
+            f.writelines(f"{p}\n" for p in gained)
+    if foreign_lines:
+        board.post(watched.seat, _said(foreign_lines, OUTSIDE), board.CHANGED)
+    if mine_lines:
+        board.post(watched.seat, _said(mine_lines, INSIDE), board.CHANGED, deliver=False)
+
+
+# How a changed line says where the changes were.
+OUTSIDE = "outside its folder"
+INSIDE = "in its own places"
+
+
+def _said(lines: list[str], where: str) -> str:
+    """The first line says it all for one change, and leads the list of several."""
     if len(lines) == 1:
-        body = f"outside its folder: {lines[0]}"
-    else:
-        more = len(lines) - LISTED
-        body = "\n".join([f"{len(lines)} changes outside its folder, first: {lines[0]}", *lines[:LISTED],
-                          *([f"and {more} more"] if more > 0 else [])])
-    board.post(watched.seat, body, board.CHANGED)
+        return f"{where}: {lines[0]}"
+    more = len(lines) - LISTED
+    return "\n".join([f"{len(lines)} changes {where}, first: {lines[0]}", *lines[:LISTED],
+                      *([f"and {more} more"] if more > 0 else [])])
 
 
 # -- the shim ----------------------------------------------------------------------

@@ -8,3 +8,4 @@ tools:
   - kernel:eager
   - toolbox:eager
   - skill:eager
+  - jev:eager

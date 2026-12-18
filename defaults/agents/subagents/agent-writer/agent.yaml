@@ -8,3 +8,4 @@ tools:
   - write:eager
   - patch:eager
   - shell:eager
+  - jev:eager

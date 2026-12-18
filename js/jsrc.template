@@ -367,7 +367,7 @@
 # When a worker of an agent OBSERVER_AGENTS names finishes, its chat is
 # read once more in the background and its report checked against what it
 # did. The report is saved beside the worker's chat; a flag wakes the agent
-# that started the worker, flag: none reaches it quietly.
+# that started the worker; flag: none is only on the board log.
 #set OBSERVER on
 # The observer's model and effort. Unset: the worker's own, so its chat is
 # read from the prompt cache.
