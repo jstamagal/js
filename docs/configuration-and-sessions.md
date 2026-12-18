@@ -156,7 +156,8 @@ REPL says so at start for a jsrc that still holds settings lines, and
 `set` and `fset` lines go into the layer's settings file (`jsrc` into
 `settings.json`, `jsrc.local` into `settings.local.json`, `jsrc.NAME` into
 `settings.NAME.json`), a commented-out `#set NAME value` is kept as the
-comment `_NAME_commented_out`, and the rest of the jsrc stays as it was.
+comment `_NAME_commented_out`, the comment lines right above a line that
+moves go with it as `_NAME_note`, and the rest of the jsrc stays as it was.
 Both files are copied into `~/.js/var/lib/migrate/<time>/` first, and the
 layer is loaded again after the move: if anything would come out different,
 both files are put back and nothing moves. A `load` line stays, and so do

@@ -8,8 +8,8 @@ move into the layer's settings file: `jsrc` into `settings.json`,
 `jsrc.local` into `settings.local.json`, `jsrc.NAME` into
 `settings.NAME.json` (`target_of`). A `set -NAME` takes NAME out of that
 file. A commented-out `#set NAME value` whose value is not the stock one is
-kept as the `_NAME_commented_out` comment beside NAME; the comment lines
-right above a line that moves go with it. Every other line stays. Before a
+kept as the `_NAME_commented_out` comment beside NAME, and the comment lines
+right above a line that moves go with it, as `_NAME_note`. Every other line stays. Before a
 file changes, it and the settings file are copied under
 `~/.js/var/lib/migrate/<time>/`; after, the layer is loaded again, and if any
 setting or /fset entry would come out different both files are put back.
@@ -58,7 +58,7 @@ class Split:
 
     values: dict[str, Any] = field(default_factory=dict)       # setting -> value, or settings_file.REMOVE
     entries: dict[str, Any] = field(default_factory=dict)      # /fset entry -> value, or settings_file.REMOVE
-    commented: dict[str, Any] = field(default_factory=dict)    # setting -> a commented-out value
+    notes: dict[str, tuple[str, Any]] = field(default_factory=dict)  # comment key -> (setting, value)
     kept: list[str] = field(default_factory=list)
     loads: list[tuple[int, str]] = field(default_factory=list)
     moved: int = 0
@@ -86,6 +86,19 @@ def _commented_setting(raw: str) -> tuple[str, Any] | None:
     return spec.key, held
 
 
+def _names_a_setting(raw: str) -> bool:
+    """Whether ``raw`` is a commented-out `#set NAME ...` or `#fset NAME ...`
+    of a setting or /fset entry js has; prose that starts with "set" is not."""
+    body = raw.strip()
+    if not body.startswith("#"):
+        return False
+    parsed = jsrc_line.split_command(body.lstrip("#").strip())
+    if parsed is None or parsed[0] not in ("set", "fset"):
+        return False
+    name = jsrc_line.first_word(parsed[1])[0].lstrip("-")
+    return (_s.spec_for(name) if parsed[0] == "set" else fset.name_for(name)) is not None
+
+
 def is_settings_line(raw: str) -> bool:
     """Whether a jsrc line is one the settings layer applies: `set`, `fset`
     or a setting's short verb."""
@@ -111,6 +124,7 @@ def split(lines: list[str]) -> Split:
     layer = _s.seed_defaults()
     stock = _s.package_settings()
     drop: set[int] = set()
+    owner: dict[int, str] = {}  # a dropped line -> the setting or entry it names
     with fset.held():
         for index, raw in enumerate(lines):
             expanded = setcmd.expand_line(raw, layer)
@@ -121,10 +135,13 @@ def split(lines: list[str]) -> Split:
                 found = _commented_setting(raw)
                 if found is not None:
                     drop.add(index)
+                    owner[index] = found[0]
+                    result.moved += 1
                     if found[1] != _s.default_value(found[0]):
-                        result.commented[found[0]] = found[1]
-                elif raw.strip().startswith(("#set ", "#fset ", "# set ", "# fset ")) and is_settings_line(raw.strip().lstrip("#")):
-                    drop.add(index)  # a stock value, or one no longer taken: the copy keeps it
+                        result.notes[settings_file.commented_out(found[0])] = found
+                elif _names_a_setting(raw):
+                    drop.add(index)  # a value no setting takes: the copy keeps it
+                    result.moved += 1
                 continue
             applied = setcmd.apply_config_line(layer, expanded, baseline=stock)
             if applied.error:
@@ -143,14 +160,25 @@ def split(lines: list[str]) -> Split:
                     result.values[spec.key] = settings_file.REMOVE
                 else:
                     result.values[spec.key] = _s.get_dotted(layer, spec.path)
+                name = spec.key
             result.moved += 1
             drop.add(index)
-    # The comment lines right above a line that moves describe it: they go too.
+            owner[index] = name
+    # The comment lines right above a line that moves describe it: they go
+    # with it, into its note when the settings file gets that setting.
     for index in sorted(drop):
-        above = index - 1
+        above, block = index - 1, []
         while above >= 0 and above not in drop and lines[above].strip().startswith("#"):
+            block.insert(0, lines[above].strip().lstrip("#").strip())
             drop.add(above)
             above -= 1
+        text = " ".join(line for line in block if line)
+        written = index in owner and (owner[index] in result.values or owner[index] in result.entries
+                                      or settings_file.commented_out(owner[index]) in result.notes)
+        if text and written:
+            key = settings_file.note_of(owner[index])
+            previous = result.notes.get(key, (owner[index], ""))[1]
+            result.notes[key] = (owner[index], f"{previous} {text}".strip())
     kept = [line for index, line in enumerate(lines) if index not in drop]
     # No run of blank lines, nor blank lines at either end, is left behind.
     tidy: list[str] = []
@@ -219,7 +247,6 @@ class Moved:
     jsrc: Path
     target: Path
     moved: int
-    commented: int
     loads: list[tuple[int, str]]
 
 
@@ -237,7 +264,7 @@ def migrate_jsrc(jsrc: Path, backup: Path) -> Moved | None:
     text = jsrc.read_text(encoding="utf-8-sig")
     lines = text.splitlines()
     parts = split(lines)
-    if not parts.moved and not parts.commented and len(parts.kept) == len(lines):
+    if not parts.moved and not parts.notes and len(parts.kept) == len(lines):
         return None
     try:
         settings_file.read(target)
@@ -249,7 +276,7 @@ def migrate_jsrc(jsrc: Path, backup: Path) -> Moved | None:
     target_copy = _copy_into(backup, target) if target.exists() else None
     kept = parts.kept or [JSRC_HEADER.format(target=target.name)]
     try:
-        settings_file.update(target, {**parts.values, **parts.entries}, parts.commented)
+        settings_file.update(target, {**parts.values, **parts.entries}, parts.notes)
         settings_file.write_text(jsrc, "\n".join(kept) + "\n")
         after = _layer_settings([target, jsrc])
         changed = _differences(before, after)
@@ -262,7 +289,7 @@ def migrate_jsrc(jsrc: Path, backup: Path) -> Moved | None:
         else:
             target.unlink(missing_ok=True)
         raise
-    return Moved(jsrc, target, parts.moved, len(parts.commented), parts.loads)
+    return Moved(jsrc, target, parts.moved, parts.loads)
 
 
 def jsrc_files(cwd: Path | None = None) -> list[Path]:

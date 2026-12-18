@@ -64,6 +64,23 @@ def test_migrate_moves_the_settings_lines_and_keeps_the_boot_commands(home):
     assert copy.read_text(encoding="utf-8") == _JSRC
 
 
+def test_comments_above_a_moved_line_go_with_it_and_other_comments_stay(home):
+    jsrc = home / "jsrc"
+    jsrc.write_text("# my boot commands\nalias hi echo hi\n\n# set the timeout high:\n#   the server is slow\n"
+                    "#set MCP_TIMEOUT 15\n# the stock read cap\n#set READ_LINES_MAX " + str(settings.default_value("READ_LINES_MAX"))
+                    + "\n# more workers\nset SUBAGENT_WORKERS_MAX 16\n# set things right, says prose\non session_end exec true\n",
+                    encoding="utf-8")
+    assert migrate_config.run_migrate_config() == 0
+    assert jsrc.read_text(encoding="utf-8") == (
+        "# my boot commands\nalias hi echo hi\n\n# set things right, says prose\non session_end exec true\n")
+    written = json.loads((home / "settings.json").read_text(encoding="utf-8"))
+    servers = written["mcp"]["servers"]
+    assert servers["_MCP_TIMEOUT_commented_out"] == 15 and "MCP_TIMEOUT" not in servers
+    assert servers["_MCP_TIMEOUT_note"] == "set the timeout high: the server is slow"
+    assert written["subagents"]["limits"]["_SUBAGENT_WORKERS_MAX_note"] == "more workers"
+    assert "READ_LINES_MAX" not in json.dumps(written)
+
+
 def test_a_second_migrate_has_nothing_to_move(home, capsys):
     (home / "jsrc").write_text(_JSRC, encoding="utf-8")
     assert migrate_config.run_migrate_config() == 0

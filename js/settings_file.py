@@ -52,8 +52,10 @@ LOCAL_FILE_NAME = "settings.local.json"
 # A key holding a comment, and the comment key of a setting or entry NAME: `_NAME`.
 COMMENT = "_"
 SECTION_COMMENT = "_comment"
-# The comment key `js --migrate-config` keeps a jsrc's commented-out `#set NAME value` under.
+# The comment keys `js --migrate-config` keeps a jsrc's commented-out
+# `#set NAME value`, and the comment lines above a line it moves, under.
 COMMENTED_OUT = "_{name}_commented_out"
+NOTE = "_{name}_note"
 # `update`'s value for a key the file is to lose.
 REMOVE = object()
 
@@ -388,13 +390,14 @@ def _bare(section: dict) -> bool:
 
 
 def _prune(container: dict, keep: set[int]) -> None:
-    """Drop each section of ``container`` that holds nothing but comments,
-    unless its id is in ``keep``: one that held nothing before the edit."""
+    """Drop each section of ``container`` that holds nothing but its
+    `_comment`, unless its id is in ``keep``: one that held nothing before
+    the edit."""
     for name in list(container):
         value = container[name]
         if not name.startswith(COMMENT) and name == name.lower() and isinstance(value, dict):
             _prune(value, keep)
-            if _bare(value) and id(value) not in keep:
+            if all(key == SECTION_COMMENT for key in value) and id(value) not in keep:
                 del container[name]
 
 
@@ -411,12 +414,17 @@ def commented_out(key: str) -> str:
     return COMMENTED_OUT.format(name=key)
 
 
-def edited(document: dict, values: Mapping[str, Any], commented: Mapping[str, Any] = {}) -> dict:
+def note_of(key: str) -> str:
+    """The comment key a note the operator wrote about ``key`` is kept under."""
+    return NOTE.format(name=key)
+
+
+def edited(document: dict, values: Mapping[str, Any], notes: Mapping[str, tuple[str, Any]] = {}) -> dict:
     """``document`` with each key of ``values`` set to its value, or taken
     out with its comment for `REMOVE`; a key it lacks goes into its stock
-    tab and section (`place`), its help above it. Each key of ``commented``
-    gets that value as a comment (`commented_out`) after it, or where it
-    would go."""
+    tab and section (`place`), its help above it. Each entry of ``notes``,
+    a comment key and the setting and value it holds, goes right after that
+    setting, or where it would go (`commented_out`, `note_of`)."""
     document = copy.deepcopy(document)
     bare = {id(section) for section in _sections(document) if _bare(section)}
     for key, value in values.items():
@@ -433,16 +441,16 @@ def edited(document: dict, values: Mapping[str, Any], commented: Mapping[str, An
         help_text = help_of(key)
         entries = ([(COMMENT + key, help_text)] if help_text else []) + [(key, value)]
         _insert(_section(document, *place(key)), key, entries, _order)
-    for key, value in commented.items():
+    for name, (key, value) in notes.items():
         holder = _find(document, key)
         if holder is None:
             holder = _section(document, *place(key))
             help_text = help_of(key)
             if help_text and COMMENT + key not in holder:
                 _insert(holder, key, [(COMMENT + key, help_text)], _order)
-            holder[commented_out(key)] = _as_written(key, value)
+            holder[name] = _as_written(key, value)
         else:
-            _after(holder, key, commented_out(key), _as_written(key, value))
+            _after(holder, key, name, _as_written(key, value))
     _prune(document, bare)
     return document
 
@@ -526,12 +534,12 @@ def write_text(path: Path, text: str) -> None:
         staging.unlink(missing_ok=True)
 
 
-def update(path: Path, values: Mapping[str, Any], commented: Mapping[str, Any] = {}) -> bool:
+def update(path: Path, values: Mapping[str, Any], notes: Mapping[str, tuple[str, Any]] = {}) -> bool:
     """Edit the settings file at ``path`` in place (`edited`), made when
     there is none and something to write. Whether the file changed."""
     with locked(path):
         document = load_document(path)
-        after = edited(document, values, commented)
+        after = edited(document, values, notes)
         if after == document and Path(path).exists():
             return False
         if not Path(path).exists() and not any(not k.startswith(COMMENT) for k in after):
