@@ -194,6 +194,27 @@ message.
 `tool_discovery` is published only when the surface has lazy tools, skills,
 or an MCP server its list does not ban. Its native catalog is exactly the agent's lazy set.
 
+The tool list a chat sends never changes. Its first model call publishes the
+surface as it stands (`TurnToolSurface.request_specs`), the session file keeps
+those specs in a `tool_list:` mark, and every later call, turn and launch sends
+the same bytes, so the tools, the system prompt and every earlier message stay
+the provider's cached prefix. A tool that becomes callable afterwards (loaded
+through `tool_discovery`, added by `/tools session`, brought by a skill, an MCP
+tool that arrived) and a listed tool whose definition changed (a `/tools edit`,
+an MCP `list_changed`, a description file changed between launches) reach the
+model as `<tool_definition>{"name","description","parameters"}</tool_definition>`
+blocks in one `<js-reminder>` user message appended before the next model call
+(`TurnToolSurface.definitions_note`, the `tools-defined` snippet). The model
+calls such a tool by its name, or through `tool_discovery {"call": NAME,
+"arguments": {...}}`, which the turn runs as that tool's own call: its schema,
+argument bans, `on tool_call` hooks and approval apply, and the screen shows that
+tool (`tool_calls.through_discovery`). Models on OpenAI-shaped wires call only
+names their tool list declares, so for them `call` is the way in. A tool taken
+off the chat stays in the list and answers an `ERROR`. What the model was told
+is read back from the messages, so a compaction that summarizes a definition
+away gets it sent again. A surface without `tool_discovery` has no other way to
+reach a tool, so there a change of tools publishes the list again.
+
 An entry that is not `NAME` or `NAME:modifier`, an unknown tag, or a tag cycle fails
 the agent load with one line. An exact noun that names no tool prints one
 `matched no tool; ignoring` line naming the entry.
@@ -385,8 +406,9 @@ remote schema at startup. Before an MCP-scoped discovery, no lazy server's
 process or HTTP connection is opened, and adding more lazy servers does not
 enlarge the emitted tool schemas beyond the fixed discovery schema. Discovery
 initializes only the candidates the list does not ban (an exact `source` can
-select one); loading `mcp:<server>__<tool>` adds that remote schema from the
-next model call on, for the rest of the session. A server whose `load` is
+select one); loading `mcp:<server>__<tool>` makes that remote tool callable
+from the next model call on, for the rest of the session: its definition comes
+in a message (below), not in the tool list. A server whose `load` is
 `off` is not in the run's configuration at all.
 
 Under `js -C DIR` a stdio server is started inside the jail, through the same
@@ -404,8 +426,8 @@ reaches it over the shared network, like any other listener.
 Remote names are normalized and namespaced as
 `<normalized_server>__<normalized_tool>`. The agent's tool list applies to
 that public name. `notifications/tools/list_changed` marks the catalog dirty; it is
-refetched before the next model call, so an already loaded tool receives the new
-schema without becoming callable before the model sees it. Tool calls are
+refetched before the next model call, so an already loaded tool's new
+definition reaches the model, in a message, before it can call it with it. Tool calls are
 non-replayable: transport death can reconnect a later safe list/read/get request,
 but never silently duplicates the failed call.
 

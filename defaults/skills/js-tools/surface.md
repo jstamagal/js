@@ -132,6 +132,7 @@ ban:
 - `source`: an exact source filter, for example an MCP server name.
 - `offset`: the paging offset (`next_offset` from a truncated result).
 - `load`: an exact id.
+- `call` and `arguments`: call a loaded tool by name with its arguments; the turn runs it as that tool's own call.
 
 **Search behaviour**
 - Searches are BM25 over the name (weighted ×2), the description and the parameter schema. Search results are capped at 8 KiB, descriptions are cut to 160 characters, and a page holds 40 rows.
@@ -139,11 +140,11 @@ ban:
 - Rows of the form `mcp:server:…`, `mcp:server-error:…` and `mcp:collision:…` are status messages and cannot be loaded.
 
 **Loading**
-- `{"load":"native:fetch"}` returns `{"id":"native:fetch","loaded":["fetch"]}`. The tool is in `tools=` **from the next model call**, because dispatch is frozen for the current response.
+- `{"load":"native:fetch"}` returns `{"id":"native:fetch","loaded":["fetch"]}`. The tool is callable **from the next model call**, because dispatch is frozen for the current response. It does not join `tools=`: the chat's tool list is sent byte for byte the same on every call (a `tool_list:` mark keeps it across launches), so the prompt cache holds. Its definition comes in a `<tool_definition>` block of a `<js-reminder>` message appended before that call, and the model calls it by name or as `tool_discovery {"call":"fetch","arguments":{...}}`, which runs as fetch's own call (schema, bans, hooks, approval). A listed tool whose definition changed is told the same way.
 - Calling a catalogued tool before loading it gives `ERROR: fetch is not in the published tool set for this call. Fix: tool_discovery {"load":"native:fetch"} then re-issue on the next model call. Retrying unchanged will fail again.`
 - Other refusals: `ERROR: X is not allowed by this agent's tool policy.` (excluded or banned), `ERROR: unknown tool X. Did you mean …?` and `ERROR: no allowed catalog entry with id '…'`.
 
-**Persistence.** The loaded set is written to `session.jsonl` as a `tool_surface:` mark (`js/turn_surface.py` `SurfaceJournal`) and restored at each turn start and on resume. Only ids that current policy still allows are re-added, MCP servers are reconnected, and skill text is not replayed. A new session or `/reset` starts unloaded.
+**Persistence.** The tool list the chat sends is written once as a `tool_list:` mark. The loaded set is written to `session.jsonl` as a `tool_surface:` mark (`js/turn_surface.py` `SurfaceJournal`) and restored at each turn start and on resume. Only ids that current policy still allows are re-added, MCP servers are reconnected, and skill text is not replayed. A new session or `/reset` starts unloaded.
 
 **Workers** resolve their agent's own tool chain and MCP policy. An explicit tool ceiling restricts the chain and disables MCP. A task worker inherits a ceiling only when its parent has one. A swarm member gets a ceiling when its spec explicitly sets `tools`.
 

@@ -60,8 +60,9 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `session_reset` | `/reset` | **clears** the history |
 | `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results) | heals tool pairs, then **keeps the first N** messages |
 | `compaction:{json}` | `/compact`, `js --compact`, auto/in-turn/idle compaction | **replaces** the history (below) |
-| `system:{"system":"…"}` | first saved launch | none; the newest one is the system prompt a resume sends byte for byte |
-| `prompt_seen:<sha256[:16]>` | every saved launch (REPL and `-p`) | none; a changed hash adds the `prompt-changed` reminder |
+| `system:{"system":"…"}` | first saved launch (REPL, `-p`, a subagent) | none; the newest one is the system prompt a resume sends byte for byte |
+| `prompt_seen:<sha256[:16]>` | every saved launch (REPL, `-p`, a subagent) | none; a changed hash adds the `prompt-changed` reminder |
+| `tool_list:{"version":1,"agent_id","specs"}` | the chat's first model call (again only when a surface without `tool_discovery` changes) | none; every later call and launch sends these tool specs byte for byte |
 | `turn_mode:repl` / `turn_mode:-p` | when the turn mode changes | none; adds the `mode-switch` reminder |
 | `workspace:{"root","cwd","binds"}` | `/cd`, `/add`, `/drop` | none; newest one restored on resume |
 | `tool_surface:{…}` | a lazy tool registry's surface changed | none; restored on resume |

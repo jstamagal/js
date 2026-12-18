@@ -230,8 +230,9 @@ server runs where you put it and is reached over the shared network.
 
 A lazy server's connection waits: configuring it starts no subprocess and
 opens no HTTP connection. An MCP-scoped `tool_discovery` call initializes the
-matching server(s), and loading one catalog id exposes its full schema from
-the next model call on; loaded tools last the session. A normal turn-owned host
+matching server(s), and loading one catalog id makes the tool callable from
+the next model call on, its definition in an appended message (the tool list
+the chat sends never changes); loaded tools last the session. A normal turn-owned host
 (`js -p`, a subagent) closes every stdio process and HTTP session on exit; the
 REPL's host keeps its connections for the session.
 
@@ -856,14 +857,21 @@ already appended.
 
 `compaction:{...}` marks rebuild loaded context as one `<compaction-summary>` user message plus a safe tail.
 
-`system:{...}` records the system prompt a session was born with. Every launch
-of that session sends those bytes, so a resumed request shares its prefix with
-the one that built the conversation.
+`system:{...}` records the system prompt a session was born with: a REPL chat's,
+a `-p` run's and a subagent's. Every launch of that session sends those bytes,
+so a resumed request shares its prefix with the one that built the
+conversation; a subagent's place note and ENV block are those of its first
+launch.
 
-`prompt_seen:<hash>` is appended at every REPL launch, after `session_start`. The
+`tool_list:{...}` records the tool specs the chat's model calls send, as its
+first call sent them. Every later call and launch sends those bytes; a tool
+loaded or changed since reaches the model in a message (see the tool system).
+
+`prompt_seen:<hash>` is appended at every launch (the REPL's after
+`session_start`, `-p`'s and a subagent's). The
 hash covers the agent prompt files before directive expansion, so output such
 as a clock does not count as a change. When the hash differs from the previous
-launch's mark, the REPL appends one `<js-reminder>` user message saying the
+launch's mark, js appends one `<js-reminder>` user message saying the
 prompt files changed on disk and the session keeps its original prompt. A
 session with no earlier `prompt_seen:` mark gets no notice.
 
@@ -876,7 +884,7 @@ the REPL, that it now continues as a one-shot run and the human cannot answer.
 A launch with no turn changes nothing. A session with no earlier `turn_mode:`
 mark gets no reminder.
 
-The message loader ignores `system:`, `prompt_seen:`, `turn_mode:` and every
+The message loader ignores `system:`, `prompt_seen:`, `tool_list:`, `turn_mode:` and every
 other mark; they remain in JSONL as audit notes.
 
 ## Usage And Cost
