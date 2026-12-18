@@ -400,8 +400,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     # --- mcp ---
     SettingSpec("MCP_SERVERS", "json",
                 empty=EMPTY_NONE, secret=True, group="mcp"),
-    SettingSpec("MCP_AGENT_POLICY", "json",
-                empty=EMPTY_NONE, group="mcp"),
     SettingSpec("MCP_TIMEOUT", "float", group="mcp"),
     # --- sampling ---
     SettingSpec("TEMPERATURE", "float",

@@ -23,26 +23,14 @@ def _servers(**updates):
             "url": "https://mcp.example.test/rpc",
             "headers": {"Authorization": f"Bearer {HEADER_SECRET}"},
         },
-        "disabled": {"enabled": False, "command": "never-start"},
+        "disabled": {"load": "off", "command": "never-start"},
     }
     value.update(updates)
     return value
 
 
-def _agents():
-    return {
-        "writer": {
-            "servers": {"allow": ["*"], "deny": ["remote"]},
-            "tools": {"allow": ["*__read*"], "deny": ["*__read_secret"]},
-        }
-    }
-
-
-def test_resolve_both_transports_defaults_enabled_filtering_and_immutability():
-    resolved = mcp_config.resolve(
-        {"MCP_SERVERS": _servers(), "MCP_AGENT_POLICY": {}},
-        "defaultagent",
-    )
+def test_resolve_both_transports_defaults_off_filtering_and_immutability():
+    resolved = mcp_config.resolve({"MCP_SERVERS": _servers()})
 
     assert [server.name for server in resolved.servers] == ["Local Files", "remote"]
     local, remote = resolved.servers
@@ -54,25 +42,29 @@ def test_resolve_both_transports_defaults_enabled_filtering_and_immutability():
     assert remote.transport == "streamable-http"
     assert remote.url == "https://mcp.example.test/rpc"
     assert remote.headers["Authorization"].endswith(HEADER_SECRET)
-    assert resolved.policy.allows_server("anything") is True
-    assert resolved.allows_tool("local_files__anything") is True
     with pytest.raises(FrozenInstanceError):
         local.command = "changed"
     with pytest.raises(TypeError):
         local.env["TOKEN"] = "changed"
 
 
-@pytest.mark.parametrize("agent_id", ["writer", "meta/writer"])
-def test_active_agent_server_and_tool_allow_deny_rules_have_deny_precedence(agent_id):
-    resolved = mcp_config.resolve(
-        {"MCP_SERVERS": _servers(), "MCP_AGENT_POLICY": {agent_id: _agents()["writer"]}},
-        agent_id,
-    )
+def test_a_server_loads_eager_lazy_or_off_and_lazy_by_default():
+    resolved = mcp_config.resolve({"MCP_SERVERS": {
+        "fast": {"command": "a", "load": "eager"},
+        "plain": {"command": "b"},
+        "later": {"url": "http://127.0.0.1:1/mcp", "load": "lazy"},
+        "gone": {"command": "c", "load": "off"},
+    }})
 
-    assert [server.name for server in resolved.servers] == ["Local Files"]
-    assert resolved.allows_tool("local_files__read_file") is True
-    assert resolved.allows_tool("local_files__write_file") is False
-    assert resolved.allows_tool("local_files__read_secret") is False
+    assert [(server.name, server.load) for server in resolved.servers] == [
+        ("fast", "eager"), ("plain", "lazy"), ("later", "lazy")]
+
+
+def test_an_old_enabled_field_names_load():
+    live = settings.seed_defaults()
+    result = setcmd.set_command(live, 'MCP_SERVERS {"x": {"enabled": false, "command": "cmd"}}')
+
+    assert result.error and '"load": "off"' in result.error
 
 
 def test_jsrc_env_extra_layering_reaches_active_config(monkeypatch, tmp_path):
@@ -145,7 +137,10 @@ def test_save_round_trips_actual_secret_server_configuration(tmp_path):
         {"x": {"url": "ftp://example.test"}},
         {"x": {"url": "https://user:pass@example.test"}},
         {"x": {"url": "https://example.test", "headers": {"X": 3}}},
-        {"x": {"enabled": "yes", "command": "cmd"}},
+        {"x": {"load": "sometimes", "command": "cmd"}},
+        {"x": {"load": True, "command": "cmd"}},
+        # `enabled` is `load` now; an old entry says so rather than being read.
+        {"x": {"enabled": False, "command": "cmd"}},
         {"A B": {"command": "one"}, "a_b": {"command": "two"}},
     ],
 )
@@ -168,42 +163,12 @@ def test_duplicate_json_server_names_are_rejected():
     assert result.error
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        {"agent": []},
-        {"agent": {"servers": []}},
-        {"agent": {"servers": {"allow": "*"}}},
-        {"agent": {"tools": {"deny": [3]}}},
-        {"agent": {"unknown": {}}},
-    ],
-)
-def test_agent_policy_validation_failures(value):
-    live = settings.seed_defaults()
-    result = setcmd.set_command(live, f"MCP_AGENT_POLICY {json.dumps(value)}")
-    assert result.changed is False
-    assert result.error is not None
-    assert live["MCP_AGENT_POLICY"] == {}
-
-
-def test_deny_on_the_normalized_name_also_disables_the_server():
-    """`Local Files` goes by `local_files` everywhere; a deny on either name wins."""
-    for deny in (["local_files"], ["Local Files"], ["local_*"]):
-        resolved = mcp_config.resolve(
-            {"MCP_SERVERS": _servers(), "MCP_AGENT_POLICY": {"a": {"servers": {"deny": deny}}}}, "a")
-        assert "Local Files" not in [server.name for server in resolved.servers], deny
-        assert resolved.policy.allows_server("Local Files", "local_files") is False
-    allowed = mcp_config.resolve(
-        {"MCP_SERVERS": _servers(), "MCP_AGENT_POLICY": {"a": {"servers": {"allow": ["local_files"]}}}}, "a")
-    assert [server.name for server in allowed.servers] == ["Local Files"]
-
-
 @pytest.mark.parametrize("bad", [0, -5, float("nan"), float("inf"), "30", True])
 def test_bad_request_timeout_is_a_config_error(bad):
     with pytest.raises(mcp_config.MCPConfigError):
-        mcp_config.resolve({"MCP_SERVERS": {}, "MCP_AGENT_POLICY": {}, "MCP_TIMEOUT": bad}, "a")
+        mcp_config.resolve({"MCP_SERVERS": {}, "MCP_TIMEOUT": bad})
 
 
 def test_request_timeout_values_that_resolve():
     for raw, want in ((None, None), (30, 30.0), (0.5, 0.5)):
-        assert mcp_config.resolve({"MCP_TIMEOUT": raw}, "a").request_timeout_s == want
+        assert mcp_config.resolve({"MCP_TIMEOUT": raw}).request_timeout_s == want

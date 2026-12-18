@@ -59,8 +59,16 @@ def _print_tool_chain(state: ReplState, cfg: Config) -> None:
 def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, SurfaceJournal, ToolRegistry]:
     """The surface the next turn builds (runtime.run_turn_async): the agent's
     tools on the live model, with the session's loads and `/tools` change
-    restored; an MCP tool counts once the host knows it. Also the journal it
-    was restored from, and every tool js has."""
+    restored; an MCP tool counts once the host knows it, so the eager MCP
+    servers the REPL connects as it starts are waited for. Also the journal
+    it was restored from, and every tool js has."""
+    if state.mcp_eager_ready is not None and state.mcp_host is not None:
+        state.mcp_eager_ready.wait(timeout=2 * state.mcp_host.request_timeout)
+    return _surface_now(state, cfg)
+
+
+def _surface_now(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, SurfaceJournal, ToolRegistry]:
+    """`_next_surface` with what the MCP host knows now."""
     turn_cfg = state.config_for_turn(cfg)
     # What can run is judged as the turn judges it: on the turn's settings
     # (a keyed search tool by its API key, MODEL_POLICY), not on what the
@@ -79,6 +87,27 @@ def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, Surfa
     return surface, journal, full
 
 
+async def connect_eager_mcp(state: ReplState, cfg: Config) -> None:
+    """Connect the session's eager MCP servers as the REPL starts, for the
+    agent's tools as the next turn has them, under the jail settings that
+    turn runs with; `state.mcp_eager_ready` is set when it is done. A server
+    that does not start is said by the first turn."""
+    import asyncio
+
+    try:
+        surface = (await asyncio.get_running_loop().run_in_executor(None, _surface_now, state, cfg))[0]
+        context = runtime.T.STOCK_CONTEXT
+        turn_settings.install(context, state.config_for_turn(cfg))
+        if state.mcp_host is not None:
+            state.mcp_host.tool_context = context
+        await surface.connect_eager(say=False)
+    except Exception:  # noqa: BLE001 - the first turn builds the same surface and says what is wrong
+        pass
+    finally:
+        if state.mcp_eager_ready is not None:
+            state.mcp_eager_ready.set()
+
+
 def _names(surface: TurnToolSurface) -> list[str]:
     return [surface.public_name(tool.name) for tool in surface.tools]
 
@@ -89,6 +118,11 @@ def _print_tools_now(surface: TurnToolSurface) -> None:
         msgs.say(msgs.TOOLS_NOW, names=", ".join(names))
     else:
         msgs.say(msgs.TOOLS_NONE)
+    loads = surface.mcp_server_loads()
+    if loads:
+        msgs.say(msgs.TOOLS_MCP_SERVERS, servers=", ".join(
+            (msgs.TOOLS_MCP_SERVER_DOWN if error else msgs.TOOLS_MCP_SERVER).said(name=name, load=load)
+            for name, load, error in loads))
 
 
 def _known(surface: TurnToolSurface, full: ToolRegistry) -> list[str]:
@@ -195,8 +229,9 @@ def _loadable(surface: TurnToolSurface) -> list[str]:
     present = {tool.name for tool in surface.tools}
     if discovery.DISCOVERY_TOOL_NAME not in present:
         return []
-    return [item.name for item in surface.catalog()
-            if item.kind in {"native", "mcp"} and item.loadable and item.id.partition(":")[2] not in present]
+    names = [item.name for item in surface.catalog()
+             if item.kind in {"native", "mcp"} and item.loadable and item.id.partition(":")[2] not in present]
+    return [*names, *(surface.public_name(name) for name in surface.mcp_loadable() if name not in names)]
 
 
 def _changed(state: ReplState, journal: SurfaceJournal, surface: TurnToolSurface,

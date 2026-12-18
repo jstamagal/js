@@ -25,7 +25,7 @@ from js import (
 from js.mcp.client import CapabilityError, MCPClient, MCPClientError
 from js.mcp.host import MCPHost, mcp_tool_result
 from js.mcp.types import CallToolResult, GetPromptResult, ReadResourceResult, ServerCapabilities
-from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit.core import Tool, ToolContext, ToolResult
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
@@ -93,20 +93,7 @@ class FakeClient:
 @pytest.fixture
 def config():
     server = MCPServer("Alpha Server", "alpha_server", "stdio", command="fake", env={"TOKEN": "SENTINEL"})
-    return MCPConfiguration((server,), MCPPolicy(tool_deny=("alpha_server__denied",)))
-
-
-def test_control_tools_obey_mcp_tool_policy_in_catalog_load_and_surface():
-    policy = MCPPolicy(
-        tool_allow=("srva__alpha",),
-        tool_deny=("mcp_resource_read", "mcp_prompt_get"),
-    )
-    host = MCPHost(MCPConfiguration((), policy), client_factory=FakeClient)
-
-    assert host.initial_catalog() == ()
-    assert host.load("mcp:mcp_resource_read") is None
-    assert host.load("mcp:mcp_resource_list") is None
-    assert host.tools({"mcp_resource_read", "mcp_resource_list"}) == ()
+    return MCPConfiguration((server,))
 
 
 def test_http_transport_uses_configured_request_timeout(monkeypatch):
@@ -117,7 +104,7 @@ def test_http_transport_uses_configured_request_timeout(monkeypatch):
             super().__init__(factory, **kwargs)
             self.factory = factory
 
-    host = MCPHost(MCPConfiguration((server,), MCPPolicy()), request_timeout=45, client_factory=FactoryClient)
+    host = MCPHost(MCPConfiguration((server,)), request_timeout=45, client_factory=FactoryClient)
     timeouts = []
 
     class Response:
@@ -178,7 +165,7 @@ def test_failed_server_is_visible_without_hiding_healthy_server_tools(failure_st
             MCPServer("Healthy", "healthy", "stdio", command="healthy"),
             MCPServer("Broken", "broken", "stdio", command="broken"),
         )
-        host = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=MixedClient)
+        host = MCPHost(MCPConfiguration(servers), client_factory=MixedClient)
 
         found = await host.discover(query="mcp")
 
@@ -203,7 +190,7 @@ def test_silent_stdio_server_returns_within_configured_deadline():
         )
         deadline = 0.1
         host = MCPHost(
-            MCPConfiguration((server,), MCPPolicy()),
+            MCPConfiguration((server,)),
             request_timeout=deadline,
         )
         started = time.monotonic()
@@ -298,7 +285,7 @@ def test_host_passes_deadline_to_metadata_calls_remote_calls_and_controls():
     async def drive():
         server = MCPServer("Timed", "timed", "stdio", command="fake")
         host = MCPHost(
-            MCPConfiguration((server,), MCPPolicy()),
+            MCPConfiguration((server,)),
             client_factory=DeadlineClient,
             request_timeout=0.25,
         )
@@ -323,12 +310,13 @@ def test_lazy_discovery_policy_collision_schema_call_and_shutdown(config):
         host = MCPHost(config, client_factory=FakeClient)
         assert [entry.name for entry in host.initial_catalog()] == [name for name, _ in host.control_tools()]
         assert not FakeClient.instances
-        found = await host.discover(query="mcp")
+        # The agent's tool list bans one tool: it is not in the catalog.
+        reach = build_default_registry().select(["jev", "alpha_server__denied:ban"], warn=False).mcp
+        found = await host.discover(query="mcp", reach=reach)
         assert FakeClient.instances[0].initialized
-        assert len(host.remote_tools) == 2
-        assert all(
-            name.startswith("alpha_server__read_file_") for name in host.remote_tools
-        )
+        remote = [entry.name for entry in found if entry.loadable and entry.name.startswith("alpha_server__")]
+        assert len(remote) == 2
+        assert all(name.startswith("alpha_server__read_file_") for name in remote)
         assert any(entry.id.startswith("mcp:collision:") for entry in found)
         assert "secret metadata" not in repr(found)
 
@@ -407,7 +395,7 @@ def test_discovery_respects_resource_or_prompt_only_capabilities(feature):
     async def drive():
         CapabilityClient.instances.clear()
         server = MCPServer("Catalog Only", "catalog_only", "stdio", command="fake")
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=CapabilityClient)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=CapabilityClient)
         found = await host.discover(query="mcp")
         client = CapabilityClient.instances[-1]
 
@@ -428,27 +416,13 @@ def test_discovery_respects_resource_or_prompt_only_capabilities(feature):
     asyncio.run(drive())
 
 
-def test_discovery_defensively_skips_denied_servers():
-    async def drive():
-        FakeClient.instances.clear()
-        denied = MCPServer("Denied", "denied", "stdio", command="fake")
-        host = MCPHost(
-            MCPConfiguration((denied,), MCPPolicy(server_deny=("Denied",))),
-            client_factory=FakeClient,
-        )
-        await host.discover(query="mcp")
-        assert not FakeClient.instances
-
-    asyncio.run(drive())
-
-
 def test_exact_server_scoped_discovery_initializes_only_that_server():
     async def drive():
         FakeClient.instances.clear()
         alpha = MCPServer("Alpha Server", "alpha_server", "stdio", command="alpha")
         beta = MCPServer("Beta Server", "beta_server", "stdio", command="beta")
         host = MCPHost(
-            MCPConfiguration((alpha, beta), MCPPolicy()),
+            MCPConfiguration((alpha, beta)),
             client_factory=FakeClient,
         )
 
@@ -470,7 +444,7 @@ def test_turn_surface_exact_server_source_connects_only_that_server(tmp_path, so
         alpha = MCPServer("Alpha Server", "alpha_server", "stdio", command="alpha")
         beta = MCPServer("Beta Server", "beta_server", "stdio", command="beta")
         host = MCPHost(
-            MCPConfiguration((alpha, beta), MCPPolicy()),
+            MCPConfiguration((alpha, beta)),
             client_factory=FakeClient,
         )
         surface = build_default_registry().select(["shell:ban"]).lazy_surface(tmp_path, mcp_host=host)
@@ -494,7 +468,7 @@ def test_unscoped_search_discovers_remote_tools(tmp_path, query):
         from js.toolkit.registry import build_default_registry
 
         server = MCPServer("agentbus", "agentbus", "stdio", command="fake")
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=IRCClient)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=IRCClient)
         surface = build_default_registry().select(["shell:ban"]).lazy_surface(tmp_path, mcp_host=host)
         found = json.loads(await surface.discover_async(query=query))["results"]
         assert any(entry["id"] == "mcp:agentbus__send" for entry in found)
@@ -512,7 +486,7 @@ def test_agent_alias_can_find_load_and_call_a_remote_tool(tmp_path, kind):
     async def drive():
         server = MCPServer("agentbus", "agentbus", "stdio", command="fake")
         other = MCPServer("relay", "relay", "stdio", command="fake")
-        host = MCPHost(MCPConfiguration((other, server), MCPPolicy()), client_factory=RemoteClient)
+        host = MCPHost(MCPConfiguration((other, server)), client_factory=RemoteClient)
         registry = build_default_registry().select(["shell:ban"], tool_aliases={"agentbus__send": "relay"})
         surface = registry.lazy_surface(tmp_path, mcp_host=host)
         found = json.loads(await surface.discover_async(query="relay", kind=kind))["results"]
@@ -547,7 +521,7 @@ def test_alias_match_preserves_first_search_fallback(tmp_path, monkeypatch, kind
     async def run():
         servers = tuple(MCPServer(name, name, "stdio", command="fake")
                         for name in ("agentbus", "mailer"))
-        host = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=Client)
+        host = MCPHost(MCPConfiguration(servers), client_factory=Client)
         try:
             registry = build_default_registry().select(["shell:ban"], tool_aliases={"agentbus__send": "dispatch"})
             surface = registry.lazy_surface(tmp_path, mcp_host=host)
@@ -570,7 +544,7 @@ def test_loading_remote_tool_returns_server_instructions(tmp_path):
         from js.toolkit.registry import build_default_registry
 
         server = MCPServer("agentbus", "agentbus", "stdio", command="fake")
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=IRCClient)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=IRCClient)
         surface = build_default_registry().select(["shell:ban"]).lazy_surface(tmp_path, mcp_host=host)
         await surface.discover_async(query="agentbus")
         loaded = json.loads(surface.discover(load="mcp:agentbus__send"))
@@ -1026,7 +1000,7 @@ def test_turn_surface_withholds_mcp_name_claimed_by_a_native_tool(tmp_path):
         events = []
         server = MCPServer("Alpha Server", "alpha_server", "stdio", command="fake")
         host = MCPHost(
-            MCPConfiguration((server,), MCPPolicy()),
+            MCPConfiguration((server,)),
             client_factory=FakeClient,
             event_sink=lambda kind, **payload: events.append((kind, payload)),
         )
@@ -1068,7 +1042,7 @@ def test_reserved_public_name_stays_absent_after_clean_refresh():
     async def drive():
         server = MCPServer("Srv A", "srva", "stdio", command="fake")
         host = MCPHost(
-            MCPConfiguration((server,), MCPPolicy()),
+            MCPConfiguration((server,)),
             client_factory=SingleToolClient,
         )
         await host.discover(query="mcp")
@@ -1106,7 +1080,7 @@ def test_malformed_remote_input_schemas_fall_back_to_valid_object_schemas():
     async def drive():
         server = MCPServer("Schema", "schema", "stdio", command="fake")
         host = MCPHost(
-            MCPConfiguration((server,), MCPPolicy()),
+            MCPConfiguration((server,)),
             client_factory=SchemaClient,
         )
         await host.discover(query="mcp")
@@ -1168,7 +1142,7 @@ def test_normalized_remote_name_collisions_are_disambiguated_and_visible():
     async def drive():
         server = MCPServer("Collision", "collision", "stdio", command="fake")
         host = MCPHost(
-            MCPConfiguration((server,), MCPPolicy()),
+            MCPConfiguration((server,)),
             client_factory=CollisionClient,
         )
         found = await host.discover(query="mcp")
@@ -1212,7 +1186,7 @@ def test_cross_server_collisions_expose_loadable_aliases_and_status(tmp_path):
         first = MCPServer("Server A", "same", "stdio", command="first")
         second = MCPServer("Server B", "same", "stdio", command="second")
         host = MCPHost(
-            MCPConfiguration((first, second), MCPPolicy()),
+            MCPConfiguration((first, second)),
             client_factory=CrossServerClient,
         )
         surface = build_default_registry().select(["shell:ban"]).lazy_surface(
@@ -1302,7 +1276,7 @@ def test_short_inline_credentials_redact_and_schema_context_reaches_server():
 
 def test_separated_flag_credentials_and_wrapper_context_delivery():
     from js.mcp.host import MCPHost, _redact_value, _secret_values
-    from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+    from js.mcp_config import MCPConfiguration, MCPServer
     from js.toolkit.core import ToolContext, call_tool_async
 
     server = MCPServer(
@@ -1329,7 +1303,7 @@ def test_separated_flag_credentials_and_wrapper_context_delivery():
     async def drive():
         ContextClient.instances.clear()
         cfg_server = MCPServer("Ctx", "ctx", "stdio", command="fake")
-        host = MCPHost(MCPConfiguration((cfg_server,), MCPPolicy()), client_factory=ContextClient)
+        host = MCPHost(MCPConfiguration((cfg_server,)), client_factory=ContextClient)
         await host.discover(query="mcp")
         tool = next(t for t in host.tools({"ctx__ctx_tool"}) if t.name == "ctx__ctx_tool")
         await call_tool_async(tool, {"context": "schema-value"}, ToolContext(cwd=None))
@@ -1340,7 +1314,7 @@ def test_separated_flag_credentials_and_wrapper_context_delivery():
 
 def test_client_errors_are_encoding_redacted_and_long_names_dispatch():
     from js.mcp.host import MAX_PUBLIC_TOOL_NAME, MCPHost
-    from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+    from js.mcp_config import MCPConfiguration, MCPServer
 
     captured = {}
     remote_names = ("remote_tool_" + "y" * 80, "remote_tool_" + "y" * 79 + "z")
@@ -1370,7 +1344,7 @@ def test_client_errors_are_encoding_redacted_and_long_names_dispatch():
             "http",
             url="http://127.0.0.1:1/mcp?token=a%3Ab",
         )
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=CapturingClient)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=CapturingClient)
         await host.discover(query="mcp")
         public_names = tuple(sorted(host.remote_tools))
         assert len(public_names) == len(remote_names)
@@ -1403,7 +1377,7 @@ def test_a_connected_servers_credentials_are_always_redacted():
         headers={"Authorization": "Bearer abc123"},
     )
     events = []
-    host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=FakeClient,
+    host = MCPHost(MCPConfiguration((server,)), client_factory=FakeClient,
                    event_sink=lambda *a, **k: events.append(k))
     FakeClient.instances.clear()
     asyncio.run(host.discover())

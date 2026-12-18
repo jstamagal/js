@@ -787,15 +787,17 @@
 ################################################################################
 
 # MCP servers js connects to, as JSON. A local server gets command, args
-# and env; a server over HTTP gets url and headers.
-#   example:  set MCP_SERVERS {"files": {"command": "python", "args": ["/opt/files-mcp.py"]}}
+# and env; a server over HTTP gets url and headers. Each takes "load":
+#   "lazy"   its tools are loaded through tool_discovery (the default)
+#   "eager"  js connects to it as a run starts and its tools are on every
+#            agent's tools from the first turn, like js's own
+#   "off"    never started; its tools are nowhere until you change the word
+# An agent's tool list still bans a server (cua:ban) or names one, or one of
+# its tools, eager or lazy for itself (notebooklm:eager, ptyd__term_start).
+#   example:  set MCP_SERVERS {"files": {"command": "python", "args": ["/opt/files-mcp.py"], "load": "eager"}}
 #   example:  set MCP_SERVERS {"api": {"url": "http://127.0.0.1:8765/mcp", "headers": {"Authorization": "Bearer xyz"}}}
+#   example:  set MCP_SERVERS {"cua": {"command": "cua-desktop", "args": ["mcp"], "load": "off"}}
 #set MCP_SERVERS {}
-
-# Which agents may use which MCP servers and tools, as JSON. allow and deny
-# lists take wildcards.
-#   example:  set MCP_AGENT_POLICY {"forge": {"servers": {"allow": ["files"]}, "tools": {"deny": ["*__delete*"]}}}
-#set MCP_AGENT_POLICY {}
 
 # How long a request to an MCP server waits for its answer, in seconds.
 #set MCP_TIMEOUT 10.0

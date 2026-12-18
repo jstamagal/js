@@ -162,10 +162,11 @@ case-insensitive substring-matched against the active model id and provider id.
 the active tool registry is skipped, so a later matching profile can apply.
 Aliases that collide with an active canonical tool name are also ignored.
 
-## MCP Servers And Per-Agent Policy
+## MCP Servers
 
-`MCP_SERVERS` and `MCP_AGENT_POLICY` are JSON-valued `jsrc` settings. A stdio server
-uses `command`, optional `args`/`env`, and an optional `enabled` boolean:
+`MCP_SERVERS` is a JSON-valued `jsrc` setting; each entry is plain JSON, read
+the same wherever the setting is held. A stdio server uses `command` and
+optional `args`/`env`:
 
 ```text
 set MCP_SERVERS {"Local Files":{"command":"python","args":["/opt/files-mcp.py"],"env":{"FILES_TOKEN":"secret"}}}
@@ -180,18 +181,26 @@ set MCP_SERVERS {"Project API":{"url":"http://127.0.0.1:8765/mcp","headers":{"Au
 The value is one JSON object, so combine both entries when using both transports.
 Server names must normalize uniquely. A server requires exactly one of `command`
 or `url`; HTTP URLs must use `http` or `https` and may not contain userinfo.
-Disabled servers are omitted before runtime.
 
-`MCP_AGENT_POLICY` applies independent server and namespaced-tool policy by agent id.
-Allow/deny entries are case-sensitive glob patterns and deny always wins:
+Either kind takes `load`, how its tools reach every agent:
+
+- `"lazy"` (the default): loadable through `tool_discovery`. Nothing starts
+  the server until a discovery or a load asks for it.
+- `"eager"`: js connects to the server as a run starts (the REPL as it opens,
+  `js -p` and each subagent as its turn starts) and its tools are on the
+  agent's surface from the first model call, callable without
+  `tool_discovery`, like js's own tools. One that does not start is named in
+  one line at the turn's start, and `tool_discovery` lists its error.
+- `"off"`: never started; its tools are nowhere, not even in the catalog.
+  Turning it back on is changing that one word.
 
 ```text
-set MCP_AGENT_POLICY {"defaultagent":{"servers":{"allow":["Local *"],"deny":["*Prod*"]},"tools":{"allow":["local_files__*"],"deny":["*__delete*"]}}}
+set MCP_SERVERS {"notebooklm":{"command":"notebooklm-mcp"},"ptyd":{"command":"ptyd","args":["mcp"],"load":"eager"},"cua":{"command":"cua-desktop","args":["mcp"],"load":"off"}}
 ```
 
-An absent `allow` permits everything not denied; an empty `allow` permits
-nothing. The resolved policy is also applied defensively during discovery, so a
-denied server is never connected.
+`load` replaced the old `enabled` field: an entry that still has `enabled` is
+refused with a line saying to write `"load": "off"`. `/tools` in the REPL
+lists the servers the model has, each `eager` or `lazy`.
 
 Every agent with a tool list has every configured server's tools, loadable
 through the canonical `tool_discovery` tool, whether or not its list names
@@ -201,19 +210,24 @@ controls), `ptyd:ban` (a server, by its normalized name),
 `ptyd__term_start:ban` (one tool) or `ptyd__*:ban` (a glob), in `agent.yaml`
 `tools:`, `--tools`, a `models:` profile or a tag. `"*:ban"` bans them too
 unless a name allows one past it, and js connects only to the servers the
-list does not ban. `MCP_AGENT_POLICY` narrows that further; it never adds.
-`--no-mcp` turns every server off for the run and its subagents.
+list does not ban. The list also sets a server's `load` for its own agent:
+the server's or a tool's own entry (`notebooklm:eager`,
+`ptyd__term_start:eager`, a bare `notebooklm`), or a glob over one server's
+tools (`ptyd__*:lazy`), makes those tools eager or lazy for that agent;
+`mcp` and broader globs (`*:eager`) only ban or let through, and leave each
+server's `load` as it is. An agent's tool list is the one per-agent say over
+MCP. `--no-mcp` turns every server off for the run and its subagents.
 
 Under `js -C DIR` a stdio server starts inside the jail, and one that cannot
 start there is off for the run (the catalog says so in one line); an HTTP
 server runs where you put it and is reached over the shared network.
 
-MCP connections are lazy. Merely configuring servers starts no subprocess and
+A lazy server's connection waits: configuring it starts no subprocess and
 opens no HTTP connection. An MCP-scoped `tool_discovery` call initializes the
-matching server(s), and loading one catalog id exposes its full schema only for
-the current turn. A normal turn-owned host closes every stdio process and HTTP
-session on exit. Session-owned hosts may retain connections across turns, but
-loaded MCP schemas do not carry into the next turn.
+matching server(s), and loading one catalog id exposes its full schema from
+the next model call on; loaded tools last the session. A normal turn-owned host
+(`js -p`, a subagent) closes every stdio process and HTTP session on exit; the
+REPL's host keeps its connections for the session.
 
 Configured credential values are always redacted, whatever `PARANOID_MODE` says,
 from remote schemas, text/structured results, resources, prompts, errors,

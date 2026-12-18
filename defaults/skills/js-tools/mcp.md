@@ -1,41 +1,36 @@
 # MCP in js
 
-Code: `js/mcp_config.py` (settings parse, normalization, agent policy), `js/mcp/host.py` (catalog, naming, controls, redaction, events), `js/mcp/client.py` (session, retries, paging), `js/mcp/transports.py` (stdio, streamable HTTP), `js/mcp/protocol.py` (JSON-RPC peer), `js/mcp/types.py`, `js/mcp/redaction.py`. Contracts: `defaults/tool_descriptions/mcp_*.md`.
+Code: `js/mcp_config.py` (settings parse, normalization, `load`), `js/mcp/host.py` (catalog, naming, controls, redaction, events), `js/mcp/client.py` (session, retries, paging), `js/mcp/transports.py` (stdio, streamable HTTP), `js/mcp/protocol.py` (JSON-RPC peer), `js/mcp/types.py`, `js/mcp/redaction.py`. Contracts: `defaults/tool_descriptions/mcp_*.md`.
 
 ## Configuration
 
-Three jsrc settings control MCP. There is no `.mcp.json`.
+Two jsrc settings control MCP. There is no `.mcp.json`. Each `MCP_SERVERS` entry is plain JSON, read the same wherever the setting is held.
 
 ```
 set MCP_SERVERS {"files": {"command": "uvx", "args": ["mcp-server-filesystem", "/tmp"], "env": {"TOKEN": "abc"}}, "remote": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer xyz"}}}
 set MCP_TIMEOUT 20
-set MCP_AGENT_POLICY {"reviewer": {"servers": {"deny": ["remote"]}, "tools": {"allow": ["files__*", "mcp_resource_*"]}}}
 ```
 
 **`MCP_SERVERS`** is one secret JSON object of the form `{name: entry}`.
-- An entry may contain only `enabled`, `command`, `args`, `env`, `url` and `headers`.
+- An entry may contain only `load`, `command`, `args`, `env`, `url` and `headers`.
 - `command` (with `args` and `env`) means stdio. `url` (with `headers`) means streamable HTTP. Give exactly one of `command` and `url`.
 - There is no `type`, `cwd` or `tools` field. An unknown field invalidates the setting.
-- `enabled: false` drops the server.
+- `load` is `"lazy"` (the default), `"eager"` or `"off"`; see "How MCP tools reach the model". `"off"` drops the server: never started, its tools in no catalog and no list.
+- The old `enabled` field is refused: `mcp server 'x' has the old on/off field, which "load" replaced: write "load": "off" to turn it off, "lazy" or "eager" to keep it on`.
 
 **Layering.** The setting follows the normal jsrc chain: home `jsrc` < each project `.js/jsrc` < `.js/jsrc.local` < env `JS_MCP_SERVERS` < `--extra`. A higher layer **replaces the whole object**; servers are not merged across layers.
 
 **`MCP_TIMEOUT`** (default 10 s) bounds initialize and every request. Each tool call carries a progress token, and every progress report from the server restarts the clock. A request that goes that long with neither a response nor a progress report is cancelled; its error names MCP_TIMEOUT and carries the server's last output.
-
-**`MCP_AGENT_POLICY`** holds per-agent-id `servers` and `tools` allow/deny globs.
-- Matching is case-sensitive, and deny wins.
-- A missing `allow` allows everything not denied. `allow: []` allows nothing.
-- Tool rules match the public `server__tool` names *and* the control names.
 
 **A bad value is silently ignored at run time.** Check it with `js --verify`, which prints the error. The field name in that message may be masked as `<set>`.
 
 **Every agent has them; a ban takes them away.** Every agent with a tool list (`agent.yaml` `tools:`, `--tools`, a `models:` profile, a tag) can load every configured server's tools through `tool_discovery`, whether or not the list names MCP. An entry turns them off with `ban`:
 - `mcp:ban`: every server and the 7 controls. `ptyd:ban`: the whole of server `ptyd` (its normalized name). `ptyd__term_start:ban`: one tool. `ptyd__*:ban`: a glob.
 - The most specific name decides (tool, then server, then `mcp`), then the first matching glob: `[mcp:ban, ptyd:lazy]` is `ptyd` alone, and `"*:ban"` bans MCP too, so `js --tools "*:ban, jev"` is `jev` alone while `js --tools jev` is `jev` plus every server.
-- `eager` and `lazy` mean the same for an MCP tool: loadable through `tool_discovery`.
+- The tool's own entry, its server's, or a glob over that server's tools alone sets its load for this agent over the server's `load`: `notebooklm:eager` (or a bare `notebooklm`), `ptyd__term_start:eager`, `ptyd:lazy`, `ptyd__*:lazy`. `mcp` and broader globs (`mcp:lazy`, `*:eager`) only ban or let through and leave each server's `load` (`McpReach.mode`, `js/toolkit/policy.py`).
 - js connects only to the servers the list does not ban, and a control works only on those.
 - An empty list (`tools: []`) is an agent with no tools: no MCP either.
-- `MCP_AGENT_POLICY` narrows what the list leaves; it never adds.
+- The list is the one per-agent say over MCP; `MCP_AGENT_POLICY`, which did it from jsrc by agent id, is gone.
 
 **Where MCP is off:** `--no-mcp` (the run and its subagents), `--no-tools`/`--chat`/`--you-are` without `--tools`, `--pi-strict` and `--bare`, plus workers with a tool ceiling. A swarm member has a ceiling when its spec sets `tools`.
 
@@ -64,11 +59,18 @@ set MCP_AGENT_POLICY {"reviewer": {"servers": {"deny": ["remote"]}, "tools": {"a
 
 ## How MCP tools reach the model
 
-**Everything is lazy.**
-- No server connects at startup.
-- `tool_discovery` is on the surface whenever the agent's tool list names a server, a tool of one or a control.
+**Eager servers** (`"load": "eager"`, or eager for the agent by its list)
+- connect as the run starts: the REPL's host in the background as it opens (`/tools` waits for it), and every turn's `connect_eager` (`registry.py` `TurnToolSurface.connect_eager`, `host.py` `MCPHost.connect_eager`) before the first model call.
+- Their tools are on the surface from the first model call, callable without `tool_discovery`.
+- One that does not start is named once per host in a notice at the turn's start (`MCP server 'x' is eager but did not start, …`) and not tried again by connect_eager; a discovery tries it again, and its `mcp:server-error:` row says why.
+
+**Lazy servers** (the default)
+- No lazy server connects at startup.
+- `tool_discovery` is on the surface whenever the list does not ban every server.
 - At first the catalog holds only the 7 control ids.
-- Even the controls must be loaded before use.
+- Even the controls must be loaded before use; no control is ever eager.
+
+`/tools` in the REPL lists the servers the model has, each `eager` or `lazy` (`down` when its last start failed). An `off` server is not listed.
 
 **What connects servers**
 - `tool_discovery` with `kind="mcp"`.
@@ -97,7 +99,7 @@ The server's `instructions` ride along. The tool is callable from the next model
 
 **Persistence:** loaded MCP ids and their servers are restored every turn and on resume. They last the session, not one turn.
 
-**Not selectable** from agent.yaml or tools.yaml. A `files__read_file:eager` entry gives "matched no tool".
+**From agent.yaml or tools.yaml** an entry bans a tool, or makes it eager or lazy for that agent; see the list rules above.
 
 **Results**
 - An `isError` result reaches the model as an error.

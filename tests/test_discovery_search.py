@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit.core import CatalogEntry
 from js.toolkit.registry import build_default_registry
 
@@ -59,7 +59,7 @@ def test_word_boundaries_and_partial_match_ranking(tmp_path, monkeypatch):
 
 def test_async_mcp_results_are_bounded(tmp_path):
     class Host:
-        config = MCPConfiguration((MCPServer('Server', 'server', 'stdio', command='unused'),), MCPPolicy())
+        config = MCPConfiguration((MCPServer('Server', 'server', 'stdio', command='unused'),))
 
         def reserve_public_names(self, names):
             pass
@@ -114,7 +114,7 @@ def test_mcp_host_token_matching_preserves_partial_results(tmp_path):
 
     async def drive():
         server = MCPServer('Tools', 'tools', 'stdio', command='unused')
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=Client)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=Client)
         surface = build_default_registry().select(["shell:ban"]).lazy_surface(tmp_path, mcp_host=host)
         results = json.loads(await surface.discover_async(query='kill process unknown', kind='mcp'))['results']
         assert [item['id'] for item in results] == ['mcp:tools__kill_process']

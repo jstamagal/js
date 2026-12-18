@@ -187,7 +187,6 @@ set NOTEBOOK_OUTPUT_LINES_MAX 10
 
 # --- mcp ---
 set MCP_SERVERS {}
-set MCP_AGENT_POLICY {}
 set MCP_TIMEOUT 10.0
 
 # --- sampling ---

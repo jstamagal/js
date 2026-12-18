@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from js.mcp.host import MCPHost
-from js.mcp_config import MCPConfiguration, MCPPolicy
+from js.mcp_config import MCPConfiguration
 from js.toolkit.registry import build_default_registry
 
 
@@ -94,7 +94,7 @@ def test_closed_sets_and_numeric_bounds_match_handler_contracts():
 
 
 def test_mcp_control_catalog_ids_load_callable_tools():
-    host = MCPHost(MCPConfiguration((), MCPPolicy()))
+    host = MCPHost(MCPConfiguration(()))
     entries = host.initial_catalog()
     assert {entry.name for entry in entries} == set(dict(host.control_tools()))
     for entry in entries:

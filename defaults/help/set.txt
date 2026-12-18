@@ -604,10 +604,9 @@ NOTEBOOK_OUTPUT_LINES_MAX
 
 MCP_SERVERS
     Named MCP servers as JSON: stdio uses command/args/env; streamable HTTP
-    uses url/headers.
-
-MCP_AGENT_POLICY
-    Per-agent MCP policy JSON with servers/tools allow and deny glob lists.
+    uses url/headers. Each takes "load": "lazy", the default, loads its tools
+    through tool_discovery; "eager" connects it as a run starts and puts its
+    tools on every agent's tools from the first turn; "off" never starts it.
 
 MCP_TIMEOUT
     Seconds an MCP request waits for its server's reply: initialize, list,

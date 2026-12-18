@@ -760,6 +760,9 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
             await mcp_host.close()
         raise
     try:
+        # The eager MCP servers' tools are on the surface from the first call.
+        for server, error in await active_registry.connect_eager():
+            _notice(telemetry, msgs.MCP_EAGER_SERVER_DOWN, server=server, error=" ".join(error.split())[:240])
         await surface.restore()
         _note_user_skill(messages, active_registry)
         durable_side_effects_started = False

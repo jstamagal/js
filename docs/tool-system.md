@@ -130,10 +130,18 @@ For an MCP tool the most specific name decides: the tool's own, then its
 server's, then `mcp`; only when none names it does the first matching glob.
 So `[mcp:ban, ptyd:lazy]` is `ptyd` alone in either order, and `"*:ban"`
 bans MCP too unless a name allows it past: `js --tools "*:ban, jev"` is jev
-alone. An MCP tool is always loaded through `tool_discovery`: `eager` and
-`lazy` both leave it loadable. js connects only to the servers the list does
-not ban. An empty list is an agent with no tools, and has no MCP tool
-either. `/tools session` is the operator's and reaches any tool the
+alone. js connects only to the servers the list does not ban. An empty list
+is an agent with no tools, and has no MCP tool either.
+
+Whether a tool the list lets through is eager (on the surface from the first
+model call) or lazy (loaded through `tool_discovery`) is its server's `load`
+in `MCP_SERVERS` (`eager`, `lazy` the default, or `off`, which leaves the
+server out of everything). The list changes that for its own agent when the
+deciding entry is the tool's own (`ptyd__term_start:eager`), its server's
+(`notebooklm:eager`, or a bare `notebooklm`) or a glob over that one
+server's tools (`ptyd__*:lazy`). `mcp` and a broader glob (`*:eager`) only
+ban or let through, so `mcp:lazy` or `*:eager` leaves every server's `load`
+as it is (`McpReach.mode` in `js/toolkit/policy.py`). `/tools session` is the operator's and reaches any tool the
 session's host knows.
 
 `tag:NAME` expands the tag's entries in place. Tags are defined in
@@ -355,16 +363,27 @@ whole; spill files are written to a temporary name and renamed.
 
 Inside the `task` tool, multiple task strings also run concurrently.
 
-## Lazy MCP Host
+## MCP Host
 
-The MCP servers an agent's tool list does not ban (see above) join the turn surface
-through the eager canonical `tool_discovery` tool, not by adding every remote
-schema at startup. Before an MCP-scoped discovery, no server process or HTTP
-connection is opened and adding more configured servers does not enlarge the
-emitted tool schemas beyond the fixed discovery schema. Discovery initializes
-only the candidates the list does not ban (an exact `source` can select one);
-loading `mcp:<server>__<tool>` adds that remote schema for the rest of the
-current turn.
+An eager server (`"load": "eager"`, or eager for the agent by its tool list)
+is connected as the run starts: the REPL's host connects it in the background
+as the REPL opens (`/tools` waits for it), and every turn calls
+`connect_eager` before its first model call, which connects what is not up
+yet and lists its tools. Its tools then ride every model call like native
+tools, with no `tool_discovery` load. A server that does not start is named
+once in a notice line at the turn's start and is not tried again by that
+host's later turns; a discovery tries it again and the catalog carries its
+error.
+
+The lazy servers an agent's tool list does not ban (see above) join the turn
+surface through the eager canonical `tool_discovery` tool, not by adding every
+remote schema at startup. Before an MCP-scoped discovery, no lazy server's
+process or HTTP connection is opened, and adding more lazy servers does not
+enlarge the emitted tool schemas beyond the fixed discovery schema. Discovery
+initializes only the candidates the list does not ban (an exact `source` can
+select one); loading `mcp:<server>__<tool>` adds that remote schema from the
+next model call on, for the rest of the session. A server whose `load` is
+`off` is not in the run's configuration at all.
 
 Under `js -C DIR` a stdio server is started inside the jail, through the same
 `jail.wrap` as the shell, kernel and terminal processes: the
@@ -379,18 +398,19 @@ where the operator put it, and a jailed agent whose list does not ban it
 reaches it over the shared network, like any other listener.
 
 Remote names are normalized and namespaced as
-`<normalized_server>__<normalized_tool>`. The agent's tool list and the
-`MCP_AGENT_POLICY` allow/deny rules both apply to that public name. `notifications/tools/list_changed` marks the catalog dirty; it is
+`<normalized_server>__<normalized_tool>`. The agent's tool list applies to
+that public name. `notifications/tools/list_changed` marks the catalog dirty; it is
 refetched before the next model call, so an already loaded tool receives the new
 schema without becoming callable before the model sees it. Tool calls are
 non-replayable: transport death can reconnect a later safe list/read/get request,
 but never silently duplicates the failed call.
 
 Resources and prompts use the canonical controls listed in
-[tools-reference.md](tools-reference.md). MCP clients and loaded names live for a
-turn unless a caller supplies a session-owned host; clients in that host may be
-reused across turns, while each new turn still starts with no loaded MCP schemas.
-Owned hosts close stdio children and streamable-HTTP sessions at turn end.
+[tools-reference.md](tools-reference.md). MCP clients live for a turn unless a
+caller supplies a session-owned host (the REPL's), whose clients are reused
+across turns. Loaded names are journaled with the session and restored at each
+turn start. Owned hosts close stdio children and streamable-HTTP sessions at
+turn end.
 
 Skills can request the discovery surface in frontmatter:
 

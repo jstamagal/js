@@ -3,7 +3,9 @@
 A lazy registry changes its surface as the model loads tools. `SurfaceJournal`
 appends each new surface to the session file under a scope (agent and working
 directory), and restores the last one saved under the same scope when the
-next turn starts. A session file of os.devnull is never read or written.
+next turn starts. A session file of os.devnull (`-n`) is never read or
+written: such a session's surface is held in this process (`_UNSAVED`), so
+its `/tools` change and its loads still last from one turn to the next.
 """
 
 from __future__ import annotations
@@ -15,17 +17,33 @@ from typing import Any
 
 from . import memory
 
+# The last surface of each unsaved session's scope, in this process.
+_UNSAVED: dict[tuple[str, str], dict] = {}
+
+
+def forget_unsaved() -> None:
+    """Drop the unsaved sessions' surfaces: a `/reset` starts unloaded."""
+    _UNSAVED.clear()
+
 
 class SurfaceJournal:
     def __init__(self, session_file: Path | str | None, *, agent_id: str, cwd: Path, registry: Any):
-        if session_file is not None and Path(session_file).resolve() == Path(os.devnull):
+        unsaved = session_file is not None and Path(session_file).resolve() == Path(os.devnull)
+        if unsaved:
             session_file = None
         self._file = session_file
         self._scope = {"version": 1, "agent_id": agent_id, "cwd": str(Path(cwd).resolve())}
+        self._unsaved = (agent_id, self._scope["cwd"]) if unsaved else None
         self._registry = registry
-        self._prior = (memory.load_tool_surface(session_file, scope=self._scope)
-                       if session_file is not None else None)
+        self._prior = (memory.load_tool_surface(session_file, scope=self._scope) if session_file is not None
+                       else _UNSAVED.get(self._unsaved) if self._unsaved is not None else None)
         self._last: dict | None = None
+
+    def _append(self, state: dict) -> None:
+        if self._file is not None:
+            memory.append_tool_surface(self._file, state)
+        elif self._unsaved is not None:
+            _UNSAVED[self._unsaved] = state
 
     @property
     def saved(self) -> dict:
@@ -43,8 +61,7 @@ class SurfaceJournal:
             state["ids"] = [item for item in state["ids"] if item not in gone]
         if change:
             state["operator"] = change
-        if self._file is not None:
-            memory.append_tool_surface(self._file, state)
+        self._append(state)
         self._prior = state
 
     async def restore(self) -> None:
@@ -60,6 +77,6 @@ class SurfaceJournal:
         """Append ``state`` when it differs from the last surface seen."""
         if state == self._last:
             return
-        if self._file is not None:
-            memory.append_tool_surface(self._file, {**self._scope, **state})
+        self._prior = {**self._scope, **state}
+        self._append(self._prior)
         self._last = state

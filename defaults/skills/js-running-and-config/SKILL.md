@@ -219,9 +219,11 @@ references/jail-and-home.md.
 15. `just install` from a worktree (refused), or `just commit ARGS` (just
     reads the args as recipe names).
 16. Expecting `--tools jev` (or an agent.yaml list) to be jev alone: every
-    MCP server's tools stay loadable through `tool_discovery` unless the
+    MCP server's tools stay loadable through `tool_discovery` (or on the
+    surface, for a server whose `MCP_SERVERS` `load` is `eager`) unless the
     list bans them. `--tools "jev, mcp:ban"` or `--tools "*:ban, jev"` is
-    jev alone; `ptyd:ban` drops one server; `--no-mcp` drops them all.
+    jev alone; `ptyd:ban` drops one server; `--no-mcp` drops them all; a
+    server's `"load": "off"` drops it from every run until you change it.
 
 ## References
 

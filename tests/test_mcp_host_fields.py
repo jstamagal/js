@@ -10,7 +10,7 @@ from test_mcp_runtime import FakeClient
 from js import events, runtime
 from js.mcp.host import MCPHost
 from js.mcp.types import ServerCapabilities
-from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+from js.mcp_config import MCPConfiguration, MCPServer
 
 
 @pytest.mark.parametrize("callback,event", [
@@ -29,7 +29,7 @@ def test_notification_server_and_kind_fields_are_delivered(callback, event):
             emitted.append((emission.event, emission.payload))
 
         server = MCPServer(name="Configured Server", normalized_name="configured_server", transport="stdio", command=("unused",))
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=FakeClient,
+        host = MCPHost(MCPConfiguration((server,)), client_factory=FakeClient,
                        telemetry=runtime.Telemetry(None, trace_sink=stream),
                        event_sink=sink)
         await host.discover(source=server.name)
@@ -50,7 +50,7 @@ def test_notification_server_and_kind_fields_are_delivered(callback, event):
 def test_discovery_source_whitespace_matches_exact_server(source):
     async def run():
         server = MCPServer(name="Configured Server", normalized_name="configured_server", transport="stdio", command=("unused",))
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=FakeClient)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=FakeClient)
         expected = await host.discover(source="Configured Server")
         assert expected
         assert await host.discover(source=source) == expected
@@ -72,7 +72,7 @@ def test_last_remote_refresh_error_is_redacted_and_kept_until_success():
     async def run():
         server = MCPServer(name="server", normalized_name="server", transport="stdio", command=("unused",),
                            env={"API_KEY": "sentinel-secret"})
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=FlakyClient)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=FlakyClient)
 
         async def errors_shown():
             found = await host.discover(source="server")
@@ -123,7 +123,7 @@ def test_a_stored_error_is_redacted_and_a_narrowed_discovery_does_not_retry():
         web = MCPServer(name="web", normalized_name="web", transport="http", url="http://127.0.0.1:9/mcp")
         local = MCPServer(name="local", normalized_name="local", transport="stdio", command=("unused",),
                           env={"API_KEY": "sentinel-secret"})
-        host = MCPHost(MCPConfiguration((web, local), MCPPolicy()), client_factory=client_factory)
+        host = MCPHost(MCPConfiguration((web, local)), client_factory=client_factory)
 
         async def errors_shown(query=""):
             found = await host.discover(query=query)
@@ -146,7 +146,7 @@ def test_a_stored_error_is_redacted_and_a_narrowed_discovery_does_not_retry():
 def test_telemetry_reserved_field_aliases_preserve_original_payload():
     stream = io.StringIO()
     server = MCPServer(name="server", normalized_name="server", transport="stdio", command=("unused",))
-    host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=FakeClient,
+    host = MCPHost(MCPConfiguration((server,)), client_factory=FakeClient,
                    telemetry=runtime.Telemetry(None, trace_sink=stream))
     asyncio.run(host.discover(source=server.name))
     payload = {"kind": "remote-kind", "self": "remote-self", "notification_kind": "remote-alias"}

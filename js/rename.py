@@ -154,7 +154,6 @@ RENAMED_SETTINGS: dict[str, str] = {
     "tools.terminal_rows": "TERMINAL_ROWS",
     "notebook.output_lines": "NOTEBOOK_OUTPUT_LINES_MAX",
     "mcp.servers": "MCP_SERVERS",
-    "mcp.agents": "MCP_AGENT_POLICY",
     "mcp.request_timeout_s": "MCP_TIMEOUT",
     "sampling.temperature": "TEMPERATURE",
     "sampling.top_p": "TOP_P",
@@ -165,7 +164,7 @@ RENAMED_SETTINGS: dict[str, str] = {
 
 # Settings that were removed, not renamed.
 DELETED_SETTINGS: tuple[str, ...] = ("compact.context_window", "limits.max_bash_output_ceiling", "limits.max_text_attachment_bytes",
-                                     "lsp.servers", "lsp.timeout_s")
+                                     "lsp.servers", "lsp.timeout_s", "mcp.agents")
 
 # Old env var names and the ones that replaced them. js itself still reads
 # the three that `SettingSpec.env` names.

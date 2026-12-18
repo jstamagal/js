@@ -1517,6 +1517,20 @@ with every server's tools behind `tool_discovery`. Naming a server or tool
 `eager` or `lazy` lets it past a broader ban: `[mcp:ban, ptyd:lazy]` is
 `ptyd` alone. `--no-mcp` turns the servers off for a whole run, its
 subagents included.
+
+Each server's `load` in `MCP_SERVERS` says how its tools reach every agent:
+`"lazy"` (the default) behind `tool_discovery`, `"eager"` on the agent's
+tools from the first turn (js connects to it as the run starts), `"off"`
+nowhere, never started:
+
+```text
+set MCP_SERVERS {"notebooklm": {"command": "notebooklm-mcp"}, "cua": {"command": "cua-desktop", "args": ["mcp"], "load": "off"}}
+```
+
+An agent's list makes a server or one of its tools eager or lazy for
+itself by naming it: `notebooklm:eager` (or a bare `notebooklm`),
+`ptyd__term_start:eager`, `ptyd:lazy`. `/tools` lists the servers the model
+has, each `eager` or `lazy`.
 Details: [tool-system.md](tool-system.md).
 
 A run without `--agent` uses the `DEFAULT_AGENT` setting: `set DEFAULT_AGENT slim` in

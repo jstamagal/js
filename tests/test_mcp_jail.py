@@ -14,7 +14,7 @@ from jail_probe import bwrap_starts
 
 from js import jail
 from js.mcp.host import MCPHost
-from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit import ToolContext
 
 SERVER = Path(__file__).parent / "fixtures" / "mcp_file_server.py"
@@ -42,7 +42,7 @@ def stdio_server(script: Path, name: str = "files") -> MCPServer:
 
 
 def host_for(context: ToolContext | None, *servers: MCPServer) -> MCPHost:
-    host = MCPHost(MCPConfiguration(servers, MCPPolicy()), request_timeout=20)
+    host = MCPHost(MCPConfiguration(servers), request_timeout=20)
     host.tool_context = context
     return host
 
@@ -138,7 +138,7 @@ def test_http_server_is_reached_from_a_jailed_run_as_the_network_is(jailed):
             pass
 
     async def scenario():
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=Client)
+        host = MCPHost(MCPConfiguration((server,)), client_factory=Client)
         host.tool_context = jailed
         try:
             return await host.discover(source="api")

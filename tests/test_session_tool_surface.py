@@ -158,9 +158,9 @@ def test_cancelled_mcp_restore_closes_owned_host(tmp_path, monkeypatch):
     from dataclasses import replace
 
     from js.mcp import host as host_module
-    from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+    from js.mcp_config import MCPConfiguration, MCPServer
     server = MCPServer('example', 'example', 'stdio', command='unused')
-    cfg = replace(_cfg(tmp_path), mcp=MCPConfiguration((server,), MCPPolicy()))
+    cfg = replace(_cfg(tmp_path), mcp=MCPConfiguration((server,)))
     memory.append_tool_surface(cfg.session_file, {'version': 1, 'agent_id': cfg.agent_id,
         'cwd': str(tmp_path.resolve()), 'ids': ['mcp:example__tool'], 'mcp_sources': ['example']})
     host = host_module.MCPHost(cfg.mcp)
@@ -191,25 +191,25 @@ def test_mcp_restore_reconnects_loaded_sources_and_obeys_policy(tmp_path):
     from test_mcp_runtime import FakeClient
 
     from js.mcp.host import MCPHost
-    from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+    from js.mcp_config import MCPConfiguration, MCPServer
     servers = (MCPServer('Alpha', 'alpha', 'stdio', command='fake'),
                MCPServer('Unused', 'unused', 'stdio', command='fake'))
     async def run():
-        host = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=FakeClient)
+        host = MCPHost(MCPConfiguration(servers), client_factory=FakeClient)
         surface = build_default_registry().select(['shell:lazy']).lazy_surface(tmp_path, mcp_host=host)
         await surface.discover_async(source='Alpha')
         name = sorted(host.remote_tools)[0]
         surface.discover(load=f'mcp:{name}')
         state = surface.snapshot()
         await host.close()
-        replacement = MCPHost(MCPConfiguration(servers, MCPPolicy()), client_factory=FakeClient)
+        replacement = MCPHost(MCPConfiguration(servers), client_factory=FakeClient)
         resumed = build_default_registry().select(['shell:lazy']).lazy_surface(tmp_path, mcp_host=replacement)
         await resumed.restore(state)
         assert resumed.resolve(name) is not None
         assert set(replacement.clients) == {'Alpha'}
         await replacement.close()
-        denied = MCPHost(MCPConfiguration(servers, MCPPolicy(server_deny=('Alpha',))), client_factory=FakeClient)
-        restricted = build_default_registry().select(['shell:lazy']).lazy_surface(tmp_path, mcp_host=denied)
+        denied = MCPHost(MCPConfiguration(servers), client_factory=FakeClient)
+        restricted = build_default_registry().select(['shell:lazy', 'alpha:ban']).lazy_surface(tmp_path, mcp_host=denied)
         await restricted.restore(state)
         assert restricted.resolve(name) is None
         assert not denied.clients

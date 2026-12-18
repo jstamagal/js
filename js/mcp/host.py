@@ -1,10 +1,10 @@
-"""Lazy MCP host integration for one js turn/session."""
+"""MCP host integration for one js turn/session: a lazy server connects at
+its first discovery, an eager one as the run starts (`connect_eager`)."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import fnmatch
 import hashlib
 import inspect
 import os
@@ -386,6 +386,10 @@ class MCPHost:
         self._dirty: dict[str, set[str]] = {}
         self._reserved_public_names: set[str] = set()
         self._reported_public_collisions: set[str] = set()
+        # One `connect_eager` at a time: the REPL's at its start and a turn's.
+        self._eager_lock = asyncio.Lock()
+        # The eager servers `connect_eager` has said are down.
+        self._eager_reported: set[str] = set()
         self._closed = False
 
     def _secrets(self, server: MCPServer) -> tuple[str, ...]:
@@ -420,6 +424,77 @@ class MCPHost:
         """Whether ``reach`` lets the agent have anything of ``server``."""
         return reach is None or reach.reaches(server.normalized_name)
 
+    def _eager_server(self, server: MCPServer, reach: Any) -> bool:
+        """Whether ``reach`` can make a tool of ``server`` eager."""
+        return server.load == "eager" if reach is None else reach.eager_server(server.normalized_name, server.load)
+
+    async def connect_eager(self, reach: Any = None, *, say: bool = True) -> tuple[tuple[str, str], ...]:
+        """Connect the servers whose tools ``reach`` (`policy.McpReach`, the
+        agent's tool list as it stands for MCP; None is no list) can make
+        eager, and list their tools, so `eager_names` has them before the
+        first model call. A server already up under this turn's jail is
+        left as it is, one up under another is started again, and one
+        whose last start failed is not tried again here: tool_discovery
+        retries it, and its catalog line says why it is down.
+        Returns each such server that is down, with its error, once per
+        host; nothing, and none counted as said, when not ``say``."""
+        self._require_open()
+        async with self._eager_lock:
+            eager = [server for server in self.config.servers if self._eager_server(server, reach)]
+            for server in eager:
+                if server.name in self._server_errors:
+                    continue
+                try:
+                    await self._ensure_server(server)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self._record_server_error(server, exc, starting=True)
+            if self._dirty:
+                await self.refresh()
+            if not say:
+                return ()
+            down = tuple((server.name, self._server_errors[server.name]) for server in eager
+                         if server.name in self._server_errors and server.name not in self._eager_reported)
+            self._eager_reported.update(name for name, _error in down)
+            return down
+
+    def server_loads(self, reach: Any = None) -> tuple[tuple[str, str, str], ...]:
+        """Each server ``reach`` lets the agent have: its name, `eager` when
+        a tool of it can be eager for the agent, else `lazy`, and its last
+        error ("" when none)."""
+        if self._closed:
+            return ()
+        eager = self.eager_names(reach)
+        known: dict[str, set[str]] = {}
+        for public, (server_name, _remote, _raw) in self.remote_tools.items():
+            known.setdefault(server_name, set()).add(public)
+
+        def load(server: MCPServer) -> str:
+            # Once its tools are known, a server is eager when one of them is.
+            tools = known.get(server.name)
+            is_eager = bool(tools & eager) if tools else self._eager_server(server, reach)
+            return "eager" if is_eager else "lazy"
+
+        return tuple((server.name, load(server), self._server_errors.get(server.name, ""))
+                     for server in self.config.servers if self._reached(server, reach))
+
+    def eager_names(self, reach: Any = None) -> frozenset[str]:
+        """The tools the host knows that ``reach`` makes eager: on the
+        agent's surface without a load (`policy.McpReach.mode`)."""
+        if self._closed:
+            return frozenset()
+        servers = {server.name: server for server in self.config.servers}
+        names = set()
+        for public, (server_name, _remote, _raw) in self.remote_tools.items():
+            server = servers.get(server_name)
+            if server is None or self._public_name_reserved(public):
+                continue
+            mode = server.load if reach is None else reach.mode(public, server.normalized_name, server.load)
+            if mode == "eager":
+                names.add(public)
+        return frozenset(names)
+
     def initial_catalog(self, reach: Any = None) -> tuple[CatalogEntry, ...]:
         """Only generic controls are visible before an MCP-scoped discovery."""
         if self._closed:
@@ -427,8 +502,7 @@ class MCPHost:
         return tuple(
             CatalogEntry(f"mcp:{name}", name, description, "mcp", "mcp")
             for name, description in self.control_tools()
-            if self.config.allows_tool(name) and not self._public_name_reserved(name)
-            and self._admitted(name, reach)
+            if not self._public_name_reserved(name) and self._admitted(name, reach)
         )
 
     def is_server_source(self, source: str, reach: Any = None) -> bool:
@@ -448,9 +522,7 @@ class MCPHost:
         self._require_open()
         terms = search_tokens(query) - {"mcp"}
         servers = [
-            server for server in self.config.servers
-            if self.config.policy.allows_server(server.name, server.normalized_name)
-            and self._reached(server, reach)
+            server for server in self.config.servers if self._reached(server, reach)
         ]
         source_scope = str(source).strip().casefold()
         if source_scope and source_scope != "mcp":
@@ -489,7 +561,7 @@ class MCPHost:
                 (item for item in self.config.servers if item.name == server_name),
                 None,
             )
-            if server is None or not self.config.policy.allows_server(server.name, server.normalized_name):
+            if server is None:
                 continue
             entries.append(CatalogEntry(
                 f"mcp:server-error:{server.normalized_name}",
@@ -725,14 +797,9 @@ class MCPHost:
             grouped_tools.setdefault(public, []).append((remote, safe_raw, component))
         collision_entries: list[CatalogEntry] = []
         for public, candidates in grouped_tools.items():
-            if any(fnmatch.fnmatchcase(public, rule) for rule in self.config.policy.tool_deny):
-                continue
             if len(candidates) == 1:
                 remote, safe_raw, _component = candidates[0]
-                if (
-                    self.config.allows_tool(public)
-                    and not self._public_name_reserved(public)
-                ):
+                if not self._public_name_reserved(public):
                     replacement[public] = (server_name, remote, safe_raw)
                 continue
             self._event(
@@ -749,10 +816,7 @@ class MCPHost:
                 disambiguated = _collision_public_name(
                     server.normalized_name, component, remote, occurrence
                 )
-                if (
-                    not self.config.allows_tool(disambiguated)
-                    or self._public_name_reserved(disambiguated)
-                ):
+                if self._public_name_reserved(disambiguated):
                     continue
                 replacement[disambiguated] = (server_name, remote, safe_raw)
                 exposed.append((str(safe_raw["name"]), disambiguated))
@@ -821,10 +885,7 @@ class MCPHost:
                         ):
                             break
                         occurrence += 1
-                    if (
-                        not self.config.allows_tool(alias)
-                        or self._public_name_reserved(alias)
-                    ):
+                    if self._public_name_reserved(alias):
                         continue
                     self.remote_tools[alias] = (server_name, remote, raw)
                     exposed.append((server_name, str(raw["name"]), alias))
@@ -837,14 +898,12 @@ class MCPHost:
                     f'{server}/{remote} as mcp:{alias}'
                     for server, remote, alias in exposed
                 )
-                if not mappings:
-                    mappings = 'no disambiguated ID is allowed by current tool policy'
+                said = (f'use disambiguated IDs {mappings}.' if mappings
+                        else 'a native tool holds every disambiguated name, so none is loadable.')
                 cross_server_collisions.append(CatalogEntry(
                     f"mcp:collision:cross:{digest}",
                     public,
-                    (
-                        f'MCP tools from multiple servers collide as {public}; use disambiguated IDs {mappings}.'
-                    ),
+                    f'MCP tools from multiple servers collide as {public}; {said}',
                     "mcp",
                     "mcp",
                     loadable=False,
@@ -873,8 +932,7 @@ class MCPHost:
         if self._closed:
             return None
         name = item_id.removeprefix("mcp:")
-        if (not self.config.allows_tool(name) or self._public_name_reserved(name)
-                or not self._admitted(name, reach)):
+        if self._public_name_reserved(name) or not self._admitted(name, reach):
             return None
         if name in dict(self.control_tools()) or name in self.remote_tools:
             return [name]
@@ -888,8 +946,7 @@ class MCPHost:
             return ()
         available = {
             name for name in set(dict(self.control_tools())) | set(self.remote_tools)
-            if self.config.allows_tool(name) and not self._public_name_reserved(name)
-            and self._admitted(name, reach)
+            if not self._public_name_reserved(name) and self._admitted(name, reach)
         }
         return tuple(self._make_tool(name, reach) for name in sorted(set(loaded) & available))
 
@@ -903,8 +960,7 @@ class MCPHost:
 
             async def call(**kwargs: Any) -> ToolResult:
                 current = self.remote_tools.get(name)
-                if (self._closed or current is None or not self.config.allows_tool(name)
-                        or not self._admitted(name, reach)):
+                if self._closed or current is None or not self._admitted(name, reach):
                     return ToolResult.text(f'ERROR: MCP tool {name!r} is no longer available', is_error=True)
                 server_config = next(item for item in self.config.servers if item.name == current[0])
                 try:

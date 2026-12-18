@@ -27,6 +27,7 @@ from . import (
     settings,
     snippets,
     stream_transport,
+    turn_surface,
     usage as usage_mod,
     usage_display,
 )
@@ -80,6 +81,7 @@ def _cmd_reset(arg: str, state: ReplState, cfg: Config) -> str | None:
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
     M.append_mark(cfg.session_file, "session_reset")
+    turn_surface.forget_unsaved()
     msgs.say(msgs.RESET_DONE)
     return None
 

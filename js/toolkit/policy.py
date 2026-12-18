@@ -37,9 +37,12 @@ not the list names MCP; an entry turns them off with `ban`.
 its tools, `ptyd` names the whole server and `mcp` every server and the
 controls. The most specific name decides, the tool's own, then its
 server's, then `mcp`; only when none names it does the first matching glob,
-so `*:ban` bans them too. An MCP tool is always loaded through
-tool_discovery, so `eager` and `lazy` both leave it loadable. An empty chain
-is an agent with no tools, and has none of them.
+so `*:ban` bans them too. Whether a tool the chain lets through is eager
+(on the surface from the first model call) or lazy (loaded through
+tool_discovery) is its server's `load` in MCP_SERVERS, unless the tool's own
+entry, its server's, or a glob over that server's tools alone says `eager`
+or `lazy` (`McpReach.mode`); `mcp` and broader globs only ban or let
+through. An empty chain is an agent with no tools, and has none of them.
 """
 
 from __future__ import annotations
@@ -308,6 +311,13 @@ def _may_match(pattern: str, heads: Sequence[str]) -> bool:
     return any(head.startswith(start) or start.startswith(head) for start in heads)
 
 
+def _confined(pattern: str, heads: Sequence[str]) -> bool:
+    """Whether glob ``pattern`` can match only tool names starting with one
+    of ``heads``: what comes before its first wildcard starts with one."""
+    head = pattern[:min(pattern.find(ch) for ch in _GLOB_CHARS if ch in pattern)]
+    return any(head.startswith(start) for start in heads)
+
+
 def _covers(pattern: str, heads: Sequence[str]) -> bool:
     """Whether glob ``pattern`` matches every tool name starting with one of
     ``heads``: it ends in `*` and what comes before matches a start of one."""
@@ -370,6 +380,45 @@ class McpReach:
             return True
         return not any(r.entry.is_glob and r.entry.modifier == "ban" and _covers(r.entry.noun, heads)
                        for r in self._leaves())
+
+    def _sets_mode(self, rule: Rule, server: str) -> bool:
+        """Whether ``rule``, eager or lazy, says how ``server``'s tools load:
+        it names the tool or the server, or is a glob over that server's
+        tools alone. `mcp` and a broader glob only let a tool through."""
+        if rule.entry.is_glob:
+            return _confined(rule.entry.noun, server_heads(server))
+        return rule.entry.noun != MCP
+
+    def mode(self, name: str, server: str, default: str) -> str:
+        """`eager`, `lazy` or `ban`: how MCP tool ``name`` of ``server``
+        reaches the agent. ``default`` is the server's `load`, which holds
+        unless the deciding entry bans the tool or `_sets_mode`."""
+        if not self.rules:
+            return "ban"
+        rule = self.rule_for(name, server)
+        if rule is None:
+            return default
+        if rule.entry.modifier == "ban":
+            return "ban"
+        return rule.entry.modifier if self._sets_mode(rule, server.lower()) else default
+
+    def eager_server(self, server: str, default: str) -> bool:
+        """Whether a tool of ``server``, whose `load` is ``default``, can be
+        eager for the agent, which is whether js connects to it as the run
+        starts: an entry makes one of its tools or the server eager, or
+        the server's own entry leaves its `load` as it is."""
+        if not self.reaches(server):
+            return False
+        server = server.lower()
+        heads = server_heads(server)
+        if any(r.entry.modifier == "eager" and self._sets_mode(r, server)
+               and (r.entry.noun.startswith(heads) if not r.entry.is_glob else True)
+               for r in self._leaves()):
+            return True
+        group = self.rule_for("", server)
+        if group is not None and group.entry.noun == server:
+            return group.entry.modifier == "eager"
+        return default == "eager"
 
 
 def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule], agent_id: str | None = None) -> None:

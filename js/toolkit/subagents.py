@@ -355,7 +355,7 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_lat
         debug_log=config.events_log(session_file, agent) if debug_enabled else None,
         prompts_dir=paths.agent_dirs(agent, P.config_roots(parent_cfg)),
         # --no-mcp is the whole run's: no subagent of it has a server either.
-        mcp=None if current().no_mcp else resolve_mcp(parent_cfg.settings, agent),
+        mcp=None if current().no_mcp else resolve_mcp(parent_cfg.settings),
     )
 
 

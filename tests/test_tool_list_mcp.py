@@ -10,7 +10,7 @@ import json
 import pytest
 
 from js.mcp.host import MCPHost
-from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+from js.mcp_config import MCPConfiguration, MCPServer
 from js.toolkit import discovery
 from js.toolkit.registry import build_default_registry
 
@@ -48,7 +48,7 @@ SERVERS = (MCPServer("ptyd", "ptyd", "stdio", command="fake"), MCPServer("cua", 
 
 def host() -> MCPHost:
     Client.started = []
-    return MCPHost(MCPConfiguration(SERVERS, MCPPolicy()), client_factory=Client)
+    return MCPHost(MCPConfiguration(SERVERS), client_factory=Client)
 
 
 def surface_for(entries, tmp_path, mcp_host):

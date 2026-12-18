@@ -7,11 +7,11 @@ from test_mcp_runtime import FakeClient
 
 from js.mcp.client import MCPClientError
 from js.mcp.host import MCPHost
-from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+from js.mcp_config import MCPConfiguration, MCPServer
 
 
 def configuration():
-    return MCPConfiguration((MCPServer("fixture", "fixture", "stdio", command="fixture"),), MCPPolicy())
+    return MCPConfiguration((MCPServer("fixture", "fixture", "stdio", command="fixture"),))
 
 
 @pytest.mark.parametrize("operation", ["discover", "refresh", "before_model_call", "ensure_server"])

@@ -187,13 +187,9 @@ def _coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
             return None, msgs.EXPECTED_BOUND.said(bound=bound.text(integer=False))
         return number, None
     if kind in ("json", "map"):
-        if spec.key in {"MCP_SERVERS", "MCP_AGENT_POLICY"}:
+        if spec.key == "MCP_SERVERS":
             try:
-                value = (
-                    mcp_config.parse_servers_json(raw)
-                    if spec.key == "MCP_SERVERS"
-                    else mcp_config.parse_agents_json(raw)
-                )
+                value = mcp_config.parse_servers_json(raw)
             except mcp_config.MCPConfigError as exc:
                 return None, str(exc)
         else:

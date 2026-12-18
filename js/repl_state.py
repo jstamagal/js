@@ -85,6 +85,9 @@ class ReplState:
     rc_baseline: dict | None = None
     repl_assembly: ReplAssembly | None = None
     mcp_host: MCPHost | None = None
+    # Set once the eager MCP servers the REPL connects as it starts are up
+    # (`repl_agent_commands.connect_eager_mcp`); None when it connects none.
+    mcp_eager_ready: threading.Event | None = None
     keymap: Keymap | None = None
     # --debug-file: the request trace goes here too, beside the autolog.
     debug_file: Path | None = None

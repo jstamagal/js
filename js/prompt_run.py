@@ -241,7 +241,7 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
             settings = dict(cfg.settings)
             settings["MCP_SERVERS"] = {**(settings.get("MCP_SERVERS") or {}),
                                        **inputs.client.mcp_servers}
-            cfg = replace(cfg, mcp=mcp_config.resolve(settings, cfg.agent_id))
+            cfg = replace(cfg, mcp=mcp_config.resolve(settings))
     except ValueError as e:
         msgs.warn(msgs.FAILED, error=e)
         return 2

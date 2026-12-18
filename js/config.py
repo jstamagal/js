@@ -666,7 +666,7 @@ def from_env(
     runtime_debug = bool(_settings.knob(js_root_settings, "DEBUG_LOG"))
 
     options = current()
-    mcp = None if options.skips_mcp else mcp_config.resolve(js_root_settings, agent_id)
+    mcp = None if options.skips_mcp else mcp_config.resolve(js_root_settings)
 
     # Sessions are filed by the project js started in; what belongs to the
     # agent across directories (its latest session) is in its cache directory,

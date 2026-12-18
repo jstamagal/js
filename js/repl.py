@@ -16,6 +16,7 @@ import json
 import os
 import shlex
 import sys
+import threading
 import time
 import weakref
 from concurrent.futures import ThreadPoolExecutor
@@ -59,6 +60,7 @@ from . import (
     prompt_commands,
     prompt_history,
     providers,
+    repl_agent_commands,
     repl_benchmark,
     repl_commands,
     repl_session_commands,
@@ -1048,8 +1050,11 @@ class Repl:
             message = {"role": "user", "content": text + "\n" + content}
             queue.put_nowait(message)
 
+        eager_mcp = None
         if mcp_host is not None:
             mcp_host.channel_sink = channel_message
+            state.mcp_eager_ready = threading.Event()
+            eager_mcp = loop.create_task(repl_agent_commands.connect_eager_mcp(state, cfg))
         if prompt_spec.exchanges and not state.messages:
             # Runs inside the screen, as the first turn, so its output streams into
             # the scrollback instead of being drawn after the fact.
@@ -1301,6 +1306,10 @@ class Repl:
             consumer.cancel()
             with contextlib.suppress(asyncio.CancelledError, snippets.SnippetError):
                 await consumer
+            if eager_mcp is not None:
+                eager_mcp.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await eager_mcp
             for job in sup.jobs():  # backstop: cancel any straggler
                 job.task.cancel()
             repl_state.emit_session_event(state, telemetry, cfg, "session_end")

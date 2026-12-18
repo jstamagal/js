@@ -72,7 +72,7 @@ class ToolRegistry:
     arg_bans: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     public_aliases: dict[str, str] = field(default_factory=dict)
     # What the chain `select` applied says of the MCP tools (what it bans);
-    # None when no chain was applied, which leaves them to MCP_AGENT_POLICY alone.
+    # None when no chain was applied, which leaves every server's tools to its `load`.
     mcp: policy.McpReach | None = None
     # The tools the model's MODEL_POLICY bans, and that model (`runnable`).
     model_bans: frozenset[str] = frozenset()
@@ -318,7 +318,27 @@ class _SurfaceReach:
         surface = self._surface
         chain = surface.allowed.mcp
         return (chain is None or chain.reaches(server)
-                or any(name.startswith(policy.server_heads(server)) for name in surface.operator_lazy))
+                or any(name.startswith(policy.server_heads(server))
+                       for name in (*surface.operator_lazy, *surface.operator_add)))
+
+    def mode(self, name: str, server: str, default: str) -> str:
+        """`policy.McpReach.mode`, with the operator's change over it."""
+        surface = self._surface
+        if name in surface.operator_remove:
+            return "ban"
+        if name in surface.operator_lazy:
+            return "lazy"
+        if name in surface.operator_add:
+            return "eager"
+        chain = surface.allowed.mcp
+        return default if chain is None else chain.mode(name, server, default)
+
+    def eager_server(self, server: str, default: str) -> bool:
+        """`policy.McpReach.eager_server`, with the operator's change over it."""
+        surface = self._surface
+        chain = surface.allowed.mcp
+        return (any(name.startswith(policy.server_heads(server)) for name in surface.operator_add)
+                or (default == "eager" if chain is None else chain.eager_server(server, default)))
 
 
 class TurnToolSurface:
@@ -409,7 +429,8 @@ class TurnToolSurface:
             if tool.name in self._loaded and tool.name not in eager_names
         )
         host = self.mcp_host
-        mcp_tools = host.tools(self._mcp_loaded, self._reach) if host is not None else ()
+        mcp_tools = (host.tools(self._mcp_loaded | host.eager_names(self._reach), self._reach)
+                     if host is not None else ())
         include_discovery = bool(lazy or self._skills or host is not None)
         natural = eager + loaded + tuple(mcp_tools) + ((self._discovery,) if include_discovery else ())
         if not self.operator_add and not self.operator_remove:
@@ -724,6 +745,30 @@ class TurnToolSurface:
             # The host has already applied source aliases and MCP query scoping.
             return discovery.catalog_result(self._alias_mcp_catalog(entries), query, self._loaded_ids, offset)
         return self.discover(query=query, kind=kind, source=source, load=load, offset=offset)
+
+    async def connect_eager(self, *, say: bool = True) -> tuple[tuple[str, str], ...]:
+        """Connect the MCP servers whose tools are eager for this surface,
+        so they are on it from the first model call; the ones that are
+        down, with their errors, as `MCPHost.connect_eager` says them."""
+        host = self.mcp_host
+        return await host.connect_eager(self._reach, say=say) if host is not None else ()
+
+    def mcp_loadable(self) -> list[str]:
+        """The MCP tools the host knows that the model can load through
+        tool_discovery and that are not on the surface, by canonical name."""
+        host = self.mcp_host
+        if host is None:
+            return []
+        present = {tool.name for tool in self.tools}
+        return [name for name in host.remote_tools
+                if name not in present and name not in self.operator_remove
+                and host.load(f"mcp:{name}", self._reach) is not None]
+
+    def mcp_server_loads(self) -> tuple[tuple[str, str, str], ...]:
+        """`MCPHost.server_loads` for this surface: each MCP server the
+        model has, eager or lazy, and its last error."""
+        host = self.mcp_host
+        return host.server_loads(self._reach) if host is not None else ()
 
     async def _connect_for_load(self, item_id: str) -> None:
         """Connect the server an MCP tool's id names, when no discovery has

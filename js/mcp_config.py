@@ -1,12 +1,13 @@
 """Parse and resolve MCP configuration without importing an MCP client.
 
-This module owns only configuration shape and policy.  Connecting to servers is a
-separate runtime concern.
+This module owns only configuration shape. Connecting to servers is a
+separate runtime concern. An `MCP_SERVERS` entry is plain JSON (`parse_servers`
+reads the mapping, not jsrc text), so it reads the same wherever the settings
+hold it.
 """
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import math
 import re
@@ -16,7 +17,7 @@ from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import messages as msgs, paths
+from . import messages as msgs
 
 _NAME_PART_RE = re.compile(r"[^a-z0-9_-]+")
 
@@ -32,13 +33,19 @@ CONTROL_TOOLS = (
 )
 
 
+# A server's `load`: its tools on every agent's surface from the first turn,
+# loadable through tool_discovery, or nowhere (never started).
+LOAD_MODES = ("eager", "lazy", "off")
+DEFAULT_LOAD = "lazy"
+
+
 class MCPConfigError(ValueError):
     """An invalid MCP setting."""
 
 
 @dataclass(frozen=True)
 class MCPServer:
-    """One immutable, enabled MCP server definition."""
+    """One immutable MCP server definition and its `load`."""
 
     name: str
     normalized_name: str
@@ -48,47 +55,16 @@ class MCPServer:
     env: Mapping[str, str] = MappingProxyType({})
     url: str | None = None
     headers: Mapping[str, str] = MappingProxyType({})
-
-
-@dataclass(frozen=True)
-class MCPPolicy:
-    """Resolved allow/deny rules for one agent.  Deny rules always win."""
-
-    server_allow: tuple[str, ...] | None = None
-    server_deny: tuple[str, ...] = ()
-    tool_allow: tuple[str, ...] | None = None
-    tool_deny: tuple[str, ...] = ()
-
-    @staticmethod
-    def _allowed(value: str, allow: tuple[str, ...] | None, deny: tuple[str, ...]) -> bool:
-        if any(fnmatch.fnmatchcase(value, pattern) for pattern in deny):
-            return False
-        return allow is None or any(fnmatch.fnmatchcase(value, pattern) for pattern in allow)
-
-    def allows_server(self, *names: str) -> bool:
-        """Whether a server is permitted, given every name it goes by (the
-        configured name and its normalized form). A deny on ANY name wins;
-        otherwise an allow list must match at least one name."""
-        if any(fnmatch.fnmatchcase(name, pattern) for name in names for pattern in self.server_deny):
-            return False
-        allow = self.server_allow
-        return allow is None or any(fnmatch.fnmatchcase(name, pattern) for name in names for pattern in allow)
-
-    def allows_tool(self, namespaced_tool_name: str) -> bool:
-        """Return whether a model-facing ``server__tool`` name is permitted."""
-        return self._allowed(namespaced_tool_name, self.tool_allow, self.tool_deny)
+    load: str = DEFAULT_LOAD
 
 
 @dataclass(frozen=True)
 class MCPConfiguration:
-    """MCP servers and the deterministic policy for the active agent."""
+    """The MCP servers that are on, and MCP_TIMEOUT. Which of them an agent
+    has, and how, is its tool list's say (`js.toolkit.policy.McpReach`)."""
 
     servers: tuple[MCPServer, ...]
-    policy: MCPPolicy
     request_timeout_s: float | None = None  # MCP_TIMEOUT; None = its js/jsrc value
-
-    def allows_tool(self, namespaced_tool_name: str) -> bool:
-        return self.policy.allows_tool(namespaced_tool_name)
 
 
 def normalize_server_name(name: str) -> str:
@@ -131,11 +107,11 @@ def _string_list(value: Any, field: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def parse_servers(value: Mapping[str, Any]) -> tuple[tuple[MCPServer, bool], ...]:
-    """Validate server definitions, retaining enabled state for policy resolution."""
+def parse_servers(value: Mapping[str, Any]) -> tuple[MCPServer, ...]:
+    """Validate server definitions, each with its `load`, off ones included."""
     if not isinstance(value, Mapping):
         raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVERS_MUST_BE_A_JSON_OBJECT.format())
-    servers: list[tuple[MCPServer, bool]] = []
+    servers: list[MCPServer] = []
     normalized: dict[str, str] = {}
     for name, entry in value.items():
         if not isinstance(name, str) or not name.strip():
@@ -151,12 +127,14 @@ def parse_servers(value: Mapping[str, Any]) -> tuple[tuple[MCPServer, bool], ...
         normalized[normalized_name] = name
         if not isinstance(entry, dict):
             raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_MUST_BE_AN_OBJECT.format(name=name))
-        unknown = set(entry) - {"enabled", "command", "args", "env", "url", "headers"}
+        if "enabled" in entry:
+            raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_ENABLED_IS_LOAD.format(name=name))
+        unknown = set(entry) - {"load", "command", "args", "env", "url", "headers"}
         if unknown:
             raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_HAS_UNKNOWN_FIELD.format(name=name, value=sorted(unknown)[0]))
-        enabled = entry.get("enabled", True)
-        if not isinstance(enabled, bool):
-            raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_ENABLED_MUST_BE_A_BOOLEAN.format(name=name))
+        load = entry.get("load", DEFAULT_LOAD)
+        if load not in LOAD_MODES:
+            raise MCPConfigError(msgs.MCP_CONFIG_MCP_SERVER_LOAD_MUST_BE.format(name=name))
         has_command = "command" in entry
         has_url = "url" in entry
         if has_command == has_url:
@@ -176,6 +154,7 @@ def parse_servers(value: Mapping[str, Any]) -> tuple[tuple[MCPServer, bool], ...
                 command=command,
                 args=args,
                 env=env,
+                load=load,
             )
         else:
             url = entry["url"]
@@ -198,8 +177,9 @@ def parse_servers(value: Mapping[str, Any]) -> tuple[tuple[MCPServer, bool], ...
                 transport="streamable-http",
                 url=url,
                 headers=headers,
+                load=load,
             )
-        servers.append((server, enabled))
+        servers.append(server)
     return tuple(servers)
 
 
@@ -209,76 +189,11 @@ def parse_servers_json(raw: str) -> dict[str, Any]:
     return value
 
 
-def _policy_patterns(section: Mapping[str, Any], field: str) -> tuple[str, ...] | None:
-    if "allow" not in section:
-        return None
-    return _string_list(section["allow"], field)
-
-
-def parse_agents(value: Mapping[str, Any]) -> Mapping[str, MCPPolicy]:
-    if not isinstance(value, Mapping):
-        raise MCPConfigError(msgs.MCP_CONFIG_MCP_AGENT_POLICY_MUST_BE_A_JSON.format())
-    result: dict[str, MCPPolicy] = {}
-    for agent_id, entry in value.items():
-        try:
-            paths.validate_agent_id(agent_id)
-        except ValueError as exc:
-            raise MCPConfigError(str(exc)) from exc
-        if not isinstance(entry, dict):
-            raise MCPConfigError(msgs.MCP_CONFIG_MCP_AGENT_POLICY_MUST_BE_AN_OBJECT.format(agent_id=agent_id))
-        unknown = set(entry) - {"servers", "tools"}
-        if unknown:
-            raise MCPConfigError(msgs.MCP_CONFIG_MCP_AGENT_HAS_UNKNOWN_FIELD.format(agent_id=agent_id, value=sorted(unknown)[0]))
-        sections: dict[str, dict[str, Any]] = {}
-        for section in ("servers", "tools"):
-            section_value = entry.get(section, {})
-            if not isinstance(section_value, dict):
-                raise MCPConfigError(msgs.MCP_CONFIG_MCP_AGENT_MUST_BE_AN_OBJECT.format(agent_id=agent_id, section=section))
-            section_unknown = set(section_value) - {"allow", "deny"}
-            if section_unknown:
-                raise MCPConfigError(
-                    msgs.MCP_CONFIG_MCP_AGENT_HAS_UNKNOWN_FIELD_226.format(agent_id=agent_id, section=section, value=sorted(section_unknown)[0])
-                )
-            sections[section] = section_value
-        result[agent_id] = MCPPolicy(
-            server_allow=_policy_patterns(
-                sections["servers"], f"mcp agent {agent_id!r}.servers.allow"
-            ),
-            server_deny=_string_list(
-                sections["servers"].get("deny", []), f"mcp agent {agent_id!r}.servers.deny"
-            ),
-            tool_allow=_policy_patterns(
-                sections["tools"], f"mcp agent {agent_id!r}.tools.allow"
-            ),
-            tool_deny=_string_list(
-                sections["tools"].get("deny", []), f"mcp agent {agent_id!r}.tools.deny"
-            ),
-        )
-    return MappingProxyType(result)
-
-
-def parse_agents_json(raw: str) -> dict[str, Any]:
-    value = _json_object(raw, "MCP_AGENT_POLICY")
-    parse_agents(value)
-    return value
-
-
-def resolve(settings: Mapping[str, Any], agent_id: str) -> MCPConfiguration:
-    """Resolve enabled servers and active-agent policy from merged settings."""
-    parsed_servers = parse_servers(settings.get("MCP_SERVERS") or {})
-    policies = parse_agents(settings.get("MCP_AGENT_POLICY") or {})
-    policy = policies.get(agent_id, MCPPolicy())
-    enabled = tuple(
-        server
-        for server, is_enabled in parsed_servers
-        if is_enabled and policy.allows_server(server.name, server.normalized_name)
-    )
-    timeout = settings.get("MCP_TIMEOUT")
-    return MCPConfiguration(
-        servers=enabled,
-        policy=policy,
-        request_timeout_s=_request_timeout(timeout),
-    )
+def resolve(settings: Mapping[str, Any]) -> MCPConfiguration:
+    """The servers that are on, from merged settings. A server whose `load`
+    is off is not in it: nothing starts it."""
+    servers = tuple(server for server in parse_servers(settings.get("MCP_SERVERS") or {}) if server.load != "off")
+    return MCPConfiguration(servers=servers, request_timeout_s=_request_timeout(settings.get("MCP_TIMEOUT")))
 
 
 def _request_timeout(value: Any) -> float | None:

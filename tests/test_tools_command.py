@@ -457,6 +457,33 @@ def surface_of(chat):
     return repl_agent_commands._next_surface(chat.state, chat.cfg)[0]
 
 
+def test_tools_lists_an_eager_server_s_tools_and_its_load(chat, monkeypatch):
+    """A session host whose ptyd is eager, connected as the REPL starts."""
+    import asyncio
+    import copy
+
+    from test_mcp_load_modes import host
+
+    # The start installs the turn's settings on the stock context: a copy here.
+    monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", copy.copy(runtime.T.STOCK_CONTEXT))
+    chat.state.mcp_host = host(ptyd="eager")
+    asyncio.run(repl_agent_commands.connect_eager_mcp(chat.state, chat.cfg))
+
+    said = chat.run("/tools")
+    assert {"ptyd__term_start", "ptyd__term_stop"} <= names_of(said, msgs.TOOLS_NOW)
+    assert [fields["servers"] for message, fields in said if message is msgs.TOOLS_MCP_SERVERS] == [
+        "ptyd eager, cua lazy"]
+
+    # Made lazy by the operator, its tools are loadable, not gone.
+    said = chat.run("/tools session ptyd:lazy")
+    assert names_of(said, msgs.TOOLS_LAZY) == {"ptyd__term_start", "ptyd__term_stop"}
+    assert not [message for message, _fields in said if message is msgs.TOOLS_REMOVED]
+    said = chat.run("/tools")
+    assert not {"ptyd__term_start", "ptyd__term_stop"} & names_of(said, msgs.TOOLS_NOW)
+    assert [fields["servers"] for message, fields in said if message is msgs.TOOLS_MCP_SERVERS] == [
+        "ptyd lazy, cua lazy"]
+
+
 def test_the_agents_list_leaves_mcp_to_the_model_until_the_operator_bans_it(mcp_chat):
     surface = surface_of(mcp_chat)
     assert surface.mcp_host is not None

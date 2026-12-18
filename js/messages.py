@@ -1429,6 +1429,7 @@ NO_SUCH_AGENT = Message(
 RUN_LINE = Message("run  {fields}")
 CALL_STATS = Message("{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok  {tps:.1f} tok/s{ttft}{cache}")
 RETRY_BUDGET_EXHAUSTED = Message("Turn stopped: the model call failed on every retry.")
+MCP_EAGER_SERVER_DOWN = Message("MCP server {server!r} is eager but did not start, so its tools are not on the surface: {error}")
 MAX_ITERATIONS = Message("Turn stopped at TURN_ROUNDS_MAX, {limit} model calls; the next message picks up from there.")
 RESPONSE_INCOMPLETE = Message("Response incomplete: {reason}")
 MAX_OUTPUT_ESCALATED = Message("Reply hit its output cap of {before}; sending again with {after}.")
@@ -1951,6 +1952,9 @@ TOOLS_VERBS = Message(
     "/tools rules            each tool's policy state and the rule behind it", banner=False)
 TOOLS_NOW = Message("Tools: {names}")
 TOOLS_NONE = Message("The model has no tools.")
+TOOLS_MCP_SERVERS = Message("MCP servers: {servers}")
+TOOLS_MCP_SERVER = Message("{name} {load}")
+TOOLS_MCP_SERVER_DOWN = Message("{name} {load} (down; tool_discovery says why)")
 TOOLS_ADDED = Message("added: {names}")
 TOOLS_REMOVED = Message("removed: {names}")
 TOOLS_LAZY = Message("lazy, loadable through tool_discovery: {names}")
@@ -2793,7 +2797,9 @@ MCP_CONFIG_MCP_SERVER_MUST_BE_AN_OBJECT = "mcp server {name!r} must be an object
 
 MCP_CONFIG_MCP_SERVER_HAS_UNKNOWN_FIELD = "mcp server {name!r} has unknown field {value!r}"
 
-MCP_CONFIG_MCP_SERVER_ENABLED_MUST_BE_A_BOOLEAN = "mcp server {name!r}.enabled must be a boolean"
+MCP_CONFIG_MCP_SERVER_LOAD_MUST_BE = "mcp server {name!r}.load must be \"eager\", \"lazy\" or \"off\""
+
+MCP_CONFIG_MCP_SERVER_ENABLED_IS_LOAD = "mcp server {name!r} has the old on/off field, which \"load\" replaced: write \"load\": \"off\" to turn it off, \"lazy\" or \"eager\" to keep it on"
 
 MCP_CONFIG_MCP_SERVER_REQUIRES_EXACTLY_ONE_OF_COMMAND = "mcp server {name!r} requires exactly one of command or url"
 
@@ -2810,16 +2816,6 @@ MCP_CONFIG_MCP_SERVER_URL_MUST_USE_HTTP_OR = "mcp server {name!r}.url must use h
 MCP_CONFIG_MCP_SERVER_URL_MUST_NOT_CONTAIN_USERINFO = "mcp server {name!r}.url must not contain userinfo"
 
 MCP_CONFIG_MCP_SERVER_STDIO_FIELDS_REQUIRE_COMMAND = "mcp server {name!r} stdio fields require command"
-
-MCP_CONFIG_MCP_AGENT_POLICY_MUST_BE_A_JSON = "MCP_AGENT_POLICY must be a JSON object"
-
-MCP_CONFIG_MCP_AGENT_POLICY_MUST_BE_AN_OBJECT = "mcp agent {agent_id!r} policy must be an object"
-
-MCP_CONFIG_MCP_AGENT_HAS_UNKNOWN_FIELD = "mcp agent {agent_id!r} has unknown field {value!r}"
-
-MCP_CONFIG_MCP_AGENT_MUST_BE_AN_OBJECT = "mcp agent {agent_id!r}.{section} must be an object"
-
-MCP_CONFIG_MCP_AGENT_HAS_UNKNOWN_FIELD_226 = "mcp agent {agent_id!r}.{section} has unknown field {value!r}"
 
 MCP_CONFIG_MCP_TIMEOUT_MUST_BE_A_POSITIVE_NUMBER = "MCP_TIMEOUT must be a positive number, got {value!r}"
 

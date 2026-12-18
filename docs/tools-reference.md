@@ -879,9 +879,12 @@ Parameters:
   server no discovery has connected yet connects that server first.
 
 MCP server tools are model-facing as `<normalized_server>__<normalized_tool>`.
-Their full remote schemas are absent until discovery (or a `load` of one of
-them) connects the server and a `load` call loads that exact catalog id. The schema is emitted on the next
-model call, never retroactively in the batch which loaded it.
+An eager server's tools (`MCP_SERVERS` `"load": "eager"`, or named eager by
+the agent's tool list) are on the surface from the first model call and need
+no load. A lazy server's full remote schemas are absent until discovery (or a
+`load` of one of them) connects the server and a `load` call loads that exact
+catalog id. The schema is emitted on the next model call, never retroactively
+in the batch which loaded it. A server whose `load` is `off` is in no catalog.
 
 A call to a tool that is in the catalog but not loaded returns an `ERROR` that
 names the exact load call, such as `tool_discovery {"load":"native:shell"}`.

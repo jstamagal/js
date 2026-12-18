@@ -145,3 +145,30 @@ def test_a_devnull_session_is_never_read_or_written(tmp_path, monkeypatch):
     journal.on_change({"ids": ["native:shell"], "mcp_sources": []})
     assert touched == []
     assert registry.restored == []
+
+
+def test_an_unsaved_session_keeps_its_surface_in_the_process_until_a_reset(tmp_path):
+    """`js -n`: the `/tools` change and the loads last from turn to turn."""
+    from js import turn_surface
+
+    turn_surface.forget_unsaved()
+    first = _Registry({"ids": [], "mcp_sources": []})
+    journal = _journal(Path(os.devnull), first, tmp_path)
+    asyncio.run(journal.restore())
+    journal.on_change({"ids": ["native:shell"], "mcp_sources": []})
+    journal.record_operator({"add": [], "lazy": ["ptyd__term_start"], "remove": []})
+
+    later = _Registry({"ids": [], "mcp_sources": []})
+    asyncio.run(_journal(Path(os.devnull), later, tmp_path).restore())
+    [restored] = later.restored
+    assert restored["ids"] == ["native:shell"]
+    assert restored["operator"] == {"add": [], "lazy": ["ptyd__term_start"], "remove": []}
+    # Another directory's session is its own.
+    elsewhere = _Registry({"ids": [], "mcp_sources": []})
+    asyncio.run(_journal(Path(os.devnull), elsewhere, tmp_path / "other").restore())
+    assert elsewhere.restored == []
+
+    turn_surface.forget_unsaved()
+    after_reset = _Registry({"ids": [], "mcp_sources": []})
+    asyncio.run(_journal(Path(os.devnull), after_reset, tmp_path).restore())
+    assert after_reset.restored == []

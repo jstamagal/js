@@ -48,7 +48,7 @@ This is js's one grammar for a list of tools. agent.yaml `tools:`, tools.yaml ta
 - A tool name. It is matched case-insensitively against `Tool.name` and its aliases. An agent is no tool: an entry naming one matches nothing.
 - A glob containing `*`, `?` or `[`, matched with `fnmatchcase`. Quote it in YAML when it starts with `*`.
 - `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, pi_read, fs_search, the search tools, jev, skill, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
-- MCP tools need no entry: every configured server's tools are loadable through `tool_discovery` for any agent with a tool list. An entry bans them: `mcp:ban` (every server and the `mcp_*` controls), `ptyd:ban` (one server, by its normalized name), `ptyd__term_start:ban` (one tool), `ptyd__*:ban` (a glob), and `"*:ban"` too. A name that is `eager` or `lazy` lets a server or tool past a broader ban (`[mcp:ban, ptyd:lazy]`). There is no `mcp:NAME` noun; write the server or tool name itself. See [mcp.md](mcp.md).
+- MCP tools need no entry: every configured server's tools are loadable through `tool_discovery` for any agent with a tool list. An entry bans them: `mcp:ban` (every server and the `mcp_*` controls), `ptyd:ban` (one server, by its normalized name), `ptyd__term_start:ban` (one tool), `ptyd__*:ban` (a glob), and `"*:ban"` too. A name that is `eager` or `lazy` lets a server or tool past a broader ban (`[mcp:ban, ptyd:lazy]`). Whether a tool let through is eager or lazy is its server's `MCP_SERVERS` `load` (`lazy` by default; `off` servers exist nowhere), unless the tool's own entry, its server's or a glob over that server's tools says otherwise for this agent (`notebooklm:eager`, `ptyd__term_start:eager`, `ptyd:lazy`); `mcp` and broader globs leave the load alone. There is no `mcp:NAME` noun; write the server or tool name itself. See [mcp.md](mcp.md).
 - There is **no `pi:` noun** either. Name `pi_read` and the other Pi tools directly, or use `--pi`.
 
 **Resolution**
@@ -124,7 +124,7 @@ ban:
 
 ## Lazy tools and `tool_discovery`
 
-**When it is published.** `tool_discovery` is on the surface whenever any of these exist: a lazy tool, a model-invocable skill (with `skill` selected), or a configured MCP server the list does not ban. It is always last in the list. Code: `js/toolkit/discovery.py`, `registry.py` `TurnToolSurface`.
+**When it is published.** `tool_discovery` is on the surface whenever any of these exist: a lazy tool, a model-invocable skill (with `skill` selected), or a configured MCP server (eager or lazy) the list does not ban. It is always last in the list. Code: `js/toolkit/discovery.py`, `registry.py` `TurnToolSurface`.
 
 **Parameters**
 - `query`: intent words. An empty query returns a compact index (4 KiB cap) instead of a search.

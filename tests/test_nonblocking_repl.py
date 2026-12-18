@@ -16,7 +16,7 @@ from js import cli, repl
 from js.config import from_env
 from js.mcp.client import MCPClient
 from js.mcp.host import MCPHost
-from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
+from js.mcp_config import MCPConfiguration, MCPServer
 from js.memory import load_messages
 
 
@@ -85,7 +85,7 @@ def test_mcp_channel_wakes_idle_repl_and_persists_literal_content(monkeypatch, t
     monkeypatch.chdir(tmp_path)
     server = SpecServer()
     config = MCPConfiguration(
-        (MCPServer("channel", "channel", "stdio", command="unused"),), MCPPolicy()
+        (MCPServer("channel", "channel", "stdio", command="unused"),)
     )
     host = MCPHost(
         config,

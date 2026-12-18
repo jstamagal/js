@@ -651,18 +651,13 @@ def test_subagent_of_a_no_mcp_run_has_no_mcp_server(monkeypatch, tmp_path):
     assert seen["tools"] == ["read"]
 
 
-def test_subagent_reresolves_mcp_policy_and_cannot_see_parent_server(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - shell:ban\n")
-    settings = {
-        "MCP_SERVERS": {"parent-only": {"command": "never-started"}}, "MCP_AGENT_POLICY": {
-                "parent": {"servers": {"allow": ["parent-only"]}},
-                "subagents/worker": {"servers": {"deny": ["parent-only"]}},
-            },
-    }
+def test_subagent_s_own_tool_list_keeps_a_parent_server_away(monkeypatch, tmp_path):
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - shell:ban\n  - parent-only:ban\n")
+    settings = {"MCP_SERVERS": {"parent-only": {"command": "never-started", "load": "eager"}}}
 
     def from_env_stub(*, save_session: bool = True, **_kwargs):
         cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
-        cfg = replace(cfg, settings=settings, mcp=resolve_mcp(settings, "parent"))
+        cfg = replace(cfg, settings=settings, mcp=resolve_mcp(settings))
         cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
         if save_session and not cfg.session_file.exists():
             cfg.session_file.write_text("", encoding="utf-8")
@@ -687,9 +682,10 @@ def test_subagent_reresolves_mcp_policy_and_cannot_see_parent_server(monkeypatch
     actual = task(["check MCP"], agent_id="worker", context=ToolContext(cwd=tmp_path))
 
     assert "MCP_POLICY_OK" in actual
+    # The server is configured, eager even, but the worker's list bans it:
+    # nothing of it, and no tool_discovery for it, reaches the worker.
+    assert [server.name for server in seen["mcp"].servers] == ["parent-only"]
     assert seen["tools"] == []
-    assert seen["mcp"].servers == ()
-    assert seen["mcp"].policy.server_deny == ("parent-only",)
 
 
 def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp_path):
