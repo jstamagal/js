@@ -6,15 +6,39 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
 
 import pexpect
 import psutil
+import pyte
 import pytest
 from jail_probe import needs_bwrap
 
 from js import memory, session_catalog
+
+
+class Drawn:
+    """The REPL's screen as a terminal shows it. js redraws only the cells
+    that change, so a line it shows need not reach the pty as one run of
+    bytes ("offline reply" over "offline rely" writes one "p"); matching the
+    byte stream failed whenever the frame before happened to share letters."""
+
+    def __init__(self, repl, rows: int, columns: int) -> None:
+        self.repl = repl
+        self.screen = pyte.Screen(columns, rows)
+        self.stream = pyte.Stream(self.screen)
+
+    def wait(self, text: str, timeout: float = 15) -> None:
+        """Until a row drawn since the last wait shows ``text``."""
+        deadline = time.monotonic() + timeout
+        while not any(text in self.screen.display[row] for row in self.screen.dirty):
+            if time.monotonic() > deadline:
+                raise AssertionError(f"{text!r} was not drawn; the screen:\n" + "\n".join(self.screen.display))
+            with contextlib.suppress(pexpect.TIMEOUT):
+                self.stream.feed(self.repl.read_nonblocking(65536, timeout=0.2))
+        self.screen.dirty.clear()
 
 
 @pytest.mark.parametrize("jailed", [False, pytest.param(True, marks=needs_bwrap)])
@@ -95,23 +119,24 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
             env["JS_API_KEY"] = key
         with pexpect.spawn(sys.executable, argv,
                            cwd=start, env=env, encoding="utf-8", dimensions=(48, 120), timeout=15) as repl:
+            drawn = Drawn(repl, 48, 120)
             try:
                 repl.sendline("original-history")
                 assert "original-history" in prompt()
-                repl.expect_exact("offline reply")
+                drawn.wait("offline reply")
 
                 if jailed:
                     repl.sendline(f"/add {work}:rw")
-                    repl.expect_exact("is visible in the jail")
+                    drawn.wait("is visible in the jail")
                 repl.sendline(f"/cd {work}")
-                repl.expect_exact("Working directory:")
+                drawn.wait("Working directory:")
 
                 # Selecting in slot 1 moves the original chat to slot 2.
                 repl.sendline("/agent worker")
-                repl.expect_exact("the next line starts a new conversation")
+                drawn.wait("the next line starts a new conversation")
                 repl.sendline("worker-turn")
                 assert "worker-turn" in prompt()
-                repl.expect_exact("offline reply")
+                drawn.wait("offline reply")
                 repl.sendline("/agent suite")
                 first = prompt()
                 assert "CASE-ONE" in first and str(work) in first
@@ -127,10 +152,10 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 assert key not in child.environ().values()
 
                 repl.sendline("/window new agent worker")
-                repl.expect_exact("the next line starts a new conversation")
+                drawn.wait("the next line starts a new conversation")
                 repl.sendline("worker-during-suite")
                 assert "worker-during-suite" in prompt()
-                repl.expect_exact("offline reply")
+                drawn.wait("offline reply")
 
                 # The original chat can make requests while case one is blocked.
                 repl.sendline("/window 2")
@@ -138,13 +163,13 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 main = requests.get(timeout=15)
                 assert "during-suite" in main[-1]["content"]
                 assert any("original-history" in str(message["content"]) for message in main[:-1])
-                repl.expect_exact("offline reply")
+                drawn.wait("offline reply")
                 release.set()
                 second = prompt()
                 assert "CASE-TWO" in second and str(work) in second
                 assert "2-benchmark" in second
                 repl.sendline("/window 1")
-                repl.expect_exact("exited with status 0")
+                drawn.wait("exited with status 0")
 
                 # Reuse the finished slot and interrupt a second run mid-case.
                 release.clear()
@@ -158,7 +183,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                     assert private
                     stopped.suspend()
                 repl.sendcontrol("c")
-                repl.expect_exact("benchmark suite cancelled")
+                drawn.wait("benchmark suite cancelled")
                 if jailed:
                     assert not any(directory.exists() for directory in private)
                     assert list(jail_root.glob(f"{repl.pid}-*"))
@@ -168,7 +193,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 after = requests.get(timeout=15)
                 assert "after-cancel" in after[-1]["content"]
                 assert any("original-history" in str(message["content"]) for message in after[:-1])
-                repl.expect_exact("offline reply")
+                drawn.wait("offline reply")
                 repl.sendline("exit")
                 repl.expect(pexpect.EOF)
                 repl.close()
@@ -236,8 +261,9 @@ def test_a_suite_from_a_no_save_repl_saves_no_chat(tmp_path):
         try:
             with pexpect.spawn(sys.executable, ["-m", "js", "--no-save"], cwd=start, env=env,
                                encoding="utf-8", dimensions=(48, 120), timeout=15) as repl:
+                drawn = Drawn(repl, 48, 120)
                 repl.sendline("/agent suite")
-                repl.expect_exact("exited with status 0")
+                drawn.wait("exited with status 0")
                 repl.sendline("exit")
                 repl.expect(pexpect.EOF)
         finally:
