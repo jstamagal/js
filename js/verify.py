@@ -24,10 +24,10 @@ def run_verify(args: argparse.Namespace) -> int:
 
 
 def verify(agent: str | None = None) -> list[str]:
-    """Every error of the configuration: the jsrc layers, tools.yaml, each
-    agent's problems as the agent catalog finds them (`js.agent_catalog`),
-    and the reachable skills. ``agent`` checks that one agent and skips the
-    jsrc layers."""
+    """Every error of the configuration: the config layers (settings files
+    and jsrc files), tools.yaml, each agent's problems as the agent catalog
+    finds them (`js.agent_catalog`), and the reachable skills. ``agent``
+    checks that one agent and skips the config layers."""
     errors: list[str] = []
     home = paths.home()
     project = Path.cwd()
@@ -51,13 +51,13 @@ def verify(agent: str | None = None) -> list[str]:
         agent_ids = [agent]
     else:
         setup_dirs = ((home,) if paths.uses_home(project) else ()) + paths.project_dirs(project)
-        configs = {paths.defaults_dir() / 'jsrc', *(directory / 'jsrc' for directory in setup_dirs)}
+        configs = {paths.defaults_dir() / 'settings.json'}
         for directory in setup_dirs:
-            configs.update(directory.glob('jsrc.*'))
+            configs.update((directory / 'jsrc', *directory.glob('jsrc.*'), *directory.glob('settings*.json')))
         for path in sorted(configs):
             if path.is_file():
                 def validate_config(path=path):
-                    errors.extend(setting_layers.load_jsrc_files([path], settings.seed_defaults()))
+                    errors.extend(setting_layers.load_config_files([path], settings.seed_defaults()))
                 check(path, validate_config)
         agent_ids = None
 

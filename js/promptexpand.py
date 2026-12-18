@@ -305,7 +305,7 @@ def expand_prompt(
     ``variable_spans`` collects direct built-in replacements and arguments
     forwarded by a literal shell echo or printf template.
 
-    ``timeout_s`` and ``max_output_bytes`` left None take the js/jsrc values of
+    ``timeout_s`` and ``max_output_bytes`` left None take the stock values of
     INLINE_CODE_TIMEOUT and SHELL_OUTPUT_MAX.
 
     ``trace`` gets a `Directive` for each directive, in text order; its

@@ -24,13 +24,19 @@ def _out(monkeypatch, tmp_path, capsys, line: str, *argv: str) -> list[str]:
 
 def test_set_group_lists_that_group(monkeypatch, tmp_path, capsys):
     lines = _out(monkeypatch, tmp_path, capsys, "/set compaction")
-    group = [spec.key for spec in settings.REGISTRY if spec.section == "compaction"]
-    assert [line.split()[1] for line in lines] == group
+    group = [spec.key for spec in settings.in_layout_order() if spec.tab == "compaction"]
+    assert group and [line.split()[1] for line in lines] == group
+
+
+def test_set_tab_dot_section_lists_that_section(monkeypatch, tmp_path, capsys):
+    lines = _out(monkeypatch, tmp_path, capsys, "/set jail.paths")
+    named = [line.split()[1] for line in lines if len(line.split()) > 1 and line.split()[1] in settings.SPEC_BY_KEY]
+    assert named == ["JAIL_BIND", "JAIL_HIDE", "JAIL_ENV"]
 
 
 def test_set_wildcard_lists_names_that_match(monkeypatch, tmp_path, capsys):
     lines = _out(monkeypatch, tmp_path, capsys, "/set *_FILE")
-    files = [spec.key for spec in settings.REGISTRY if spec.key.endswith("_FILE")]
+    files = [spec.key for spec in settings.in_layout_order() if spec.key.endswith("_FILE")]
     assert files and [line.split()[1] for line in lines] == files
 
 

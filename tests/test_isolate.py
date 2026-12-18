@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from js import command_line, paths, prompt_commands, settings, skills
-from js.config import InvocationSources, instruction_files_for, jsrc_paths, run_settings
+from js.config import InvocationSources, config_files, instruction_files_for, run_settings
 from js.toolkit import toolbox
 
 SETUP = ["JS.md", "JS.local.md"]
@@ -37,6 +37,11 @@ def mono(tmp_path):
     return root, package
 
 
+
+def _layer(directory):
+    """A project `.js/`'s config files, lower first."""
+    return [directory / "settings.json", directory / "jsrc", directory / "settings.local.json", directory / "jsrc.local"]
+
 def test_no_marker_means_no_isolation(mono):
     _, package = mono
     assert paths.isolation(package) is None
@@ -59,8 +64,7 @@ def test_layers_below_the_border_still_stack(mono):
     root, package = mono
     _write(root / ".isolate")
     assert paths.project_dirs(package) == (root / ".js", package / ".js")
-    assert jsrc_paths(package) == [root / ".js" / "jsrc", root / ".js" / "jsrc.local",
-                                   package / ".js" / "jsrc", package / ".js" / "jsrc.local"]
+    assert config_files(package) == [*_layer(root / ".js"), *_layer(package / ".js")]
 
 
 def test_a_border_cuts_off_the_layers_above_it(mono):
@@ -93,7 +97,7 @@ def test_home_presets_are_cut_off_too(mono):
     root, package = mono
     _write(paths.global_config_file().with_name("jsrc.fast"), "set BANNER home-fast\n")
     _write(root / ".isolate")
-    assert paths.global_config_file().with_name("jsrc.fast") not in jsrc_paths(
+    assert paths.global_config_file().with_name("jsrc.fast") not in config_files(
         package, InvocationSources(presets=("fast",)))
 
 
@@ -150,7 +154,7 @@ def test_a_marker_beside_the_home_in_the_chain_borders_nothing(tmp_path):
     work = tmp_path / "work"
     (work / ".js").mkdir(parents=True)
     assert paths.isolation(work) is None
-    assert jsrc_paths(work)[0] == paths.global_config_file()
+    assert config_files(work)[:2] == paths.home_config_files()
 
 
 def test_no_isolate_ignores_every_marker(mono):
@@ -215,7 +219,7 @@ def test_a_marker_outside_a_repository_is_a_root(tmp_path):
     (work / ".js").mkdir(parents=True)
     assert paths.project_root(work) == scratch
     assert paths.project_dirs(work) == (scratch / ".js", work / ".js")
-    assert jsrc_paths(scratch)[0] == scratch / ".js" / "jsrc"
+    assert config_files(scratch)[:2] == _layer(scratch / ".js")[:2]
     assert settings.knob(run_settings(scratch), "BANNER") == "scratch"
 
 
@@ -241,7 +245,7 @@ def test_a_marker_above_the_root_cuts_the_home_but_reads_nothing_above_the_root(
     assert not paths.uses_home(acme)
     assert paths.project_dirs(acme) == (acme / ".js",)
     assert instruction_files_for(acme, SETUP, PROJECT) == ()
-    assert jsrc_paths(acme) == [acme / ".js" / "jsrc", acme / ".js" / "jsrc.local"]
+    assert config_files(acme) == _layer(acme / ".js")
 
 
 # -- tracked markers ----------------------------------------------------------
@@ -274,8 +278,10 @@ def test_an_untracked_marker_in_a_repository_is_honored(tmp_path):
 def test_save_writes_the_border_layer_under_isolation(mono):
     root, package = mono
     assert paths.save_config_file(package) == paths.global_config_file()
+    assert paths.save_settings_file(package) == paths.global_settings_file()
     _write(root / ".isolate")
     assert paths.save_config_file(package) == root / ".js" / "jsrc"
+    assert paths.save_settings_file(package) == root / ".js" / "settings.json"
 
 
 def test_markers_are_never_created(mono):

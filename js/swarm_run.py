@@ -77,7 +77,7 @@ from . import (
     standalone_hooks,
     swarm,
 )
-from .config import InvocationSources, from_env, jsrc_paths
+from .config import InvocationSources, config_files, from_env
 from .conversation import Conversation
 from .session_catalog import record_session_start
 from .toolkit import bus_tools, subagents
@@ -548,7 +548,7 @@ class Runner:
             # them: an `on tool_call` guard vets this agent's calls, and what
             # a handler prints goes to stderr, never to the event stream.
             hooks = standalone_hooks.table(
-                cfg, jsrc_paths(Path(getattr(cfg, "project_dir", None) or context.cwd)),
+                cfg, config_files(Path(getattr(cfg, "project_dir", None) or context.cwd)),
                 reported=self.reported_hooks)
             turn_kwargs = settled.turn_kwargs(suppress_output=True, trace_override=False, steer=agent.steer,
                                               event_sink=events.runtime_event, event_hooks=hooks)

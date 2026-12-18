@@ -10,7 +10,7 @@ run banner and the debug trace show.
 ## 1. Reasoning effort
 
 **Settings and inputs:**
-- `EFFORT` defaults to `medium` (`defaults/jsrc`).
+- `EFFORT` defaults to `medium` (`defaults/settings.json`).
 - `-r/--reasoning WORD`; env `JS_EFFORT`, then `JS_REASONING`; `/set EFFORT`.
 - agent.yaml `reasoning:` and `models:` profiles `reasoning:`; the login `defaults`/`model_defaults` key `EFFORT`.
 - The `task` tool's `reasoning` argument.

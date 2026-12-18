@@ -160,8 +160,8 @@ subagents.md; the parts that shape control flow:
   `SUBAGENT_WAKE` off) a call waits for its workers unless it passes
   `background=true`.
 - In a scripted `-p` agent whose next user file must see the workers'
-  output, run with `JS_SUBAGENT_WAKE=off` (or `set SUBAGENT_WAKE off` in the
-  project's `.js/jsrc`): then a plain `task` call waits, and the next file
+  output, run with `JS_SUBAGENT_WAKE=off` (or `"SUBAGENT_WAKE": false` in the
+  project's `.js/settings.json`): then a plain `task` call waits, and the next file
   expands after the workers are done.
 - Every agent in the roots is also a direct tool named after it (`foo:bar`
   becomes `foo__bar`) when that name is free of collisions, selectable in

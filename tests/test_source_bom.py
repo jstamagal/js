@@ -19,7 +19,7 @@ def test_jsrc_first_line_is_read(tmp_path, bom):
     path = tmp_path / "jsrc"
     original = _source(path, "set SHELL_WAIT 77\nset BANNER inside﻿value\n", bom)
     live = settings.seed_defaults()
-    assert setting_layers.load_jsrc_files([path], live) == []
+    assert setting_layers.load_config_files([path], live) == []
     assert live["SHELL_WAIT"] == 77
     assert live["BANNER"] == "inside﻿value"
     assert path.read_bytes() == original

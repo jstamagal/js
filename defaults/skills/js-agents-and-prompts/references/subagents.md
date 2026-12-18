@@ -242,8 +242,8 @@ job id `/jobs` shows.
 | `SUBAGENT_RESULT_SHARE` | on | split the result budget among a call's workers |
 | `WINDOW_MAX`, `WINDOW_CLOSE` | 100, ended | REPL windows |
 
-Each is also an env var (`JS_SUBAGENT_WAKE=off`), a jsrc line
-(`set SUBAGENT_WAKE off`, in the home's or a project's `.js/jsrc`) and a
+Each is also an env var (`JS_SUBAGENT_WAKE=off`), a settings.json
+key (`"SUBAGENT_WAKE": false`, in the home's or a project's `.js/settings.json`) and a
 `/set` in the REPL.
 
 ## Swarm, briefly

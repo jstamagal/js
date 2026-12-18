@@ -85,7 +85,7 @@ def test_every_display_setting_is_listed_with_its_value():
 
     plain = SGR.sub("", text)
     for spec in settings.REGISTRY:
-        if spec.group == "display":
+        if settings.is_display(spec.key):
             assert re.search(rf"\b{spec.key}\b", plain), spec.key
     assert re.search(r"\bTOOLS_PREVIEW_LINES\s+7\b", plain)
 

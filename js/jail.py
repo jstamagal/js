@@ -29,7 +29,8 @@ Under `-C`:
   paths (`confine`). Their results name the jail's /tmp and ~/.js/tmp as the
   jail shows them, not the private directory behind them (`shown`).
 - what configures the run from inside DIR is not the jailed agent's to
-  change: each setup layer js reads there (a project `.js/`, with its jsrc,
+  change: each setup layer js reads there (a project `.js/`, with its
+  settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
   (`Jail.guarded`), unless a `JAIL_BIND` or /add entry opens it.
 
@@ -576,7 +577,7 @@ class Jail:
 
     def hides(self, hide: object = None) -> list[Path]:
         """The `JAIL_HIDE` paths as the host resolves them; None is the
-        `defaults/jsrc` list. Invalid entries are skipped; `/set` refuses them."""
+        stock list. Invalid entries are skipped; `/set` refuses them."""
         out = [real_path(path) for path in self._hide_entries(hide)]
         # The same directory where another mount shows it (a home on a btrfs
         # subvolume, a bind mount elsewhere) is hidden there too.
@@ -587,7 +588,7 @@ class Jail:
         return [h for h in out if not any(other != h and _under(h, other) for other in out)]
 
     def _hide_entries(self, hide: object) -> list[Path]:
-        """The valid `JAIL_HIDE` entries as written; None is the `defaults/jsrc` list."""
+        """The valid `JAIL_HIDE` entries as written; None is the stock list."""
         out: list[Path] = []
         for item in _default_hides() if hide is None else hide or ():
             with contextlib.suppress(ValueError):
@@ -1229,7 +1230,7 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     """Put this process's tools in a jail at ``directory``. Raises JailError
     with one line when it cannot: no bwrap, a bad DIR, a failing self-test.
     The self-test builds the jail with the run's `JAIL_BIND` (``setting``) and
-    `JAIL_HIDE` (``hide``; None is the `defaults/jsrc` list), and any
+    `JAIL_HIDE` (``hide``; None is the stock list), and any
     ``added`` binds restored from a live workspace."""
     global ACTIVE
     root = real_path(Path(directory).expanduser())

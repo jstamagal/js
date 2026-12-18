@@ -1,6 +1,6 @@
 //! The js settings the picker reads, passed by js as one JSON object keyed by
 //! setting name (`--settings`). A key js leaves out takes the value
-//! `defaults/jsrc` ships.
+//! `defaults/settings.json` ships.
 
 use serde_json::Value;
 

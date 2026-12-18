@@ -1,12 +1,12 @@
 """`js init`, `js init --full` and `js init agent NAME`: scaffolding.
 
 Run in the js home, in the directory holding it as `.js`, or with --home
-naming it, `js init` makes the home's directories and an empty jsrc
+naming it, `js init` makes the home's directories, a settings.json and an empty jsrc
 (`js.init_home`), with `-b` starting over and `-a` starting over with a
 tarball of the old home. Anywhere else it makes the
 current directory a js project: a git repository when it
 is not inside one, and a `.js/` laid out like the home for the parts a project
-has: an empty `jsrc`, the `etc/agents/`, `etc/commands/`, `lib/skills/` and
+has: a `settings.json` holding only its comment, an empty `jsrc`, the `etc/agents/`, `etc/commands/`, `lib/skills/` and
 `bin/` directories, each kept in git by a `.gitkeep`, and the links
 `agents -> etc/agents` and `skills -> lib/skills`. `--full` adds a README.md, a LICENSE and a .gitignore.
 `js init agent NAME` creates an agent with an agent.yaml and an empty
@@ -33,10 +33,10 @@ from string import Template
 
 import yaml
 
-from . import agent_files, init_home, messages as msgs, paths, persona
+from . import agent_files, init_home, messages as msgs, paths, persona, settings_file
 from .toolkit import policy
 
-# The directories of a project `.js/`, beside its jsrc.
+# The directories of a project `.js/`, beside its settings.json and jsrc.
 PROJECT_DIRS = tuple(str(rel) for rel in (paths.AGENTS_REL, paths.COMMANDS_REL, paths.SKILLS_REL, paths.BIN_REL))
 _KEEP = ".gitkeep"
 
@@ -235,6 +235,7 @@ def _skeleton(report: _Report) -> None:
         report.kept.append(".js")
         return
     inner = _Report(layer)
+    inner.file(settings_file.FILE_NAME, settings_file.new_file_text())
     inner.file("jsrc", "")
     for name in PROJECT_DIRS:
         (layer / name).parent.mkdir(parents=True, exist_ok=True)

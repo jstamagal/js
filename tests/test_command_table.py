@@ -3,6 +3,7 @@ it, and a jsrc may hold any command line."""
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -17,7 +18,7 @@ from repl_driver import (
 )
 
 from js import cli, paths, repl, repl_commands, setting_layers, settings
-from js.config import from_env, jsrc_paths
+from js.config import config_files, from_env
 from js.memory import append_message
 from js.repl_state import Command, ReplAssembly
 
@@ -52,7 +53,7 @@ def _launch(cwd):
     os.chdir(cwd)
     cfg = from_env()
     state, _spec = repl_state(cfg)
-    errors = repl_commands.run_rc_commands(state, cfg, jsrc_paths(Path(cfg.project_dir or cwd)))
+    errors = repl_commands.run_rc_commands(state, cfg, config_files(Path(cfg.project_dir or cwd)))
     return cfg, state, errors
 
 
@@ -82,14 +83,17 @@ def test_save_then_restart_brings_back_handlers_and_aliases(monkeypatch, tmp_pat
     assert state.aliases == {"ca": "compact-auto $*"}
 
 
-def test_save_keeps_the_jsrc_and_writes_only_what_changed(monkeypatch, tmp_path):
+def test_save_keeps_the_settings_file_and_writes_only_what_changed(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    jsrc = paths.global_config_file()
-    jsrc.parent.mkdir(parents=True, exist_ok=True)
-    jsrc.write_text("# old\nset READ_LINES_MAX 33\n", encoding="utf-8")
+    saved = paths.global_settings_file()
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text('{"_comment": "old", "tools": {"files": {"READ_LINES_MAX": 33}}}\n', encoding="utf-8")
     _run(monkeypatch, ["/set COMPACTION_AUTO off", "/save"])
 
-    assert jsrc.read_text(encoding="utf-8") == "# old\nset READ_LINES_MAX 33\nset COMPACTION_AUTO off\n"
+    written = json.loads(saved.read_text(encoding="utf-8"))
+    assert written["_comment"] == "old"
+    assert written["tools"] == {"files": {"READ_LINES_MAX": 33}}
+    assert written["compaction"]["when"]["COMPACTION_AUTO"] is False
 
 
 def test_jsrc_model_and_provider_lines_take_effect(monkeypatch, tmp_path):

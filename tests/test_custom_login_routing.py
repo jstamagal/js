@@ -727,7 +727,7 @@ def test_after_a_model_switch_set_and_save_see_the_values_the_turn_uses(monkeypa
     assert "model" in shown
 
 
-def test_save_leaves_a_models_login_defaults_out_of_jsrc(monkeypatch, tmp_path):
+def test_save_leaves_a_models_login_defaults_out_of_the_settings_file(monkeypatch, tmp_path):
     from js import paths
 
     _isolate_config(monkeypatch, tmp_path)
@@ -738,7 +738,7 @@ def test_save_leaves_a_models_login_defaults_out_of_jsrc(monkeypatch, tmp_path):
 
     run_async(monkeypatch, cfg, ["go", "/save"], wait=True, model="testes/b")
     assert turns[0].cfg.model_context_window == 32768
-    assert "32768" not in paths.global_config_file().read_text()
+    assert "32768" not in paths.global_settings_file().read_text()
 
     monkeypatch.setenv("JS_MODEL", "testes/c")
     fresh = from_env(cwd=tmp_path, save_session=False)

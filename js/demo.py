@@ -920,7 +920,7 @@ def draw_colours(stage: Stage) -> None:
             stage.drawn["colours"].add(name)
         stage.write(fset.to_ansi(runs).rstrip() + "\n")
     stage.section(msgs.DEMO_SETTINGS)
-    listing = setcmd.show_lines_effective(stage.settings, None, "display", columns=stage.width())
+    listing = setcmd.show_lines_effective(stage.settings, None, _settings.DISPLAY_TAB, columns=stage.width())
     for line in listing.lines:
         print(line)
 

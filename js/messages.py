@@ -452,12 +452,18 @@ USAGE = Message("Usage: {usage}")
 
 # --- Config migration --------------------------------------------------------
 
-MIGRATE_NO_LEGACY = Message("No legacy config at {path}")
 MIGRATE_TARGET_EXISTS = Message("{path} already exists. Remove it first to migrate again.")
-MIGRATE_DELETED = Message("{key}: setting deleted. Written as a comment; edit by hand.")
-MIGRATE_WROTE = Message("Wrote {path} from {legacy}. Review it, then delete {legacy}. This flag is removed in 2 releases.")
+MIGRATE_DELETED = Message("{key}: setting deleted; not carried over.")
+MIGRATE_WROTE = Message("Wrote {path} from {legacy}. Review it, then delete {legacy}.")
+MIGRATE_MOVED = Message("{path}: moved {count} to {target}. Both files as they were are in {backup}.")
+MIGRATE_LOAD_KEPT = Message("{location}: {line} stays; the settings lines of the file it loads stay there.")
+MIGRATE_WOULD_CHANGE = Message("{path}: not moved: {keys} would come out different. Both files are as they were.", banner=False)
+MIGRATE_FAILED = Message("Not migrated: {error}")
+MIGRATE_NOTHING = Message("Nothing to move: no jsrc read here holds a settings line.")
+JSRC_HAS_SETTINGS = Message("{path} holds {count}; settings belong in {target} now. `js --migrate-config` moves them there, a copy of each file kept first.")
 SAVE_FAILED = Message("Not saved: {error}")
 SAVED = Message("Saved {lines} to {path}")
+SAVE_SET_BACK = Message("{key}: saved, but {path} sets it back as js starts; edit that file.")
 SAVE_NOTHING = Message("Nothing changed this session. Nothing saved.")
 SAVED_SERVER = Message("Saved {settings} as the {model} defaults of login {provider}")
 SAVE_NO_SERVER = Message("Not saved: no saved login for {provider}. js --login adds one.")
@@ -725,6 +731,7 @@ HELP_GROUP_PROMPT = Message("At the prompt:")
 HELP_ROW = Message("  {usage} {doc}", banner=False)
 HELP_SETTING = Message("{key}", banner=False)
 HELP_SETTING_LINE = Message("    {text}", banner=False)
+HELP_SETTING_PLACE = Message("In settings.json: tab {tab}, section {section}.", banner=False)
 HELP_ALIAS = Message("Alias: {body}")
 HELP_PROMPT_COMMAND = Message("Command file {path}: {description}")
 HELP_ATTACH = Message("Attach a file or image to that turn. Quote a path with spaces.")
@@ -858,7 +865,7 @@ CMD_FSET = Message("Bare, every entry of how js looks: formats, colours, THEME, 
 CMD_SHOW = Message("Print settings as /set does without a value: every one, a group, a wildcard's matches or "
                    "one NAME, each with the value the next turn uses.")
 CMD_SAVE = Message("Write what you changed this session (settings, model, /fset, handlers, aliases) into the "
-                   "global jsrc, in place. /save server writes this model's settings into its provider's "
+                   "settings.json of your home, in place; handlers and aliases into the jsrc beside it. /save server writes this model's settings into its provider's "
                    "saved login instead.")
 CMD_LOAD = Message("Run each line of a file as a command, its $NAMEs expanded; # starts a comment line. The "
                    "first failing line stops the file. A relative path starts where js started, or in a "
@@ -1195,19 +1202,19 @@ OPT_STATS_JSON = Message("Write per-turn stats to PATH as JSON: ttft, tok/s, tur
 OPT_STATS_CSV = Message("Write per-turn stats to PATH as CSV.")
 OPT_EXTRA = Message(
     "Set a setting for this run, e.g. --extra SUBAGENT_DEPTH_MAX=3. May be repeated. "
-    "Wins over env and every jsrc.")
+    "Wins over env and every config file.")
 OPT_PRESET = Message(
-    "Layer jsrc.<name> preset files on top of the base config, in order. The last wins. "
-    "Comma-list and/or repeatable: --preset fast,debug. Looks for jsrc.<name> beside the global jsrc "
+    "Layer the settings.<name>.json and jsrc.<name> preset files on top of the base config, in order. "
+    "The last wins. Comma-list and/or repeatable: --preset fast,debug. Looks for them in the home "
     "and in project .js/. Still below env and --extra.")
-OPT_NO_LOCAL_CONFIG = Message("Ignore project .js/jsrc and .js/jsrc.local.")
+OPT_NO_LOCAL_CONFIG = Message("Ignore each project .js/ layer: its settings.json, jsrc and their .local files.")
 OPT_HOME = Message("Use DIR as the js home, holding all configuration, sessions and state; overrides JS_HOME.")
-OPT_NO_GLOBAL_CONFIG = Message("Ignore the home's jsrc and its presets.")
+OPT_NO_GLOBAL_CONFIG = Message("Ignore the home's settings.json, jsrc and its presets.")
 OPT_ISOLATE = Message("Use the nearest project .js/ as an isolation border if it is closer than any marker.")
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
 ISOLATE_TRACKED = Message("{marker} is tracked by git, so it is ignored. A .isolate belongs in your "
                           "global gitignore, not in a commit.")
-OPT_MIGRATE_CONFIG = Message("One-shot: convert a legacy config.toml to jsrc, then exit.")
+OPT_MIGRATE_CONFIG = Message("One-shot: move the settings lines of each jsrc read here into the settings.json beside it, and a legacy config.toml into ~/.js/settings.json, then exit.")
 OPT_LAST = Message("Resume the most recently used session for this agent.")
 OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used session for this agent.")
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
@@ -1247,11 +1254,11 @@ OPT_COMMIT = Message(
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
 # `js init` and `js init agent NAME`.
 INIT_DESCRIPTION = Message("Make the current directory a js project: git init outside a repository, and a .js/ "
-                           "with an empty jsrc, etc/agents/, etc/commands/, lib/skills/, bin/ and the links "
+                           "with a settings.json, an empty jsrc, etc/agents/, etc/commands/, lib/skills/, bin/ and the links "
                            "agents -> etc/agents and skills -> lib/skills. Never overwrites. "
                            "js init agent NAME makes a new agent in the home instead.")
 INIT_EPILOG = Message("In the js home, in the directory holding it as .js, or with --home naming it, js init "
-                      "makes the home's directories and an empty jsrc instead; it never runs git there and "
+                      "makes the home's directories, a settings.json and an empty jsrc instead; it never runs git there and "
                       "copies no stock files: the shipped defaults/ are read where they are, and a file put "
                       "in the home replaces the shipped one of the same name.")
 INIT_OPT_FULL = Message("For a project: also a README.md, an MIT LICENSE and a .gitignore, each only if missing.")
@@ -1293,7 +1300,7 @@ INIT_MADE_LEFT_ALONE = Message("Made {made}, left alone: {kept}. In: {directory}
 INIT_NOTHING_MADE = Message("Nothing to make, already there: {kept}. In: {directory}")
 INIT_IN_USER_HOME = Message("Not here: {directory} is your home directory, and its .js is not the js home. "
                             "Run js init there with --home naming the js home to set that up.")
-INIT_FULL_IN_HOME = Message("--full is for a project; in the js home, js init makes the home's directories and an empty jsrc.")
+INIT_FULL_IN_HOME = Message("--full is for a project; in the js home, js init makes the home's directories, a settings.json and an empty jsrc.")
 INIT_HOME_ONLY = Message("{flag} is for the js home; in a project, js init never replaces anything.")
 INIT_HOME_MADE = Message("Made {made} in {home}")
 INIT_HOME_MADE_REST_THERE = Message("Made {made}; the other {kept} of the layout were already there. In: {home}")
@@ -1395,10 +1402,10 @@ MODEL_SEARCH_NEEDS_KEY = Message("{provider} needs a key")
 MODEL_PRICE_FILTER_BAD = Message(
     "Price filter {word!r} is not <N, <=N, >N or >=N (N: dollars per million tokens, e.g. '<1.00').")
 MODEL_SEARCH_UNREACHABLE = Message("{provider} unreachable")
-PRESET_NOT_FOUND = Message("--preset {name}: no jsrc.{name}. Looked in {looked}.")
+PRESET_NOT_FOUND = Message("--preset {name}: no settings.{name}.json or jsrc.{name}. Looked in {looked}.")
 PRESET_NO_CONFIG_DIRS = Message(
-    "--preset {name}: nowhere to look for jsrc.{name}: --no-global-config, --no-local-config or an "
-    ".isolate border leaves this run reading neither the home's jsrc nor a project .js/.")
+    "--preset {name}: nowhere to look for settings.{name}.json or jsrc.{name}: --no-global-config, "
+    "--no-local-config or an .isolate border leaves this run reading neither the home nor a project .js/.")
 BINARY_MISSING = Message("{name} not in tools/bin or PATH. {user} uses it. just install provisions it.")
 
 # --- The REPL ----------------------------------------------------------------
@@ -2128,9 +2135,30 @@ KERNEL_PANEL_TITLE = Message("Kernel cell {cell}")
 KERNEL_STARTED = Message("Kernel started in {cwd}")
 KERNEL_RESTARTED = Message("Kernel restarted. Namespace cleared.")
 DEFAULTS_MISSING = Message("Stock settings file {path} is missing or unreadable, so js cannot start; restore it in the js checkout.")
-DEFAULTS_NOT_A_SET_LINE = Message("not a set line")
 DEFAULTS_BAD_LINE = Message("{location}: {error}")
-DEFAULTS_UNLISTED = Message("{path} has no line for {keys}; every registered setting needs its default there.")
+DEFAULTS_BROKEN = Message("{error}. That is the stock settings file, so js cannot start; restore it in the js checkout.")
+DEFAULTS_SHAPE = Message("{where}: the stock file holds tabs of sections of settings, and nothing else", banner=False)
+DEFAULTS_UNLISTED = Message("{path} does not hold {keys} as it should: every registered setting, and no /fset entry, has its stock value there.")
+
+# --- Settings files (js/settings_file.py) -------------------------------------
+
+SETTINGS_FILE_NOT_JSON = Message("{location}: not JSON: {error}", banner=False)
+SETTINGS_FILE_NOT_OBJECT = Message("{location}: not a JSON object of settings", banner=False)
+SETTINGS_FILE_TWICE = Message("{location}: {key} is set twice", banner=False)
+SETTINGS_FILE_BAD_VALUE = Message("{location}: {key}: {error}", banner=False)
+SETTINGS_FILE_BAD_KEY = Message("{location}: {error}", banner=False)
+SETTINGS_FILE_UNKNOWN = Message("{key} is no setting and no /fset entry", banner=False)
+SETTINGS_FILE_SPELLED = Message("{key} is spelled {name} in a settings file", banner=False)
+SETTINGS_FILE_SECTION_NOT_OBJECT = Message("{key} is a section, so its value is a JSON object", banner=False)
+SETTINGS_FILE_WANTS = Message("expected {wanted}, not {value}", banner=False)
+SETTINGS_FILE_UNREADABLE = Message("{location}: not read: {error}", banner=False)
+SETTINGS_FILE_SKIPPED = Message("{error}. None of that file's settings are in use.")
+SETTINGS_FILE_KEPT = Message("{error}. The settings stay as they were until the file is fixed.")
+SETTINGS_FILE_RELOADED = Message("{path} changed: {count}.")
+SETTINGS_FILE_RELOADED_NOTHING = Message("{path} changed; no setting did.")
+SETTINGS_FILE_PALETTE_HELP = Message("Palette slot {slot}: a #rrggbb.", banner=False)
+SETTINGS_FILE_FORMAT_HELP = Message("Format of the message {text!r}.", banner=False)
+SETTINGS_FILE_NEW_COMMENT = Message("Your js settings. Every setting, what it does and its stock value: defaults/settings.json in js, laid out the same way. A key starting with _ is a comment.", banner=False)
 
 # --- The model picker --------------------------------------------------------
 

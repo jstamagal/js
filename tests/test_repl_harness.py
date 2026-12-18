@@ -764,8 +764,7 @@ def test_provider_command_shows_current_value_when_bare(tmp_path, monkeypatch, c
 
 def test_model_command_opens_picker_and_updates_state(monkeypatch, tmp_path, capsys):
     cfg = repl_cfg(tmp_path, monkeypatch)
-    config_path = tmp_path / "config" / "jsrc"
-    monkeypatch.setattr(paths, "global_config_file", lambda: config_path)
+    config_path = paths.global_settings_file()
     turns = record_turns(monkeypatch)
 
     monkeypatch.setattr(
@@ -789,7 +788,7 @@ def test_model_command_opens_picker_and_updates_state(monkeypatch, tmp_path, cap
     assert not config_path.exists()
 
 
-def test_a_picked_model_reaches_the_jsrc_only_through_save(monkeypatch, tmp_path, capsys):
+def test_a_picked_model_reaches_the_settings_file_only_through_save(monkeypatch, tmp_path, capsys):
     from js import logins
 
     # The real picker offers logged-in providers. Its stub must establish the
@@ -802,10 +801,10 @@ def test_a_picked_model_reaches_the_jsrc_only_through_save(monkeypatch, tmp_path
         provider_api_key="sk-test",
     ))
     cfg = repl_cfg(tmp_path, monkeypatch)
-    config_path = tmp_path / "config" / "jsrc"
-    config_path.parent.mkdir(parents=True)
-    config_path.write_text("set MODEL deepseek/deepseek-v4-flash\n", encoding="utf-8")
-    monkeypatch.setattr(paths, "global_config_file", lambda: config_path)
+    config_path = paths.global_settings_file()
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    before = '{"model": {"model": {"MODEL": "deepseek/deepseek-v4-flash"}}}\n'
+    config_path.write_text(before, encoding="utf-8")
     turns = record_turns(monkeypatch)
     jsrc_after_pick: list[str] = []
 
@@ -833,8 +832,8 @@ def test_a_picked_model_reaches_the_jsrc_only_through_save(monkeypatch, tmp_path
     assert turn.cfg.provider_id == "openai"
     assert turn.cfg.provider_base_url == "https://api.openai.com/v1"
     assert turn.cfg.model == "gpt-5.5"
-    assert jsrc_after_pick == ["set MODEL deepseek/deepseek-v4-flash\n"]
-    assert config_path.read_text(encoding="utf-8") == "set MODEL openai/gpt-5.5\n"
+    assert jsrc_after_pick == [before]
+    assert json.loads(config_path.read_text(encoding="utf-8")) == {"model": {"model": {"MODEL": "openai/gpt-5.5"}}}
 
     from js.config import InvocationSources, from_env
 

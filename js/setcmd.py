@@ -55,7 +55,6 @@ def _empty_display(spec: _s.SettingSpec) -> str:
 def masks_secrets(settings: dict | None) -> bool:
     """True when ``settings``' PARANOID_MODE hides secret values."""
 
-    # The store alone: `js/jsrc` itself is applied through `apply_set`.
     return paranoid.masks(paranoid.read(_s.get_dotted(settings or {}, ("PARANOID_MODE",))))
 
 
@@ -97,17 +96,17 @@ def render_value(spec: _s.SettingSpec, value, *, masked: bool = True) -> str:
 
 
 def _set_specs() -> list[_s.SettingSpec]:
-    """Every setting `set` owns."""
-    return list(_s.REGISTRY)
+    """Every setting `set` owns, in the order of `defaults/settings.json`."""
+    return _s.in_layout_order()
 
 
 def select(name: str | None) -> tuple[list[_s.SettingSpec], bool] | None:
     """The settings `set NAME` shows, and whether NAME named one setting.
-    NAME is a setting (any case and spelling, `js.spelling`), a group
-    (`/set compaction`), or a wildcard over the names (`/set *_FILE`). No
-    NAME is every setting.
-    None when NAME matches nothing. A group or a wildcard lists only the
-    settings `set` owns."""
+    NAME is a setting (any case and spelling, `js.spelling`), a tab or a
+    section of `defaults/settings.json` (`/set compaction`, `/set jail.paths`;
+    a section by its name alone when no tab has that name), or a wildcard
+    over the names (`/set *_FILE`). No NAME is every setting.
+    None when NAME matches nothing."""
     if name is None:
         return _set_specs(), False
     spec = _s.spec_for(name)
@@ -116,20 +115,24 @@ def select(name: str | None) -> tuple[list[_s.SettingSpec], bool] | None:
     if any(char in name for char in "*?["):
         found = [spec for spec in _set_specs() if spelling.matches(name, spec.key)]
     else:
-        found = [spec for spec in _set_specs() if spec.section.lower() == name.lower()]
+        wanted = name.lower()
+        found = [spec for spec in _set_specs()
+                 if wanted in (spec.tab, f"{spec.tab}.{spec.section}")]
+        if not found:
+            found = [spec for spec in _set_specs() if spec.section == wanted]
     return (found, False) if found else None
 
 
 def show_lines(settings: dict, key: str | None = None, *, columns: int | None = None) -> CommandResult:
     """`set [NAME]`: the settings NAME selects (`select`) and their values. A
-    setting the store does not hold shows its js/jsrc value, the value that runs."""
+    setting the store does not hold shows its stock value, the value that runs."""
     return show_lines_effective(settings, None, key, columns=columns)
 
 
 # ---------------------------------------------------------------------------
 # Effective ("live") view
 #
-# `show_lines` renders the settings STORE — the values in the jsrc-derived dict.
+# `show_lines` renders the settings STORE — the values the config files set.
 # But a flag (`--model`), a saved login, and env-read sampling (JS_TEMPERATURE ...) feed
 # the next turn WITHOUT ever landing in the store, so the store lies about what
 # runs. The REPL overlays those live sources onto the display via a per-setting

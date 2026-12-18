@@ -16,7 +16,6 @@ import pytest
 from repl_driver import record_turns, run_async, within
 
 from js import (
-    jsrc_save,
     messages as msgs,
     paths,
     repl_settings_commands,
@@ -24,6 +23,7 @@ from js import (
     setcmd,
     setting_layers,
     settings,
+    settings_save,
 )
 from js.config import Config
 from js.sampling import Sampling
@@ -201,9 +201,10 @@ def _effective_store() -> dict:
 
 def test_save_round_trip_reproduces_the_values_it_is_given(tmp_path):
     store = _effective_store()
-    path = tmp_path / "jsrc"
+    path = tmp_path / "settings.json"
 
-    jsrc_save.save_settings_to_jsrc(path, store, keys=["MODEL", "PROVIDER", "BASE_URL", "API_KEY", "TEMPERATURE"])
+    settings_save.save_settings(path, path.with_name("jsrc"), store,
+                                keys=["MODEL", "PROVIDER", "BASE_URL", "API_KEY", "TEMPERATURE"])
 
     reloaded = setting_layers.collect_settings(config_paths=[path], env={})
     for key in (
@@ -228,6 +229,6 @@ def test_save_after_logout_keeps_provider_settings_cleared(tmp_path, monkeypatch
     run_async(monkeypatch, cfg, ["/logout", "/save"], live_settings=copy.deepcopy(store))
 
     assert turns == []
-    reloaded = setting_layers.collect_settings(config_paths=[paths.global_config_file()], env={})
+    reloaded = setting_layers.collect_settings(config_paths=paths.home_config_files(), env={})
 
     assert all(settings.knob(reloaded, key) is None for key in ("PROVIDER", "BASE_URL", "API_KEY"))

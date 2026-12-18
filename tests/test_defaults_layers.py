@@ -130,11 +130,11 @@ def test_help_descriptions_and_fset_follow_home_when_profiles_change(tmp_path, m
     for name in ('first', 'second'):
         own = tmp_path / name
         monkeypatch.setattr(paths, 'home', lambda own=own: own)
-        _write(own / 'etc/help/set.txt', f'TEST\n  {name}\n')
+        _write(own / 'etc/help/fset.txt', f'TEST\n  {name}\n')
         _write(own / 'etc/tool_descriptions/shell.md', name)
         _write(own / 'etc/fset', f'fset TEST {name}\n')
         _write(own / 'etc/themes/custom', f'fset 00 {name}\n')
-        assert settings.setting_help()['TEST'] == name
+        assert settings.read_help(settings.FSET_HELP_FILE)['TEST'] == name
         assert descriptions.load_description('shell') == name
         assert fset.defaults()['TEST'] == name
         assert fset.theme_entries('custom')['00'] == name

@@ -25,7 +25,7 @@ Everything goes through the command line, stdout and the exit status:
 - `--settings` is one JSON object of js settings by name:
   `SESSION_HIDDEN_KINDS`, `SESSION_SCRIPT_MODES`, `SESSION_QUICK_TURNS_MAX`,
   `SESSION_QUICK_TOOL_CALLS_MAX`, `SESSION_QUICK_REPLY_CHARACTERS_MAX`,
-  `SESSION_SORT`. A name left out takes the value `defaults/jsrc` ships; a
+  `SESSION_SORT`. A name left out takes the value `defaults/settings.json` ships; a
   `SESSION_SORT` that is none of `last started name turns` is an error.
 - `--theme` is `{"accent", "ok", "dim", "warn"}`: /fset's `COLOR_ACCENT`,
   `COLOR_OK`, `COLOR_DIM`, `COLOR_WARN` as `#rrggbb`, empty for none.

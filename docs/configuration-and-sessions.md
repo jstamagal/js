@@ -23,19 +23,22 @@ A program that imports js can build a `Config` in code instead:
 `Config(model=..., provider_id=..., provider_api_key=...)`. `model` is the one
 required argument. Every other field has a default: no session is written
 (the session file is `os.devnull`), and the per-turn settings are the
-`defaults/jsrc` values unless `settings=` holds them. No jsrc, env var or `~/.js`
-file is read.
+`defaults/settings.json` values unless `settings=` holds them. No settings file,
+jsrc, env var or `~/.js` file is read.
 
 ## Config Files And Precedence
 
-`js` reads config in this order, lowest to highest:
+Each layer has two files: `settings.json`, its settings, and `jsrc`, the
+commands js runs as it starts (`on` handlers, `alias`, `exec`, `load` and any
+other command). `js` reads them in this order, lowest to highest:
 
-1. `defaults/jsrc`, shipped in the package: the built-in defaults
-2. user `jsrc` (`~/.js/jsrc`)
+1. `defaults/settings.json`, shipped in the package: every setting at its stock value
+2. the home: `~/.js/settings.json`, then `~/.js/jsrc`
 3. each project `.js/` from the repository root down to the working
    directory (outside a repository: from the farthest `.js/` below `$HOME`
-   down): its `jsrc`, then its `jsrc.local`
-4. presets (`--preset NAME`: `~/.js/jsrc.NAME`, then each project `.js/jsrc.NAME`)
+   down): its `settings.json`, `jsrc`, `settings.local.json`, `jsrc.local`
+4. presets (`--preset NAME`: `settings.NAME.json` then `jsrc.NAME`, in the
+   home, then in each project `.js/`)
 5. env vars
 6. `--extra` CLI flags (may be repeated)
 
@@ -76,37 +79,109 @@ below it stack as usual, over stock. js only reads markers; you `touch` and
 than any marker. `--no-isolate` ignores every marker for one run. The two
 flags are mutually exclusive.
 Neither touches a file. The REPL banner names the border and what set it.
-Under isolation `/save` writes the border layer's `jsrc`, the topmost one the
-run reads. `~/.js` still holds sessions, logins, `.env`, key bindings, state
+Under isolation `/save` writes the border layer's `settings.json` (and its
+`jsrc` for `on` and `alias` lines), the topmost layer the run reads. `~/.js` still holds sessions, logins, `.env`, key bindings, state
 and logs.
 
-A `jsrc` file is a config script: each non-comment line is
-`set <key> <value>`, using the same dotted keys as the REPL. Comments start with
-`#`. `set -<key>` puts the setting back to what the layers below that file
-set: in `~/.js/jsrc` that is the `defaults/jsrc` value, in a project `.js/jsrc`
-it is what the home and the farther project layers set.
+### settings.json
 
-`defaults/jsrc` holds one line per registered setting and is where every default value
-lives. A setting it leaves unset is written `set -<key>`. If `defaults/jsrc` is
-missing, leaves out a registered setting, or holds a line that does not apply,
-js stops at startup with one line naming the file.
+A settings file is one JSON object, laid out in tabs and sections: each
+top-level key is a tab, each key of a tab a section of it, and the settings
+sit in the sections. A key starting with `_` is a comment: `_comment` says
+what a tab or section holds, `_NAME` what setting `NAME` does. Values are
+real JSON, so a list or an object is written across lines as it reads:
 
-js never writes `~/.js/jsrc` on its own; `/save` does, and `js init` in the
-home makes an empty one when the home has none. A home `jsrc` that holds only
-what the operator set lets a default changed in `defaults/jsrc` reach the box;
-a copy of `defaults/jsrc` pins every setting it holds. `js/jsrc.template` lists every setting in sections, each described
-with examples, at its stock value. `/save` writes what changed in the session
-since it started (or since the last `/save`): the settings `/set` changed, the
-model `/model` or the picker chose, the `/fset` entries changed, and `on`
-handlers and aliases added. Nothing the environment, a login or js's defaults
-put in is written. It edits the file in place: a changed setting gets its line
-uncommented or rewritten with the live value (or appended, when the file has
-no line for it), a live line for a setting back at stock is commented out, and
-every other line is left alone. No backup is made. With nothing changed, no
-file is written.
+```json
+{
+  "_comment": "Your js settings.",
+  "subagents": {
+    "_comment": "The agents a task call starts: their model, how many and how deep.",
+    "limits": {
+      "_SUBAGENT_WORKERS_MAX": "Most subagents running at once in the whole process ...",
+      "SUBAGENT_WORKERS_MAX": 16
+    }
+  },
+  "jail": {
+    "paths": {
+      "JAIL_BIND": [
+        "~/.gitconfig",
+        "~/.cache/uv:rw"
+      ]
+    }
+  },
+  "look": {
+    "theme": {
+      "THEME": "crush"
+    }
+  }
+}
+```
 
-`PROVIDER`, `BASE_URL`, and `API_KEY` are unset in
-`defaults/jsrc`. A model routes through a saved login (a `provider/model` prefix
+A setting is its registered name (`MODEL`, `MCP_SERVERS`), spelled exactly;
+its value is what the setting's type takes: a string, a number, `true` or
+`false`, a list or an object; `null` is nothing set and clears what a lower
+layer set. The `/fset` entries go in the `look` tab: `THEME`, `HOST_COLOR`,
+`CODE_STYLE`, `TURN_RULE`, `MARK_*`, `COLOR_*`, `PALETTE_nn` and a message
+format by its name. They are how js looks, so they sit with the display
+settings and the settings screen shows them there; their stock values stay
+in `defaults/fset`. js reads a setting in whichever section it sits;
+`/save` and `js --migrate-config` put one where `defaults/settings.json` has
+it, its help above it, and leave every other key, comment and section as
+they are.
+
+A file js cannot use (not JSON, a value its setting does not take, an
+unknown or misspelled name, a name set twice) is left out whole: js says
+why in one line naming the file and line, and runs on the other layers. In
+the REPL an edit of a settings file is picked up within a second: each
+setting and `/fset` entry it changed is applied as a `/set` of it would be
+(`*** ~/.js/settings.json changed: 1 setting.`, then the change), and
+nothing else moves, so a `/set` of this session on another setting stays. A
+broken edit says so in one line and the settings stay as they were until
+the file is fixed. env vars and `--extra` still win over the file.
+
+`defaults/settings.json` holds every registered setting, its help and the
+layout: the tabs, the sections and their comments, which `/set` and
+`/help set NAME` read. Do not edit it; set what you want in your own
+`settings.json`. If it is missing, broken or leaves out a registered
+setting, js stops at startup with one line naming the file.
+
+### jsrc
+
+A `jsrc` holds the commands js runs as it starts, one per line, `#` comments
+allowed. A `set NAME value` or `fset NAME value` line still works there, over
+the settings file beside it, and `set -NAME` puts the setting back to what
+the layers below that file set; but settings belong in `settings.json`. The
+REPL says so at start for a jsrc that still holds settings lines, and
+`js --migrate-config` moves them: for each jsrc a run here reads, its
+`set` and `fset` lines go into the layer's settings file (`jsrc` into
+`settings.json`, `jsrc.local` into `settings.local.json`, `jsrc.NAME` into
+`settings.NAME.json`), a commented-out `#set NAME value` is kept as the
+comment `_NAME_commented_out`, and the rest of the jsrc stays as it was.
+Both files are copied into `~/.js/var/lib/migrate/<time>/` first, and the
+layer is loaded again after the move: if anything would come out different,
+both files are put back and nothing moves. A `load` line stays, and so do
+the settings lines of the file it loads, which still run over the settings
+file. A legacy `config.toml` becomes `~/.js/settings.json` the same way.
+
+### /save
+
+js never writes a config file on its own; `/save` does, and `js init` makes
+a `settings.json` holding only its comment and an empty `jsrc` where there
+are none. A `settings.json` that holds only what the operator set lets a
+default changed in `defaults/settings.json` reach the box; a copy of it pins
+every setting it holds. `/save` writes what changed in the session since it
+started (or since the last `/save`): the settings `/set` changed, the model
+`/model` or the picker chose and the `/fset` entries changed go into
+`~/.js/settings.json` (the isolation border's under isolation); `on` handlers
+and aliases added go into that layer's `jsrc`. Nothing the environment, a
+login or js's defaults put in is written. A setting back at its stock value
+leaves the file. When that layer's jsrc still holds settings lines, `/save`
+moves them into the settings file first, as `js --migrate-config` does, so
+none of them sets a saved value back; one a `load`ed file still sets back is
+named. With nothing changed, no file is written.
+
+`PROVIDER`, `BASE_URL`, and `API_KEY` are unset (`null`) in
+`defaults/settings.json`. A model routes through a saved login (a `provider/model` prefix
 names it), through `PROVIDER`, built with the given base URL and API key, or,
 with no provider, through `BASE_URL` as an OpenAI-compatible endpoint. A model
 with none of these is refused with a not-logged-in message (`js/routing.py`,
@@ -115,10 +190,11 @@ with none of these is refused with a not-logged-in message (`js/routing.py`,
 ## Setting Reference
 
 Every setting is registered in `js/settings.py` `REGISTRY` with its type; its
-help text is its entry in `defaults/help/set.txt` and its default is its line in
-`defaults/jsrc`. `/set` with no argument lists every setting and its current value,
-`/set NAME` shows one, `/set compaction` one group and `/set *_FILE` the names
-a wildcard matches; `/help set NAME` prints a setting's help. What a setting
+default, its tab and section and its help text (its `_NAME` comment) are in
+`defaults/settings.json`. `/set` with no argument lists every setting and its
+current value in that file's order, `/set NAME` shows one, `/set compaction`
+one tab, `/set jail.paths` one section (a section's name alone works when no
+tab has that name) and `/set *_FILE` the names a wildcard matches; `/help set NAME` prints a setting's help. What a setting
 or an /fset entry can be set to is owned by `js/setting_choices.py`: the
 choices of a name that takes one of a known set (every on/off setting, the
 `*_DISPLAY` levels, `KERNEL_VERBOSITY`, `CODE_STYLE`, `THEME`, …) and the
@@ -148,7 +224,7 @@ reaches the next command; a jailed kernel or terminal session started under
 the other mode is restarted or stopped, as for a `SHELL_ENV_KEEP` change.
 
 To keep screen masking after upgrading from `PARANOID_MODE extra`, change the
-jsrc line to `set PARANOID_MODE on` or replace `JS_PARANOID_MODE=extra` with
+setting to `"PARANOID_MODE": "on"` in your `settings.json` or replace `JS_PARANOID_MODE=extra` with
 `JS_PARANOID_MODE=on` in your environment.
 
 Under `js -C DIR`, `JAIL_HIDE` paths (by default `~/.js`, `~/.ssh`, `~/.gnupg`,
@@ -170,12 +246,24 @@ Aliases that collide with an active canonical tool name are also ignored.
 
 ## MCP Servers
 
-`MCP_SERVERS` is a JSON-valued `jsrc` setting; each entry is plain JSON, read
-the same wherever the setting is held. A stdio server uses `command` and
-optional `args`/`env`:
+`MCP_SERVERS` is a JSON-valued setting, in the `mcp` tab of a
+`settings.json`; each entry is plain JSON, read the same wherever the
+setting is held. A stdio server uses `command` and optional `args`/`env`:
 
-```text
-set MCP_SERVERS {"Local Files":{"command":"python","args":["/opt/files-mcp.py"],"env":{"FILES_TOKEN":"secret"}}}
+```json
+{
+  "mcp": {
+    "servers": {
+      "MCP_SERVERS": {
+        "Local Files": {
+          "command": "python",
+          "args": ["/opt/files-mcp.py"],
+          "env": {"FILES_TOKEN": "secret"}
+        }
+      }
+    }
+  }
+}
 ```
 
 A streamable-HTTP server uses `url` and optional `headers`:
@@ -246,7 +334,7 @@ secrets in prompts or server-controlled content.
 
 ## Environment Variables
 
-Registry-backed `JS_*` variables overlay all `jsrc` files and use the same
+Registry-backed `JS_*` variables overlay all config files and use the same
 coercion as `set`. Setting `NAME` reads env var `JS_NAME` (`TOP_P` <->
 `JS_TOP_P`, `MODEL` <-> `JS_MODEL`). Three older env names are still read; the
 new name wins when both are set:
@@ -257,7 +345,7 @@ new name wins when both are set:
 | `JS_CONTEXT_WINDOW` | `JS_CONTEXT_SIZE` | `CONTEXT_SIZE` |
 | `JS_MAX_OUTPUT_TOKENS` | `JS_OUTPUT_TOKENS_MAX` | `OUTPUT_TOKENS_MAX` |
 
-Default values are the lines in `defaults/jsrc`.
+Default values are the values in `defaults/settings.json`.
 
 A provider's own env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`,
 `ANTHROPIC_API_KEY`, ...) fill its key and base URL when the login and the
@@ -265,8 +353,9 @@ settings leave them unset (`js/providers.py`). They do not stand in for a
 login, `PROVIDER` or `BASE_URL`: a model with none of them is refused.
 
 The agent a run uses is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`, default
-`defaultagent` in `defaults/jsrc`). `set DEFAULT_AGENT slim` in a `jsrc` file picks it for
-every run under that file; `JS_DEFAULT_AGENT` beats the `jsrc` files, and `--agent` or
+`defaultagent` in `defaults/settings.json`). `"DEFAULT_AGENT": "slim"` in a
+`settings.json` picks it for every run under that layer; `JS_DEFAULT_AGENT`
+beats the config files, and `--agent` or
 `--commit` beats both. `--last` and `--session-key` resolve the agent the same
 way. The agent is read once at startup: `/set DEFAULT_AGENT` in the REPL does not switch
 the running session, and `/save` carries it to later runs. `JS_SESSION` is still
@@ -333,7 +422,7 @@ js --migrate-config
 ```
 
 `--extra KEY=VALUE` sets one registered setting for one run and wins over env and
-all `jsrc` files. It may be repeated. KEY is a registered setting name (any case)
+all config files. It may be repeated. KEY is a registered setting name (any case)
 or a child of a map setting such as `EXTRA_PARAMS.organization`; any other key is
 refused with `Unknown setting`. Registered settings use the same registry
 coercion as `set` and env vars, including JSON validation for structured
@@ -354,7 +443,7 @@ In the REPL, `set [key [val]]` uses the same registry: `set` lists settings,
 (`API_KEY`).
 
 A `jsrc` file is a file of commands; a leading `/` is optional. While config
-loads, the settings layer (`setcmd.apply_config_line`) applies `set` lines and
+loads, the settings layer, after the layer's `settings.json`, (`setcmd.apply_config_line`) applies `set` lines and
 short-name lines such as `model X`, so they sit under env and `--extra` in
 precedence and apply in `-p` runs too. It follows `load` lines and applies the
 same lines from the loaded files. When the REPL starts it runs every other
@@ -369,10 +458,11 @@ are recorded on the event emission and in debug telemetry rather than raised
 through the model loop; recursive event dispatch from inside a handler is
 skipped.
 
-`--migrate-config` is a one-shot conversion for a legacy `config.toml`: it
-writes equivalent `set ...` lines to `jsrc` and exits.
+`--migrate-config` moves the settings lines of each jsrc a run here reads
+into the `settings.json` beside it, and a legacy `config.toml` into
+`~/.js/settings.json`, then exits (see [jsrc](#jsrc)).
 
-js never rewrites a `jsrc` it loads. A line that still uses an old setting
+js never rewrites a `jsrc` it loads at start. A line that still uses an old setting
 name (`model.id`, `limits.max_read_lines`) is an unknown setting at load,
 the same as `set model.id x` typed in the REPL or given with `--extra`.
 `scripts/rename-settings.py --write <file>` rewrites such a file to the new
@@ -407,7 +497,8 @@ project.
 
 ```text
 ~/.js/
-  jsrc                   # the user layer; only /save writes it, in place
+  settings.json          # the user layer's settings; only /save writes it, in place
+  jsrc                   # commands js runs as it starts: on, alias, exec, ...
   JS.md                  # always-on operator context, whatever dir js runs in
   JS.local.md
   tools.yaml
@@ -471,8 +562,8 @@ project.
   skills -> lib/skills
 ```
 
-A project's `.js/` is a layer with the same names for what it has: `jsrc`,
-`jsrc.local`, `JS.md`, `tools.yaml`, `etc/agents/`, `etc/commands/`,
+A project's `.js/` is a layer with the same names for what it has:
+`settings.json`, `settings.local.json`, `jsrc`, `jsrc.local`, `JS.md`, `tools.yaml`, `etc/agents/`, `etc/commands/`,
 `lib/skills/`, `bin/`, and the two links. It holds no `var/`, `tmp/` or
 `home/`: a project's chats are filed in the home's `var/sessions/<project>/`.
 A project `.js/` still in the shape before `etc/` and `lib/` (a real
@@ -480,7 +571,7 @@ A project `.js/` still in the shape before `etc/` and `lib/` (a real
 line on stderr at each start saying so, and js does not read those directories.
 
 Running js from the home directory makes `~/.js` the project `.js/` too; its
-`jsrc` then loads once, as the global layer.
+`settings.json` and `jsrc` then load once, as the global layer.
 
 Every start makes the skeleton: `bin/`, `etc/agents/`, `lib/skills/`,
 `var/sessions/`, `var/log/`, `var/cache/`, `var/lib/`, `tmp/`, `home/` and the

@@ -14,7 +14,7 @@ from js import config, entry, init_cli, paths, persona, settings
 from js.toolkit import policy, registry
 from js.toolkit.registry import build_default_registry
 
-_SKELETON = {".js/jsrc", *(f".js/{name}/.gitkeep" for name in init_cli.PROJECT_DIRS)}
+_SKELETON = {".js/settings.json", ".js/jsrc", *(f".js/{name}/.gitkeep" for name in init_cli.PROJECT_DIRS)}
 _FULL = {"README.md", "LICENSE", ".gitignore"}
 
 
@@ -144,7 +144,8 @@ def test_an_empty_project_jsrc_is_an_empty_layer(project):
     paths.global_config_file().write_text("set MODEL home/model\nset BANNER >>>\n")
     without = config.run_settings(project)
     assert init_cli.run_init(full=False) == 0
-    assert project / ".js/jsrc" in config.jsrc_paths(project)
+    assert project / ".js/jsrc" in config.config_files(project)
+    assert project / ".js/settings.json" in config.config_files(project)
     within = config.run_settings(project)
     assert settings.knob(within, "MODEL") == "home/model"
     assert settings.knob(within, "BANNER") == ">>>"
@@ -193,9 +194,9 @@ def test_init_full_never_overwrites(project):
 
 def test_the_gitignore_ignores_secrets_and_local_settings_only(project):
     assert init_cli.run_init(full=True) == 0
-    for rel in (".env", ".env.local", ".js/jsrc.local", "node_modules/x", "__pycache__/x.pyc", ".venv/x", "a.log"):
+    for rel in (".env", ".env.local", ".js/jsrc.local", ".js/settings.local.json", "node_modules/x", "__pycache__/x.pyc", ".venv/x", "a.log"):
         assert _git(project, "check-ignore", "-q", rel).returncode == 0, rel
-    for rel in (".env.example", ".js/jsrc", ".js/etc/agents/.gitkeep", ".js/bin/.gitkeep", "README.md", "LICENSE"):
+    for rel in (".env.example", ".js/jsrc", ".js/settings.json", ".js/etc/agents/.gitkeep", ".js/bin/.gitkeep", "README.md", "LICENSE"):
         assert _git(project, "check-ignore", "-q", rel).returncode == 1, rel
 
 

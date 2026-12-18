@@ -51,6 +51,7 @@ from . import (
     logins,
     memory as M,
     messages as msgs,
+    migrate_config,
     model_client,
     motd,
     network_display,
@@ -81,6 +82,8 @@ from . import (
     setcmd,
     setting_values,
     settings,
+    settings_file,
+    settings_watch,
     skills,
     snippets,
     status_bar,
@@ -94,7 +97,7 @@ from . import (
     usage as usage_mod,
     usage_display,
 )
-from .config import Config, InvocationSources, events_log, jsrc_paths
+from .config import Config, InvocationSources, config_files, events_log
 from .repl_state import ReplState
 from .toolkit import subagents, task_jobs, task_records
 
@@ -116,7 +119,7 @@ def resume_command(cfg: Config, state: ReplState, *, explicit_endpoint: bool = F
             or session_catalog.read_only(cfg.session_file) is not None):
         return None
     # A bare `js --session` runs the `DEFAULT_AGENT` setting, so the hint names the
-    # agent unless both this run and that setting are on the js/jsrc default.
+    # agent unless both this run and that setting are on the stock default.
     stock = settings.default_value("DEFAULT_AGENT")
     named = cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock
     model = state.model
@@ -287,6 +290,22 @@ def _default_startup_banner(cfg: Config, state: ReplState, notices: list[str], e
         *notices,
         *(msgs.failure_line(error) for error in errors),
     ])
+
+
+def _jsrc_settings_notices(files: list[Path]) -> list[str]:
+    """One line for each jsrc among ``files`` that still holds settings
+    lines, naming the settings file they belong in and the command that
+    moves them there."""
+    lines = []
+    for path in files:
+        if settings_file.is_settings_file(path):
+            continue
+        count = migrate_config.setting_lines(path)
+        if count:
+            lines.append(msgs.line_for(msgs.JSRC_HAS_SETTINGS, path=settings_file.shown(path),
+                                       count=msgs.plural(count, "settings line"),
+                                       target=settings_file.shown(migrate_config.target_of(path))))
+    return lines
 
 
 def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: list[str]) -> str:
@@ -817,7 +836,7 @@ def _drain_queue(queue: asyncio.Queue) -> int:
 
 
 def _live_level(state: ReplState, key: str) -> int:
-    """A 0-3 display level from live settings; its js/jsrc value when bad."""
+    """A 0-3 display level from live settings; its stock value when bad."""
     default = settings.default_value(key)
     value = settings.knob(state.settings, key)
     return value if isinstance(value, int) and value in range(4) else default
@@ -1066,6 +1085,18 @@ class Repl:
         # reach it there, at its next tool call or as a wake when it is idle.
         main_seat = board.open_main(runtime.T.STOCK_CONTEXT, cfg)
 
+        async def settings_changes() -> None:
+            # An edit of a settings file reaches the session as a /set of what it changed.
+            while True:
+                await asyncio.sleep(settings_watch.POLL_S)
+                watch = state.settings_watch
+                if watch is None:
+                    continue
+                with repl_state.LIVE_STATE_LOCK:
+                    reload = watch.check()
+                    if reload is not None:
+                        repl_settings_commands.apply_reload(reload, state, cfg)
+
         async def board_wakes() -> None:
             while True:
                 await asyncio.sleep(swarm.POLL_S)
@@ -1304,6 +1335,7 @@ class Repl:
         ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
         pane_ticker = loop.create_task(agents_view.tick(agents))
         board_ticker = loop.create_task(board_wakes())
+        settings_ticker = loop.create_task(settings_changes())
         try:
             # The original chat's screen.log follows its own scrollback.
             with screen.capture_stdio(loop, scrollback), transcript_mod.transcript_stdio(
@@ -1345,6 +1377,7 @@ class Repl:
             ticker.cancel()
             pane_ticker.cancel()
             board_ticker.cancel()
+            settings_ticker.cancel()
             board.close(main_seat)
             telemetry.reasoning_factory = previous_reasoning_factory
             telemetry.display_factory = previous_display_factory
@@ -1489,9 +1522,11 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         repl_state.queue_note(state, snippets.render('turn-cut-off'))
     if interrupted:
         repl_state.queue_note(state, task_records.reminder(interrupted))
-    rc_errors = repl_commands.run_rc_commands(state, cfg, jsrc_paths(
-        Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources))
+    files = config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources)
+    rc_errors = repl_commands.run_rc_commands(state, cfg, files)
     repl_settings_commands.mark_saved(state)
+    state.settings_watch = settings_watch.SettingsWatch(files)
+    notices.extend(_jsrc_settings_notices(files))
     session = Repl(cfg, state, prompt_spec, history,
                    _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]), sources=sources,
                    benchmark_overrides=repl_benchmark.Overrides(args.model, args.reasoning, args.max_out),

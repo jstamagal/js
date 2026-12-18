@@ -98,7 +98,7 @@ def test_selected_home_replaces_profile_even_when_started_in_user_home(tmp_path,
     cfg = from_env(save_session=False)
     assert cfg.model != 'real-profile'
     assert cfg.prompt_roots[1:] == (selected / 'etc' / 'agents',)
-    assert paths.find('jsrc') == paths.defaults_dir() / 'jsrc'
+    assert paths.find('settings.json') == paths.defaults_dir() / 'settings.json'
 
 
 def test_home_is_exported_in_all_prompt_forms_and_shell_tool(tmp_path, monkeypatch):

@@ -59,7 +59,7 @@ from . import (
     usage as usage_mod,
 )
 from .cli_options import current
-from .config import Config, InvocationSources, jsrc_paths
+from .config import Config, InvocationSources, config_files
 from .conversation import Conversation
 from .repl_state import ReplState
 from .toolkit import ToolContext, task_jobs, task_records
@@ -396,7 +396,7 @@ def _open_live_state(prepared: _PreparedRun) -> None:
     events and auto-compaction read."""
     cfg = prepared.cfg
     with transcript_mod.transcript_stdio(prepared.telemetry):
-        hooks = standalone_hooks.table(cfg, jsrc_paths(Path(getattr(cfg, "project_dir", None) or Path.cwd()),
+        hooks = standalone_hooks.table(cfg, config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()),
                                               prepared.inputs.sources))
     prepared.state = _run_state(cfg, prepared.settled.system, prepared.messages, hooks)
 

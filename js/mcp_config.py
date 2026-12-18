@@ -64,7 +64,7 @@ class MCPConfiguration:
     has, and how, is its tool list's say (`js.toolkit.policy.McpReach`)."""
 
     servers: tuple[MCPServer, ...]
-    request_timeout_s: float | None = None  # MCP_TIMEOUT; None = its js/jsrc value
+    request_timeout_s: float | None = None  # MCP_TIMEOUT; None = its stock value
 
 
 def normalize_server_name(name: str) -> str:

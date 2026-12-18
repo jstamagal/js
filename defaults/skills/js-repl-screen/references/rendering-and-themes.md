@@ -149,7 +149,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 - **The status bar cost** comes from `usage_display.status_text`: `$x.xxxx` under $1, else `$x.xx`, with a `+` when some calls were unpriced. With no price it shows `Nk tok`.
 - **The status bar layout** is in `screen-and-windows.md`.
 
-## Display settings (stock values from `defaults/jsrc`)
+## Display settings (stock values from `defaults/settings.json`, tab `look`)
 
 | Setting | Stock | Effect |
 |---|---|---|
@@ -248,12 +248,12 @@ Every glyph, word and line of the summary is an entry (`js/messages.py`, coloure
 
 ### Layers (`fset.lookup`), highest first
 
-1. Operator overrides: `fset` lines from every jsrc layer (home, project chain, `.local`), plus whatever is typed at `/fset`. `/save` writes them to `paths.save_config_file()`: the home jsrc, or under an `.isolate` border that layer's jsrc.
+1. Operator overrides: the `look` tab's /fset keys of every settings.json and the `fset` lines of every jsrc (home, project chain, `.local`), plus whatever is typed at `/fset`. `/save` writes them to `paths.save_settings_file()`: the home settings.json, or under an `.isolate` border that layer's.
 2. The active theme, which covers palette slots only.
 3. The defaults file: `~/.js/etc/fset` if it exists, else `defaults/fset`. The home file replaces the stock one whole; the two are not merged. A zero-byte file still counts as present.
 4. The message's own default format.
 
-A project `.js/` cannot replace the `fset` file or the themes. A project jsrc can still carry `fset` lines.
+A project `.js/` cannot replace the `fset` file or the themes. A project settings.json (or jsrc) can still set entries.
 
 ## Themes
 
@@ -269,9 +269,9 @@ A project `.js/` cannot replace the `fset` file or the themes. A project jsrc ca
 
   Any other kind of line is refused (`fset.theme_error`).
 - **Stock themes:** `bitchx`, `claude`, `crush`, `github`, `paper`, `splash3`, all in `defaults/themes/`.
-- **Choosing one:** `/fset THEME paper`, or `fset THEME paper` in a jsrc. There is no `/set THEME`. No theme is set by default.
+- **Choosing one:** `/fset THEME paper`, or `"THEME": "paper"` in the `look` tab of a settings.json. There is no `/set THEME`. No theme is set by default.
 - **Where js looks** (`fset.theme_path` → `paths.find("themes/<name>")`): `~/.js/etc/themes/<name>` wins over `defaults/themes/<name>`. A name containing `/`, or one that is `.` or `..`, is refused. The theme list is the union of both directories.
-- **A missing theme:** when a jsrc names a theme that does not exist, startup prints `unknown theme 'x'; searched …`.
+- **A missing theme:** when a jsrc names a theme that does not exist, startup prints `unknown theme 'x'; searched …`; a settings.json that names one is left out whole, with one line naming the file and line.
 - **An empty file** at `~/.js/etc/themes/<name>` shadows the stock theme of that name and leaves the default palette in place.
 - **The cache.** A parsed theme is cached per path. To see an edit to the theme file, run `/fset THEME <name>` again.
 

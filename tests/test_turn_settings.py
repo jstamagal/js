@@ -19,9 +19,19 @@ def test_every_row_names_a_registered_setting():
         assert settings.spec_for(row.key) is not None, row.key
 
 
+# The caps and timeouts a turn's tools work under.
+_TURN_LIMITS = {
+    "GROK_SEARCH_TIMEOUT", "SHELL_OUTPUT_MAX", "TOOL_RESULT_INLINE_MAX", "TOOL_RESULT_MAX", "TOOL_MEDIA_MAX",
+    "FETCH_TIMEOUT", "SHELL_ENV_KEEP", "BROWSE_TIMEOUT", "DOWNLOAD_TIMEOUT", "DOWNLOAD_MAX", "INLINE_CODE_TIMEOUT",
+    "READ_LINES_MAX", "FILE_BYTES_MAX", "READ_BYTES_MAX", "PARALLEL_RESULTS_MAX", "SUBAGENT_DEPTH_MAX",
+    "SUBAGENT_WORKERS_MAX", "SUBAGENT_TREE_MAX",
+}
+
+
 def test_every_limits_setting_has_a_row():
     rows = {row.key for row in TURN_SETTINGS}
-    limits = {spec.key for spec in settings.REGISTRY if spec.section == "limits"}
+    limits = {spec.key for spec in settings.REGISTRY if spec.key in _TURN_LIMITS}
+    assert limits == _TURN_LIMITS
 
     assert limits - rows == set()
 

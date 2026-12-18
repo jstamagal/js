@@ -237,10 +237,10 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
   are marked `turn_state=True` so they are refused mid-turn. Keep new ones that
   way.
 - **Expecting `/set THEME`.** `THEME` is an fset entry: `/fset THEME paper`, or
-  `fset THEME paper` in jsrc. A theme holds only `fset PALETTE_nn #rrggbb` lines
+  `"THEME": "paper"` in the `look` tab of settings.json. A theme holds only `fset PALETTE_nn #rrggbb` lines
   (comments and blank lines are allowed).
 - **Expecting `~/.js/etc/fset` to merge.** It replaces `defaults/fset` whole. To
-  change single entries, put `fset NAME value` lines in a jsrc.
+  change single entries, put `"NAME": "value"` keys in the `look` tab of a settings.json.
 - **Looking for in-app text search or mouse copy.** There is no `/lastlog` and
   no scrollback search: Ctrl-R searches input history. The app is full-screen
   with mouse support off. To get long text out, use `/copy [N]` (the Nth-last
@@ -317,7 +317,7 @@ js/picker.py js/session_picker.py js/skill_picker.py js/curses_menu.py   pickers
 js/motd.py js/resume_view.py js/transcript.py   MOTD, resume replay, screen.log
 defaults/fset              stock fset entries
 defaults/themes/           bitchx claude crush github paper splash3
-defaults/jsrc              stock values of every display setting
+defaults/settings.json     stock values of every display setting (tab look)
 defaults/help/fset.txt     /help fset NAME text
 tests/repl_driver.py       REPL test driver
 ```

@@ -12,7 +12,6 @@ from pathlib import Path
 from . import (
     context_window,
     fset,
-    jsrc_save,
     login_defaults,
     logins,
     messages as msgs,
@@ -24,6 +23,8 @@ from . import (
     sampling as sampling_mod,
     setcmd,
     settings,
+    settings_file,
+    settings_save,
     text_layout,
 )
 from .config import Config
@@ -239,6 +240,55 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
     return None
 
 
+def apply_reload(reload, state: ReplState, cfg: Config) -> None:
+    """Take a change of the settings files (`settings_watch.Reload`) into the
+    live state: each setting and /fset entry it changed gets its new value in
+    the live settings, in the values `set -KEY` goes back to and in what
+    `/save` compares against, then follows as a `/set` of it does. A file js
+    cannot use is named in one line and nothing changes."""
+    shown = ", ".join(settings_file.shown(path) for path in reload.paths) or "settings"
+    if reload.error is not None:
+        msgs.say_said(reload.error)
+        return
+    if not reload.keys and not reload.entries:
+        msgs.say(msgs.SETTINGS_FILE_RELOADED_NOTHING, path=shown)
+        return
+    missing = object()
+    stores = [state.settings]
+    if isinstance(getattr(cfg, "settings", None), dict) and cfg.settings is not state.settings:
+        stores.append(cfg.settings)
+    if state.saved is not None:
+        stores.append(state.saved["settings"])
+    masked = setcmd.masks_secrets(reload.settings)
+    lines: list[str] = []
+    for key in reload.keys:
+        spec = settings.SPEC_BY_KEY[key]
+        value = settings.get_dotted(reload.settings, spec.path, missing)
+        for store in stores:
+            if value is missing:
+                setcmd._delete_dotted(store, spec.path)
+            else:
+                settings.set_dotted(store, spec.path, copy.deepcopy(value))
+        lines.append(msgs.line_for(msgs.SETTING_CHANGED, key=key, value=setcmd.render_value(
+            spec, None if value is missing else value, masked=masked)))
+    for name, value in reload.entries.items():
+        if value is None:
+            fset.unset_entry(name)
+        else:
+            fset.set_entry(name, value)
+        if state.saved is not None:
+            if value is None:
+                state.saved["fset"].pop(name, None)
+            else:
+                state.saved["fset"][name] = value
+        lines.extend(setcmd.fset_rows(state.settings, name))
+    count = len(reload.keys) + len(reload.entries)
+    msgs.say(msgs.SETTINGS_FILE_RELOADED, path=shown, count=msgs.plural(count, "setting"))
+    apply_settings_result(setcmd.CommandResult(handled=True, changed=True, lines=lines,
+                                               changed_keys=list(reload.keys)), state, cfg)
+    _say_reach(reload.keys)
+
+
 def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None:
     """Render the values the NEXT turn uses, annotating knobs whose live source
     bypasses the store."""
@@ -341,9 +391,10 @@ def _cmd_show(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """Write what the operator changed this session into the global jsrc,
-    editing it in place: the settings `/set` changed, the model `/model`
-    picked, the /fset entries changed, and new `on` and `alias` lines.
+    """Write what the operator changed this session into the settings file
+    of the layer `/save` writes (`paths.save_layer`), editing it in place:
+    the settings `/set` changed, the model `/model` picked and the /fset
+    entries changed; new `on` and `alias` lines go into that layer's jsrc.
     Nothing else goes in. `/save server` writes this session's model
     settings into the saved login as the active model's defaults."""
     if arg.strip().lower() == "server":
@@ -355,24 +406,35 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
         "fset": {}, "lines": [], "model": (cfg.provider_id, cfg.model),
     }
     live = copy.deepcopy(state.settings)
-    keys = jsrc_save.changed_keys(saved["settings"], live)
+    keys = settings_save.changed_keys(saved["settings"], live)
     provider_id, model = state.provider_id, state.model
     if (provider_id, model) != saved["model"] and "MODEL" not in keys and isinstance(model, str) and model:
         settings.set_dotted(live, ("MODEL",), providers.qualified_model_id(provider_id, model))
         keys.append("MODEL")
-    fset_names = jsrc_save.changed_fset_names(saved["fset"])
+    fset_names = settings_save.changed_fset_names(saved["fset"])
     extra = [line for line in _rc_lines(state) if line not in saved["lines"]]
     if not (keys or fset_names or extra):
         msgs.say(msgs.SAVE_NOTHING)
         return None
-    path = _paths.save_config_file()
+    settings_path, jsrc_path = _paths.save_settings_file(), _paths.save_config_file()
     try:
-        count = jsrc_save.save_settings_to_jsrc(path, live, keys=keys, fset_names=fset_names,
-                                                extra_lines=extra)
-    except OSError as exc:
-        return msgs.SAVE_FAILED.said(error=f"{type(exc).__name__}: {exc}")
-    msgs.say(msgs.SAVED, lines=msgs.plural(count, "line"), path=path)
+        result = settings_save.save_settings(settings_path, jsrc_path, live, keys=keys,
+                                             fset_names=fset_names, extra_lines=extra)
+    except (OSError, ValueError) as exc:
+        return msgs.SAVE_FAILED.said(error=str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}")
+    if result.migrated is not None:
+        from . import migrate_config
+
+        migrate_config.say_moved(result.migrated, result.backup)
+    if result.settings:
+        msgs.say(msgs.SAVED, lines=msgs.plural(result.settings, "setting"), path=settings_file.shown(settings_path))
+    if result.lines:
+        msgs.say(msgs.SAVED, lines=msgs.plural(result.lines, "line"), path=settings_file.shown(jsrc_path))
+    for key in result.set_back:
+        msgs.say(msgs.SAVE_SET_BACK, key=key, path=settings_file.shown(jsrc_path))
     mark_saved(state)
+    if state.settings_watch is not None:
+        state.settings_watch.saw_own_write()
     return None
 
 

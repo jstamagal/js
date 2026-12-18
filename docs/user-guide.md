@@ -17,9 +17,8 @@ then asks for what is missing: each key js uses that is set neither in the
 environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
 `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
 `~/.js/etc/auth/.env` at mode 600, Enter skips), and a default model when the configured
-one has no provider to run on: pick a saved login and one of its models, or add
-a provider through the login flow, and the pick is saved as `MODEL` in
-`~/.js/jsrc`. A rerun asks only about what is still missing. Without a terminal
+one has no provider to run on: add a provider through the login flow until the
+default model routes. A rerun asks only about what is still missing. Without a terminal
 it asks nothing and names what is missing.
 
 The `js` on PATH is a launcher: on every start it brings this checkout's venv in
@@ -40,7 +39,40 @@ available.
 
 ## Basic Configuration
 Built-in default model is `cpa/claude-opus-5-5` at effort `medium`; override it
-with `JS_MODEL`, `MODEL` in `jsrc`, or `--model` for one run.
+with `JS_MODEL`, `MODEL` in `~/.js/settings.json`, or `--model` for one run.
+
+Settings live in `~/.js/settings.json`, one JSON object in tabs and sections,
+the way a settings screen groups them: `model`, `agent`, `subagents`, `look`,
+`repl`, `tools`, `shell`, `jail`, `mcp`, `compaction`, `requests`, `sessions`,
+`logs`, `system`. Values are real JSON; a key starting with `_` is a comment.
+`defaults/settings.json` in js holds every setting at its stock value, with
+what it does, in the same layout: copy what you want to change.
+
+```json
+{
+  "_comment": "my settings",
+  "model": {
+    "model": {
+      "MODEL": "cpa/claude-opus-5-5",
+      "EFFORT": "high"
+    }
+  },
+  "subagents": {
+    "limits": {
+      "_comment": "a big box",
+      "SUBAGENT_WORKERS_MAX": 16
+    }
+  }
+}
+```
+
+A project's `.js/settings.json` (and `.js/settings.local.json`, for you
+alone) layers over it. The REPL picks up an edit of a settings file as you
+save it, as if you had `/set` what changed; a file js cannot read is named in
+one line and the settings stay as they were. `~/.js/jsrc` is for the commands
+js runs as it starts: `on` handlers, `alias`, `exec`. `js --migrate-config`
+moves any `set` line still in a jsrc into the settings file beside it, a
+copy of both kept in `~/.js/var/lib/migrate/` first.
 
 Picking a model for every run in a shell:
 
@@ -148,7 +180,7 @@ REPL commands:
 /fset [NAME [value]]          list how js looks: formats, palette, colours, theme
 /demo [group]...              a window drawing one of everything js shows, in the theme in force
 /show [NAME | group | pattern] list settings and the values the next turn uses
-/save [server]                write your changes into the global jsrc (server: the saved login)
+/save [server]                write your changes into ~/.js/settings.json (server: the saved login)
 /load <file>                  run each line of a file as a command (also /source)
 /on [event command]           list or register event hooks
 /alias [name [command]]       list, show or define a command alias
@@ -279,16 +311,21 @@ Review $1. Focus on ${2:-correctness}; list findings worst first.
 > /review js/cli.py "error paths"
 ```
 
-`/save` writes what you changed this session into the global jsrc, in place:
-each setting you changed gets its line uncommented with your value, a live line
-for a setting you set back to stock is commented out, and `on` handlers and
-aliases you added are appended. Nothing from the environment, a login or the
-defaults goes in, every other line stays as it is, and no backup is made. A
-value a line cannot hold as it is (nothing, a line break, space at either
-end, a leading `"`) is written as a JSON string literal, `"first\nsecond"`, and a
-setting or format given a JSON string literal takes the string it spells,
-before any other reading of the value. On
-the next start the REPL runs each jsrc file a line at a time, in order, as
+`/save` writes what you changed this session into `~/.js/settings.json`, in
+place: each setting and `/fset` entry you changed gets your value where it
+sits, or goes into its stock tab and section with its help above it, and one
+you set back to stock leaves the file; `on` handlers and aliases you added are
+appended to `~/.js/jsrc`. Nothing from the environment, a login or the
+defaults goes in, and every other key and comment stays as it is. A jsrc that
+still holds `set` lines has them moved into the settings file first, so none
+sets your saved value back.
+
+In a jsrc, or a file you `/load`, a value a line cannot hold as it is
+(nothing, a line break, space at either end, a leading `"`) is written as a
+JSON string literal, `"first\nsecond"`, and a setting or format given a JSON
+string literal takes the string it spells, before any other reading of the
+value. On the next start the REPL lays each settings file over the stock
+values and runs each jsrc file a line at a time, in order, as
 `/load` runs a file, its `set` lines (and a setting's short name, e.g. `model X`
 is `set model X`) and its commands together, under env and `--extra`. A loaded
 file stops at its first error, and so does every loaded file containing it; the
@@ -832,7 +869,7 @@ Sampling flags set registered settings for this run: `--temperature`, `--top-p`,
 `--top-k`, `--min-p`, `--top-n-sigma`, `--repetition-penalty`, `--presence-penalty`,
 `--xtc-probability`, `--xtc-threshold`, `--dry-multiplier`, `--dry-base`,
 `--dry-allowed-length`, `--dry-penalty-last-n` and `--dry-sequence-breakers`.
-A flag wins over `--extra`, which wins over agent `sampling:`, then jsrc.
+A flag wins over `--extra`, which wins over agent `sampling:`, then the config files.
 For example: `js -p "hello" --temperature 0.7 --top-k 40`.
 
 The Continue command carries the effective route, effort, samplers, home and
@@ -887,15 +924,16 @@ re-read context.
 
 ## Profiles And Stock Files
 
-`defaults/` ships jsrc, fset, agents, themes, tool descriptions, skills, help,
+`defaults/` ships settings.json, fset, agents, themes, tool descriptions, skills, help,
 snippets, secret-patterns and the `scaffold/` templates `js init` writes from. A file in the
-home's `etc/` overrides the stock file at the same relative path (`~/.js/etc/help/set.txt` for
-`defaults/help/set.txt`); everything else keeps coming from stock. Empty files shadow too.
+home's `etc/` overrides the stock file at the same relative path (`~/.js/etc/help/fset.txt` for
+`defaults/help/fset.txt`); everything else keeps coming from stock. Empty files shadow too.
 Names in listings union across layers. Agents and skills replace whole directories by name.
-Only jsrc, agents (`etc/agents`), skills (`lib/skills`), commands (`etc/commands`) and tools
+Only settings.json, jsrc, agents (`etc/agents`), skills (`lib/skills`), commands (`etc/commands`) and tools
 (`bin`) use a project `.js/` layer.
-`defaults/jsrc`, home `jsrc`, project `jsrc`, project `jsrc.local`, env and
-`--extra` layer settings; `defaults/fset` loads before format lines in jsrc.
+`defaults/settings.json`, then the home's `settings.json` and `jsrc`, then each
+project's `settings.json`, `jsrc`, `settings.local.json` and `jsrc.local`, env and
+`--extra` layer settings; `defaults/fset` loads before the /fset entries they set.
 
 ```bash
 js --home ~/profiles/review -p "review this patch"
@@ -985,7 +1023,7 @@ see `<dir>`, and it puts the tools in a jail:
   only runs jailed at the same `<dir>` load: a jailed save never changes a
   tool another session loads.
 - What configures the run from inside `<dir>` is not the jailed agent's to
-  change. A project `.js/` that is there when js starts (its `jsrc`, `on`
+  change. A project `.js/` that is there when js starts (its `settings.json`, `jsrc`, `on`
   handlers, agents, `tools.yaml`) is read as ever and is read-only in the
   jail, for commands and file tools alike; a `JAIL_BIND` or `/add` entry
   that names it (`"<dir>/.js:rw"`) opens it. `<dir>/.env` fills only the
@@ -1021,13 +1059,15 @@ working directory without a jail, `cd <dir> && js`.
 Under `-C` the system prompt's `envctx` line says `confined=<dir>` and adds a
 rule line telling the model it is confined.
 
-`--no-local-config` ignores the project config files `.js/jsrc` and
-`.js/jsrc.local`.
+`--no-local-config` ignores the project config files `.js/settings.json`,
+`.js/jsrc`, `.js/settings.local.json` and `.js/jsrc.local`.
 
-`--no-global-config` ignores `~/.js/jsrc`. The defaults in
-`defaults/jsrc` still apply.
+`--no-global-config` ignores `~/.js/settings.json` and `~/.js/jsrc`. The
+defaults in `defaults/settings.json` still apply.
 
-`--migrate-config` runs the one-shot legacy-to-`jsrc` conversion and exits; see
+`--migrate-config` moves the `set` and `fset` lines of each jsrc a run here
+reads into the settings.json beside it (and a legacy `config.toml` into
+`~/.js/settings.json`), a copy of each file kept first, and exits; see
 [Configuration And Sessions](configuration-and-sessions.md) for the file-level
 details.
 
@@ -1153,7 +1193,7 @@ picture is as wide as the screen and at most `GENERATE_PREVIEW_ROWS_MAX`
 media server directly. A bare `-u http://localhost:8888/v1` takes its model
 from `-m` or the operation's setting. The six settings are `IMAGE_MODEL`,
 `VIDEO_MODEL`, `TTS_MODEL`, `STT_MODEL`, `MUSIC_MODEL` and `SFX_MODEL`.
-Set them in jsrc, with `/set`, or with a `JS_` environment variable.
+Set them in `settings.json` (the `model` tab's `generate` section), with `/set`, or with a `JS_` environment variable.
 
 `--enhance` runs a tool-free text call before submission. `-a NAME`,
 `--enhance-model` and `--enhance-url` each enable it. A CLI writer route wins,
@@ -1259,7 +1299,8 @@ js init agent -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": 
 
 In the js home, in the directory that holds it as `.js` (`~` for `~/.js`), or
 with `--home DIR` naming it, `js init` sets up the home instead: it makes the
-directories of the layout and an empty `jsrc`, each only where nothing is
+directories of the layout, a `settings.json` holding only its comment and an
+empty `jsrc`, each only where nothing is
 there, and copies no stock files. The shipped `defaults/` are read where they
 are; a file you put in the home replaces the shipped file of the same relative
 path. It never runs `git` there.
@@ -1283,17 +1324,17 @@ own home directory, when its `.js` is not the js home, is refused.
 
 `js init` works like `git init`. It runs `git init` when the current directory is
 not inside a git repository, then makes `.js/` laid out like the home for what
-a project has: an empty `jsrc`, the `etc/agents/`, `etc/commands/`,
+a project has: a `settings.json` holding only its comment, an empty `jsrc`, the `etc/agents/`, `etc/commands/`,
 `lib/skills/` and `bin/` directories, and the links `agents -> etc/agents` and
 `skills -> lib/skills`. Each new directory holds an empty `.gitkeep` so a
 commit keeps it. Nothing js reads treats a
-`.gitkeep` as an agent, skill, command or tool. An empty `jsrc` is an empty
-layer: the home's settings still apply.
+`.gitkeep` as an agent, skill, command or tool. A new project layer sets
+nothing: the home's settings still apply.
 
 `js init --full` also makes a `README.md` titled with the directory name, an MIT
 `LICENSE` for the current year and `git config user.name` (the OS user when
 that is unset), and a `.gitignore` for secrets (`.env`, `.env.*` but not
-`.env.example`), `.js/jsrc.local`, editor and OS files, Python and Node caches,
+`.env.example`), `.js/jsrc.local`, `.js/settings.local.json`, editor and OS files, Python and Node caches,
 build output and logs.
 
 `js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
@@ -1560,8 +1601,8 @@ itself by naming it: `notebooklm:eager` (or a bare `notebooklm`),
 has, each `eager` or `lazy`.
 Details: [tool-system.md](tool-system.md).
 
-A run without `--agent` uses the `DEFAULT_AGENT` setting: `set DEFAULT_AGENT slim` in
-`~/.js/jsrc` or a project `.js/jsrc`, or `JS_DEFAULT_AGENT=slim`. The built-in
+A run without `--agent` uses the `DEFAULT_AGENT` setting: `"DEFAULT_AGENT": "slim"` in
+`~/.js/settings.json` or a project `.js/settings.json`, or `JS_DEFAULT_AGENT=slim`. The built-in
 value is `defaultagent`.
 
 ## Shell Expectations
@@ -1615,6 +1656,6 @@ model. Prompts typed while it compacts wait, then continue from the summary
 if compaction succeeded. A worker without a saved chat has nothing to compact.
 `/compact -m <model>` picks a summarizer for that one compaction instead of
 `COMPACTION_EXTERNAL_MODEL`.
-Automatic cache-aware compaction is controlled by `set COMPACTION_AUTO` and the
-other `COMPACTION_*` settings (`/set compaction` lists them) in `~/.js/jsrc` or
-project `.js/jsrc`.
+Automatic cache-aware compaction is controlled by `COMPACTION_AUTO` and the
+other `COMPACTION_*` settings (`/set compaction` lists them), in the
+`compaction` tab of `~/.js/settings.json` or a project `.js/settings.json`.

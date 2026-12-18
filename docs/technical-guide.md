@@ -44,10 +44,10 @@ persists each completed turn.
 | `js/bench.py` | `--bench SELECTOR`: the benchmark cases a selector names, one after another, one row per case; a run's directory of chats and its resume |
 | `js/commit_cli.py` | `--commit`: snapshot the worktree, then run the commit agent over it |
 | `js/init_cli.py` | `js init [--full]`, `js init agent [flags | -j JSON] NAME`: a project `.js/` skeleton, a README/LICENSE/.gitignore, a home agent, from `defaults/scaffold/`, never overwriting; in the home, `js.init_home` |
-| `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories and an empty jsrc, no stock files; `-b` is a rename, `-a` adds `tar czvf` and asks before removing the moved home |
+| `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories, a settings.json holding its comment and an empty jsrc, no stock files; `-b` is a rename, `-a` adds `tar czvf` and asks before removing the moved home |
 | `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/var/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
-| `js/migrate_config.py` | `--migrate-config`: a legacy `config.toml` as a jsrc set-script |
+| `js/migrate_config.py` | `--migrate-config`: each jsrc's settings lines moved into the settings.json beside it, a copy kept in `var/lib/migrate/` and the layer checked to load the same (`migrate_jsrc`); a legacy `config.toml` into the home's settings.json |
 | `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from |
 | `js/routing.py` | the provider and model route a run resolves to, and its credentials |
 | `js/conversation.py` | a session's history across turns (`Conversation.turn`), as `-p` and swarm agents run them |
@@ -57,7 +57,7 @@ persists each completed turn.
 | `js/board.py` | the agent board: every agent's seat on the bus, what workers post and ask, `js board` and `js say` (`board_cli.py`) |
 | `js/board_watch.py`, `js/board_shim.c`, `js/board_hook.py` | what js posts for a worker: files changed outside its folder, commits and pushes |
 | `js/repl.py` | the interactive REPL: startup (`start_repl`), the input loop, the turn queue and steering, the status bar, the `/session` switch |
-| `js/repl_commands.py` | the REPL's slash commands: the command table (`COMMANDS`) assembled from the `repl_*_commands` rows, dispatch, `/help`, `/load`, aliases and the startup run of the jsrc files |
+| `js/repl_commands.py` | the REPL's slash commands: the command table (`COMMANDS`) assembled from the `repl_*_commands` rows, dispatch, `/help`, `/load`, aliases and the startup run of the config files |
 | `js/repl_agent_commands.py` | `/persona`, `/tools`, `/skill`, `/skills`: the system prompt, tools and skills a turn carries |
 | `js/repl_hook_commands.py` | `/on` and `/exec`: a command run on an event, and the shell command whose stdout is queued for the next user message |
 | `js/repl_job_commands.py` | `/jobs`, `/cancel`, `/flush`: the supervisor's jobs; `/agents`: the subagent tree |
@@ -71,11 +71,13 @@ persists each completed turn.
 | `js/repl_workspace_commands.py` | `/cd`, `/add`, `/drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, the command-table row (`Command`), and carrying live settings into the route and tool registry |
 | `js/config.py` | environment parsing, session reservation, model/provider caps, vision heuristic |
-| `js/settings.py` | the setting registry (`REGISTRY`, `SettingSpec`), the defaults/jsrc layer (`default_value`, `knob`), the live settings store (`live_value`), the operator's store display settings are drawn from (`display_value`) and how a `/set` reaches running agents (`reach`) |
+| `js/settings.py` | the setting registry (`REGISTRY`, `SettingSpec`), the defaults/settings.json layer (`default_value`, `knob`) and its layout of tabs and sections (`SettingSpec.tab`, `.section`, `.doc`, `in_layout_order`), the live settings store (`live_value`), the operator's store display settings are drawn from (`display_value`) and how a `/set` reaches running agents (`reach`) |
 | `js/setting_values.py` | what a setting's value can be: text checked and read into a value (`coerce_value`), and a value spelled as a jsrc line holds it (`config_value_text`, `jsrc_text`) |
 | `js/jsrc_line.py` | how one jsrc line reads: its words and verb (`first_word`, `split_command`) and a string value spelled on it (`line_literal`, `from_line_literal`) |
-| `js/setting_layers.py` | the config layers over defaults/jsrc (jsrc files, env vars, `--extra`) and their collection (`collect_settings`) |
-| `js/jsrc_save.py` | `/save`: the changed settings and /fset entries written into the user jsrc, in place (`save_settings_to_jsrc`) |
+| `js/setting_layers.py` | the config layers over defaults/settings.json (settings files, jsrc files, env vars, `--extra`) and their collection (`collect_settings`) |
+| `js/settings_file.py` | a settings.json: read whole and checked as `set` checks each value, one line for a file js cannot use (`read`, `SettingsFileError`); edited in place, a new setting in its stock tab and section with its help (`update`) |
+| `js/settings_watch.py` | the REPL re-reading its settings files when one changes: what changed since the last good read (`SettingsWatch.check`) |
+| `js/settings_save.py` | `/save`: the changed settings and /fset entries written into the layer's settings.json, `on` and `alias` lines into its jsrc (`save_settings`) |
 | `js/turn_settings.py` | the settings a turn reads: one row each, projected from the settings store onto `Config` and `ToolContext` |
 | `js/model_client.py` | the model I/O boundary: one streamed call over the Vercel AI Python SDK (`stream_model_async`), its client and wire protocol |
 | `js/provider_errors.py` | a provider's failures, named: which are retried (`retryable`), `FirstByteTimeoutError`, `StreamIdleError` |
@@ -112,7 +114,7 @@ persists each completed turn.
 | `js/session_query.py` | the picker's kinds, query grammar, filters and default order in Python: the reference the binary is checked against (`tests/test_session_query_parity.py`) |
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
-| `js/compaction_settings.py` | the compaction settings a run reads, each with its jsrc default when unset or out of range |
+| `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
 | `js/microcompact.py` | old tool results cleared in place, for overflow recovery (`recover_overflow`) or a turn's budget (`clear_for_budget`) |
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
 | `js/compaction_flight.py` | the flight record of every compaction attempt (`flight_log_dir`, `printing`) |
@@ -796,7 +798,7 @@ Ollama, llama.cpp and vLLM can use their actual allocated context. Explicit
 model overrides remain available. `CONTEXT_SIZE` applies one window to the
 run banner and both automatic compaction paths;
 `CONTEXT_SIZE_UNKNOWN` is the window assumed for unresolved models;
-`defaults/jsrc` sets it to 1,000,000.
+`defaults/settings.json` sets it to 1,000,000.
 
 Both automatic compaction paths cap reply headroom with
 `COMPACTION_REPLY_RESERVE_TOKENS` and reserve `COMPACTION_HEADROOM_TOKENS`.

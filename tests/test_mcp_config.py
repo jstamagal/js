@@ -5,7 +5,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from js import jsrc_save, mcp_config, messages as msgs, setcmd, setting_layers, settings
+from js import mcp_config, messages as msgs, setcmd, setting_layers, settings, settings_save
 from js.config import InvocationSources, from_env
 
 ENV_SECRET = "MCP_ENV_SENTINEL_DO_NOT_PRINT"
@@ -116,9 +116,9 @@ def test_save_round_trips_actual_secret_server_configuration(tmp_path):
     raw = json.dumps(_servers())
     result = setcmd.set_command(live, f"MCP_SERVERS {raw}")
     assert result.error is None
-    path = tmp_path / "jsrc"
+    path = tmp_path / "settings.json"
 
-    jsrc_save.save_settings_to_jsrc(path, live, keys=["MCP_SERVERS"])
+    settings_save.save_settings(path, path.with_name("jsrc"), live, keys=["MCP_SERVERS"])
     saved = path.read_text(encoding="utf-8")
     reloaded = setting_layers.collect_settings(config_paths=[path], env={})
 

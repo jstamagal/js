@@ -49,7 +49,7 @@ An unauthorized known prefix gives a login error when no provider is pinned or t
 An API key in the environment alone does **not** make `anthropic/...` or
 `deepseek/...` route. Log in, or pin the provider.
 
-The stock default is `set MODEL cpa/claude-opus-5-5` (`defaults/jsrc`).
+The stock default is `"MODEL": "cpa/claude-opus-5-5"` (`defaults/settings.json`).
 `cpa` is not a builtin. It is a saved login for a CLIProxyAPI endpoint, present only in a home where one was added. On a fresh
 home with no `cpa` login, a run fails with
 `Model 'cpa/claude-opus-5-5' has no provider and no login.`
@@ -140,7 +140,7 @@ agent default (agent.yaml max_tokens) < jsrc < server (login defaults) < model (
 
 A sampling flag beats an `--extra` naming the same setting, because flags are
 appended after the `--extra` entries. Settings in general:
-`defaults/jsrc < ~/.js/jsrc < .js/jsrc < .js/jsrc.local < presets < env < --extra`.
+`defaults/settings.json < ~/.js/settings.json < ~/.js/jsrc < .js/settings.json < .js/jsrc < .js/settings.local.json < .js/jsrc.local < presets < env < --extra`.
 
 ## The run banner tells you the route
 

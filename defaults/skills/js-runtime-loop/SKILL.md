@@ -174,7 +174,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 | Same-error counting and its steer | `js/tool_errors.py` |
 | Repeated identical calls and their reminder | `js/tool_calls.py` `RepeatedCalls` |
 | Per-result / per-batch result caps | `js/result_caps.py` (`cap_result`, `cap_batch_results`) |
-| A setting the turn or a tool reads | `js/turn_settings.py` `TURN_SETTINGS` (+ `js/settings.py`, `defaults/jsrc`) |
+| A setting the turn or a tool reads | `js/turn_settings.py` `TURN_SETTINGS` (+ `js/settings.py`, `defaults/settings.json`) |
 | How a run picks model, prompt and registry | `js/run_assembly.py` `settle` |
 | Save / replay around a turn for library use | `js/conversation.py` `Conversation` |
 | `%%PASS%%`/`%%LOOP%%`/`%%HALT%%` | `js/agent_messages.py` `control_word`, `initialize` |

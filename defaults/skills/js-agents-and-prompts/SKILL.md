@@ -223,7 +223,7 @@ checkout), `JS_SHELL` and the full process environment.
 | `js/swarm.py`, `js/swarm_run.py`, `js/toolkit/bus_tools.py` | swarm bus, runner, bus tools |
 | `defaults/tool_descriptions/task.md` | what the model is told about `task` |
 | `defaults/agents/` | stock agents (`defaultagent`, `slim`, `commit`, media agents) |
-| `defaults/jsrc` | defaults of `INLINE_CODE*`, `SUBAGENT_*`, `LOOP_*`, `BENCH_FRESH_DIR`, `SHELL_WAIT` |
+| `defaults/settings.json` | defaults of `INLINE_CODE*`, `SUBAGENT_*`, `LOOP_*`, `BENCH_FRESH_DIR`, `SHELL_WAIT` |
 
 The code outranks `docs/`. Pages that disagree with the code today:
 `docs/technical-guide.md` shows `!{python3 extract.py ...}`

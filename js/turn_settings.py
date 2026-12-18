@@ -18,7 +18,7 @@ a turn reads it from the operator's store as it starts.
 - `inherit(parent)` returns the `on_context` rows of a parent ToolContext.
 - `ConfigSettings` and `ContextSettings` are the dataclass bases that
   declare the rows as fields of Config and ToolContext. Their defaults read
-  `js/jsrc` when an instance is built.
+  `defaults/settings.json` when an instance is built.
 """
 
 from __future__ import annotations
@@ -159,7 +159,7 @@ class TurnSetting:
     on_context: bool = False     # also a ToolContext field; a subagent takes it from its parent
 
     def default(self) -> Any:
-        """The effective value of this setting's `js/jsrc` value."""
+        """The effective value of this setting's stock value."""
         return self.read(_settings.default_value(self.key))
 
 
@@ -305,7 +305,7 @@ def _in_range(row: TurnSetting, value: Any) -> Any:
 def project(settings: dict | None, fallback: object | None = None) -> dict[str, Any]:
     """attr -> effective value for every row, read from ``settings``. A value
     the store does not hold, or holds in a form the row cannot read, is
-    ``fallback``'s attribute when a fallback is given, else the js/jsrc value."""
+    ``fallback``'s attribute when a fallback is given, else the stock value."""
     store = settings if isinstance(settings, dict) else {}
     values: dict[str, Any] = {}
     for row in TURN_SETTINGS:

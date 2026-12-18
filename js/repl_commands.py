@@ -30,6 +30,7 @@ from . import (
     setting_choices,
     setting_layers,
     settings,
+    settings_file,
     skills,
     supervisor,
     text_layout,
@@ -123,8 +124,8 @@ def _say_help(key: str, doc: str, choices: setting_choices.Choices | None, listi
 
 
 def _help_set(name: str) -> str | None:
-    """`/help set NAME`: the setting's help text, from `js/help/set.txt`,
-    and what it takes."""
+    """`/help set NAME`: the setting's help text, its `_NAME` comment in
+    `defaults/settings.json`, its place there, and what it takes."""
     if not name:
         return msgs.USAGE.said(usage="/help set NAME")
     spec = settings.spec_for(name)
@@ -132,11 +133,13 @@ def _help_set(name: str) -> str | None:
         return msgs.UNKNOWN_SETTING.said(key=name)
     _say_help(spec.key.upper(), spec.doc, setting_choices.for_setting(spec.key),
               setting_choices.setting_listing(spec.key, width=72))
+    if spec.tab:
+        msgs.say(msgs.HELP_SETTING_LINE, text=msgs.HELP_SETTING_PLACE.words(tab=spec.tab, section=spec.section))
     return None
 
 
 def _help_fset(name: str) -> str | None:
-    """`/help fset NAME`: the /fset entry's help text, from `js/help/fset.txt`."""
+    """`/help fset NAME`: the /fset entry's help text, from `defaults/help/fset.txt`."""
     if not name:
         return msgs.USAGE.said(usage="/help fset NAME")
     key = _fset.name_for(name) or name.upper()
@@ -325,7 +328,8 @@ def is_skill_invocation(line: str, state: ReplState | None = None) -> bool:
 
 
 def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[str]:
-    """Run each jsrc file a line at a time, in order, through the same line
+    """Lay each settings file among ``paths`` over the settings, and run each
+    jsrc file a line at a time, in order, through the same line
     runner `/load` uses (`_run_script_line`), its settings and its commands
     together: a `load` in it is `/load`, so a loaded file stops at its first
     error and so does every loaded file containing it; the jsrc itself goes
@@ -347,6 +351,10 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
     try:
         for path in paths:
             if not path.exists():
+                continue
+            if settings_file.is_settings_file(path):
+                # A settings file holds no commands: its settings lie under the jsrc beside it.
+                settings_file.apply_file(path, state.settings, errors)
                 continue
             try:
                 lines = path.read_text(encoding="utf-8-sig").splitlines()

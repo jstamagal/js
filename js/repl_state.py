@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import (
     events,
@@ -59,13 +59,15 @@ class ReplState:
     # Route fields selected interactively outside the settings store.
     route_overrides: set[str] = field(default_factory=set)
     provider_headers: dict[str, str] = field(default_factory=dict)
-    # The live settings store /set, /fset and the jsrc run write.
+    # The live settings store /set, /fset and the config files' startup run write.
     settings: dict = field(default_factory=dict)
     # The `/set` and resumed-session layers of the login-default settings.
     live_set: dict = field(default_factory=dict)
     live_resume: dict = field(default_factory=dict)
     # What `/save` compares against: settings, /fset entries, rc lines, model.
     saved: dict | None = None
+    # The settings files the REPL re-reads when one changes (`js.settings_watch`).
+    settings_watch: Any = None
     prompt_spec: PromptSpec | None = None
     tool_selectors: tuple[str, ...] = ()
     tool_registry: ToolRegistry | None = None

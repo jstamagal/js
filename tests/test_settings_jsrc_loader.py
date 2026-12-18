@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from turn_driver import one_turn
 
-from js import jsrc_save, messages as msgs, runtime, session_store, setting_layers, settings
+from js import messages as msgs, runtime, session_store, setting_layers, settings, settings_save
 from js.config import Config, InvocationSources, from_env
 
 
@@ -80,9 +80,9 @@ def test_save_preserves_disabled_reasoning(tmp_path):
     store = settings.seed_defaults()
     result = setcmd.apply_set(store, "EFFORT", "off")
     assert result.error is None
-    path = tmp_path / "jsrc"
+    path = tmp_path / "settings.json"
 
-    jsrc_save.save_settings_to_jsrc(path, store, keys=["EFFORT"])
+    settings_save.save_settings(path, path.with_name("jsrc"), store, keys=["EFFORT"])
 
     loaded = setting_layers.collect_settings([path], env={})
     assert loaded["EFFORT"] == store["EFFORT"] == "off"
@@ -98,7 +98,7 @@ def test_jsrc_rejects_registered_non_map_subkeys_without_mutating(tmp_path):
     live_settings = settings.seed_defaults()
     aliases_before = copy.deepcopy(live_settings.get("TOOL_ALIASES"))
 
-    warnings = setting_layers.load_jsrc_files([cfg], live_settings)
+    warnings = setting_layers.load_config_files([cfg], live_settings)
 
     assert warnings == [msgs.SCRIPT_LINE_FAILED.text(
         path=cfg, lineno=1, error=msgs.UNKNOWN_SETTING.text(key="TOOL_ALIASES.foo"))]
@@ -342,15 +342,19 @@ def test_loading_a_jsrc_with_old_names_leaves_it_as_written(tmp_path):
     assert list(tmp_path.glob("jsrc.*")) == []
 
 
-def test_save_resets_the_first_setting_in_a_bom_prefixed_jsrc(tmp_path):
+def test_save_resets_the_first_setting_of_a_bom_prefixed_jsrc_it_moves(tmp_path, monkeypatch):
+    from js import paths
+
+    monkeypatch.setattr(paths, "home", lambda: tmp_path)
     path = tmp_path / "jsrc"
     path.write_text("set FETCH_TIMEOUT 19\nset PARALLEL_RESULTS_MAX 17\n", encoding="utf-8-sig")
     assert setting_layers.collect_settings([path], env={})["FETCH_TIMEOUT"] == 19
+    saved = tmp_path / "settings.json"
 
     stock = settings.seed_defaults()
-    jsrc_save.save_settings_to_jsrc(path, stock, keys=["FETCH_TIMEOUT"])
+    settings_save.save_settings(saved, path, stock, keys=["FETCH_TIMEOUT"])
 
-    loaded = setting_layers.collect_settings([path], env={})
+    loaded = setting_layers.collect_settings([saved, path], env={})
     assert loaded["FETCH_TIMEOUT"] == stock["FETCH_TIMEOUT"]
     assert loaded["PARALLEL_RESULTS_MAX"] == 17
-    assert path.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert "FETCH_TIMEOUT" not in saved.read_text(encoding="utf-8")

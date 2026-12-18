@@ -11,7 +11,8 @@ layer above it is read, the home included (`isolation`).
 The home is laid out like a Unix filesystem:
 
     ~/.js/
-      jsrc                 the operator's settings; /save writes session changes
+      settings.json        the operator's settings; /save writes session changes
+      jsrc                 commands js runs as it starts: on, alias, exec, ...
       JS.md  tools.yaml    read, never created
       bin/                 tools agents saved (`js.toolkit.toolbox`)
       etc/                 configuration:
@@ -39,7 +40,7 @@ The home is laid out like a Unix filesystem:
       skills -> lib/skills   ~/.js/skills/<name> keep naming them
 
 A project's `.js/` is a layer laid out the same way for the parts it has:
-`jsrc`, `jsrc.local`, `JS.md`, `tools.yaml`, `etc/agents/`, `etc/commands/`,
+`settings.json`, `settings.local.json`, `jsrc`, `jsrc.local`, `JS.md`, `tools.yaml`, `etc/agents/`, `etc/commands/`,
 `lib/skills/`, `bin/` (`AGENTS_REL`, `COMMANDS_REL`, `SKILLS_REL`, `BIN_REL`).
 It holds no `var/`, `tmp/` or `home/`: a project's chats are filed in the
 home's `var/sessions/<project>/`.
@@ -76,7 +77,7 @@ _ROOT = Path(os.path.realpath(__file__)).parent.parent
 _HOME: Path | None = None
 # Whether the command line named the home with --home.
 _HOME_NAMED = False
-_PROJECT_SCOPES = frozenset({"jsrc", "jsrc.local", "tools.yaml"})
+_PROJECT_SCOPES = frozenset({"settings.json", "settings.local.json", "jsrc", "jsrc.local", "tools.yaml"})
 
 # Where each part of a setup layer is, relative to the layer: the home, or a
 # project's `.js/`. The stock layer keeps agents and skills at `defaults/agents`
@@ -703,14 +704,40 @@ def names(rel_dir: str | Path) -> list[str]:
 
 
 def global_config_file() -> Path:
+    """The home's jsrc: the commands js runs as it starts."""
     return home() / "jsrc"
 
 
-def save_config_file(cwd: Path | None = None) -> Path:
-    """The jsrc `/save` writes: the home's, or under isolation the border
-    layer's, the topmost layer the run reads."""
+def global_settings_file() -> Path:
+    """The home's settings file."""
+    return home() / "settings.json"
+
+
+def home_config_files() -> list[Path]:
+    """The home's config files, lower first: its settings file, its jsrc."""
+    return [global_settings_file(), global_config_file()]
+
+
+def save_layer(cwd: Path | None = None) -> Path:
+    """The layer `/save` writes into: the home, or under isolation the border
+    layer, the topmost layer the run reads."""
     found = isolation(cwd)
-    return global_config_file() if found is None else found.layer / "jsrc"
+    return home() if found is None else found.layer
+
+
+def save_settings_file(cwd: Path | None = None) -> Path:
+    """The settings file `/save` writes: `save_layer`'s `settings.json`."""
+    return save_layer(cwd) / "settings.json"
+
+
+def save_config_file(cwd: Path | None = None) -> Path:
+    """The jsrc `/save` writes `on` and `alias` lines into: `save_layer`'s."""
+    return save_layer(cwd) / "jsrc"
+
+
+def migrate_backup_dir() -> Path:
+    """Where `js --migrate-config` keeps a copy of each file before it changes it."""
+    return var_lib_dir() / "migrate"
 
 
 def legacy_global_config_file() -> Path:
