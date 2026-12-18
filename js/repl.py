@@ -319,7 +319,8 @@ def live_state(cfg, prompt_spec, *, messages: list[dict] | None = None,
     # settings from it (`settings.display_value`).
     settings.bind_screen_settings(live_settings)
     if tool_registry is None:
-        tool_registry = run_assembly.registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases)
+        tool_registry = run_assembly.registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases,
+                                                              subagents=prompt_spec.subagents)
     event_hooks = events.EventHooks()
     state = ReplState(
         messages=messages,

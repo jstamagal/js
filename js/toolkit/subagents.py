@@ -4,6 +4,7 @@ agents under `subagents/` (`NAMESPACE`, `callable_agent`)."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import inspect
 import os
 import re
@@ -12,6 +13,7 @@ import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -450,7 +452,7 @@ async def _run_one_task_async(
         prompt_spec = run_assembly.expand(prompt_spec, cfg)
 
         registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
-                                        tool_aliases=prompt_spec.tool_aliases)
+                                        tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents)
         if depth >= _depth_cap(parent_context):
             registry = _without_fan_out(registry)
         # Its system prompt opens with where it stands, so the agent's own
@@ -1352,7 +1354,14 @@ def is_fan_out_handler(handler: Any) -> bool:
 
 async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: ToolContext) -> str:
     """Await one fan-out tool call on the current loop. Bridges the runtime's
-    on-loop dispatch to :func:`task_async`."""
+    on-loop dispatch to :func:`task_async`. A run naming an agent outside the
+    caller's agent.yaml `subagents:` is refused before anything starts."""
+    patterns = getattr(tool.handler, "_js_subagents", None)
+    agent_id = str(args.get("agent_id", "")).strip()
+    if _job_action(args.get("action", "run")) == "run" and agent_id and not may_start(agent_id, patterns):
+        names = ", ".join(name for name, _ in getattr(tool.handler, "_js_agents", ())) or "none"
+        return (f"ERROR: this agent may start only the agents its agent.yaml `subagents:` names, "
+                f"and {agent_id!r} is not one of them. agent_id is one of: {names}")
     return await task_async(
         tasks=args.get("tasks"),
         agent_id=str(args.get("agent_id", "")).strip(),
@@ -1416,6 +1425,38 @@ def _named_or_blank(args: dict[str, Any]) -> dict[str, Any]:
     return args if "agent_id" in args else {**args, "agent_id": ""}
 
 
+def may_start(agent_id: str, patterns: tuple[str, ...] | None) -> bool:
+    """Whether an agent whose agent.yaml `subagents:` is ``patterns`` may start
+    ``agent_id`` (`reader` or `subagents/reader`); None allows every agent."""
+    if patterns is None:
+        return True
+    name = agent_id.strip().removeprefix(NAMESPACE + paths.AGENT_SEP)
+    return any(fnmatchcase(name, pattern) for pattern in patterns)
+
+
+def _handler(agents: tuple[tuple[str, str], ...], patterns: tuple[str, ...] | None):
+    """The task tool's handler, carrying the agents its description lists and
+    the `subagents:` patterns that chose them (None: every agent)."""
+    @functools.wraps(task)
+    def run(*args: Any, **kwargs: Any) -> str:
+        return task(*args, **kwargs)
+
+    run._js_fan_out = True  # type: ignore[attr-defined]
+    run._js_agents = agents  # type: ignore[attr-defined]
+    run._js_subagents = patterns  # type: ignore[attr-defined]
+    return run
+
+
+def narrowed(tool: Tool, patterns: tuple[str, ...] | None) -> Tool:
+    """The task tool limited to the agents ``patterns`` names: its description
+    lists only those, and a run naming another is refused."""
+    if patterns is None:
+        return tool
+    agents = tuple(a for a in getattr(tool.handler, "_js_agents", ()) if may_start(a[0], patterns))
+    flags = ("model_override",) if "model" in tool.params else ()
+    return replace(tools(flags, agents)[0], handler=_handler(agents, patterns))
+
+
 def tools(flags: tuple[str, ...] = ("model_override",),
           agents: tuple[tuple[str, str], ...] = ()) -> tuple[Tool, ...]:
     """The task tool. ``agents`` is (name, description) of each agent under
@@ -1426,7 +1467,7 @@ def tools(flags: tuple[str, ...] = ("model_override",),
         Tool(
             "task",
             text,
-            task,
+            _handler(agents, None),
             _task_params(flags),
             required=("agent_id",),
             prepare_args=_named_or_blank,

@@ -40,6 +40,9 @@ from . import (
 from .core import CatalogEntry, Tool
 from .descriptions import render_tool_name_sections
 
+# `select` takes a `subagents` argument; this names the module beside it.
+subagents_module = subagents
+
 
 def _closest_tool_name(name: str, names: Iterable[str]) -> str:
     """The published tool a mistyped ``name`` most likely meant, or ""."""
@@ -186,16 +189,20 @@ class ToolRegistry:
         *,
         warn: bool = True,
         tool_aliases: Mapping[str, str] | None = None,
+        subagents: tuple[str, ...] | None = None,
     ) -> ToolRegistry:
         """The agent's surface: the tools its `noun:modifier` chain makes
         eager or lazy, with tools.yaml's tags and argument bans applied.
+        `subagents` (agent.yaml `subagents:`) limits the task tool to the
+        agents it names.
         `warn` prints the one-line notice for entries that match no tool.
         A selected pi tool takes pi's own name (`pi_bash` is `bash`) when the
         native tool it stands in for is not selected, unless `tool_aliases`
         names it otherwise or another tool holds that name."""
         config = config if config is not None else policy.load_tools_config()
         chosen = policy.select(self.tools, entries or (), config, agent_id=agent_id, warn=warn)
-        selected = tuple(tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy)
+        selected = tuple(subagents_module.narrowed(tool, subagents) if subagents_module.is_fan_out_handler(tool.handler)
+                         else tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy)
         known_names = self.known_names or frozenset(self.by_name)
         return replace(
             _registry_from_tools(selected, known_names=known_names),

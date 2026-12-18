@@ -22,6 +22,11 @@ An agent's place decides who runs it:
   (`subagents.callable_agent`); naming any other agent is refused with an
   ERROR. The `task` tool's description lists each of them by its name within
   `subagents/` with its `description:` (`registry.described_agents`).
+- An agent.yaml `subagents:` list narrows that further for the agent that
+  carries it: `subagents: [reader, historian, research]` (names within
+  `subagents/`, globs allowed) and its `task` tool lists and starts only
+  those; any other name is refused with an ERROR. Without the key, every
+  agent under `subagents/` is open; without `task` on its tool list, none is.
 - `media-agents/` holds the prompt writers of media generation. Only
   `js generate` and the `generate` tool run them.
 - `util/` holds the agents js commands run by name: `util/cleanup` (`js

@@ -60,6 +60,9 @@ class PromptSpec:
     tool_aliases: dict[str, str] = field(default_factory=dict)
     description: str = ""  # agent.yaml `description:`, what the agent is for, on one line
     kind: str = ""         # agent.yaml `kind:`, one of agent_files.AGENT_KINDS; "" when undeclared
+    # agent.yaml `subagents:`, the agents its task tool may start, by name
+    # within subagents/ or glob; None when unset, which allows every one.
+    subagents: tuple[str, ...] | None = None
     # The pieces `source` was joined from, in order, each as it stands in it.
     parts: tuple[PromptPart, ...] = ()
 
@@ -141,7 +144,7 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
 
 
 _MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools",
-                  "models", "aliases")
+                  "models", "aliases", "subagents")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
@@ -239,6 +242,17 @@ def coerce_kind(path: Path, raw: Any) -> str:
     return kind
 
 
+def coerce_subagents(path: Path, raw: Any) -> tuple[str, ...] | None:
+    """agent.yaml `subagents:` as agent names or globs (`reader`, `research*`),
+    from a list or one line separated by commas or spaces; None when unset."""
+    if raw is None:
+        return None
+    items = re.split(r"[,\s]+", raw) if isinstance(raw, str) else raw
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        raise ValueError(f"{path}: subagents must be a list of agent names, e.g. [reader, historian]")
+    return tuple(item.strip().removeprefix("subagents/") for item in items if item.strip())
+
+
 def _coerce_model(raw: Any) -> str:
     model = str(raw or "").strip()
     return "" if model.lower() == model_profiles.INHERIT else model
@@ -332,6 +346,7 @@ def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
         system="",
         description=coerce_description(manifest_path, manifest.get("description")),
         kind=coerce_kind(manifest_path, manifest.get("kind")),
+        subagents=coerce_subagents(manifest_path, manifest.get("subagents")),
         tool_selectors=_coerce_tool_selectors(manifest_path, manifest.get("tools")),
         tool_aliases=_coerce_tool_aliases(manifest_path, manifest.get("aliases")),
         sampling=model_profiles.coerce_sampling(manifest_path, manifest.get("sampling")),
