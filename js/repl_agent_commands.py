@@ -87,7 +87,7 @@ def _surface_now(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, Surfac
     pool = full.runnable(context, turn_cfg.model)[0]
     surface = base.runnable(context, turn_cfg.model)[0].lazy_surface(
         context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled, pool=lambda: pool)
-    journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, cwd=context.cwd, registry=surface)
+    journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, registry=surface)
     surface.restore_known(journal.saved)
     return surface, journal, full
 

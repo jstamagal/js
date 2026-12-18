@@ -1,11 +1,14 @@
 """The session file's record of a turn's tool surface.
 
 A lazy registry changes its surface as the model loads tools. `SurfaceJournal`
-appends each new surface to the session file under a scope (agent and working
-directory), and restores the last one saved under the same scope when the
-next turn starts. A session file of os.devnull (`-n`) is never read or
-written: such a session's surface is held in this process (`_UNSAVED`), so
-its `/tools` change and its loads still last from one turn to the next.
+appends each new surface to the session file under a scope (the agent), and
+restores the last one saved under the same scope when the next turn starts.
+The working directory is not part of it: the chat keeps its loads and the
+operator's `/tools` change across `/cd`. (A surface saved before carries the
+directory it was saved in; that field is ignored.) A session file of
+os.devnull (`-n`) is never read or written: such a session's surface is held
+in this process (`_UNSAVED`), so its `/tools` change and its loads still last
+from one turn to the next.
 """
 
 from __future__ import annotations
@@ -17,8 +20,8 @@ from typing import Any
 
 from . import memory
 
-# The last surface of each unsaved session's scope, in this process.
-_UNSAVED: dict[tuple[str, str], dict] = {}
+# The last surface of each unsaved session's agent, in this process.
+_UNSAVED: dict[str, dict] = {}
 
 
 def forget_unsaved() -> None:
@@ -27,13 +30,13 @@ def forget_unsaved() -> None:
 
 
 class SurfaceJournal:
-    def __init__(self, session_file: Path | str | None, *, agent_id: str, cwd: Path, registry: Any):
+    def __init__(self, session_file: Path | str | None, *, agent_id: str, registry: Any):
         unsaved = session_file is not None and Path(session_file).resolve() == Path(os.devnull)
         if unsaved:
             session_file = None
         self._file = session_file
-        self._scope = {"version": 1, "agent_id": agent_id, "cwd": str(Path(cwd).resolve())}
-        self._unsaved = (agent_id, self._scope["cwd"]) if unsaved else None
+        self._scope = {"version": 1, "agent_id": agent_id}
+        self._unsaved = agent_id if unsaved else None
         self._registry = registry
         self._prior = (memory.load_tool_surface(session_file, scope=self._scope) if session_file is not None
                        else _UNSAVED.get(self._unsaved) if self._unsaved is not None else None)
@@ -56,6 +59,11 @@ class SurfaceJournal:
         The tools named in ``unloaded`` are off its loaded set."""
         state = {"ids": [], "mcp_sources": [], **self.saved, **self._scope}
         state.pop("operator", None)
+        state.pop("cwd", None)
+        # The servers of MCP tools the change adds, so a resume connects them.
+        sources = self._registry.snapshot().get("mcp_sources", [])
+        if isinstance(state["mcp_sources"], list) and isinstance(sources, list):
+            state["mcp_sources"] = sorted(set(state["mcp_sources"]) | set(sources))
         gone = {f"{kind}:{name}" for name in unloaded for kind in ("native", "mcp")}
         if gone and isinstance(state["ids"], list):
             state["ids"] = [item for item in state["ids"] if item not in gone]

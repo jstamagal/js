@@ -30,6 +30,7 @@ from js import (
 from js.toolkit import ToolContext, policy as tool_policy
 from js.toolkit.descriptions import render_tool_name_sections
 from js.toolkit.registry import build_default_registry, reload_descriptions
+from js.turn_surface import SurfaceJournal
 
 AGENT_TOOLS = ("shell:eager", "read:eager", "fs_search:eager", "fetch:lazy")
 
@@ -462,6 +463,36 @@ def test_a_rebuild_that_fails_on_a_description_keeps_the_surface(chat, monkeypat
     assert repl_state.sync_tool_registry_from_live_settings(chat.cfg, chat.state) is not None
     assert chat.state.tool_registry is before
     assert [message for message, _ in said] == [msgs.TOOL_SURFACE_KEPT]
+
+
+def test_a_tools_change_follows_the_chat_to_another_directory(chat, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sub").mkdir()
+    chat.run("/tools session read:ban")
+    chat.run("/cd sub")
+    assert runtime.T.STOCK_CONTEXT.cwd == (tmp_path / "sub").resolve()
+
+    said = chat.run("/tools")
+
+    assert names_of(said, msgs.TOOLS_NOW) == {"shell", "fs_search", "tool_discovery"}
+
+
+def test_an_mcp_tool_added_for_the_session_comes_back_on_resume(mcp_chat):
+    import asyncio
+
+    from test_tool_list_mcp import host
+
+    mcp_chat.run("/tools session ptyd__term_start")
+    assert "ptyd__term_start" in surface_of(mcp_chat).by_name
+
+    # Resumed: a new process, whose host has connected no server yet.
+    fresh = host()
+    resumed = build_default_registry().select(AGENT_TOOLS, warn=False).lazy_surface(
+        runtime.T.STOCK_CONTEXT.cwd, mcp_host=fresh)
+    journal = SurfaceJournal(mcp_chat.cfg.session_file, agent_id=mcp_chat.cfg.agent_id, registry=resumed)
+    asyncio.run(journal.restore())
+    assert "ptyd__term_start" in {tool.name for tool in resumed.tools}
+    asyncio.run(fresh.close())
 
 
 def test_an_unknown_verb_is_refused(chat):
