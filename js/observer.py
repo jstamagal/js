@@ -173,15 +173,16 @@ def _footer(model: str, stats: list[dict], problem: str) -> str:
         lines.append(f"the observer's turn failed: {problem}")
     if stats:
         first = stats[0]
-        lines.append(f"{model}, {len(stats)} model call(s); the first sent {first.get('prompt_tokens', 0)} "
-                     f"prompt tokens, {first.get('cached_tokens', 0)} of them read from the cache")
+        lines.append(f"{model}, {len(stats)} model call(s); the first sent {first.get('input_tokens', 0)} "
+                     f"prompt tokens: {first.get('cache_read_tokens', 0)} read from the cache, "
+                     f"{first.get('cache_write_tokens', 0)} written to it")
     return "".join(f"\n--- {line} ---\n" for line in lines)
 
 
 def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, kept: dict,
            prompt: str) -> tuple[str, str, list[dict]]:
     """The observer's turn on a copy of the chat: its answer, the model it
-    ran on, and the stats of its model calls."""
+    ran on, and the usage of each of its model calls (`usage.CallUsage`)."""
     from . import run_assembly, runtime
     from .conversation import Conversation
 
@@ -204,7 +205,9 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
         side = Conversation(cfg, chat.system, registry=chat.registry, context=context,
                             telemetry=runtime.Telemetry(None), run_turn=chat.run_turn, messages=messages)
         start = len(messages)
-        owning_loop.run_owning_loop(side.turn({"role": "user", "content": prompt}, call_stats=stats, **kwargs))
+        owning_loop.run_owning_loop(side.turn(
+            {"role": "user", "content": prompt},
+            event_sink=lambda event, payload: stats.append(payload) if event == "usage" else None, **kwargs))
         answer = next((str(m["content"]).strip() for m in reversed(side.messages[start:])
                        if m.get("role") == "assistant" and isinstance(m.get("content"), str)
                        and m["content"].strip()), "")

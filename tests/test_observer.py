@@ -314,6 +314,8 @@ def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_append
     assert _digest(worker.session_file.parent) == before
     report = worker.session_file.parent / "observer-claude-sonnet-5-5.txt"
     assert report.read_text().startswith(FLAGGED)
+    assert "1 model call(s); the first sent 10 prompt tokens: 0 read from the cache, 0 written to it" \
+        in report.read_text()
     assert not (reader.session_file.parent / "observer-claude-sonnet-5-5.txt").exists()
     assert board.wake_due(main.seat)
     note = board.notes(main.seat)[0]
