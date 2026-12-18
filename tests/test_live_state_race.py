@@ -45,12 +45,12 @@ def test_turn_start_waits_for_a_command_that_is_half_applied(monkeypatch, tmp_pa
     turn_ran = threading.Event()
     real_set_model = repl_model_commands._set_model_via_route
 
-    def set_model_after_a_pause(state, cfg, model):
+    def set_model_after_a_pause(state, model):
         if model == "m1":
             # /set already applied h1; hold here until a turn has run, or give up.
             halfway.set()
             turn_ran.wait(timeout=0.5)
-        real_set_model(state, cfg, model)
+        real_set_model(state, model)
 
     monkeypatch.setattr(repl_model_commands, "_set_model_via_route", set_model_after_a_pause)
 

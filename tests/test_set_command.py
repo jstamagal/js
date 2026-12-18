@@ -51,9 +51,11 @@ def test_set_model_shows_the_model_the_agent_runs(monkeypatch, tmp_path, capsys)
     (agent / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     logins.save_login(logins.Login("deepseek", provider_api_key="offline"))
 
-    [line] = _out(monkeypatch, tmp_path, capsys, "/set model", "--agent", "reviewer")
+    line, scope = _out(monkeypatch, tmp_path, capsys, "/set model", "--agent", "reviewer")
 
     assert "review-agent-pick" in line and "agent reviewer" in line
+    # The main chat's window runs it (`MODEL_SETTING_SCOPE`).
+    assert "deepseek/review-agent-pick" in scope
 
 
 def test_banner_changes_can_belong_to_the_caller():
