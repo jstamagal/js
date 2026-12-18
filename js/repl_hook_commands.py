@@ -85,6 +85,6 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> str | None:
 
 
 COMMANDS: dict[str, Command] = {
-    "on": Command(_cmd_on, "on [[^]event command]", msgs.CMD_ON, complete="events"),
+    "on": Command(_cmd_on, "on [EVENT command]", msgs.CMD_ON, complete="events"),
     "exec": Command(_cmd_exec, "exec <command>", msgs.CMD_EXEC, complete="path", stands_alone=True),
 }

@@ -356,7 +356,7 @@ def _cmd_skills(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 COMMANDS: dict[str, Command] = {
     "persona": Command(_cmd_persona, "persona", msgs.CMD_PERSONA),
-    "tools": Command(_cmd_tools, "tools [session +NAME -NAME | show NAME | edit NAME | reset | rules]",
+    "tools": Command(_cmd_tools, "tools [verb [NAME...]]",
                      msgs.CMD_TOOLS),
     "skill": Command(_cmd_skill, "skill [name [request]]",
                      msgs.CMD_SKILL),

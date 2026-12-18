@@ -127,6 +127,6 @@ def restore_workspace(cfg: Config) -> None:
 
 COMMANDS: dict[str, Command] = {
     "cd": Command(_cmd_cd, "cd [dir]", msgs.CMD_CD, complete="path", turn_state=True),
-    "add": Command(_cmd_add, "add <path>[:rw]", msgs.CMD_ADD, complete="path"),
+    "add": Command(_cmd_add, "add <path>[:ro|:rw]", msgs.CMD_ADD, complete="path"),
     "drop": Command(_cmd_drop, "drop <path>", msgs.CMD_DROP, complete="path", turn_state=True),
 }

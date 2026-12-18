@@ -247,3 +247,18 @@ def test_login_bare_name_loads_saved(tmp_path, monkeypatch):
 
     assert turns == []
     assert loaded == ["deepseek"]  # bare /login keeps the old load-saved behavior
+
+
+# ---- /models [limit] ----
+
+def test_models_limit_below_one_is_refused(tmp_path, monkeypatch):
+    """A limit takes the first N names: 0 or -1 lists nothing and says so,
+    instead of a cut list and a wrong count."""
+    from js import repl_model_commands
+
+    monkeypatch.setattr(logins, "models_for_provider", lambda *args: ["a", "b", "c"])
+    state = repl_state.ReplState(provider_id="openai")
+    for limit in ("0", "-1"):
+        error = repl_model_commands._cmd_models(limit, state, None)
+        assert error is not None and limit in str(error)
+    assert repl_model_commands._cmd_models("2", state, None) is None

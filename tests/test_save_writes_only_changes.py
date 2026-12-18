@@ -65,3 +65,12 @@ def test_a_line_the_operator_wrote_is_left_as_it_is(monkeypatch, tmp_path):
 
     assert jsrc.read_text(encoding="utf-8") == "# mine\nset READ_LINES_MAX 33\nset FETCH_TIMEOUT 77\n"
     assert [path.name for path in jsrc.parent.glob("jsrc*")] == ["jsrc"]
+
+
+def test_save_with_any_word_but_server_writes_nothing(monkeypatch, tmp_path):
+    """`/save foo.rc` is a usage error, not a save into the global jsrc."""
+    jsrc, project = _home(monkeypatch, tmp_path)
+
+    _type(monkeypatch, project, ["/set FETCH_TIMEOUT 77", "/save mine.rc"])
+
+    assert not jsrc.exists()

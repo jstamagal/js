@@ -166,3 +166,11 @@ def test_drain_queue_drops_all_pending_and_balances_task_done(monkeypatch, tmp_p
     assert msgs.plural(3, "queued prompt") in flushed[0]
     assert msgs.plural(0, "queued prompt") in flushed[1]
     assert turns == ["first"]
+
+def test_cancel_queued_off_the_input_line_cancels_nothing(monkeypatch, capsys):
+    """`/cancel queued` from a file or an alias is /flush there: nothing
+    queues, so it says so and is no usage error."""
+    _set_sup(monkeypatch, object())
+    handled, error = repl_commands.run_command("cancel queued", ReplState(), None)
+    assert (handled, error) == (True, None)
+    assert msgs.NO_QUEUED_PROMPTS.words() in capsys.readouterr().out

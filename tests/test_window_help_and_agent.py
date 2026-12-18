@@ -49,7 +49,9 @@ def _screen_log(tmp_path: Path) -> str:
 
 
 def _usages(lines) -> list[str]:
-    return [fields["usage"].strip() for message, fields in lines if message is msgs.WINDOW_OP_ROW]
+    """Each op row's usage; a row that carries on a wrapped text has none."""
+    return [usage for message, fields in lines
+            if message is msgs.WINDOW_OP_ROW and (usage := fields["usage"].strip())]
 
 
 def test_window_help_lists_every_op_once_said_once(monkeypatch, chat):

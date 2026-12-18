@@ -141,16 +141,16 @@ REPL commands:
 /provider <id>                 switch provider (ollama, llama.cpp, mimo, openai, ...)
 /baseurl <url>                 set provider base URL (omit to clear)
 /apikey <key>                  set provider API key (omit to clear)
-/login <id> [url] [key]        shorthand for /provider + /baseurl + /apikey
+/login <id> [key [url [type]]] switch to a provider; with a key, save it as a login too
 /logout                        clear provider/baseurl/apikey for this session
-/models [max]                  list available models from the active provider
-/set [key [val]]              list settings, show one, or change one
+/models [N]                    list the active provider's models (the first 50, or N)
+/set [NAME [value] | -NAME]   list settings, show one, change one, or put one back
 /fset [NAME [value]]          list how js looks: formats, palette, colours, theme
 /demo [group]...              a window drawing one of everything js shows, in the theme in force
-/show [key]                   list all current config values or one key
-/save                         write your changed settings into the global jsrc
+/show [NAME | group | pattern] list settings and the values the next turn uses
+/save [server]                write your changes into the global jsrc (server: the saved login)
 /load <file>                  run each line of a file as a command (also /source)
-/on [event handler]           list or register event hooks
+/on [event command]           list or register event hooks
 /alias [name [command]]       list, show or define a command alias
 /exec <command>               run a shell command; its stdout goes with the next message
 /set EFFORT high
@@ -161,13 +161,13 @@ REPL commands:
 /on turn_start set COMPACTION_AUTO off
 /turns
 /persona
-/tools                         each tool's state (eager/lazy/ban) and the entry that decided it
+/tools                         the model's tools now; /tools rules: each tool's state and the rule behind it
 /session [query]               open the session picker
 /skills                        open the skill picker: switch each skill on or off (SKILLS_DISABLED)
 /cost                          the session's tokens and cost, in total and by model
 /stats                         this run's summary box, the one the REPL prints when it ends
 /cd [dir]                      print or change the session's working directory
-/add <path>[:rw]               under -C, show a path in the jail (read-only, or :rw)
+/add <path>[:ro|:rw]           under -C, show a path in the jail (read-only, or :rw)
 /drop <path>                   under -C, stop showing a path added with /add
 /reset
 /wipe
@@ -383,7 +383,7 @@ and each agent under the conversation that started it. Each row has its window n
 does now (its tool, or the tokens it has written) and its label, the same
 path and label its launch and end lines give; a window drawn away from the
 agent that started it, because that agent's window has closed, names that
-agent. `/window help` lists every op, one line each, and `/window help OP`
+agent. `/window help` lists every op, and `/window help OP`
 (any prefix that names one) shows that op with its argument and an example.
 `/window keys`, `/help window` and Ctrl-W `?` list every window key as the
 keymap binds it and every op.
@@ -421,7 +421,7 @@ to rerun it.
 | `reopen N` | Open closed window N from `/window closed` again |
 | `up` | Make the window of the agent that started this one current |
 | `keys` | List every window key and op |
-| `help [OP]` | List every op, one line each; with OP, that op, its argument and an example |
+| `help [OP]` | List every op; with OP, that op, its argument and an example |
 | `hide` | Take the window off a split screen; it keeps running |
 | `hide_others` | Leave only this window on screen |
 | `show N` | Put window N on screen under this one |

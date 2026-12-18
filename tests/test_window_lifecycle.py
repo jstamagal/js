@@ -473,6 +473,8 @@ def test_window_keys_lists_every_window_key_as_bound_and_every_op():
     assert errors == []
 
     text = "\n".join(message.text(**fields) for message, fields in repl_window_commands.key_lines(keymap))
+    # A text wider than the screen goes on, wrapped, under its column.
+    words = " ".join(text.split())
 
     digits = {f"window_{n}" for n in range(1, screen.Windows.KEYED + 1)}
     for name in keys.WINDOW_KEYS:
@@ -480,14 +482,14 @@ def test_window_keys_lists_every_window_key_as_bound_and_every_op():
             continue
         for sequence in keymap[name]:
             assert msgs.describe_keys(sequence) in text, name
-        assert keys.ACTION_BY_NAME[name].doc in text
+        assert keys.ACTION_BY_NAME[name].doc in words
     # Ctrl-W then each digit is one row, from the first digit's key to the last's.
     assert msgs.describe_keys(keymap["window_1"][0]) in text
     assert msgs.describe_keys(keymap[f"window_{screen.Windows.KEYED}"][0]) in text
     assert msgs.describe_keys(("c-w", "x")) in text
     assert msgs.KEY_UNBOUND in text
     for name, op in repl_window_commands.OPS.items():
-        assert name in text and op.doc.words() in text
+        assert name in text and op.doc.words() in words
 
 
 def test_help_window_and_window_keys_say_the_same_outside_a_screen(capsys):

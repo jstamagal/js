@@ -96,10 +96,10 @@ def select_model(arg: str, state: ReplState) -> bool:
 def _cmd_models(arg: str, state: ReplState, cfg: Config) -> str | None:
     max_models = 50
     if arg:
-        try:
-            max_models = int(arg.split()[0])
-        except ValueError:
-            return msgs.MODELS_LIMIT_NOT_A_NUMBER.said(value=arg.split()[0])
+        word = arg.split()[0]
+        if not word.isdecimal() or int(word) < 1:
+            return msgs.MODELS_LIMIT_NOT_A_NUMBER.said(value=word)
+        max_models = int(word)
     provider_id = state.provider_id
     provider_base_url = state.provider_base_url
     provider_api_key = state.provider_api_key
@@ -151,7 +151,7 @@ def _cmd_apikey(arg: str, state: ReplState, cfg: Config) -> str | None:
 def _cmd_login(arg: str, state: ReplState, cfg: Config) -> str | None:
     parts = arg.split()
     if not parts:
-        return msgs.USAGE.said(usage="/login <name> [apikey] [baseurl] [provider]")
+        return msgs.USAGE.said(usage="/login NAME [key [url [type]]]")
     name = parts[0]
     key, url, ptype = (parts[1:] + [None, None, None])[:3]
     if key is None and url is None and ptype is None:
@@ -226,16 +226,16 @@ def _cmd_refresh_model_catalog(arg: str, state: ReplState | None, cfg: Config) -
 
 
 COMMANDS: dict[str, Command] = {
-    "model": Command(_cmd_model, "model [name]", msgs.CMD_MODEL),
+    "model": Command(_cmd_model, "model [[provider/]name]", msgs.CMD_MODEL),
     "pick-model": Command(lambda arg, state, cfg: _cmd_model("", state, cfg), "pick-model", msgs.CMD_PICK_MODEL),
     "provider": Command(_cmd_provider, "provider [id]", msgs.CMD_PROVIDER,
                         complete="names"),
     "baseurl": Command(_cmd_baseurl, "baseurl [url]", msgs.CMD_BASEURL),
     "apikey": Command(_cmd_apikey, "apikey [key]", msgs.CMD_APIKEY),
-    "login": Command(_cmd_login, "login <name> [apikey] [baseurl] [provider]", msgs.CMD_LOGIN,
+    "login": Command(_cmd_login, "login NAME [key [url [type]]]", msgs.CMD_LOGIN,
                      complete="names"),
     "logout": Command(_cmd_logout, "logout", msgs.CMD_LOGOUT),
-    "models": Command(_cmd_models, "models [limit]", msgs.CMD_MODELS),
+    "models": Command(_cmd_models, "models [N]", msgs.CMD_MODELS),
     "refresh-model-catalog": Command(_cmd_refresh_model_catalog, "refresh-model-catalog",
                                      msgs.CMD_REFRESH_MODEL_CATALOG, stands_alone=True),
 }

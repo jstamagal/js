@@ -348,6 +348,8 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
     settings into the saved login as the active model's defaults."""
     if arg.strip().lower() == "server":
         return _save_server(cfg, state)
+    if arg.strip():
+        return msgs.USAGE.said(usage="/save [server]")
     saved = state.saved or {
         "settings": cfg.settings if isinstance(cfg.settings, dict) else {},
         "fset": {}, "lines": [], "model": (cfg.provider_id, cfg.model),
@@ -409,10 +411,10 @@ def _cmd_compact_auto(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 COMMANDS: dict[str, Command] = {
-    "set": Command(cmd_set, "set [key [value]]", msgs.CMD_SET,
+    "set": Command(cmd_set, "set [NAME [value] | -NAME]", msgs.CMD_SET,
                    complete="set"),
-    "fset": Command(_cmd_fset, "fset [name [value]]", msgs.CMD_FSET, complete="fset"),
-    "show": Command(_cmd_show, "show [key]", msgs.CMD_SHOW, complete="keys"),
-    "save": Command(_cmd_save, "save", msgs.CMD_SAVE),
+    "fset": Command(_cmd_fset, "fset [NAME [value] | -NAME]", msgs.CMD_FSET, complete="fset"),
+    "show": Command(_cmd_show, "show [NAME | group | pattern]", msgs.CMD_SHOW, complete="keys"),
+    "save": Command(_cmd_save, "save [server]", msgs.CMD_SAVE),
     "compact-auto": Command(_cmd_compact_auto, "compact-auto on|off", msgs.CMD_COMPACT_AUTO),
 }

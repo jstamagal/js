@@ -366,6 +366,18 @@ def _pad(text: str, width: int) -> str:
     return text + " " * max(0, width - text_layout.cells(text))
 
 
+def _table(message: msgs.Message, field: str, rows: list[tuple[str, str]], width: int) -> list[Line]:
+    """``rows`` as ``message`` lines, two columns as /help draws them: the
+    left one ``width`` wide, each text wrapped at a space to the screen's
+    width and carried on under its column."""
+    room = max(20, text_layout.block_width() - width - 4)
+    lines: list[Line] = []
+    for usage, doc in rows:
+        for index, text in enumerate(text_layout.wrap_words(doc, room).splitlines() or [""]):
+            lines.append((message, {field: _pad(usage if index == 0 else "", width), "doc": text}))
+    return lines
+
+
 def _elide(text: str, room: int) -> str:
     """``text`` in at most ``room`` cells, cut short with an ellipsis."""
     if text_layout.cells(text) <= room:
@@ -489,9 +501,9 @@ def key_lines(keymap: keys_mod.Keymap) -> list[Line]:
     op_rows = _op_rows()
     width = max(text_layout.cells(usage) for usage, _doc in key_rows + op_rows)
     lines: list[Line] = [(msgs.WINDOW_KEYS_HEADING, {})]
-    lines += [(msgs.WINDOW_KEY_ROW, {"keys": _pad(usage, width), "doc": doc}) for usage, doc in key_rows]
+    lines += _table(msgs.WINDOW_KEY_ROW, "keys", key_rows, width)
     lines.append((msgs.WINDOW_OPS_HEADING, {}))
-    lines += [(msgs.WINDOW_OP_ROW, {"usage": _pad(usage, width), "doc": doc}) for usage, doc in op_rows]
+    lines += _table(msgs.WINDOW_OP_ROW, "usage", op_rows, width)
     return lines
 
 
@@ -512,17 +524,19 @@ def _op_rows() -> list[tuple[str, str]]:
 
 
 def help_lines(name: str | None = None) -> list[Line]:
-    """`/window help`: every op, one line each, from the rows `/window keys`
+    """`/window help`: every op, from the rows `/window keys`
     lists. With op ``name``: that op, its short form, what its argument is
     and an example."""
     if name is None:
         rows = _op_rows()
         width = max(text_layout.cells(usage) for usage, _doc in rows)
         return [(msgs.WINDOW_HELP_HEADING, {}),
-                *((msgs.WINDOW_OP_ROW, {"usage": _pad(usage, width), "doc": doc}) for usage, doc in rows),
+                *_table(msgs.WINDOW_OP_ROW, "usage", rows, width),
                 (msgs.WINDOW_HELP_HINT, {})]
     op = OPS[name]
-    lines: list[Line] = [(msgs.WINDOW_HELP_USAGE, {"usage": _usage(name), "doc": op.doc.words()})]
+    lines: list[Line] = [(msgs.WINDOW_HELP_USAGE, {"usage": _usage(name)})]
+    lines += [(msgs.WINDOW_HELP_DOC, {"doc": text}) for text in
+              text_layout.wrap_words(op.doc.words(), max(20, text_layout.block_width() - 2)).splitlines()]
     if op.short:
         lines.append((msgs.WINDOW_HELP_SHORT, {"short": name[0], "op": name}))
     if op.arg is not None:

@@ -112,9 +112,10 @@ def _say_help(key: str, doc: str, choices: setting_choices.Choices | None, listi
         msgs.say(msgs.HELP_SETTING_LINE, text=line)
     if not listing:
         return
-    if choices is not None:
-        heading = (msgs.HELP_CHOICES_FROM.said(source=choices.source) if choices.source
-                   else msgs.HELP_CHOICES.said())
+    if choices is not None and choices.source:
+        # Each line of the listing names what it lists (`choices:`, `takes:`);
+        # a heading says only where the choices come from.
+        heading = msgs.HELP_CHOICES_FROM.said(source=choices.source)
         for line in textwrap.wrap(heading.words(), 72, break_on_hyphens=False, break_long_words=False):
             msgs.say(msgs.HELP_SETTING_LINE, text=line)
     for line in listing:
@@ -161,16 +162,18 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
              for name, command in prompt_commands.discover(Path.cwd()).items()
              if name not in commands(state) and name not in state.aliases]
     rows += [("@path/to/file", msgs.HELP_ATTACH.said()), ("exit", msgs.HELP_EXIT.said())]
-    columns = max(7, text_layout.terminal_width() - 1)
-    width = min(max(text_layout.cells(usage) for usage, _doc in rows), (columns - 3) // 2)
+    columns = max(9, text_layout.terminal_width() - 1)
+    # Two columns, two spaces apart: the row's own one and one more here, so
+    # the longest usage does not run into its text.
+    width = min(max(text_layout.cells(usage) for usage, _doc in rows), (columns - 4) // 2)
     msgs.say(msgs.HELP_HEADING)
     for usage, doc in rows:
         usages = text_layout.wrap_words(usage, width).splitlines()
-        docs = text_layout.wrap_words(msgs.words_of(doc), columns - width - 3).splitlines()
+        docs = text_layout.wrap_words(msgs.words_of(doc), columns - width - 4).splitlines()
         for index in range(max(len(usages), len(docs))):
             label = usages[index] if index < len(usages) else ""
             text = docs[index] if index < len(docs) else ""
-            msgs.say(msgs.HELP_ROW, usage=label + " " * (width - text_layout.cells(label)), doc=text)
+            msgs.say(msgs.HELP_ROW, usage=label + " " * (width + 1 - text_layout.cells(label)), doc=text)
     return None
 
 
@@ -178,7 +181,7 @@ _LOAD = Command(_cmd_load, "load <file>", msgs.CMD_LOAD, complete="path")
 
 
 _ROWS: dict[str, Command] = {
-    "help": Command(_cmd_help, "help [set NAME | fset NAME | window]", msgs.CMD_HELP),
+    "help": Command(_cmd_help, "help [set|fset NAME | window]", msgs.CMD_HELP),
     **{verb: _LOAD for verb in setcmd.LOAD_VERBS},
     "alias": Command(_cmd_alias, "alias [name [command]]", msgs.CMD_ALIAS),
     **repl_settings_commands.COMMANDS,
@@ -196,7 +199,7 @@ COMMANDS: dict[str, Command] = {verb: _ROWS[verb] for verb in (
     "help", "set", "fset", "show", "save", *setcmd.LOAD_VERBS, "on", "alias",
     "model", "pick-model", "provider", "baseurl", "apikey", "login", "logout", "models",
     "reset", "wipe", "agent", "persona", "tools", "skill", "skills",
-    "turns", "cost", "copy", "session", "name",
+    "turns", "cost", "stats", "copy", "view", "session", "name",
     "agents", "jobs", "cancel", "window", "fold", "demo", "flush",
     "compact", "compact-auto", "refresh-model-catalog", "quit",
     "cd", "add", "drop", "exec",

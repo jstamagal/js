@@ -33,9 +33,14 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> str | None:
     if sup is None:
         msgs.say(msgs.REPL_ONLY, command="/cancel")
         return None
+    if arg == "queued":
+        # The REPL's input line drops its queue before a line reaches the
+        # table (`ReplAssembly.flush_lines`); here nothing queues.
+        msgs.say(msgs.NO_QUEUED_PROMPTS)
+        return None
     if arg:
         if not arg.isdigit():
-            return msgs.USAGE.said(usage="/cancel [id]. Bare cancels the active turn.")
+            return msgs.USAGE.said(usage="/cancel [id | queued]. Bare cancels the active turn.")
         targets = [j for j in sup.jobs() if j.id == int(arg)]
     else:
         targets = sup.jobs("turn")
@@ -140,7 +145,7 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> str | None:
 COMMANDS: dict[str, Command] = {
     "jobs": Command(_cmd_jobs, "jobs", msgs.CMD_JOBS),
     "agents": Command(_cmd_agents, "agents [op [handle [text]]]", msgs.CMD_AGENTS),
-    "cancel": Command(_cmd_cancel, "cancel [id]", msgs.CMD_CANCEL),
+    "cancel": Command(_cmd_cancel, "cancel [id | queued]", msgs.CMD_CANCEL),
     # The async REPL drains its loop-owned queue before a line reaches the
     # table; this entry runs everywhere else, where nothing queues.
     "flush": Command(lambda arg, state, cfg: msgs.say(msgs.NO_QUEUED_PROMPTS),
