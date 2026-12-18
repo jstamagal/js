@@ -875,11 +875,12 @@ Parameters:
   the configured servers the agent's tool list does not ban and fetch their catalogs.
 - `source`: optional exact source. A configured MCP server name or normalized
   name connects only that server, unless the list bans it.
-- `load`: stable catalog id such as `mcp:files__read_file`.
+- `load`: stable catalog id such as `mcp:files__read_file`. An MCP id whose
+  server no discovery has connected yet connects that server first.
 
 MCP server tools are model-facing as `<normalized_server>__<normalized_tool>`.
-Their full remote schemas are absent until discovery connects the server and a
-later `load` call loads that exact catalog id. The schema is emitted on the next
+Their full remote schemas are absent until discovery (or a `load` of one of
+them) connects the server and a `load` call loads that exact catalog id. The schema is emitted on the next
 model call, never retroactively in the batch which loaded it.
 
 A call to a tool that is in the catalog but not loaded returns an `ERROR` that

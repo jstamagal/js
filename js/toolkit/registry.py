@@ -708,6 +708,9 @@ class TurnToolSurface:
             and bool(folded_source)
             and self.mcp_host.is_server_source(source, self._reach)
         )
+        load_id = str(load).strip()
+        if load_id.startswith("mcp:"):
+            await self._connect_for_load(load_id)
         if self.mcp_host is not None and not load and not folded_kind and not folded_source:
             remote = await self.mcp_host.discover(query=query, rank=False, aliases=self.public_aliases,
                                                   reach=self._reach)
@@ -721,6 +724,18 @@ class TurnToolSurface:
             # The host has already applied source aliases and MCP query scoping.
             return discovery.catalog_result(self._alias_mcp_catalog(entries), query, self._loaded_ids, offset)
         return self.discover(query=query, kind=kind, source=source, load=load, offset=offset)
+
+    async def _connect_for_load(self, item_id: str) -> None:
+        """Connect the server an MCP tool's id names, when no discovery has
+        yet: a server is connected only by one, so a model that loads
+        `mcp:ptyd__term_start` first would find no such entry."""
+        host = self.mcp_host
+        if host is None or host.load(item_id, self._reach) is not None:
+            return
+        name = item_id.removeprefix("mcp:")
+        for server in getattr(getattr(host, "config", None), "servers", ()):
+            if name.startswith(policy.server_heads(server.normalized_name)) and self._reach.reaches(server.normalized_name):
+                await host.discover(source=server.name, aliases=self.public_aliases, reach=self._reach)
 
     def discover(self, *, query: str = "", kind: str = "", source: str = "", load: str = "", offset: int = 0) -> str:
         folded_kind = str(kind).strip().lower()

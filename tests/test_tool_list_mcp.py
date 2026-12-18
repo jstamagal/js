@@ -102,6 +102,23 @@ def test_a_list_that_bans_mcp_has_none_and_no_discovery_for_them(tmp_path, entri
     run(scenario())
 
 
+def test_a_tool_loaded_before_any_discovery_connects_its_server_alone(tmp_path):
+    async def scenario():
+        mcp = host()
+        surface = surface_for(["jev"], tmp_path, mcp)
+        loaded = json.loads(await surface.discover_async(load="mcp:ptyd__term_start"))
+        assert loaded["loaded"] == ["ptyd__term_start"]
+        assert set(mcp.clients) == {"ptyd"}
+        assert (await surface.by_name["ptyd__term_start"].handler()).blocks[0]["text"] == "ran term_start"
+        # A banned one is not connected for it.
+        banned = surface_for(["jev", "cua:ban"], tmp_path, host())
+        assert (await banned.discover_async(load="mcp:cua__term_start")).startswith("ERROR")
+        assert not banned.mcp_host.clients
+        await mcp.close()
+
+    run(scenario())
+
+
 def test_a_lazy_native_tool_brings_discovery_without_the_banned_mcp_tools(tmp_path):
     async def scenario():
         mcp = host()
