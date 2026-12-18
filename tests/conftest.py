@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from js import jail, logins, model_metadata, oslock, paths
+from js import jail, logins, model_metadata, opencode_go_prices, oslock, paths
 
 
 @pytest.fixture(autouse=True)
@@ -186,6 +186,11 @@ def local_model_catalog(monkeypatch, fresh_model_catalog):
     monkeypatch.setattr(model_metadata.modelsdotdev_sync, "_load_providers", no_download)
     monkeypatch.setattr(model_metadata, "_start_refresher", lambda age_max: None)
     monkeypatch.setattr(model_metadata, "_seen_db", [])
+    # opencode-go's price list: read from the test's cache, never downloaded.
+    monkeypatch.setattr(opencode_go_prices, "_start_refresher", lambda age_max: None)
+    monkeypatch.setattr(opencode_go_prices, "_http_get", lambda url, **kwargs: no_download(url))
+    monkeypatch.setattr(opencode_go_prices, "_checked", [])
+    monkeypatch.setattr(opencode_go_prices, "_loaded", [])
 
 
 @pytest.fixture(autouse=True)

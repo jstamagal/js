@@ -4,7 +4,9 @@ Every model call a session makes is charged to it: the turn's own calls, the
 compaction calls made for it, and the calls of the `task` workers it started
 (`ToolContext.usage_chain` names the sessions above a worker). A call adds its
 input, output, cache-read, cache-write and reasoning tokens, and its cost when
-the models.dev catalog prices the model (`model_metadata.model_prices`). A
+the models.dev catalog prices the model (`model_metadata.model_prices`),
+times the factor opencode-go charges at the call's UTC time when the call
+went through it (`opencode_go_prices`: DeepSeek's peak hours cost x2). A
 call on an unpriced model adds tokens only and counts as unpriced.
 
 `input_tokens` is every prompt token of the call, cache reads and writes
@@ -30,7 +32,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from . import model_metadata, output, session_store
+from . import model_metadata, opencode_go_prices, output, session_store
 from .usage_display import (
     format_dollars as format_dollars,
     format_tokens as format_tokens,
@@ -148,9 +150,10 @@ def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None) -> float | No
     return dollars / 1_000_000
 
 
-def call_usage(usage: Any, *, model: str, provider_id: str | None) -> CallUsage:
+def call_usage(usage: Any, *, model: str, provider_id: str | None, at: float | None = None) -> CallUsage:
     """The `CallUsage` of an SDK usage object (None when the provider sent
-    none), priced from the catalog."""
+    none), priced from the catalog, with the time-of-day factor of the route
+    at epoch ``at`` (now by default), the time the call is recorded at."""
     raw = getattr(usage, "raw", None) if usage is not None else None
     tokens = {
         "input_tokens": _count(getattr(usage, "input_tokens", 0)),
@@ -168,6 +171,11 @@ def call_usage(usage: Any, *, model: str, provider_id: str | None) -> CallUsage:
         except Exception:  # noqa: BLE001 - a catalog failure leaves the call unpriced
             tiers = None
         cost = call_cost(tokens, tiers)
+        if cost:
+            try:
+                cost *= opencode_go_prices.call_factor(model, provider_id, time.time() if at is None else at)
+            except Exception:  # noqa: BLE001 - a broken price list leaves the base price
+                pass
     return CallUsage(model=model, provider=provider_id, cost=cost, **tokens)
 
 
@@ -247,8 +255,9 @@ def forget(session_file: Path | None) -> None:
         _TOTALS.pop(_key(session_file), None)
 
 
-def charge(session_file: Path | None, call: CallUsage) -> UsageTotals:
-    """Add `call` to the session's totals and append its `usage` record.
+def charge(session_file: Path | None, call: CallUsage, *, ts: float | None = None) -> UsageTotals:
+    """Add `call` to the session's totals and append its `usage` record,
+    stamped ``ts`` (now by default).
     The append happens under the lock, so the records of one file are in the
     order of their totals and the last one holds the largest."""
     with _LOCK:
@@ -257,7 +266,7 @@ def charge(session_file: Path | None, call: CallUsage) -> UsageTotals:
         if _persisted(session_file):
             try:
                 session_store.append(Path(session_file), {
-                    "kind": RECORD_KIND, "version": RECORD_VERSION, "ts": time.time(),
+                    "kind": RECORD_KIND, "version": RECORD_VERSION, "ts": time.time() if ts is None else ts,
                     "call": call.as_dict(), "totals": live.as_dict(),
                 })
             except OSError:
@@ -302,7 +311,10 @@ def record(usage: Any, *, model: str, provider_id: str | None,
         (session_file,) if session_file is not None else ())
     if not sessions:
         return None
-    call = call_usage(usage, model=model, provider_id=provider_id)
+    # One time for the call: its price's time-of-day factor is the one in
+    # force at the time its records carry.
+    ts = time.time()
+    call = call_usage(usage, model=model, provider_id=provider_id, at=ts)
     first: UsageTotals | None = None
     # One charge per session even when it is named twice (relative and
     # absolute, or through a symlink): dedupe on the resolved key, keeping the
@@ -311,7 +323,7 @@ def record(usage: Any, *, model: str, provider_id: str | None,
     for session in sessions:
         unique.setdefault(_key(session), session)
     for index, session in enumerate(unique.values()):
-        live = charge(session, call)
+        live = charge(session, call, ts=ts)
         if index == 0:
             first = live
     if meter is not None and meter.on_call is not None and first is not None:

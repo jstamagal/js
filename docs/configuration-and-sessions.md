@@ -858,6 +858,20 @@ any seller's. The user's own hardware, the `local`
 login and a local server provider (ollama, llama.cpp), costs $0. A model
 with no price counts tokens only and adds to `unpriced_calls`.
 
+A call that went through opencode-go (an opencode-go login under any name, or
+cpa's `opencode-go/` and `go/` routes) costs what opencode-go deducts at the
+call's own UTC time, the `ts` of its `usage` record: opencode-go's models
+endpoint (`https://opencode.ai/zen/go/v1/models`) gives some models
+`multipliers`, rules like DeepSeek's x2 on weekdays 01:00-04:00 and
+06:00-10:00 UTC, and every rule in force multiplies the call's cost. The model
+is found there by its `id` or `canonical_id`. js caches that list in
+`~/.js/var/cache/opencode-go/models.json` and refreshes it in the background
+on the models.dev catalog's schedule, only when an opencode-go login exists or
+a call went through opencode-go; offline the cached list is used. A rule
+with a condition js does not know (only `utc_days.in`, `utc_hours`
+`gte`/`gt`/`lt`/`lte`, `all` and `any`) does not apply. `--list-models`
+price filters use the base, off-peak price.
+
 Each call appends a `usage` record holding the call and the session's totals
 after it. The newest one is where a resumed session's totals start; `/wipe`
 starts them again at zero. `/cost` prints the totals, the tokens by kind, and
