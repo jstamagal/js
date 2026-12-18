@@ -12,6 +12,9 @@ The list is kept under ~/.js/var/cache/opencode-go/ the way the models.dev
 catalog is: older than MODEL_CATALOG_AGE_MAX, and with
 MODEL_CATALOG_AUTO_REFRESH on, a detached process (`python -m
 js.opencode_go_prices AGE_MAX`) downloads a new one while the old one is used.
+With no list at all (js ships none, as it ships a models.dev seed) the same
+process fetches the first one whatever MODEL_CATALOG_AUTO_REFRESH says, and
+`js --refresh-model-catalog` (`/refresh-model-catalog`) fetches it now.
 Nothing is fetched unless an opencode-go login exists or a call went through
 opencode-go. Where a call's base price comes from is `model_metadata`'s
 business; this only multiplies it.
@@ -175,9 +178,9 @@ def write_cache(models: list[dict], *, fetched_at: float | None = None) -> None:
 
 
 def ensure_fresh() -> None:
-    """Start a background refresh when the cache is missing or older than
-    MODEL_CATALOG_AGE_MAX and auto-refresh is on; never waits on the network.
-    The answer is reused for CHECK_S."""
+    """Start a background refresh when there is no list, or when it is older
+    than MODEL_CATALOG_AGE_MAX and auto-refresh is on; never waits on the
+    network. The answer is reused for CHECK_S."""
     from . import model_metadata
 
     auto, age_max = model_metadata._policy("MODEL_CATALOG_AUTO_REFRESH"), model_metadata._policy("MODEL_CATALOG_AGE_MAX")
@@ -186,8 +189,13 @@ def ensure_fresh() -> None:
         if _checked and _checked[0][0] == key and time.monotonic() - _checked[0][1] < CHECK_S:
             return
         _checked[:] = [(key, time.monotonic())]
-    if auto and is_stale(float(age_max)):
+    if _fetched_at() is None or (auto and is_stale(float(age_max))):
         refresh_in_background(float(age_max))
+
+
+def in_use() -> bool:
+    """Whether opencode-go concerns this js: one of its logins is one."""
+    return _has_login()
 
 
 def refresh_in_background(age_max: float) -> bool:

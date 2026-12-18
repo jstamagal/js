@@ -1021,7 +1021,10 @@ ENDPOINT_DEFAULT_KEY
     API key for an endpoint URI that names none.
 
 MODEL_CATALOG_AUTO_REFRESH
-    on: a stale model catalog is refreshed by a background process.
+    on: a stale model catalog, and opencode-go's price list, is refreshed by
+    a background process. Off or on, a missing opencode-go price list is
+    fetched once when opencode-go is in use; js --refresh-model-catalog
+    refreshes both now.
 
 MODEL_CATALOG_AGE_MAX
     Seconds before the model catalog counts as stale.

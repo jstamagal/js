@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `/tools session` names a tool as the agent's tool policy does, through the same matcher: by its name, its aliases or the name the model sees.
   - The agents pane's status bar fits the terminal: `q close` and `? keys` are always named, and the other keys as many as fit, in order (at 80 columns `↑↓ move · enter fold · o window · m message · p pause · q close · ? keys`). It was cut at the right edge, losing q and ?.
   - An opened row in the agents pane no longer says "o shows its window" under a cut latest text: it said so whether or not the window was open, and twice when it was. The window line says what o does, once.
+  - With `MODEL_CATALOG_AUTO_REFRESH off`, opencode-go's price list could never be fetched. A missing list is now fetched once in the background when opencode-go is in use, whatever the setting, and `js --refresh-model-catalog` (`/refresh-model-catalog`) also refreshes it when you have an opencode-go login.
+  - `docs/models-and-providers.md` describes `--list-models` as it is: TERM words, `^`, globs and price filters. A word like `^opencode-go/` also brings that provider into the listing. Short `js --help` shows the blended-price filter.
   - Quitting (^C twice, ^D, `exit`) while a cancelled turn still waits on a tool that nothing can interrupt (a `fetch` to a server that never answers) quits: the turn stops waiting, `*** Quitting without waiting for fetch to return.` says so, and the process exit ends the call. The turn is kept as interrupted.
 
 - **Limits that cut work short are gone; what remains says what it did.** js held turns, replies, attachments and results to caps DeepSeek's harness, opencode and pi do not have, and they got in the way.

@@ -443,6 +443,8 @@ LOGIN_UNKNOWN_PROVIDER = Message(
 LOGIN_SAVED = Message("Login saved and active: {provider}")
 CATALOG_REFRESH_FAILED = Message("Model catalog not refreshed: {error}")
 CATALOG_REFRESHED = Message("models.dev catalog refreshed at {stamp}: {providers} providers, {models} models. {path}")
+OPENCODE_GO_PRICES_REFRESHED = Message("opencode-go price list refreshed: {models} models. {path}")
+OPENCODE_GO_PRICES_FAILED = Message("opencode-go price list not refreshed: {error}")
 
 # --- Commands ----------------------------------------------------------------
 
@@ -926,7 +928,7 @@ CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the 
                       "words give the summary a focus. /compact up to here compacts even when it saves "
                       "little. The session log keeps every message.")
 CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
-CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now.")
+CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now, and opencode-go's price list when you have an opencode-go login.")
 CMD_QUIT = Message("Quit. A note after it reaches the model when this session is resumed.")
 CMD_CD = Message(
     "Print the working directory, or change it; the model is told with your next message. Under -C, only "
@@ -1036,6 +1038,8 @@ SHORT_HELP = Message(
     '  js --list-sessions --json            Inspect saved sessions.\n'
     '  js --list-agents                     List agents: what each is for, and whether it works.\n'
     '  js --list-models                     List runnable provider/model names.\n'
+    '  js --list-models qwen \'<1.00\'        Narrow by words and by blended price:\n'
+    '                                       (3 x input + output) / 4, $ per million tokens.\n'
     '  js --login                           Sign in to a provider.\n'
     '  js --verify                          Check agents and tool configuration.\n'
     '  js expand --agent NAME --trace       Show the prompt a run sends, each directive\n'
@@ -1210,7 +1214,7 @@ OPT_LIST_MODELS = Message(
     "TERM words narrow it: each line kept contains every word, case-insensitive; ^word matches the "
     "line's start; * and ? glob. A provider name lists that provider's models. "
     "'<1.00', '<=', '>', '>=' keep models by blended price: 3 x input + output, over 4, per million tokens.")
-OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now.")
+OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now, and opencode-go's price list when you have an opencode-go login.")
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")

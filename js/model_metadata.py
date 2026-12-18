@@ -1021,6 +1021,23 @@ def force_refresh_model_catalog() -> bool:
     models = "?" if status.model_count is None else str(status.model_count)
     providers_count = "?" if status.provider_count is None else str(status.provider_count)
     msgs.say(msgs.CATALOG_REFRESHED, stamp=stamp, providers=providers_count, models=models, path=status.db_path)
+    return _refresh_opencode_go_prices()
+
+
+def _refresh_opencode_go_prices() -> bool:
+    """Fetch opencode-go's price list now when one of the logins is
+    opencode-go's: with MODEL_CATALOG_AUTO_REFRESH off, this is how a stale
+    one is renewed. False when the fetch failed."""
+    from . import opencode_go_prices
+
+    if not opencode_go_prices.in_use():
+        return True
+    try:
+        count = opencode_go_prices.refresh()
+    except Exception as e:  # noqa: BLE001
+        msgs.say(msgs.OPENCODE_GO_PRICES_FAILED, error=f"{type(e).__name__}: {e}")
+        return False
+    msgs.say(msgs.OPENCODE_GO_PRICES_REFRESHED, models=count, path=opencode_go_prices.cache_path())
     return True
 
 
