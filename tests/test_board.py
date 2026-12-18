@@ -238,6 +238,9 @@ def test_a_workers_git_repository_and_the_worktrees_it_adds_are_its_own(tmp_path
     [msg] = main.inbox.drain()
     assert msg.body == "outside its folder: wrote ~/other/README"
     assert (session.parent / "own-folders").read_text() == f"{tmp_path / 'wt'}\n"
+    # Adding the worktree made its branch and moved nothing.
+    said = [m.body for m in _logged(main, worker, board.GIT)]
+    assert len(said) == 1 and said[0].startswith("made branch wt at ")
     # A later run of the chat, from the home directory, still has the worktree.
     again = board.join(main, "t2.1")
     _worker_runs(again, _chat_context(tmp_path, session, again), "echo e > ~/wt/README && echo f > ~/repo/README")

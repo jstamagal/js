@@ -88,7 +88,8 @@ def ref_lines(lines: list[str], command: str) -> list[str]:
             if command == "push" and new != ZERO:
                 said.append(f"pushed {new[:8]} to {ref.removeprefix('refs/remotes/')} in {_where()}")
             continue
-        if not ref.startswith("refs/heads/"):
+        # `git worktree add` resets the branch it checks out to where it already is: no move.
+        if not ref.startswith("refs/heads/") or old == new:
             continue
         branch = ref.removeprefix("refs/heads/")
         by = f" (git {command})" if command else ""
