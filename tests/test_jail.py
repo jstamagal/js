@@ -675,18 +675,14 @@ def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path):
 @needs_bwrap
 @pytest.mark.parametrize(("mode", "shown"), [("off", "KEY=sk-from-js"), ("on", "KEY=none")])
 def test_terminal_runs_in_the_jail(jailed, monkeypatch, mode, shown):
-    pytest.importorskip("pexpect")
-    pytest.importorskip("pyte")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-from-js")
     jailed.paranoid_mode = mode
     try:
         terminal.terminal_session(action="start", session="t",
                                   command="ls -A ~; echo KEY=${OPENAI_API_KEY:-none}; echo DONE; sleep 5",
-                                  context=jailed)
-        deadline = time.monotonic() + 10
-        screen = ""
-        while time.monotonic() < deadline and "DONE" not in screen:
-            screen = terminal.terminal_session(action="look", session="t", wait_ms=200, context=jailed)
+                                  wait_ms=0, context=jailed)
+        screen = terminal.terminal_session(action="look", session="t", wait_for="^DONE",
+                                           context=jailed)
     finally:
         terminal.close_terminal_sessions(jailed)
 
@@ -988,11 +984,10 @@ def test_jailed_kernel_environment_follows_paranoid_mode_and_restarts_on_a_flip(
 
 @needs_bwrap
 def test_terminal_started_under_other_paranoid_mode_is_stopped(jailed):
-    pytest.importorskip("pexpect")
-    pytest.importorskip("pyte")
     jailed.paranoid_mode = "off"
     try:
-        started = terminal.terminal_session(action="start", session="t", command="sleep 30", context=jailed)
+        started = terminal.terminal_session(action="start", session="t", command="sleep 30", wait_ms=0,
+                                            context=jailed)
         jailed.paranoid_mode = "on"
         refused = terminal.terminal_session(action="look", session="t", context=jailed)
     finally:

@@ -103,7 +103,8 @@ install:
     fi
     # large wheels over a flaky link: retry the transfer before giving up.
     UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}" uv sync --no-dev --inexact {{ extras }}
-    # the session picker and catalog (rust/): js runs the release binary.
+    # the session picker and catalog and the terminal engine (rust/): js runs
+    # the release binaries.
     just rust-build
     # the uv tool install this recipe used to make; its shim sits where the
     # launcher goes.
@@ -236,7 +237,10 @@ uninstall:
         rm -f "$jswarm"
     fi
 
-# ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions) ──
+# ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions and js-term) ──
+# js-term is ptyd's engine, whose Ghostty VT core builds with Zig 0.15.2 only:
+# scripts/ghostty-zig.sh finds it or fetches it once, and these recipes put it
+# first on PATH for cargo alone.
 
 # build the release binaries js runs. Needs cargo (https://rustup.rs).
 rust-build:
@@ -246,16 +250,16 @@ rust-build:
         echo "!! cargo not found: install Rust (curl https://sh.rustup.rs -sSf | sh), then rerun" >&2
         exit 1
     fi
-    cargo build --release --locked --manifest-path rust/Cargo.toml
+    PATH="$(scripts/ghostty-zig.sh):$PATH" cargo build --release --locked --manifest-path rust/Cargo.toml
 
-# the Rust unit tests.
+# the Rust tests.
 rust-test:
-    cargo test --release --locked --manifest-path rust/Cargo.toml
+    PATH="$(scripts/ghostty-zig.sh):$PATH" cargo test --release --locked --manifest-path rust/Cargo.toml
 
 # cargo fmt --check, and clippy with warnings as errors.
 rust-lint:
     cargo fmt --manifest-path rust/Cargo.toml --all --check
-    cargo clippy --release --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+    PATH="$(scripts/ghostty-zig.sh):$PATH" cargo clippy --release --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 
 # ── testing ─────────────────────────────────────────────────────────────────
 

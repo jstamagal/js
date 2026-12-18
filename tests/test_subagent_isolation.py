@@ -171,10 +171,10 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
 
     async def turn(cfg, system, messages, telemetry, *, tool_context, **kwargs):
         children.append(tool_context)
-        terminal_session(action="start", session="owned", command="sleep 300", context=tool_context)
-        process = tool_context.terminal_sessions["owned"]["child"]
+        terminal_session(action="start", session="owned", command="sleep 300", wait_ms=0, context=tool_context)
+        process = tool_context.terminal_sessions["owned"]
         processes.append(process)
-        assert process.isalive()
+        assert process.process.poll() is None
         if outcome == "error":
             raise ValueError("failed turn")
         if outcome == "cancel":
@@ -195,8 +195,8 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
                 assert isinstance(result, task_jobs.WorkerFailure)
                 assert "failed turn" in result.text
         assert len(processes) == 1
-        assert not processes[0].isalive()
-        assert processes[0].closed
+        assert processes[0].process.poll() is not None
+        assert processes[0].process.stdin.closed
         assert children[0].terminal_sessions == {}
         assert parent.terminal_sessions == {}
     finally:

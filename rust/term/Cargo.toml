@@ -1,0 +1,10 @@
+[package]
+name = "js-term"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# The engine is ptyd (https://github.com/jstamagal/ptyd), its repo the source
+# of truth; Cargo.lock pins the commit js ships. Without its `mcp` feature it
+# is the engine alone. `cargo update -p ptyd` moves to its newest commit.
+ptyd = { git = "https://github.com/jstamagal/ptyd", default-features = false }

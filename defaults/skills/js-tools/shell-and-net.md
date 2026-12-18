@@ -77,22 +77,25 @@
 
 ## terminal_session and terminal_snapshot (`js/toolkit/terminal.py`)
 
-**terminal_session** runs a program in a PTY (pexpect, rendered by pyte). It keeps only the rendered screen.
+**terminal_session** runs a program in a PTY through `js-term` (`rust/term`), ptyd's engine: Ghostty's VT core emulates the screen, the engine drains output between calls, answers terminal queries and records `session.cast` under the chat's `probes/terminal/`. js speaks JSON lines to one engine process per session.
 
 Parameters:
-- `action`: `start|send|look|stop|list`
+- `action`: `start|send|look|resize|stop|list`
 - `session` (default `main`)
-- `command`, `keys`, `text`, `cwd`
-- `wait_ms` (default 700, max 10000)
-- `cols`/`rows`, at start only (defaults `TERMINAL_COLUMNS` 64 × `TERMINAL_ROWS` 36)
+- `command`, `text`, `keys` (key chords), `actions` (text, key, keys, paste, click, scroll, signal, pause_ms), `cwd`
+- `wait_for` (regex), `until` (`gone`, `exit`, `quiet:MS`, `fg:NAME`); neither: wait until the program settles
+- `wait_ms` (the most a wait takes: default 10000, max 120000; `look` without a wait answers at once)
+- `view` (`diff`, `full`, `scrollback` with `search`)
+- `cols`/`rows`, at start and resize (defaults `TERMINAL_COLUMNS` 64 × `TERMINAL_ROWS` 36)
 
 Behaviour:
 - `start` runs `TERMINAL_SHELL_PROGRAM`, else `$SHELL`, as `-c command` with `TERM=xterm-256color`.
 - Outside the jail it inherits **all** of js's environment (`TERMINAL_ENVIRONMENT_INHERIT` on; off keeps it to `SHELL_ENV_KEEP`), and `tools/bin` is not prepended. In the jail it gets all of it too with `PARANOID_MODE off`, and only `SHELL_ENV_KEEP` with it on (`JAIL_ENV` added only with it off); a session started under other jail settings or another `PARANOID_MODE` is stopped at its next call.
-- `send` types `text` verbatim, then `keys`, a comma-separated list: `enter`, `tab`, `esc`, `up`, `ctrl-c`, `alt-x`, `f1`…`f12`, `comma`, ….
-- The result is JSON: `session`, `lines`, `cursor`, `still_running`, `lines_changed` and `exit_status`.
+- `send` types `text` verbatim, then `keys`, a comma-separated list of chords (`enter`, `tab`, `esc`, `up`, `ctrl-c`, `alt-x`, `f1`…`f24`, `comma`, one character), encoded by Ghostty for the program's keyboard mode; an unknown key is an error and nothing is sent. `ctrl-i`, `ctrl-m` and `ctrl-[` go out as CSI u, as Ghostty sends them; `tab`, `enter` and `esc` are those keys.
+- The result is text: a status line (`[name] fg PROGRAM (pid N) · COLSxROWS · cursor R,C · modes · why the wait ended`), numbered rows (a `send` shows the rows that changed since the last look), `highlights` and `styles`.
+- A missing engine is an error naming `just install`.
 
-**terminal_snapshot** takes `session`, `output_path` (`.png`) and `wait_ms`, and needs Pillow. It writes a PNG of the screen, by default `<chat>/probes/terminal/<session>-NN.png`, and returns it as an image when the model has vision.
+**terminal_snapshot** takes `session`, `output_path` (`.png`) and `wait_ms`. The engine draws the PNG (no Pillow), by default `<chat>/probes/terminal/<session>-NN.png`, and js returns it as an image when the model has vision.
 
 ## fetch (`js/toolkit/fetch.py`)
 
