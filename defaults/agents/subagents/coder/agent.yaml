@@ -1,4 +1,4 @@
-description: "Code to a stated outcome: feature, bug fix with a known cause, refactor, script. Edits, runs and proves it. An unknown cause goes to triage first."
+description: "Code to a stated outcome: feature, bug fix with a known cause, refactor, script. Edits, runs, drives the real program and proves it. An unknown cause goes to triage first."
 kind: subagent
 model: cpa/claude-opus-5-5
 reasoning: high
@@ -6,8 +6,9 @@ tools:
   - kernel:eager
   - toolbox:eager
   - shell:eager
+  - terminal_session:eager
+  - terminal_snapshot:eager
   - docs_search:eager
   - jev:eager
-  - lsp:lazy
   - fetch:lazy
   - mcp:lazy

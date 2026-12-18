@@ -105,18 +105,27 @@ def _first_record(session_file: Path) -> dict:
 # --------------------------------------------------------------------------
 
 
-def test_every_stock_subagent_is_described_and_starts_no_subagents():
+def test_every_stock_subagent_is_described_and_starts_only_leaves():
     # The task tool names no default agent: each call picks one of these by
-    # its description, and none of them starts subagents, so the stock tree
-    # is one level.
+    # its description. A stock subagent that starts subagents names them in
+    # `subagents:`, and each of those starts none, so no stock tree grows
+    # past two levels by its own lists.
     root = paths.defaults_dir() / "agents"
     names = subagents.callable_names((root,))
     assert "coder" in names and "worker" not in names
-    for name in names:
+
+    def surface(name):
         spec = persona.load_agent_prompt_spec(f"subagents/{name}", (root,))
-        surface = build_default_registry().select(spec.tool_selectors)
+        return spec, build_default_registry().select(spec.tool_selectors, subagents=spec.subagents)
+
+    for name in names:
+        spec, tools = surface(name)
         assert spec.description, name
-        assert not any(subagents.is_fan_out_handler(tool.handler) for tool in surface.tools), name
+        if not any(subagents.is_fan_out_handler(tool.handler) for tool in tools.tools):
+            continue
+        assert spec.subagents, name
+        for child in (c for c in names if subagents.may_start(c, spec.subagents)):
+            assert not any(subagents.is_fan_out_handler(t.handler) for t in surface(child)[1].tools), (name, child)
 
 
 def test_agent_id_is_required_by_the_task_schema():
