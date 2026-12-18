@@ -171,15 +171,12 @@ def test_a_removed_lazy_tool_cannot_be_loaded(chat):
     assert "fetch" not in calls[1]
 
 
-def test_bare_tools_lists_what_the_model_has(chat, capsys):
+def test_bare_tools_lists_only_what_the_model_has(chat, capsys):
     chat.run("/tools session -read")
     capsys.readouterr()
+    said = chat.run("/tools")
 
-    chat.run("/tools")
-
-    out = capsys.readouterr().out
-    assert all(name in out for name in ("shell", "fs_search", "tool_discovery", "fetch"))
-    assert "read," not in out and not out.rstrip().endswith("read")
+    assert names_of(said, msgs.TOOLS_NOW) == {"shell", "fs_search", "tool_discovery"}
 
 
 @pytest.mark.parametrize("name", ["shell", "generate"])

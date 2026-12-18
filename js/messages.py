@@ -1813,7 +1813,6 @@ TOOLS_VERBS = Message(
     "/tools rules                each tool's policy state and the rule behind it", banner=False)
 TOOLS_NOW = Message("Tools: {names}")
 TOOLS_NONE = Message("The model has no tools.")
-TOOLS_LAZY = Message("· loadable: {names}", banner=False)
 TOOLS_ADDED = Message("added: {names}")
 TOOLS_REMOVED = Message("removed: {names}")
 TOOLS_UNCHANGED = Message("Tools unchanged.")

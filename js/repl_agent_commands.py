@@ -77,19 +77,12 @@ def _names(surface: TurnToolSurface) -> list[str]:
     return [surface.public_name(tool.name) for tool in surface.tools]
 
 
-def _loadable(surface: TurnToolSurface) -> list[str]:
-    """The catalog's tools the model may load and has not."""
-    have = {tool.name for tool in surface.tools}
-    return [item.name for item in surface.catalog()
-            if item.kind in {"native", "mcp"} and item.loadable and item.id.partition(":")[2] not in have]
-
-
 def _print_tools_now(surface: TurnToolSurface) -> None:
     names = _names(surface)
-    line = msgs.line_for(msgs.TOOLS_NOW, names=", ".join(names)) if names else msgs.line_for(msgs.TOOLS_NONE)
-    if loadable := _loadable(surface):
-        line += "  " + fset.paint("COLOR_DIM", msgs.TOOLS_LAZY.text(names=", ".join(loadable)))
-    print(msgs.for_stream(line))
+    if names:
+        msgs.say(msgs.TOOLS_NOW, names=", ".join(names))
+    else:
+        msgs.say(msgs.TOOLS_NONE)
 
 
 def _known(surface: TurnToolSurface, full: ToolRegistry) -> list[str]:
