@@ -5,3 +5,4 @@ tools:
   - write:eager
   - patch:eager
   - shell:eager
+  - mcp:lazy

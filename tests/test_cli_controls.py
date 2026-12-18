@@ -76,6 +76,23 @@ def test_no_tools_starts_from_nothing_and_drops_mcp_and_skills():
     assert options.skips_mcp and options.skips_skills
 
 
+def test_a_run_from_nothing_has_the_mcp_tools_its_tools_list_names():
+    # --chat --tools LIST: the list decides, MCP entries included.
+    assert not RunOptions(chat=True, tools='jev, ptyd').skips_mcp
+    assert RunOptions(chat=True).skips_mcp
+    # --no-mcp turns the servers off whatever a list names.
+    assert RunOptions(no_mcp=True, tools='mcp').skips_mcp
+
+
+def test_tools_entries_are_checked_against_the_configured_mcp_servers():
+    tools = build_default_registry().tools
+    settings = {'MCP_SERVERS': {'ptyd': {'command': 'ptyd'}}}
+    assert RunOptions(tools='jev, ptyd, ptyd__term_start, ptyd__*, mcp, mcp_prompt_get').unmatched_tools(
+        tools, settings) == ()
+    assert RunOptions(tools='jev, cua, cua__page, cua__*').unmatched_tools(tools, settings) == (
+        'cua', 'cua__page', 'cua__*')
+
+
 def _roots_with_agent(tmp_path, name='a', tools='tools: [fetch:eager]\n'):
     roots = tuple(tmp_path / part for part in ('repo', 'global', 'project'))
     for root in roots:

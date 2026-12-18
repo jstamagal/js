@@ -12,3 +12,4 @@ tools:
   - serper_search:lazy
   - grok_search:eager
   - skill:eager
+  - mcp:lazy

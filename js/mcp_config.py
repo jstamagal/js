@@ -20,6 +20,17 @@ from . import messages as msgs, paths
 
 _NAME_PART_RE = re.compile(r"[^a-z0-9_-]+")
 
+# The tools js itself offers over every connected server's resources and prompts.
+CONTROL_TOOLS = (
+    "mcp_resource_list",
+    "mcp_resource_templates",
+    "mcp_resource_read",
+    "mcp_resource_subscribe",
+    "mcp_resource_unsubscribe",
+    "mcp_prompt_list",
+    "mcp_prompt_get",
+)
+
 
 class MCPConfigError(ValueError):
     """An invalid MCP setting."""

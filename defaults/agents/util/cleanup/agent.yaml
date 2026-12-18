@@ -5,3 +5,4 @@ tools:
   - fs_search:eager
   - shell:eager
   - write:eager
+  - mcp:lazy

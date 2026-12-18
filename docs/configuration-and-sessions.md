@@ -192,11 +192,23 @@ set MCP_AGENT_POLICY {"defaultagent":{"servers":{"allow":["Local *"],"deny":["*P
 
 An absent `allow` permits everything not denied; an empty `allow` permits
 nothing. The resolved policy is also applied defensively during discovery, so a
-denied server is never connected. MCP tools reach an agent through the
-canonical `tool_discovery` tool; remote names are not `agent.yaml` entries.
-Every agent with tools gets every server; one with no tools (no `agent.yaml`,
-or no `tools:` in it) gets none, and an `mcp:ban` entry in `tools:` keeps
-them from that agent, as `skill:ban` does skills; a `*:ban` glob does too.
+denied server is never connected.
+
+An agent has an MCP tool only when its tool list names it, as it has js's own
+tools: `mcp` (every server and the `mcp_*` controls), a server's normalized
+name (`ptyd`), one tool (`ptyd__term_start`) or a glob (`ptyd__*`), in
+`agent.yaml` `tools:`, `--tools`, a `models:` profile or a tag
+([tool-system.md](tool-system.md)). A list that names none has none, and js
+connects only to the servers the list reaches. `MCP_AGENT_POLICY` narrows
+that further; it never adds. The stock agents that run programs carry
+`mcp:lazy`. MCP tools reach the model through the canonical `tool_discovery`
+tool. `--no-mcp` turns every server off for the run and its subagents.
+
+Under `js -C DIR` a stdio server starts inside the jail, and one that cannot
+start there, or an HTTP server, is off for the run (the catalog says so in
+one line). `scripts/migrate_agents.py --name-mcp` adds `mcp:lazy` to the
+agents of a home written before the list decided this, each one that had the
+servers and holds a tool that runs programs.
 
 MCP connections are lazy. Merely configuring servers starts no subprocess and
 opens no HTTP connection. An MCP-scoped `tool_discovery` call initializes the

@@ -25,6 +25,7 @@ import re
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -58,24 +59,25 @@ def default_roots(*roots: Path) -> tuple[Path, ...]:
     return tuple(ordered)
 
 
-# MCP tools are named `mcp__<server>__<tool>` and exist only while their server
-# runs; the registry built here never holds them, so a match proves nothing.
-_MCP_PREFIX = "mcp__"
+# An MCP tool (`<server>__<tool>`) exists only while its server runs; the
+# registry built here never holds one, so a match proves nothing.
 
 
 def tool_matcher(roots: Sequence[Path]) -> Keep:
     """Whether a `noun:modifier` entry matches a tool of the registry for `roots`.
-    An MCP entry (`mcp__...`) or a glob is always kept: neither can be proven dead
-    against this registry, and the loader ignores one that matches nothing.
-    Only a plain name that names no tool is dropped; an agent is no tool."""
+    An MCP entry (`mcp`, an MCP_SERVERS server, anything written `server__tool`)
+    or a glob is always kept: neither can be proven dead against this registry,
+    and the loader ignores one that matches nothing. Only a plain name that
+    names no tool is dropped; an agent is no tool."""
     tools = registry_for_roots(tuple(roots)).tools
+    servers = policy.mcp_server_names()
 
     def keep(entry: str) -> bool:
         try:
             parsed = policy.parse_entry(entry, persona.AGENT_MANIFEST)
         except policy.ToolPolicyError:
             return True
-        if parsed.noun == "tag" or parsed.noun.startswith(_MCP_PREFIX):
+        if parsed.noun == "tag" or policy.MCP_SEP in parsed.noun or policy.names_mcp(parsed.noun, servers):
             return True
         rule = policy.Rule(parsed)
         if parsed.is_glob:
@@ -412,4 +414,81 @@ def migrate_root(root: Path, *, apply: bool = False, keep: Keep | None = None) -
                 results.append(Result(link, "skip", msgs.AGENT_MIGRATE_SYMLINK.text(target=link.readlink())))
             continue
         results.append(migrate_agent_dir(agent_dir, apply=apply, keep=keep))
+    return results
+
+
+# The tools that run a program of the agent's choosing. An agent with one of
+# them can start any MCP server itself, so `mcp:lazy` gives it nothing new.
+RUNS_PROGRAMS = frozenset({"shell", "kernel", "toolbox", "terminal_session", "pi_bash", "task"})
+MCP_ENTRY = f"{policy.MCP}:lazy"
+
+
+def _reached_before(rules: Sequence[policy.Rule]) -> bool:
+    """Whether the MCP servers reached an agent with this chain before a tool
+    list decided them: an `mcp` entry, else the first glob matching `mcp`,
+    decided; nothing naming it let them through to any agent with tools."""
+    leaves = [rule for rule in rules if rule.entry.noun != "tag"]
+    rule = next((rule for rule in leaves if rule.entry.noun == policy.MCP), None) or next(
+        (rule for rule in leaves if rule.entry.is_glob and fnmatchcase(policy.MCP, rule.entry.noun)), None)
+    return rule.entry.modifier != "ban" if rule is not None else bool(rules)
+
+
+def name_mcp(agent_dir: Path, tools: Sequence[Any], *, apply: bool = False) -> Result:
+    """Add `mcp:lazy` to the tools of ``agent_dir``'s agent.yaml, keeping its
+    lines and comments, when the MCP servers reached the agent before a tool
+    list decided them, its list now names nothing of MCP, and it holds a tool
+    that runs programs (`RUNS_PROGRAMS`, among ``tools``, js's tools). An
+    agent without such a tool is left as it is: its list now means what it
+    says. An agent.yaml that is a symlink is changed where it lives."""
+    manifest = agent_dir / persona.AGENT_MANIFEST
+    if not manifest.is_file():
+        return Result(agent_dir, "none")
+    try:
+        text = manifest.read_text(encoding="utf-8-sig")
+        data = yaml.safe_load(text) or {}
+        entries = data.get("tools") if isinstance(data, dict) else None
+        if not isinstance(entries, list) or not entries:
+            return Result(agent_dir, "none")
+        rules = policy.expand(entries, policy.load_tools_config(), str(manifest))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, policy.ToolPolicyError) as exc:
+        return Result(agent_dir, "error", _one_line(exc))
+    reach = policy.McpReach(rules, frozenset(tool.name.lower() for tool in tools))
+    servers = policy.mcp_server_names()
+    if (not _reached_before(rules) or reach.admits("mcp_resource_read")
+            or any(reach.reaches(server) for server in servers)):
+        return Result(agent_dir, "none")
+    held = {d.tool.name for d in policy.resolve(tools, rules) if d.modifier in ("eager", "lazy")}
+    if not held & RUNS_PROGRAMS:
+        return Result(agent_dir, "skip", "no tool that runs programs: its list keeps the MCP tools from it")
+    lines = text.splitlines()
+    last = indent = None
+    in_tools = False
+    for index, line in enumerate(lines):
+        top = _TOP_KEY.match(line)
+        if top:
+            in_tools = top.group(1) == "tools"
+        elif in_tools and (item := _LIST_ITEM.match(line)):
+            last, indent = index, item.group(1)
+    if last is None:
+        return Result(agent_dir, "error", f"tools is not a block list; add {MCP_ENTRY} by hand")
+    lines.insert(last + 1, f"{indent}- {MCP_ENTRY}")
+    updated = "\n".join(lines) + "\n"
+    if (yaml.safe_load(updated) or {}).get("tools") != [*entries, MCP_ENTRY]:
+        return Result(agent_dir, "error", f"could not place {MCP_ENTRY}; add it by hand")
+    if apply:
+        _write_atomic(manifest.resolve(), updated)
+    return Result(agent_dir, "mcp", f"{MCP_ENTRY} added to tools", manifest_text=updated)
+
+
+def name_mcp_root(root: Path, *, apply: bool = False) -> list[Result]:
+    """`name_mcp` for every agent under ``root``, each agent.yaml once."""
+    tools = registry_for_roots(default_roots(root)).tools
+    results: list[Result] = []
+    seen: set[Path] = set()
+    for _, agent_dir in paths.walk_agent_dirs(root):
+        real = (agent_dir / persona.AGENT_MANIFEST).resolve()
+        if real in seen:
+            continue
+        seen.add(real)
+        results.append(name_mcp(agent_dir, tools, apply=apply))
     return results

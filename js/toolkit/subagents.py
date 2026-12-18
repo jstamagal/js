@@ -323,6 +323,7 @@ def worker_session(session_file: Path):
 
 def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_latest=None) -> Any:
     from .. import persona as P
+    from ..cli_options import current
 
     # The per-agent data dir holds that agent's latest.json and input history.
     # A subagent run is filed in its parent chat's `agents/`; a parent that is
@@ -351,7 +352,8 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None, *, write_lat
         session_file=session_file,
         debug_log=config.events_log(session_file, agent) if debug_enabled else None,
         prompts_dir=paths.agent_dirs(agent, P.config_roots(parent_cfg)),
-        mcp=resolve_mcp(parent_cfg.settings, agent),
+        # --no-mcp is the whole run's: no subagent of it has a server either.
+        mcp=None if current().no_mcp else resolve_mcp(parent_cfg.settings, agent),
     )
 
 

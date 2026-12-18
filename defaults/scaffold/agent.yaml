@@ -13,3 +13,4 @@ tools:
   - patch:eager
   - skill:eager
   - task:eager
+  - mcp:lazy

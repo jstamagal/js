@@ -607,6 +607,44 @@ def test_one_failing_parallel_worker_does_not_sink_siblings(monkeypatch, tmp_pat
     assert "3. ALSO" in actual
 
 
+def test_subagent_of_a_no_mcp_run_has_no_mcp_server(monkeypatch, tmp_path):
+    from js.cli_options import RunOptions, invocation
+
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - read\n  - mcp:lazy\n")
+    settings = {"MCP_SERVERS": {"files": {"command": "never-started"}}}
+
+    def from_env_stub(*, save_session: bool = True, **_kwargs):
+        # --no-mcp: the run's own config carries no server.
+        cfg = replace(make_cfg(tmp_path, "parent", prompts.parent.parent / "parent"), settings=settings, mcp=None)
+        cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
+        if save_session and not cfg.session_file.exists():
+            cfg.session_file.write_text("", encoding="utf-8")
+        return cfg
+
+    import js.config as config
+
+    monkeypatch.setattr(config, "from_env", from_env_stub)
+    seen: dict[str, object] = {}
+    real_run_turn_async = runtime.run_turn_async
+
+    async def run_turn_stub(cfg, *args, **kwargs):
+        seen["mcp"] = cfg.mcp
+        return await real_run_turn_async(cfg, *args, **kwargs)
+
+    def completion_stub(**kwargs):
+        seen["tools"] = [spec.name for spec in (kwargs.get("tools") or [])]
+        return _fake_stream_result("NO_MCP_OK")
+
+    monkeypatch.setattr(runtime, "run_turn_async", run_turn_stub)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
+    with invocation(RunOptions(no_mcp=True)):
+        actual = task(["check MCP"], agent_id="worker", context=ToolContext(cwd=tmp_path))
+
+    assert "NO_MCP_OK" in actual
+    assert seen["mcp"] is None
+    assert seen["tools"] == ["read"]
+
+
 def test_subagent_reresolves_mcp_policy_and_cannot_see_parent_server(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - shell:ban\n")
     settings = {

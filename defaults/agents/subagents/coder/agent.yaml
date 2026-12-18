@@ -10,3 +10,4 @@ tools:
   - jev:eager
   - lsp:lazy
   - fetch:lazy
+  - mcp:lazy

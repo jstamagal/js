@@ -7,3 +7,4 @@ tools:
   - shell:eager
   - read:eager
   - jev:eager
+  - mcp:lazy

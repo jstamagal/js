@@ -903,7 +903,8 @@ doing anything, so the working directory, project config lookup, and tools all
 see `<dir>`, and it puts the tools in a jail:
 
 - Every tool that starts a process (`shell`, `kernel` and the toolbox on it,
-  `terminal_session`, the wiki converters) runs under bubblewrap. `<dir>` is
+  `terminal_session`, the wiki converters, the language servers of `lsp`,
+  the MCP stdio servers) runs under bubblewrap. `<dir>` is
   bound read-write at its real path. What else `/` shows is `JAIL_ROOT`:
   `full` is the host's `/`, read-only; `system` is only the `JAIL_SYSTEM_DIRS`
   entries of `/` (`/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`,
@@ -939,6 +940,13 @@ see `<dir>`, and it puts the tools in a jail:
   refuse a path outside `<dir>` and the bound paths with one `ERROR` line. A
   path under `/tmp` or `~/.js/tmp` names the file the jailed commands see there.
 - Subagents run in the same jail.
+- An MCP stdio server is started inside the jail, like any other command a
+  tool starts: its tools act in `<dir>` and the bound paths, with the
+  environment a jailed command gets and the server's own `env` on top. One
+  that does not start there (its files are in your home, say) is off for the
+  run, and `tool_discovery` says so in one line; `JAIL_BIND` shows it the
+  paths it needs. An HTTP server runs outside the jail, where js cannot put
+  it, so it is off in a jailed run, with the same one line.
 - `exec` commands (typed, or run by an `on` handler) are not tools: they run
   on the host with js's environment.
 - The `JAIL_BIND` setting shows more paths: a JSON list of `"path"`
@@ -1480,6 +1488,18 @@ entry matches is not available; no entries means the model gets no tools.
 `/tools rules` shows the resolved table. The same entries are what
 `js --tools LIST` (replacing the agent's list for one run), `js init agent -t`
 and `/tools session` take.
+
+The list decides the tools of the `MCP_SERVERS` servers too: an agent has one
+only when its list names it. `mcp` names every server (and the `mcp_*`
+resource and prompt controls), `ptyd` the whole of server `ptyd`,
+`ptyd__term_start` one tool of it, and `ptyd__*` is a glob over them. An MCP
+tool is always loaded through `tool_discovery`, so `eager` and `lazy` both
+make it loadable and `ban` keeps it away: `[mcp:lazy, cua:ban]` is every
+server but `cua`. A list that names none of them has no MCP tool and no
+`tool_discovery` for them: `js --tools jev` is `jev` alone. The stock agents
+that run programs, and the `agent.yaml` `js init agent` writes, carry
+`mcp:lazy`; `--no-mcp` turns the servers off for a whole run, its subagents
+included.
 Details: [tool-system.md](tool-system.md).
 
 A run without `--agent` uses the `DEFAULT_AGENT` setting: `set DEFAULT_AGENT slim` in

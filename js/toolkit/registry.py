@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import jail, messages as msgs, model_policy, output, paths, snippets
+from ..mcp_config import CONTROL_TOOLS
 from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_skill
 from . import (
     browser,
@@ -71,8 +72,9 @@ class ToolRegistry:
     # tools.yaml `ban:` argument patterns, by lowercased tool name.
     arg_bans: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     public_aliases: dict[str, str] = field(default_factory=dict)
-    # Whether MCP servers reach this surface (`policy.mcp_allowed`).
-    mcp: bool = True
+    # What the chain `select` applied says of the MCP tools; None when no
+    # chain was applied, which leaves them to MCP_AGENT_POLICY alone.
+    mcp: policy.McpReach | None = None
     # The tools the model's MODEL_POLICY bans, and that model (`runnable`).
     model_bans: frozenset[str] = frozenset()
     model: str = ""
@@ -292,6 +294,28 @@ def _catalog_summary(description: str, present: set[str], tool: str) -> str:
     return ""
 
 
+class _SurfaceReach:
+    """A surface's say on the MCP tools, in `policy.McpReach`'s shape: the
+    agent's chain, and over it the operator's `/tools session` change (a
+    name the operator made lazy is loadable, one he banned is not)."""
+
+    def __init__(self, surface: TurnToolSurface) -> None:
+        self._surface = surface
+
+    def admits(self, name: str, server: str = "") -> bool:
+        surface = self._surface
+        if name in surface.operator_remove:
+            return False
+        chain = surface.allowed.mcp
+        return name in surface.operator_lazy or chain is None or chain.admits(name, server)
+
+    def reaches(self, server: str) -> bool:
+        surface = self._surface
+        chain = surface.allowed.mcp
+        return (chain is None or chain.reaches(server)
+                or any(name.startswith(policy.server_heads(server)) for name in surface.operator_lazy))
+
+
 class TurnToolSurface:
     """A selected registry split into deterministic eager and loaded subsets."""
 
@@ -310,20 +334,24 @@ class TurnToolSurface:
         self.operator_lazy: frozenset[str] = frozenset()
         self.operator_remove: frozenset[str] = frozenset()
         self.on_change: Callable[[dict], None] | None = None
-        self.mcp_host = mcp_host if allowed.mcp else None
+        # The session's MCP host, whatever the agent's list says of it: the
+        # operator's `/tools session` reaches every tool it knows. The model
+        # reaches it through `mcp_host`, as `_reach` admits.
+        self.host = mcp_host
+        self._reach = _SurfaceReach(self)
         self.aliases = {
             alias: canonical
             for alias, canonical in allowed.aliases.items()
             if alias != discovery.DISCOVERY_TOOL_NAME
         }
         self.public_aliases = allowed.public_aliases
-        if self.mcp_host is not None:
+        if self.host is not None:
             reserved = {tool.name for tool in allowed.tools}
             reserved.update(self.aliases)
             reserved.update(public for canonical, public in self.public_aliases.items()
                             if canonical.lower() != public.lower())
             reserved.add(discovery.DISCOVERY_TOOL_NAME)
-            self.mcp_host.reserve_public_names(reserved)
+            self.host.reserve_public_names(reserved)
         self._skill_catalog = (
             (skill_catalog if skill_catalog is not None else discover_skills(cwd, disabled=disabled_skills))
             if allowed.resolve("skill") is not None else SkillCatalog()
@@ -353,6 +381,19 @@ class TurnToolSurface:
         self._discovery = discovery.discovery_tool(self)
 
     @property
+    def mcp_host(self) -> Any:
+        """The MCP host as the model has it: None unless the agent's list, or
+        the operator's change, names a server, a tool or an MCP control."""
+        host = self.host
+        if host is None or self.allowed.mcp is None:
+            return host
+        servers = getattr(getattr(host, "config", None), "servers", ())
+        if (any(self._reach.reaches(server.normalized_name) for server in servers)
+                or any(self._reach.admits(name) for name in CONTROL_TOOLS)):
+            return host
+        return None
+
+    @property
     def tools(self) -> tuple[Tool, ...]:
         eager = tuple(tool for tool in self._eager if tool.name not in self.operator_lazy)
         eager_names = {tool.name for tool in eager}
@@ -361,8 +402,9 @@ class TurnToolSurface:
             tool for tool in lazy.values()
             if tool.name in self._loaded and tool.name not in eager_names
         )
-        mcp_tools = self.mcp_host.tools(self._mcp_loaded) if self.mcp_host is not None else ()
-        include_discovery = bool(lazy or self._skills or self.mcp_host is not None)
+        host = self.mcp_host
+        mcp_tools = host.tools(self._mcp_loaded, self._reach) if host is not None else ()
+        include_discovery = bool(lazy or self._skills or host is not None)
         natural = eager + loaded + tuple(mcp_tools) + ((self._discovery,) if include_discovery else ())
         if not self.operator_add and not self.operator_remove:
             return natural
@@ -385,8 +427,8 @@ class TurnToolSurface:
             return tool
         if name == discovery.DISCOVERY_TOOL_NAME:
             return self._discovery
-        if self.mcp_host is not None and self.mcp_host.load(f"mcp:{name}") is not None:
-            found = self.mcp_host.tools({name})
+        if self.host is not None and self.host.load(f"mcp:{name}") is not None:
+            found = self.host.tools({name})
             if found:
                 return found[0]
         if self._pool is not None and self._pool_tools is None:
@@ -408,7 +450,7 @@ class TurnToolSurface:
         if not self.operator_lazy:
             return self._lazy
         lazy = dict(self._lazy)
-        remote = self.mcp_host.remote_tools if self.mcp_host is not None else {}
+        remote = self.host.remote_tools if self.host is not None else {}
         for name in sorted(self.operator_lazy):
             if f"native:{name}" in lazy or name in remote or name == discovery.DISCOVERY_TOOL_NAME:
                 continue
@@ -487,9 +529,10 @@ class TurnToolSurface:
                 )
             else:
                 errors[canonical] = f'ERROR: {item.name} is a catalog status entry, not a loadable tool.'
-        if self.mcp_host is not None:
-            for name in self.mcp_host.remote_tools:
-                if name not in self.operator_remove and self.mcp_host.load(f"mcp:{name}") is not None:
+        host = self.mcp_host
+        if host is not None:
+            for name in host.remote_tools:
+                if name not in self.operator_remove and host.load(f"mcp:{name}", self._reach) is not None:
                     errors[name] = (
                         f'ERROR: {self.public_name(name)} is not in the published tool set for this call. Fix: {discover} {{"load":"mcp:{name}"}} then re-issue on the next model call. Retrying unchanged will fail again.'
                     )
@@ -522,8 +565,8 @@ class TurnToolSurface:
         sources = state.get("mcp_sources", [])
         if self.mcp_host is not None and isinstance(sources, list) and isinstance(state.get("ids", []), list):
             for source in sources:
-                if isinstance(source, str) and self.mcp_host.is_server_source(source):
-                    await self.mcp_host.discover(source=source)
+                if isinstance(source, str) and self.mcp_host.is_server_source(source, self._reach):
+                    await self.mcp_host.discover(source=source, reach=self._reach)
         self.restore_known(state)
 
     def restore_known(self, state: dict) -> None:
@@ -550,7 +593,7 @@ class TurnToolSurface:
             elif item_id in self._skills:
                 self._loaded_ids.add(item_id)
             elif item_id.startswith("mcp:") and self.mcp_host is not None:
-                loaded = self.mcp_host.load(item_id)
+                loaded = self.mcp_host.load(item_id, self._reach)
                 if loaded is not None:
                     self._mcp_loaded.update(loaded)
                     self._loaded_ids.add(item_id)
@@ -638,7 +681,8 @@ class TurnToolSurface:
             CatalogEntry(item_id, skill.name, skill.description, "skill", skill.source)
             for item_id, skill in self._skills.items()
         )
-        mcp = self._alias_mcp_catalog(self.mcp_host.initial_catalog()) if self.mcp_host is not None else ()
+        host = self.mcp_host
+        mcp = self._alias_mcp_catalog(host.initial_catalog(self._reach)) if host is not None else ()
         return tuple(sorted((item for item in (*native, *skills, *mcp) if not self._operator_removed(item.id)),
                             key=lambda item: item.id))
 
@@ -656,16 +700,17 @@ class TurnToolSurface:
         mcp_source = (
             self.mcp_host is not None
             and bool(folded_source)
-            and self.mcp_host.is_server_source(source)
+            and self.mcp_host.is_server_source(source, self._reach)
         )
         if self.mcp_host is not None and not load and not folded_kind and not folded_source:
-            remote = await self.mcp_host.discover(query=query, rank=False, aliases=self.public_aliases)
+            remote = await self.mcp_host.discover(query=query, rank=False, aliases=self.public_aliases,
+                                                  reach=self._reach)
             entries = {item.id: item for item in (*self.catalog(), *self._alias_mcp_catalog(remote))}
             return discovery.catalog_result(entries.values(), query, self._loaded_ids, offset)
         if self.mcp_host is not None and not load and (folded_kind == "mcp" or (not folded_kind and mcp_source)):
             entries = await self.mcp_host.discover(
                 query=query, rank=False, aliases=self.public_aliases,
-                source="" if folded_source == "mcp" else source,
+                source="" if folded_source == "mcp" else source, reach=self._reach,
             )
             # The host has already applied source aliases and MCP query scoping.
             return discovery.catalog_result(self._alias_mcp_catalog(entries), query, self._loaded_ids, offset)
@@ -690,7 +735,7 @@ class TurnToolSurface:
         if self._operator_removed(item_id):
             return f'ERROR: no allowed catalog entry with id {item_id!r}'
         if self.mcp_host is not None:
-            loaded = self.mcp_host.load(item_id)
+            loaded = self.mcp_host.load(item_id, self._reach)
             if loaded is not None:
                 self._mcp_loaded.update(loaded)
                 self._loaded_ids.add(item_id)

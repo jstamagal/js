@@ -939,16 +939,18 @@ Closes one top-level inbox unit in order: archive into `Clippings/`, append
 ### `tool_discovery`
 
 The canonical discovery and load tool. It is emitted whenever the selected
-surface has lazy native tools, skills, or configured MCP servers.
+surface has lazy native tools, skills, or MCP servers, tools or controls the
+agent's tool list names ([tool-system.md](tool-system.md)). It lists and
+loads only those.
 
 Parameters:
 
 - `query`: intent or words to search. Entries rank by BM25: the name (split at `_` and camelCase, plus a few intent words for native tools) counts double, added to the id, source, full description and the schema's property names and descriptions. Plurals fold to their singular; stop words carry no weight. Empty returns an index without descriptions for loadable entries (at most 4 KiB); searches include short descriptions (at most 8 KiB).
 - `offset`: continue the same query and filters at `next_offset` when `truncated` is true. Each page has at most 40 entries and reports `total`; very large identifiers are omitted with an explicit count rather than shortened into invalid load ids.
 - `kind`: optional `native`, `skill`, or `mcp` filter. Use `mcp` to connect all
-  eligible configured servers and fetch their catalogs.
+  the configured servers the agent's tool list reaches and fetch their catalogs.
 - `source`: optional exact source. A configured MCP server name or normalized
-  name connects only that server.
+  name connects only that server, when the list reaches it.
 - `load`: stable catalog id such as `mcp:files__read_file`.
 
 MCP server tools are model-facing as `<normalized_server>__<normalized_tool>`.
@@ -971,7 +973,8 @@ The canonical resource and prompt controls are:
 
 Controls also load through `tool_discovery`, for example
 `{"load":"mcp:mcp_resource_read"}`. Their `server` argument is the exact
-configured server name returned by discovery. Server tools, controls, and loaded
+configured server name returned by discovery; a server the agent's tool list
+does not reach answers as one that was never connected. Server tools, controls, and loaded
 schemas stay loaded across turns and when resuming the same session. Visibility
 is recorded separately from messages, so compaction does not reset it. A new or
 reset session starts unloaded. Restoration rechecks current agent/MCP policy and

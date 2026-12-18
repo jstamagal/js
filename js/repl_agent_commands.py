@@ -99,9 +99,9 @@ def _known(surface: TurnToolSurface, full: ToolRegistry) -> list[str]:
     names.update(dict.fromkeys(item.id.partition(":")[2] for item in surface.catalog()
                                if item.kind in {"native", "mcp"} and item.loadable))
     names[discovery.DISCOVERY_TOOL_NAME] = None
-    if surface.mcp_host is not None:
-        names.update(dict.fromkeys(surface.mcp_host.remote_tools))
-        names.update(dict.fromkeys(name for name, _ in surface.mcp_host.control_tools()))
+    if surface.host is not None:
+        names.update(dict.fromkeys(surface.host.remote_tools))
+        names.update(dict.fromkeys(name for name, _ in surface.host.control_tools()))
     return list(names)
 
 
@@ -114,10 +114,20 @@ def _entry_names(rule: tool_policy.Rule, known: list[str], surface: TurnToolSurf
                  full: ToolRegistry) -> list[str]:
     """The known tools one expanded entry names: its NAME or glob, ignoring
     case, over each tool's name and the name the model sees; for an
-    intrinsic tag, the tools that carry it."""
+    intrinsic tag, the tools that carry it; for `mcp` or an MCP server's
+    name, the tools of it the host knows."""
     if rule.entry.noun == "tag":
         return [name for name in known
                 if (tool := surface.tool_for(name) or full.by_name.get(name)) is not None and rule.matches(tool)]
+    host = surface.host
+    if host is not None and not rule.entry.is_glob and rule.entry.noun not in full.by_name:
+        servers = {server.name: server.normalized_name for server in host.config.servers}
+        named = [name for name, remote in host.remote_tools.items()
+                 if rule.entry.noun in (tool_policy.MCP, servers.get(remote[0]))]
+        if rule.entry.noun == tool_policy.MCP:
+            named += [name for name, _ in host.control_tools()]
+        if named:
+            return named
     return [name for name in known
             if fnmatch.fnmatchcase(name.lower(), rule.entry.noun)
             or fnmatch.fnmatchcase(surface.public_name(name).lower(), rule.entry.noun)]
@@ -154,8 +164,8 @@ def _decide(surface: TurnToolSurface, name: str, modifier: str, exact: bool) -> 
         unloaded = surface.unload(name)
     else:
         removable = {tool.name for tool in surface.tools} | {item.id.partition(":")[2] for item in surface.catalog()}
-        if surface.mcp_host is not None:
-            removable |= set(surface.mcp_host.remote_tools)
+        if surface.host is not None:
+            removable |= set(surface.host.remote_tools)
         if name in removable:
             remove |= {name}
     surface.set_operator(add, remove, lazy)

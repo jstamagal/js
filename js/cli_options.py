@@ -60,7 +60,9 @@ class RunOptions:
 
     @property
     def skips_mcp(self) -> bool:
-        return self.no_mcp or self.zero_tools or self.pi_strict
+        """No MCP server reaches the run. A run that starts from no tools
+        has none unless --tools names them."""
+        return self.no_mcp or self.pi_strict or (self.zero_tools and self.tools is None)
 
     def selectors(self, original: tuple[str, ...]) -> tuple[str, ...]:
         if self.tools is not None:
@@ -84,14 +86,16 @@ class RunOptions:
             return tool_suites.PI.aliases
         return {**original, **tool_suites.PI.aliases}
 
-    def unmatched_tools(self, tools) -> tuple[str, ...]:
-        """The --tools entries, other than tags, that name no tool in `tools`."""
+    def unmatched_tools(self, tools, settings=None) -> tuple[str, ...]:
+        """The --tools entries, other than tags, that name no tool in `tools`
+        and nothing of the MCP servers ``settings`` (default: the settings in
+        force) configure."""
         if self.tools is None:
             return ()
         rules = policy.expand(policy.parse_text(self.tools, '--tools'), policy.load_tools_config(), '--tools')
+        servers = policy.mcp_server_names(settings)
         return tuple(rule.entry.text for rule in rules
-                     if not rule.via and rule.entry.noun != 'tag'
-                     and not any(rule.matches(tool) for tool in tools))
+                     if not rule.via and rule.entry.noun != 'tag' and policy.names_nothing(rule, tools, servers))
 
     def prompt_text(self) -> str:
         if self.system_prompt_file is not None:

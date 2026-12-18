@@ -113,6 +113,27 @@ parsed in one place (`js/toolkit/policy.py`): agent.yaml, tools.yaml tags,
 spaces or both. `js --tools "*:ban, jev"` replaces the agent's list with that
 one for the run.
 
+The same list decides the MCP tools (`MCP_SERVERS`). One reaches the agent
+only when an entry names it:
+
+- `mcp`: every server's tools, and the `mcp_*` resource and prompt controls
+- `ptyd`: every tool of server `ptyd`, by the server's normalized name (an
+  entry that names one of js's own tools does not also name a server called
+  the same)
+- `ptyd__term_start`: that one tool; `ptyd__*`: a glob over tool names
+- `mcp_resource_read`: that one control, which then works on the servers the
+  list reaches
+
+For an MCP tool the most specific name decides: the tool's own, then its
+server's, then `mcp`; only when none names it does the first matching glob.
+So `[mcp:lazy, cua:ban]` is every server but `cua` in either order, and
+`"*:ban"` keeps MCP away unless a name allows it past. An MCP tool is always
+loaded through `tool_discovery`: `eager` and `lazy` both make it loadable.
+js connects only to the servers the list reaches. A list that names nothing
+of MCP has no MCP tool, and no `tool_discovery` unless it has lazy tools or
+skills of its own. `/tools session` is the operator's and reaches any tool
+the session's host knows.
+
 `tag:NAME` expands the tag's entries in place. Tags are defined in
 `~/.js/tools.yaml`:
 
@@ -159,7 +180,7 @@ so a resumed chat keeps it, and tells the model once at its next message.
 `/tools reset` goes back to the agent's own tools.
 
 `tool_discovery` is published only when the surface has lazy tools, skills,
-or MCP servers. Its native catalog is exactly the agent's lazy set.
+or MCP tools its list names. Its native catalog is exactly the agent's lazy set.
 
 An entry that is not `NAME` or `NAME:modifier`, an unknown tag, or a tag cycle fails
 the agent load with one line. An exact noun that names no tool prints one
@@ -334,17 +355,29 @@ Inside the `task` tool, multiple task strings also run concurrently.
 
 ## Lazy MCP Host
 
-Configured MCP servers join the turn surface through the eager canonical
-`tool_discovery` tool, not by adding every remote schema at startup. Before an
-MCP-scoped discovery, no server process or HTTP connection is opened and adding
-more configured servers does not enlarge the emitted tool schemas beyond the
-fixed discovery schema. Discovery initializes only eligible candidates (an exact
-`source` can select one); loading `mcp:<server>__<tool>` adds that remote schema
-for the rest of the current turn.
+The MCP servers an agent's tool list names (see above) join the turn surface
+through the eager canonical `tool_discovery` tool, not by adding every remote
+schema at startup. Before an MCP-scoped discovery, no server process or HTTP
+connection is opened and adding more configured servers does not enlarge the
+emitted tool schemas beyond the fixed discovery schema. Discovery initializes
+only the candidates the list reaches (an exact `source` can select one);
+loading `mcp:<server>__<tool>` adds that remote schema for the rest of the
+current turn.
+
+Under `js -C DIR` a stdio server is started inside the jail, through the same
+`jail.wrap` as the shell, kernel, terminal and language-server processes: the
+jail's mounts and socket guard, the turn's `JAIL_BIND`, `JAIL_HIDE`,
+`JAIL_ENV` and root view, the environment a jailed command gets with the
+server's `env` on top, its executable and that file's directory bound back
+read-only. A server started outside the jail, or under other jail settings,
+is started again before it serves another call. A server that does not start
+there, and an HTTP server (js cannot put a server it does not start in the
+jail), is off for the run: its catalog entry says `off in this jailed run`
+with the reason, in one line.
 
 Remote names are normalized and namespaced as
-`<normalized_server>__<normalized_tool>`. Tool allow/deny policy applies to that
-public name. `notifications/tools/list_changed` marks the catalog dirty; it is
+`<normalized_server>__<normalized_tool>`. The agent's tool list and the
+`MCP_AGENT_POLICY` allow/deny rules both apply to that public name. `notifications/tools/list_changed` marks the catalog dirty; it is
 refetched before the next model call, so an already loaded tool receives the new
 schema without becoming callable before the model sees it. Tool calls are
 non-replayable: transport death can reconnect a later safe list/read/get request,

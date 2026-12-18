@@ -1746,6 +1746,59 @@ def test_tools_replaces_the_agents_tools_in_the_policy_grammar(monkeypatch, tmp_
     assert {tool.name for tool in requests[0]["tools"]} == sent
 
 
+@pytest.mark.parametrize("selection,sent", [
+    # A list that names nothing of MCP has none of it: no tool_discovery either.
+    ("read", {"read"}),
+    ("read, shell, kernel", {"read", "shell", "kernel"}),
+    # Named, a server's tools are loadable through tool_discovery.
+    ("read, mcp:lazy", {"read", "tool_discovery"}),
+    ("read, files", {"read", "tool_discovery"}),
+    ("read, files__*:lazy", {"read", "tool_discovery"}),
+    ("read, files__write", {"read", "tool_discovery"}),
+    ("read, mcp:lazy, files:ban", {"read", "tool_discovery"}),
+    ("read, files, files:ban", {"read", "tool_discovery"}),
+])
+def test_tools_decides_the_mcp_tools_too(monkeypatch, tmp_path, selection, sent):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    monkeypatch.setenv("JS_MCP_SERVERS", '{"files": {"command": "never-started"}}')
+    requests = []
+    monkeypatch.setattr(runtime.model_client, "stream_model_async",
+                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+
+    assert cli.main(["--tools", selection, "-n", "-p", "hi"]) == 0
+    assert {tool.name for tool in requests[0]["tools"]} == sent
+
+
+@pytest.mark.parametrize("selection", ["read, nosuchserver", "read, nosuchserver__write", "read, mcp_typo"])
+def test_tools_refuses_an_mcp_entry_that_names_no_configured_server(monkeypatch, tmp_path, capsys, selection):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    monkeypatch.setenv("JS_MCP_SERVERS", '{"files": {"command": "never-started"}}')
+    requests = []
+    monkeypatch.setattr(runtime.model_client, "stream_model_async",
+                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+
+    assert cli.main(["--tools", selection, "-n", "-p", "hi"]) == 2
+    assert requests == []
+    assert "matches no tool" in capsys.readouterr().err
+
+
+def test_the_stock_agent_names_the_mcp_servers(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    monkeypatch.setenv("JS_MCP_SERVERS", '{"files": {"command": "never-started"}}')
+    requests = []
+    monkeypatch.setattr(runtime.model_client, "stream_model_async",
+                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+
+    assert cli.main(["--no-skills", "-n", "-p", "hi"]) == 0
+    assert "tool_discovery" in {tool.name for tool in requests[0]["tools"]}
+
+
 @pytest.mark.parametrize("interactive", [False, True])
 def test_named_no_save_keeps_chat_logs_intact(monkeypatch, tmp_path, interactive):
     monkeypatch.chdir(tmp_path)

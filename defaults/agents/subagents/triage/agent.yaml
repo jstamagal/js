@@ -13,3 +13,4 @@ tools:
   - grok_search:lazy
   - docs_search:lazy
   - fetch:lazy
+  - mcp:lazy

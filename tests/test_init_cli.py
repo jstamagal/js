@@ -372,7 +372,8 @@ def test_every_stock_agent_template_entry_selects_a_tool(tmp_path):
     spec = _scaffold_manifest(tmp_path)
     tools = registry.build_default_registry().tools
     for rule in policy.expand(spec.tool_selectors, policy.ToolsConfig(), "scaffold"):
-        assert any(rule.matches(tool) for tool in tools), rule.entry.text
+        # `mcp` names the MCP servers' tools, which are in no registry.
+        assert not policy.names_nothing(rule, tools, ()), rule.entry.text
 
 
 def test_init_refuses_json(project):

@@ -29,7 +29,17 @@ set MCP_AGENT_POLICY {"reviewer": {"servers": {"deny": ["remote"]}, "tools": {"a
 
 **A bad value is silently ignored at run time.** Check it with `js --verify`, which prints the error. The field name in that message may be masked as `<set>`.
 
-**Where MCP is off:** `--no-mcp`, `--tools …`, `--no-tools`/`--chat`, `--pi-strict` and `--bare`, plus workers with a tool ceiling. A swarm member has a ceiling when its spec sets `tools`.
+**The agent's tool list decides.** An agent has an MCP tool only when its list (`agent.yaml` `tools:`, `--tools`, a `models:` profile, a tag) names it:
+- `mcp`: every server and the 7 controls. `ptyd`: the whole of server `ptyd` (its normalized name). `ptyd__term_start`: one tool. `ptyd__*`: a glob.
+- The most specific name decides (tool, then server, then `mcp`), then the first matching glob: `[mcp:lazy, cua:ban]` is every server but `cua`.
+- `eager` and `lazy` mean the same for an MCP tool: loadable through `tool_discovery`.
+- js connects only to the servers the list reaches, and a control works only on those.
+- A list that names nothing of MCP has none: `js --tools jev` is `jev` alone. The stock agents that run programs carry `mcp:lazy`.
+- `MCP_AGENT_POLICY` narrows what the list names; it never adds.
+
+**Where MCP is off:** `--no-mcp` (the run and its subagents), `--no-tools`/`--chat`/`--you-are` without `--tools`, `--pi-strict` and `--bare`, plus workers with a tool ceiling. A swarm member has a ceiling when its spec sets `tools`.
+
+**Under `js -C DIR`** a stdio server is started inside the jail like every other tool process. One that does not start there (it needs files the jail hides; `JAIL_BIND` shows them) and every HTTP server are off for the run: `tool_discovery` lists the server with one line, `off in this jailed run (js -C DIR): …`.
 
 **ACP clients** can pass `mcpServers`. They are converted and laid over `MCP_SERVERS` for that session.
 
@@ -56,7 +66,7 @@ set MCP_AGENT_POLICY {"reviewer": {"servers": {"deny": ["remote"]}, "tools": {"a
 
 **Everything is lazy.**
 - No server connects at startup.
-- `tool_discovery` is on the surface whenever any server is configured.
+- `tool_discovery` is on the surface whenever the agent's tool list names a server, a tool of one or a control.
 - At first the catalog holds only the 7 control ids.
 - Even the controls must be loaded before use.
 

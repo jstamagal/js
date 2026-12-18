@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import jail, paranoid, settings as _settings, snippets
-from ..mcp_config import MCPConfiguration, MCPServer
+from ..mcp_config import CONTROL_TOOLS, MCPConfiguration, MCPServer
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
 from ..toolkit.descriptions import load_description
 from ..toolkit.discovery import ranked_entries, schema_search_text, search_tokens
@@ -347,15 +347,7 @@ class MCPHost:
 
     @staticmethod
     def control_tools() -> tuple[tuple[str, str], ...]:
-        return tuple((name, load_description(name)) for name in (
-            'mcp_resource_list',
-            'mcp_resource_templates',
-            'mcp_resource_read',
-            'mcp_resource_subscribe',
-            'mcp_resource_unsubscribe',
-            'mcp_prompt_list',
-            'mcp_prompt_get',
-        ))
+        return tuple((name, load_description(name)) for name in CONTROL_TOOLS)
 
     def __init__(
         self,
@@ -384,6 +376,7 @@ class MCPHost:
         self.clients: dict[str, MCPClient] = {}
         # What each connected server was started under (`jail_key`).
         self._started_under: dict[str, tuple] = {}
+        self._normalized = {server.name: server.normalized_name for server in getattr(config, "servers", ())}
         self.remote_tools: dict[str, tuple[str, str, dict[str, Any]]] = {}
         self._server_tools: dict[str, dict[str, tuple[str, str, dict[str, Any]]]] = {}
         # Each server's last error, redacted.
@@ -415,7 +408,19 @@ class MCPHost:
             self._event("mcp_catalog_collision", tool=public)
         return True
 
-    def initial_catalog(self) -> tuple[CatalogEntry, ...]:
+    def _admitted(self, name: str, reach: Any) -> bool:
+        """Whether ``reach``, the agent's tool list as it stands for MCP
+        (`policy.McpReach`; None is no list), makes tool ``name`` loadable."""
+        if reach is None:
+            return True
+        remote = self.remote_tools.get(name)
+        return reach.admits(name, self._normalized.get(remote[0], "") if remote is not None else "")
+
+    def _reached(self, server: MCPServer, reach: Any) -> bool:
+        """Whether ``reach`` lets the agent have anything of ``server``."""
+        return reach is None or reach.reaches(server.normalized_name)
+
+    def initial_catalog(self, reach: Any = None) -> tuple[CatalogEntry, ...]:
         """Only generic controls are visible before an MCP-scoped discovery."""
         if self._closed:
             return ()
@@ -423,23 +428,29 @@ class MCPHost:
             CatalogEntry(f"mcp:{name}", name, description, "mcp", "mcp")
             for name, description in self.control_tools()
             if self.config.allows_tool(name) and not self._public_name_reserved(name)
+            and self._admitted(name, reach)
         )
 
-    def is_server_source(self, source: str) -> bool:
+    def is_server_source(self, source: str, reach: Any = None) -> bool:
         """Return whether source exactly names one configured MCP server."""
         scope = str(source).strip().casefold()
         return any(
             scope in {server.name.casefold(), server.normalized_name.casefold()}
-            for server in self.config.servers
+            for server in self.config.servers if self._reached(server, reach)
         )
 
     async def discover(self, query: str = "", source: str = "", *, rank: bool = True,
-                       aliases: Mapping[str, str] | None = None) -> tuple[CatalogEntry, ...]:
+                       aliases: Mapping[str, str] | None = None, reach: Any = None) -> tuple[CatalogEntry, ...]:
+        """Connect the servers the query is about and list what they offer.
+        With ``reach`` (`policy.McpReach`, the agent's tool list as it stands
+        for MCP) only the servers it reaches are connected and only what it
+        admits is listed."""
         self._require_open()
         terms = search_tokens(query) - {"mcp"}
         servers = [
             server for server in self.config.servers
             if self.config.policy.allows_server(server.name, server.normalized_name)
+            and self._reached(server, reach)
         ]
         source_scope = str(source).strip().casefold()
         if source_scope and source_scope != "mcp":
@@ -472,7 +483,7 @@ class MCPHost:
             except Exception as exc:
                 self._record_server_error(server, exc, starting=True)
         await self.refresh()
-        entries = list(self.initial_catalog())
+        entries = list(self.initial_catalog(reach))
         for server_name, message in self._server_errors.items():
             server = next(
                 (item for item in self.config.servers if item.name == server_name),
@@ -490,7 +501,8 @@ class MCPHost:
             ))
         for collision_entries in self._server_collisions.values():
             entries.extend(collision_entries)
-        entries.extend(self._cross_server_collisions)
+        entries.extend(entry for entry in self._cross_server_collisions
+                       if reach is None or reach.admits(entry.name))
         for server_name, client in self.clients.items():
             if not getattr(client, "initialized", False):
                 continue
@@ -510,13 +522,18 @@ class MCPHost:
                 loadable=False,
             ))
         for public, (server_name, _remote, raw) in self.remote_tools.items():
+            if not self._admitted(public, reach):
+                continue
             description = str(raw.get("description") or raw.get("title") or 'MCP tool')[:240]
             entries.append(CatalogEntry(
                 f"mcp:{public}", public, description, "mcp", server_name,
                 search_text=f"{raw.get('description') or ''} {schema_search_text(raw.get('inputSchema'))}",
             ))
         result = []
+        unreached = {server.name for server in self.config.servers if not self._reached(server, reach)}
         for entry in sorted(entries, key=lambda item: item.id):
+            if entry.source in unreached:
+                continue
             if source_scope and entry.source.casefold() != source_scope:
                 server = next(
                     (item for item in self.config.servers if item.name == entry.source),
@@ -859,27 +876,32 @@ class MCPHost:
                 found[server_name] = text
         return found
 
-    def load(self, item_id: str) -> list[str] | None:
+    def load(self, item_id: str, reach: Any = None) -> list[str] | None:
         """Validate one catalog id; the caller owns the turn-scoped loaded set."""
         if self._closed:
             return None
         name = item_id.removeprefix("mcp:")
-        if not self.config.allows_tool(name) or self._public_name_reserved(name):
+        if (not self.config.allows_tool(name) or self._public_name_reserved(name)
+                or not self._admitted(name, reach)):
             return None
         if name in dict(self.control_tools()) or name in self.remote_tools:
             return [name]
         return None
 
-    def tools(self, loaded: set[str] | tuple[str, ...] = ()) -> tuple[Tool, ...]:
+    def tools(self, loaded: set[str] | tuple[str, ...] = (), reach: Any = None) -> tuple[Tool, ...]:
+        """The ``loaded`` tools the host has, as ``reach`` admits them. A
+        tool made here answers to ``reach`` at every call: a control works
+        only on a server it reaches."""
         if self._closed:
             return ()
         available = {
             name for name in set(dict(self.control_tools())) | set(self.remote_tools)
             if self.config.allows_tool(name) and not self._public_name_reserved(name)
+            and self._admitted(name, reach)
         }
-        return tuple(self._make_tool(name) for name in sorted(set(loaded) & available))
+        return tuple(self._make_tool(name, reach) for name in sorted(set(loaded) & available))
 
-    def _make_tool(self, name: str) -> Tool:
+    def _make_tool(self, name: str, reach: Any = None) -> Tool:
         remote = self.remote_tools.get(name)
         if remote is not None:
             server, remote_name, raw = remote
@@ -889,7 +911,8 @@ class MCPHost:
 
             async def call(**kwargs: Any) -> ToolResult:
                 current = self.remote_tools.get(name)
-                if self._closed or current is None or not self.config.allows_tool(name):
+                if (self._closed or current is None or not self.config.allows_tool(name)
+                        or not self._admitted(name, reach)):
                     return ToolResult.text(f'ERROR: MCP tool {name!r} is no longer available', is_error=True)
                 server_config = next(item for item in self.config.servers if item.name == current[0])
                 try:
@@ -923,16 +946,21 @@ class MCPHost:
                 tuple(required),
                 input_schema=dict(schema) if valid_input_schema else None,
             )
-        return self._control_tool(name)
+        return self._control_tool(name, reach)
 
-    def _server(self, server: str) -> MCPClient:
+    def _server(self, server: str, reach: Any = None) -> MCPClient:
+        """The connected client of ``server``, for a control tool. A server
+        ``reach`` does not reach, or one started under another jail, is as
+        one that was never connected."""
         self._require_open()
         under = jail_key(self.tool_context)
-        if server not in self.clients or self._started_under.get(server, under) != under:
+        config = next((item for item in self.config.servers if item.name == server), None)
+        if (server not in self.clients or self._started_under.get(server, under) != under
+                or (config is not None and not self._reached(config, reach))):
             raise ValueError(f'MCP server {server!r} is not initialized')
         return self.clients[server]
 
-    def _control_tool(self, name: str) -> Tool:
+    def _control_tool(self, name: str, reach: Any = None) -> Tool:
         description = dict(self.control_tools())[name]
 
         def secrets(server: str) -> tuple[str, ...]:
@@ -941,7 +969,7 @@ class MCPHost:
 
         if name == "mcp_resource_list":
             async def handler(server: str, context=None):
-                value = await self._server(server).list_resources(
+                value = await self._server(server, reach).list_resources(
                     timeout=self.request_timeout
                 )
                 return compact_json(_redact_value(value, secrets(server)))
@@ -949,7 +977,7 @@ class MCPHost:
             required = ("server",)
         elif name == "mcp_resource_templates":
             async def handler(server: str, context=None):
-                value = await self._server(server).list_resource_templates(
+                value = await self._server(server, reach).list_resource_templates(
                     timeout=self.request_timeout
                 )
                 return compact_json(_redact_value(value, secrets(server)))
@@ -958,7 +986,7 @@ class MCPHost:
         elif name == "mcp_resource_read":
             async def handler(server: str, uri: str, context=None):
                 return resource_result(
-                    await self._server(server).read_resource(
+                    await self._server(server, reach).read_resource(
                         uri, timeout=self.request_timeout
                     ),
                     secrets(server),
@@ -967,7 +995,7 @@ class MCPHost:
             required = ("server", "uri")
         elif name in {"mcp_resource_subscribe", "mcp_resource_unsubscribe"}:
             async def handler(server: str, uri: str, context=None):
-                client = self._server(server)
+                client = self._server(server, reach)
                 method = client.subscribe_resource if name.endswith("subscribe") and not name.endswith("unsubscribe") else client.unsubscribe_resource
                 await method(uri, timeout=self.request_timeout)
                 return compact_json({"server": server, "uri": uri, "subscribed": method == client.subscribe_resource})
@@ -975,7 +1003,7 @@ class MCPHost:
             required = ("server", "uri")
         elif name == "mcp_prompt_list":
             async def handler(server: str, context=None):
-                value = await self._server(server).list_prompts(
+                value = await self._server(server, reach).list_prompts(
                     timeout=self.request_timeout
                 )
                 return compact_json(_redact_value(value, secrets(server)))
@@ -983,7 +1011,7 @@ class MCPHost:
             required = ("server",)
         else:
             async def handler(server: str, name: str, arguments: dict | None = None, context=None):
-                result = await self._server(server).get_prompt(
+                result = await self._server(server, reach).get_prompt(
                     name, arguments or None, timeout=self.request_timeout
                 )
                 return prompt_result(result, secrets(server))

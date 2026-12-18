@@ -9,3 +9,4 @@ tools:
   - jev:eager
   - lsp:lazy
   - docs_search:lazy
+  - mcp:lazy
