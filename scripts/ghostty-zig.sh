@@ -1,9 +1,23 @@
 #!/bin/sh
-# Print the directory holding Zig 0.15.2, the one Zig that builds Ghostty's
-# VT core (rust/term, through the libghostty-vt crate); newer Zig refuses
-# Ghostty's build. Uses a zig 0.15.2 on PATH, else the copy in
-# $XDG_DATA_HOME/zig (where ptyd's justfile looks too), else downloads the
-# release from ziglang.org into it, checked against the sha256 pinned here.
+# Why js has a Zig script at all:
+#   js's terminal tools (terminal_session, terminal_snapshot) run on ptyd's
+#   engine, which is Ghostty's terminal core. js compiles that engine itself
+#   as rust/term (the js-term binary), and Ghostty's core only compiles with
+#   Zig 0.15.2: the system Zig (0.17.x on yoda) refuses it. js does not use
+#   Zig for anything else.
+#
+# Who runs this: `just rust-build`, `just rust-test`, `just rust-lint` (so
+#   `just install`), and tests/conftest.py before the test suite. Each puts
+#   the directory this prints at the front of PATH for cargo.
+#
+# What it does: prints the directory that holds Zig 0.15.2, trying in order
+#   1. a zig on PATH that is already 0.15.2;
+#   2. the copy in $XDG_DATA_HOME/zig (ptyd's justfile looks there too);
+#   3. otherwise downloads that release from ziglang.org into $XDG_DATA_HOME/zig
+#      once, checked against the sha256 pinned below.
+#
+# It can go when js stops building js-term (e.g. if js calls an installed
+#   `ptyd` instead), or when Ghostty builds with a current Zig.
 set -eu
 version=0.15.2
 if command -v zig >/dev/null 2>&1 && [ "$(zig version 2>/dev/null)" = "$version" ]; then
