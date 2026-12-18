@@ -216,7 +216,7 @@ defaults file > the message's own text. The defaults file is
 single `fset NAME value` line in `~/.js/jsrc` (or `/fset NAME value` then
 `/save`); never copy `defaults/fset` into the home, which freezes every
 entry. Themes: `<home>/etc/themes/NAME`, else `defaults/themes/NAME`.
-Format codes: `$0..$9`, `$N-`, `$*`, `%Cnn`, `%{COLOR_NAME}`, `%C`, `%G`, `%%`, `$$`.
+Format codes: `$0..$9`, `$N-`, `$*`, `%Cnn`, `%{COLOR_NAME}`, `%{*COLOR_NAME}` (bold), `%C`, `%G`, `%%`, `$$`.
 
 ## Stock files and the home's `etc/`
 

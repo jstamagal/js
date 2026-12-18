@@ -320,6 +320,18 @@ def _runs(message: msgs.Message, **fields: Field) -> list[fset.Run]:
     return fset.runs(message.format(), fset.words(values))
 
 
+def _counted(n: int, one: msgs.Message, many: msgs.Message, width: int = 0) -> msgs.Said:
+    """``n`` things through the entry for one or for many, the count padded
+    to ``width``."""
+    return (one if n == 1 else many).said(count=f"{n:,}".rjust(width))
+
+
+def _said_runs(said: msgs.Said, width: int = 0) -> list[fset.Run]:
+    """A `said()` entry's runs, padded with spaces to ``width`` cells."""
+    runs = said.message.body_runs(**said.fields)
+    return [*runs, ("", " " * (width - len(fset.to_plain(runs))))]
+
+
 def _text(message: msgs.Message, **fields: Any) -> str:
     """An entry as plain text through its format: a word or a glyph run."""
     return message.words(**fields)
@@ -376,26 +388,30 @@ def _model_rows(summary: Summary) -> list[list[fset.Run]]:
     name_width = max(len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)) + 1
     costs = [_cost(r.tally) for r in rows]
     cost_width = max(len(c) for c in costs)
-    numbers = [(f"{r.tally.calls:,}", format_tokens(r.tally.input_tokens), format_tokens(r.tally.cache_read_tokens),
+    calls_width = max(len(f"{r.tally.calls:,}") for r in rows)
+    reqs = [_counted(r.tally.calls, msgs.SUMMARY_REQS_ONE, msgs.SUMMARY_REQS_MANY, calls_width) for r in rows]
+    reqs_width = max(len(said.words()) for said in reqs)
+    numbers = [(format_tokens(r.tally.input_tokens), format_tokens(r.tally.cache_read_tokens),
                 format_tokens(r.tally.output_tokens)) for r in rows]
-    widths = [max(len(n[i]) for n in numbers) for i in range(4)]
+    widths = [max(len(n[i]) for n in numbers) for i in range(3)]
     priciest = max(r.tally.cost for r in rows)
     out = []
-    for row, tag, cost, counts in zip(rows, tags, costs, numbers, strict=True):
+    for row, tag, cost, req, counts in zip(rows, tags, costs, reqs, numbers, strict=True):
         filled, unfilled = _bar(row.tally.cost / priciest if priciest > 0 else 0.0)
-        reqs, input_tokens, cached, output_tokens = (value.rjust(width) for value, width in
-                                                     zip(counts, widths, strict=True))
+        input_tokens, cached, output_tokens = (value.rjust(width) for value, width in
+                                               zip(counts, widths, strict=True))
         out.append(_runs(msgs.SUMMARY_MODEL, model=row.model, tag=tag,
                          pad=" " * (name_width - len(row.model) - 1 - len(tag)), cost=cost.rjust(cost_width),
-                         filled=filled, unfilled=unfilled, reqs=reqs, input=input_tokens, cached=cached,
-                         output=output_tokens))
+                         filled=filled, unfilled=unfilled, reqs=_said_runs(req, reqs_width), input=input_tokens,
+                         cached=cached, output=output_tokens))
     return out
 
 
 def _total(summary: Summary) -> list[fset.Run]:
     total = summary.total
-    unpriced = (_text(msgs.SUMMARY_UNPRICED, rows=msgs.plural(summary.unpriced_rows, "row"))
-                if summary.unpriced_rows else "")
+    unpriced: Field = (_runs(msgs.SUMMARY_UNPRICED, rows=_counted(summary.unpriced_rows, msgs.SUMMARY_ROWS_ONE,
+                                                                  msgs.SUMMARY_ROWS_MANY))
+                       if summary.unpriced_rows else "")
     if not total.priced:
         return _runs(msgs.SUMMARY_TOTAL_NO_PRICE, cost=_text(msgs.SUMMARY_NO_PRICE), unpriced=unpriced)
     without = total.cost + summary.savings
@@ -414,12 +430,16 @@ def box_runs(summary: Summary) -> list[list[fset.Run]]:
                       active="—" if active is None else msgs.duration(active),
                       api=_percent(summary.api_s, active) if active is not None else "—",
                       tools=_percent(summary.tool_s, active) if active is not None else "—"))
-    head.append(_runs(msgs.SUMMARY_TOOLS, calls=f"{tools.calls:,}", ok=f"{tools.ok:,}",
+    head.append(_runs(msgs.SUMMARY_TOOLS, calls=_counted(tools.calls, msgs.SUMMARY_CALLS_ONE, msgs.SUMMARY_CALLS_MANY),
+                      ok=f"{tools.ok:,}",
                       failed=f"{tools.failed:,}", rate=_rate(tools)))
     if summary.subagent_runs:
         sub = summary.subagent_tools
-        head.append(_runs(msgs.SUMMARY_SUBAGENTS, runs=msgs.plural(sum(summary.subagent_runs.values()), "run"),
-                          calls=f"{sub.calls:,}", ok=f"{sub.ok:,}", failed=f"{sub.failed:,}", rate=_rate(sub)))
+        head.append(_runs(msgs.SUMMARY_SUBAGENTS,
+                          runs=_counted(sum(summary.subagent_runs.values()), msgs.SUMMARY_RUNS_ONE,
+                                        msgs.SUMMARY_RUNS_MANY),
+                          calls=_counted(sub.calls, msgs.SUMMARY_CALLS_ONE, msgs.SUMMARY_CALLS_MANY),
+                          ok=f"{sub.ok:,}", failed=f"{sub.failed:,}", rate=_rate(sub)))
     head.append([])
     models = [*_model_rows(summary), [], _total(summary)]
     edge = msgs.SUMMARY_EDGE.said()
@@ -468,14 +488,17 @@ def run_runs(summary: Summary) -> list[list[fset.Run]]:
     tools = summary.all_tools
     total = summary.total
     prefix = msgs.RUN_PREFIX.said()
-    common = {"prefix": prefix, "wall": msgs.duration(summary.wall_s), "calls": f"{tools.calls:,}",
-              "ok": f"{tools.ok:,}", "failed": f"{tools.failed:,}"}
+    common: dict[str, Field] = {
+        "prefix": prefix, "wall": msgs.duration(summary.wall_s),
+        "calls": _counted(tools.calls, msgs.RUN_TOOL_CALLS_ONE, msgs.RUN_TOOL_CALLS_MANY),
+        "ok": f"{tools.ok:,}", "failed": f"{tools.failed:,}"}
     unpriced_models = len({r.model for r in summary.rows if r.tally.unpriced_calls})
     if not total.priced:
         lines = [_runs(msgs.RUN_DONE_NO_PRICE, **common)]
     elif unpriced_models:
         lines = [_runs(msgs.RUN_DONE_PARTLY_PRICED, **common, cost=_money(total.cost),
-                       saved=_money(summary.savings), models=msgs.plural(unpriced_models, "model"))]
+                       saved=_money(summary.savings),
+                       models=_counted(unpriced_models, msgs.RUN_MODELS_ONE, msgs.RUN_MODELS_MANY))]
     else:
         lines = [_runs(msgs.RUN_DONE, **common, cost=_money(total.cost), saved=_money(summary.savings))]
     rows = summary.rows
@@ -483,12 +506,12 @@ def run_runs(summary: Summary) -> list[list[fset.Run]]:
     name_width = max((len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)), default=0) + 1
     costs = [_cost(r.tally) for r in rows]
     cost_width = max((len(c) for c in costs), default=0)
-    calls = [msgs.plural(r.tally.calls, "call") for r in rows]
-    calls_width = max((len(c) for c in calls), default=0)
+    count_width = max((len(f"{r.tally.calls:,}") for r in rows), default=0)
+    calls = [_counted(r.tally.calls, msgs.RUN_CALLS_ONE, msgs.RUN_CALLS_MANY, count_width) for r in rows]
     for row, tag, cost, count in zip(rows, tags, costs, calls, strict=True):
         lines.append(_runs(msgs.RUN_DONE_MODEL, prefix=prefix, model=row.model, tag=tag,
                            pad=" " * (name_width - len(row.model) - 1 - len(tag)), cost=cost.rjust(cost_width),
-                           calls=count.rjust(calls_width)))
+                           calls=count))
     return lines
 
 

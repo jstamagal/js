@@ -4,6 +4,7 @@ lines a `js -p -d` run ends with, summed from the chat's own records."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,9 +13,11 @@ from test_cli_prompt_mode import _fake_stream_result
 from turn_driver import js
 
 from js import (
+    commit_cli,
     fset,
     messages as msgs,
     paths,
+    prompt_run,
     repl,
     repl_session_commands,
     runtime,
@@ -138,7 +141,7 @@ def test_an_unpriced_model_shows_tokens_and_no_cost_and_the_total_counts_it(tmp_
     lines = [fset.to_plain(line) for line in session_summary.box_runs(summary)]
 
     [row] = [line for line in lines if "no-such-model-xyz" in line]
-    assert " — " in row and "1 reqs" in row and "1.0M in" in row
+    assert " — " in row and "1 req ·" in row and "1.0M in" in row
     [total] = [line for line in lines if "total:" in line]
     assert "(1 row unpriced)" in total
     assert summary.total.unpriced_calls == 1
@@ -208,6 +211,8 @@ def test_an_fset_format_and_a_colour_role_change_the_next_box(tmp_path, monkeypa
 
 def test_a_role_code_names_a_colour_entry_or_is_refused():
     assert fset.format_error("%{COLOR_DIM}x", 0) is None
+    assert fset.format_error("%{*COLOR_DIM}x", 0) is None
+    assert fset.format_error("%{*NOT_A_COLOUR}x", 0) is not None
     assert fset.format_error("%{colour_summary_money}x", 0) is None
     assert fset.format_error("%{NOT_A_COLOUR}x", 0) is not None
 
@@ -244,3 +249,107 @@ def test_a_prompt_run_without_d_or_under_json_prints_no_summary(monkeypatch, tmp
     captured = capsys.readouterr()
     assert "-:-" not in captured.out + captured.err
     assert "done in" not in captured.out + captured.err
+
+
+# --- counts read right in one and in many ----------------------------------------------
+
+def _one_of_each(tmp_path: Path) -> Path:
+    """A run with one tool call, one priced and one unpriced model call, and
+    one subagent run with one tool call."""
+    chat = tmp_path / "var" / "sessions" / "-proj" / "repl-2026-12-17-16-02"
+    parent = chat / "session.jsonl"
+    child = chat / paths.AGENTS_DIR / "subagents__coder-01" / "session.jsonl"
+    _tool_batch(parent, START + 1, [("ok", OK)], took=1.0)
+    usage.charge(parent, _call(), ts=START + 5, seconds=1.0)
+    usage.charge(parent, _call(model="no-such-model-xyz", provider=None), ts=START + 6, seconds=1.0)
+    _append(child, {"kind": "session_metadata", "ts": START + 7, "agent": "subagents/coder"})
+    _tool_batch(child, START + 8, [("ok", OK)], took=1.0)
+    return parent
+
+
+def _plain(lines) -> list[str]:
+    return [fset.to_plain(line) for line in lines]
+
+
+def test_a_count_of_one_reads_singular_and_more_reads_plural(tmp_path):
+    summary = session_summary.collect(_one_of_each(tmp_path), START)
+
+    box = "\n".join(_plain(session_summary.box_runs(summary)))
+    assert "tools    : 1 call · 1 ok" in box
+    assert "subagents: 1 run · 1 call · 1 ok" in box
+    assert "1 req · 1.0M in" in box
+    assert "(1 row unpriced)" in box
+    run = _plain(session_summary.run_runs(summary))
+    assert "· 2 tool calls, 2 ok" in run[0] and "· 1 model unpriced" in run[0]
+    assert all(line.endswith(" 1 call") for line in run[1:])
+
+    parent, _child = _chat(tmp_path / "more")
+    usage.charge(parent, _call(model="other-unpriced-xyz", provider=None), ts=START + 50)
+    more = session_summary.collect(parent, START)
+    box = "\n".join(_plain(session_summary.box_runs(more)))
+    assert "tools    : 2 calls" in box and "(2 rows unpriced)" in box
+    run = _plain(session_summary.run_runs(more))
+    assert "· 3 tool calls," in run[0] and "· 2 models unpriced" in run[0]
+
+
+def test_the_counted_words_are_fset_formats(tmp_path):
+    summary = session_summary.collect(_one_of_each(tmp_path), START)
+
+    assert fset.set_entry("SUMMARY_REQS_ONE", "$0- request") is None
+    assert fset.set_entry("RUN_TOOL_CALLS_MANY", "$0- tools run") is None
+
+    assert "1 request · 1.0M in" in "\n".join(_plain(session_summary.box_runs(summary)))
+    assert "· 2 tools run, 2 ok" in _plain(session_summary.run_runs(summary))[0]
+
+
+# --- bold -----------------------------------------------------------------------------
+
+def test_bold_is_drawn_where_a_format_asks_for_it(tmp_path, monkeypatch, capsys):
+    parent, _child = _chat(tmp_path)
+    monkeypatch.setattr(session_summary.msgs, "is_terminal", lambda stream: True)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    bold_money = re.compile(r"\x1b\[1m\x1b\[38;2;214;178;110m\$[0-9.,]+")
+    plain_label = "\x1b[38;2;80;200;220mtotal"
+
+    session_summary.print_box(parent, START)
+    before = capsys.readouterr().out
+    assert fset.set_entry("SUMMARY_TOTAL", fset.defaults()["SUMMARY_TOTAL"].replace(
+        "%{*COLOR_SUMMARY_MONEY}", "%{COLOR_SUMMARY_MONEY}")) is None
+    session_summary.print_box(parent, START)
+    after = capsys.readouterr().out
+
+    def total(out: str) -> str:
+        return next(line for line in out.splitlines() if "total" in fset.plain(line))
+
+    assert bold_money.search(total(before)) and plain_label in total(before)
+    assert "\x1b[1m\x1b[38;2;80;200;220m" not in before
+    assert not bold_money.search(total(after))
+    assert re.search(r"\x1b\[38;2;214;178;110m\$[0-9.,]+", total(after))
+    # The model rows' costs keep their own format's bold.
+    assert bold_money.search(after)
+    assert fset.plain(before) == fset.plain(after)
+
+
+# --- only a plain js -p -d ----------------------------------------------------------------
+
+def test_a_run_through_prompt_run_in_a_side_mode_prints_no_summary(monkeypatch, tmp_path, capsys):
+    _prompt(monkeypatch, tmp_path)
+
+    assert prompt_run.run("Reply with DONE_OK", debug=True, session="side") == 0
+
+    assert "-:-" not in capsys.readouterr().err
+
+
+def test_js_commit_under_d_prints_no_summary(monkeypatch, tmp_path, capsys):
+    _prompt(monkeypatch, tmp_path)
+    target = tmp_path / "work"
+    target.mkdir()
+    (target / "work.txt").write_text("hello\n")
+
+    commit_cli.run_commit(str(target), debug=True, model="cpa/claude-opus-5-5")
+
+    captured = capsys.readouterr()
+    # The commit chat made a model call: a plain -p -d run would sum it.
+    charged = [path for path in tmp_path.rglob("session.jsonl") if usage.load(path).calls]
+    assert charged
+    assert "-:-" not in captured.out + captured.err and "done in" not in captured.err

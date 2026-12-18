@@ -18,7 +18,8 @@ FORMAT
     leave any out. A - right after $N reads as $N-: $N%C- is the word, then
     a dash. %Cnn draws what follows in palette slot nn, 00 to 98
     (see PALETTE); %{NAME} draws it in colour entry NAME, a COLOR_ role,
-    HOST_COLOR or a PALETTE_nn, read each time the format is drawn; %C
+    HOST_COLOR or a PALETTE_nn, read each time the format is drawn, and
+    %{*NAME} draws it in NAME and bold; %C
     goes back to the terminal's own colour. %G is the
     banner glyph, the BANNER setting. %% is a %, $$ a $. Any other % or $
     code, a slot past 98, or a word the event does not pass is refused when

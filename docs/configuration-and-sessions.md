@@ -892,8 +892,8 @@ that cost against the priciest row's, and requests, input, cache reads and
 output; the total, how many rows have no price, and what the cache reads
 saved in dollars against the input price. A run is the records from when
 it started, so a resumed chat is summed from there; a subagent's calls are
-the records of the chats under `agents/`. `js -p -d` ends with the same
-figures on stderr, one `-:-` line of totals and one per model; without -d,
+the records of the chats under `agents/`. A plain `js -p -d` ends with the same
+figures on stderr (not `--commit` or `--bench`), one `-:-` line of totals and one per model; without -d,
 under `--json`, headless and ACP nothing is printed. Every glyph, word and
 layout is an /fset format (`SUMMARY_*`, `RUN_*`) and every colour a
 `COLOR_SUMMARY_*` role. A session that is not saved has no records to sum.

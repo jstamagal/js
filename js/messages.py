@@ -741,11 +741,20 @@ SUMMARY_LINE = Message("{edge} {text}", banner=False)
 SUMMARY_CHAT = Message("chat     : {chat}", banner=False)
 SUMMARY_RESUME = Message("resume   : {command}", banner=False)
 SUMMARY_WALL = Message("wall     : {wall}   active: {active} (api {api} · tools {tools})", banner=False)
-SUMMARY_TOOLS = Message("tools    : {calls} calls · {ok} ok · {failed} failed · {rate}", banner=False)
-SUMMARY_SUBAGENTS = Message("subagents: {runs} · {calls} calls · {ok} ok · {failed} failed · {rate}", banner=False)
+SUMMARY_TOOLS = Message("tools    : {calls} · {ok} ok · {failed} failed · {rate}", banner=False)
+SUMMARY_SUBAGENTS = Message("subagents: {runs} · {calls} · {ok} ok · {failed} failed · {rate}", banner=False)
 SUMMARY_MODEL = Message(
-    "{model} {tag}{pad}{cost} {filled}{unfilled} {reqs} reqs · {input} in · {cached} cached · {output} out",
+    "{model} {tag}{pad}{cost} {filled}{unfilled} {reqs} · {input} in · {cached} cached · {output} out",
     banner=False)
+# Each counted thing in one and in many, for its count to read right.
+SUMMARY_CALLS_ONE = Message("{count} call", banner=False)
+SUMMARY_CALLS_MANY = Message("{count} calls", banner=False)
+SUMMARY_RUNS_ONE = Message("{count} run", banner=False)
+SUMMARY_RUNS_MANY = Message("{count} runs", banner=False)
+SUMMARY_REQS_ONE = Message("{count} req", banner=False)
+SUMMARY_REQS_MANY = Message("{count} reqs", banner=False)
+SUMMARY_ROWS_ONE = Message("{count} row", banner=False)
+SUMMARY_ROWS_MANY = Message("{count} rows", banner=False)
 SUMMARY_TAG_SUBAGENTS = Message("subagents", banner=False)
 SUMMARY_TAG_LOCAL = Message("local", banner=False)
 SUMMARY_BAR = Message("░░░░░░░░░░░░░░░░", banner=False)
@@ -759,14 +768,20 @@ SUMMARY_UNPRICED = Message(" ({rows} unpriced)", banner=False)
 SUMMARY_NOT_SAVED = Message("This session is not saved, so it has no records to sum; /cost has its totals.")
 SUMMARY_NOTHING = Message("No model calls or tool calls in this run yet.")
 RUN_PREFIX = Message("-:-", banner=False)
-RUN_DONE = Message("{prefix} done in {wall} · {calls} tool calls, {ok} ok, {failed} failed · {cost} (cache saved {saved})",
+RUN_DONE = Message("{prefix} done in {wall} · {calls}, {ok} ok, {failed} failed · {cost} (cache saved {saved})",
                    banner=False)
 RUN_DONE_PARTLY_PRICED = Message(
-    "{prefix} done in {wall} · {calls} tool calls, {ok} ok, {failed} failed · {cost} (cache saved {saved}) · {models} unpriced",
+    "{prefix} done in {wall} · {calls}, {ok} ok, {failed} failed · {cost} (cache saved {saved}) · {models} unpriced",
     banner=False)
-RUN_DONE_NO_PRICE = Message("{prefix} done in {wall} · {calls} tool calls, {ok} ok, {failed} failed · no price",
+RUN_DONE_NO_PRICE = Message("{prefix} done in {wall} · {calls}, {ok} ok, {failed} failed · no price",
                             banner=False)
 RUN_DONE_MODEL = Message("{prefix}   {model} {tag}{pad}{cost}  {calls}", banner=False)
+RUN_TOOL_CALLS_ONE = Message("{count} tool call", banner=False)
+RUN_TOOL_CALLS_MANY = Message("{count} tool calls", banner=False)
+RUN_CALLS_ONE = Message("{count} call", banner=False)
+RUN_CALLS_MANY = Message("{count} calls", banner=False)
+RUN_MODELS_ONE = Message("{count} model", banner=False)
+RUN_MODELS_MANY = Message("{count} models", banner=False)
 SESSION_TITLED = Message("Session titled: {title}")
 SESSION_TITLE = Message("{title}")
 SESSION_UNTITLED = Message("This session has no title. /name <text> gives it one.")
@@ -2157,7 +2172,7 @@ FSET_REFUSED = Message("{name}: {error}")
 FSET_NO_THEME = Message("{error}; searched {searched}")
 FSET_MARK_MODIFIER = Message("a mark takes no variation selector or skin-tone modifier")
 FSET_THEME_NOT_PALETTE = Message("{path}: {name} is not a palette slot's #rrggbb; a theme sets PALETTE_00 to PALETTE_98")
-FSET_BAD_CODE = Message("{code!r} is not a format code: a format takes %Cnn, %{{COLOR_NAME}}, %C, %G, %%, $N, $N-, $* and $$")
+FSET_BAD_CODE = Message("{code!r} is not a format code: a format takes %Cnn, %{{COLOR_NAME}}, %{{*COLOR_NAME}}, %C, %G, %%, $N, $N-, $* and $$")
 FSET_BAD_COLOUR_CODE = Message("{code} names no colour entry: %{{NAME}} takes a COLOR_ role, HOST_COLOR or a PALETTE_nn")
 FSET_BAD_SLOT = Message("{code} names no palette slot: slots are 00 to 98")
 FSET_BAD_HOLE = Message("{hole} names no word this event passes: its words are $0 to ${last}")

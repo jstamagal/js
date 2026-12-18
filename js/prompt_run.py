@@ -127,6 +127,9 @@ class PromptInputs:
     stdin_attachment: bytes | None = None
     stats_json: str | None = None
     stats_csv: str | None = None
+    # A plain `js -p`: under -d it ends with the session summary's lines. A
+    # side mode that runs its turn through here (--commit) leaves it False.
+    plain: bool = False
     caller_key: str | None = None
     events: headless.JsonEvents | None = None
     config_pins: bool = False
@@ -392,8 +395,9 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     if inputs.maxout is not None:
         turn_kwargs["max_output_override"] = inputs.maxout
     prepared.started_at = time.time()
-    if inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
-        # -d's end of run on stderr: never without -d, under --json or for a protocol client.
+    if inputs.plain and inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
+        # A plain -p -d run's end on stderr: never without -d, in a side mode,
+        # under --json or for a protocol client.
         def summary() -> None:
             with transcript_mod.transcript_stdio(telemetry):
                 session_summary.print_run_lines(prepared.cfg.session_file, prepared.started_at)

@@ -228,13 +228,14 @@ Every glyph, word and line of the summary is an entry (`js/messages.py`, coloure
 - frame: `SUMMARY_TOP` (`┌──────[ js session ]──…- -   -`), `SUMMARY_DIVIDER` (`├──────[ models ]…`), `SUMMARY_BOTTOM`, `SUMMARY_EDGE` (the solid left edge, `│`) and `SUMMARY_EDGE_FADE` (`| : :`, the edges of the last lines, one word each); `SUMMARY_LINE` puts an edge before each line (`$0 $1-`).
 - lines: `SUMMARY_CHAT`, `SUMMARY_RESUME`, `SUMMARY_WALL`, `SUMMARY_TOOLS`, `SUMMARY_SUBAGENTS` (only when subagents ran), `SUMMARY_MODEL` (one per model: name, tag, padding, cost, the bar's filled and unfilled cells, then reqs, input, cache reads and output), `SUMMARY_TOTAL` or, with no priced model, `SUMMARY_TOTAL_NO_PRICE`.
 - words: `SUMMARY_TAG_SUBAGENTS`, `SUMMARY_TAG_LOCAL`, `SUMMARY_NO_PRICE` (`—`), `SUMMARY_PARTLY_PRICED` (`$0+`), `SUMMARY_UNPRICED`.
+- counts, each an entry for one and one for many so `1 call` and `2 calls` both read right: `SUMMARY_CALLS_ONE`/`_MANY`, `SUMMARY_RUNS_*`, `SUMMARY_REQS_*`, `SUMMARY_ROWS_*`, `RUN_TOOL_CALLS_*`, `RUN_CALLS_*`, `RUN_MODELS_*`; `$0-` is the count.
 - the cost bar: `SUMMARY_BAR` is the empty bar, its length the bar's width; `SUMMARY_BAR_FILL` a filled cell and `SUMMARY_BAR_HALF` the cell more than half full. A row is filled in proportion to the priciest row's cost.
-- `js -p -d`: `RUN_PREFIX` (`-:-`), `RUN_DONE`, `RUN_DONE_PARTLY_PRICED`, `RUN_DONE_NO_PRICE` and `RUN_DONE_MODEL`.
+- `js -p -d` (a plain `-p` run; not `--commit` or another mode that runs through it): `RUN_PREFIX` (`-:-`), `RUN_DONE`, `RUN_DONE_PARTLY_PRICED`, `RUN_DONE_NO_PRICE` and `RUN_DONE_MODEL`.
 
 ### Codes in a format
 
 - **Holes.** `$0` … `$9` are the message's `{field}`s, numbered in the order the template first uses them. `$N-` runs from word N to the end, and `$*` is the whole line. Every field except the last is one word.
-- **Colour.** `%Cnn` draws what follows in palette slot nn. `%{NAME}` draws it in colour entry NAME, a role (`%{COLOR_DIM}`), `HOST_COLOR` or a `PALETTE_nn`, read each time the format is drawn, so a `/fset` of the role shows on the next draw; a name that is no colour entry is refused. `%C` goes back to the terminal's own colour.
+- **Colour.** `%Cnn` draws what follows in palette slot nn. `%{NAME}` draws it in colour entry NAME, a role (`%{COLOR_DIM}`), `HOST_COLOR` or a `PALETTE_nn`, and `%{*NAME}` in it and bold, read each time the format is drawn, so a `/fset` of the role shows on the next draw; a name that is no colour entry is refused. `%C` goes back to the terminal's own colour.
 - **Banner glyph.** `%G` is the `BANNER` setting.
 - **Literals.** `%%` and `$$` are a literal `%` and `$`.
 - **Validation.** Setting a format checks it: a stray code, a slot above 98, or a hole the message never passes is refused. Rendering never raises.
