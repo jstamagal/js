@@ -66,8 +66,8 @@ def test_three_fenced_blocks_each_render_once_and_are_never_redrawn():
     for name in ("alpha_one", "beta_two", "gamma_three"):
         holding = [text for text in commits if name in ANSI.sub("", text)]
         assert len(holding) == 1, name
-        # Drawn by render_code_fence as received.
-        assert f"{name} = " in holding[0], name
+        # Drawn by render_code_fence as received, in syntax colour.
+        assert f"{name} = " in ANSI.sub("", holding[0]), name
         committed_at = live.events.index(("commit", holding[0]))
         later_updates = [text for kind, text in live.events[committed_at + 1:] if kind == "update"]
         assert not any(name in ANSI.sub("", text) for text in later_updates), name
