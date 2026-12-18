@@ -13,3 +13,4 @@ tools:
   - read:eager
   - fs_search:eager
   - shell:eager
+  - jev:eager
