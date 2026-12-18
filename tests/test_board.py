@@ -184,3 +184,38 @@ def test_js_board_prints_one_board_or_all_of_them(tmp_path):
     board_cli.follow(board.log_file(), main.room.root.name[:6], 40, False, out)
     assert "from one" in out.getvalue() and "from two" in out.getvalue()
 
+
+
+def test_a_tool_a_worker_loads_that_it_did_not_start_with_is_posted_once(tmp_path):
+    main, worker = _tree(tmp_path)
+    messages: list[dict] = []
+    pickups = board.Pickups(worker, messages, "tool_discovery")
+
+    def loads(call_id: str, load: str, result: str) -> None:
+        messages.append({"role": "assistant", "tool_calls": [
+            {"id": call_id, "function": {"name": "tool_discovery", "arguments": f'{{"load": "{load}"}}'}}]})
+        messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
+
+    loads("a", "native:browser_probe", "loaded")
+    loads("b", "native:nope", "ERROR: no such tool")
+    pickups()
+    loads("c", "native:browser_probe", "loaded")
+    pickups()
+    [msg] = main.inbox.drain()
+    assert (msg.kind, msg.body) == ("tool", "picked up native:browser_probe, which it did not start with")
+
+
+def test_a_swarm_agents_subagents_sit_on_the_swarms_bus_under_its_name(tmp_path):
+    from js import swarm
+
+    kivu = swarm.Agent(tmp_path / "bus" / "kivu")
+    kivu.prefix = "kivu."
+    board.log_file().parent.mkdir(parents=True, exist_ok=True)
+    kivu.room.set_echo(board.log_file())
+    worker = board.join(kivu, "t1.1")
+    assert (worker.name, worker.up) == ("kivu.t1.1", "kivu")
+    below = board.join(worker, "t2.1")
+    assert below.name == "kivu.t2.1"
+    board.post(worker, "on the swarm's bus")
+    assert [m.body for m in kivu.inbox.drain()] == ["on the swarm's bus"]
+    assert "bus kivu.t1.1 -> kivu post: on the swarm's bus" in board.log_file().read_text()
