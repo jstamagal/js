@@ -1202,25 +1202,42 @@ class Repl:
                 dispatch=on_line,
             )
 
-        app, scrollback = (build_screen or screen.build_app)(
-            prompt=display_mod.prompt,
-            history=self.history,
-            completer=self.completer,
-            on_line=on_line,
-            on_interrupt=on_interrupt,
-            on_eof=on_eof,
-            turn_active=lambda: _bar_turning(sup, child_windows),
-            status=self.status,
-            editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
-            echo=lambda line: _echoes(line, state),
-            on_ex=on_ex,
-            key_bindings=merge_key_bindings([
-                *(repl_state.repl_assembly(state).input_bindings or _repl_input_bindings)(lambda: state.settings),
-            ]),
-            keymap=state.keymap,
-            windows=windows,
-            agents=agents,
-        )
+        def unregister() -> None:
+            # What this session registered in js's globals, undone.
+            if mcp_host is not None:
+                mcp_host.channel_sink = None
+            supervisor.set_current(None)
+            task_jobs.listener = None
+            runtime.T.STOCK_CONTEXT.delivers_task_results = False
+            subagents.window_opener.reset(opener_token)
+            state.windows = None
+            state.agents_view = None
+
+        try:
+            app, scrollback = (build_screen or screen.build_app)(
+                prompt=display_mod.prompt,
+                history=self.history,
+                completer=self.completer,
+                on_line=on_line,
+                on_interrupt=on_interrupt,
+                on_eof=on_eof,
+                turn_active=lambda: _bar_turning(sup, child_windows),
+                status=self.status,
+                editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
+                echo=lambda line: _echoes(line, state),
+                on_ex=on_ex,
+                key_bindings=merge_key_bindings([
+                    *(repl_state.repl_assembly(state).input_bindings or _repl_input_bindings)(lambda: state.settings),
+                ]),
+                keymap=state.keymap,
+                windows=windows,
+                agents=agents,
+            )
+        except BaseException:
+            # No screen, so no session: the finally below never runs.
+            consumer.cancel()
+            unregister()
+            raise
 
         def schedule_on_screen(action) -> None:
             asyncio.run_coroutine_threadsafe(action, loop)
@@ -1274,20 +1291,13 @@ class Repl:
                         with contextlib.suppress(Exception):
                             await task
         finally:
-            if mcp_host is not None:
-                mcp_host.channel_sink = None
             network_display.install_sink(None)
             ticker.cancel()
             pane_ticker.cancel()
             telemetry.reasoning_factory = previous_reasoning_factory
             telemetry.display_factory = previous_display_factory
             telemetry.exchange_factory = previous_exchange_factory
-            supervisor.set_current(None)
-            task_jobs.listener = None
-            runtime.T.STOCK_CONTEXT.delivers_task_results = False
-            subagents.window_opener.reset(opener_token)
-            state.windows = None
-            state.agents_view = None
+            unregister()
             consumer.cancel()
             with contextlib.suppress(asyncio.CancelledError, snippets.SnippetError):
                 await consumer

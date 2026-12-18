@@ -11,7 +11,17 @@ import pytest
 from repl_driver import run_async
 from turn_driver import js
 
-from js import cli, loop_controller, memory, persona, promptexpand, runtime, screen, session_store
+from js import (
+    cli,
+    loop_controller,
+    memory,
+    persona,
+    promptexpand,
+    runtime,
+    screen,
+    session_store,
+    supervisor,
+)
 from js.config import from_env
 from js.model_client import ModelStreamResult
 from js.session_catalog import last_stamp
@@ -440,6 +450,9 @@ def test_resumed_session_with_exchange_files_opens_the_repl(tmp_path, monkeypatc
     monkeypatch.setattr(screen, "build_app", entered)
     with pytest.raises(EnteredRepl):
         cli.main(["--session", "seeded"])
+    # A REPL whose screen never opened leaves no supervisor on its closed
+    # loop for a later task() in this process to schedule onto.
+    assert supervisor.get_current() is None
 
 
 def test_benchmark_expansion_happens_after_its_setup(tmp_path, monkeypatch):
