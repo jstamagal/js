@@ -545,13 +545,14 @@ class MCPHost:
         return tuple(ranked_entries(result, " ".join(sorted(terms))) if rank else result)
 
     def _record_server_error(self, server: MCPServer, exc: Exception, *, starting: bool = False) -> None:
-        """Keep ``exc`` as ``server``'s last error. One that did not start
-        (``starting``) in a jailed run is off in that run, said in one line."""
+        """Keep ``exc`` as ``server``'s last error. A stdio server that did
+        not start (``starting``) in a jailed run is off in that run, said in
+        one line."""
         if self._closed:
             return
         raw = str(exc).strip() or type(exc).__name__
         active = jail.active()
-        if starting and active is not None and not raw.startswith(_OFF):
+        if starting and active is not None and server.transport == "stdio":
             why = " ".join(next((line for line in reversed(raw.splitlines()) if line.strip()), raw).split())
             raw = (f"{_OFF} (js -C {active.root}): it does not start inside the jail, where JAIL_BIND "
                    f"adds the paths it needs. It said: {why}")
@@ -567,21 +568,12 @@ class MCPHost:
         if self._closed:
             raise MCPClientError("MCP host is closed")
 
-    def _jail_refusal(self, server: MCPServer) -> str | None:
-        """Why ``server`` is off in a jailed run, or None: js starts a stdio
-        server inside the jail, and cannot put an HTTP server there."""
-        active = jail.active()
-        if active is None or server.transport == "stdio":
-            return None
-        return f"{_OFF} (js -C {active.root}): it is an HTTP server, which runs outside the jail"
-
     async def _ensure_server(self, server: MCPServer) -> MCPClient:
         self._require_open()
-        refusal = self._jail_refusal(server)
-        if refusal is not None:
-            await self._drop_server(server.name)
-            raise MCPClientError(refusal)
-        under = jail_key(self.tool_context)
+        # A stdio server is a process js starts, inside the jail under
+        # `js -C`. An HTTP server runs where its operator put it; the jail
+        # shares the network, and reaches it as it reaches any listener.
+        under = jail_key(self.tool_context) if server.transport == "stdio" else ()
         if self._started_under.get(server.name, under) != under:
             # Started outside this jail, or under other jail settings: it
             # serves nothing more, and starts again under these.
@@ -953,8 +945,8 @@ class MCPHost:
         ``reach`` does not reach, or one started under another jail, is as
         one that was never connected."""
         self._require_open()
-        under = jail_key(self.tool_context)
         config = next((item for item in self.config.servers if item.name == server), None)
+        under = jail_key(self.tool_context) if config is None or config.transport == "stdio" else ()
         if (server not in self.clients or self._started_under.get(server, under) != under
                 or (config is not None and not self._reached(config, reach))):
             raise ValueError(f'MCP server {server!r} is not initialized')

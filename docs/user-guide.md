@@ -945,8 +945,9 @@ see `<dir>`, and it puts the tools in a jail:
   environment a jailed command gets and the server's own `env` on top. One
   that does not start there (its files are in your home, say) is off for the
   run, and `tool_discovery` says so in one line; `JAIL_BIND` shows it the
-  paths it needs. An HTTP server runs outside the jail, where js cannot put
-  it, so it is off in a jailed run, with the same one line.
+  paths it needs. An HTTP server is not a process js starts: it runs where
+  you put it, and a jailed agent whose tool list names it reaches it over
+  the network the jail shares.
 - `exec` commands (typed, or run by an `on` handler) are not tools: they run
   on the host with js's environment.
 - A prompt directive (`!{sh …}`, `!{file …}`) in your own agents runs on the

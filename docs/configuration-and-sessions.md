@@ -205,8 +205,9 @@ that further; it never adds. The stock agents that run programs carry
 tool. `--no-mcp` turns every server off for the run and its subagents.
 
 Under `js -C DIR` a stdio server starts inside the jail, and one that cannot
-start there, or an HTTP server, is off for the run (the catalog says so in
-one line). `scripts/migrate_agents.py --name-mcp` adds `mcp:lazy` to the
+start there is off for the run (the catalog says so in one line); an HTTP
+server runs where you put it and is reached over the shared network.
+`scripts/migrate_agents.py --name-mcp` adds `mcp:lazy` to the
 agents of a home written before the list decided this, each one that had the
 servers and holds a tool that runs programs.
 

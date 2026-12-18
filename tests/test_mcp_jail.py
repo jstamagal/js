@@ -1,5 +1,5 @@
 """Under `js -C DIR` an MCP stdio server runs in the jail the other tools'
-processes run in, and a server js cannot put there is off for the run."""
+processes run in, and one that does not start there is off for the run."""
 
 from __future__ import annotations
 
@@ -118,28 +118,34 @@ def test_server_that_cannot_start_in_the_jail_is_off_in_one_line(jailed):
     assert not [entry for entry in entries if entry.id == "mcp:files__write"]
 
 
-def test_http_server_is_off_in_a_jailed_run(jailed):
+def test_http_server_is_reached_from_a_jailed_run_as_the_network_is(jailed):
+    # js cannot start it in the jail: it runs where its operator put it, and
+    # the jail shares the network.
     server = MCPServer(name="api", normalized_name="api", transport="streamable-http",
                        url="http://127.0.0.1:9/mcp")
-    connected = []
 
-    def client_factory(*args, **kwargs):
-        connected.append(args)
-        raise AssertionError("an HTTP server must not be connected from a jailed run")
+    class Client:
+        def __init__(self, _factory, **kwargs):
+            self.initialized = False
+
+        async def initialize(self, *, timeout=None):
+            self.initialized = True
+
+        async def list_tools(self, *, timeout=None):
+            return [{"name": "render", "description": "render a shot", "inputSchema": {"type": "object"}}]
+
+        async def close(self):
+            pass
 
     async def scenario():
-        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=client_factory)
+        host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=Client)
         host.tool_context = jailed
         try:
             return await host.discover(source="api")
         finally:
             await host.close()
 
-    entries = asyncio.run(scenario())
-    (off,) = [entry for entry in entries if entry.id == "mcp:server-error:api"]
-    assert off.description == (f"off in this jailed run (js -C {jailed.cwd}): it is an HTTP server, "
-                               "which runs outside the jail")
-    assert not connected
+    assert "mcp:api__render" in {entry.id for entry in asyncio.run(scenario())}
 
 
 def test_server_started_outside_the_jail_is_started_again_inside_it(tmp_path, monkeypatch):

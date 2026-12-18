@@ -39,7 +39,7 @@ set MCP_AGENT_POLICY {"reviewer": {"servers": {"deny": ["remote"]}, "tools": {"a
 
 **Where MCP is off:** `--no-mcp` (the run and its subagents), `--no-tools`/`--chat`/`--you-are` without `--tools`, `--pi-strict` and `--bare`, plus workers with a tool ceiling. A swarm member has a ceiling when its spec sets `tools`.
 
-**Under `js -C DIR`** a stdio server is started inside the jail like every other tool process. One that does not start there (it needs files the jail hides; `JAIL_BIND` shows them) and every HTTP server are off for the run: `tool_discovery` lists the server with one line, `off in this jailed run (js -C DIR): …`.
+**Under `js -C DIR`** a stdio server is started inside the jail like every other tool process. One that does not start there (it needs files the jail hides; `JAIL_BIND` shows them) is off for the run: `tool_discovery` lists the server with one line, `off in this jailed run (js -C DIR): …`. An HTTP server is not started by js, so it is not in the jail: a jailed agent whose list names it reaches it over the shared network.
 
 **ACP clients** can pass `mcpServers`. They are converted and laid over `MCP_SERVERS` for that session.
 

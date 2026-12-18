@@ -371,9 +371,10 @@ jail's mounts and socket guard, the turn's `JAIL_BIND`, `JAIL_HIDE`,
 server's `env` on top, its executable and that file's directory bound back
 read-only. A server started outside the jail, or under other jail settings,
 is started again before it serves another call. A server that does not start
-there, and an HTTP server (js cannot put a server it does not start in the
-jail), is off for the run: its catalog entry says `off in this jailed run`
-with the reason, in one line.
+there is off for the run: its catalog entry says `off in this jailed run`
+with the reason, in one line. An HTTP server is not js's to start: it runs
+where the operator put it, and a jailed agent whose list names it reaches it
+over the shared network, like any other listener.
 
 Remote names are normalized and namespaced as
 `<normalized_server>__<normalized_tool>`. The agent's tool list and the

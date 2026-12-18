@@ -214,8 +214,8 @@ references/jail-and-home.md.
 13. `js --home X init` to scaffold a *project*: with `--home` it initialises
     the home. Use `JS_HOME=X js init`.
 14. Expecting hooks (`on … exec`) to be jailed by `-C`: they run on the
-    host. MCP stdio servers are jailed; one that cannot start in the jail,
-    and every HTTP server, is off for the run.
+    host. MCP stdio servers are jailed, and one that cannot start in the
+    jail is off for the run; an HTTP server runs wherever it runs.
 15. `just install` from a worktree (refused), or `just commit ARGS` (just
     reads the args as recipe names).
 
