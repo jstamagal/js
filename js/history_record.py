@@ -34,6 +34,14 @@ JS_METADATA_KEY = "js"
 _REASONING_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
 
 
+def _command_error(name: str, content: str) -> bool:
+    """Whether the tool result ``content`` of the tool ``name`` is an error:
+    it starts with ERROR and is not what a command printed."""
+    from .toolkit import results, tool_screen
+
+    return results.result_text(content, command=tool_screen.declared(name).result == "command")[1]
+
+
 def valid_reasoning_blocks(blocks: Any) -> list[dict[str, Any]] | None:
     """``blocks`` when it is a non-empty list of thinking blocks, else None."""
     if not isinstance(blocks, list) or not blocks:
@@ -412,7 +420,7 @@ def history_to_ai_messages(
             content = msg.get("content")
             if not vision and msg.get(media.MEDIA_KEY) and isinstance(content, str):
                 content = f"{content}\n{'[Not shown to you: this model accepts text only, so the attached image was dropped.]'}"
-            is_error = isinstance(content, str) and content.startswith("ERROR")
+            is_error = isinstance(content, str) and _command_error(str(msg.get("name", "")), content)
             out.append(
                 ai.tool_message(
                     tool_call_id=msg.get("tool_call_id", ""),

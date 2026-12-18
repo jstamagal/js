@@ -44,8 +44,9 @@ def _script(args: Any) -> str:
 def outcome_of(name: str, result: Any, args: Any = None) -> _outcome.Outcome:
     """How a call of the tool `name` with arguments `args` came out, read
     from its result as the model gets it."""
-    text, is_error = result_text(for_model(result))
-    return _outcome.of_text(text, is_error, command=declared(name).result == "command", script=_script(args))
+    command = declared(name).result == "command"
+    text, is_error = result_text(for_model(result), command=command)
+    return _outcome.of_text(text, is_error, command=command, script=_script(args))
 
 
 # A `read` result line: `N|` before the file's own text.
@@ -155,9 +156,9 @@ def tool_output(name: str, result: Any, args: Any = None) -> ScreenResult:
     A failed call's retry note leaves the text and becomes `tries`."""
     if isinstance(result, ScreenResult):
         return result
-    text, is_error = result_text(result, screen=True)
-    text = clean(text)
     reads = declared(name).result
+    text, is_error = result_text(result, screen=True, command=reads == "command")
+    text = clean(text)
     outcome = _outcome.of_text(text, is_error, command=reads == "command", script=_script(args))
     tries: tuple[int, int] | None = None
     note = _RETRY_NOTE.search(text)

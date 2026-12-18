@@ -15,9 +15,10 @@ from .. import paths, settings as _settings
 from ..capped_process import truncation_marker
 from ..text_bytes import byte_prefix, byte_size, cap_text
 from .core import Output, ToolResult
+from .outcome import shell_exit
 
 
-def result_text(result: Any, *, screen: bool = False) -> tuple[str, bool]:
+def result_text(result: Any, *, screen: bool = False, command: bool = False) -> tuple[str, bool]:
     """A tool result's text and whether it reports an error.
 
     A `ToolResult` is its dehydrated text, an error when it says so. Any
@@ -26,15 +27,23 @@ def result_text(result: Any, *, screen: bool = False) -> tuple[str, bool]:
     the JSON summary does. The two differ three ways: without ``screen`` a
     `ToolResult` whose text starts with ERROR is an error too; with it ERROR
     may follow leading whitespace; and a result that is not a string is its
-    `str()` with it, its JSON without."""
+    `str()` with it, its JSON without.
+
+    ``command`` reads the result of a tool whose result is a command's (the
+    shell tool's): its text is what the command printed, so ERROR at its
+    start says nothing. Such a result is an error when a `ToolResult` says
+    so, or when its text starts with ERROR and does not end in the
+    ``[exit N, X.Xs]`` line of a command that ran (the tool's own refusal)."""
     if isinstance(result, ToolResult):
         text = result.dehydrated()
-        return text, result.is_error or (not screen and text.startswith("ERROR"))
+        return text, result.is_error or (not screen and not command and text.startswith("ERROR"))
     if isinstance(result, str):
         text = result
     else:
         text = str(result) if screen else json.dumps(result, ensure_ascii=False, default=str)
     lead = text.lstrip() if screen else text
+    if command and shell_exit(text) is not None:
+        return text, False
     return text, not isinstance(result, Output) and lead.startswith("ERROR")
 
 
