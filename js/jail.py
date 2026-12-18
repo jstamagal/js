@@ -1194,11 +1194,36 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     jail.guard(getattr(context, "cwd", None))
     if env is not None and map_env:
         apply_environment_map(env, context)
+    if env is not None:
+        drop_hidden_preloads(env, context)
     path_value = (env if env is not None else os.environ).get("PATH", "")
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),
                      extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint, tty=tty,
                      hide=getattr(context, "jail_hide", None), view=root_view(context))
+
+
+def drop_hidden_preloads(env: dict[str, str], context: object) -> None:
+    """``env``'s LD_PRELOAD without the libraries the jail does not show: a
+    js started under a board worker inherits the worker's preload of the
+    board shim in ~/.js, which ld.so cannot open in the jail and says so for
+    every program the command starts. ``context`` gives the jail's binds and
+    hidden paths. Nothing changes outside a jail."""
+    jail = active()
+    if jail is None or not env.get("LD_PRELOAD"):
+        return
+    kept = []
+    for entry in env["LD_PRELOAD"].replace(":", " ").split():
+        try:
+            jail.confine(Path(entry), setting=getattr(context, "jail_bind", ()),
+                         hide=getattr(context, "jail_hide", None))
+        except JailError:
+            continue
+        kept.append(entry)
+    if kept:
+        env["LD_PRELOAD"] = " ".join(kept)
+    else:
+        env.pop("LD_PRELOAD")
 
 
 def private_root() -> Path:

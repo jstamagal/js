@@ -246,6 +246,9 @@ def _jailed_environment(session: KernelSession) -> dict[str, str] | None:
     env = paranoid.tool_environment(session, session.env_allow)
     jail.apply_environment_map(env, session)
     env.update(session.board_env)
+    # Done here, not left to `jail.wrap`: this is the environment a later
+    # call compares, so it must be the one the kernel starts with.
+    jail.drop_hidden_preloads(env, session)
     return env
 
 

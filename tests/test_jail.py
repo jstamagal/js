@@ -913,7 +913,8 @@ def test_jail_env_masks_inherited_destination_when_source_has_no_value(monkeypat
     else:
         monkeypatch.setenv("JS_TEST_SOURCE", source)
     monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
-                                                               guard=lambda *_: None))
+                                                               guard=lambda *_: None,
+                                                               confine=lambda path, **_: path))
     context = SimpleNamespace(jail_env=(("JS_TEST_DEST", "JS_TEST_SOURCE"),))
     env = {"JS_TEST_DEST": "inherited", "PATH": "/bin"}
 
@@ -925,7 +926,8 @@ def test_jail_env_masks_inherited_destination_when_source_has_no_value(monkeypat
 @needs_kernel
 def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
     monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
-                                                               guard=lambda *_: None))
+                                                               guard=lambda *_: None,
+                                                               confine=lambda path, **_: path))
     monkeypatch.setenv("JS_TEST_DEST", "inherited")
     monkeypatch.setenv("JS_TEST_SOURCE", "original")
     context = ToolContext(cwd=tmp_path)
@@ -955,7 +957,8 @@ def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
 @needs_kernel
 def test_jailed_kernel_environment_follows_paranoid_mode_and_restarts_on_a_flip(tmp_path, monkeypatch):
     monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
-                                                               guard=lambda *_: None))
+                                                               guard=lambda *_: None,
+                                                               confine=lambda path, **_: path))
     monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
     context = ToolContext(cwd=tmp_path, paranoid_mode="off")
     context.shell_env_allow = ("PATH",)
@@ -1203,3 +1206,34 @@ def test_a_listener_whose_socket_file_is_gone_leaves_the_bind_alone(jailed, tmp_
 
     assert code == 0 and "ran" in result
     assert not os.path.lexists(gone)
+
+
+@needs_bwrap
+@pytest.mark.parametrize("name", ["shell", "pi_bash"])
+def test_a_preloaded_library_the_jail_hides_is_not_preloaded(jailed, operator_home, monkeypatch, name):
+    """A js started under a board worker inherits its LD_PRELOAD (the board
+    shim in ~/.js): inside a jail that hides it, ld.so would print an error
+    for every program the command starts."""
+    hidden = operator_home / "libhidden.so"
+    hidden.write_bytes(b"")
+    monkeypatch.setenv("LD_PRELOAD", str(hidden))
+    result = tool(name, jailed, command="cat inside.txt")
+    text = result.dehydrated() if hasattr(result, "dehydrated") else str(result)
+    assert "ld.so" not in text and "inside" in text
+
+
+def test_a_preloaded_library_the_jail_shows_is_kept(tmp_path, monkeypatch):
+    root = tmp_path / "project"
+    root.mkdir()
+    shown, hidden = root / "libshown.so", tmp_path / "libhidden.so"
+    shown.write_bytes(b"")
+    hidden.write_bytes(b"")
+    monkeypatch.setattr(jail, "ACTIVE", jail.Jail(root=root, bwrap="bwrap", private=tmp_path / "private"))
+    context = ToolContext(cwd=root)
+    context.jail_bind = ()
+    env = {"PATH": "/usr/bin", "LD_PRELOAD": f"{hidden} {shown}"}
+    jail.wrap(["true"], context, cwd=root, env=env)
+    assert env["LD_PRELOAD"] == str(shown)
+    env = {"PATH": "/usr/bin", "LD_PRELOAD": str(hidden)}
+    jail.wrap(["true"], context, cwd=root, env=env)
+    assert "LD_PRELOAD" not in env
