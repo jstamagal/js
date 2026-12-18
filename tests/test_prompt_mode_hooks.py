@@ -55,7 +55,8 @@ def test_a_tool_call_handler_reads_the_call(project, tmp_path, monkeypatch):
 
 def test_a_tool_call_handler_refuses_the_call(project, tmp_path, monkeypatch):
     _jsrc(project, "on tool_call exec sh -c 'echo not here >&2; exit 2'")
-    turn = script(tmp_path, monkeypatch, [[("c1", "read", '{"file_path": "notes.txt"}')]])
+    # A tool the stock agent has: its tool policy refuses any other before a handler runs.
+    turn = script(tmp_path, monkeypatch, [[("c1", "shell", '{"command": "cat notes.txt"}')]])
 
     assert js(monkeypatch, "-n", "-p", "hi") == 0
 

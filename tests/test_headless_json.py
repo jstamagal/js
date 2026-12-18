@@ -75,7 +75,7 @@ def test_a_turn_with_a_tool_call_streams_every_event_kind(monkeypatch, capsys, t
     target = tmp_path / "notes.txt"
     target.write_text("alpha\nbeta\n", encoding="utf-8")
     code, events, _err = _run(monkeypatch, capsys, [
-        _reply("Let me read it.", calls=[("c1", "read", json.dumps({"file_path": str(target)}))], use=(100, 20)),
+        _reply("Let me read it.", calls=[("c1", "shell", json.dumps({"command": f"cat {target}"}))], use=(100, 20)),
         _reply("It says alpha.", use=(300, 30)),
     ], ["-p", "what is in notes.txt", "--json-stream"])
 
@@ -94,9 +94,9 @@ def test_a_turn_with_a_tool_call_streams_every_event_kind(monkeypatch, capsys, t
     assert deltas == "Let me read it.It says alpha."
 
     call = next(e for e in events if e["type"] == "tool_call")
-    assert (call["id"], call["name"], call["arguments"]) == ("c1", "read", {"file_path": str(target)})
+    assert (call["id"], call["name"], call["arguments"]) == ("c1", "shell", {"command": f"cat {target}"})
     result = next(e for e in events if e["type"] == "tool_result")
-    assert result["id"] == "c1" and result["name"] == "read"
+    assert result["id"] == "c1" and result["name"] == "shell"
     assert result["ok"] is True and result["bytes"] > 0 and isinstance(result["summary"], str)
     assert kinds.index("tool_call") < kinds.index("tool_result")
 
