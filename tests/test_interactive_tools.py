@@ -187,7 +187,9 @@ def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path
 
         assert failed.startswith("ERROR: no such directory")
         assert context.terminal_sessions["main"].command == "cat"
-        assert "fg cat" in _ok(terminal_session(action="look", session="main", context=context))
+        # The session started without a wait: its shell may not have run cat yet.
+        assert "fg cat" in _ok(terminal_session(action="look", session="main", until="fg:cat",
+                                                wait_ms=5000, context=context))
     finally:
         close_terminal_sessions(context)
 
