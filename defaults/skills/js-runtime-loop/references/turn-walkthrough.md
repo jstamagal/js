@@ -104,7 +104,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
    - `context.tool_call_hooks = event_hooks` (subagents answer to these)
    - `context.tool_approval = Approval(approve, running_loop)`
 10. `TurnEvents(...).start(len(messages))` emits `turn_start`.
-11. With `trace`, `_trace_banner` prints the run line: `host= model= key=set|none wire= provider= base= ctx= max_out= [effort=] connect_timeout= first_byte_timeout= vision= tools=`.
+11. With `trace`, `_trace_banner` prints the run line: `host= model= key=set|none wire= provider= base= ctx= max_out= [effort=] connect_timeout= first_byte_timeout= vision= tools=`. The console (`ConsoleSink._on_run_line`) draws it only when its fields differ from the last it drew for that telemetry, so the REPL shows it once and again after a change; `screen.log` gets it every turn.
 12. Next come `StreamSink`, `TurnBudget`, `CallLimits.from_settings`, `ModelCaller`,
     and `ToolErrorTracker.from_settings`. Context vars are set for the output
     sink, the network role/label, network notices and the usage meter
@@ -249,7 +249,8 @@ transcript, it is the loop, not the operator.
   `repeated-tool-call` reminder and a `tool_call_repeated` flight record. The
   call always runs.
 - `steer`: a returned dict is appended with a timestamp, plus a `steered`
-  flight record and the `Steered.` notice.
+  flight record and the `Steered.` notice; a dict js built from task results
+  or the board (`board.handover`, key `handover`, dropped here) gets no notice.
 
 ## Exit paths
 

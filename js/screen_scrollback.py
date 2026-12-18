@@ -199,9 +199,16 @@ class Scrollback:
         # The cursor the scroll keys move: a block and a line of it, or None
         # to follow the tail.
         self._anchor: tuple[_Block, int] | None = None
-        # Whether the anchor is one a fold set while it followed the tail
-        # (`hold`), which a sent line lets go (`line_sent`).
+        # Whether the anchor is one set while it followed the tail, by a fold
+        # (`hold`) or by output the owner did not ask for (`unasked`), which
+        # a sent line lets go (`line_sent`).
         self._fold_held = False
+        # Whether output the owner did not ask for is arriving now: while it
+        # is, output that lands under a view following the tail leaves the
+        # view where it was, held at the line it ended on.
+        self.unasked: Callable[[], bool] = lambda: False
+        # Whether output has landed under the view since it last followed the tail.
+        self.below = False
         # Counts every change to what it shows; the control's frame key.
         self.generation = 0
         # The fold_toggle key the marked block names, and the keys that move
@@ -212,6 +219,8 @@ class Scrollback:
         # it there (`mark_on_screen` keeps such a mark while it is on screen).
         self.marked: _Block | None = None
         self._pinned = False
+        # The one block that names the keys that move the mark (`fold_hints`).
+        self._chooser: _Block | None = None
         # Called after each change to the text (`Windows` asks for a redraw
         # with it, or marks the window active).
         self.changed: Callable[[], None] | None = None
@@ -290,6 +299,28 @@ class Scrollback:
         """Whether it shows its tail as text arrives."""
         return self._anchor is None
 
+    def _follow(self) -> None:
+        """Follow the tail again: nothing is below the view."""
+        self._anchor = None
+        self._fold_held = self.below = False
+
+    def _arriving(self, block: _Block | None = None) -> None:
+        """Output lands at the tail, or in span ``block``: a view following
+        the tail while it is output the owner did not ask for is held, as a
+        fold holds it (`hold`), on the last line the text ended, so nothing
+        on screen moves (the open line after it may fill, and wrap, under
+        it); and output lands under a view that does not follow."""
+        if self._anchor is None:
+            if not self._newlines or not self.unasked():
+                return
+            self._place(self._newlines - 1)
+            self._fold_held = True
+        if block is not None:
+            index, held = self._index(block), self._index(self._anchor[0])
+            if index is None or held is None or index < held:
+                return
+        self.below = True
+
     def scroll(self, rows: int, top: int | None = None, bottom: int | None = None) -> None:
         """Move the cursor ``rows`` lines down (up when negative); at the last
         line it follows the tail again. Given the lines on screen, ``top`` to
@@ -319,7 +350,7 @@ class Scrollback:
     def _place(self, row: int) -> None:
         """Put the cursor on line ``row``; at the last line it follows the tail."""
         if row >= self._newlines or not self._blocks:
-            self._anchor = None
+            self._follow()
         else:
             ends = self._current_ends()
             row = max(0, row)
@@ -333,8 +364,7 @@ class Scrollback:
         the view stays where it was. A hold that stops it following the tail
         lasts until a line is sent (`line_sent`) or a scroll key moves it."""
         if row is None or row >= self._newlines:
-            self._anchor = None
-            self._fold_held = False
+            self._follow()
             return
         if self._anchor is None:
             self._fold_held = True
@@ -342,11 +372,16 @@ class Scrollback:
 
     def line_sent(self) -> None:
         """A line was sent from the input: the mark is the screen's again, and
-        a view a fold held while it followed the tail follows it again."""
+        a view held while it followed the tail follows it again."""
         self._pinned = False
+        self.release()
+
+    def release(self) -> None:
+        """A view held while it followed the tail, by a fold or by output the
+        owner did not ask for, follows it again; a view the scroll keys moved
+        stays."""
         if self._fold_held:
-            self._anchor = None
-            self._fold_held = False
+            self._follow()
 
     # --- folds ---------------------------------------------------------
 
@@ -502,6 +537,7 @@ class Scrollback:
     def _commit(self) -> None:
         if not self._pending:
             return
+        self._arriving()
         text, self._pending = self._pending, ""
         run = self._run
         if run is not None and run.rows < _RUN_ROWS_MAX and len(run.shown) < _RUN_CHARS_MAX:
@@ -564,7 +600,10 @@ class Scrollback:
             del blocks[:dropped]
             self._first += dropped
             if self._anchor is not None and self._anchor[0].seq < 0:
-                self._anchor = (blocks[0], 0) if blocks else None
+                if blocks:
+                    self._anchor = (blocks[0], 0)
+                else:
+                    self._follow()
         self._ends.clear()
         self._ends_from = 0
 
@@ -585,9 +624,9 @@ class Scrollback:
         self._run = None
         self._spans.clear()
         self._answer = None
-        self._anchor = None
-        self.marked = None
-        self._fold_held = self._pinned = False
+        self._follow()
+        self.marked = self._chooser = None
+        self._pinned = False
         self._held.clear()
         self._done()
 
@@ -599,6 +638,7 @@ class Scrollback:
 
     def _open(self, block: _Block) -> None:
         """Put ``block`` at the end as a span; text appended later starts a run after it."""
+        self._arriving()
         self._run = None
         self._add(block)
         self._spans[block] = None
@@ -654,6 +694,8 @@ class Scrollback:
                 return
             # Trimmed away while it was still growing: it starts again at the end.
             self._open(block)
+        else:
+            self._arriving(block)
         self._redraw(block, text_layout.block_width())
         self._done()
 
@@ -680,10 +722,14 @@ class Scrollback:
             return [], [], ()
         message = msgs.FOLD_HINT_EXPAND if collapsed else msgs.FOLD_HINT_FOLD
         marked = _coloured(message.body_runs(key=self.toggle_key), "COLOR_ACCENT")
-        choose = (_coloured(msgs.FOLD_HINT_CHOOSE.body_runs(keys=self.choose_keys), "COLOR_DIM")
-                  if self.choose_keys else [])
         here = block is self.marked
-        return (marked if here else choose), [marked, choose], (here, self.toggle_key, self.choose_keys)
+        if self._chooser is None and not here:
+            self._chooser = block
+        # The keys that move the mark are named once: by the first block that
+        # showed them, while it is not the marked one.
+        choose = (_coloured(msgs.FOLD_HINT_CHOOSE.body_runs(keys=self.choose_keys), "COLOR_DIM")
+                  if self.choose_keys and block is self._chooser else [])
+        return (marked if here else choose), [marked, choose], (here, self.toggle_key, self.choose_keys if choose else "")
 
     def toggle_all(self, collapse: bool | None = None) -> bool:
         """Unfold every block that folds (``collapse`` False), fold them all

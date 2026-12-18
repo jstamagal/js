@@ -443,8 +443,7 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     def finished_tasks() -> dict | None:
         # A background task that finished since the last tool boundary hands
         # the model its result there, as does what came on the board.
-        notes = _finished_task_notes(chat)
-        return {"role": "user", "content": "\n\n".join(notes), "steered": True} if notes else None
+        return board.handover(_finished_task_notes(chat))
 
     turn_kwargs.setdefault("steer", finished_tasks)
     # The run hands back what its tasks return before it ends (`_background_turns`).

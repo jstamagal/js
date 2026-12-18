@@ -565,8 +565,7 @@ async def _run_one_task_async(
         def board_steer() -> dict | None:
             if pickups is not None:
                 pickups()
-            notes = finished()
-            return {"role": "user", "content": "\n\n".join(notes), "steered": True} if notes else None
+            return board.handover(finished())
 
         pickups = (board.Pickups(seat, chat.messages, registry.public_aliases.get(
             discovery.DISCOVERY_TOOL_NAME, discovery.DISCOVERY_TOOL_NAME)) if seat is not None else None)
