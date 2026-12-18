@@ -226,7 +226,11 @@ files.
 - **Root**: the nearest directory at or above the start holding `.git` (dir
   or file). A submodule's `.git` file is lifted to the superproject; a
   worktree's `.git` file is a root of its own. No repository and no border →
-  no chain, home only.
+  the chain runs from the farthest directory below `$HOME` holding a `.js/`
+  (every parent, outside `$HOME`) down to the start dir, so each `.js/` up
+  to `$HOME` is a layer (reel's per-project `.js/jsrc` is read); no `.js/`
+  at or above → no chain, home only. That directory is not a root:
+  sessions are still filed by the start dir.
 - **Layers**: stock `defaults/` < home (unless isolated) < each `.js/` from
   the root down to the start dir. Nearest wins. An agent or skill directory
   in a nearer layer replaces lower ones whole.

@@ -48,7 +48,8 @@ for spec in settings.REGISTRY:
 ```
 defaults/jsrc
   < <home>/jsrc                                    (skipped: --no-global-config, or isolated)
-  < for each project .js/ from the repo root down to the start dir:
+  < for each project .js/ from the repo root down to the start dir
+    (no repo: each .js/ from the start dir up to, not including, $HOME):
         .js/jsrc, then .js/jsrc.local              (skipped: --no-local-config)
   < presets: for each --preset NAME in order:
         <home>/jsrc.NAME, then each chain .js/jsrc.NAME root→start
@@ -242,7 +243,9 @@ Read at config build, lowest first, each file once and only if present
 They are joined and put **ahead of** the agent's prompt, then the whole
 system prompt goes through directive expansion, so `!{sh …}` in an
 instruction file runs (when `INLINE_CODE` is on). Nothing above the repo
-root is read; outside a repository only the home files are. `CLAUDE.md` is
+root is read; outside a repository the chain starts at the farthest
+directory below `$HOME` holding a `.js/`, and with none only the home files
+are read. `CLAUDE.md` is
 never read (add it to a `PROJECT_INSTRUCTION_FILES` entry to change that).
 Off with `--no-agents-md`, and also under `--chat`, `--you-are`,
 `--system-prompt-file`. A REPL session keeps the system prompt it started

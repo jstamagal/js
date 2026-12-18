@@ -219,10 +219,11 @@ def test_a_marker_outside_a_repository_is_a_root(tmp_path):
     assert settings.knob(run_settings(scratch), "BANNER") == "scratch"
 
 
-def test_without_a_marker_a_loose_directory_has_no_project_layer(tmp_path):
+def test_without_a_marker_a_loose_directory_reads_its_js_but_is_no_root(tmp_path):
     scratch = tmp_path / "scratch"
     (scratch / ".js").mkdir(parents=True)
-    assert paths.project_root(scratch) is None and paths.project_dirs(scratch) == ()
+    assert paths.project_root(scratch) is None and paths.project_dirs(scratch) == (scratch / ".js",)
+    assert paths.uses_home(scratch)
 
 
 # -- above the repository root ------------------------------------------------

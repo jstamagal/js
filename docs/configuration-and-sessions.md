@@ -33,15 +33,21 @@ file is read.
 1. `defaults/jsrc`, shipped in the package: the built-in defaults
 2. user `jsrc` (`~/.js/jsrc`)
 3. each project `.js/` from the repository root down to the working
-   directory: its `jsrc`, then its `jsrc.local`
+   directory (outside a repository: from the farthest `.js/` below `$HOME`
+   down): its `jsrc`, then its `jsrc.local`
 4. presets (`--preset NAME`: `~/.js/jsrc.NAME`, then each project `.js/jsrc.NAME`)
 5. env vars
 6. `--extra` CLI flags (may be repeated)
 
 The repository root is the nearest directory at or above the working directory
 holding a `.git`; inside a submodule it is the superproject's. Outside any
-repository there is no project layer. A `.js/` that is the home is the global
-layer only, so a repository rooted at `$HOME` reads `~/.js` once.
+repository every `.js/` from the working directory up to, not including,
+`$HOME` is a project layer (every parent, outside `$HOME`), the nearest
+winning, and the directories from the farthest of them down are the chain
+whose `JS.md`/`AGENTS.md` are read; a directory with no `.js/` at or above it
+has no project layer. Sessions are still filed by the working directory
+there: such a directory is not a project root. A `.js/` that is the home is
+the global layer only, so a repository rooted at `$HOME` reads `~/.js` once.
 
 ### Isolation
 
@@ -534,8 +540,9 @@ blank-line separated:
   silently apply repo-shaped instructions everywhere.
 - From each directory from the repository root down to the working directory
   (PROJECT_INSTRUCTION_FILES): `JS.md`, else `AGENTS.md`; then `JS.local.md`,
-  else `AGENTS.local.md`. Nothing above the root is read, and outside a
-  repository none of these is.
+  else `AGENTS.local.md`. Nothing above the root is read. Outside a
+  repository the chain starts at the farthest directory below `$HOME`
+  holding a `.js/`, and with none no directory's files are read.
 
 The assembled system prompt is run through inline-directive expansion
 ([inline-directives.md](inline-directives.md)) before it reaches the model.
