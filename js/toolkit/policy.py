@@ -263,7 +263,11 @@ def mcp_server_names(settings: Mapping[str, Any] | None = None) -> frozenset[str
     """Each MCP_SERVERS server's name as a tool entry writes it and as its
     tools' names start: lowercase, normalized. Read from ``settings``, else
     from the settings in force."""
-    servers = _settings.live_value("MCP_SERVERS", dict(settings) if settings is not None else None)
+    try:
+        servers = _settings.live_value("MCP_SERVERS", dict(settings) if settings is not None else None)
+    except ValueError:
+        # A setting that does not load is reported where the run loads its settings.
+        return frozenset()
     if not isinstance(servers, Mapping):
         return frozenset()
     return frozenset(name for name in (mcp_config.normalize_server_name(str(key)) for key in servers) if name)

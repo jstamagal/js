@@ -112,7 +112,8 @@ class StdioTransport:
 
     The child inherits the current environment, with configured values overlaid;
     ``launch`` (`Launch`) decides instead what runs and with which environment,
-    which is how the host puts a server in the `js -C` jail. Its stderr is drained; the last few KiB are kept, redacted, and put in the
+    which is how the host puts a server in the `js -C` jail. Its stderr is
+    drained; the last few KiB are kept, redacted, and put in the
     error the agent sees when the server fails, so a crash says why. Lines on
     stdout that are not JSON-RPC (banners, log lines) are skipped and kept the
     same way instead of killing the connection.

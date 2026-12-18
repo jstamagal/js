@@ -51,6 +51,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from collections import deque
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -519,6 +520,7 @@ class Jail:
     # working directories they were looked up for.
     guarded: list[Bind] = field(default_factory=list)
     _guarded_for: set[Path] = field(default_factory=set, repr=False)
+    entered: float = field(default_factory=time.time)   # when the jail was made
 
     @property
     def tmp(self) -> Path:
@@ -545,16 +547,21 @@ class Jail:
     def guard(self, cwd: Path | str | None = None) -> None:
         """Make the setup layers a run working in ``cwd`` (default: DIR)
         reads from inside DIR read-only in the jail: each project `.js/`
-        from DIR down to ``cwd`` that exists now. The jailed agent reads
-        them and cannot change what configures its own run."""
+        from DIR down to ``cwd`` that was there before the jail was made.
+        The jailed agent reads them and cannot change what configures its
+        own run. One made or changed since is the agent's own work: it
+        stays writable, and nothing in it counts as the operator's."""
         cwd = real_path(Path(cwd)) if cwd is not None else self.root
         if cwd in self._guarded_for:
             return
         self._guarded_for.add(cwd)
         for layer in paths.project_dirs(cwd):
             real = real_path(layer)
-            if _under(real, self.root) and real != self.root and all(real != bind.path for bind in self.guarded):
-                self.guarded.append(Bind(real, False))
+            if not _under(real, self.root) or any(real == bind.path for bind in self.guarded):
+                continue
+            with contextlib.suppress(OSError):
+                if os.stat(real).st_ctime < self.entered:
+                    self.guarded.append(Bind(real, False))
 
     def hides(self, hide: object = None) -> list[Path]:
         """The `JAIL_HIDE` paths as the host resolves them; None is the

@@ -73,6 +73,17 @@ def test_the_operator_can_open_the_setup_layer_with_a_bind(jailed, project):
     assert (project / ".js" / "made-on-purpose").exists()
 
 
+def test_a_setup_layer_made_during_the_run_stays_the_agents_own(jailed, project):
+    # Made by the jailed agent: js never treats it as the operator's, so it
+    # is not bound read-only when a later working directory reaches it.
+    assert run("mkdir -p sub/.js && echo x > sub/.js/jsrc && git add -A", jailed)[0] == 0
+    deeper = ToolContext(cwd=project / "sub")
+    deeper.jail_bind = ()
+
+    assert run("echo more >> .js/jsrc", deeper)[0] == 0
+    assert [bind.path for bind in jail.active().guarded] == [project / ".js"]
+
+
 def test_a_dotenv_in_the_jail_dir_never_reaches_js_own_environment(project, monkeypatch):
     for name in ("JS_JAIL_BIND", "LD_PRELOAD", "PROJECT_VALUE", "PARENT_VALUE"):
         monkeypatch.delenv(name, raising=False)
