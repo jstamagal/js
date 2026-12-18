@@ -33,6 +33,7 @@ DIGEST_MAX = 12000
 TASK_MAX = 2500
 SLICES_MAX = 4000
 RESULT_MAX = 300
+BOARD_MAX = 3000
 FINAL_MAX = 400
 GIT_MAX = 1200
 
@@ -133,7 +134,9 @@ def held(claim: dict | None, now: float) -> str:
 
 def digest(*, look: int, task: str, goal: str, slices: str, cells: list, claims: dict, finals: dict[str, str],
            work: Path, since: str) -> str:
-    """What look number ``look`` is shown, at most DIGEST_MAX characters."""
+    """What look number ``look`` is shown, at most DIGEST_MAX characters. A
+    cut takes from the parts before the directory's git view, which is
+    always shown whole."""
     now = time.time()
     board = "\n".join(
         f"#{c.id} {c.status}{' ' + c.holder if c.holder else ''}"
@@ -146,11 +149,12 @@ def digest(*, look: int, task: str, goal: str, slices: str, cells: list, claims:
         f"# The task\n{cut(task, TASK_MAX)}",
         f"# The current goal\n{cut(goal, TASK_MAX) if goal.strip() != task.strip() else 'The task as given.'}",
         f"# Your log of earlier looks ({SLICES_FILE})\n{cut(slices, SLICES_MAX, tail=True) or '(none: this is your first look)'}",
-        f"# The board\n{board}",
+        f"# The board\n{cut(board, BOARD_MAX)}",
         f"# Each worker's last message\n{last}",
-        f"# The directory {work}\n{changes(work, since)}",
     ]
-    return cut("\n\n".join(parts), DIGEST_MAX)
+    evidence = f"# The directory {work}\n{changes(work, since)}"
+    before = cut("\n\n".join(parts), DIGEST_MAX - len(evidence) - 2)
+    return f"{before}\n\n{evidence}"
 
 
 def verdict_of(result: model_client.ModelStreamResult) -> Verdict | None:

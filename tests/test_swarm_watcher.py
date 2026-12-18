@@ -240,6 +240,22 @@ def test_the_digest_shows_the_board_and_the_commits_since_the_start(run, monkeyp
     assert len(shown) <= swarm_watcher.DIGEST_MAX + 100
 
 
+def test_a_big_board_is_cut_and_the_git_evidence_is_still_shown(run):
+    work = Path(run.spec["jail"])
+    (work / "stray.txt").write_text("x", encoding="utf-8")
+    for n in range(200):
+        cell = run.room.post_cell("a1", f"task {n}: " + "write the part of the program that " * 4)
+        run.room.take_cell(cell.id, "a1")
+        run.room.finish_cell(cell.id, "a1", "done it " * 30)
+    shown = swarm_watcher.digest(look=1, task="t" * 5000, goal="g" * 5000, slices="s" * 9000,
+                                 cells=run.room.cells(), claims=run.room.claims(),
+                                 finals={f"a{n}": "f" * 900 for n in range(8)}, work=work, since="")
+    assert "?? stray.txt" in shown and "## git log --oneline since the run started" in shown
+    board = shown.split("# The board\n")[1].split("\n\n# Each worker")[0]
+    assert len(board) <= swarm_watcher.BOARD_MAX + 50 and "characters cut" in board
+    assert len(shown) <= swarm_watcher.DIGEST_MAX + 100
+
+
 def test_a_long_part_is_cut_with_a_marker():
     assert swarm_watcher.cut("x" * 50, 10) == "x" * 10 + "\n[... 40 characters cut ...]"
     assert swarm_watcher.cut("ab" * 25, 10, tail=True).endswith("ab" * 5)
