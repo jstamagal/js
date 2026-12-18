@@ -14,14 +14,17 @@ held.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -82,7 +85,9 @@ def acquire_session(session_file: Path) -> SessionLease:
         msgs.warn(msgs.SESSION_WAITING, path=chat)
         hold = oslock.ChatHold(chat)
     # A chat runs in one process: a second one would run its turns and
-    # subagents beside the first's and fail when it saves.
+    # subagents beside the first's and fail when it saves. A run that finds
+    # the chat held when it starts runs read-only instead (`open_read_only`);
+    # this is one whose chat was taken after that.
     others = oslock.holders(chat)
     if others:
         hold.release()
@@ -90,6 +95,79 @@ def acquire_session(session_file: Path) -> SessionLease:
         raise SystemExit(2)
     session_store.restore_rotated(session_file)
     return SessionLease(session_file, hold)
+
+
+def holder(session_file: Path) -> int | None:
+    """The pid of another process that holds *session_file*'s chat
+    (`oslock.holders`), or None when no other process does."""
+    others = oslock.holders(session_store.chat_of(Path(session_file).resolve(strict=False)))
+    return others[0] if others else None
+
+
+@dataclass(frozen=True)
+class ReadOnly:
+    """What a run on a chat another process holds works from: ``held`` is
+    the held chat's session file and ``pid`` the process holding it."""
+
+    held: Path
+    pid: int
+
+
+# Each read-only copy this process made (`open_read_only`), by its session file.
+_read_only: dict[Path, ReadOnly] = {}
+# The files of a chat that change in place: a read-only copy gets copies.
+_COPIED = (paths.WORKSPACE_FILE, paths.READS_FILE, paths.UNDO_INDEX)
+# The directories whose files are written once and never changed: a
+# read-only copy gets hard links of them.
+_LINKED = (paths.IMAGES_DIR, paths.TOOL_RESULTS_DIR, paths.UNDO_DIR)
+
+
+def _link_or_copy(source: str, target: str) -> None:
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copy2(source, target)
+
+
+def open_read_only(session_file: Path, pid: int) -> Path:
+    """The session file of a copy of the chat of *session_file*, which
+    process *pid* holds, for a run that resumes it without writing to it.
+    The copy is in a directory of its own under the scratch directory, named
+    like the chat, and holds what a resume reads: the session file, copied
+    under the journal's shared lock; the workspace record, the undo index and
+    the read ledger, copied; the images, spilled results and undo copies, as
+    hard links; and any other file inside the chat that a record names
+    (`_IN_CHAT`), copied. Logs, kernels and subagent chats are left out."""
+    held = Path(session_file).resolve(strict=False)
+    chat = session_store.chat_of(held)
+    scratch = Path(tempfile.mkdtemp(prefix="read-only-", dir=paths.tmp_dir())) / chat.name
+    scratch.mkdir()
+    copy = session_store.session_file_of(scratch)
+    with oslock.held(held, oslock.SHARED):
+        shutil.copyfile(held, copy)
+    for name in _COPIED:
+        if (chat / name).is_file():
+            shutil.copyfile(chat / name, scratch / name)
+    for name in _LINKED:
+        if (chat / name).is_dir():
+            # A file the holder removes while this copies is left out.
+            with contextlib.suppress(shutil.Error):
+                shutil.copytree(chat / name, scratch / name, symlinks=True, copy_function=_link_or_copy)
+    for relative in _IN_CHAT.findall(copy.read_text(encoding="utf-8", errors="replace")):
+        source, target = chat / relative, scratch / relative
+        if ".." in Path(relative).parts or not source.is_file() or target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):
+            shutil.copy2(source, target)
+    _read_only[copy] = ReadOnly(held, pid)
+    return copy
+
+
+def read_only(session_file: Path) -> ReadOnly | None:
+    """What *session_file* is a read-only copy of (`open_read_only`), or None
+    when it is a chat of its own."""
+    return _read_only.get(Path(session_file))
 
 
 def release_session(lease: SessionLease) -> None:

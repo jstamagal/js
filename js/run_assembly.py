@@ -31,6 +31,7 @@ from . import (
     persona as P,
     providers,
     routing,
+    session_catalog,
     session_store,
     setting_values,
     settings,
@@ -358,12 +359,36 @@ def from_env(
     agent_id: str | None = None,
     chat_kind: str | None = None,
 ) -> Config:
+    """The run's Config (`config.from_env`). A saved run that resumes a chat
+    another live process holds runs read-only: on a copy of the chat in the
+    scratch directory (`session_catalog.open_read_only`), so nothing it does
+    reaches the held chat."""
     if inherit_session_chat(session):
         agent_id = current().agent or (None if agent_id == "none" else agent_id)
-    return config.from_env(
-        save_session=save_session,
+    held = _held_elsewhere(session) if save_session else None
+    cfg = config.from_env(
+        save_session=save_session and held is None,
         sources=sources,
         session=session,
         agent_id=agent_id,
         chat_kind=chat_kind,
     )
+    if held is None:
+        return cfg
+    copy = session_catalog.open_read_only(cfg.session_file, held)
+    return replace(cfg, session_file=copy,
+                   debug_log=None if cfg.debug_log is None else config.events_log(copy, cfg.agent_id))
+
+
+def _held_elsewhere(session: str | None) -> int | None:
+    """The pid of another process holding the existing chat ``session`` (or
+    `JS_SESSION`) names, as `config.from_env` resolves it; None when it names
+    none or no other process holds it."""
+    session = session or os.environ.get("JS_SESSION")
+    if not session:
+        return None
+    try:
+        path = config.locate_session_file(session_store.project_folder(Path.cwd()), session, start=Path.cwd())
+    except ValueError:
+        return None
+    return session_catalog.holder(path) if path.is_file() else None

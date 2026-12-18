@@ -1,0 +1,195 @@
+"""A chat another live process holds is resumed read-only: the run loads its
+history as a resume does and works in a copy in the scratch directory, and
+nothing it does reaches the held chat's directory."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from repl_driver import record_turns, type_into_js
+from turn_driver import js, reply
+
+from js import (
+    memory,
+    messages as msgs,
+    paths,
+    runtime,
+    session_catalog,
+    session_store,
+)
+from js.config import resolve_session_file
+
+
+@pytest.fixture(autouse=True)
+def fresh_tool_context(monkeypatch, tmp_path):
+    from js.toolkit.core import ToolContext
+
+    monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
+
+
+def _hold(chat: Path) -> subprocess.Popen:
+    """Another process holding ``chat`` shared, as a js in that chat does."""
+    hold = ("import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY); "
+            "fcntl.flock(fd, fcntl.LOCK_SH); print('held', flush=True); time.sleep(60)")
+    other = subprocess.Popen([sys.executable, "-c", hold, str(chat)], stdout=subprocess.PIPE, text=True)
+    assert other.stdout.readline().strip() == "held"
+    return other
+
+
+def _release(other: subprocess.Popen) -> None:
+    other.kill()
+    other.wait()
+    other.stdout.close()
+
+
+def _tree(chat: Path) -> dict[str, tuple]:
+    """Every entry under ``chat``: a file's sha256, size and mtime, a
+    directory's mtime."""
+    found = {}
+    for path in sorted(chat.rglob("*")):
+        info = path.lstat()
+        if path.is_dir():
+            found[str(path.relative_to(chat))] = ("dir", info.st_mtime_ns)
+        else:
+            found[str(path.relative_to(chat))] = (hashlib.sha256(path.read_bytes()).hexdigest(),
+                                                  info.st_size, info.st_mtime_ns)
+    found["."] = ("dir", chat.stat().st_mtime_ns)
+    return found
+
+
+def _without_ids(value):
+    """``value`` without the `id` keys the SDK makes up for each message and part."""
+    if isinstance(value, dict):
+        return {key: _without_ids(item) for key, item in value.items() if key != "id"}
+    if isinstance(value, list):
+        return [_without_ids(item) for item in value]
+    return value
+
+
+def _sent(kwargs: dict) -> list[str]:
+    """What one model call was sent, one JSON text per message."""
+    return [json.dumps(_without_ids(message.model_dump(mode="json")), sort_keys=True)
+            for message in kwargs["messages"]]
+
+
+def _scripted(monkeypatch, *replies):
+    """The model answers ``replies`` in turn; each call's messages are kept."""
+    calls: list[list[str]] = []
+    queue = list(replies)
+
+    def model(**kwargs):
+        calls.append(_sent(kwargs))
+        return queue.pop(0)
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    return calls
+
+
+def _started_chat(monkeypatch, tmp_path) -> Path:
+    """A saved chat `held` with one exchange: its session file."""
+    monkeypatch.chdir(tmp_path)
+    _scripted(monkeypatch, reply(text="ok"))
+    assert js(monkeypatch, "--session", "held", "-p", "Remember PELICAN.") == 0
+    return resolve_session_file(session_store.project_folder(tmp_path), "held")
+
+
+def _copies() -> list[Path]:
+    return sorted(paths.tmp_root().glob("read-only-*/held/session.jsonl"))
+
+
+def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
+    session = _started_chat(monkeypatch, tmp_path)
+    chat = session.parent
+    capsys.readouterr()
+    shell = ("c1", "shell", json.dumps({"command": "seq 1 300000"}))
+    other = _hold(chat)
+    try:
+        before = _tree(chat)
+        calls = _scripted(monkeypatch, reply(shell), reply(text="PELICAN"))
+        assert js(monkeypatch, "-d", "--session", "held", "-p", "Which word?") == 0
+        assert _tree(chat) == before
+    finally:
+        _release(other)
+    err = capsys.readouterr().err
+    # Said once, in place of the refusal; no Continue line offers the chat.
+    assert err.count(msgs.CHAT_READ_ONLY.text(pid=other.pid, path=chat)) == 1
+    assert msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat) not in err
+    assert msgs.CONTINUE_HINT.text(command="") not in err
+    # The model got the chat's history, then the new prompt.
+    assert any("Remember PELICAN." in message for message in calls[0])
+    # The turn, its spilled result and its logs are in the copy.
+    [copy] = _copies()
+    assert [m["content"] for m in memory.load_messages(copy)][-1] == "PELICAN"
+    assert list((copy.parent / paths.TOOL_RESULTS_DIR).iterdir())
+    assert not (chat / paths.TOOL_RESULTS_DIR).exists()
+    assert [m["content"] for m in memory.load_messages(session)] == ["Remember PELICAN.", "ok"]
+
+    # A resume once nothing holds the chat sends the model the same history.
+    resumed = _scripted(monkeypatch, reply(shell), reply(text="PELICAN"))
+    assert js(monkeypatch, "--session", "held", "-p", "Which word?") == 0
+    assert resumed[0] == calls[0]
+    assert msgs.CONTINUE_HINT.text(command="") in capsys.readouterr().err
+
+
+def test_a_held_chat_resumes_read_only_in_the_repl_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
+    session = _started_chat(monkeypatch, tmp_path)
+    chat = session.parent
+    capsys.readouterr()
+    turns = record_turns(monkeypatch)
+    other = _hold(chat)
+    try:
+        before = _tree(chat)
+        assert type_into_js(monkeypatch, ["Which word?"], "--session", "held") == 0
+        assert _tree(chat) == before
+    finally:
+        _release(other)
+    [turn] = turns
+    assert [m.get("content") for m in turn.messages][:2] == ["Remember PELICAN.", "ok"]
+    assert turn.messages[2]["content"].startswith("Which word?")
+    [copy] = _copies()
+    assert turn.cfg.session_file == copy
+    assert session_catalog.read_only(copy) == session_catalog.ReadOnly(session.resolve(), other.pid)
+    shown = capsys.readouterr().out
+    assert shown.count(msgs.CHAT_READ_ONLY.text(pid=other.pid, path=session.resolve().parent)) == 1
+    assert msgs.RESUME_HINT.text(command="") not in shown
+
+
+def test_a_chat_no_other_process_holds_resumes_in_place(monkeypatch, tmp_path, capsys):
+    session = _started_chat(monkeypatch, tmp_path)
+    _scripted(monkeypatch, reply(text="again"))
+    assert js(monkeypatch, "--session", "held", "-p", "Once more.") == 0
+    assert "read-only" not in capsys.readouterr().err
+    assert _copies() == []
+    assert [m["content"] for m in memory.load_messages(session)][-1] == "again"
+
+
+def test_a_read_only_copy_carries_what_a_resume_reads(tmp_path):
+    chat = paths.sessions_root() / "-proj" / "repl-2026-12-17-10-00"
+    session = chat / paths.SESSION_FILE
+    memory.append_message(session, {"role": "user", "content": f"see {paths.CHAT_TOKEN}/plans/plan.md"})
+    for name, text in ((paths.WORKSPACE_FILE, "home/a/b\n"), (paths.UNDO_INDEX, "{}\n"),
+                       (paths.READS_FILE, "{}"), ("plans/plan.md", "plan"), ("tool-results/r.txt", "big"),
+                       ("undo/x/10.00.00.py", "old"), ("screen.log", "log"), ("agents/a-01/session.jsonl", "")):
+        (chat / name).parent.mkdir(parents=True, exist_ok=True)
+        (chat / name).write_text(text)
+
+    copy = session_catalog.open_read_only(session, 4242)
+
+    assert copy.parent.name == chat.name and copy.parent.parent.parent == paths.tmp_root()
+    assert session_catalog.read_only(copy) == session_catalog.ReadOnly(session.resolve(), 4242)
+    carried = {str(p.relative_to(copy.parent)) for p in copy.parent.rglob("*") if p.is_file()}
+    assert carried == {paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.UNDO_INDEX, paths.READS_FILE,
+                       "plans/plan.md", "tool-results/r.txt", "undo/x/10.00.00.py"}
+    # What changes in place is a copy of its own: appending to it leaves the chat as it was.
+    for name in (paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.UNDO_INDEX, paths.READS_FILE, "plans/plan.md"):
+        assert not os.path.samefile(chat / name, copy.parent / name)
+    held = session.read_bytes()
+    memory.append_message(copy, {"role": "assistant", "content": "in the copy"})
+    assert session.read_bytes() == held
+    assert session_catalog.read_only(session) is None

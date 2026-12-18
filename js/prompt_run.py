@@ -258,11 +258,15 @@ def _open_session(inputs: PromptInputs, prompt: str | None, attachments: list[st
     telemetry = runtime.Telemetry(debug_log=cfg.debug_log)
     log_cfg = cfg if inputs.save else replace(cfg, session_file=Path(os.devnull))
     transcript_mod.sync_transcript_sink(log_cfg, getattr(cfg, "settings", {}) or {}, telemetry)
+    read_only = session_catalog.read_only(cfg.session_file)
     with transcript_mod.transcript_stdio(telemetry):
+        if read_only is not None:
+            msgs.warn(msgs.CHAT_READ_ONLY, pid=read_only.pid, path=session_store.chat_of(read_only.held))
         for warning in cfg.jsrc_warnings:
             msgs.warn(msgs.FAILED_WARN, error=warning)
     prepared = _PreparedRun(inputs, prompt, attachments, effort, resumed, cfg, telemetry)
-    if inputs.save and inputs.show_continue:
+    # A read-only run is in no chat it could be resumed from.
+    if inputs.save and inputs.show_continue and read_only is None:
         hint = session_store.session_hint_arg(cfg)
         # The config and effort are read when the line prints: the settled ones by then.
         opened["say"] = lambda: say_continue(telemetry, hint, resume_prefix=inputs.resume_prefix,
@@ -315,7 +319,8 @@ def _load_history(prepared: _PreparedRun) -> bool:
     repl_workspace_commands.restore_workspace(cfg)
     if not prepared.inputs.save:
         prepared.cfg = replace(cfg, session_file=Path(os.devnull))
-    elif prepared.messages:
+    elif prepared.messages and session_catalog.read_only(cfg.session_file) is None:
+        # The subagents of a chat another process holds may still be running there.
         owner = (prepared.inputs.tool_context or runtime.T.STOCK_CONTEXT).task_owner
         prepared.interrupted = task_records.adopt(cfg.session_file, owner)
         with transcript_mod.transcript_stdio(prepared.telemetry):
@@ -329,7 +334,7 @@ def _emit_start(prepared: _PreparedRun) -> None:
     events, cfg = prepared.inputs.events, prepared.cfg
     if events is None:
         return
-    saved = cfg.session_file != Path(os.devnull)
+    saved = cfg.session_file != Path(os.devnull) and session_catalog.read_only(cfg.session_file) is None
     events.emit(
         "start", version=headless.SCHEMA_VERSION,
         id=session_store.session_hint_arg(cfg) if saved else None,
@@ -659,7 +664,9 @@ def _record_stats(prepared: _PreparedRun, answer: str) -> bool:
     stats_ok = stats.write_requested(inputs.stats_json, inputs.stats_csv, payload, [row])
     if events is not None:
         events.result = {**payload, "answer": answer,
-                         "session": session_store.session_hint_arg(cfg) if inputs.save else None,
+                         "session": (session_store.session_hint_arg(cfg)
+                                     if inputs.save and session_catalog.read_only(cfg.session_file) is None
+                                     else None),
                          "effort": prepared.effort if prepared.effort is not None else cfg.reasoning_effort,
                          "usage": (usage_mod.totals(cfg.session_file).as_dict() if inputs.save
                                    else events.usage.as_dict())}

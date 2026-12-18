@@ -612,6 +612,18 @@ keeping stdout answer-only. It does not warn in the interactive REPL, where
 expensive throwaway choice because the next run cannot resume and must re-read
 context.
 
+A chat another live js holds (its directory is locked; see `js.oslock`)
+opens read-only. The run loads its history as a resume does, runs its turns
+and shows them as usual, and says once at the start which pid holds the
+chat and that nothing from this run is saved to it. It works in a copy of the
+chat in a directory of its own under `~/.js/tmp/` (`read-only-*/<chat>/`):
+the record and the files that change in place are copied, the images,
+spilled results and undo copies are hard links, and logs, kernels and
+subagent chats stay behind. Its records, spilled tool results, logs and
+subagents go there and are swept with the rest of `tmp/`. It prints no
+Continue line and no resume command, and reports no session id under
+`--json`. `--no-save` on a held chat reads it and writes nothing, as anywhere.
+
 An absolute session path is accepted only when it names an existing chat
 under `~/.js/var/sessions`, its directory or its `session.jsonl`. Relative
 traversal is rejected after resolution.

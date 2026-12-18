@@ -104,8 +104,10 @@ def print_resume_hint(cfg: Config, state: ReplState, *, explicit_endpoint: bool 
 
 def resume_command(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> str | None:
     """The command that reopens this session, None when there is none to
-    reopen. The model is folded in so the resume comes back on the one in use."""
-    if cfg.session_file == Path(os.devnull) or not state.messages:
+    reopen. The model is folded in so the resume comes back on the one in use.
+    A read-only run is in no chat it could be resumed from."""
+    if (cfg.session_file == Path(os.devnull) or not state.messages
+            or session_catalog.read_only(cfg.session_file) is not None):
         return None
     # A bare `js --session` runs the `DEFAULT_AGENT` setting, so the hint names the
     # agent unless both this run and that setting are on the js/jsrc default.
@@ -288,8 +290,10 @@ def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: l
 
 def _prompt_origin(cfg: Config) -> prompt_history.Origin:
     """Where a prompt typed now is recorded as typed: the working directory,
-    the session's `--session` name, the agent."""
-    session = "" if cfg.session_file == Path(os.devnull) else session_store.display_name(cfg.session_file)
+    the session's `--session` name, the agent. A read-only run's is the held chat's."""
+    read_only = session_catalog.read_only(cfg.session_file)
+    session_file = read_only.held if read_only is not None else cfg.session_file
+    session = "" if session_file == Path(os.devnull) else session_store.display_name(session_file)
     return prompt_history.Origin(cwd=os.getcwd(), session=session, agent=cfg.agent_id)
 
 
@@ -1311,6 +1315,10 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     # Startup notices go out with the banner, which the screen shows before
     # its prompt.
     notices: list[str] = []
+    read_only = session_catalog.read_only(cfg.session_file)
+    if read_only is not None:
+        notices.append(msgs.line_for(msgs.CHAT_READ_ONLY, pid=read_only.pid,
+                                     path=session_store.chat_of(read_only.held)))
     # Resuming with no --model comes back on the model of the session's last
     # stamp, not the config default; with no --reasoning, on its reasoning
     # level. An explicit flag still wins. A stamp that matches what config
@@ -1361,8 +1369,10 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         # -n with --session reads the named session and writes nothing back.
         cfg = replace(cfg, session_file=Path(os.devnull))
     session_catalog.activate_saved_session(cfg, caller_key=args.session_key, model=args.model)
-    # Held alone now: subagents its records leave unfinished were cut off.
-    interrupted = task_records.adopt(cfg.session_file, runtime.T.STOCK_CONTEXT.task_owner) if messages else []
+    # Held alone now: subagents its records leave unfinished were cut off. The
+    # subagents of a chat another process holds may still be running there.
+    interrupted = (task_records.adopt(cfg.session_file, runtime.T.STOCK_CONTEXT.task_owner)
+                   if messages and read_only is None else [])
     if interrupted:
         notices.extend(task_records.owner_lines(interrupted))
         notices.append(msgs.line_for(msgs.SUBAGENTS_INTERRUPTED_HINT))
