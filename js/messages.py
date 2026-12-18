@@ -502,11 +502,39 @@ AGENTS_MARK_STOPPED = Message("■", banner=False)
 AGENTS_ROW_RIGHT = Message("{name}  {model}  {tokens}  {age}", banner=False)
 AGENTS_FOLDED = Message("+{n} below", banner=False)
 AGENTS_EMPTY = Message("No subagents yet. The tasks the agent starts show here; n starts one.", banner=False)
-AGENTS_KEYS = Message("↑↓ move · enter open/fold · o window · m message · p pause/resume · x stop · n new task · esc input · q close · ? keys", banner=False)
+# The pane's title rule, and what the status bar says while the pane has the
+# focus: the pane's name, then each key and what it does (`screen._agents_pane`).
+AGENTS_TITLE = Message("agents", banner=False)
+PANE_KEYS = Message("{pane}: {keys}", banner=False)
+AGENTS_PANE = Message("AGENTS", banner=False)
+AGENTS_KEY_MOVE = Message("move", banner=False)
+AGENTS_KEY_FOLD = Message("fold", banner=False)
+AGENTS_KEY_WINDOW = Message("window", banner=False)
+AGENTS_KEY_MESSAGE = Message("message", banner=False)
+AGENTS_KEY_PAUSE = Message("pause", banner=False)
+AGENTS_KEY_STOP = Message("stop", banner=False)
+AGENTS_KEY_NEW = Message("new", banner=False)
+AGENTS_KEY_INPUT = Message("input", banner=False)
+AGENTS_KEY_CLOSE = Message("close", banner=False)
+AGENTS_KEY_HELP = Message("keys", banner=False)
+# An opened row's fields, one a line under it, each after its label.
+AGENTS_FIELD_TASK = Message("task", banner=False)
+AGENTS_FIELD_TOOLS = Message("tools", banner=False)
+AGENTS_FIELD_LATEST = Message("latest", banner=False)
+AGENTS_FIELD_BELOW = Message("below", banner=False)
+AGENTS_FIELD_INBOX = Message("inbox", banner=False)
+AGENTS_FIELD_SESSION = Message("session", banner=False)
+AGENTS_FIELD_WINDOW = Message("window", banner=False)
+AGENTS_TOOLS = Message("{n} calls, latest {names}", banner=False)
+AGENTS_BELOW = Message("{n} subagents of its own", banner=False)
+AGENTS_INBOX = Message("{n} messages waiting for its next model call", banner=False)
+AGENTS_LATEST_MORE = Message("… {n} more lines; o shows its window", banner=False)
+AGENTS_WINDOW_OPEN = Message("{number}; o shows it", banner=False)
+AGENTS_WINDOW_CLOSED = Message("closed; /window reopen {handle} opens it again", banner=False)
 AGENTS_HELP = Message(
     "↑ ↓ k j  move between agents\n"
-    "enter     open the agent: its task, latest text and session; again folds it and what is beneath it\n"
-    "o         show the agent's window\n"
+    "enter     open the agent: its task, tools, latest text, session and window; again folds it and what is beneath it\n"
+    "o         show the agent's window while it is open\n"
     "m         write a message to the agent on the input line; it reads it at its next tool call\n"
     "p         pause the agent and everything beneath it at their next tool call, or resume them\n"
     "x x       stop the agent and everything beneath it\n"
@@ -516,6 +544,9 @@ AGENTS_HELP = Message(
     "?         these keys", banner=False)
 AGENTS_STOP_ARMED = Message("Press x again to stop {handle} and the {below} beneath it.", banner=False)
 AGENTS_NO_WINDOW = Message("{handle} has no window: none was free when it started.", banner=False)
+AGENTS_WINDOW_SHUT = Message("{handle}'s window is closed; /window reopen {handle} opens it again.", banner=False)
+AGENTS_WINDOW_GONE = Message("{handle}'s window was closed and is no longer kept; /agents list shows its session.", banner=False)
+AGENTS_NO_WINDOWS = Message("{handle} has no window.", banner=False)
 AGENTS_TREE = Message("{tree}", banner=False)
 AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
 AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open <handle> | new <agent> <task>]")

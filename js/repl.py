@@ -991,6 +991,7 @@ class Repl:
             lambda: task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner),
             defaults=lambda: _new_work(state, cfg),
             open_window=child_windows.show_worker,
+            window_of=child_windows.window_of,
         )
         state.agents_view = agents
         opener_token = subagents.window_opener.set(child_windows.open)

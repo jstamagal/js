@@ -879,7 +879,9 @@ def build_app(
     starts `/window ` on the input line, a line typed there kept in the
     history. ``agents`` (`js.agents_view.AgentsView`) is the agents pane
     above the status bar, shown while ``agents.shown``; the agents key brings
-    it up and moves the focus between it and the input line."""
+    it up and moves the focus between it and the input line. While a pane
+    (`KeysPane`) has the focus the status bar shows its keys instead, and a
+    pane a sent line's handler gave the focus keeps it once the line is done."""
     scrollback = screen_scrollback.Scrollback()
     windows = Windows() if windows is None else windows
     windows.set_main(scrollback)
@@ -894,6 +896,8 @@ def build_app(
     ex_buffer = Buffer(multiline=False)
     search_toolbar = SearchToolbar(ignore_case=True)
     kb = KeyBindings()
+    # The focusable panes that put their keys on the status bar.
+    panes: list[KeysPane] = []
 
     async def submit() -> None:
         line = input_buffer.text
@@ -903,7 +907,16 @@ def build_app(
         sent = pastes.expand(line).strip()
         if sent and echo(sent):
             windows.scrollback().append((display.user_line if user_line is None else user_line)(line))
+        for pane in panes:
+            pane.asked = False
         await on_line(sent)
+        # A pane the line gave the focus (`/agents`) keeps it, whatever ran
+        # after the command asked for it.
+        for pane in panes:
+            if pane.asked and pane.shown():
+                pane.asked = False
+                get_app().layout.focus(pane.window)
+                get_app().invalidate()
 
     editor = InputEditor(input_buffer, submit)
 
@@ -1073,13 +1086,19 @@ def build_app(
         # Without an agents pane the agents key does nothing.
         "agents": Handler(lambda event: None),
     }
-    agents_pane = _agents_pane(agents, input_buffer, handlers) if agents is not None else None
+    agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, lambda: frame["pane"])
+                   if agents is not None else None)
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
     scrollback.toggle_key, scrollback.choose_keys = screen_scrollback.fold_key_names(keymap)
 
     def _status_text():
         try:
-            return ANSI(status_bar.accent_clock(status(get_app().output.get_size().columns)))
+            columns = get_app().output.get_size().columns
+            focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
+            if focused is not None:
+                # The pane's keys stand in for the bar while it has the focus.
+                return _cut_cells(focused.keys(), columns)
+            return ANSI(status_bar.accent_clock(status(columns)))
         except Exception:  # noqa: BLE001 — the bar must never take the screen down
             return " "
 
@@ -1095,6 +1114,7 @@ def build_app(
             colours = ""
         frame["sheet"] = status_bar.status_style_sheet(colours)
         frame["screen"] = status_bar.screen_style()
+        frame["pane"] = status_bar.pane_style()
 
     _resolve_colours()
 
@@ -1192,10 +1212,49 @@ def build_app(
     return app, scrollback
 
 
-def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler]) -> ConditionalContainer:
-    """The agents pane: ``agents`` rendered to fit, half the screen at most,
-    with the keys it takes while it has the focus. Adds the agents key's
-    handler to ``handlers``."""
+@dataclass(eq=False)
+class KeysPane:
+    """A pane on the screen that takes the focus and, while it has it, puts
+    its own keys on the status bar in place of the bar (`build_app`).
+    ``window`` is what takes the focus, ``keys`` the line the bar shows
+    (`msgs.PANE_KEYS`), ``shown`` whether the pane is on screen. ``asked``
+    is set when a sent line's handler gives the pane the focus, so the
+    screen gives it again once the line is done."""
+
+    window: Window
+    keys: Callable[[], str]
+    shown: Callable[[], bool]
+    asked: bool = False
+
+
+# How a pane's keys line names a key.
+_KEY_GLYPHS = {"up": "↑", "down": "↓", "left": "←", "right": "→", "escape": "esc"}
+
+
+def pane_keys(pane: msgs.Message, table) -> str:
+    """The status bar's line for a pane: its name, then each entry of
+    ``table`` (label, ((sequences, act), ...)) as the first key of each of
+    its bindings and the label, `↑↓ move`."""
+    keys = " · ".join(
+        "".join(" ".join(_KEY_GLYPHS.get(key, key) for key in sequences[0]) for sequences, _act in bindings)
+        + " " + label.words()
+        for label, bindings in table)
+    return msgs.PANE_KEYS.words(pane=pane.words(), keys=keys)
+
+
+def _cut_cells(text: str, columns: int) -> str:
+    if text_layout.cells(text) <= columns:
+        return text
+    return text[:text_layout.cut_points(text, max(columns - 1, 0), words=False)[0]] + "…"
+
+
+def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
+                 style: Callable[[], str]) -> ConditionalContainer:
+    """The agents pane: a title rule over ``agents`` rendered to fit, half
+    the screen at most, every row of it on ``style`` (COLOR_PANE_BG), with
+    the keys it takes while it has the focus; the status bar names those
+    keys meanwhile. Adds the agents key's handler to ``handlers`` and the
+    pane to ``panes``."""
 
     def _size() -> tuple[int, int]:
         try:
@@ -1207,21 +1266,30 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler]) -> 
     def _text():
         columns, rows = _size()
         try:
-            return agents.fragments(columns, max(4, rows // 2))
+            return agents.fragments(columns, max(3, rows // 2 - 1))
         except Exception:  # noqa: BLE001 - the pane must never take the screen down
             return [("", " ")]
 
+    def _title():
+        # A rule across the pane's top naming it, as a window's label names
+        # the window under it.
+        lead = f"── {msgs.AGENTS_TITLE.words()} "
+        return [("bold", lead + "─" * max(0, _size()[0] - text_layout.cells(lead)))]
+
     kb = KeyBindings()
     control = FormattedTextControl(_text, focusable=True, key_bindings=kb, show_cursor=False)
-    pane = Window(control, height=lambda: Dimension(min=1, max=max(4, _size()[1] // 2)),
+    pane = Window(control, height=lambda: Dimension(min=1, max=max(3, _size()[1] // 2 - 1)),
                   dont_extend_height=True, wrap_lines=False)
+    title = Window(FormattedTextControl(_title), height=1)
 
     def focus_pane() -> None:
         agents.shown = True
+        keys_pane.asked = True
         get_app().layout.focus(pane)
         get_app().invalidate()
 
     def focus_input() -> None:
+        keys_pane.asked = False
         get_app().layout.focus(input_buffer)
         get_app().invalidate()
 
@@ -1235,13 +1303,26 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler]) -> 
         focus_input()
 
     agents.focus_pane, agents.focus_input = focus_pane, focus_input
-    for keys_of, act in ((("up",), ("k",)), lambda: agents.move(-1)), ((("down",), ("j",)), lambda: agents.move(1)), \
-            ((("enter",),), agents.toggle), ((("o",),), agents.window), ((("p",),), agents.pause), \
-            ((("x",),), agents.stop), ((("?",),), agents.toggle_help), \
-            ((("m",),), lambda: to_input(agents.message_line())), ((("n",),), lambda: to_input("/agents new ")), \
-            ((("escape",),), focus_input), ((("q",),), close):
-        for sequence in keys_of:
-            kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: act())
+    # Each key the pane takes, under the label the status bar gives it.
+    table = (
+        (msgs.AGENTS_KEY_MOVE, (((("up",), ("k",)), lambda: agents.move(-1)),
+                                ((("down",), ("j",)), lambda: agents.move(1)))),
+        (msgs.AGENTS_KEY_FOLD, (((("enter",),), agents.toggle),)),
+        (msgs.AGENTS_KEY_WINDOW, (((("o",),), agents.window),)),
+        (msgs.AGENTS_KEY_MESSAGE, (((("m",),), lambda: to_input(agents.message_line())),)),
+        (msgs.AGENTS_KEY_PAUSE, (((("p",),), agents.pause),)),
+        (msgs.AGENTS_KEY_STOP, (((("x",),), agents.stop),)),
+        (msgs.AGENTS_KEY_NEW, (((("n",),), lambda: to_input("/agents new ")),)),
+        (msgs.AGENTS_KEY_INPUT, (((("escape",),), focus_input),)),
+        (msgs.AGENTS_KEY_CLOSE, (((("q",),), close),)),
+        (msgs.AGENTS_KEY_HELP, (((("?",),), agents.toggle_help),)),
+    )
+    for _label, bindings in table:
+        for keys_of, act in bindings:
+            for sequence in keys_of:
+                kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: act())
+    keys_pane = KeysPane(pane, lambda: pane_keys(msgs.AGENTS_PANE, table), lambda: agents.shown)
+    panes.append(keys_pane)
 
     def _toggle(event) -> None:
         if not agents.shown or not get_app().layout.has_focus(pane):
@@ -1250,7 +1331,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler]) -> 
             focus_input()
 
     handlers["agents"] = Handler(_toggle)
-    return ConditionalContainer(pane, filter=Condition(lambda: agents.shown))
+    return ConditionalContainer(HSplit([title, pane], style=style), filter=Condition(lambda: agents.shown))
 
 
 class FixedOutput(DummyOutput):

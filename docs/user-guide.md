@@ -647,6 +647,7 @@ The terminal must send bracketed paste, which every common terminal does.
 every subagent the main agent's tasks started, at every depth, live:
 
 ```
+── agents ──────────────────────────────────────────────────────────────────────────────────────────────
 Agents  4 running · 1 paused · 1 done   6.0k in 600 out   new work: defaultagent claude-opus-5-5/medium · ~/js
 Running · 2
 ◐ lead the parser dig  on 2 subagents (t2.1, t2.2)               t1.1  cpa/claude-opus-5-5  3.0k in 300 out  2m10s
@@ -656,7 +657,6 @@ Running · 2
 Finished · 1
 ✓ spawn a watcher  spawned                                       t1.2  cpa/claude-opus-5-5  2.0k in 200 out  2m10s
   ● orphan  shell just test, 0s                                  t3.1  cpa/claude-opus-5-5  1.0k in 100 out  1m58s
-↑↓ move · enter open/fold · o window · m message · p pause/resume · x stop · n new task · esc input · q close · ? keys
 ```
 
 The top line counts them by state and sums their tokens. The main agent's
@@ -670,10 +670,15 @@ its subagent lines and its window name it: `t2.1 defaultagent-02/coder-01`),
 model, tokens (its own and everything beneath it) and age. A finished agent with nothing running
 beneath it folds to one row.
 
-The pane takes the keys while it has the focus: ↑ ↓ (or k j) move, Enter
-opens a row (its task, latest text and session) and again folds it, `o`
-shows its window, `m` puts `/agents send HANDLE ` on the input line, `p`
-pauses it and everything beneath it at their next tool call (they give up
+The pane has a title rule across its top and its own background
+(`COLOR_PANE_BG`). It takes the keys while it has the focus, and meanwhile
+the status bar is replaced by them, starting `AGENTS:`; the normal bar comes
+back when the focus leaves. ↑ ↓ (or k j) move, Enter opens a row and again
+folds it: an opened row lists its task, tools, latest text (drawn as
+Markdown, a few rows), session and window, one a line, each after its
+label; `window: N` shows only while that window is open. `o` shows its
+window, or says it is closed and `/window reopen HANDLE` opens it again,
+`m` puts `/agents send HANDLE ` on the input line, `p` pauses it and everything beneath it at their next tool call (they give up
 their slots while held) and again resumes them, `x` twice stops it and
 everything beneath it, `n` puts `/agents new ` on the input line, Esc goes
 back to the input line with the pane still up and updating, `q` closes it,

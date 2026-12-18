@@ -35,6 +35,7 @@ from js import (
     session_store,
     status_bar,
     subagent_windows,
+    text_layout,
 )
 from js.config import from_env
 from js.memory import load_messages
@@ -656,4 +657,51 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
         assert windows.view() is windows.main
 
     monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
+    _repl(monkeypatch, tmp_path, script, child)
+
+
+def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monkeypatch, tmp_path):
+    async def child(cfg, messages):
+        messages.append({"role": "assistant", "content": "**Worktree:** ready.\n\n" + "a long line " * 40})
+
+    async def script(on_line, owner):
+        windows = owner.windows
+        await on_line("launch worker one")
+        # It ended and its window closed by itself: kept for /window reopen.
+        await _until(lambda: windows.numbers() == [1] and owner.closed_windows)
+        worker = owner.closed_windows[0].context.task_worker
+        assert worker.window == 2
+        view = agents_view.AgentsView(lambda: [worker.job], open_window=owner.show_worker,
+                                      window_of=owner.window_of)
+        view.toggle()
+
+        def window_field() -> str | None:
+            fields = {label: value for label, value, _md in view.current().detail}
+            return fields.get(msgs.AGENTS_FIELD_WINDOW.words())
+
+        # The number it started in is gone: the row does not offer it, and o says the same.
+        assert window_field() == msgs.AGENTS_WINDOW_CLOSED.words(handle=worker.handle)
+        assert view.window() == msgs.AGENTS_WINDOW_SHUT.words(handle=worker.handle)
+        assert windows.current == 1
+
+        # Open again (leaving it would close it again), the row names the
+        # number it is open under now, and o shows it.
+        await on_line(f"/window reopen {worker.handle}")
+        number = windows.current
+        assert number != 1 and owner.window_of(worker) == (agents_view.WINDOW_OPEN, number)
+        assert window_field() == msgs.AGENTS_WINDOW_OPEN.words(number=number)
+        assert view.window() == "" and windows.current == number
+
+        # The latest text is drawn as an answer is: no Markdown marks, wrapped
+        # in the pane's width rather than cut, a few rows at most.
+        drawn = ["".join(text for _style, text in line) for line in view._detail_lines(view.current(), 60)]
+        latest = [line for line in drawn if line.strip().startswith(msgs.AGENTS_FIELD_LATEST.words() + ":")]
+        assert latest and "**" not in "\n".join(drawn) and "Worktree:" in latest[0]
+        assert all(text_layout.cells(line) <= 60 for line in drawn)
+        assert any(msgs.AGENTS_LATEST_MORE.words(n=0).split()[0] in line for line in drawn)
+        # Its session is named from the js home, not by its whole path.
+        session = next(value for label, value, _md in view.current().detail
+                       if label == msgs.AGENTS_FIELD_SESSION.words())
+        assert not session.startswith("/") and session.endswith(worker.session_file.name)
+
     _repl(monkeypatch, tmp_path, script, child)

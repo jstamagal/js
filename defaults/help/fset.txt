@@ -136,3 +136,12 @@ COLOR_STATUS_ACCENT
 COLOR_TURN_RULE
     The line drawn after each turn (TURN_RULE). The host colour, else
     COLOR_SEPARATOR.
+
+COLOR_PANE_BG
+    The background of a pane that takes the keys, the agents pane: every
+    row of it, its title rule too, the full width. Empty, the default, is
+    a hair off COLOR_BACKGROUND, lighter on a dark one and darker on a
+    light one; on the terminal's own background it is #1c1c24, a solid
+    band close to black, or #ebebef when the theme is a light one (its
+    PALETTE_00, the text slot, is dark). The pane's text is the
+    terminal's own, as in the chat.

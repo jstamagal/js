@@ -36,6 +36,55 @@ def screen_style() -> str:
     return f"bg:{bg}" if bg else ""
 
 
+# COLOR_PANE_BG when it is empty and the screen is on the terminal's own
+# background: a solid band close to black, or close to white under a light
+# theme (one whose PALETTE_00, the text slot, is dark).
+PANE_BG_DARK = "#1c1c24"
+PANE_BG_LIGHT = "#ebebef"
+# How far an empty COLOR_PANE_BG moves from COLOR_BACKGROUND: toward white
+# on a dark background, toward black on a light one.
+PANE_BG_SHIFT = 0.06
+
+
+def _luminance(colour: str) -> float:
+    """WCAG relative luminance of ``#rrggbb``."""
+    def channel(value: int) -> float:
+        c = value / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def _toward(colour: str, target: int, amount: float) -> str:
+    return "#" + "".join(f"{round(int(colour[i:i + 2], 16) + (target - int(colour[i:i + 2], 16)) * amount):02x}"
+                         for i in (1, 3, 5))
+
+
+def pane_background() -> str | None:
+    """The background of a pane that takes the keys (the agents pane):
+    COLOR_PANE_BG, else a hair off COLOR_BACKGROUND, lighter on a dark one
+    and darker on a light one, else `PANE_BG_DARK` (`PANE_BG_LIGHT` under
+    a light theme). None with colour off."""
+    if not fset.colour_on():
+        return None
+    own = fset.hex_for("COLOR_PANE_BG")
+    if own:
+        return own
+    base = fset.hex_for("COLOR_BACKGROUND")
+    if base:
+        dark = _luminance(base) < 0.18
+        return _toward(base, 255 if dark else 0, PANE_BG_SHIFT)
+    text = fset.hex_for("PALETTE_00")
+    return PANE_BG_LIGHT if text and _luminance(text) < 0.18 else PANE_BG_DARK
+
+
+def pane_style() -> str:
+    """A key-taking pane's prompt_toolkit style: the terminal's own text on
+    `pane_background`."""
+    bg = pane_background()
+    return f"bg:{bg}" if bg else ""
+
+
 def accent_clock(line: str) -> str:
     """The bar's `[HH:MM]` lead in COLOR_STATUS_ACCENT, as ANSI text. A
     reset ends it: on the bar a reset is the bar's own style again, its

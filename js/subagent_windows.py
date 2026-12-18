@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
+    agents_view,
     compaction,
     fset,
     memory,
@@ -568,13 +569,33 @@ class SubagentWindows:
                 self.settle(owner)
                 self.windows.invalidate()
 
-    def show_worker(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> bool:
-        """Show this worker's currently open conversation."""
+    def _open_window_of(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> SubagentWindow | None:
         for number in self.windows.numbers():
             owner = self.windows.view(number).owner
             if owner is not None and getattr(owner.context, "task_worker", None) is worker:
-                return self.windows.switch(number)
-        return False
+                return owner
+        return None
+
+    def _closed_window_of(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> SubagentWindow | None:
+        return next((owner for owner in self.closed_windows
+                     if getattr(owner.context, "task_worker", None) is worker), None)
+
+    def window_of(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> tuple[str, int | None]:
+        """Where ``worker``'s conversation is (`agents_view.WINDOW_*`): in an
+        open window, with its number now; in a closed one kept for `reopen`;
+        or in none. The number a worker was given at launch (``worker.window``)
+        may since have closed, or gone to another window."""
+        owner = self._open_window_of(worker)
+        if owner is not None:
+            return agents_view.WINDOW_OPEN, owner.number
+        if self._closed_window_of(worker) is not None:
+            return agents_view.WINDOW_CLOSED, None
+        return agents_view.WINDOW_NONE, None
+
+    def show_worker(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> bool:
+        """Show this worker's open window; False when it has none open."""
+        owner = self._open_window_of(worker)
+        return owner is not None and self.windows.switch(owner.number)
 
     def on_screen(self) -> SubagentWindow | None:
         """The current window's owner, if it has one."""
