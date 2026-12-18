@@ -110,13 +110,16 @@ def _stderr(line):
 
 def read_args(argv, p=None):
     """``argv`` parsed and checked as `js generate` takes it, with what a run
-    fills in: ``base`` (relative outputs are made in it), ``say`` (where a
-    job's id is reported while it runs), ``job``, ``cost_ticks`` and
-    ``network`` (`generate_files.Network`, whose `abort` stops the run). ``p`` is
+    fills in: ``base`` (relative outputs are made in it), ``writable`` (the
+    path to write an output at, raising when it may not be written: the
+    generate tool's jail check), ``say`` (where a job's id is reported while
+    it runs), ``job``, ``cost_ticks`` and ``network``
+    (`generate_files.Network`, whose `abort` stops the run). ``p`` is
     `parser()`'s pair, for a caller that sets its parser's on_error."""
     p, allowed = p or parser()
     a = p.parse_args(argv)
     a.base, a.say, a.job, a.cost_ticks = Path(), _stderr, None, None
+    a.writable = lambda path: path
     a.network = generate_files.Network()
     if not a.op:
         if a.list_voices:
