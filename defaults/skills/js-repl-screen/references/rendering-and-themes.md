@@ -193,14 +193,15 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
 `/set` is behaviour; `/fset` is how things look. Its entries are:
 
 - **Fixed:** `THEME`, `HOST_COLOR`, `CODE_STYLE`, `MARK_USER`, `MARK_AGENT`, `MARK_GAP`, `TURN_RULE`.
-- **Colour roles (23):**
+- **Colour roles (32):**
   - general: `COLOR_BACKGROUND`, `COLOR_DIM`, `COLOR_ACCENT`, `COLOR_SEPARATOR`, `COLOR_REASONING`;
   - speakers: `COLOR_USER`, `COLOR_USER_MARK`, `COLOR_AGENT`, `COLOR_AGENT_MARK`;
   - states: `COLOR_WARN`, `COLOR_ERROR`, `COLOR_OK`;
   - tools and code: `COLOR_TOOL`, `COLOR_TOOL_OUTPUT`, `COLOR_PANEL`, `COLOR_ADDED`, `COLOR_REMOVED`, `COLOR_CODE`;
   - status bar: `COLOR_STATUS_BACKGROUND`, `COLOR_STATUS_TEXT`, `COLOR_STATUS_ACCENT`;
   - between turns: `COLOR_TURN_RULE`;
-  - panes that take the keys (the agents pane): `COLOR_PANE_BG`, empty by default: a hair off `COLOR_BACKGROUND`, else `#1c1c24` (`#ebebef` under a light theme, one whose `PALETTE_00` is dark), `status_bar.pane_background`.
+  - panes that take the keys (the agents pane): `COLOR_PANE_BG`, empty by default: a hair off `COLOR_BACKGROUND`, else `#1c1c24` (`#ebebef` under a light theme, one whose `PALETTE_00` is dark), `status_bar.pane_background`;
+  - the session summary (the box `/stats` and the REPL's exit print, the `-:-` lines a `js -p -d` run ends with on stderr; `js/session_summary.py`): `COLOR_SUMMARY_FRAME`, `COLOR_SUMMARY_TITLE`, `COLOR_SUMMARY_LABEL`, `COLOR_SUMMARY_VALUE`, `COLOR_SUMMARY_QUIET`, `COLOR_SUMMARY_MONEY`, `COLOR_SUMMARY_GOOD`, `COLOR_SUMMARY_BAD`, `COLOR_SUMMARY_BAR`. Their defaults are `#rrggbb` values, not palette slots, so a theme does not repaint them; `/fset` does.
 
   `defaults/help/fset.txt` says what each one paints.
 - **Palette:** `PALETTE_00` … `PALETTE_98`, the mIRC 99-colour palette, each one a `#rrggbb` sent as 24-bit colour.
@@ -217,12 +218,23 @@ fset COLOR_USER_MARK $HOST_COLOR|11
 fset PALETTE_04 #FF0000
 fset FAILED %C04%G%C $0-
 fset STAGE_APPLY_FAILED "%C04%G%C $0\nFallback: `stage $1- all`"
+fset SUMMARY_CHAT "%{COLOR_SUMMARY_LABEL}chat     %{COLOR_SUMMARY_QUIET}:%{COLOR_SUMMARY_VALUE} $0-"
 ```
+
+### The session summary's formats
+
+Every glyph, word and line of the summary is an entry (`js/messages.py`, coloured in `defaults/fset`):
+
+- frame: `SUMMARY_TOP` (`┌──────[ js session ]──…- -   -`), `SUMMARY_DIVIDER` (`├──────[ models ]…`), `SUMMARY_BOTTOM`, `SUMMARY_EDGE` (the solid left edge, `│`) and `SUMMARY_EDGE_FADE` (`| : :`, the edges of the last lines, one word each); `SUMMARY_LINE` puts an edge before each line (`$0 $1-`).
+- lines: `SUMMARY_CHAT`, `SUMMARY_RESUME`, `SUMMARY_WALL`, `SUMMARY_TOOLS`, `SUMMARY_SUBAGENTS` (only when subagents ran), `SUMMARY_MODEL` (one per model: name, tag, padding, cost, the bar's filled and unfilled cells, then reqs, input, cache reads and output), `SUMMARY_TOTAL` or, with no priced model, `SUMMARY_TOTAL_NO_PRICE`.
+- words: `SUMMARY_TAG_SUBAGENTS`, `SUMMARY_TAG_LOCAL`, `SUMMARY_NO_PRICE` (`—`), `SUMMARY_PARTLY_PRICED` (`$0+`), `SUMMARY_UNPRICED`.
+- the cost bar: `SUMMARY_BAR` is the empty bar, its length the bar's width; `SUMMARY_BAR_FILL` a filled cell and `SUMMARY_BAR_HALF` the cell more than half full. A row is filled in proportion to the priciest row's cost.
+- `js -p -d`: `RUN_PREFIX` (`-:-`), `RUN_DONE`, `RUN_DONE_PARTLY_PRICED`, `RUN_DONE_NO_PRICE` and `RUN_DONE_MODEL`.
 
 ### Codes in a format
 
 - **Holes.** `$0` … `$9` are the message's `{field}`s, numbered in the order the template first uses them. `$N-` runs from word N to the end, and `$*` is the whole line. Every field except the last is one word.
-- **Colour.** `%Cnn` draws what follows in palette slot nn. `%C` goes back to the terminal's own colour.
+- **Colour.** `%Cnn` draws what follows in palette slot nn. `%{NAME}` draws it in colour entry NAME, a role (`%{COLOR_DIM}`), `HOST_COLOR` or a `PALETTE_nn`, read each time the format is drawn, so a `/fset` of the role shows on the next draw; a name that is no colour entry is refused. `%C` goes back to the terminal's own colour.
 - **Banner glyph.** `%G` is the `BANNER` setting.
 - **Literals.** `%%` and `$$` are a literal `%` and `$`.
 - **Validation.** Setting a format checks it: a stray code, a slot above 98, or a hole the message never passes is refused. Rendering never raises.
@@ -231,7 +243,7 @@ fset STAGE_APPLY_FAILED "%C04%G%C $0\nFallback: `stage $1- all`"
 ### Colour values
 
 - **Forms:** a colour is `#rrggbb`, a two-digit slot, or `$NAME` of another colour entry. `a|b` takes the first part that resolves. Empty means the terminal's own colour. References resolve at most 8 levels deep (`fset.hex_for`).
-- **The stock roles are all palette slots,** so a theme recolours every role at once. Examples: `COLOR_DIM 14`, `COLOR_REASONING 94`, `COLOR_SEPARATOR 93`, `COLOR_TOOL 10`, `COLOR_ACCENT 12`, `COLOR_CODE 06`, `COLOR_PANEL ""`.
+- **The stock roles are palette slots,** so a theme recolours them at once; the `COLOR_SUMMARY_*` roles are the exception (`#rrggbb`). Examples: `COLOR_DIM 14`, `COLOR_REASONING 94`, `COLOR_SEPARATOR 93`, `COLOR_TOOL 10`, `COLOR_ACCENT 12`, `COLOR_CODE 06`, `COLOR_PANEL ""`.
 
 ### Layers (`fset.lookup`), highest first
 

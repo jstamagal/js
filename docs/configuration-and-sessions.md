@@ -880,6 +880,24 @@ means some calls had no price, and a session with no priced call shows its
 token count instead. `js -p "task" --json` carries the same figures in its final `usage`
 object; `--json-stream` includes them in `end` ([Headless JSON](headless-json.md)).
 
+A record of a call js timed also carries `seconds`, from request to the end
+of its reply. When the REPL ends (exit, ^D, /quit) it prints the run's
+summary box after the screen closes, so it stays in the scrollback, and
+`/stats` prints the same box mid-run (`js/session_summary.py`): the chat and
+the command that resumes it; wall time, active time and the API and tool
+shares of it; tool calls, ok, failed and the success rate, and the
+subagents' apart; one row per model, subagent models tagged `subagents` and
+the user's own hardware `local`, with its cost (`—` with no price), a bar of
+that cost against the priciest row's, and requests, input, cache reads and
+output; the total, how many rows have no price, and what the cache reads
+saved in dollars against the input price. A run is the records from when
+it started, so a resumed chat is summed from there; a subagent's calls are
+the records of the chats under `agents/`. `js -p -d` ends with the same
+figures on stderr, one `-:-` line of totals and one per model; without -d,
+under `--json`, headless and ACP nothing is printed. Every glyph, word and
+layout is an /fset format (`SUMMARY_*`, `RUN_*`) and every colour a
+`COLOR_SUMMARY_*` role. A session that is not saved has no records to sum.
+
 ## Wipe
 
 `/wipe` leaves the chat exactly where it is, whole, and the REPL continues

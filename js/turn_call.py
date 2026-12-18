@@ -396,7 +396,7 @@ class ModelCaller:
         if incomplete_reason:
             finish = provider_errors.incomplete_finish_reason(incomplete_reason)
         usage = result.usage
-        usage_mod.record(usage, model=model, provider_id=provider_id)
+        usage_mod.record(usage, model=model, provider_id=provider_id, seconds=time.time() - t0)
         context.last_prompt_tokens = int(getattr(usage, "input_tokens", 0) or 0) if usage else 0
         context.last_cached_tokens = int(getattr(usage, "cache_read_tokens", 0) or 0) if usage else 0
         context.last_incomplete_reason = incomplete_reason

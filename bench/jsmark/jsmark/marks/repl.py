@@ -728,6 +728,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("session-commands", "name", "/name jsmark-named-chat", c, covers={"command": ["name"]}),
         L("session-commands", "turns", "/turns", c, covers={"command": ["turns"]}),
         L("session-commands", "cost", "/cost", c, covers={"command": ["cost"]}),
+        L("session-commands", "stats", "/stats", c, covers={"command": ["stats"]}),
         L("session-commands", "copy", "/copy", c, covers={"command": ["copy"]}),
         *([ReplCase("session-commands", "view", lambda s: _viewed(s, viewed), covers={"command": ["view"]},
                     reset=lambda s: viewed.unlink(missing_ok=True))] if "view" in sf["commands"] else []),

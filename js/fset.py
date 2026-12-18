@@ -33,6 +33,8 @@ may contain spaces.
   $N-       word N through the end of the line.
   $*        the whole line.
   %Cnn      what follows is drawn in palette slot nn, 00 to 98.
+  %{NAME}   what follows is drawn in colour entry NAME, a role such as
+            COLOR_DIM, HOST_COLOR or a PALETTE_nn, read when it is drawn.
   %C        what follows is drawn in the terminal's own colour.
   %G        the banner glyph, the BANNER setting.
   %%  $$    a literal % and $.
@@ -77,6 +79,8 @@ ROLES: tuple[str, ...] = (
     "COLOR_TOOL_OUTPUT", "COLOR_PANEL", "COLOR_ACCENT", "COLOR_ADDED", "COLOR_REMOVED", "COLOR_CODE",
     "COLOR_REASONING", "COLOR_SEPARATOR", "COLOR_STATUS_BACKGROUND", "COLOR_STATUS_TEXT",
     "COLOR_STATUS_ACCENT", "COLOR_TURN_RULE", "COLOR_PANE_BG",
+    "COLOR_SUMMARY_FRAME", "COLOR_SUMMARY_TITLE", "COLOR_SUMMARY_LABEL", "COLOR_SUMMARY_VALUE",
+    "COLOR_SUMMARY_QUIET", "COLOR_SUMMARY_MONEY", "COLOR_SUMMARY_GOOD", "COLOR_SUMMARY_BAD", "COLOR_SUMMARY_BAR",
 )
 
 THEME = "THEME"
@@ -99,7 +103,7 @@ _PALETTE_NAME = re.compile(r"PALETTE_(\d\d)")
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 _DIGITS = re.compile(r"[0-9]+")
 _SLOT = re.compile(r"\d\d")
-_TOKEN = re.compile(r"%%|%G|%C(\d\d)?|\$\$|\$\*|\$(\d)(-)?")
+_TOKEN = re.compile(r"%%|%G|%C(\d\d)?|\$\$|\$\*|\$(\d)(-)?|%\{([A-Za-z0-9_]*)\}")
 # Variation selectors and skin-tone modifiers: terminals disagree on their width.
 _MARK_MODIFIER = re.compile("[\uFE0E\uFE0F\U0001F3FB-\U0001F3FF]")
 
@@ -554,6 +558,8 @@ def format_error(fmt: str, fields: int) -> str | None:
                     else _msgs.FSET_BAD_HOLE.said(hole=token, last=fields - 1))
         if token == "$*" and not fields:
             return _msgs.FSET_NO_HOLES.said(hole=token)
+        if match.group(4) is not None and not is_colour_name(match.group(4)):
+            return _msgs.FSET_BAD_COLOUR_CODE.said(code=token)
     stray = re.search(r"[%$]", fmt[pos:])
     if stray:
         return _msgs.FSET_BAD_CODE.said(code=fmt[pos + stray.start():pos + stray.start() + 2])
@@ -575,7 +581,8 @@ def runs(fmt: str, line: list[Word]) -> list[Run]:
     """Format ``fmt`` drawn with ``line``, the words its event passes
     (`words`), as runs. `$N` is word N, `$N-` word N through the end of the
     line, `$*` the whole line; a hole past the line is empty. `%Cnn` turns
-    what follows to palette slot nn, `%C` back to the terminal's own colour,
+    what follows to palette slot nn, `%{NAME}` to colour entry NAME (a
+    role), `%C` back to the terminal's own colour,
     `%G` is the banner glyph. A hole given runs keeps each run's own colour
     and takes the one in force where a run has none. Trailing spaces are
     trimmed. Never raises: a code it cannot read is drawn as written."""
@@ -597,6 +604,9 @@ def runs(fmt: str, line: list[Word]) -> list[Run]:
             add(current, token[0])
         elif token == "%G":
             add(current, banner_text())
+        elif match.group(4) is not None:
+            name = match.group(4)
+            current = (hex_for(name_for(name) or name) or "") if is_colour_name(name) else current
         elif token.startswith("%C"):
             slot = match.group(1)
             if slot is None:

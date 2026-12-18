@@ -165,6 +165,7 @@ REPL commands:
 /session [query]               open the session picker
 /skills                        open the skill picker: switch each skill on or off (SKILLS_DISABLED)
 /cost                          the session's tokens and cost, in total and by model
+/stats                         this run's summary box, the one the REPL prints when it ends
 /cd [dir]                      print or change the session's working directory
 /add <path>[:rw]               under -C, show a path in the jail (read-only, or :rw)
 /drop <path>                   under -C, stop showing a path added with /add

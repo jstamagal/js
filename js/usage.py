@@ -14,8 +14,9 @@ included. The SDK's Anthropic usage leaves cache writes out of
 `input_tokens` (its raw payload carries `cache_creation_input_tokens`); they
 are added back here so every provider counts the same way.
 
-Each charge appends a `usage` record to the session file: the call and the
-session's totals after it. A `usage` record is not on the conversation path
+Each charge appends a `usage` record to the session file: the call, the
+session's totals after it and, when the caller timed it, the call's
+``seconds`` (the session summary's API time). A `usage` record is not on the conversation path
 (`session_store.on_path`) and replay skips it. A resumed session starts from
 the totals of its last `usage` record.
 """
@@ -150,6 +151,29 @@ def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None) -> float | No
     return dollars / 1_000_000
 
 
+def cache_savings(call: CallUsage, at: float) -> float:
+    """Dollars the cache reads of a priced ``call`` made at epoch ``at``
+    saved: what they would have cost at the input rate less what they cost,
+    at the call's catalog price and opencode-go's factor then. 0 for an
+    unpriced call or one with no cache reads."""
+    if call.cost is None or not call.cache_read_tokens:
+        return 0.0
+    try:
+        tiers = model_metadata.model_prices(call.model, call.provider)
+    except Exception:  # noqa: BLE001 - a catalog failure saves nothing
+        return 0.0
+    tokens = {name: getattr(call, name) for name in _TOKEN_FIELDS}
+    paid = call_cost(tokens, tiers)
+    uncached = call_cost({**tokens, "cache_read_tokens": 0}, tiers)
+    if paid is None or uncached is None or uncached <= paid:
+        return 0.0
+    try:
+        factor = opencode_go_prices.call_factor(call.model, call.provider, at)
+    except Exception:  # noqa: BLE001 - a broken price list leaves the base price
+        factor = 1.0
+    return (uncached - paid) * factor
+
+
 def call_usage(usage: Any, *, model: str, provider_id: str | None, at: float | None = None) -> CallUsage:
     """The `CallUsage` of an SDK usage object (None when the provider sent
     none), priced from the catalog, with the time-of-day factor of the route
@@ -255,9 +279,11 @@ def forget(session_file: Path | None) -> None:
         _TOTALS.pop(_key(session_file), None)
 
 
-def charge(session_file: Path | None, call: CallUsage, *, ts: float | None = None) -> UsageTotals:
+def charge(session_file: Path | None, call: CallUsage, *, ts: float | None = None,
+           seconds: float | None = None) -> UsageTotals:
     """Add `call` to the session's totals and append its `usage` record,
-    stamped ``ts`` (now by default).
+    stamped ``ts`` (now by default) and, when given, the ``seconds`` the call
+    took from request to the end of its reply.
     The append happens under the lock, so the records of one file are in the
     order of their totals and the last one holds the largest."""
     with _LOCK:
@@ -265,10 +291,11 @@ def charge(session_file: Path | None, call: CallUsage, *, ts: float | None = Non
         live.add(call)
         if _persisted(session_file):
             try:
-                session_store.append(Path(session_file), {
-                    "kind": RECORD_KIND, "version": RECORD_VERSION, "ts": time.time() if ts is None else ts,
-                    "call": call.as_dict(), "totals": live.as_dict(),
-                })
+                record = {"kind": RECORD_KIND, "version": RECORD_VERSION, "ts": time.time() if ts is None else ts,
+                          "call": call.as_dict(), "totals": live.as_dict()}
+                if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds >= 0:
+                    record["seconds"] = round(seconds, 3)
+                session_store.append(Path(session_file), record)
             except OSError:
                 pass  # accounting must never break the turn
     return live
@@ -302,10 +329,11 @@ def stop(token: contextvars.Token) -> None:
 
 
 def record(usage: Any, *, model: str, provider_id: str | None,
-           session_file: Path | None = None) -> CallUsage | None:
+           session_file: Path | None = None, seconds: float | None = None) -> CallUsage | None:
     """Charge one model call to the running meter's sessions, or to
-    `session_file` when no meter runs. Returns the call, or None when there
-    was nowhere to charge it."""
+    `session_file` when no meter runs; ``seconds`` is how long the call took,
+    which its records carry (the exit summary's API time). Returns the call,
+    or None when there was nowhere to charge it."""
     meter = _METER.get()
     sessions: tuple[Path | None, ...] = meter.sessions if meter is not None else (
         (session_file,) if session_file is not None else ())
@@ -323,7 +351,7 @@ def record(usage: Any, *, model: str, provider_id: str | None,
     for session in sessions:
         unique.setdefault(_key(session), session)
     for index, session in enumerate(unique.values()):
-        live = charge(session, call, ts=ts)
+        live = charge(session, call, ts=ts, seconds=seconds)
         if index == 0:
             first = live
     if meter is not None and meter.on_call is not None and first is not None:

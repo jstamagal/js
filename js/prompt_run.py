@@ -47,6 +47,7 @@ from . import (
     runtime,
     session_catalog,
     session_store,
+    session_summary,
     setting_values,
     settings,
     snippets,
@@ -174,6 +175,8 @@ def run(prompt: str | None, **kwargs) -> int:
     finally:
         if (end := opened.get("end")) is not None:
             end()
+        if (summary := opened.get("summary")) is not None:
+            summary()
         if (say_continue := opened.get("say")) is not None:
             say_continue()
 
@@ -389,6 +392,12 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     if inputs.maxout is not None:
         turn_kwargs["max_output_override"] = inputs.maxout
     prepared.started_at = time.time()
+    if inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
+        # -d's end of run on stderr: never without -d, under --json or for a protocol client.
+        def summary() -> None:
+            with transcript_mod.transcript_stdio(telemetry):
+                session_summary.print_run_lines(prepared.cfg.session_file, prepared.started_at)
+        opened["summary"] = summary
     trace_sink = _open_trace_sink(prepared)
     telemetry.trace_sink = trace_sink
     transcript = transcript_mod.transcript_sink(telemetry)

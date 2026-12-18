@@ -248,7 +248,7 @@ def _summary_text(result: Any, *, allow_incomplete_fallback: bool = False) -> st
 
 def _record_response(result: Any, *, model: str, provider_id: str | None, cfg: Config) -> None:
     usage_mod.record(getattr(result, "usage", None), model=model, provider_id=provider_id,
-                     session_file=getattr(cfg, "session_file", None))
+                     session_file=getattr(cfg, "session_file", None), seconds=getattr(result, "elapsed_s", None))
     if (flight := ACTIVE_FLIGHT.get()) is not None:
         flight.record("summary_response", text=result.text,
                       usage=getattr(result, "usage", None),

@@ -274,7 +274,8 @@ class CacheKeepalive:
                 self._stop(msgs.KEEPALIVE_WHY_FAILED.words(error=msgs.of_error(exc)))
                 return
             usage = result.usage
-            call = (usage_mod.record(usage, model=request.model, provider_id=request.provider_id)
+            call = (usage_mod.record(usage, model=request.model, provider_id=request.provider_id,
+                                     seconds=getattr(result, "elapsed_s", None))
                     or usage_mod.call_usage(usage, model=request.model, provider_id=request.provider_id))
         finally:
             if meter_token is not None:

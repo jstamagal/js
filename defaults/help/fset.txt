@@ -2,7 +2,7 @@
 # then its help, indented four spaces. Lines starting with # are comments.
 # A colour is #rrggbb, a palette slot 00-98, or $NAME of another colour;
 # a|b takes the first that resolves; empty is the terminal's own colour.
-# Each COLOR_* is a palette slot in js/fset, so a theme's palette repaints it. PALETTE_00..PALETTE_98 are the mIRC
+# Each COLOR_* but COLOR_SUMMARY_* is a palette slot in js/fset, so a theme's palette repaints it. PALETTE_00..PALETTE_98 are the mIRC
 # palette; every message's format is named after its js/messages.py entry.
 # FORMAT and PALETTE below are not entries: they explain every format and
 # every palette slot.
@@ -17,7 +17,9 @@ FORMAT
     line; $* is the whole line. A format may use any word, in any order, or
     leave any out. A - right after $N reads as $N-: $N%C- is the word, then
     a dash. %Cnn draws what follows in palette slot nn, 00 to 98
-    (see PALETTE); %C goes back to the terminal's own colour. %G is the
+    (see PALETTE); %{NAME} draws it in colour entry NAME, a COLOR_ role,
+    HOST_COLOR or a PALETTE_nn, read each time the format is drawn; %C
+    goes back to the terminal's own colour. %G is the
     banner glyph, the BANNER setting. %% is a %, $$ a $. Any other % or $
     code, a slot past 98, or a word the event does not pass is refused when
     the format is set. Example: %C04%G%C Unknown setting: %C04$0%C draws
@@ -145,3 +147,34 @@ COLOR_PANE_BG
     band close to black, or #ebebef when the theme is a light one (its
     PALETTE_00, the text slot, is dark). The pane's text is the
     terminal's own, as in the chat.
+
+COLOR_SUMMARY_FRAME
+    The session summary's frame: its top, divider, bottom and left edge,
+    and the -:- of a js -p -d run's last lines. The summary is the box /stats
+    and the REPL's exit print; each of its glyphs, words and lines is a
+    SUMMARY_ format, and RUN_ formats are the -p -d lines.
+
+COLOR_SUMMARY_TITLE
+    The session summary's section titles, [ js session ] and [ models ].
+
+COLOR_SUMMARY_LABEL
+    The session summary's labels and model names.
+
+COLOR_SUMMARY_VALUE
+    The session summary's values: the chat, times, counts.
+
+COLOR_SUMMARY_QUIET
+    The session summary's quiet text: separators, tags, token counts and
+    the unfilled part of a cost bar.
+
+COLOR_SUMMARY_MONEY
+    The session summary's dollar amounts.
+
+COLOR_SUMMARY_GOOD
+    The session summary's ok count and cache savings.
+
+COLOR_SUMMARY_BAD
+    The session summary's failed count.
+
+COLOR_SUMMARY_BAR
+    The filled part of a model's cost bar in the session summary.
