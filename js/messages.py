@@ -494,6 +494,7 @@ AGENTS_SECTION_RUNNING = Message("Running · {n}", banner=False)
 AGENTS_SECTION_FINISHED = Message("Finished · {n}", banner=False)
 AGENTS_MARK_RUNNING = Message("●", banner=False)
 AGENTS_MARK_WAITING = Message("◐", banner=False)
+AGENTS_MARK_ASKING = Message("?", banner=False)
 AGENTS_MARK_QUEUED = Message("○", banner=False)
 AGENTS_MARK_PAUSED = Message("‖", banner=False)
 AGENTS_MARK_DONE = Message("✓", banner=False)
@@ -523,6 +524,7 @@ AGENTS_FIELD_TOOLS = Message("tools", banner=False)
 AGENTS_FIELD_LATEST = Message("latest", banner=False)
 AGENTS_FIELD_BELOW = Message("below", banner=False)
 AGENTS_FIELD_INBOX = Message("inbox", banner=False)
+AGENTS_FIELD_BOARD = Message("board", banner=False)
 AGENTS_FIELD_SESSION = Message("session", banner=False)
 AGENTS_FIELD_WINDOW = Message("window", banner=False)
 AGENTS_TOOLS = Message("{n} calls, latest {names}", banner=False)
@@ -551,6 +553,8 @@ AGENTS_TREE = Message("{tree}", banner=False)
 AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
 AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open <handle> | new <agent> <task>]")
 TASK_WAKE = Message("A background task finished; handing its result to the agent.")
+BOARD_WAKE = Message("Something came for the agent on the board; handing it over.")
+BOARD_FOLLOW = Message("Subagents post to the board: js board {room} follows it; every board is in {log}")
 
 # Windows on the REPL screen (`js.subagent_windows`, `/window`).
 # The overview, `/window list`: a heading, one row per window drawn as the
@@ -1007,6 +1011,27 @@ COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, 
 COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day on this machine.", banner=False)
 COMMAND_EXPAND = Message("Print a prompt file, or an agent's whole prompt, expanded as a run sends it.", banner=False)
 COMMAND_DEMO = Message("Print one of everything js draws, in the theme and settings in force.", banner=False)
+COMMAND_BOARD = Message("Follow the agent board: what subagents and swarm agents post while they work.", banner=False)
+COMMAND_SAY = Message("Send a message to a running main agent, or to one of its subagents.", banner=False)
+
+# `js board` and `js say` (`js.board_cli`).
+BOARD_DESCRIPTION = Message("Print the board log's latest entries and follow it as agents post: every board of "
+                            "every run, or one.", banner=False)
+BOARD_OPT_WHICH = Message("a room (the start of its name, as `-d` prints it) or a seat (main, t1.2): "
+                          "only that board", banner=False)
+BOARD_OPT_LINES = Message("how many of the latest entries to print first (default 40)", banner=False)
+BOARD_OPT_NO_FOLLOW = Message("print them and stop", banner=False)
+BOARD_FOLLOWING = Message("Following {log}; ^C stops.")
+SAY_DESCRIPTION = Message("Send TEXT to the main agent of the newest running js (a REPL or js -p), or to the "
+                          "subagent TARGET names (t1.2). It reads it at its next tool call, or wakes to it.",
+                          banner=False)
+SAY_OPT_WORDS = Message("main or a subagent's handle, then the message", banner=False)
+SAY_OPT_ROOM = Message("the run's room, by the start of its name, when several run", banner=False)
+SAY_NO_RUN = Message("No running js has a board to send to.")
+SAY_NO_ROOM = Message("No running js has a board named {room}.")
+SAY_NOT_THERE = Message("{target} is not on the board of {room}; on it: {members}.")
+SAY_EMPTY = Message("the message is empty")
+SAY_SENT = Message("Sent #{seq} to {target} on {room}.")
 
 SHORT_HELP = Message(
     'js — one agent, one terminal.\n'

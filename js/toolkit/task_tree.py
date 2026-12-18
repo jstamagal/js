@@ -8,7 +8,8 @@ how long it has run, the tokens it and its subtree used, and what it
 is doing right now. A running node's state comes from the runtime: its place
 at the subagent gate (queued), its pause, and its turn's ``TurnStatus``
 (model call, first-byte wait, tool, retry, compaction), or ``waiting`` while
-its turn waits on subagents of its own.
+its turn waits on subagents of its own, or ``asking`` while it waits on the
+answer to a question it put on its board.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from .task_jobs import TaskJob, Usage, Worker, _one_line
 
 # States a node is in, as its line and the counts name them. The running ones
 # first, in the order the counts list them.
-RUNNING_PHASES = ("model", "tool", "waiting", "retrying", "compacting", "starting", "pausing")
+RUNNING_PHASES = ("model", "tool", "waiting", "asking", "retrying", "compacting", "starting", "pausing")
 STATES = ("running", "queued", "paused", "interrupted", "done", "error", "stopped", "restarted")
 
 # How many handles a line names before it says how many more.
@@ -95,6 +96,8 @@ def activity(worker: Worker, now: float | None = None) -> tuple[str, str]:
         return worker.state, ""
     if worker.paused and worker.held:
         return "paused", "held at its tool boundary; resume lets it carry on"
+    if worker.asking:
+        return "asking", f"asks: {_one_line(worker.asking, 160)}"
     phase, doing = _turn_phase(worker, now)
     if worker.paused:
         return "pausing", f"pauses after this {phase}" + (f": {doing}" if doing else "")

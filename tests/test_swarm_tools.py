@@ -14,6 +14,7 @@ import turn_driver
 
 from js import runtime, swarm, swarm_run
 from js.toolkit import ToolContext, bus_tools
+from js.toolkit.bus_tools import BOARD_TOOLS
 from js.toolkit.subagents import _child_context
 
 BUS = frozenset(tool.name for tool in bus_tools.tools())
@@ -153,7 +154,7 @@ def test_a_subagent_context_inherits_the_ceiling(tmp_path):
     parent = ToolContext(cwd=tmp_path)
     parent.tool_ceiling = frozenset({"read"})
 
-    assert _child_context(parent, turn_driver.registry(), "child").tool_ceiling == frozenset({"read"})
+    assert _child_context(parent, turn_driver.registry(), "child").tool_ceiling == frozenset({"read"}) | BOARD_TOOLS
     assert _child_context(ToolContext(cwd=tmp_path), turn_driver.registry(), "child").tool_ceiling is None
 
 
@@ -194,7 +195,7 @@ def test_a_listed_agents_subagent_runs_within_its_tools(tmp_path, monkeypatch):
     offered = _subagent_offers(tmp_path, monkeypatch, tools=["read:eager", "task:eager"])
 
     assert offered["parent"] == {"read", "task"} | BUS
-    assert offered["child"] and offered["child"] <= {"read", "task"} | BUS
+    assert offered["child"] and offered["child"] <= {"read", "task"} | BUS | BOARD_TOOLS
 
 
 def test_an_unlisted_agents_subagent_gets_its_own_chain(tmp_path, monkeypatch):

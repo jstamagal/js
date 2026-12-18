@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import jail as _jail, paths as _paths, turn_settings as _turn_settings
+from .. import board_watch, jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
 from . import reads as _reads
 from .presentation import BookkeepingText, Presentation
@@ -348,7 +348,9 @@ class ToolContext(_turn_settings.ContextSettings):
     kernel_session: Any = None            # the live IPython kernel, one per process
     subagent_assembly: Any = field(default=None, repr=False)
     skill_catalog: SkillCatalog | None = field(default=None, repr=False)
-    swarm: Any = None                     # js.swarm.Agent of a swarm agent (js.swarm_run)
+    # This agent's seat on the bus (js.swarm.Agent, js.board): the main
+    # agent's, a subagent's, a swarm agent's. None until one is given.
+    seat: Any = field(default=None, repr=False)
     # The `on` table whose tool_call handlers vet the calls of subagents started
     # through this context; set by the turn that runs with it.
     tool_call_hooks: Any = field(default=None, repr=False)
@@ -486,6 +488,8 @@ class ToolContext(_turn_settings.ContextSettings):
         seen of it; memoized searches go stale."""
         self.invalidate_search_cache()
         self.undo.capture(path, self.reads.coverage(path))
+        # A subagent's change outside its folder goes on its board.
+        board_watch.noted(self, path)
 
 
 def coerce_value(value: Any, schema_type: str | None) -> Any:

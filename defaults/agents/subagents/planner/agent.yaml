@@ -11,3 +11,5 @@ tools:
   - serper_search:lazy
   - grok_search:eager
   - skill:eager
+  - task:eager
+subagents: [reader, research, historian]

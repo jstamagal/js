@@ -11,3 +11,5 @@ tools:
   - docs_search:eager
   - jev:eager
   - fetch:lazy
+  - task:eager
+subagents: [reader, research, historian]

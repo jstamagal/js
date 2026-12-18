@@ -15,6 +15,7 @@ from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_messages
 from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext, file_search, fs, patch, task_jobs
+from js.toolkit.bus_tools import BOARD_TOOLS
 from js.toolkit.registry import build_default_registry, select
 from js.toolkit.subagents import task
 
@@ -138,7 +139,7 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
     assert "PROJECT SYSTEM" in str(seen["system"])
     assert "GLOBAL SYSTEM" not in str(seen["system"])
     assert "REPO SYSTEM" not in str(seen["system"])
-    assert set(seen["tools"]) == {"jev", "tool_discovery"}
+    assert set(seen["tools"]) == {"jev", "tool_discovery", *BOARD_TOOLS}
 
 
 @pytest.mark.parametrize("agent_id", ["", None])
@@ -527,7 +528,7 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
     # A subagent run is filed in its parent chat's agents/, by the name it was given.
     session_file = tmp_path / ".js" / "var" / "sessions" / "defaultagent" / "auto" / "agents" / "child-session" / "session.jsonl"
     assert "AGENTX_DONE" in actual
-    assert set(seen["tools"]) == {"jev", "tool_discovery"}
+    assert set(seen["tools"]) == {"jev", "tool_discovery", *BOARD_TOOLS}
     assert "WORKERX SYSTEM" in str(seen["system"])
     assert "---" not in str(seen["system"])
     assert session_file.exists()
@@ -557,7 +558,7 @@ def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
     assert "TURN_1" in first
     assert "TURN_2" in second
     assert len(seen_tools) == 2
-    assert all(set(names) == {"jev", "tool_discovery"} for names in seen_tools)
+    assert all(set(names) == {"jev", "tool_discovery", *BOARD_TOOLS} for names in seen_tools)
     assert seen_message_counts[1] > seen_message_counts[0]
     history = load_messages(session_file)
     assert [m["role"] for m in history] == ["user", "assistant", "tool", "assistant", "user", "assistant"]
@@ -647,7 +648,7 @@ def test_subagent_of_a_no_mcp_run_has_no_mcp_server(monkeypatch, tmp_path):
 
     assert "NO_MCP_OK" in actual
     assert seen["mcp"] is None
-    assert seen["tools"] == ["read"]
+    assert seen["tools"] == ["read", "post", "ask"]
 
 
 def test_subagent_s_own_tool_list_keeps_a_parent_server_away(monkeypatch, tmp_path):
@@ -684,7 +685,8 @@ def test_subagent_s_own_tool_list_keeps_a_parent_server_away(monkeypatch, tmp_pa
     # The server is configured, eager even, but the worker's list bans it:
     # nothing of it, and no tool_discovery for it, reaches the worker.
     assert [server.name for server in seen["mcp"].servers] == ["parent-only"]
-    assert seen["tools"] == []
+    # The banned server offers it nothing; its board is all it has.
+    assert seen["tools"] == ["post", "ask"]
 
 
 def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp_path):
@@ -703,7 +705,7 @@ def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp
     actual = task(["check tools"], agent_id="worker", context=parent)
 
     assert "SURFACE_OK" in actual
-    assert set(seen["tools"]) == {"jev", "tool_discovery"}
+    assert set(seen["tools"]) == {"jev", "tool_discovery", *BOARD_TOOLS}
 
 
 @pytest.mark.parametrize("body", ["X", "é", "😀"])

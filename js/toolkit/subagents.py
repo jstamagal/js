@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import (
+    board,
+    board_watch,
     config,
     login_defaults,
     oslock,
@@ -28,6 +30,7 @@ from .. import (
     settings as _settings,
     snippets,
     supervisor,
+    swarm,
     turn_settings as _turn_settings,
 )
 from ..events import RefusableOnly
@@ -36,7 +39,7 @@ from ..session_catalog import record_session_start
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
-from . import subagent_budget, task_jobs, task_tree
+from . import bus_tools, discovery, subagent_budget, task_jobs, task_tree
 from .core import CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, Row, outcome
@@ -76,6 +79,9 @@ class _Launch:
     kind: str = "task"
     label: str = ""
     fan_out: _FanOut | None = None
+    # A finished subagent run again (`task` send): its model and effort are
+    # the ones it ran on, whoever runs it again.
+    resumed: bool = False
 
 
 # Set in the coroutine each fan-out schedules, so it is the launching call's.
@@ -218,10 +224,11 @@ def _starts_subagents(registry: Any) -> bool:
     return any(is_fan_out_handler(tool.handler) for tool in getattr(registry, "tools", ()))
 
 
-def _place_note(total: int, parent: ToolContext, node: task_jobs.Worker | None, delegates: bool) -> str:
+def _place_note(total: int, parent: ToolContext, node: task_jobs.Worker | None, delegates: bool,
+                on_board: bool = False) -> str:
     """The note a subagent's system prompt opens with: who started it and
-    how many with it, at what depth, and, when it can start subagents, how
-    many it may."""
+    how many with it, at what depth, when it can start subagents how many it
+    may, and ``on_board``, what its board is for."""
     parent_agent = f"`{parent.agent_id}`" if parent.agent_id else ""
     if parent.task_depth == 0:
         who = f"the main agent ({parent_agent})" if parent_agent else "the main agent"
@@ -238,8 +245,11 @@ def _place_note(total: int, parent: ToolContext, node: task_jobs.Worker | None, 
             "subagent-budget", LEFT="any number of" if left is None else ("no" if left == 0 else f"up to {left}"),
             LIMITS=limits).strip()
     siblings = "" if total <= 1 else f" with {total - 1} other{'s' if total > 2 else ''} in one call"
-    return snippets.render("subagent-place", PARENT=who, SIBLINGS=siblings, DEPTH=parent.task_depth + 1,
-                           DEPTH_MAX=_depth_cap(parent), BUDGET=budget).strip()
+    place = snippets.render("subagent-place", PARENT=who, SIBLINGS=siblings, DEPTH=parent.task_depth + 1,
+                            DEPTH_MAX=_depth_cap(parent), BUDGET=budget).strip()
+    if not on_board:
+        return place
+    return f"{place}\n\n{snippets.render('subagent-board', PARENT=who).strip()}"
 
 
 def _task_text(item: Any) -> str:
@@ -269,6 +279,9 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
     child.tool_ceiling = parent.tool_ceiling
     child.agent_id = agent
     child.task_depth = parent.task_depth + 1
+    if child.tool_ceiling is not None:
+        # A surface held to a list still has its board.
+        child.tool_ceiling = child.tool_ceiling | bus_tools.BOARD_TOOLS
     return child
 
 
@@ -395,6 +408,9 @@ async def _run_one_task_async(
     except run_assembly.RunNotSettled as exc:
         return task_jobs.WorkerFailure(f"ERROR could not load agent {agent!r}: {exc}")
     chosen, model_from = choose_model(parent_cfg, prompt_spec, model)
+    resumed = _LAUNCH.get().resumed and bool(model)
+    if resumed:
+        model_from = "resumed"
     routed = parent_cfg
     if model_route is not None:
         routed = config.apply_route(parent_cfg, model_route)
@@ -440,7 +456,7 @@ async def _run_one_task_async(
     if reasoning:
         # The tool call's reasoning wins, as its model does.
         cfg = replace(cfg, reasoning_effort=reasoning)
-    effort_from = _effort_from(cfg, prompt_spec, reasoning)
+    effort_from = "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning)
     depth = parent_context.task_depth + 1
     # Its node in the task tree, which the budget counts on.
     job_worker = task_jobs.claim_worker()
@@ -451,16 +467,20 @@ async def _run_one_task_async(
                                         tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents)
         if depth >= _depth_cap(parent_context):
             registry = _without_fan_out(registry)
+        seat = job_worker.seat if job_worker is not None else None
+        if seat is not None:
+            registry = bus_tools.with_board_tools(registry)
         # Its system prompt opens with where it stands, so the agent's own
         # prompt stays the last word on its delivery and the task stays the
         # user message as given. Siblings of one call get the same note.
-        note = _place_note(total, parent_context, job_worker, _starts_subagents(registry))
+        note = _place_note(total, parent_context, job_worker, _starts_subagents(registry), seat is not None)
         prompt_spec = replace(prompt_spec, system=f"{note}\n\n{prompt_spec.system}")
         system = prompt_spec.system
         sampling = login_defaults.sampling(cfg)
 
         child_context = _child_context(parent_context, registry, agent)
         child_context.config = cfg
+        child_context.seat = seat
 
         child_context.usage_chain = (session_key(Path(parent_cfg.session_file), parent_context),
                                      *parent_context.usage_chain)
@@ -508,6 +528,10 @@ async def _run_one_task_async(
                 job_worker.session_file = Path(cfg.session_file)
         start = output.event("subagent_start", **launch)
         output.emit(start)
+        if seat is not None:
+            board.opening(seat, prompt, launch["route"], launch["effort"])
+            board_watch.watch(seat, child_context)
+            board.first_worker(seat)
         if window is not None:
             # Its window shows what it streams, as window 1 shows a REPL turn.
             telemetry = chat.telemetry = window.telemetry(cfg.debug_log)
@@ -531,8 +555,23 @@ async def _run_one_task_async(
             "event_hooks": None if parent_hooks is None else RefusableOnly(parent_hooks),
             "approve": parent_approval,
         }
+        owner = child_context.task_owner
+
+        def finished() -> list[str]:
+            # Its background tasks' results, as the main agent gets them.
+            return task_jobs.completion_notes(owner, int(child_context.max_tool_result_bytes or 0))
+
+        def board_steer() -> dict | None:
+            if pickups is not None:
+                pickups()
+            notes = finished()
+            return {"role": "user", "content": "\n\n".join(notes), "steered": True} if notes else None
+
+        pickups = (board.Pickups(seat, chat.messages, registry.public_aliases.get(
+            discovery.DISCOVERY_TOOL_NAME, discovery.DISCOVERY_TOOL_NAME)) if seat is not None else None)
         steers = [steer for steer in (window.steer if window is not None else None,
-                                      job_worker.steer if job_worker is not None else None)
+                                      job_worker.steer if job_worker is not None else None,
+                                      board_steer)
                   if steer is not None]
         if steers:
             turn_kwargs["steer"] = _joined_steer(steers)
@@ -548,13 +587,24 @@ async def _run_one_task_async(
                                                 tool_context=child_context, checkpoint=chat.save, **turn_kwargs)
                 await chat.turn({"role": "user", "content": prompt}, call_stats=call_stats, **turn_kwargs)
                 # What was sent to it after its last tool call is its next
-                # turn; the answer it had given stays in its result.
+                # turn; the answer it had given stays in its result. While a
+                # task it stopped waiting on to answer a message runs on, it
+                # waits for it, or for a message, with no model call.
                 while job_worker is not None:
                     await job_worker.hold()
-                    if (sent := job_worker.take_inbox(last=True)) is None:
+                    notes = finished()
+                    if not notes and not board.wake_due(seat) and _cut_short(owner):
+                        async with subagent_gate.lend_slot():
+                            while _cut_short(owner) and not task_jobs.unread(owner) and not board.wake_due(seat):
+                                await asyncio.sleep(swarm.POLL_S)
+                        continue
+                    sent = job_worker.take_inbox(last=not notes)
+                    if sent is None and not notes:
                         break
+                    parts = ([sent["content"]] if sent is not None else []) + notes
                     answered.append(chat.answer().strip())
-                    await chat.turn(sent, call_stats=call_stats, **turn_kwargs)
+                    await chat.turn({"role": "user", "content": "\n\n".join(parts)},
+                                    call_stats=call_stats, **turn_kwargs)
             outcome = "ok"
         except snippets.SnippetError:
             raise
@@ -618,6 +668,12 @@ async def _run_one_task_async(
         room = cap - byte_size(last) - 2
         before = cap_text(before, room, marker) if before and room > 0 else ""
     return f"{before}\n\n{last}" if before else last
+
+
+def _cut_short(owner: str) -> list[task_jobs.TaskJob]:
+    """``owner``'s tasks it stopped waiting on to answer a message, still
+    running or with a result it has not had (`_left_running`)."""
+    return [job for job in task_jobs.outstanding(owner) if job.cut_short]
 
 
 def _joined_steer(steers):
@@ -768,6 +824,7 @@ def _prepare_fan_out(
     any_agent: bool = False,
     *,
     model_route: ModelRoute | None = None,
+    resumed: bool = False,
 ) -> tuple[str, None] | tuple[None, tuple[list[tuple[int, Any]], Any, str]]:
     """Validate a task call and build (indexed_items, coro_factory, agent id).
     ``labels`` says what each task is for, in task order; a task without one
@@ -779,12 +836,14 @@ def _prepare_fan_out(
     verbatim by the sync ``task`` (``-p``/bench) and async ``task_async``
     (REPL) paths so the two rails can never drift. ``any_agent`` runs
     ``agent_id`` as given, outside that rule: the operator's own choice (a
-    window's agent), or a subagent resumed after it was admitted. The
+    window's agent), or a subagent resumed after it was admitted.
+    ``resumed`` runs a subagent again on the ``model`` and ``reasoning`` it
+    ran on, which any caller may then name. The
     budget is held when the call's job opens (`_budget`). Each coroutine
     takes a slot of the process-wide gate, so subagents at every depth and
     from every call together never run more than SUBAGENT_WORKERS_MAX at
     once; a subagent waiting on its own subagents lends them its slot."""
-    if (model or reasoning) and not offers_model(context):
+    if (model or reasoning) and not offers_model(context) and not resumed:
         return _model_refusal(context), None
     if not isinstance(tasks, list):
         return "ERROR: task tasks must be a list of strings", None
@@ -840,7 +899,7 @@ def _prepare_fan_out(
 
     def _coro(idx: int, item: Any):
         async def _gated() -> str | task_jobs.WorkerFailure:
-            _LAUNCH.set(_Launch(kind, labelled[idx - 1][1], fan_out))
+            _LAUNCH.set(_Launch(kind, labelled[idx - 1][1], fan_out, resumed))
             node = task_jobs.CURRENT_WORKER.get()
             if node is not None:
                 node.queue()
@@ -1023,11 +1082,14 @@ def _in_background(background: Any, context: ToolContext) -> bool:
 
 @dataclass(frozen=True)
 class _Resume:
-    """A message for a finished subagent: a new turn on its session."""
+    """A message for a finished subagent: a new turn on its session, on the
+    model and effort it ran on."""
 
     agent_id: str
     session_id: str
     message: str
+    model: str = ""
+    effort: str = ""
 
 
 @dataclass(frozen=True)
@@ -1061,7 +1123,7 @@ def _restart(restart: _Restart, model: str, reasoning: str, context: ToolContext
         text = note if item.ran else f"{item.task}\n\n{note}" if item.began else item.task
         error, prepared = _prepare_fan_out([text], worker.agent, session, model or item.model, context,
                                            reasoning or item.reasoning, "background", [worker.label],
-                                           any_agent=True)
+                                           any_agent=True, resumed=not (model or reasoning))
         if prepared is None:
             blocks.append(f"ERROR {worker.handle} was not restarted: {error}")
             continue
@@ -1104,11 +1166,11 @@ def _kill_reply(killing: _Killing) -> str:
     return task_tree.kill_text(kill, task_jobs.KILL_GRACE_S)
 
 
-def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, text: str) -> str | _Resume:
+def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, text: str, sender: str) -> str | _Resume:
     if worker is None:
         # A job of several: each of its running subagents gets it.
         running = [w for w in job.workers if w.running()]
-        reached = [w for w in running if w.send(text)]
+        reached = [w for w in running if w.send(text, sender)]
         if not reached:
             handles = ", ".join(w.handle for w in job.workers)
             return (f"ERROR: no subagent of task {job.id} is running to read it; "
@@ -1117,19 +1179,21 @@ def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, text: str) ->
                 f"({', '.join(w.handle for w in reached)}); each reads it at its next tool call, "
                 "or as its next turn when it makes none")
     if worker.running():
-        if worker.send(text):
+        if worker.send(text, sender):
             return (f"sent to {worker.handle}; it reads it at its next tool call, "
                     "or as its next turn when it makes none")
         return f"ERROR: {worker.handle} is ending; send again once it has"
     if worker.session_file is None:
         return f"ERROR: {worker.handle} has no saved session to continue"
-    return _Resume(worker.agent, str(session_store.chat_of(worker.session_file)), text)
+    return _Resume(worker.agent, str(session_store.chat_of(worker.session_file)), text, worker.model, worker.effort)
 
 
-def _handle_action(action: str, handle: Any, message: Any, context: ToolContext, *, detail: bool = False):
+def _handle_action(action: str, handle: Any, message: Any, context: ToolContext, *, detail: bool = False,
+                   sender: str = ""):
     """What an action on the tree answers: the reply text, a `_Resume` to
     start, a `_Wait` to block on or a `_Killing` to wait out. A handle names
-    any job or subagent in the caller's trees."""
+    any job or subagent in the caller's trees. ``sender`` is who a message
+    is from on the board: the caller's seat unless named (the owner's)."""
     if action not in ACTIONS:
         return f"ERROR: unknown action {action!r}; expected one of {', '.join(ACTIONS)}"
     if action == "list":
@@ -1159,7 +1223,7 @@ def _handle_action(action: str, handle: Any, message: Any, context: ToolContext,
         text = str(text_or_default(message) or "").strip()
         if not text:
             return 'ERROR: send needs a message'
-        return _send(job, worker, text)
+        return _send(job, worker, text, sender or board.seat_of(context).name)
     # A subagent's handle names it and what is beneath it; a task's handle
     # names the task.
     target: task_jobs.TaskJob | task_jobs.Worker = worker if "." in wanted else job
@@ -1193,8 +1257,12 @@ def _open_waited(indexed_items, agent_id: str, context: ToolContext, labels: lis
 
 
 def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, *, on_loop: bool, handle: Any) -> str:
-    error, prepared = _prepare_fan_out([resume.message], resume.agent_id, resume.session_id, model, context,
-                                       reasoning, "background", any_agent=True)
+    """Run a finished subagent again on its session: on the model and effort
+    it ran on, unless the call names others."""
+    kept = not (model or reasoning)
+    error, prepared = _prepare_fan_out([resume.message], resume.agent_id, resume.session_id,
+                                       model or resume.model, context, reasoning or resume.effort,
+                                       "background", any_agent=True, resumed=kept)
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory, agent_id = prepared
@@ -1216,13 +1284,16 @@ def task(
     message: str = "",
     detail: bool | None = None,
     labels: list[Any] | None = None,
+    sender: str = "",
 ) -> str:
+    """The task tool, off the loop. ``sender`` names who a message is from
+    on the board when it is not the caller (the owner's `/agents send`)."""
     assert context is not None
     action = _job_action(action)
     model = str(model or "").strip()
     reasoning = str(reasoning or "").strip().lower()
     if action != "run":
-        answer = _handle_action(action, handle, message, context, detail=_flag(detail))
+        answer = _handle_action(action, handle, message, context, detail=_flag(detail), sender=sender)
         if isinstance(answer, str):
             return answer
         if isinstance(answer, _Resume):
@@ -1308,12 +1379,15 @@ async def task_async(
                 raise CancelledWithResult(_kill_reply(answer)) from cancelled
             return _kill_reply(answer)
         limit = _wait_limit(timeout)
+        told = False
         if limit != 0:
             # The deadline bounds the wait on the target. The caller then
             # takes its turn at the gate before resuming.
             async with nullcontext() if answer.target.future.done() else subagent_gate.lend_slot():
-                await task_jobs.wait_async(answer.target, limit)
-        return _wait_reply(answer, detail=_flag(detail))
+                waited = asyncio.ensure_future(task_jobs.wait_async(answer.target, limit))
+                told = not await _until_done_or_told(waited, context)
+        reply = _wait_reply(answer, detail=_flag(detail))
+        return f"{reply}\n{_TOLD}" if told else reply
     in_background = _in_background(background, context)
     kind = "background" if in_background else "task"
     error, prepared = _prepare_fan_out(tasks, str(agent_id or "").strip(), session_id, model, context, reasoning,
@@ -1332,12 +1406,61 @@ async def task_async(
     text = None
     try:
         async with subagent_gate.lend_slot():
-            results = await _fan_out_async(job, indexed_items, coro_factory)
+            fan = asyncio.ensure_future(_fan_out_async(job, indexed_items, coro_factory))
+            if not await _until_done_or_told(fan, context):
+                # A question from below, or word from above, cuts the wait
+                # short: the job runs on in the background, its result coming
+                # back as a background task's does.
+                text = _left_running(job, fan, lambda results: _assemble_task_results(
+                    results, agent_id, session_id, job), context)
+                return text
+            results = fan.result()
         context.invalidate_search_cache()
         text = _assemble_task_results(results, agent_id, session_id, job)
         return text
     finally:
-        task_jobs.finish(job, text)
+        if not job.background:
+            task_jobs.finish(job, text)
+
+
+_TOLD = ("A message came for you while you waited; it follows this result. "
+         "Answer it, then wait again or carry on.")
+
+
+async def _until_done_or_told(work: asyncio.Future, context: ToolContext) -> bool:
+    """Await ``work``; True when it finished, False when a subagent's caller
+    was told something first that it should see now (`board.until_message`):
+    a question from below, or a message from above or from the owner. The
+    main agent is not cut short: its waits do not block its messages."""
+    seat = getattr(context, "seat", None)
+    if context.task_depth == 0 or seat is None:
+        await work
+        return True
+    told = asyncio.ensure_future(board.until_message(seat))
+    try:
+        await asyncio.wait({work, told}, return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        work.cancel()
+        raise
+    finally:
+        told.cancel()
+    return work.done()
+
+
+def _left_running(job: task_jobs.TaskJob, fan: asyncio.Future, assemble, context: ToolContext) -> str:
+    """Hand a job its caller stopped waiting on to the background: its result
+    is noted to the caller when it finishes, as a background task's is."""
+    job.background = True
+    job.delivered = False
+    job.cut_short = True
+
+    fan.add_done_callback(lambda done: task_jobs.settle(job, done, assemble))
+    return "\n".join([
+        f"task {job.id} is still running, now in the background: a message came for you while you "
+        "waited, and it follows this result. Answer it; the task's result comes to you when it finishes, "
+        f'or action="wait", handle="{job.id}" waits for it again.',
+        f"HANDLE {job.id} RUNNING",
+    ])
 
 
 def is_fan_out_handler(handler: Any) -> bool:

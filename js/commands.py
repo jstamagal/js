@@ -21,6 +21,8 @@ COMMANDS: dict[str, tuple[str, msgs.Message]] = {
     "schedule": ("schedule_cli", msgs.COMMAND_SCHEDULE),
     "expand": ("expand_cli", msgs.COMMAND_EXPAND),
     "demo": ("demo_cli", msgs.COMMAND_DEMO),
+    "board": ("board_cli", msgs.COMMAND_BOARD),
+    "say": ("say_cli", msgs.COMMAND_SAY),
 }
 
 

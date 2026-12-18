@@ -63,7 +63,7 @@ markers = [
 ]
 
 [tool.setuptools.package-data]
-"js" = ["jsrc.template", "tool_releases.json"]
+"js" = ["jsrc.template", "tool_releases.json", "board_shim.c"]
 "js.toolkit" = ["toolbox_examples/*.py"]
 "defaults" = ["jsrc", "fset", "secret-patterns", "themes/*", "help/*", "agents/**/*", "tool_descriptions/*", "skills/**/*", "snippets/*.md", "scaffold/*", "schedule/*", "swarm/*"]
 

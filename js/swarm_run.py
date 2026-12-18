@@ -64,6 +64,7 @@ from typing import Any, TextIO
 
 from . import (
     agent_messages,
+    board,
     compaction,
     headless,
     messages as msgs,
@@ -507,10 +508,16 @@ class Runner:
         held = contextlib.ExitStack()
         try:
             agent = swarm.Agent(self.root / spec.name)
+            # The subagents it starts sit on this bus too, as <name>.t1.2, and
+            # the bus is echoed to the board log with every other board.
+            agent.prefix = f"{spec.name}."
+            log = board.log_file()
+            log.parent.mkdir(parents=True, exist_ok=True)
+            agent.room.set_echo(log)
             # What a holder of this name left held when its runner was killed.
             agent.room.release_all(spec.name)
             agent.recruiter = self.recruiter(spec, agent)
-            context.swarm = agent
+            context.seat = agent
             if self.configure is None:
                 if self.chat is None:
                     self.chat = swarm_chat(self.root)

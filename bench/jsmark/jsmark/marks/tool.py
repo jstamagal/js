@@ -805,7 +805,7 @@ def swarm_cases(env: Env) -> list[ToolCase]:
 
     def on_bus(e):
         counter[0] += 1
-        return {"swarm": e.js.swarm_agent(room / f"agent{counter[0] % 4}")}
+        return {"seat": e.js.swarm_agent(room / f"agent{counter[0] % 4}")}
 
     def posted(e, ctx):
         e.js.call_tool(e.registry.resolve("post_task"), {"title": "jsmark task"}, ctx)
@@ -839,6 +839,34 @@ def swarm_cases(env: Env) -> list[ToolCase]:
         args = next(row[2] for row in cases if row[0] == tool)
         out.append(ToolCase(tool, "off-bus", lambda e, t=tool, a=args: [(t, a(e))], expect="error"))
     return out
+
+
+def board_cases(env: Env) -> list[ToolCase]:
+    """A subagent's post and ask, from a seat that reports to another on a
+    bus in the run's work directory, and each from a seat that reports to
+    no one."""
+    room = env.work / "board"
+
+    def seat(e):
+        worker = e.js.swarm_agent(room / "t1.1")
+        e.js.swarm_agent(room / "main")
+        worker.up = "main"
+        return {"seat": worker}
+
+    def answered(e, ctx):
+        # The answer waits in its inbox already, so the ask returns at once.
+        ctx.seat.room.send("main", ctx.seat.name, "jsmark answer")
+
+    return [
+        ToolCase("post", "post", lambda e: [("post", {"text": "jsmark milestone"})], context=seat),
+        ToolCase("post", "empty-text", lambda e: [("post", {"text": " "})], context=seat, expect="error"),
+        ToolCase("post", "no-parent", lambda e: [("post", {"text": "jsmark"})], context=_bus_context, expect="error"),
+        ToolCase("ask", "answered", lambda e: [("ask", {"question": "jsmark question?"})], context=seat,
+                 prepare=answered),
+        ToolCase("ask", "empty-question", lambda e: [("ask", {"question": ""})], context=seat, expect="error"),
+        ToolCase("ask", "no-parent", lambda e: [("ask", {"question": "jsmark?"})], context=_bus_context,
+                 expect="error"),
+    ]
 
 
 # --------------------------------------------------- batches, results, refusals
@@ -910,7 +938,7 @@ def refusal_cases(env: Env, tools) -> list[ToolCase]:
         if required:
             out.append(ToolCase("refusals", f"{slug(tool.name)}-missing-required",
                                 lambda e, t=tool.name: [(t, {})], expect="error",
-                                context=_bus_context if tool.source == "swarm" else None))
+                                context=_bus_context if tool.source in ("swarm", "board") else None))
         typed = next(((k, v) for k, v in props.items() if v.get("type") in ("integer", "boolean", "array", "object")),
                      None)
         if typed is not None:
@@ -920,7 +948,7 @@ def refusal_cases(env: Env, tools) -> list[ToolCase]:
             args[name] = bad
             out.append(ToolCase("refusals", f"{slug(tool.name)}-wrong-type-{slug(name)}",
                                 lambda e, t=tool.name, a=args: [(t, a)], expect="error",
-                                context=_bus_context if tool.source == "swarm" else None))
+                                context=_bus_context if tool.source in ("swarm", "board") else None))
     out += [
         ToolCase("refusals", "unknown-tool", lambda e: [("zz_no_such_tool", {"x": 1})], expect="error"),
         ToolCase("refusals", "mistyped-tool", lambda e: [("raed", {"file_path": "x"})], expect="error"),
@@ -936,7 +964,7 @@ def _good_value(spec: dict) -> Any:
 
 
 def _bus_context(env: Env) -> dict:
-    return {"swarm": env.js.swarm_agent(env.work / "swarm" / "agent0")}
+    return {"seat": env.js.swarm_agent(env.work / "swarm" / "agent0")}
 
 
 # ------------------------------------------------------------------ all
@@ -1006,7 +1034,7 @@ def generate_cases(env: Env) -> list[ToolCase]:
 
 
 BUILDERS = (file_cases, search_cases, shell_cases, pi_cases, web_cases, meta_cases, kernel_cases, toolbox_cases,
-            terminal_cases, wiki_cases, swarm_cases, batch_cases, result_cases, generate_cases)
+            terminal_cases, wiki_cases, swarm_cases, board_cases, batch_cases, result_cases, generate_cases)
 
 
 def tool_cases(env: Env) -> list[ToolCase]:

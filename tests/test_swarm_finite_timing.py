@@ -30,7 +30,7 @@ def test_invalid_claim_expiry_leaves_serialized_state_unchanged(tmp_path, ttl):
 def test_claim_tool_rejects_bad_expiry_without_mutation(tmp_path):
     agent = swarm.Agent(tmp_path / "bus" / "alice")
     context = ToolContext(cwd=tmp_path)
-    context.swarm = agent
+    context.seat = agent
     before = agent.room.claims()
     result = _bus("claim", context, key="key", ttl=1e300)
     assert result.startswith("ERROR")
@@ -59,7 +59,7 @@ def test_invalid_direct_alarm_leaves_existing_deadline_unchanged(tmp_path, secon
 def test_alarm_tool_rejects_invalid_duration_before_pending_check(tmp_path, seconds, pending):
     agent = swarm.Agent(tmp_path / "bus" / "alice")
     context = ToolContext(cwd=tmp_path)
-    context.swarm = agent
+    context.seat = agent
     if pending:
         agent.wake_me(60)
     before = agent.alarm

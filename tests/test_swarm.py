@@ -167,7 +167,7 @@ def test_send_tool_posts_from_the_agent_on_the_context(tmp_path):
     agent.room.join("b")
     registry = bus_tools.with_bus_tools(ToolRegistry(tools=(), aliases={}))
     send, who = registry.resolve("send"), registry.resolve("who")
-    on_bus = ToolContext(cwd=tmp_path, swarm=agent)
+    on_bus = ToolContext(cwd=tmp_path, seat=agent)
 
     assert send.handler(to="b", text="hi b", context=on_bus) == "sent #1 to b"
     assert [m.body for m in agent.room.join("b").drain()] == ["hi b"]
@@ -235,7 +235,7 @@ def test_on_a_bus_with_a_hold_broadcasts_pile_up_into_one_wake_and_a_message_by_
 def test_a_second_wake_me_leaves_the_pending_alarm_where_it_was(tmp_path):
     agent = swarm.Agent(tmp_path / "bus" / "a")
     context = ToolContext(cwd=tmp_path)
-    context.swarm = agent
+    context.seat = agent
     _bus("wake_me", context, seconds=300)
     alarm = agent.alarm
     _bus("wake_me", context, seconds=600)
@@ -276,7 +276,7 @@ def test_retire_posts_the_handoff_and_leaves_the_bus(tmp_path):
     a = swarm.Agent(tmp_path / "bus" / "a")
     a.room.join("b")
     retire = bus_tools.with_bus_tools(ToolRegistry(tools=(), aliases={})).resolve("retire")
-    out = retire.handler(handoff="parser done; lexer left; branch feat/x", context=ToolContext(cwd=tmp_path, swarm=a))
+    out = retire.handler(handoff="parser done; lexer left; branch feat/x", context=ToolContext(cwd=tmp_path, seat=a))
     assert not out.startswith("ERROR")
     assert a.stop_seen is True
     assert a.room.members() == ["b"]
@@ -374,7 +374,7 @@ def test_finish_requires_live_holder_and_unfinished_task(tmp_path, monkeypatch, 
     before_cells = (room.root / "cells.json").read_bytes()
     before_claims = room.claims()
     before_log = room.log.read_bytes()
-    response = _bus("finish_task", ToolContext(cwd=tmp_path, swarm=agent), id=cell.id, result="replacement")
+    response = _bus("finish_task", ToolContext(cwd=tmp_path, seat=agent), id=cell.id, result="replacement")
     assert response.startswith("ERROR")
     assert (room.root / "cells.json").read_bytes() == before_cells
     assert room.claims() == before_claims
@@ -385,7 +385,7 @@ def test_task_tools_work_the_board_from_the_agent_on_the_context(tmp_path):
     a = swarm.Agent(tmp_path / "bus" / "a")
     registry = bus_tools.with_bus_tools(ToolRegistry(tools=(), aliases={}))
     post, take, finish, tasks = (registry.resolve(n) for n in ("post_task", "take_task", "finish_task", "tasks"))
-    on_bus = ToolContext(cwd=tmp_path, swarm=a)
+    on_bus = ToolContext(cwd=tmp_path, seat=a)
     assert post.handler(title="write the parser", body="in src", context=on_bus).startswith("posted task #1")
     assert "write the parser" in take.handler(id=1, context=on_bus)
     assert take.handler(id=7, context=on_bus).startswith("no task #7")
@@ -700,7 +700,7 @@ def test_bus_send_hands_its_message_to_the_result_event(tmp_path, capsys):
     from js.toolkit.core import call_scope, call_view
 
     agent = swarm.Agent(tmp_path / "bus" / "a")
-    context = ToolContext(cwd=tmp_path, swarm=agent)
+    context = ToolContext(cwd=tmp_path, seat=agent)
     with call_scope("send-1"):
         _bus("send", context, to="b", text="inspect the parser")
         message = call_view()["message"]

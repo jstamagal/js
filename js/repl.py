@@ -31,6 +31,7 @@ from . import (
     agent_messages,
     agents_view,
     attach,
+    board,
     cache_keepalive,
     cli_options,
     clipimage,
@@ -84,6 +85,7 @@ from . import (
     status_bar,
     subagent_windows,
     supervisor,
+    swarm,
     tool_display,
     transcript as transcript_mod,
     turn_settings,
@@ -395,13 +397,13 @@ def _attachment_room(cfg: Config, state: ReplState, messages: list[dict]) -> con
 
 def _finished_task_notes(cfg: Config, state: ReplState, message: dict | None = None) -> list[str]:
     """One note, with its result, for each background task of the main agent
-    that finished unread."""
+    that finished unread, and one with what came for it on the board."""
     main = runtime.T.STOCK_CONTEXT
     return task_jobs.completion_notes(
         main.task_owner, int(main.max_tool_result_bytes or 0),
         room_bytes=lambda: _attachment_room(
             cfg, state, state.messages if message is None else [*state.messages, message]).bytes,
-    )
+    ) + board.notes(main.seat)
 
 
 def _take_pending_notes(cfg: Config, state: ReplState, message: dict) -> list[str]:
@@ -421,8 +423,10 @@ def _wake_on(state: ReplState) -> bool:
 
 
 def _wake_due(state: ReplState) -> bool:
-    """A background task of the main agent finished unread and SUBAGENT_WAKE is on."""
-    return state.running and _wake_on(state) and task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner)
+    """SUBAGENT_WAKE is on, and a background task of the main agent finished
+    unread or something came for it on the board."""
+    main = runtime.T.STOCK_CONTEXT
+    return state.running and _wake_on(state) and (task_jobs.unread(main.task_owner) or board.wake_due(main.seat))
 
 
 def _new_work(state: ReplState, cfg: Config) -> str:
@@ -436,7 +440,9 @@ def _new_work(state: ReplState, cfg: Config) -> str:
 
 
 def _wake_message() -> dict:
-    return {"role": "user", "content": snippets.render("background-task-wake").strip()}
+    finished = task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner)
+    return {"role": "user", "content": snippets.render(
+        "background-task-wake" if finished else "board-wake").strip()}
 
 
 def _with_notes(message: dict, notes: list[str]) -> dict:
@@ -578,7 +584,8 @@ async def _turn_consumer(queue, sup, cfg, state, telemetry, prompt_spec, loop,
             if line is _WAKE:
                 lines = [_wake_message()] if _wake_due(state) else []
                 if lines:
-                    msgs.say(msgs.TASK_WAKE)
+                    finished = task_jobs.unread(runtime.T.STOCK_CONTEXT.task_owner)
+                    msgs.say(msgs.TASK_WAKE if finished else msgs.BOARD_WAKE)
             elif callable(line):
                 # The agent's startup exchanges, queued ahead of the first typed
                 # line, or the idle compaction the cache keepalive queues: a
@@ -1017,6 +1024,8 @@ class Repl:
             turn_settings.install(context, context.config)
             context.tool_call_hooks = state.events
             context.delivers_task_results = False
+            # Its agents report to the owner, who launched them, not to the main agent.
+            context.seat = board.OwnerSeat(main_seat.room)
             return context
 
         child_windows.parent_context = window_parent_context
@@ -1040,6 +1049,15 @@ class Repl:
 
         task_jobs.listener = task_settled
         runtime.T.STOCK_CONTEXT.delivers_task_results = True
+        # The main agent's seat on the board: its workers' posts and `js say`
+        # reach it there, at its next tool call or as a wake when it is idle.
+        main_seat = board.open_main(runtime.T.STOCK_CONTEXT, cfg)
+
+        async def board_wakes() -> None:
+            while True:
+                await asyncio.sleep(swarm.POLL_S)
+                if board.wake_due(main_seat):
+                    wake()
 
         channel_instructed: set[str] = set()
 
@@ -1268,6 +1286,7 @@ class Repl:
         telemetry.exchange_factory = lambda: screen.ScreenExchange(loop, scrollback)
         ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
         pane_ticker = loop.create_task(agents_view.tick(agents))
+        board_ticker = loop.create_task(board_wakes())
         try:
             # The original chat's screen.log follows its own scrollback.
             with screen.capture_stdio(loop, scrollback), transcript_mod.transcript_stdio(
@@ -1308,6 +1327,8 @@ class Repl:
             network_display.install_sink(None)
             ticker.cancel()
             pane_ticker.cancel()
+            board_ticker.cancel()
+            board.close(main_seat)
             telemetry.reasoning_factory = previous_reasoning_factory
             telemetry.display_factory = previous_display_factory
             telemetry.exchange_factory = previous_exchange_factory

@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .. import jail, paranoid as _paranoid, paths, session_store, settings as _settings
+from .. import board, jail, paranoid as _paranoid, paths, session_store, settings as _settings
 from ..capped_process import (
     CappedProcess,
     CappedProcessResult,
@@ -337,6 +337,8 @@ def shell_environment(context: ToolContext, env: list[str] | None = None) -> tup
     cfg = context.config
     safe_env["JS_WORK"] = str(session_store.work_dir(getattr(cfg, "agent_id", "") or context.agent_id or "",
                                                      getattr(cfg, "session_file", None)))
+    # A subagent's commits, pushes and file changes are posted to its board.
+    safe_env.update(board.tool_env(getattr(context, "seat", None)))
     # The managed binaries are downloaded for a command to call by name, so the
     # directory holding them leads PATH. Without this fd, bat and fzf are
     # installed and unreachable.

@@ -314,6 +314,16 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "rotate-extra", P("rotate", "--dry-run", "--extra", "ROTATE_AGE=1d"), copy_home=True, exits=(0, 2)),
         CliCase(T, "rotate-help", P("rotate", "--help")),
     ]
+    # js board and js say: the log printed, and a message with no run to reach
+    out += [
+        CliCase(T, "board", P("board", "--no-follow")),
+        CliCase(T, "board-which", P("board", "main", "--lines", "5", "--no-follow")),
+        CliCase(T, "board-which-short", P("board", "main", "-n", "5", "--no-follow")),
+        CliCase(T, "board-help", P("board", "--help")),
+        CliCase(T, "say", P("say", "jsmark message"), exits=(0, 1)),
+        CliCase(T, "say-target", P("say", "--room", "jsmark", "t1.1", "jsmark message"), exits=(0, 1)),
+        CliCase(T, "say-help", P("say", "--help")),
+    ]
     # js cleanup: dry runs over a scratch tree, and one real run without a model
     out += [
         CliCase(T, "cleanup-dry-run", lambda s, slot, home: ["cleanup", "--dry-run", "--no-model",

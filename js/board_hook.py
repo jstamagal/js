@@ -1,0 +1,124 @@
+"""git's hooks for a worker's board: ``python -m js.board_hook ref|push``.
+
+`js.board.git_env` puts these in a worker's environment as hooks from config,
+so every git a worker runs, however it runs it, reports to the worker's board:
+
+- ``ref`` (reference-transaction, committed): each branch git moved, made or
+  deleted, with the git command that did it (a commit, merge, rebase, reset),
+  and each remote-tracking ref a push updated;
+- ``push URL`` (pre-push, for a push to a URL that names no remote, which
+  updates no remote-tracking ref): what it is pushing.
+
+The standard library alone, and it never fails git: whatever goes wrong, it
+exits 0.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from .swarm import Room
+
+ZERO = "0" * 40
+# git's options that take the next word as their value.
+_VALUED = frozenset({"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"})
+
+
+def git_command(pid: int) -> str:
+    """The subcommand of the nearest git process above ``pid`` (`commit`,
+    `push`), "" when there is none."""
+    for _ in range(6):
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return ""
+        words = [word.decode("utf-8", "replace") for word in argv if word]
+        if words and Path(words[0]).name == "git":
+            skip = False
+            for word in words[1:]:
+                if skip:
+                    skip = False
+                elif word in _VALUED:
+                    skip = True
+                elif not word.startswith("-"):
+                    return word
+            return ""
+        pid = int(stat.rsplit(")", 1)[1].split()[1])
+        if pid <= 1:
+            return ""
+    return ""
+
+
+def _subject(sha: str) -> str:
+    try:
+        return subprocess.run(["git", "log", "-1", "--format=%s", sha], capture_output=True, text=True,
+                              timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _where() -> str:
+    here, home = os.getcwd(), str(Path.home())
+    return "~" + here[len(home):] if here == home or here.startswith(home + "/") else here
+
+
+def ref_lines(lines: list[str], command: str) -> list[str]:
+    """What a committed reference transaction says for the board."""
+    said = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        old, new, ref = parts
+        if ref.startswith("refs/remotes/"):
+            if command == "push" and new != ZERO:
+                said.append(f"pushed {new[:8]} to {ref.removeprefix('refs/remotes/')} in {_where()}")
+            continue
+        if not ref.startswith("refs/heads/"):
+            continue
+        branch = ref.removeprefix("refs/heads/")
+        by = f" (git {command})" if command else ""
+        if new == ZERO:
+            said.append(f"deleted branch {branch} in {_where()}{by}")
+        elif command == "commit":
+            said.append(f'committed {new[:8]} "{_subject(new)}" on {branch} in {_where()}')
+        elif old == ZERO:
+            said.append(f'made branch {branch} at {new[:8]} "{_subject(new)}" in {_where()}{by}')
+        else:
+            said.append(f'moved {branch} to {new[:8]} "{_subject(new)}" in {_where()}{by}')
+    return said
+
+
+def push_lines(lines: list[str], url: str) -> list[str]:
+    """What a pre-push to a bare URL says for the board."""
+    said = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) == 4 and parts[1] != ZERO:
+            said.append(f"pushing {parts[1][:8]} to {url} {parts[2]} from {_where()}")
+    return said
+
+
+def main(argv: list[str]) -> int:
+    try:
+        root, seat, to = os.environ["JS_BOARD"], os.environ["JS_BOARD_SEAT"], os.environ["JS_BOARD_TO"]
+        lines = sys.stdin.read().splitlines()
+        if argv[:1] == ["ref"]:
+            said = ref_lines(lines, git_command(os.getppid()))
+        elif argv[:1] == ["push"] and len(argv) > 1:
+            said = push_lines(lines, argv[1])
+        else:
+            return 0
+        if said and Path(root).is_dir():
+            Room(root).send(seat, to, "\n".join(said), "git")
+    except Exception:  # noqa: BLE001 - a hook that fails would fail the git command
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

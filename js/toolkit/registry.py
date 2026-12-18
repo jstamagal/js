@@ -942,6 +942,8 @@ def build_default_registry(
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
             ("swarm", _swarm_tools()),
+            # A subagent's post and ask, on every subagent's surface (`subagents`).
+            ("board", bus_tools.board_tools()),
         )
     return _registry_from_tools(tuple(replace(tool, source=source) for source, tools in suites for tool in tools))
 

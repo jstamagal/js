@@ -82,6 +82,8 @@ TASK = "task"
 DONE = "done"
 CLOCK = "clock"
 BROADCAST = "*"
+# The file in a bus's ROOT naming the text log its messages are echoed to.
+ECHO_FILE = ".echo"
 _NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -250,7 +252,9 @@ class Room:
 
     # messages
 
-    def send(self, sender: str, to: str, body: str, kind: str = "say") -> Msg:
+    def send(self, sender: str, to: str, body: str, kind: str = "say", *, deliver: bool = True) -> Msg:
+        """Log the message and drop it in each recipient's inbox. ``deliver``
+        off only logs it: a line for the board that nobody is handed."""
         check_name(sender)
         if to != BROADCAST:
             check_name(to)
@@ -259,12 +263,32 @@ class Room:
             msg = Msg(self._next_seq(), time.time(), sender, to, kind, body)
             with open(self.log, "a", encoding="utf-8") as f:
                 f.write(msg.dumps() + "\n")
-            members = [m for m in self.members() if m != sender]
-            named = members if to == BROADCAST else [to]
-            subscribed = [m for m in members if kind in self.subs_of(m)]
-            for name in dict.fromkeys(named + subscribed):
-                self._drop(name, msg)
+            self._echo(msg)
+            if deliver:
+                members = [m for m in self.members() if m != sender]
+                named = members if to == BROADCAST else [to]
+                subscribed = [m for m in members if kind in self.subs_of(m)]
+                for name in dict.fromkeys(named + subscribed):
+                    self._drop(name, msg)
         return msg
+
+    # echo: every message also goes, as text, to the file ROOT/.echo names (the
+    # home's board log, which `js board` follows), tagged with the bus's name
+
+    def set_echo(self, path: str | os.PathLike[str]) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        _replace_text(self.root / ECHO_FILE, str(path))
+
+    def _echo(self, msg: Msg) -> None:
+        try:
+            target = (self.root / ECHO_FILE).read_text(encoding="utf-8").strip()
+        except OSError:
+            return
+        if not target:
+            return
+        with contextlib.suppress(OSError):
+            with open(target, "a", encoding="utf-8") as f:
+                f.write(echo_line(self.root.name, msg))
 
     def _next_seq(self) -> int:
         """Under the lock. The counter file is the fast path; the log is the truth."""
@@ -535,6 +559,15 @@ def render(msgs: list[Msg], me: str) -> str:
     return "\n".join(lines).rstrip()
 
 
+def echo_line(bus: str, msg: Msg) -> str:
+    """``msg`` as one entry of the board log: its time, bus, sender, recipient
+    and kind on the first line, a body of several lines indented under it."""
+    kind = "" if msg.kind == "say" else f" {msg.kind}"
+    lines = msg.body.rstrip().splitlines() or [""]
+    head = f"{clock(msg.ts)} {bus} {msg.sender} -> {msg.to}{kind}: {lines[0]}"
+    return "\n".join([head, *(f"    {line}" for line in lines[1:])]) + "\n"
+
+
 def roster(room: Room, me: str | None = None) -> str:
     """One line per member: name, you, asleep or working or silent at rollcall, what it holds."""
     from .toolkit.presentation import BookkeepingText
@@ -596,6 +629,10 @@ class Agent:
         self.alarm: float | None = None
         # Set by the runner: what `recruit` calls to add an agent to its loop.
         self.recruiter: Any = None
+        # The seat this one reports to (a subagent's parent's, `js.board`),
+        # and what the seats of the subagents it starts begin with.
+        self.up: str | None = None
+        self.prefix = ""
         # When the agent last stepped: joined, crossed a tool boundary, went to sleep or woke.
         self.step = time.time()
         self._answered: float | None = None

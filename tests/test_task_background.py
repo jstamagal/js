@@ -37,6 +37,13 @@ from js.toolkit import ToolContext, subagents, task_jobs
 from js.toolkit.registry import ToolRegistry
 
 
+def _plain(content: str) -> str:
+    """What was said in a board reminder, without its wrapper and headers."""
+    inner = content.removeprefix("<js-reminder>On the board for you:\n").removesuffix("</js-reminder>")
+    return "\n".join(line for line in inner.splitlines() if line and not re.match(r"\[#\d+ ", line))
+
+
+
 def _ctx() -> ToolContext:
     ctx = ToolContext()
     ctx.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
@@ -794,7 +801,7 @@ class Chatty:
             while True:
                 sent = worker.take_inbox()
                 if sent is not None:
-                    self.heard.append(sent["content"])
+                    self.heard.append(_plain(sent["content"]))
                     if "finish" in sent["content"]:
                         return f"result of {item}"
                 await asyncio.sleep(0.01)
@@ -882,6 +889,32 @@ def test_send_to_a_finished_subagent_continues_its_session(chatty, ctx):
     assert again.future.result(timeout=5) == f"resumed {chatty.tmp_path / "worker-1"}: and the tests?"
 
 
+@pytest.mark.parametrize("depth", [0, 1])
+def test_a_resumed_subagent_keeps_the_model_and_effort_it_ran_on(chatty, ctx, monkeypatch, depth):
+    seen: dict = {}
+    first = chatty.run
+
+    async def run(idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model="",
+                  reasoning=""):
+        if session_id:
+            seen.update(model=model, reasoning=reasoning, resumed=subagents._LAUNCH.get().resumed)
+        return await first(idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model)
+
+    monkeypatch.setattr(subagents, "_run_one_task_async", run)
+    caller = ctx if depth == 0 else _subagent_ctx()
+    job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=caller)), caller)
+    _until(lambda: job.workers[0].messages, "worker started")
+    [worker] = job.workers
+    # What its start chose, which its agent.yaml or the caller would not choose again.
+    worker.model, worker.effort = "cpa/the-model-it-ran-on", "xhigh"
+    subagents.task(action="send", handle=job.id, message="finish", context=caller)
+    job.future.result(timeout=5)
+    again = _job(_handle(subagents.task(action="send", handle=worker.handle, message="and the tests?",
+                                        context=caller)), caller)
+    again.future.result(timeout=5)
+    assert seen == {"model": "cpa/the-model-it-ran-on", "reasoning": "xhigh", "resumed": True}
+
+
 def test_kill_of_one_subagent_leaves_the_others_running(chatty, ctx):
     job = _job(_handle(subagents.task(tasks=["alpha", "beta"], agent_id="coder", context=ctx)), ctx)
     _until(lambda: all(w.messages for w in job.workers), "workers started")
@@ -963,7 +996,7 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
             await release.wait()
         if "fail" in messages[-1]["content"]:
             raise RuntimeError("provider down")
-        messages.append({"role": "assistant", "content": f"answer to {messages[-1]['content']}"})
+        messages.append({"role": "assistant", "content": f"answer to {_plain(messages[-1]['content'])}"})
 
     main = _real_turns(monkeypatch, tmp_path, turn)
 
@@ -1031,7 +1064,7 @@ def test_failed_followup_after_empty_reply_keeps_its_status(monkeypatch, tmp_pat
             answering.set()
             await release.wait()
             messages.append({"role": "assistant", "content": "", "reasoning": "thinking"})
-        elif prompt == "follow up":
+        elif _plain(prompt) == "follow up":
             raise RuntimeError("provider down " * 40)
         else:
             messages.append({"role": "assistant", "content": "ERROR in sibling data"})

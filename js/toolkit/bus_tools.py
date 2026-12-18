@@ -1,4 +1,6 @@
-"""The swarm bus as tools a model calls: send, who, claim and release, subscribe, wake_me, retire, recruit, and the work board's tasks."""
+"""The bus as tools a model calls: a swarm agent's send, who, claim and
+release, subscribe, wake_me, retire, recruit and the work board's tasks; a
+subagent's post and ask, to the agent that started it (`js.board`)."""
 
 from __future__ import annotations
 
@@ -6,8 +8,9 @@ import time
 from dataclasses import replace
 from typing import Any
 
-from ..swarm import BROADCAST, CLAIM_TTL_S, Agent, board, bus_view, clock, expiry, roster
-from . import policy
+from .. import board as agent_board
+from ..swarm import BROADCAST, CLAIM_TTL_S, Agent, board, bus_view, clock, expiry, render, roster
+from . import policy, subagent_gate
 from .core import Tool
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, said_row
@@ -16,7 +19,7 @@ _OFF_BUS = 'ERROR: this agent is not on a swarm bus (run it with python -m js.sw
 
 
 def _agent(context: Any) -> Agent | None:
-    return getattr(context, "swarm", None)
+    return getattr(context, "seat", None)
 
 
 def _send(to: str = "", text: str = "", kind: str = "say", context: Any = None) -> str:
@@ -199,6 +202,68 @@ def _tasks(context: Any = None) -> str:
     if agent is None:
         return _OFF_BUS
     return board(agent.room)
+
+
+_NO_PARENT = 'ERROR: you report to no one: post and ask are for a subagent, to the agent that started it'
+
+
+def _post(text: str = "", context: Any = None) -> str:
+    seat = _agent(context)
+    if seat is None or seat.up is None:
+        return _NO_PARENT
+    text = str(text or "")
+    if not text.strip():
+        return 'ERROR: text is empty'
+    msg = agent_board.post(seat, text)
+    bus_view(message={"seq": msg.seq, "ts": msg.ts, "from": msg.sender, "to": msg.to, "kind": msg.kind,
+                      "body": msg.body})
+    return f'posted #{msg.seq}; {seat.up} reads it at its next tool call'
+
+
+async def _ask(question: str = "", context: Any = None) -> str:
+    seat = _agent(context)
+    if seat is None or seat.up is None:
+        return _NO_PARENT
+    question = str(question or "")
+    if not question.strip():
+        return 'ERROR: question is empty'
+    worker = getattr(context, "task_worker", None)
+    if worker is not None:
+        worker.asking = question
+    try:
+        # Waiting costs no model call, and gives up its subagent slot meanwhile.
+        async with subagent_gate.lend_slot():
+            answer = await agent_board.ask(seat, question)
+    finally:
+        if worker is not None:
+            worker.asking = ""
+    if answer is None:
+        return (f'{seat.up} is gone and cannot answer. Decide it yourself if it is yours to decide; '
+                'otherwise leave it undone and say so in your result')
+    bus_view(answer=[m.body for m in answer])
+    return render(answer, seat.name)
+
+
+BOARD_TOOLS = frozenset({"post", "ask"})
+
+
+def board_tools() -> tuple:
+    """A subagent's tools for its board: post and ask, to the agent that started it."""
+    return (
+        Tool("post", load_description("post"), _post, {
+            "text": {"type": "string", "description": load_parameter_description('post', 'text')},
+        }, required=("text",), source="board", presentation=Presentation(said="text")),
+        Tool("ask", load_description("ask"), _ask, {
+            "question": {"type": "string", "description": load_parameter_description('ask', 'question')},
+        }, required=("question",), source="board", presentation=Presentation(said="question")),
+    )
+
+
+def with_board_tools(registry):
+    """`registry` plus post and ask: what every subagent's surface carries."""
+    extra = tuple(t for t in board_tools() if t.name not in registry.by_name)
+    aliases = {**registry.aliases, **{t.name.lower(): t.name for t in extra}}
+    return replace(registry, tools=registry.tools + extra, aliases=aliases)
 
 
 def tools() -> tuple:

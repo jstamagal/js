@@ -48,7 +48,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import control_sequences, paths, session_store, snippets, supervisor
+from .. import board, board_watch, control_sequences, paths, session_store, snippets, supervisor
 from ..text_bytes import byte_size, cap_text
 from .presentation import BookkeepingText
 
@@ -175,9 +175,12 @@ class Worker:
         # Set by the subagent's turn once it has them.
         self.session_file: Path | None = None
         self.messages: list[dict] | None = None
-        # Lines sent to it while it runs, read at its next tool boundary, or
-        # as a turn of their own when it makes no more tool calls.
-        self.inbox: list[str] = []
+        # Its seat on the bus (`js.board`): what is sent to it lands in its
+        # inbox there, read at its next tool boundary, or as a turn of its own
+        # when it makes no more tool calls. Given when its job opens.
+        self.seat: Any = None
+        # The question it waits on an answer to (the ask tool), "" when none.
+        self.asking = ""
         self._inbox_lock = threading.Lock()
         # False once its turn has found the inbox empty for the last time.
         self.reading = True
@@ -234,25 +237,32 @@ class Worker:
 
     # -- what it is told -------------------------------------------------------
 
-    def send(self, text: str) -> bool:
-        """Queue ``text`` for its next read; False when it reads no more."""
+    def waiting(self) -> int:
+        """How many messages wait in its inbox for its next read."""
+        seat = self.seat
+        return 0 if seat is None or seat.retired else len(seat.inbox.peek())
+
+    def send(self, text: str, sender: str = board.OWNER) -> bool:
+        """Put ``text`` from ``sender`` in its inbox for its next read; False
+        when it reads no more."""
         with self._inbox_lock:
-            if not self.reading:
+            if not self.reading or self.seat is None:
                 return False
-            self.inbox.append(text)
+            self.seat.room.send(sender, self.seat.name, text)
             return True
 
     def take_inbox(self, *, last: bool = False) -> dict | None:
-        """The lines sent since its last read, as one user message. ``last``
-        is its turn's read after its answer: with nothing there, it reads no
-        more and `send` refuses."""
+        """What was sent to it since its last read, as one user message.
+        ``last`` is its turn's read after its answer: with nothing there that
+        wakes it, it reads no more and `send` refuses."""
         with self._inbox_lock:
-            lines, self.inbox = self.inbox, []
-            if last and not lines:
+            if last and not board.wake_due(self.seat):
                 self.reading = False
-        if not lines:
+                return None
+            notes = board.notes(self.seat)
+        if not notes:
             return None
-        return {"role": "user", "content": "\n\n".join(lines)}
+        return {"role": "user", "content": "\n\n".join(notes)}
 
     def steer(self) -> dict | None | Coroutine[Any, Any, dict | None]:
         """Its tool-boundary read: its inbox, or, while it is paused, an
@@ -375,8 +385,8 @@ class Worker:
         below = len(self.descendants())
         if below:
             lines.append(f"started {below} subagent(s) of its own")
-        if self.inbox:
-            lines.append(f"{len(self.inbox)} message(s) waiting for its next model call")
+        if waiting := self.waiting():
+            lines.append(f"{waiting} message(s) waiting for its next model call")
         if self.session_file is not None:
             lines.append(f"session: {self.session_file}")
         if self.window:
@@ -427,6 +437,8 @@ class Worker:
             self._finish()
 
     def _finish(self) -> None:
+        board_watch.unwatch(self.seat)
+        board.leave(self.seat)
         self.ended = time.monotonic()
         self.paused = False
         self._usage_final = self.own_usage()
@@ -474,6 +486,9 @@ class TaskJob:
         self.parent = parent
         # False for a call that waits for its subagents and returns their result.
         self.background = background
+        # A call that stopped waiting to answer a message: its job runs on in
+        # the background, and the subagent that started it waits for it.
+        self.cut_short = False
         # SUBAGENT_TREE_MAX of the tree it is the root of, as the call that
         # opened it had it; 0 is none (`subagent_budget`).
         self.tree_max = 0
@@ -781,6 +796,12 @@ def open_job(
                       parent=parent, background=background)
         job.workers = [Worker(job, idx, str(item), labels[n] if n < len(labels) else "")
                        for n, (idx, item) in enumerate(indexed_items)]
+        if not isinstance(owner, str):
+            # Each sits on the bus from the start, beside the agent that
+            # started it, so a message reaches it even while it is queued.
+            up = board.seat_of(owner)
+            for worker in job.workers:
+                worker.seat = board.join(up, worker.handle)
         if parent is None:
             job.tree_max = tree_max
         _JOBS[job.id] = job
@@ -795,6 +816,20 @@ def open_job(
 
 class Refused(Exception):
     """A job the subagent budget did not admit; its text is the call's answer."""
+
+
+def settle(job: TaskJob, outcome: asyncio.Future, assemble: Callable[[list[str | None]], str]) -> None:
+    """Settle a job its caller stopped waiting on from what its workers
+    returned (``outcome``), as a background job is: saved, and noted to its
+    owner."""
+    assembled: concurrent.futures.Future[str] = concurrent.futures.Future()
+    if outcome.cancelled():
+        assembled.cancel()
+    elif outcome.exception() is not None:
+        assembled.set_exception(outcome.exception())
+    else:
+        assembled.set_result(assemble(outcome.result()))
+    _settle(job, assembled, None)
 
 
 def finish(job: TaskJob, text: str | None) -> None:
@@ -1054,27 +1089,31 @@ def jobs(owner: str) -> list[TaskJob]:
 
 
 def _unread(job: TaskJob, owner: str) -> bool:
-    return job.owner == owner and job.depth == 0 and not job.delivered and not job.noted
+    return job.owner == owner and (job.depth == 0 or job.cut_short) and not job.delivered and not job.noted
 
 
 def outstanding(owner: str) -> list[TaskJob]:
-    """``owner``'s depth-0 jobs whose result the model has not had: running,
-    or finished with no note sent yet."""
+    """``owner``'s jobs whose result comes back to it on its own, which the
+    model has not had: running, or finished with no note sent yet. Those are
+    the main agent's (depth 0), and a subagent's foreground jobs it stopped
+    waiting on to answer a message (``cut_short``)."""
     with _JOBS_LOCK:
         return [job for job in _JOBS.values() if _unread(job, owner)]
 
 
 def unread(owner: str) -> bool:
-    """True when a depth-0 job of ``owner`` has finished and its note is due."""
+    """True when a job of ``owner`` whose result comes back on its own
+    (`outstanding`) has finished and its note is due."""
     return any(not job.running() for job in outstanding(owner))
 
 
-def wait_any(owner: str, poll_s: float = 0.5) -> None:
-    """Block until one of ``owner``'s outstanding jobs has finished, or none
-    is left running. Waits in short steps so ^C reaches the caller."""
+def wait_any(owner: str, poll_s: float = 0.5, until: Callable[[], bool] | None = None) -> None:
+    """Block until one of ``owner``'s outstanding jobs has finished, none is
+    left running, or ``until`` says so. Waits in short steps so ^C reaches
+    the caller."""
     while True:
         jobs = outstanding(owner)
-        if not jobs or any(not job.running() for job in jobs):
+        if not jobs or any(not job.running() for job in jobs) or (until is not None and until()):
             return
         concurrent.futures.wait([job.future for job in jobs], timeout=poll_s,
                                 return_when=concurrent.futures.FIRST_COMPLETED)
@@ -1083,8 +1122,9 @@ def wait_any(owner: str, poll_s: float = 0.5) -> None:
 def completion_notes(
     owner: str, result_max: int = 0, *, room_bytes: Callable[[], int] | None = None,
 ) -> list[str]:
-    """One reminder per job ``owner`` started at depth 0 that has finished
-    since the last call and whose result the model has not read. Result text
+    """One reminder per job of ``owner`` whose result comes back on its own
+    (`outstanding`) that has finished since the last call and whose result
+    the model has not read. Result text
     shares one context budget across the batch, with a per-result cap when
     ``result_max`` is positive. The result files hold the full results."""
     from . import task_tree

@@ -34,6 +34,7 @@ import atexit
 import base64
 import json
 import math
+import os
 import queue
 import re
 import shutil
@@ -47,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import (
+    board,
     jail,
     messages as msgs,
     output,
@@ -243,6 +245,7 @@ def _jailed_environment(session: KernelSession) -> dict[str, str] | None:
         return None
     env = paranoid.tool_environment(session, session.env_allow)
     jail.apply_environment_map(env, session)
+    env.update(session.board_env)
     return env
 
 
@@ -275,6 +278,8 @@ class KernelSession:
     jail_root: str = "full"   # the root view (`jail.root_view`) of the context that started it
     env_allow: tuple[str, ...] = ()
     paranoid_mode: str = "off"
+    # A subagent's: what has its commits, pushes and file changes posted to its board.
+    board_env: dict[str, str] = field(default_factory=dict, repr=False)
     launch_env: dict[str, str] | None = field(default=None, init=False, repr=False)
     # Why this kernel replaced an earlier one in the same context: "died",
     # "jail" (the jail settings changed), or "" for the first kernel.
@@ -312,6 +317,8 @@ class KernelSession:
         if self.launch_env is not None:
             self._jail_kernel_command(self.launch_env)
             launch["env"] = self.launch_env
+        elif self.board_env:
+            launch["env"] = {**os.environ, **self.board_env}
         self.manager.start_kernel(cwd=str(self.cwd), stdout=self.log_handle,
                                   stderr=self.log_handle, **launch)
         self.client = self.manager.blocking_client()
@@ -489,6 +496,7 @@ def get_session(context: Any) -> tuple[KernelSession | None, str, bool]:
                             jail_root=jail.root_view(context),
                             env_allow=tuple(getattr(context, "shell_env_allow", ()) or ()),
                             paranoid_mode=paranoid.read(getattr(context, "paranoid_mode", None)),
+                            board_env=board.tool_env(getattr(context, "seat", None)),
                             replaced=replaced)
     try:
         session.start()

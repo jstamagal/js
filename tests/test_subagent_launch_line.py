@@ -108,7 +108,8 @@ def test_the_start_event_carries_the_childs_own_model_effort_and_tools(parent_cf
     assert start["provider"] == "testes"
     assert start["route"] == "testes/child-model"
     assert start["effort"] == "high"
-    assert start["tools"] == 2
+    # Its two, and post and ask for its board.
+    assert start["tools"] == 4
     assert start["session_file"] == str(child_cfg.session_file)
     assert start["session"] == child_cfg.session_file.parent.name
     assert child_cfg.session_file.parent.parent == tmp_path / "parent" / "agents"
@@ -122,7 +123,7 @@ def test_a_child_without_its_own_model_shows_the_parents(parent_cfg, child_turn,
     (start,) = events.named("subagent_start")
     assert start["route"] == "testes/parent-model"
     assert start["effort"] == "low"
-    assert start["tools"] == 0
+    assert start["tools"] == 2
 
 
 def test_the_end_event_says_ok_and_sums_the_childs_tokens(parent_cfg, child_turn, tmp_path):

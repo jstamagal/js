@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from . import agents_view, messages as msgs, runtime, supervisor
+from . import agents_view, board, messages as msgs, runtime, supervisor
 from .config import Config
 from .repl_state import Command, ReplState
 from .toolkit import ToolContext, subagents, task_jobs, task_tree
@@ -131,7 +131,8 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> str | None:
                 msgs.say(msgs.AGENTS_TREE, tree=_why_no_window(state, target, handle))
             return None
         if op == "send":
-            said = subagents.task(action="send", handle=handle, message=words[2], context=context)
+            said = subagents.task(action="send", handle=handle, message=words[2], context=context,
+                                  sender=board.OWNER)
         else:
             said = subagents.task(action=_TOOL_OPS[op], handle=handle, context=context)
     else:

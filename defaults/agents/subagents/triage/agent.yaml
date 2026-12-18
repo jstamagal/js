@@ -13,3 +13,5 @@ tools:
   - grok_search:lazy
   - docs_search:lazy
   - fetch:lazy
+  - task:eager
+subagents: [reader, research, historian]

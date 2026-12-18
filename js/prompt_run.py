@@ -21,6 +21,8 @@ from pathlib import Path
 from . import (
     agent_messages,
     attach,
+    board,
+    board_cli,
     command_line,
     context_window,
     conversation,
@@ -431,9 +433,15 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
                         context=inputs.tool_context or runtime.T.STOCK_CONTEXT,
                         telemetry=telemetry, messages=prepared.messages)
 
+    # The main agent's seat on the board: its workers' posts and `js say`
+    # reach it at its next tool call, or while it waits on its subagents.
+    seat = None if chat.context.seat is not None else board.open_main(chat.context, cfg)
+    if inputs.debug:
+        board.announce = lambda root: _say_board(telemetry, root)
+
     def finished_tasks() -> dict | None:
         # A background task that finished since the last tool boundary hands
-        # the model its result there.
+        # the model its result there, as does what came on the board.
         notes = _finished_task_notes(chat)
         return {"role": "user", "content": "\n\n".join(notes), "steered": True} if notes else None
 
@@ -472,6 +480,10 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
             return code
     finally:
         chat.context.delivers_task_results = delivered_before
+        board.announce = None
+        if seat is not None:
+            board.close(seat)
+            chat.context.seat = None
         try:
             if inputs.save:
                 chat.save()
@@ -551,24 +563,34 @@ def _finished_task_notes(chat: Conversation) -> list[str]:
         chat.context.task_owner, int(chat.context.max_tool_result_bytes or 0),
         room_bytes=lambda: context_window.attachment_room(
             chat.cfg, chat.system, chat.messages, context=chat.context).bytes,
-    )
+    ) + board.notes(chat.context.seat)
+
+
+def _say_board(telemetry, root: Path) -> None:
+    """A `-d` run's line, at its first subagent: how to follow the board."""
+    with transcript_mod.transcript_stdio(telemetry):
+        msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=board_cli.shown(board.log_file()))
 
 
 def _background_turns(prepared: _PreparedRun, chat: Conversation, transcript, echo_user,
                       trace_override: bool, turn_kwargs: dict) -> None:
     """With SUBAGENT_WAKE on, the run waits for each background task the
     agent left running and gives it the result in a turn of its own, until
-    none is left; the last of those turns' answers is the run's."""
+    none is left; the last of those turns' answers is the run's. What comes
+    for it on the board meanwhile wakes it too."""
     cfg = prepared.cfg
     if not settings.live_bool_setting(getattr(cfg, "settings", None) or {}, ("SUBAGENT_WAKE",), True):
         return
     owner = chat.context.task_owner
+    seat = chat.context.seat
     while task_jobs.outstanding(owner):
-        task_jobs.wait_any(owner)
+        task_jobs.wait_any(owner, until=lambda: board.wake_due(seat))
+        finished = task_jobs.unread(owner)
         notes = _finished_task_notes(chat)
         if not notes:
             continue
-        message = {"role": "user", "content": snippets.render("background-task-wake").strip()}
+        wake = "background-task-wake" if finished else "board-wake"
+        message = {"role": "user", "content": snippets.render(wake).strip()}
         for note in notes:
             message = attach.with_note(message, note)
 

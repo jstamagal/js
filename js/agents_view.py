@@ -12,8 +12,10 @@ handle and run's path), model, tokens and age.
 The view is a pane above the status bar (`screen.build_app`'s ``agents``),
 under a title rule: it stays on screen while the operator types, and takes
 the keys while it has focus, the status bar naming them meanwhile. Enter
-opens or folds a row: an opened row lists its task, tools, latest text,
-session and window, each on a line of its own after its label. o shows its
+opens or folds a row: an opened row lists its task, tools, latest text, the
+latest lines of its board (`js.board`), session and window, each on a line of
+its own after its label. A subagent waiting on the answer to a question it
+asked is in the needs-you section. o shows its
 window, m puts a message to it on the input line, p pauses or resumes it
 and everything beneath it, x twice stops it and everything beneath it, n
 starts a new task from the input line. Every action is also a command
@@ -29,7 +31,7 @@ from dataclasses import dataclass
 
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 
-from . import display, fset, messages as msgs, paths, text_layout
+from . import board, display, fset, messages as msgs, paths, text_layout
 from .toolkit import task_jobs, task_tree
 from .toolkit.task_jobs import TaskJob, Worker
 
@@ -42,6 +44,7 @@ DEFAULTS_REUSE_S = 5.0
 # Sections, in the order they show, by the state of a top-level subagent.
 NEEDS_YOU, RUNNING, FINISHED = "needs_you", "running", "finished"
 _SECTION_OF = {"paused": NEEDS_YOU, "pausing": NEEDS_YOU, "error": NEEDS_YOU, "interrupted": NEEDS_YOU,
+               "asking": NEEDS_YOU,
                "done": FINISHED, "stopped": FINISHED, "restarted": FINISHED}
 _SECTION_TITLE = {NEEDS_YOU: msgs.AGENTS_SECTION_NEEDS_YOU, RUNNING: msgs.AGENTS_SECTION_RUNNING,
                   FINISHED: msgs.AGENTS_SECTION_FINISHED}
@@ -51,15 +54,17 @@ _MARK = {"queued": msgs.AGENTS_MARK_QUEUED, "paused": msgs.AGENTS_MARK_PAUSED,
          "pausing": msgs.AGENTS_MARK_PAUSED, "done": msgs.AGENTS_MARK_DONE,
          "error": msgs.AGENTS_MARK_ERROR, "stopped": msgs.AGENTS_MARK_STOPPED,
          "interrupted": msgs.AGENTS_MARK_ERROR, "restarted": msgs.AGENTS_MARK_STOPPED,
-         "waiting": msgs.AGENTS_MARK_WAITING}
+         "waiting": msgs.AGENTS_MARK_WAITING, "asking": msgs.AGENTS_MARK_ASKING}
 
 # Where a worker's window is (`AgentsView`'s ``window_of``): open, with its
 # number; closed and kept, so it can open again; or none to show.
 WINDOW_OPEN, WINDOW_CLOSED, WINDOW_NONE = "open", "closed", "none"
 
-# The most rows an opened row's latest text takes, and its task.
+# The most rows an opened row's latest text takes, and its task; how many
+# lines of its board it shows.
 LATEST_ROWS = 4
 TASK_ROWS = 2
+BOARD_ROWS = 6
 
 # The header's counts, in order.
 _COUNTED = (("running", msgs.AGENTS_COUNT_RUNNING), ("queued", msgs.AGENTS_COUNT_QUEUED),
@@ -146,6 +151,8 @@ class AgentsView:
         # Latest texts drawn, by (text, width): rendering Markdown is not free.
         self._drawn: dict[tuple[str, int], list[list[tuple[str, str]]]] = {}
         self._defaults: tuple[float, str] | None = None
+        # The board lines each worker's opened row shows.
+        self._board = board.Recent()
 
     # -- what it shows -----------------------------------------------------
 
@@ -187,8 +194,11 @@ class AgentsView:
         below = len(worker.descendants())
         if below:
             fields.append((msgs.AGENTS_FIELD_BELOW.words(), msgs.AGENTS_BELOW.words(n=below), False))
-        if worker.inbox:
-            fields.append((msgs.AGENTS_FIELD_INBOX.words(), msgs.AGENTS_INBOX.words(n=len(worker.inbox)), False))
+        if waiting := worker.waiting():
+            fields.append((msgs.AGENTS_FIELD_INBOX.words(), msgs.AGENTS_INBOX.words(n=waiting), False))
+        posted = self._board.of(worker.seat)[-BOARD_ROWS:]
+        if posted:
+            fields.append((msgs.AGENTS_FIELD_BOARD.words(), "\n".join(board_line(m) for m in posted), False))
         if worker.session_file is not None:
             fields.append((msgs.AGENTS_FIELD_SESSION.words(), short_session(worker.session_file), False))
         where, number = self.where(worker)
@@ -233,6 +243,9 @@ class AgentsView:
             head = indent + (label + ":").ljust(label_cells)
             if markdown:
                 rows = self._latest(value, room)
+            elif label == msgs.AGENTS_FIELD_BOARD.words():
+                # A board line a row: the latest last, each cut to fit.
+                rows = [[("", _cut(line, room))] for line in value.split("\n")]
             else:
                 plain = text_layout.wrap_words(value, room).split("\n")
                 limit = TASK_ROWS if label == msgs.AGENTS_FIELD_TASK.words() else len(plain)
@@ -433,6 +446,15 @@ def no_window(worker: Worker, *, windows: bool = True) -> str:
     if worker.window == 0:
         return msgs.AGENTS_NO_WINDOW.words(handle=worker.handle)
     return msgs.AGENTS_WINDOW_GONE.words(handle=worker.handle)
+
+
+def board_line(msg) -> str:
+    """One line of a worker's board as its opened row shows it: when, who to
+    whom, what kind, and the first line of what was said."""
+    kind = "" if msg.kind == "say" else f" {msg.kind}"
+    first = next((line.strip() for line in msg.body.splitlines() if line.strip()), "")
+    more = " …" if len(msg.body.strip().splitlines()) > 1 else ""
+    return f"{time.strftime('%H:%M:%S', time.localtime(msg.ts))} {msg.sender} → {msg.to}{kind}: {first}{more}"
 
 
 def short_session(path) -> str:

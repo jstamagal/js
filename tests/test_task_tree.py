@@ -20,7 +20,14 @@ import pytest
 
 from js import runtime, supervisor, usage
 from js.tool_errors import ToolErrorTracker
-from js.toolkit import ToolContext, subagent_gate, subagents, task_jobs, task_tree
+from js.toolkit import ToolContext, bus_tools, subagent_gate, subagents, task_jobs, task_tree
+
+
+def _plain(content: str) -> str:
+    """What was said in a board reminder, without its wrapper and headers."""
+    inner = content.removeprefix("<js-reminder>On the board for you:\n").removesuffix("</js-reminder>")
+    return "\n".join(line for line in inner.splitlines() if line and not re.match(r"\[#\d+ ", line))
+
 
 
 @pytest.fixture
@@ -75,6 +82,22 @@ class Model:
             await subagents.task_async(tasks=["orphan"], agent_id="coder", background=True, context=tool_context)
             messages.append({"role": "assistant", "content": "spawned"})
             return
+        if prompt == "asker":
+            answer = await bus_tools.board_tools()[1].handler(question="which db?", context=tool_context)
+            messages.append({"role": "assistant", "content": f"asker got {answer.splitlines()[-1]}"})
+            return
+        if prompt == "boss":
+            # Its wait on the asker is cut short by the question; it answers
+            # it, then waits for the asker's result.
+            told = await subagents.task_async(tasks=["asker"], agent_id="coder", context=tool_context)
+            self.heard.append(f"boss: {told}")
+            asked = steer()
+            self.heard.append(f"boss: {asked['content']}")
+            handle = re.search(r"\[#\d+ ask (\S+) -> you", asked["content"])[1]
+            await subagents.task_async(action="send", handle=handle, message="postgres", context=tool_context)
+            waited = await subagents.task_async(action="wait", handle=_handle(told), context=tool_context)
+            messages.append({"role": "assistant", "content": f"boss saw {waited.splitlines()[-1]}"})
+            return
         messages.append({"role": "assistant", "content": f"working on {prompt}",
                          "tool_calls": [{"function": {"name": "shell", "arguments": '{"command": "just test"}'}}]})
         tool_context.turn_status.tool_begin(["shell"])
@@ -84,7 +107,7 @@ class Model:
             if inspect.isawaitable(sent):
                 sent = await sent
             if sent is not None:
-                self.heard.append(f"{prompt}: {sent['content']}")
+                self.heard.append(f"{prompt}: {_plain(sent['content'])}")
                 if "finish" in sent["content"]:
                     break
             await asyncio.sleep(0.01)
@@ -261,7 +284,7 @@ def test_invalid_or_unavailable_handles_cannot_mutate_the_default_task(main, act
     result = subagents.task(action=action, handle=handle, message="finish", context=main)
     assert result.startswith("ERROR")
     assert job.running() and worker.running()
-    assert not worker.paused and not worker.inbox
+    assert not worker.paused and not worker.waiting()
 
 def test_the_main_agent_sees_and_steers_the_whole_tree(main, loop_sup):
     loop = loop_sup
@@ -510,6 +533,20 @@ def test_cancel_waited_job_before_workers_bind(main, monkeypatch, cancel_parent)
 def _dispatch_task(context, **args):
     tool = next(tool for tool in subagents.tools() if tool.name == "task")
     return subagents.dispatch_fan_out_async(tool, args, context)
+
+
+def test_a_question_from_below_cuts_a_wait_short_and_its_answer_goes_back_down(main, loop_sup):
+    loop = loop_sup
+    job = _start(loop, main, ["boss"])
+    assert job.future.result(timeout=15) == "boss saw asker got postgres"
+    heard = main.model_stand_in.heard
+    # The boss's foreground task returned while its subagent still ran ...
+    assert "still running, now in the background" in heard[0]
+    # ... and the question came to it at its next tool boundary.
+    assert "ask" in heard[1] and "which db?" in heard[1] and 'task action="send"' in heard[1]
+    [boss] = job.workers
+    [asker] = boss.descendants()
+    assert asker.state == "done" and not asker.asking
 
 
 @pytest.mark.parametrize("async_dispatch", [False, True])

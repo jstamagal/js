@@ -1,0 +1,365 @@
+"""The agent board: every agent js runs has a seat on one bus, and each
+worker's board is what it and js post there while it works.
+
+The bus is the swarm's (`js.swarm`): a `Room` per tree of agents, a seat
+(`swarm.Agent`) per agent in it, one inbox per seat, every message a line of
+the room's log. Who sits where:
+
+- the main agent of a REPL or `-p` run has the seat `main` of a room of its
+  own under ``var/boards/`` (`open_main`); `js say` reaches it there;
+- each subagent, at any depth, has its task handle (``t1.2``) as its seat in
+  the room of the agent that started it, and reports to that agent's seat
+  (``Agent.up``);
+- a swarm agent has its name as its seat on the swarm's bus, and the subagents
+  it starts sit there as ``<name>.t1.2``.
+
+A worker's board opens with the exact brief it was given (`BRIEF`, logged and
+handed to nobody), then the model and effort it runs on (`START`, handed to
+its parent without waking it). Its posts (`post`), its questions (`ask`) and
+the lines js posts for it go to its parent's inbox: the parent reads them at
+its next tool call, or wakes to them when it is idle (`notes`, `wake_due`).
+js posts for it the commits and pushes it makes (`git_env`, `js.board_hook`),
+the files it changes outside its own folder (`js.board_watch`), both through
+what every program its tools start carries (`tool_env`), and each tool it
+loads that it did not start with (`Pickups`).
+
+Every room echoes its messages to one text log (`log_file`), which `js board`
+follows and the owner can `tail -f`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import contextlib
+import dataclasses
+import json
+import os
+import shlex
+import shutil
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from . import paths, swarm
+
+MAIN = "main"
+OWNER = "owner"
+SEAT_FILE = "seat.json"
+
+# What js posts for a worker, and what a worker posts itself.
+BRIEF = "brief"
+START = "start"
+POST = "post"
+ASK = "ask"
+GIT = "git"
+CHANGED = "changed"
+TOOL = "tool"
+# Kinds handed over at the next tool call or user message that do not wake an idle agent.
+QUIET = frozenset({START})
+
+
+def boards_dir() -> Path:
+    """Where the rooms of the main agents of live runs are."""
+    return paths.var_dir() / "boards"
+
+
+def log_file() -> Path:
+    """The one text log every room echoes its messages to: what `js board` follows."""
+    return paths.var_dir() / "log" / "board.log"
+
+
+def _room_id(cfg: Any) -> str:
+    session = getattr(cfg, "session_file", None)
+    if session is not None and Path(session) != Path(os.devnull):
+        name = Path(session).parent.name
+    else:
+        name = getattr(cfg, "agent_id", "") or "run"
+    name = "".join(c if c.isalnum() or c in "-_." else "-" for c in name.replace("/", "-")) or "run"
+    return f"{name}-{os.getpid()}"
+
+
+def open_main(context: Any, cfg: Any = None) -> swarm.Agent:
+    """Give ``context`` (a main agent's) the seat `MAIN` in a room of its own,
+    echoed to the board log. The room goes when the process ends."""
+    first = root = boards_dir() / _room_id(cfg if cfg is not None else getattr(context, "config", None))
+    n = 1
+    while root.exists():
+        n += 1
+        root = first.with_name(f"{first.name}-{n}")
+    room = swarm.Room(root)
+    log = log_file()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    room.set_echo(log)
+    seat = swarm.Agent(root / MAIN)
+    swarm._replace_text(root / MAIN / SEAT_FILE, json.dumps({
+        "pid": os.getpid(), "cwd": str(getattr(context, "cwd", "") or Path.cwd()), "started": time.time(),
+        "agent": getattr(cfg, "agent_id", "") if cfg is not None else ""}))
+    context.seat = seat
+    atexit.register(close, seat)
+    return seat
+
+
+def close(seat: swarm.Agent | None) -> None:
+    """End a main agent's seat and take its room away: the board log keeps what was said."""
+    if seat is None or seat.retired:
+        return
+    seat.retired = True
+    shutil.rmtree(seat.room.root, ignore_errors=True)
+
+
+def seat_of(context: Any) -> swarm.Agent:
+    """``context``'s seat; a context that has none (a run with no REPL or
+    `-p` around it) gets the seat `MAIN` of a room of its own."""
+    seat = getattr(context, "seat", None)
+    return seat if seat is not None else open_main(context)
+
+
+@dataclasses.dataclass
+class OwnerSeat:
+    """Where the operator's own launches (a window's agent) report: to the
+    owner, in the main agent's room, not to the main agent's model. Their
+    posts are on the board; nobody's inbox gets them."""
+
+    room: swarm.Room
+    name: str = OWNER
+    prefix: str = ""
+    up: str | None = None
+    retired: bool = False
+
+
+def join(parent: swarm.Agent | OwnerSeat, handle: str) -> swarm.Agent:
+    """A seat for the worker ``handle`` in its parent's room, reporting to the parent."""
+    seat = swarm.Agent(parent.room.root / f"{parent.prefix}{handle}")
+    seat.prefix, seat.up = parent.prefix, parent.name
+    return seat
+
+
+# Called once, with the room, when the first subagent of the process takes
+# its seat: a `-d` run prints how to follow the board.
+announce: Callable[[Path], None] | None = None
+
+
+def first_worker(seat: swarm.Agent) -> None:
+    global announce
+    said, announce = announce, None
+    if said is not None:
+        said(seat.room.root)
+
+
+def leave(seat: swarm.Agent | None) -> None:
+    """A worker's seat is given up when its run ends."""
+    if seat is None or seat.retired:
+        return
+    seat.retired = True
+    seat.room.leave(seat.name)
+
+
+def post(seat: swarm.Agent, body: str, kind: str = POST, *, deliver: bool = True) -> swarm.Msg | None:
+    """``body`` on ``seat``'s board, handed to the seat it reports to."""
+    if seat.up is None:
+        return None
+    # A parent that has ended has no inbox to drop it in: the board keeps it.
+    deliver = deliver and seat.up in seat.room.members()
+    return seat.room.send(seat.name, seat.up, body, kind, deliver=deliver)
+
+
+def opening(seat: swarm.Agent, brief: str, model: str, effort: str) -> None:
+    """A worker's board opens with its brief, then the model and effort it runs on."""
+    post(seat, brief, BRIEF, deliver=False)
+    post(seat, f"runs on {model}" + (f", effort {effort}" if effort else ""), START)
+
+
+def wake_due(seat: swarm.Agent | None) -> bool:
+    """Something waits in ``seat``'s inbox that wakes it."""
+    if seat is None or seat.retired:
+        return False
+    return any(m.kind not in QUIET for m in seat.inbox.peek(skip=swarm.RUNNER_KINDS))
+
+
+def _asks(msgs: list[swarm.Msg], seat: swarm.Agent, answer_with: str) -> str:
+    waiting = [m.sender for m in msgs if m.kind == ASK]
+    if not waiting:
+        return ""
+    names = ", ".join(dict.fromkeys(waiting))
+    up = f" or ask the agent above you ({seat.up}) when it is theirs to decide" if seat.up else \
+        " or put it to the owner when it is his to decide"
+    return (f"\n{names} {'is' if len(set(waiting)) == 1 else 'are'} waiting on your answer: "
+            f"reply with {answer_with}{up}.")
+
+
+def render(msgs: list[swarm.Msg], seat: swarm.Agent) -> str:
+    """Board messages as a <js-reminder>, with how to answer a question among them."""
+    answer = 'task action="send", handle="<its handle>", message="..."'
+    lines = swarm.render(msgs, seat.name).replace("--- messages ---", "").strip()
+    return f"<js-reminder>On the board for you:\n{lines}{_asks(msgs, seat, answer)}</js-reminder>"
+
+
+def notes(seat: swarm.Agent | None) -> list[str]:
+    """What waits in ``seat``'s inbox, taken, as one reminder; [] when nothing does."""
+    if seat is None or seat.retired:
+        return []
+    msgs = seat.inbox.drain(skip=swarm.RUNNER_KINDS)
+    return [render(msgs, seat)] if msgs else []
+
+
+async def ask(seat: swarm.Agent, question: str) -> list[swarm.Msg] | None:
+    """Put ``question`` to the seat ``seat`` reports to and wait, with no model
+    call, for an answer: a message from that seat or the owner, or a question
+    from below that needs this agent. None when the seat it asked is gone."""
+    post(seat, question, ASK)
+    while True:
+        waiting = seat.inbox.peek(skip=swarm.RUNNER_KINDS)
+        if any(m.sender in (seat.up, OWNER) or m.kind == ASK for m in waiting):
+            return seat.inbox.drain(skip=swarm.RUNNER_KINDS)
+        if seat.up != OWNER and seat.up not in seat.room.members():
+            return None
+        await asyncio.sleep(swarm.POLL_S)
+
+
+async def until_message(seat: swarm.Agent | None) -> list[swarm.Msg]:
+    """Wait for a message that should cut a wait on subagents short: a
+    question from below, or anything from above or from the owner. It stays in
+    the inbox."""
+    if seat is None:
+        await asyncio.Event().wait()
+    while True:
+        waiting = seat.inbox.peek(skip=swarm.RUNNER_KINDS)
+        cut = [m for m in waiting if m.kind == ASK or m.sender in (seat.up, OWNER)]
+        if cut:
+            return cut
+        await asyncio.sleep(swarm.POLL_S)
+
+
+# -- what js posts for a worker --------------------------------------------------
+
+def tool_env(seat: swarm.Agent | None) -> dict[str, str]:
+    """What the environment of every program a worker's tools start carries,
+    so that js posts for it: its commits and pushes (`git_env`), and the files
+    it changes (the board shim, `js.board_watch`). {} for an agent that
+    reports to no one."""
+    if seat is None or seat.up is None:
+        return {}
+    env = git_env(seat)
+    from . import board_watch, jail
+
+    # A jailed command cannot write outside its directory, and the jail hides the shim.
+    library = None if jail.active() is not None else board_watch.shim()
+    if library is not None:
+        env["JS_BOARD_WRITES"] = str(board_watch.log_of(seat))
+        env["LD_PRELOAD"] = " ".join(filter(None, (str(library), os.environ.get("LD_PRELOAD", ""))))
+        # A sanitizer-built program accepts a library loaded ahead of its runtime.
+        asan = os.environ.get("ASAN_OPTIONS", "")
+        env["ASAN_OPTIONS"] = ":".join(filter(None, (asan, "verify_asan_link_order=0")))
+    return env
+
+
+def git_env(seat: swarm.Agent) -> dict[str, str]:
+    """The environment that has git post a worker's commits and pushes to its
+    board (`js.board_hook`): two hooks from config, added to the repository's
+    own, which run whatever git is called from."""
+    python = shlex.quote(sys.executable)
+    ref = (f'case "$1" in committed) l=$(cat); case "$l" in *refs/heads/*|*refs/remotes/*) '
+           f"printf '%s\\n' \"$l\" | {python} -m js.board_hook ref >/dev/null 2>&1;; esac;; esac; :")
+    push = f'[ "$1" = "$2" ] && {python} -m js.board_hook push "$2" >/dev/null 2>&1; :'
+    try:
+        base = int(os.environ.get("GIT_CONFIG_COUNT", "0") or 0)
+    except ValueError:
+        base = 0
+    pairs = [("hook.jsboardref.event", "reference-transaction"), ("hook.jsboardref.command", ref),
+             ("hook.jsboardpush.event", "pre-push"), ("hook.jsboardpush.command", push)]
+    env = {"GIT_CONFIG_COUNT": str(base + len(pairs)), "JS_BOARD": str(seat.room.root),
+           "JS_BOARD_SEAT": seat.name, "JS_BOARD_TO": seat.up}
+    for n, (key, value) in enumerate(pairs, base):
+        env[f"GIT_CONFIG_KEY_{n}"], env[f"GIT_CONFIG_VALUE_{n}"] = key, value
+    return env
+
+
+class Pickups:
+    """Posts each tool a worker loads through tool discovery, once: a tool it
+    did not start with."""
+
+    def __init__(self, seat: swarm.Agent, messages: list[dict], discovery: str) -> None:
+        self.seat, self.messages, self.discovery = seat, messages, discovery
+        self.seen = 0
+        self.posted: set[str] = set()
+
+    def __call__(self) -> None:
+        messages = self.messages
+        results = {m.get("tool_call_id"): str(m.get("content") or "") for m in messages[self.seen:]
+                   if m.get("role") == "tool"}
+        loads: list[tuple[str, str]] = []
+        for message in messages[self.seen:]:
+            for call in message.get("tool_calls") or () if message.get("role") == "assistant" else ():
+                function = call.get("function") or {}
+                if function.get("name") != self.discovery:
+                    continue
+                try:
+                    load = str((json.loads(function.get("arguments") or "{}") or {}).get("load") or "")
+                except (ValueError, AttributeError):
+                    continue
+                if load:
+                    loads.append((load, call.get("id")))
+        self.seen = len(messages)
+        for load, call_id in loads:
+            if load in self.posted or results.get(call_id, "").lstrip().startswith("ERROR"):
+                continue
+            self.posted.add(load)
+            post(self.seat, f"picked up {load}, which it did not start with", TOOL)
+
+
+# -- the board log ---------------------------------------------------------------
+
+class Recent:
+    """The latest messages of one room's log by seat, read as the log grows:
+    what the agents pane shows under a worker."""
+
+    KEEP = 12
+
+    def __init__(self) -> None:
+        self.at: dict[Path, int] = {}
+        self.by_seat: dict[tuple[Path, str], list[swarm.Msg]] = {}
+
+    def of(self, seat: swarm.Agent | None) -> list[swarm.Msg]:
+        """``seat``'s board: what it posted and what was said to it, oldest first."""
+        if seat is None:
+            return []
+        root = seat.room.root
+        self._read(root, seat.room.log)
+        return list(self.by_seat.get((root, seat.name), ()))
+
+    def _read(self, root: Path, log: Path) -> None:
+        at = self.at.get(root, 0)
+        try:
+            with open(log, "rb") as f:
+                f.seek(at)
+                chunk = f.read()
+        except OSError:
+            return
+        end = chunk.rfind(b"\n") + 1
+        self.at[root] = at + end
+        for raw in chunk[:end].splitlines():
+            try:
+                msg = swarm.Msg.loads(raw.decode("utf-8", "replace"))
+            except (ValueError, KeyError):
+                continue
+            for name in {msg.sender, msg.to}:
+                kept = self.by_seat.setdefault((root, name), [])
+                kept.append(msg)
+                del kept[:-self.KEEP]
+
+
+def live_rooms() -> list[tuple[Path, dict]]:
+    """The rooms whose main agent's process is alive, newest first, with what its seat file says."""
+    found = []
+    with contextlib.suppress(OSError):
+        for root in boards_dir().iterdir():
+            try:
+                seat = json.loads((root / MAIN / SEAT_FILE).read_text(encoding="utf-8"))
+                os.kill(int(seat["pid"]), 0)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            found.append((root, seat))
+    return sorted(found, key=lambda item: float(item[1].get("started") or 0), reverse=True)

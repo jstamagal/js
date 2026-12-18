@@ -236,7 +236,8 @@ def test_a_subagent_resolves_its_profile_from_its_own_model(monkeypatch, tmp_pat
 
     assert "CHILD_OK" in task(["do the child work"], agent_id="worker", context=context)
     assert seen["model_id"] == "child-model"
-    assert {tool.name for tool in seen["tools"] or ()} == {"read"}
+    # Its own tools, and the post and ask every subagent has for its board.
+    assert {tool.name for tool in seen["tools"] or ()} == {"read", "post", "ask"}
 
 
 @pytest.mark.parametrize(("needle", "model", "hit"), [

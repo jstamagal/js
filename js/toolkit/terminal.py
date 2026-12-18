@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import jail, paranoid, paths
+from .. import board, jail, paranoid, paths
 from . import fs
 from .core import Tool, ToolContext
 from .descriptions import load_description
@@ -225,6 +225,8 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
         env = paranoid.tool_environment(context, context.shell_env_allow)
     elif not context.terminal_environment_inherit:
         env = {key: os.environ[key] for key in context.shell_env_allow if key in os.environ}
+    # A subagent's commits, pushes and file changes are posted to its board.
+    env.update(board.tool_env(getattr(context, "seat", None)))
     argv = jail.wrap([shell, "-c", command], context, cwd=workdir, env=env, extra_ro=(Path(shell),),
                      tty=True)
     recordings = paths.terminal_snapshots_dir(context.chat_dir)

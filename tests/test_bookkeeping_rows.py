@@ -183,7 +183,7 @@ def test_swarm_rows_count_records_with_multiline_text(tmp_path, name, noun):
     agent.room.claim("first line\nsecond line", agent.name)
     agent.room.post_cell(agent.name, "real task\n#999 [open] title continuation")
     ctx = _context()
-    ctx.swarm = agent
+    ctx.seat = agent
     tool = build_default_registry(()).by_name[name]
     result = call_tool(tool, {}, ctx)
 
