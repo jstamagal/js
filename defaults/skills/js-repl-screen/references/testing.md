@@ -100,7 +100,6 @@ session file, whether a row folds, whether the bar fits its width.
 just test-file tests/test_repl_harness.py
 uv run --extra test pytest -q tests/test_repl_harness.py tests/test_nonblocking_repl.py tests/test_screen_lifecycle.py
 just test-cli                 # -p mode + REPL harness
-just test-on vader            # the full suite, off yoda
 ```
 
 ## A real REPL in a pty

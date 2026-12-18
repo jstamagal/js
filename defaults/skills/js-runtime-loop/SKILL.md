@@ -242,7 +242,6 @@ just test-file tests/test_turn_resilience.py   # also: test_turn_settings, test_
                                                # test_turn_input_liveness, test_turn_output_cap_notice,
                                                # test_runtime_cluster_fixes/_repairs/_result_semantics,
                                                # test_loop_controller, test_loop_events, test_events
-just test-on vader                      # full suite, off the owner's machine
 ```
 
 `scripts/offline_turn.py` runs one real turn with a scripted model (it patches

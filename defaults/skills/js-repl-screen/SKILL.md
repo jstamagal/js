@@ -264,8 +264,7 @@ uv run --extra test pytest -q tests/test_repl_harness.py tests/test_nonblocking_
   tests/test_subagent_windows.py tests/test_paste_collapse.py
 ```
 
-These are fast (the first three files: 60 tests in about 3 s). The full suite
-goes to vader: `just test-on vader`. To drive the REPL in a test:
+These are fast (the first three files: 60 tests in about 3 s). To drive the REPL in a test:
 
 ```python
 from repl_driver import run_async

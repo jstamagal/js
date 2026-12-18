@@ -97,8 +97,7 @@ Say a tool needs `SHELL_FOO_MAX` and subagents should get it too.
 6. **Test** that a configured value is honoured (for example a store with
    `SHELL_FOO_MAX` set → `project(...)["shell_foo_max"]`, or a turn through
    `tests/turn_driver.run` whose tool sees it). Run
-   `just test-file tests/test_turn_settings.py`, `just lint`, then the suite
-   with `just test-on vader`.
+   `just test-file tests/test_turn_settings.py` and `just lint`.
 
 That is all it takes: `install` and `inherit` pick it up because they loop
 over the table. Do not add the field to Config or ToolContext by hand.

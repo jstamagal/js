@@ -11,8 +11,7 @@ exec ~/js/.venv/bin/js "$@"
 ```
 
 The project is an **editable** install in `~/js/.venv`, so the PATH `js`
-runs whatever `~/js` has checked out, the moment it is checked out. That is
-why `~/js` stays on main. The launcher execs `.venv/bin/js` (not `uv run`)
+runs whatever `~/js` has checked out, the moment it is checked out. The launcher execs `.venv/bin/js` (not `uv run`)
 so the model's shell commands do not inherit `VIRTUAL_ENV` and `.venv/bin`
 on PATH. It needs `uv` on PATH (`js launcher: uv not found on PATH`).
 
@@ -48,21 +47,13 @@ checkout or box gets it.
 
 ## Changing js
 
-1. Work in a worktree, never on `~/js`:
-   `git worktree add ~/.js/home/<agent>/js-<topic> -b <topic>`.
-2. Run the worktree's code with `just run …` **inside the worktree** (its own
-   `.venv`). The PATH `js` still runs `~/js`.
-3. Test against a throwaway home so `~/.js` is untouched:
+1. Run this checkout's code with `just run …` (its own `.venv`).
+2. Test against a throwaway home so `~/.js` is untouched:
    `just run --home /tmp/jsh -p "…"` or `JS_HOME=/tmp/jsh just run …`.
    Every start writes the home skeleton into the selected home.
    A model-free endpoint for checks: any OpenAI chat-completions SSE server,
    reached with `-u openai+http://fake@127.0.0.1:PORT/v1` (no key needed).
-4. `just lint` (ruff) before calling it clean; `just test-file tests/…`
-   locally; the full suite on another box: `just test-on vader`.
-5. Push, open a pull request, have another agent review, merge into main in
-   `~/js`, push main, then `just install` in `~/js` (it refuses a worktree,
-   because the launcher and wiki link would point at a tree that gets
-   deleted).
+3. `just lint` (ruff) before calling it clean; `just test-file tests/…`.
 
 Note: `-C` into a worktree under `~/.js` is refused by the stock
 `JAIL_HIDE` (`~/.js` is hidden). Jail a js run elsewhere, or override
@@ -72,7 +63,7 @@ Note: `-C` into a worktree under `~/.js` is refused by the stock
 
 `just --list` shows them all. The daily ones: `run`, `sync`, `lint`,
 `check` (lint + dependency freshness), `test` (offline suite, cached per tree
-state; `just test --force` reruns), `test-file FILE`, `test-on HOST`,
+state; `just test --force` reruns), `test-file FILE`,
 `test-live` (needs provider creds), focused suites `test-cli`,
 `test-runtime`, `test-tools`, `test-subagents`, `test-wiki`,
 `test-memory`, `test-vision`; `install`, `uninstall`, `upgrade`, `lock`,

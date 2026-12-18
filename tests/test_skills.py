@@ -344,7 +344,7 @@ def test_repl_assembly_supplies_the_skill_invocation_command(tmp_path, monkeypat
 
 # The built-in skills: the ones written in this repository about js itself.
 _JS_SKILLS = {
-    "js-agents-and-prompts", "js-models-and-providers", "js-repl-screen", "js-repo-orientation",
+    "js-agents-and-prompts", "js-models-and-providers", "js-repl-screen",
     "js-running-and-config", "js-runtime-loop", "js-sessions-and-history", "js-tools",
 }
 

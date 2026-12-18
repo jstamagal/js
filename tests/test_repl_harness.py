@@ -1056,5 +1056,5 @@ def test_bare_skill_command_lists_builtin_skills_without_a_turn(tmp_path, monkey
 
     out = capsys.readouterr().out
     assert turns == []
-    for name in ("js-tools", "js-runtime-loop", "js-repo-orientation"):
+    for name in ("js-tools", "js-runtime-loop", "js-repl-screen"):
         assert name in out

@@ -241,7 +241,7 @@ references/jail-and-home.md.
 - references/repl.md: line handling, every slash command, markdown
   commands, keys and editing.
 - references/install-and-dev.md: the launcher, `just install|run|sync`,
-  the worktree workflow, testing with a throwaway home and a fake endpoint.
+  changing js, testing with a throwaway home and a fake endpoint.
 - scripts/run_js.py: headless driver (CLI and importable).
 
 ## Source map
