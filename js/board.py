@@ -272,10 +272,10 @@ def git_env(seat: swarm.Agent) -> dict[str, str]:
     whatever git is called from."""
     python = shlex.quote(sys.executable)
     ref = (f'case "$1" in committed) l=$(cat); case "$l" in *refs/heads/*|*refs/remotes/*) '
-           f"printf '%s\\n' \"$l\" | {python} -m js.board_hook ref >/dev/null 2>&1;; esac;; esac; :")
-    push = f'[ "$1" = "$2" ] && {python} -m js.board_hook push "$2" >/dev/null 2>&1; :'
+           f"printf '%s\\n' \"$l\" | {python} -P -m js.board_hook ref >/dev/null 2>&1;; esac;; esac; :")
+    push = f'[ "$1" = "$2" ] && {python} -P -m js.board_hook push "$2" >/dev/null 2>&1; :'
     # A new working tree (`git worktree add`, `git clone`) checks out from no commit.
-    own = f'[ "$1" = {"0" * 40} ] && {python} -m js.board_hook own </dev/null >/dev/null 2>&1; :'
+    own = f'[ "$1" = {"0" * 40} ] && {python} -P -m js.board_hook own </dev/null >/dev/null 2>&1; :'
     try:
         base = int(os.environ.get("GIT_CONFIG_COUNT", "0") or 0)
     except ValueError:
