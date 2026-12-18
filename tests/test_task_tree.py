@@ -17,6 +17,7 @@ import weakref
 from pathlib import Path
 
 import pytest
+from task_results import without_digest
 
 from js import runtime, supervisor, usage
 from js.tool_errors import ToolErrorTracker
@@ -96,7 +97,7 @@ class Model:
             handle = re.search(r"\[#\d+ ask (\S+) -> you", asked["content"])[1]
             await subagents.task_async(action="send", handle=handle, message="postgres", context=tool_context)
             waited = await subagents.task_async(action="wait", handle=_handle(told), context=tool_context)
-            messages.append({"role": "assistant", "content": f"boss saw {waited.splitlines()[-1]}"})
+            messages.append({"role": "assistant", "content": f"boss saw {without_digest(waited).splitlines()[-1]}"})
             return
         messages.append({"role": "assistant", "content": f"working on {prompt}",
                          "tool_calls": [{"function": {"name": "shell", "arguments": '{"command": "just test"}'}}]})
@@ -538,7 +539,7 @@ def _dispatch_task(context, **args):
 def test_a_question_from_below_cuts_a_wait_short_and_its_answer_goes_back_down(main, loop_sup):
     loop = loop_sup
     job = _start(loop, main, ["boss"])
-    assert job.future.result(timeout=15) == "boss saw asker got postgres"
+    assert without_digest(job.future.result(timeout=15)) == "boss saw asker got postgres"
     heard = main.model_stand_in.heard
     # The boss's foreground task returned while its subagent still ran ...
     assert "still running, now in the background" in heard[0]

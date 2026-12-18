@@ -27,7 +27,15 @@ saw it until it was over. The board makes every worker visible while it works.
    it or steer it.
 10. Swarm agents use the same board: one board for task workers and swarm
     agents, the first step toward them being one kind of agent.
-11. In `js -p` the main agent has a board seat too: `js say "add X"` from
+11. Only what needs the parent is handed to it: the worker's `post` and
+    `ask`, a push, a change to a file outside its own places, and its result.
+    Everything else (brief, start, tools picked up, commits and other git
+    lines, changes in its own places) is telemetry: on the board log, in
+    `js board` and the agents pane, never in the parent's context, so a
+    worker's setup wakes no one. Its own places survive a resume, and take in
+    the worktree or repository it works in. Its result ends with a digest of
+    its telemetry: model and effort, commits, foreign writes, tools picked up.
+12. In `js -p` the main agent has a board seat too: `js say "add X"` from
     another terminal reaches it (or `js say t1.2 "..."` a worker) at its next
     tool call, or wakes it while it waits on subagents. No ^C, nothing killed.
 

@@ -24,6 +24,14 @@ def _tree(tmp_path):
     return main, board.join(main, "t1.1")
 
 
+def _logged(main, worker, kind: str | None = None):
+    """What ``worker`` posted, delivered or not: its board as the room's log has it."""
+    from js import swarm
+
+    msgs = [swarm.Msg.loads(line) for line in main.room.log.read_text().splitlines()]
+    return [m for m in msgs if m.sender == worker.name and (kind is None or m.kind == kind)]
+
+
 def _until(check, what: str, timeout: float = 10):
     deadline = time.monotonic() + timeout
     while not (found := check()):
@@ -38,12 +46,13 @@ def test_a_board_opens_with_the_brief_and_its_posts_reach_the_parent(tmp_path):
     log = board.log_file().read_text()
     assert f"{main.room.root.name} t1.1 -> main brief: the exact brief\n    its second line\n" in log
     assert "t1.1 -> main start: runs on cpa/model, effort high" in log
-    # The start line rides along with what comes next; alone it wakes no one.
+    # The brief and the start line are for the board alone: they wake no one
+    # and never reach the parent's context.
     assert not board.wake_due(main)
     board.post(worker, "found the cause")
     assert board.wake_due(main)
     [note] = board.notes(main)
-    assert "runs on cpa/model" in note and "found the cause" in note and "exact brief" not in note
+    assert "found the cause" in note and "runs on cpa/model" not in note and "exact brief" not in note
     assert board.notes(main) == []
 
 
@@ -99,13 +108,17 @@ def test_git_posts_a_workers_commits_and_pushes_from_any_command(tmp_path):
     subprocess.run([sys.executable, "-c", "import subprocess; subprocess.run(['git', '-c', 'user.name=t', '-c', "
                     "'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'from python'], check=True)"],
                    cwd=repo, env=env, check=True)
-    said = "\n".join(m.body for m in main.inbox.drain())
+    said = "\n".join(m.body for m in _logged(main, worker, board.GIT))
     assert '"first change" on main in' in said and "committed" in said
     assert "pushed" in said and "to origin/main" in said
     assert '"from python"' in said
+    # Only the push is handed to the parent; the commits are for the board alone.
+    [push] = main.inbox.drain()
+    assert push.body.startswith("pushed ") and "to origin/main" in push.body
     # The owner's own git, without the worker's environment, posts nothing.
     _git(repo, "commit", "-q", "--allow-empty", "-m", "owner's")
     assert main.inbox.drain() == []
+    assert "owner's" not in "\n".join(m.body for m in _logged(main, worker))
 
 
 def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_path):
@@ -139,10 +152,14 @@ def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_pa
         shutil.rmtree(scratch.parent, ignore_errors=True)
     assert msg.kind == board.CHANGED and msg.sender == "t1.1"
     lines = msg.body.splitlines()
-    assert lines[0].startswith("5 changes outside its folder, first: ")
+    assert lines[0].startswith("4 changes outside its folder, first: ")
     assert sorted(lines[1:]) == sorted([
         "wrote ~/outside/deep/agent.yaml", "wrote ~/outside/notes.md", "removed ~/outside/gone.txt",
-        "made ~/outside/new/", "wrote ~/outside/made.txt"])
+        "wrote ~/outside/made.txt"])
+    # What it made and what it wrote in its own folder are for the board alone.
+    [mine] = [m for m in _logged(main, worker, board.CHANGED) if m.seq != msg.seq]
+    assert sorted(mine.body.splitlines()[1:]) == ["made ~/outside/new/", "wrote ~/own/mine.txt"]
+    assert main.inbox.drain() == []
 
 
 def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
@@ -158,6 +175,108 @@ def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
     finally:
         board_watch.unwatch(worker)
     assert msg.body == "outside its folder: wrote ~/elsewhere.txt"
+
+
+def _worker_runs(worker, context, script: str) -> None:
+    """``script`` as ``worker``'s shell command, from watch to the end of its run."""
+    board_watch.watch(worker, context)
+    try:
+        env = {**os.environ, **board.tool_env(worker)}
+        assert "LD_PRELOAD" in env, "the shim was built"
+        subprocess.run(["bash", "-c", script], cwd=context.cwd, env=env, check=True, capture_output=True)
+    finally:
+        board_watch.unwatch(worker)
+
+
+def _chat_context(cwd: Path, session: Path, seat) -> ToolContext:
+    from types import SimpleNamespace
+
+    context = ToolContext(cwd=cwd)
+    context.config = SimpleNamespace(session_file=str(session), agent_id="subagents/coder")
+    context.seat = seat
+    return context
+
+
+def test_a_resumed_worker_keeps_the_folder_its_earlier_run_made(tmp_path):
+    main, worker = _tree(tmp_path)
+    session = tmp_path / "chat" / "session.jsonl"
+    session.parent.mkdir()
+    (tmp_path / "foreign.txt").write_text("the owner's\n")
+    # Its first run, working from the home directory, makes a folder of its own.
+    _worker_runs(worker, _chat_context(tmp_path, session, worker), "mkdir ~/proj && echo one > ~/proj/a.txt")
+    main.inbox.drain()
+    # The resumed chat is another run, on a seat of its own: its writes in that
+    # folder, build output included, are still its own; the owner's file is not.
+    again = board.join(main, "t2.1")
+    _worker_runs(again, _chat_context(tmp_path, session, again),
+                 "echo two > ~/proj/b.txt && mkdir -p ~/proj/pkg.egg-info/sub && echo x > ~/proj/pkg.egg-info/PKG-INFO"
+                 " && echo mine > ~/foreign.txt")
+    [msg] = main.inbox.drain()
+    assert msg.body == "outside its folder: wrote ~/foreign.txt"
+    [mine] = [m for m in _logged(main, again, board.CHANGED) if m.seq != msg.seq]
+    assert sorted(mine.body.splitlines()[1:]) == ["made ~/proj/pkg.egg-info/", "wrote ~/proj/b.txt"]
+
+
+def test_a_workers_git_repository_and_the_worktrees_it_adds_are_its_own(tmp_path):
+    main, worker = _tree(tmp_path)
+    session = tmp_path / "chat" / "session.jsonl"
+    session.parent.mkdir()
+    repo, other = tmp_path / "repo", tmp_path / "other"
+    for each in (repo, other):
+        _git(tmp_path, "init", "-q", "-b", "main", str(each))
+        (each / "README").write_text("a\n")
+        _git(each, "add", "README")
+        _git(each, "commit", "-q", "-m", "first")
+    (repo / "sub").mkdir()
+    # A worktree into a folder that was there already: git makes no directory for it.
+    (tmp_path / "wt").mkdir()
+    context = _chat_context(repo / "sub", session, worker)
+    _worker_runs(worker, context, "mkdir -p ../pkg.egg-info && echo x > ../pkg.egg-info/PKG-INFO && echo b >> ../README"
+                                  " && git -c user.name=t -c user.email=t@t worktree add -q -b wt ~/wt"
+                                  " && mkdir ~/wt/results && echo r > ~/wt/results/r.txt && echo c > ~/wt/README"
+                                  " && echo d > ~/other/README")
+    [msg] = main.inbox.drain()
+    assert msg.body == "outside its folder: wrote ~/other/README"
+    assert (session.parent / "own-folders").read_text() == f"{tmp_path / 'wt'}\n"
+    # A later run of the chat, from the home directory, still has the worktree.
+    again = board.join(main, "t2.1")
+    _worker_runs(again, _chat_context(tmp_path, session, again), "echo e > ~/wt/README && echo f > ~/repo/README")
+    [msg] = main.inbox.drain()
+    assert msg.body == "outside its folder: wrote ~/repo/README"
+
+
+def test_a_folder_a_worker_makes_in_js_configuration_stays_the_owners(tmp_path):
+    from js import paths
+
+    main, worker = _tree(tmp_path)
+    agents = paths.home() / "agents"
+    agents.mkdir(parents=True, exist_ok=True)
+    _worker_runs(worker, _chat_context(tmp_path, tmp_path / "chat" / "session.jsonl", worker),
+                 f"mkdir {agents / 'new'} && echo x > {agents / 'new' / 'agent.yaml'}")
+    [msg] = main.inbox.drain()
+    assert msg.body == f"outside its folder: made {str(agents / 'new').replace(str(tmp_path), '~')}/"
+
+
+def test_a_workers_result_carries_a_digest_of_its_board(tmp_path):
+    main, worker = _tree(tmp_path)
+    board.opening(worker, "the brief", "cpa/model", "high")
+    board.post(worker, 'committed 1234abcd "fix" on wt in ~/wt', board.GIT, deliver=False)
+    board.post(worker, "3 changes in its own places, first: wrote ~/wt/a\nwrote ~/wt/a\nwrote ~/wt/b\nmade ~/wt/c/",
+               board.CHANGED, deliver=False)
+    board.post(worker, "outside its folder: wrote ~/.bashrc", board.CHANGED)
+    lines = [f"wrote ~/x{n}" for n in range(8)]
+    board.post(worker, "\n".join([f"10 changes outside its folder, first: {lines[0]}", *lines, "and 2 more"]),
+               board.CHANGED)
+    board.post(worker, "picked up native:browser_probe, which it did not start with", board.TOOL, deliver=False)
+    board.post(board.join(main, "t1.2"), "outside its folder: wrote ~/not-this-one", board.CHANGED)
+    assert board.digest(worker) == "\n".join([
+        "t1.1's board: ran on cpa/model, effort high.",
+        "git:",
+        '  committed 1234abcd "fix" on wt in ~/wt',
+        "changed outside its folder:",
+        "  wrote ~/.bashrc", *[f"  {line}" for line in lines[:5]], "  and 5 more",
+        "picked up: native:browser_probe"])
+    assert board.digest(board.join(main, "t9.9")) == ""
 
 
 def test_js_say_reaches_the_main_agent_or_a_worker_of_the_newest_run(tmp_path, capsys):
@@ -201,7 +320,9 @@ def test_a_tool_a_worker_loads_that_it_did_not_start_with_is_posted_once(tmp_pat
     pickups()
     loads("c", "native:browser_probe", "loaded")
     pickups()
-    [msg] = main.inbox.drain()
+    # For the board alone, once.
+    assert main.inbox.drain() == []
+    [msg] = _logged(main, worker)
     assert (msg.kind, msg.body) == ("tool", "picked up native:browser_probe, which it did not start with")
 
 
