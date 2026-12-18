@@ -7,13 +7,16 @@ import base64
 import fnmatch
 import hashlib
 import inspect
+import os
 import re
+import shutil
 import urllib.parse
 import uuid
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
-from .. import settings as _settings, snippets
+from .. import jail, paranoid, settings as _settings, snippets
 from ..mcp_config import MCPConfiguration, MCPServer
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
 from ..toolkit.descriptions import load_description
@@ -30,11 +33,44 @@ def normalize_tool_name(name: str) -> str:
     return _NAME_RE.sub("_", str(name).strip().lower().replace("-", "_")).strip("_")
 
 
-def transport_factory(server: MCPServer, *, timeout: float = 10.0):
-    """Build a fresh transport factory without leaking configured secrets."""
+def jailed_launch(context: Any) -> Callable[[list[str], dict[str, str]], tuple[list[str], dict[str, str], str | None]]:
+    """How a stdio server of a turn on ``context`` (a ToolContext, or None)
+    starts. Outside `js -C` it runs as configured with all of js's
+    environment. Under `js -C` it runs in the jail every other tool's
+    process runs in (`jail.wrap`): its working directory is the context's,
+    its environment is what a jailed command gets (all of js's, or with
+    PARANOID_MODE on the names in SHELL_ENV_KEEP; then `JAIL_ENV`), and its
+    executable and that file's directory are bound back read-only. The
+    configured `env` values come last either way."""
+    def launch(argv: list[str], configured: dict[str, str]) -> tuple[list[str], dict[str, str], str | None]:
+        active = jail.active()
+        if active is None:
+            return argv, {**os.environ, **configured}, None
+        env = paranoid.tool_environment(context, tuple(getattr(context, "shell_env_allow", ()) or ()))
+        jail.apply_environment_map(env, context)
+        env.update(configured)
+        command = Path(shutil.which(argv[0], path=env.get("PATH") or os.environ.get("PATH")) or argv[0])
+        cwd = Path(getattr(context, "cwd", None) or active.root)
+        wrapped = jail.wrap([str(command), *argv[1:]], context, cwd=cwd, env=env,
+                            extra_ro=(command.parent, command), map_env=False)
+        return wrapped, env, str(cwd)
+    return launch
+
+
+def jail_key(context: Any) -> tuple:
+    """What a server started for ``context`` was started under: the jail's
+    DIR and the settings that shape it (`jail.shape`); () outside a jail."""
+    active = jail.active()
+    return () if active is None else (str(active.root), jail.shape(context))
+
+
+def transport_factory(server: MCPServer, *, timeout: float = 10.0, context: Callable[[], Any] | None = None):
+    """Build a fresh transport factory without leaking configured secrets.
+    ``context`` gives the ToolContext a stdio server starts for (`jailed_launch`)."""
     if server.transport == "stdio":
         return lambda: StdioTransport(
-            server.command or "", server.args, env=server.env, name=server.name
+            server.command or "", server.args, env=server.env, name=server.name,
+            launch=jailed_launch(context() if context is not None else None),
         )
     return lambda: StreamableHTTPTransport(
         server.url or "", headers=server.headers, name=server.name, timeout=timeout
@@ -188,6 +224,8 @@ def _redact_text(value: str, secrets: tuple[str, ...]) -> str:
 
 
 MAX_PUBLIC_TOOL_NAME = 64
+# How the line for a server that is off under `js -C` starts.
+_OFF = "off in this jailed run"
 
 
 def _bounded_public_name(server: str, component: str) -> str:
@@ -339,8 +377,13 @@ class MCPHost:
         self.telemetry = telemetry
         self.event_sink = event_sink
         self.channel_sink: Callable[[str, dict[str, Any]], Any] | None = None
+        # The ToolContext of the turn the host works for, whose jail settings
+        # its stdio servers start under (`jailed_launch`); the turn sets it.
+        self.tool_context: Any = None
         self.request_timeout = float(request_timeout)
         self.clients: dict[str, MCPClient] = {}
+        # What each connected server was started under (`jail_key`).
+        self._started_under: dict[str, tuple] = {}
         self.remote_tools: dict[str, tuple[str, str, dict[str, Any]]] = {}
         self._server_tools: dict[str, dict[str, tuple[str, str, dict[str, Any]]]] = {}
         # Each server's last error, redacted.
@@ -427,7 +470,7 @@ class MCPHost:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self._record_server_error(server, exc)
+                self._record_server_error(server, exc, starting=True)
         await self.refresh()
         entries = list(self.initial_catalog())
         for server_name, message in self._server_errors.items():
@@ -440,7 +483,7 @@ class MCPHost:
             entries.append(CatalogEntry(
                 f"mcp:server-error:{server.normalized_name}",
                 server.name,
-                f'MCP server error: {message}'[:240],
+                (message if message.startswith(_OFF) else f'MCP server error: {message}')[:240],
                 "mcp",
                 server.name,
                 loadable=False,
@@ -484,10 +527,17 @@ class MCPHost:
             result.append(entry)
         return tuple(ranked_entries(result, " ".join(sorted(terms))) if rank else result)
 
-    def _record_server_error(self, server: MCPServer, exc: Exception) -> None:
+    def _record_server_error(self, server: MCPServer, exc: Exception, *, starting: bool = False) -> None:
+        """Keep ``exc`` as ``server``'s last error. One that did not start
+        (``starting``) in a jailed run is off in that run, said in one line."""
         if self._closed:
             return
         raw = str(exc).strip() or type(exc).__name__
+        active = jail.active()
+        if starting and active is not None and not raw.startswith(_OFF):
+            why = " ".join(next((line for line in reversed(raw.splitlines()) if line.strip()), raw).split())
+            raw = (f"{_OFF} (js -C {active.root}): it does not start inside the jail, where JAIL_BIND "
+                   f"adds the paths it needs. It said: {why}")
         message = _redact_text(raw, self._secrets(server))
         self._server_errors[server.name] = message
         self._event("mcp_server_error", server=server.name, error=message)
@@ -500,8 +550,25 @@ class MCPHost:
         if self._closed:
             raise MCPClientError("MCP host is closed")
 
+    def _jail_refusal(self, server: MCPServer) -> str | None:
+        """Why ``server`` is off in a jailed run, or None: js starts a stdio
+        server inside the jail, and cannot put an HTTP server there."""
+        active = jail.active()
+        if active is None or server.transport == "stdio":
+            return None
+        return f"{_OFF} (js -C {active.root}): it is an HTTP server, which runs outside the jail"
+
     async def _ensure_server(self, server: MCPServer) -> MCPClient:
         self._require_open()
+        refusal = self._jail_refusal(server)
+        if refusal is not None:
+            await self._drop_server(server.name)
+            raise MCPClientError(refusal)
+        under = jail_key(self.tool_context)
+        if self._started_under.get(server.name, under) != under:
+            # Started outside this jail, or under other jail settings: it
+            # serves nothing more, and starts again under these.
+            await self._drop_server(server.name)
         client = self.clients.get(server.name)
         if client is not None:
             if not client.initialized:
@@ -534,7 +601,7 @@ class MCPHost:
                     await result
 
         client = self._client_factory(
-            transport_factory(server, timeout=self.request_timeout),
+            transport_factory(server, timeout=self.request_timeout, context=lambda: self.tool_context),
             on_tools_changed=lambda _params: changed("tools"),
             on_resources_changed=lambda _params: changed("resources"),
             on_prompts_changed=lambda _params: changed("prompts"),
@@ -548,11 +615,23 @@ class MCPHost:
             redactor=(lambda text: _redact_text(text, secrets())),
         )
         self.clients[server.name] = client
+        self._started_under[server.name] = under
         await client.initialize(timeout=self.request_timeout)
         await self._close_if_closed(client)
         self._forget_server_error(server.name)
         self._mark_metadata_dirty(server, client)
         return client
+
+    async def _drop_server(self, name: str) -> None:
+        """Close ``name``'s client and forget its tools."""
+        client = self.clients.pop(name, None)
+        self._started_under.pop(name, None)
+        self._dirty.pop(name, None)
+        if self._server_tools.pop(name, None) is not None:
+            self._server_collisions.pop(name, None)
+            self._regroup_tools()
+        if client is not None:
+            await client.close()
 
     async def _close_if_closed(self, client: MCPClient) -> None:
         """Close ``client`` and raise when the host closed while it connected."""
@@ -812,9 +891,11 @@ class MCPHost:
                 current = self.remote_tools.get(name)
                 if self._closed or current is None or not self.config.allows_tool(name):
                     return ToolResult.text(f'ERROR: MCP tool {name!r} is no longer available', is_error=True)
-                client = self.clients[current[0]]
                 server_config = next(item for item in self.config.servers if item.name == current[0])
                 try:
+                    # The server as this turn's jail has it: one started under
+                    # another is started again first.
+                    client = await self._ensure_server(server_config)
                     result = await client.call_tool(
                         current[1], kwargs, progress_token=f"js-{uuid.uuid4().hex}",
                         timeout=self.request_timeout,
@@ -846,7 +927,8 @@ class MCPHost:
 
     def _server(self, server: str) -> MCPClient:
         self._require_open()
-        if server not in self.clients:
+        under = jail_key(self.tool_context)
+        if server not in self.clients or self._started_under.get(server, under) != under:
             raise ValueError(f'MCP server {server!r} is not initialized')
         return self.clients[server]
 
@@ -917,6 +999,7 @@ class MCPHost:
             return
         self._closed = True
         clients, self.clients = list(self.clients.values()), {}
+        self._started_under.clear()
         self.remote_tools.clear()
         self._server_tools.clear()
         self._server_errors.clear()

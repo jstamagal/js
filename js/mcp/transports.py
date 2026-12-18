@@ -19,6 +19,10 @@ from typing import Any
 from .types import LATEST_PROTOCOL_VERSION
 
 Redactor = Callable[[str], str]
+# Takes a server's command line and its configured environment values and
+# returns the command line to run, the whole environment it gets and its
+# working directory (None is the caller's).
+Launch = Callable[[list[str], dict[str, str]], tuple[list[str], dict[str, str], str | None]]
 
 
 class StreamableHTTPTransportError(ConnectionError):
@@ -106,8 +110,9 @@ def _keep_tail(buffer: bytearray, data: bytes) -> None:
 class StdioTransport:
     """Newline-delimited JSON-RPC over a directly spawned child process.
 
-    The child inherits the current environment, with configured values overlaid.
-    Its stderr is drained; the last few KiB are kept, redacted, and put in the
+    The child inherits the current environment, with configured values overlaid;
+    ``launch`` (`Launch`) decides instead what runs and with which environment,
+    which is how the host puts a server in the `js -C` jail. Its stderr is drained; the last few KiB are kept, redacted, and put in the
     error the agent sees when the server fails, so a crash says why. Lines on
     stdout that are not JSON-RPC (banners, log lines) are skipped and kept the
     same way instead of killing the connection.
@@ -123,9 +128,11 @@ class StdioTransport:
         redactor: Redactor | None = None,
         close_timeout: float = 1.0,
         terminate_timeout: float = 1.0,
+        launch: Launch | None = None,
     ) -> None:
         if not isinstance(command, str) or not command:
             raise ValueError("MCP stdio command must be a non-empty string")
+        self._launch = launch
         self._command = command
         self._args = tuple(str(arg) for arg in args)
         self._configured_env = {str(key): str(value) for key, value in (env or {}).items()}
@@ -155,16 +162,20 @@ class StdioTransport:
                 raise StdioTransportError(self._diagnostic("is closed"))
             if self._process is not None:
                 return self
-            child_env = os.environ.copy()
-            child_env.update(self._configured_env)
+            argv, cwd = [self._command, *self._args], None
+            if self._launch is None:
+                child_env = os.environ.copy()
+                child_env.update(self._configured_env)
+            else:
+                argv, child_env, cwd = self._launch(argv, dict(self._configured_env))
             try:
                 process = await asyncio.create_subprocess_exec(
-                    self._command,
-                    *self._args,
+                    *argv,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     env=child_env,
+                    cwd=cwd,
                     start_new_session=True,
                 )
             except asyncio.CancelledError:

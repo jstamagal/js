@@ -710,6 +710,8 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         if mcp_host is not None:
             mcp_host.telemetry = telemetry
             mcp_host.event_sink = events.emit
+            # Its servers start under this turn's jail settings.
+            mcp_host.tool_context = active_context
         events.start(len(messages))
 
         # TRACE holds for the whole turn: whether it draws its exchanges at all.
