@@ -29,7 +29,6 @@ from .file_bytes import (
     read_regular_bytes,
 )
 from .presentation import Presentation
-from .reads import require_read
 from .sanitize import int_or_default
 
 EDIT_MODES = ("replace", "insert", "delete")
@@ -251,8 +250,9 @@ def notebook_edit(
     except OSError as exc:
         return f"ERROR: {exc}"
     current_hash = hash_bytes(data)
-    guard = require_read(context, target, f"{mode} a cell of it", content_hash=current_hash)
-    if context.notebook_require_read and guard:
+    # NOTEBOOK_REQUIRE_READ gates a cell edit whatever FILE_REQUIRE_READ says.
+    if context.notebook_require_read and (
+            guard := context.reads.require(target, f"{mode} a cell of it", content_hash=current_hash)):
         return guard
     try:
         notebook = _load(data)

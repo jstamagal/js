@@ -303,6 +303,7 @@ def test_edits_in_a_row_need_one_read(nb):
 
 def test_a_notebook_view_read_does_not_authorize_a_raw_patch(nb):
     path, context = nb
+    context.file_require_read = True
     tool("read", context, file_path=str(path))
 
     result = tool("patch", context, file_path=str(path), old_string='"nbformat": 4', new_string='"nbformat": 5')
