@@ -142,7 +142,7 @@ def test_byte_range_reads_past_the_file_size_cap(tmp_path):
 def test_lines_a_byte_range_shows_whole_count_as_read(tmp_path):
     target = tmp_path / "f.txt"
     target.write_text("aaa\nbbb\nccc\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
 
     fs.fs_read(file_path=str(target), range={"start_byte": 4, "end_byte": 8}, context=context)
     unseen = patch.patch(file_path=str(target), old_string="ccc", new_string="CCC", context=context)

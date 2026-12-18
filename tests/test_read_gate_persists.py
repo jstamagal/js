@@ -8,7 +8,7 @@ from js.toolkit.core import ToolContext
 
 
 def _context(tmp_path, session):
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     context.configure_snapshot_store(session)
     return context
 

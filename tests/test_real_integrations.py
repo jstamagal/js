@@ -39,7 +39,7 @@ def _require_provider() -> None:
 
 
 def test_toolkit_exercises_grounded_file_lifecycle_and_search(tmp_path):
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     target = tmp_path / "code.py"
     target.write_text("class TaskRunner:\n    def run_task(self):\n        return 'old'\n", encoding="utf-8")
 

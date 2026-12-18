@@ -130,7 +130,7 @@ def test_a_fuzzy_edit_that_changes_nothing_is_refused(tmp_path):
 def test_a_fuzzy_match_still_needs_its_lines_read(tmp_path):
     target = tmp_path / "f.txt"
     target.write_bytes("".join(f"line {n}\n" for n in range(1, 11)).encode() + "say “hi”\n".encode())
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read("f.txt", start_line=1, end_line=5, context=context)
 
     refused = patch.patch(file_path="f.txt", old_string='say "hi"', new_string='say "bye"', context=context)

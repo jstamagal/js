@@ -12,7 +12,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from turn_driver import Turn, run as run_turn
+from turn_driver import Turn, config, run as run_turn
 
 from js import settings
 from js.toolkit import ToolContext
@@ -97,6 +97,7 @@ def test_a_cell_cannot_patch_a_file_nobody_read(ctx):
         "except tools.ToolError as exc:\n"
         "    print('REFUSED', exc)\n",
         ctx,
+        cfg=config(ctx.cwd.parent, file_require_read=True),
     )
 
     assert "REFUSED ERROR" in result
