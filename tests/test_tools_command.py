@@ -159,6 +159,27 @@ def test_plus_star_adds_every_tool_and_names_each(chat):
     assert set(chat.sent_tools()[0]) == {"shell", "read", "fs_search", "tool_discovery"} | added
 
 
+def test_a_tool_that_cannot_run_at_send_time_is_never_claimed(chat, monkeypatch):
+    # An earlier turn left a search key on the shared context; this turn's
+    # settings have none, so the turn will not send serper_search.
+    monkeypatch.setattr(runtime.T.STOCK_CONTEXT, "serper_api_key", "stale-key")
+
+    said = chat.run("/tools session +serper_search")
+
+    assert names_of(said, msgs.TOOLS_ADDED) == set()
+    assert [fields for message, fields in said if message is msgs.TOOLS_CANNOT_RUN] == [{"name": "serper_search"}]
+    assert chat.state.pending_notes == []
+    assert "serper_search" not in chat.sent_tools()[0]
+
+    said = chat.run("/tools session +*")
+
+    assert "serper_search" not in names_of(said, msgs.TOOLS_ADDED)
+    [note] = chat.state.pending_notes
+    sent = chat.sent_tools()[0]
+    assert note_parts(note)["Tools now"] == set(sent)
+    assert chat.run_line_tools()[0] == len(sent)
+
+
 def test_an_unknown_name_is_named_and_changes_nothing(chat):
     said = chat.run("/tools session +no_such_tool -read")
 

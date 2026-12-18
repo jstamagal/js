@@ -3,6 +3,7 @@ system prompt, tools and skills a turn carries."""
 
 from __future__ import annotations
 
+import copy
 import fnmatch
 import json
 import shutil
@@ -24,6 +25,7 @@ from . import (
     snippets,
     supervisor,
     tool_calls,
+    turn_settings,
 )
 from .config import Config
 from .repl_state import Command, ReplState
@@ -60,7 +62,11 @@ def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, Surfa
     restored; an MCP tool counts once the host knows it. Also the journal it
     was restored from, and every tool js has."""
     turn_cfg = state.config_for_turn(cfg)
-    context = runtime.T.STOCK_CONTEXT
+    # What can run is judged as the turn judges it: on the turn's settings
+    # (a keyed search tool by its API key, MODEL_POLICY), not on what the
+    # last turn left on the shared context.
+    context = copy.copy(runtime.T.STOCK_CONTEXT)
+    turn_settings.install(context, turn_cfg)
     full = run_assembly.registry_for(turn_cfg)
     base = state.tool_registry if state.tool_registry is not None else full.select(state.tool_selectors, warn=False)
     base = base.with_public_aliases(tool_calls.resolve_alias_profile(
