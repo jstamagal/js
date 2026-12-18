@@ -1,9 +1,11 @@
-"""`/tools` changes the model's tools for the rest of a chat: `session +NAME
--NAME` (globs) adds any tool js has and removes any it has, `reset` returns
-to the agent's own set, `show` prints what the model is sent for a tool and
-`edit` edits a tool's description in the home's copy. A change reaches the
-next model call, is journaled in the session file so a resumed chat keeps
-it, and is told to the model once at its next user message."""
+"""`/tools` changes the model's tools for the rest of a chat: `session
+ENTRY...` takes the tool policy's entries (NAME, NAME:lazy, NAME:ban, globs,
+tag:NAME), applied in order over the chat's tools now with a later entry
+winning, from any tool js has; `reset` returns to the agent's own set, `show`
+prints what the model is sent for a tool and `edit` edits a tool's
+description in the home's copy. A change reaches the next model call, is
+journaled in the session file so a resumed chat keeps it, and is told to the
+model once at its next user message."""
 
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ from js import (
     repl_commands,
     runtime,
 )
-from js.toolkit import ToolContext
+from js.toolkit import ToolContext, policy as tool_policy
 from js.toolkit.descriptions import render_tool_name_sections
 from js.toolkit.registry import build_default_registry, reload_descriptions
 
@@ -121,10 +123,12 @@ def names_of(said, entry):
     return {name for message, fields in said if message is entry for name in fields["names"].split(", ")}
 
 
-def test_minus_star_leaves_no_tools_and_tells_the_model(chat):
-    said = chat.run("/tools session -*")
+def test_star_ban_leaves_no_tools_and_tells_the_model(chat):
+    said = chat.run("/tools session *:ban")
 
     assert names_of(said, msgs.TOOLS_REMOVED) == {"shell", "read", "fs_search", "tool_discovery"}
+    # fetch was the agent's lazy tool: it leaves the catalog.
+    assert names_of(said, msgs.TOOLS_NOT_LOADABLE) == {"fetch"}
     assert names_of(said, msgs.TOOLS_ADDED) == set()
     assert chat.sent_tools() == [[]]
     [note] = chat.state.pending_notes
@@ -132,8 +136,8 @@ def test_minus_star_leaves_no_tools_and_tells_the_model(chat):
     assert note_parts(note) == {"Tools now": set(), "Removed": {"shell", "read", "fs_search", "tool_discovery"}}
 
 
-def test_plus_adds_a_tool_the_agent_does_not_have(chat):
-    said = chat.run("/tools session +generate")
+def test_a_bare_name_adds_a_tool_the_agent_does_not_have(chat):
+    said = chat.run("/tools session generate")
 
     assert names_of(said, msgs.TOOLS_ADDED) == {"generate"}
     assert names_of(said, msgs.TOOLS_REMOVED) == set()
@@ -144,15 +148,15 @@ def test_plus_adds_a_tool_the_agent_does_not_have(chat):
 
 
 def test_globs_add_and_remove_what_they_match(chat):
-    said = chat.run("/tools session -fs_* -re?d +browser_*")
+    said = chat.run("/tools session fs_*:ban re?d:ban, browser_*")
 
     assert names_of(said, msgs.TOOLS_REMOVED) == {"fs_search", "read"}
     assert names_of(said, msgs.TOOLS_ADDED) == {"browser_probe"}
     assert set(chat.sent_tools()[0]) == {"shell", "browser_probe", "tool_discovery"}
 
 
-def test_plus_star_adds_every_tool_and_names_each(chat):
-    said = chat.run("/tools session +*")
+def test_star_adds_every_tool_and_names_each(chat):
+    said = chat.run("/tools session *")
 
     added = names_of(said, msgs.TOOLS_ADDED)
     assert {"generate", "write", "fetch"} <= added
@@ -164,14 +168,14 @@ def test_a_tool_that_cannot_run_at_send_time_is_never_claimed(chat, monkeypatch)
     # settings have none, so the turn will not send serper_search.
     monkeypatch.setattr(runtime.T.STOCK_CONTEXT, "serper_api_key", "stale-key")
 
-    said = chat.run("/tools session +serper_search")
+    said = chat.run("/tools session serper_search")
 
     assert names_of(said, msgs.TOOLS_ADDED) == set()
     assert [fields for message, fields in said if message is msgs.TOOLS_CANNOT_RUN] == [{"name": "serper_search"}]
     assert chat.state.pending_notes == []
     assert "serper_search" not in chat.sent_tools()[0]
 
-    said = chat.run("/tools session +*")
+    said = chat.run("/tools session *")
 
     assert "serper_search" not in names_of(said, msgs.TOOLS_ADDED)
     [note] = chat.state.pending_notes
@@ -181,7 +185,7 @@ def test_a_tool_that_cannot_run_at_send_time_is_never_claimed(chat, monkeypatch)
 
 
 def test_an_unknown_name_is_named_and_changes_nothing(chat):
-    said = chat.run("/tools session +no_such_tool -read")
+    said = chat.run("/tools session no_such_tool, read:ban")
 
     assert [fields for message, fields in said if message is msgs.TOOLS_UNKNOWN] == [{"name": "no_such_tool"}]
     assert names_of(said, msgs.TOOLS_REMOVED) == {"read"}
@@ -189,7 +193,7 @@ def test_an_unknown_name_is_named_and_changes_nothing(chat):
 
 
 def test_a_token_that_changes_nothing_says_nothing_of_it(chat):
-    said = chat.run("/tools session +shell")
+    said = chat.run("/tools session shell")
 
     assert names_of(said, msgs.TOOLS_ADDED) == names_of(said, msgs.TOOLS_REMOVED) == set()
     assert chat.state.pending_notes == []
@@ -197,12 +201,13 @@ def test_a_token_that_changes_nothing_says_nothing_of_it(chat):
 
 def test_reset_returns_to_the_agents_own_tools(chat):
     before = chat.sent_tools()
-    chat.run("/tools session -* +generate")
+    chat.run("/tools session *:ban, generate")
 
     said = chat.run("/tools reset")
 
     assert names_of(said, msgs.TOOLS_REMOVED) == {"generate"}
     assert names_of(said, msgs.TOOLS_ADDED) == {"shell", "read", "fs_search", "tool_discovery"}
+    assert names_of(said, msgs.TOOLS_LAZY) == {"fetch"}
     assert chat.sent_tools() == before
     assert "operator" not in memory.load_tool_surface(chat.cfg.session_file)
     # The model saw no turn on the changed tools: they are back to what it
@@ -212,18 +217,18 @@ def test_reset_returns_to_the_agents_own_tools(chat):
 
 def test_a_change_undone_before_the_next_turn_queues_no_note(chat):
     chat.state.pending_notes.append("<js-reminder>other</js-reminder>")
-    chat.run("/tools session -read")
-    chat.run("/tools session +read")
+    chat.run("/tools session read:ban")
+    chat.run("/tools session read")
 
     assert chat.state.pending_notes == ["<js-reminder>other</js-reminder>"]
 
-    chat.run("/tools session -read")
+    chat.run("/tools session read:ban")
     [_other, note] = chat.state.pending_notes
     assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery"}, "Removed": {"read"}}
 
 
 def test_the_note_names_what_was_removed_and_added(chat):
-    chat.run("/tools session -* +shell +generate")
+    chat.run("/tools session *:ban shell generate")
 
     [note] = chat.state.pending_notes
     assert note_parts(note) == {"Tools now": {"shell", "generate"},
@@ -232,8 +237,8 @@ def test_the_note_names_what_was_removed_and_added(chat):
 
 
 def test_the_note_counts_changes_from_what_the_model_last_saw(chat):
-    chat.run("/tools session -read")
-    chat.run("/tools session +generate")
+    chat.run("/tools session read:ban")
+    chat.run("/tools session generate")
 
     [note] = chat.state.pending_notes
     assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery", "generate"},
@@ -241,7 +246,7 @@ def test_the_note_counts_changes_from_what_the_model_last_saw(chat):
     repl._take_pending_notes(chat.cfg, chat.state, {"role": "user", "content": "hi"})
     chat.sent_tools()
 
-    chat.run("/tools session -generate")
+    chat.run("/tools session generate:ban")
 
     [note] = chat.state.pending_notes
     assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery"}, "Removed": {"generate"}}
@@ -251,7 +256,7 @@ def test_the_run_line_counts_the_tools_the_turn_sends(chat):
     count, sent = chat.run_line_tools()
     assert count == len(sent) == 4
 
-    chat.run("/tools session -* +shell")
+    chat.run("/tools session *:ban, shell")
     assert chat.run_line_tools() == (1, ["shell"])
 
     chat.run("/tools reset")
@@ -260,14 +265,14 @@ def test_the_run_line_counts_the_tools_the_turn_sends(chat):
 
 
 def test_a_resumed_chat_has_the_changed_tools(chat):
-    chat.run("/tools session -shell +generate")
+    chat.run("/tools session shell:ban generate")
     chat.state = chat.fresh_state()
 
     assert set(chat.sent_tools()[0]) == {"read", "fs_search", "generate", "tool_discovery"}
 
 
 def test_the_model_loading_a_tool_keeps_the_change(chat):
-    chat.run("/tools session -shell")
+    chat.run("/tools session shell:ban")
 
     calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
     assert "fetch" in calls[1] and "shell" not in calls[1]
@@ -276,15 +281,112 @@ def test_the_model_loading_a_tool_keeps_the_change(chat):
     assert set(chat.sent_tools()[0]) == {"read", "fs_search", "fetch", "tool_discovery"}
 
 
-def test_a_removed_lazy_tool_cannot_be_loaded(chat):
-    chat.run("/tools session -fetch")
+def test_a_banned_lazy_tool_cannot_be_loaded(chat):
+    said = chat.run("/tools session fetch:ban")
+
+    assert names_of(said, msgs.TOOLS_NOT_LOADABLE) == {"fetch"}
+    assert names_of(said, msgs.TOOLS_REMOVED) == set()
 
     calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
     assert "fetch" not in calls[1]
 
 
+def test_a_later_entry_wins_over_an_earlier_one(chat):
+    chat.run("/tools session *:ban, shell")
+    assert chat.sent_tools()[0] == ["shell"]
+
+    chat.run("/tools reset")
+    chat.run("/tools session shell, *:ban")
+    assert chat.sent_tools() == [[]]
+
+
+def test_entries_apply_over_the_chats_tools_now(chat):
+    chat.run("/tools session *:ban, shell")
+    said = chat.run("/tools session generate")
+
+    assert names_of(said, msgs.TOOLS_ADDED) == {"generate"}
+    assert set(chat.sent_tools()[0]) == {"shell", "generate"}
+
+
+def test_lazy_takes_a_tool_off_the_surface_into_the_catalog(chat):
+    said = chat.run("/tools session shell:lazy")
+
+    assert names_of(said, msgs.TOOLS_REMOVED) == set()
+    assert names_of(said, msgs.TOOLS_LAZY) == {"shell"}
+    [note] = chat.state.pending_notes
+    assert note_parts(note) == {"Tools now": {"read", "fs_search", "tool_discovery"}, "Removed": {"shell"}}
+
+    calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:shell"}))))
+    assert "shell" not in calls[0] and "shell" in calls[1]
+    # The load is journaled; a resumed chat has shell loaded, still lazy.
+    chat.state = chat.fresh_state()
+    assert "shell" in chat.sent_tools()[0]
+
+    said = chat.run("/tools session shell:lazy")
+    assert names_of(said, msgs.TOOLS_LAZY) == {"shell"}
+    assert "shell" not in chat.sent_tools()[0]
+
+
+def test_lazy_offers_a_tool_the_agent_does_not_have(chat):
+    said = chat.run("/tools session *:ban generate:lazy")
+
+    assert names_of(said, msgs.TOOLS_LAZY) == {"generate"}
+    calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:generate"}))))
+    assert calls == [["tool_discovery"], ["generate", "tool_discovery"]]
+
+
+def test_eager_brings_a_lazy_tool_onto_the_surface_and_reset_undoes_lazy(chat):
+    said = chat.run("/tools session fetch")
+    assert names_of(said, msgs.TOOLS_ADDED) == {"fetch"}
+    assert "fetch" in chat.sent_tools()[0]
+
+    chat.run("/tools reset")
+    chat.run("/tools session read:lazy")
+    said = chat.run("/tools reset")
+    assert names_of(said, msgs.TOOLS_ADDED) == {"read"}
+    assert "read" in chat.sent_tools()[0]
+
+
+def test_tool_discovery_cannot_be_lazy(chat):
+    said = chat.run("/tools session tool_discovery:lazy")
+
+    assert [message for message, _ in said] == [msgs.TOOLS_DISCOVERY_NOT_LAZY, msgs.TOOLS_UNCHANGED]
+    said = chat.run("/tools session *:lazy")
+    assert "tool_discovery" in chat.sent_tools()[0]
+    assert names_of(said, msgs.TOOLS_LAZY) >= {"shell", "read", "fs_search", "generate"}
+
+
+def test_a_tag_entry_applies_the_tags_entries(chat, tmp_path, monkeypatch):
+    config = tmp_path / "tools.yaml"
+    config.write_text("tags:\n  web: [fetch, browser_*:lazy]\n")
+    monkeypatch.setattr(tool_policy, "tools_config_path", lambda: config)
+
+    said = chat.run("/tools session *:ban, tag:web")
+
+    assert names_of(said, msgs.TOOLS_ADDED) == {"fetch"}
+    assert names_of(said, msgs.TOOLS_LAZY) == {"browser_probe"}
+    assert set(chat.sent_tools()[0]) == {"fetch", "tool_discovery"}
+
+
+def test_an_intrinsic_tag_matches_the_tools_that_carry_it(chat):
+    said = chat.run("/tools session tag:read_only:ban")
+
+    read_only = {tool.name for tool in build_default_registry().tools if tool.read_only}
+    assert {"read", "fs_search"} <= names_of(said, msgs.TOOLS_REMOVED) <= read_only | {"tool_discovery"}
+    assert "shell" in chat.sent_tools()[0]
+
+
+@pytest.mark.parametrize("line", ["shell:weird", "tag:nope", "tag:web:lazy", "read +shell"])
+def test_an_entry_the_grammar_refuses_changes_nothing(chat, line):
+    said = chat.run(f"/tools session read:ban, {line}")
+
+    assert not any(message in (msgs.TOOLS_REMOVED, msgs.TOOLS_ADDED) for message, _ in said)
+    assert set(chat.sent_tools()[0]) == {"shell", "read", "fs_search", "tool_discovery"}
+    assert chat.state.pending_notes == []
+
+
 def test_bare_tools_lists_only_what_the_model_has(chat, capsys):
-    chat.run("/tools session -read")
+    chat.run("/tools session read:ban")
     capsys.readouterr()
     said = chat.run("/tools")
 

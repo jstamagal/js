@@ -63,7 +63,7 @@ Some tools are only published when something is present:
 
 ## The facts that matter most
 
-1. **The surface is only what `agent.yaml` lists.** Each entry is `noun:modifier`, where the modifier is `eager`, `lazy` or `ban`. A tool that is not listed is absent; there is no default modifier. The stock `defaultagent` has no `kernel` or `toolbox`, but the `js init` scaffold has both. The nearest layer's agent directory replaces lower ones whole, so its `agent.yaml` is not merged. See surface.md.
+1. **The surface is only what `agent.yaml` lists.** Each entry is `NAME` or `NAME:modifier`, where the modifier is `eager`, `lazy` or `ban` and a bare `NAME` means `NAME:eager`. A tool that is not listed is absent. `--tools`, `js init agent -t` and `/tools session` take the same entries. The stock `defaultagent` has no `kernel` or `toolbox`, but the `js init` scaffold has both. The nearest layer's agent directory replaces lower ones whole, so its `agent.yaml` is not merged. See surface.md.
 2. **"Tool entry 'X' in <where> names no tool; ignored."** means the noun names no registered tool. The usual causes are a typo, an MCP tool name (MCP is never selectable from agent.yaml), or an agent name that does not exist on this run's agent roots. Older builds worded this message `tool selector 'X' matched no tool; ignoring`. `--tools` and the library `tools=` turn an unmatched entry into a hard error.
 3. **A lazy tool is in `tool_discovery`'s catalog, not in `tools=`.** `tool_discovery {"load":"native:fetch"}` adds it from the next model call on. It cannot be called in the response that loaded it. Loaded ids are journaled into `session.jsonl` and restored each turn and on resume.
 4. **Read gate:** `write` (overwrite) and `patch` need an earlier `read` of the file whose hash still matches. For an overwrite, one page anywhere counts. For a patch, every touched line must have been shown, except that an exact `old_string` of at least 24 characters (`EDIT_READ_BYPASS_CHARACTERS`) needs no read. `append` needs no read, and a matching `expected_hash` replaces the read. Reads persist in `<chat>/reads.json`. If the file changed since the read, a displayed diff counts as read. If the diff exceeds the budget, read the listed line spans before retrying a patch. `WRITE_REQUIRE_OVERWRITE` is **off** by default, so `overwrite=true` is not normally needed.
@@ -97,7 +97,7 @@ tools:
   - "*search:lazy"  # glob; quote entries that start with *
   - remove:ban
 ```
-Check the result in the REPL with `/tools`, which shows Tool / State / Decided by. For one run, use `js --tools read,shell,fetch:lazy -p …`.
+Check the result in the REPL with `/tools`, which shows Tool / State / Decided by. For one run, use `js --tools "read, shell, fetch:lazy" -p …`; for the rest of a REPL chat, `/tools session …` with the same entries.
 
 **Ban dangerous arguments.** Put this in `~/.js/tools.yaml`, or in the project's `.js/tools.yaml` (the nearest file wins whole):
 ```yaml
@@ -156,7 +156,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 |---|---|
 | `js/toolkit/core.py` | `Tool` dataclass, `ToolContext` (cwd, jail, read ledger, undo store, spill dir, kernel session), `call_tool` |
 | `js/toolkit/registry.py` | `build_default_registry` (suite order), `ToolRegistry` (select, runnable, dispatch, aliases, cloaked-name repair), `TurnToolSurface` (lazy catalog, load, snapshot/restore) |
-| `js/toolkit/policy.py` | `noun:modifier` parsing, tags, intrinsic `tag:read_only`, tools.yaml loading, argument bans, `warn_unmatched`, `/tools` table |
+| `js/toolkit/policy.py` | the one tool-entry grammar (`parse_entry`, `parse_text`), tags, intrinsic `tag:read_only`, tools.yaml loading, argument bans, `warn_unmatched`, `/tools` table |
 | `js/toolkit/discovery.py` | `tool_discovery` schema, BM25 search, catalog rows |
 | `js/toolkit/descriptions.py` | loading `<name>.md`, `<!--parameters-->` split, `<!--if:-->` flags |
 | `js/toolkit/tool_suites.py` | the Pi compatibility suite and its ban fallbacks |

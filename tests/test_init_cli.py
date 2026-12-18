@@ -12,6 +12,7 @@ import pytest
 
 from js import config, entry, init_cli, paths, persona, settings
 from js.toolkit import policy, registry
+from js.toolkit.registry import build_default_registry
 
 _SKELETON = {".js/jsrc", *(f".js/{name}/.gitkeep" for name in init_cli.PROJECT_DIRS)}
 _FULL = {"README.md", "LICENSE", ".gitignore"}
@@ -222,10 +223,34 @@ def test_init_agent_flags_set_the_manifest_and_the_prompt(project):
     assert (agent / "01-prompt.md").read_text() == "Review diffs.\n"
 
 
+def _chosen(agent: str) -> policy.Selection:
+    spec = persona.load_agent_manifest(paths.global_agents_dir() / agent / "agent.yaml")
+    return policy.select(build_default_registry().tools, spec.tool_selectors, policy.ToolsConfig(), warn=False)
+
+
+@pytest.mark.parametrize("tools", ["*:ban, shell fetch:lazy, tag:read_only:lazy", "*:ban,shell,fetch:lazy,tag:read_only:lazy"])
+def test_init_agent_tools_take_the_policy_grammar(project, tools):
+    assert entry.main(["init", "agent", "-t", tools, "dan"]) == 0
+    chosen = _chosen("dan")
+    read_only = {tool.name for tool in build_default_registry().tools if tool.read_only}
+    assert chosen.eager == {"shell"}
+    assert chosen.lazy == read_only | {"fetch"}
+
+
 def test_init_agent_tools_without_a_modifier_are_eager(project):
-    assert entry.main(["init", "agent", "-t", "shell,read*,patch:lazy,tag:readonly", "dan"]) == 0
-    spec = persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml")
-    assert spec.tool_selectors == ("shell:eager", "read*:eager", "patch:lazy", "tag:readonly")
+    assert entry.main(["init", "agent", "-t", "shell,fs_*,patch:lazy", "dan"]) == 0
+    chosen = _chosen("dan")
+    assert {"shell", "fs_search"} <= chosen.eager and "patch" not in chosen.eager
+    assert chosen.lazy == {"patch"}
+
+
+@pytest.mark.parametrize("tools", ["shell:weird", "tag:web:lazy", ":lazy", "shell:"])
+def test_init_agent_refuses_tools_it_cannot_read(project, tools, capsys):
+    with pytest.raises(SystemExit) as refused:
+        entry.main(["init", "agent", "-t", tools, "dan"])
+    assert refused.value.code == 2
+    assert "-t: tool entry" in capsys.readouterr().err
+    assert not (paths.global_agents_dir() / "dan").exists()
 
 
 def test_init_agent_without_tools_keeps_the_scaffold_tools(project):
@@ -235,14 +260,14 @@ def test_init_agent_without_tools_keeps_the_scaffold_tools(project):
     assert spec.model == "some-model"
 
 
-@pytest.mark.parametrize("tools", [{"shell": "eager", "kernel": "lazy"}, ["shell:eager", "kernel:lazy"]])
-def test_init_agent_json_is_the_whole_order(project, tools):
-    order = {"agent": "dan", "tools": tools, "model": "some-model", "reasoning": "low",
+def test_init_agent_json_is_the_whole_order(project):
+    order = {"agent": "dan", "tools": ["*:ban", "shell", "kernel:lazy"], "model": "some-model", "reasoning": "low",
              "sampling": {"temperature": 0.3}, "prompt": "Hello."}
     assert entry.main(["init", "agent", "-j", json.dumps(order)]) == 0
     agent = paths.global_agents_dir() / "dan"
     spec = persona.load_agent_manifest(agent / "agent.yaml")
-    assert spec.tool_selectors == ("shell:eager", "kernel:lazy")
+    chosen = _chosen("dan")
+    assert (chosen.eager, chosen.lazy) == ({"shell"}, {"kernel"})
     assert (spec.model, spec.reasoning_effort) == ("some-model", "low")
     assert spec.sampling == {"temperature": 0.3}
     assert (agent / "01-prompt.md").read_text() == "Hello.\n"
@@ -268,8 +293,8 @@ def test_init_agent_refuses_a_bad_command_line(project, argv):
     assert not paths.global_agents_dir().exists() or not any(paths.global_agents_dir().iterdir())
 
 
-@pytest.mark.parametrize("order", [{"agent": "dan", "tools": {"shell": "weird"}}, {"agent": "dan", "colour": 1},
-                                   {"agent": "dan", "tools": ["shell"]}, {"agent": "dan", "tools": {"shell": None}},
+@pytest.mark.parametrize("order", [{"agent": "dan", "tools": {"shell": "eager"}}, {"agent": "dan", "colour": 1},
+                                   {"agent": "dan", "tools": ["shell:weird"]}, {"agent": "dan", "tools": [None]},
                                    {"agent": "dan", "tools": "shell:eager"},
                                    {"agent": "dan", "max_tokens": "many"}])
 def test_init_agent_refuses_a_bad_manifest_and_makes_nothing(project, order):

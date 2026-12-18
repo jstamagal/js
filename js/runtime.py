@@ -692,7 +692,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         for name, reason in left_out.items():
             telemetry.event("tool_unpublished", tool=name, reason=reason)
         def pool() -> ToolRegistry:
-            # Every tool js has, for the operator's `/tools session +NAME`.
+            # Every tool js has, for the operator's `/tools session NAME`.
             everything = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=tool_policy.schema_flags(cfg))
             return everything.runnable(active_context, model)[0]
 

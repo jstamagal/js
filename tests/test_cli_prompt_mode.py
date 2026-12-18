@@ -1673,7 +1673,7 @@ def test_a_bad_tools_list_exits_2(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     seen = _capture_run_args(monkeypatch)
 
-    assert cli.main(["--tools", "shell:ban", "-p", "hi"]) == 2
+    assert cli.main(["--tools", "shell:weird", "-p", "hi"]) == 2
     assert "args" not in seen
 
 
@@ -1727,6 +1727,23 @@ def test_a_tools_entry_naming_no_tool_exits_2_before_any_request(monkeypatch, tm
     assert cli.main([*extra, "--tools", "read,nosuchtool", "-n", "-p", "hi"]) == 2
     assert requests == []
     assert "nosuchtool" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("selection,sent", [
+    ("*:ban, read", {"read"}),
+    ("read shell:ban fs_*", {"read", "fs_search"}),
+    ("read, fetch:lazy", {"read", "tool_discovery"}),
+])
+def test_tools_replaces_the_agents_tools_in_the_policy_grammar(monkeypatch, tmp_path, selection, sent):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    requests = []
+    monkeypatch.setattr(runtime.model_client, "stream_model_async",
+                        lambda **kwargs: requests.append(kwargs) or _fake_stream_result("ok"))
+
+    assert cli.main(["--tools", selection, "--no-mcp", "-n", "-p", "hi"]) == 0
+    assert {tool.name for tool in requests[0]["tools"]} == sent
 
 
 @pytest.mark.parametrize("interactive", [False, True])

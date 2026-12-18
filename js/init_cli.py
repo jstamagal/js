@@ -34,6 +34,7 @@ from string import Template
 import yaml
 
 from . import agent_files, init_home, messages as msgs, paths, persona
+from .toolkit import policy
 
 # The directories of a project `.js/`, beside its jsrc.
 PROJECT_DIRS = tuple(str(rel) for rel in (paths.AGENTS_REL, paths.COMMANDS_REL, paths.SKILLS_REL, paths.BIN_REL))
@@ -74,37 +75,23 @@ _MANIFEST_FLAGS = (("tools", "tools"), ("model", "model"), ("secondary_model", "
                    ("reasoning", "reasoning"), ("max_tokens", "max_tokens"))
 
 
-def _split_list(text: str) -> list[str]:
-    """`a:eager,b:eager` as its entries, blanks dropped."""
-    return [item.strip() for item in text.split(",") if item.strip()]
-
-
-def _tools_list(text: str) -> list[str]:
-    """`-t shell,kernel,patch:lazy` as agent.yaml entries: an entry without
-    a modifier, a name or a glob, is `:eager`; one with a colon is as typed."""
-    return [item if ":" in item else item + ":eager" for item in _split_list(text)]
-
-
-def _tools_value(raw):
-    """A JSON `tools` value as agent.yaml entries: a mapping of tool to
-    modifier (`{"shell": "eager"}`), or a list as it is. Every entry names
-    its modifier, as in agent.yaml."""
-    if isinstance(raw, dict):
-        return [f"{tool}:{modifier}" for tool, modifier in raw.items()]
-    return raw
-
-
 def agent_order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[str, dict, str]:
     """The agent name, the agent.yaml keys to set and the prompt text a
     `js init agent` command line asks for. `-j` carries the whole order: the
     agent under `agent` (or NAME), the prompt under `prompt`, and agent.yaml
-    keys as they are; no other flag goes with it."""
+    keys as they are, `tools` a list of entries as in agent.yaml; no other
+    flag goes with it."""
     if args.json is None:
         if args.name is None:
             p.error(msgs.INIT_AGENT_NAME_MISSING.text())
         keys = {key: getattr(args, dest) for dest, key in _MANIFEST_FLAGS if getattr(args, dest) is not None}
         if "tools" in keys:
-            keys["tools"] = _tools_list(keys["tools"])
+            # `-t "*:ban, shell fetch:lazy"`: the tool policy's one-line list,
+            # written to agent.yaml entry by entry as typed.
+            try:
+                keys["tools"] = list(policy.parse_text(keys["tools"], "-t"))
+            except policy.ToolPolicyError as exc:
+                p.error(str(exc))
         return args.name, keys, args.prompt or ""
     others = [flag for flag, dest in (("-p", "prompt"), ("--kind", "kind"), ("--description", "description"), *(("--" + d.replace("_", "-"), d) for d, _ in _MANIFEST_FLAGS))
               if getattr(args, dest) is not None]
@@ -127,8 +114,6 @@ def agent_order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[s
     prompt = keys.pop("prompt", "")
     if not isinstance(prompt, str):
         p.error(msgs.INIT_AGENT_JSON_PROMPT_NOT_TEXT.text())
-    if "tools" in keys:
-        keys["tools"] = _tools_value(keys["tools"])
     return name, keys, prompt
 
 

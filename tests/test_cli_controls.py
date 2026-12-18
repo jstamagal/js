@@ -4,6 +4,8 @@ import pytest
 from js import persona, run_assembly, skills, verify
 from js.cli_options import RunOptions, invocation
 from js.config import Config
+from js.toolkit import policy
+from js.toolkit.registry import build_default_registry
 
 
 def test_prompt_file_bypasses_agent_and_instructions(tmp_path, monkeypatch):
@@ -24,9 +26,10 @@ def test_prompt_file_bypasses_agent_and_instructions(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('selection,expected', [
-    ('fetch', ('fetch:eager',)),
+    ('fetch', ('fetch',)),
     ('shell:eager,fetch:lazy', ('shell:eager', 'fetch:lazy')),
-    ('web*, tag:read_only', ('web*:eager', 'tag:read_only')),
+    ('web*, tag:read_only', ('web*', 'tag:read_only')),
+    ('*:ban, shell fetch:lazy', ('*:ban', 'shell', 'fetch:lazy')),
 ])
 def test_tools_list_is_exactly_these_and_chat_suppresses_environment(selection, expected, monkeypatch):
     monkeypatch.delenv('JS_NOENV', raising=False)
@@ -38,7 +41,30 @@ def test_tools_list_is_exactly_these_and_chat_suppresses_environment(selection, 
     assert RunOptions(tools=selection).selectors(('read:eager',)) == expected
 
 
-@pytest.mark.parametrize('selection', ['shell:ban', 'shell,', '["shell:eager"]', ':lazy'])
+def _surface(selection, tmp_path, tools_yaml=''):
+    """What `--tools selection` puts on the run: (eager, lazy) tool names."""
+    config_file = tmp_path / 'tools.yaml'
+    config_file.write_text(tools_yaml)
+    chosen = policy.select(build_default_registry().tools, RunOptions(tools=selection).selectors(('read:eager',)),
+                           policy.load_tools_config(config_file), warn=False)
+    return set(chosen.eager), set(chosen.lazy)
+
+
+def test_tools_list_reads_the_agent_yaml_grammar(tmp_path):
+    every = {tool.name for tool in build_default_registry().tools}
+    read_only = {tool.name for tool in build_default_registry().tools if tool.read_only}
+
+    assert _surface('*:ban, shell', tmp_path) == ({'shell'}, set())
+    assert _surface('shell fetch:lazy', tmp_path) == ({'shell'}, {'fetch'})
+    assert _surface('*, shell:ban, fetch:lazy', tmp_path) == (every - {'shell', 'fetch'}, {'fetch'})
+    assert _surface('fs_*:lazy', tmp_path)[1] == {name for name in every if name.startswith('fs_')}
+    assert _surface('read, tag:read_only:lazy', tmp_path) == ({'read'}, read_only - {'read'})
+    assert _surface('tag:read_only:lazy, read', tmp_path) == (set(), read_only)
+    assert _surface('tag:web, *:ban', tmp_path, 'tags:\n  web: [fetch, browse:lazy]\n') == ({'fetch'}, {'browse'})
+
+
+@pytest.mark.parametrize('selection', ['shell:weird', '["shell:eager"]', ':lazy', 'shell:', 'tag:',
+                                       'tag:web:lazy'])
 def test_tools_list_refuses_what_it_cannot_read(selection):
     with pytest.raises(ValueError):
         RunOptions(tools=selection).selectors(())
@@ -101,7 +127,7 @@ def test_you_are_takes_tools_only_from_the_tools_flag(tmp_path):
     cfg = Config(model='m', agent_id='defaultagent', prompt_roots=roots)
     with invocation(RunOptions(you_are='', tools='read')):
         spec = persona.load_configured_prompt_spec(cfg, expand=False)
-    assert spec.tool_selectors == ('read:eager',)
+    assert spec.tool_selectors == ('read',)
 
 
 def test_system_prompt_replaces_only_the_prompt_files(tmp_path):

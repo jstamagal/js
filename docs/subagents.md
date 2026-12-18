@@ -8,7 +8,7 @@ them, so the operator can talk to it while they run.
 
 Agents are created using prompt directories under `defaults/agents/` (for bundled agents)
 or `.js/etc/agents/` (for project/global agents), with an `agent.yaml` manifest
-declaring `tools:` (`noun:modifier` entries, see
+declaring `tools:` (`NAME:modifier` entries, see
 [tool-system.md](tool-system.md)) and optional `description:`, `model:`,
 `reasoning:` and `max_tokens:`.
 

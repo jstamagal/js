@@ -265,7 +265,7 @@ class ToolRegistry:
         """Create a fresh view; the runtime restores session visibility within selection.
         ``skill_catalog`` supplies the discovery policy; otherwise discover with
         ``disabled_skills`` (SKILLS_DISABLED) left out of the catalog. ``pool``
-        gives every tool js has, the ones the operator's `/tools +NAME` may add."""
+        gives every tool js has, the ones the operator's `/tools session` may add."""
         return TurnToolSurface(self, cwd, mcp_host=mcp_host, disabled_skills=disabled_skills,
                                skill_catalog=skill_catalog, pool=pool)
 
@@ -301,11 +301,13 @@ class TurnToolSurface:
         *, skill_catalog: SkillCatalog | None = None, pool: Callable[[], ToolRegistry] | None = None,
     ) -> None:
         self.allowed = allowed
-        # The operator's `/tools` change: names added from anywhere js has a
-        # tool (`pool`), and names taken off this surface and its catalog.
+        # The operator's `/tools session` change: names added from anywhere js
+        # has a tool (`pool`), names made lazy (off the surface, in the
+        # catalog), and names taken off this surface and its catalog.
         self._pool = pool
         self._pool_tools: dict[str, Tool] | None = None
         self.operator_add: tuple[str, ...] = ()
+        self.operator_lazy: frozenset[str] = frozenset()
         self.operator_remove: frozenset[str] = frozenset()
         self.on_change: Callable[[dict], None] | None = None
         self.mcp_host = mcp_host if allowed.mcp else None
@@ -352,14 +354,16 @@ class TurnToolSurface:
 
     @property
     def tools(self) -> tuple[Tool, ...]:
-        eager_names = {tool.name for tool in self._eager}
+        eager = tuple(tool for tool in self._eager if tool.name not in self.operator_lazy)
+        eager_names = {tool.name for tool in eager}
+        lazy = self._lazy_tools()
         loaded = tuple(
-            tool for tool in self._lazy.values()
+            tool for tool in lazy.values()
             if tool.name in self._loaded and tool.name not in eager_names
         )
         mcp_tools = self.mcp_host.tools(self._mcp_loaded) if self.mcp_host is not None else ()
-        include_discovery = bool(self._lazy or self._skills or self.mcp_host is not None)
-        natural = self._eager + loaded + tuple(mcp_tools) + ((self._discovery,) if include_discovery else ())
+        include_discovery = bool(lazy or self._skills or self.mcp_host is not None)
+        natural = eager + loaded + tuple(mcp_tools) + ((self._discovery,) if include_discovery else ())
         if not self.operator_add and not self.operator_remove:
             return natural
         kept = [tool for tool in natural if tool.name not in self.operator_remove]
@@ -389,11 +393,37 @@ class TurnToolSurface:
             self._pool_tools = self._pool().by_name
         return (self._pool_tools or {}).get(name)
 
-    def set_operator(self, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None:
+    def set_operator(self, add: Iterable[str] = (), remove: Iterable[str] = (), lazy: Iterable[str] = ()) -> None:
         """Set the operator's change over this agent's surface: ``add`` joins
-        it, ``remove`` leaves it and its catalog. Journaled with `snapshot`."""
+        it, ``lazy`` leaves it for the catalog, loadable through
+        tool_discovery, and ``remove`` leaves it and its catalog. Journaled
+        with `snapshot`."""
         self.operator_add = tuple(dict.fromkeys(add))
-        self.operator_remove = frozenset(remove) - set(self.operator_add)
+        self.operator_lazy = frozenset(lazy) - set(self.operator_add)
+        self.operator_remove = frozenset(remove) - set(self.operator_add) - self.operator_lazy
+
+    def _lazy_tools(self) -> dict[str, Tool]:
+        """The native tools the catalog offers, by id: the chain's lazy set
+        and the operator's lazy names, an MCP tool aside (the host offers it)."""
+        if not self.operator_lazy:
+            return self._lazy
+        lazy = dict(self._lazy)
+        remote = self.mcp_host.remote_tools if self.mcp_host is not None else {}
+        for name in sorted(self.operator_lazy):
+            if f"native:{name}" in lazy or name in remote or name == discovery.DISCOVERY_TOOL_NAME:
+                continue
+            if (tool := self.tool_for(name)) is not None:
+                lazy[f"native:{name}"] = tool
+        return lazy
+
+    def unload(self, name: str) -> bool:
+        """Take ``name`` off the loaded set, so it is in the catalog again
+        rather than on the surface; whether it was loaded."""
+        loaded = name in self._loaded or name in self._mcp_loaded
+        self._loaded.discard(name)
+        self._mcp_loaded.discard(name)
+        self._loaded_ids -= {f"native:{name}", f"mcp:{name}"}
+        return loaded
 
     def _operator_removed(self, item_id: str) -> bool:
         kind, _, name = item_id.partition(":")
@@ -442,11 +472,12 @@ class TurnToolSurface:
     def _unavailable_errors(self) -> dict[str, str]:
         errors = dict(self.allowed.unavailable_errors)
         discover = self.public_name(discovery.DISCOVERY_TOOL_NAME)
+        lazy = self._lazy_tools()
         for item in self.catalog():
             if item.kind == "skill":
                 continue
             canonical = (
-                self._lazy[item.id].name if item.id in self._lazy
+                lazy[item.id].name if item.id in lazy
                 else item.id.removeprefix("mcp:") if item.loadable
                 else item.name
             )
@@ -477,8 +508,9 @@ class TurnToolSurface:
         state: dict = {"ids": sorted(self._loaded_ids), "mcp_sources": sorted(sources)}
         if self._offered_skills:
             state["offered_skills"] = sorted(self._offered_skills)
-        if self.operator_add or self.operator_remove:
-            state["operator"] = {"add": list(self.operator_add), "remove": sorted(self.operator_remove)}
+        if self.operator_add or self.operator_lazy or self.operator_remove:
+            state["operator"] = {"add": list(self.operator_add), "lazy": sorted(self.operator_lazy),
+                                 "remove": sorted(self.operator_remove)}
         return state
 
     def _state_changed(self) -> None:
@@ -501,18 +533,19 @@ class TurnToolSurface:
         if isinstance(operator, dict):
             self.set_operator(*(
                 [name for name in operator.get(key, ()) if isinstance(name, str)]
-                if isinstance(operator.get(key), list) else [] for key in ("add", "remove")))
+                if isinstance(operator.get(key), list) else [] for key in ("add", "remove", "lazy")))
         offered = state.get("offered_skills", [])
         if isinstance(offered, list):
             self._offered_skills.update(name for name in offered if isinstance(name, str))
         ids = state.get("ids", [])
         if not isinstance(ids, list):
             return
+        lazy = self._lazy_tools()
         for item_id in ids:
             if not isinstance(item_id, str):
                 continue
-            if item_id in self._lazy:
-                self._loaded.add(self._lazy[item_id].name)
+            if item_id in lazy:
+                self._loaded.add(lazy[item_id].name)
                 self._loaded_ids.add(item_id)
             elif item_id in self._skills:
                 self._loaded_ids.add(item_id)
@@ -599,7 +632,7 @@ class TurnToolSurface:
                 tool.source,
                 search_text=_search_text(tool, present),
             )
-            for item_id, tool in self._lazy.items()
+            for item_id, tool in self._lazy_tools().items()
         )
         skills = (
             CatalogEntry(item_id, skill.name, skill.description, "skill", skill.source)
@@ -667,7 +700,7 @@ class TurnToolSurface:
                 if instructions:
                     result["server_instructions"] = instructions
                 return discovery.compact_result(result)
-        tool = self._lazy.get(item_id)
+        tool = self._lazy_tools().get(item_id)
         if tool is not None:
             self._loaded.add(tool.name)
             self._loaded_ids.add(item_id)

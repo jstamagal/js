@@ -98,13 +98,20 @@ The native Python tools track the upstream Pi coding agent at
 
 ### Selection rules
 
-Every `tools:` entry is `noun:modifier`. The noun is a tool name or a glob
-over tool names (quote a glob that starts with `*`: `"*:ban"`). The modifier
-is one of:
+Every `tools:` entry is `NAME` or `NAME:modifier`. NAME is a tool name or a
+glob over tool names (quote a glob that starts with `*`: `"*:ban"`). The
+modifier is one of:
 
 - `eager`: in the boot surface, published from the first model call
 - `lazy`: listed in the `tool_discovery` catalog and loadable from it
 - `ban`: not on this agent's surface
+
+A bare `NAME` is `NAME:eager`. This is js's one grammar for a list of tools,
+parsed in one place (`js/toolkit/policy.py`): agent.yaml, tools.yaml tags,
+`models:` and `TOOL_PROFILES`, and the one-line lists of `js --tools`,
+`js init agent -t` and `/tools session`, where entries are separated by commas,
+spaces or both. `js --tools "*:ban, jev"` replaces the agent's list with that
+one for the run.
 
 `tag:NAME` expands the tag's entries in place. Tags are defined in
 `~/.js/tools.yaml`:
@@ -138,13 +145,23 @@ matching glob decide. So `"*:ban"` is deny-by-default and a name allows past
 it, while two names resolve by position: in `[tavily_search:ban,
 tag:read_only]` the ban fires. A tool no entry matches is not on the surface.
 js has no built-in policy; the chain is what the files say. `/tools rules` in
-the REPL prints every tool with its state and the entry that decided it;
-`/tools session +NAME -NAME` changes the model's tools for the rest of a chat.
+the REPL prints every tool with its state and the entry that decided it.
+
+`/tools session ENTRY...` changes the model's tools for the rest of a chat. It
+takes the same entries but applies them in order on top of the chat's tools
+now, a later entry winning over an earlier one: `/tools session *:ban, shell`
+leaves only shell, `/tools session fetch:lazy` moves fetch into the catalog
+(bringing `tool_discovery` back if it was banned), `/tools session generate`
+adds a tool the agent does not have, `/tools session tag:web` applies the tag's
+entries in turn. It prints what was removed, added, made lazy or taken out of the catalog, journals the
+change in the session's `tool_surface` mark as `operator: {add, lazy, remove}`
+so a resumed chat keeps it, and tells the model once at its next message.
+`/tools reset` goes back to the agent's own tools.
 
 `tool_discovery` is published only when the surface has lazy tools, skills,
 or MCP servers. Its native catalog is exactly the agent's lazy set.
 
-An entry that is not `noun:modifier`, an unknown tag, or a tag cycle fails
+An entry that is not `NAME` or `NAME:modifier`, an unknown tag, or a tag cycle fails
 the agent load with one line. An exact noun that names no tool prints one
 `matched no tool; ignoring` line naming the entry.
 

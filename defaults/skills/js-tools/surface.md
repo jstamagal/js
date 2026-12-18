@@ -34,18 +34,21 @@ aliases:                   # canonical -> name the model sees
   patch: Edit
 ```
 
-### Entry grammar: `noun:modifier`
+### Entry grammar: `NAME[:modifier]`
+
+This is js's one grammar for a list of tools. agent.yaml `tools:`, tools.yaml tags, `models:`/`TOOL_PROFILES`, `--tools`, `js init agent -t`, `/tools session` and `python -m js.tooldiag --surface` all parse it with `policy.parse_entry`. Written on one line (`--tools`, `-t`, `/tools session`), entries are separated by commas, spaces or both (`policy.parse_text`).
 
 **Modifier**
 - `eager`: the tool is in `tools=` from the first call.
 - `lazy`: the tool is only listed in `tool_discovery`'s catalog as `native:<name>` until loaded.
 - `ban`: the tool is never available, even by discovery or a skill's `tools:`.
+- No modifier: a bare `NAME` means `NAME:eager`, everywhere (`policy.DEFAULT_MODIFIER`).
 
 **Noun**
 - A tool name. It is matched case-insensitively against `Tool.name` and its aliases. An agent is no tool: an entry naming one matches nothing.
 - A glob containing `*`, `?` or `[`, matched with `fnmatchcase`. Quote it in YAML when it starts with `*`.
 - `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, pi_read, fs_search, the search tools, jev, skill, lsp, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
-- There is **no `mcp:` noun**. MCP tools are never selected from agent.yaml; they only arrive through `tool_discovery`.
+- There is **no `mcp:NAME` noun**. MCP tools are never selected from agent.yaml; they only arrive through `tool_discovery`. The plain noun `mcp` (`mcp:ban`) switches the MCP servers off for the agent.
 - There is **no `pi:` noun** either. Name `pi_read` and the other Pi tools directly, or use `--pi`.
 
 **Resolution**
@@ -60,7 +63,7 @@ One consequence: in `[tag:read_only:lazy, "*search:ban"]`, `fs_search` ends up l
 ### Errors and notices
 
 These are exact strings:
-- `tool entry 'read' is not noun:modifier, e.g. read:eager, shell:ban, tag:NAME.`
+- `tool entry 'read:' is not NAME or NAME:MODIFIER, e.g. read, fetch:lazy, shell:ban, tag:NAME.`
 - `modifier must be eager, lazy or ban.`
 - `'tag:nope' names no tag in tools.yaml. Known: read_only`
 - `tool entry 'tag:core:lazy': only an intrinsic tag takes a modifier.`
@@ -75,7 +78,7 @@ When you see "matched no tool":
 
 ### `--tools`, `--no-tools`, `--pi`, `--no-skills`, `--no-mcp`
 
-- `--tools read,shell,fetch:lazy,web*` replaces the chain for the run. A bare entry means `:eager`. `ban` is refused with `--tools: 'shell:ban' is not NAME, NAME:eager or NAME:lazy`. An unmatched entry is a hard error (`--tools: 'x' matches no tool`). `--tools` also turns MCP off.
+- `--tools LIST` replaces the agent's chain for the run with LIST, read in the grammar above and resolved the same way: `--tools "*:ban, jev"` is jev alone, `--tools "read shell fetch:lazy web*"`, `--tools tag:web`. A bad entry fails the run before any request (`--tools: tool entry 'shell:weird': modifier must be eager, lazy or ban.`), and so does an exact name that matches no tool (`--tools: 'x' matches no tool`). `--tools` also turns MCP off.
 - `--no-tools` (also implied by `--chat` and `--you-are`) gives zero tools, with no skills and no MCP.
 - `--pi` publishes `pi_read`/`pi_write`/`pi_edit`/`pi_bash` as `read`/`write`/`edit`/`bash` and bans the native read, write, patch and shell. `--pi-strict` gives exactly those four, with no skills and no MCP.
 - `--no-skills` prepends `skill:ban` and skips skill discovery. `--no-mcp` drops MCP servers. `--bare` is the slim agent with no envctx, skills or MCP.
@@ -147,9 +150,9 @@ ban:
 ## Inspecting a surface
 
 - In the REPL, `/tools` prints the model's tools now; `/tools rules` prints Tool / State / Decided by rows; `/tools show NAME` prints the rendered description and parameter schema the model is sent.
-- `/tools session +NAME -NAME` (globs; `-*` none, `+*` every tool js has) changes the tools for the rest of the chat and `/tools reset` undoes it. The change rides in the same `tool_surface:` mark as `operator: {add, remove}`, so a resumed chat keeps it, and the next user message carries a `tools-now`/`tools-none` reminder that also names the tools removed and added since the model last saw its tools (`tools-removed`, `tools-added`).
+- `/tools session ENTRY...` changes the tools for the rest of the chat and `/tools reset` undoes it. The entries are the grammar above, separated by commas and/or spaces, but they apply **in order on top of the chat's tools now, a later entry winning** (not the chain's names-before-globs resolution): `/tools session *:ban, shell` keeps only shell, `shell, *:ban` keeps nothing. A NAME may be any tool js has, not only the agent's; `NAME:lazy` takes a tool off the surface into the `tool_discovery` catalog (and brings `tool_discovery` back if it was banned); `NAME:ban` takes it off the surface and the catalog; `tag:NAME` applies the tag's entries in turn. It prints `removed:` and `added:` lines for the tools the model is sent, and `lazy, loadable through tool_discovery:` and `no longer loadable through tool_discovery:` lines for the catalog. The change rides in the same `tool_surface:` mark as `operator: {add, lazy, remove}`, so a resumed chat keeps it, and the next user message carries a `tools-now`/`tools-none` reminder that also names the tools removed and added since the model last saw its tools (`tools-removed`, `tools-added`); a change that nets out queues none.
 - `/tools edit NAME` edits `~/.js/etc/tool_descriptions/NAME.md` (seeded from the copy js reads) and the live registry reads it again.
-- `just tool-bytes [--surface shell]` prints per-tool description and schema bytes (`js/tooldiag.py`).
+- `just tool-bytes [--surface "shell, read"]` prints per-tool description and schema bytes (`js/tooldiag.py`).
 
 ## Claude Code → js, with details
 

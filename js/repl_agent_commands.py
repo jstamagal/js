@@ -110,59 +110,106 @@ def _matches(pattern: str, known: list[str], surface: TurnToolSurface) -> list[s
             if fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(surface.public_name(name), pattern)]
 
 
+def _entry_names(rule: tool_policy.Rule, known: list[str], surface: TurnToolSurface,
+                 full: ToolRegistry) -> list[str]:
+    """The known tools one expanded entry names: its NAME or glob, ignoring
+    case, over each tool's name and the name the model sees; for an
+    intrinsic tag, the tools that carry it."""
+    if rule.entry.noun == "tag":
+        return [name for name in known
+                if (tool := surface.tool_for(name) or full.by_name.get(name)) is not None and rule.matches(tool)]
+    return [name for name in known
+            if fnmatch.fnmatchcase(name.lower(), rule.entry.noun)
+            or fnmatch.fnmatchcase(surface.public_name(name).lower(), rule.entry.noun)]
+
+
 def _turn_running() -> bool:
     return (sup := supervisor.get_current()) is not None and sup.turn_active()
 
 
-def _apply_tokens(tokens: list[str], surface: TurnToolSurface, known: list[str]) -> None:
-    """Each +PATTERN or -PATTERN in turn, onto the surface's operator change."""
-    for token in tokens:
-        sign, pattern = token[:1], token[1:]
-        if sign not in {"+", "-"} or not pattern:
-            msgs.say(msgs.TOOLS_BAD_TOKEN, token=token)
-            continue
-        matched = _matches(pattern, known, surface)
-        if not matched:
-            msgs.say(msgs.TOOLS_UNKNOWN, name=pattern)
-            continue
-        add, remove = list(surface.operator_add), set(surface.operator_remove)
-        present = {tool.name for tool in surface.tools}
-        removable = present | {item.id.partition(":")[2] for item in surface.catalog()}
+def _decide(surface: TurnToolSurface, name: str, modifier: str, exact: bool) -> bool:
+    """Set ``name`` to ``modifier`` on the surface's operator change, over
+    whatever an earlier entry decided for it. True when it was taken off the
+    loaded set. An entry that names one tool says why it changes nothing."""
+    if modifier != "ban" and surface.tool_for(name) is None:
+        if exact:
+            msgs.say(msgs.TOOLS_CANNOT_RUN, name=name)
+        return False
+    if modifier == "lazy" and name == discovery.DISCOVERY_TOOL_NAME:
+        if exact:
+            msgs.say(msgs.TOOLS_DISCOVERY_NOT_LAZY, name=surface.public_name(name))
+        return False
+    # Back to the agent's own for this name, then the entry's modifier.
+    add = [kept for kept in surface.operator_add if kept != name]
+    lazy, remove = surface.operator_lazy - {name}, surface.operator_remove - {name}
+    surface.set_operator(add, remove, lazy)
+    unloaded = False
+    if modifier == "eager":
+        if name not in {tool.name for tool in surface.tools}:
+            add.append(name)
+    elif modifier == "lazy":
+        # A lazy tool is loaded through tool_discovery, so it comes back too.
+        lazy |= {name}
+        remove -= {discovery.DISCOVERY_TOOL_NAME}
+        unloaded = surface.unload(name)
+    else:
+        removable = {tool.name for tool in surface.tools} | {item.id.partition(":")[2] for item in surface.catalog()}
         if surface.mcp_host is not None:
             removable |= set(surface.mcp_host.remote_tools)
+        if name in removable:
+            remove |= {name}
+    surface.set_operator(add, remove, lazy)
+    return unloaded
+
+
+def _apply_entries(rules: tuple[tool_policy.Rule, ...], surface: TurnToolSurface, known: list[str],
+                   full: ToolRegistry) -> list[str]:
+    """Each entry in turn onto the surface's operator change, a later entry
+    winning over an earlier one; the tools taken off the loaded set."""
+    unloaded = []
+    for rule in rules:
+        matched = _entry_names(rule, known, surface, full)
+        if not matched:
+            msgs.say(msgs.TOOLS_UNKNOWN, name=rule.label)
+            continue
+        exact = rule.entry.noun != "tag" and not rule.entry.is_glob and len(matched) == 1
         for name in matched:
-            if sign == "-":
-                add = [kept for kept in add if kept != name]
-                if name in removable:
-                    remove.add(name)
-            elif surface.tool_for(name) is None:
-                if matched == [name] and not any(ch in pattern for ch in "*?["):
-                    msgs.say(msgs.TOOLS_CANNOT_RUN, name=name)
-            else:
-                remove.discard(name)
-                if name not in present and name not in add:
-                    add.append(name)
-        surface.set_operator(add, remove)
+            if _decide(surface, name, rule.entry.modifier, exact):
+                unloaded.append(name)
+    return unloaded
+
+
+def _loadable(surface: TurnToolSurface) -> list[str]:
+    """The tools the model can load through tool_discovery and has not, by
+    the name it sees; none when it has no tool_discovery."""
+    present = {tool.name for tool in surface.tools}
+    if discovery.DISCOVERY_TOOL_NAME not in present:
+        return []
+    return [item.name for item in surface.catalog()
+            if item.kind in {"native", "mcp"} and item.loadable and item.id.partition(":")[2] not in present]
 
 
 def _changed(state: ReplState, journal: SurfaceJournal, surface: TurnToolSurface,
-             before: list[str], operator_before: dict | None) -> None:
-    """Say what changed, journal the change, and queue the model's note."""
-    after = _names(surface)
-    added = [name for name in after if name not in before]
-    removed = [name for name in before if name not in after]
-    if removed:
-        msgs.say(msgs.TOOLS_REMOVED, names=", ".join(removed))
-    if added:
-        msgs.say(msgs.TOOLS_ADDED, names=", ".join(added))
+             before: tuple[list[str], list[str]], operator_before: dict | None, unloaded: list[str] = ()) -> None:
+    """Say what changed, journal the change, and queue the model's note.
+    ``before`` is the model's tools and the loadable ones before the change."""
+    (sent, loadable), after, loadable_after = before, _names(surface), _loadable(surface)
+    removed = [name for name in sent if name not in after and name not in loadable_after]
+    added = [name for name in after if name not in sent]
+    lazy = [name for name in loadable_after if name not in loadable]
+    unoffered = [name for name in loadable if name not in loadable_after and name not in after]
+    for message, names in ((msgs.TOOLS_REMOVED, removed), (msgs.TOOLS_ADDED, added),
+                           (msgs.TOOLS_LAZY, lazy), (msgs.TOOLS_NOT_LOADABLE, unoffered)):
+        if names:
+            msgs.say(message, names=", ".join(names))
     operator = surface.snapshot().get("operator")
-    if operator != operator_before:
-        journal.record_operator(operator or {})
-    if after == before:
-        if not removed and not added:
+    if operator != operator_before or unloaded:
+        journal.record_operator(operator or {}, unloaded)
+    if after == sent:
+        if not (removed or added or lazy or unoffered):
             msgs.say(msgs.TOOLS_UNCHANGED)
         return
-    _queue_tools_note(state, before, after)
+    _queue_tools_note(state, sent, after)
 
 
 def tools_note(names: list[str], removed: list[str] = (), added: list[str] = ()) -> str:
@@ -196,19 +243,28 @@ def _queue_tools_note(state: ReplState, before: list[str], names: list[str]) -> 
 
 
 def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = False) -> str | None:
-    tokens = arg.split()
-    if not reset and not tokens:
-        return msgs.TOOLS_NEEDS_NAME.said(verb="session")
+    """`/tools session ENTRIES`: the tool policy's entries, applied in order
+    over the chat's tools now; `reset` drops the whole change."""
+    rules: tuple[tool_policy.Rule, ...] = ()
+    if not reset:
+        try:
+            entries = tool_policy.parse_text(arg, "/tools session")
+            if not entries:
+                return msgs.TOOLS_NEEDS_NAME.said(verb="session")
+            rules = tool_policy.expand(entries, tool_policy.load_tools_config(), "/tools session")
+        except tool_policy.ToolPolicyError as exc:
+            return msgs.of_error(exc)
     if _turn_running():
         return repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/tools")
     surface, journal, full = _next_surface(state, cfg)
-    before = _names(surface)
+    before = (_names(surface), _loadable(surface))
     operator_before = surface.snapshot().get("operator")
+    unloaded = []
     if reset:
         surface.set_operator()
     else:
-        _apply_tokens(tokens, surface, _known(surface, full))
-    _changed(state, journal, surface, before, operator_before)
+        unloaded = _apply_entries(rules, surface, _known(surface, full), full)
+    _changed(state, journal, surface, before, operator_before, unloaded)
     return None
 
 

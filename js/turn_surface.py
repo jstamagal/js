@@ -9,6 +9,7 @@ next turn starts. A session file of os.devnull is never read or written.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -31,11 +32,15 @@ class SurfaceJournal:
         """The surface saved under this scope, or an empty one."""
         return dict(self._prior or {})
 
-    def record_operator(self, change: dict) -> None:
+    def record_operator(self, change: dict, unloaded: Iterable[str] = ()) -> None:
         """Append the saved surface with the operator's `/tools` change in
-        place of its own; an empty ``change`` leaves the agent's own set."""
+        place of its own; an empty ``change`` leaves the agent's own set.
+        The tools named in ``unloaded`` are off its loaded set."""
         state = {"ids": [], "mcp_sources": [], **self.saved, **self._scope}
         state.pop("operator", None)
+        gone = {f"{kind}:{name}" for name in unloaded for kind in ("native", "mcp")}
+        if gone and isinstance(state["ids"], list):
+            state["ids"] = [item for item in state["ids"] if item not in gone]
         if change:
             state["operator"] = change
         if self._file is not None:

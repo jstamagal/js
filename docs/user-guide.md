@@ -162,6 +162,7 @@ REPL commands:
 /turns
 /persona
 /tools                         the model's tools now; /tools rules: each tool's state and the rule behind it
+/tools session *:ban, shell    this chat's tools: agent.yaml entries applied in order, a later one winning
 /session [query]               open the session picker
 /skills                        open the skill picker: switch each skill on or off (SKILLS_DISABLED)
 /cost                          the session's tokens and cost, in total and by model
@@ -1201,7 +1202,7 @@ js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
 js init agent NAME       # a new agent in the home
 js init agent -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
-js init agent -j '{"agent": "NAME", "tools": {"shell": "eager"}, "prompt": "..."}'
+js init agent -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": "..."}'
 ```
 
 In the js home, in the directory that holds it as `.js` (`~` for `~/.js`), or
@@ -1246,16 +1247,15 @@ build output and logs.
 `js init agent NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
 apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAME`
 right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
-keys over the scaffold's: `-t` the tools (comma separated, replacing the
-scaffold's list; a tool or glob without a modifier is `:eager`, so
-`-t shell,read*,patch:lazy` writes `shell:eager`, `read*:eager`, `patch:lazy`), `-m` the model, `--secondary-model`,
+keys over the scaffold's: `-t` the tools, replacing the scaffold's list, in
+agent.yaml's grammar on one line, entries separated by commas or spaces
+(`-t "*:ban, shell, patch:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--secondary-model`,
 `-r` the reasoning effort, and `--max-tokens` the output cap. `--kind KIND`
 and `--description TEXT` set the kind and description. `-p TEXT` supplies the
 prompt. `-j JSON` takes the
 whole order as one object instead of the flags: `agent` the name (or give NAME),
-`prompt`, and any agent.yaml key as it is, with `tools` also accepted as an
-object of tool to modifier (`{"shell": "eager"}`). In `-j` every tool names its
-modifier, as in agent.yaml. The result is
+`prompt`, and any agent.yaml key as it is: `tools` is a list of entries, as in
+agent.yaml. The result is
 checked as agent.yaml is when an agent loads; a bad key or entry makes nothing.
 A nested name such as
 `meta/child` makes `etc/agents/meta/child/`. It refuses an invalid name or an agent
@@ -1472,11 +1472,14 @@ tools:
   - task:lazy
 ```
 
-Each entry is `noun:modifier`: `eager` publishes the tool from the first call,
-`lazy` puts it in the `tool_discovery` catalog, `ban` removes it. Nouns can be
-globs (`"*:ban"`, `wiki_*:lazy`) and `tag:NAME` pulls in a tag from
-`~/.js/tools.yaml`. A tool no entry matches is not available; no
-entries means the model gets no tools. `/tools` shows the resolved table.
+Each entry is `NAME` or `NAME:modifier`: `eager` publishes the tool from the
+first call, `lazy` puts it in the `tool_discovery` catalog, `ban` removes it,
+and a bare `NAME` is `NAME:eager`. Names can be globs (`"*:ban"`,
+`wiki_*:lazy`) and `tag:NAME` pulls in a tag from `~/.js/tools.yaml`. A tool no
+entry matches is not available; no entries means the model gets no tools.
+`/tools rules` shows the resolved table. The same entries are what
+`js --tools LIST` (replacing the agent's list for one run), `js init agent -t`
+and `/tools session` take.
 Details: [tool-system.md](tool-system.md).
 
 A run without `--agent` uses the `DEFAULT_AGENT` setting: `set DEFAULT_AGENT slim` in

@@ -71,8 +71,9 @@ Notes that matter:
   model: `-m`, a `JS_*` env var and `--extra` always win over it. A resumed
   session comes back on the model its last turn used.
 - `reasoning: off` unquoted is YAML `false`; js handles it as `off`.
-- `tools:` entries need a modifier. A bare `read` fails:
-  `<path>: tool entry 'read' is not noun:modifier, e.g. read:eager, shell:ban, tag:NAME.`
+- `tools:` entries are `NAME` or `NAME:modifier`; a bare `read` is `read:eager`.
+  A malformed entry fails the load:
+  `<path>: tool entry 'read:' is not NAME or NAME:MODIFIER, e.g. read, fetch:lazy, shell:ban, tag:NAME.`
   An exact-name entry that matches no tool is a notice and is skipped (a
   glob that matches nothing is silent):
   `Tool entry 'nosuchtool:eager' in <agent.yaml> names no tool; ignored.` (worker loads
@@ -170,7 +171,7 @@ files.
 | `--chat` | plain chat; optional persona; tools only if asked |
 | `--no-env` | leave out `*env.md` |
 | `--no-agents-md` | leave out JS.md/AGENTS.md |
-| `--tools LIST`, `--no-tools` | choose one: an explicit tool chain (comma-separated names or globs, optional `:eager`/`:lazy`, tags), or no tools |
+| `--tools LIST`, `--no-tools` | choose one: LIST replaces the agent's tools, in agent.yaml's grammar (`"*:ban, jev"`, `read fetch:lazy`, globs, tags; commas or spaces), or no tools |
 | `--bare` | the `slim` agent without env context, skills or MCP |
 | `--im-a-pussy` | inline code off (`INLINE_CODE off`) |
 | `-C DIR` | run in DIR (inline code too) and jail tools to it |

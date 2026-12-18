@@ -7,7 +7,6 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import messages as msgs
 from .toolkit import policy, tool_suites
 
 
@@ -65,7 +64,7 @@ class RunOptions:
 
     def selectors(self, original: tuple[str, ...]) -> tuple[str, ...]:
         if self.tools is not None:
-            entries = tool_list(self.tools)
+            entries = policy.parse_text(self.tools, '--tools')
         elif self.zero_tools:
             entries = ()
         else:
@@ -89,7 +88,7 @@ class RunOptions:
         """The --tools entries, other than tags, that name no tool in `tools`."""
         if self.tools is None:
             return ()
-        rules = policy.expand(tool_list(self.tools), policy.load_tools_config(), '--tools')
+        rules = policy.expand(policy.parse_text(self.tools, '--tools'), policy.load_tools_config(), '--tools')
         return tuple(rule.entry.text for rule in rules
                      if not rule.via and rule.entry.noun != 'tag'
                      and not any(rule.matches(tool) for tool in tools))
@@ -98,22 +97,6 @@ class RunOptions:
         if self.system_prompt_file is not None:
             return Path(self.system_prompt_file).expanduser().read_text(encoding='utf-8')
         return self.system_prompt or ''
-
-
-def tool_list(text: str) -> tuple[str, ...]:
-    """`--tools shell,fetch:lazy,web*`: tool names, globs or tags, each eager
-    unless it says `:eager` or `:lazy`."""
-    entries = []
-    for item in text.split(','):
-        item = item.strip()
-        noun, sep, modifier = item.partition(':')
-        if noun.strip().lower() == 'tag':
-            entries.append(item)
-            continue
-        if not noun.strip() or (sep and modifier.strip() not in ('eager', 'lazy')):
-            raise ValueError(msgs.TOOLS_LIST_ENTRY.text(entry=item))
-        entries.append(item if sep else f'{item}:eager')
-    return policy.parse_entries(entries, '--tools')
 
 
 _current: contextvars.ContextVar[RunOptions] = contextvars.ContextVar('js_run_options', default=RunOptions())

@@ -201,7 +201,7 @@ def test_a_run_reloads_its_spec_for_the_model_it_settled_on(tmp_path):
     {"tools": ["shell:eager"]},
     {"match": "", "tools": ["shell:eager"]},
     {"match": "qwen", "mode": "append"},
-    {"match": "qwen", "tools": ["shell"]},
+    {"match": "qwen", "tools": ["shell:weird"]},
     {"match": "qwen", "core": "no"},
     {"match": "qwen", "prompt": "../elsewhere"},
     {"match": "qwen", "colour": "blue"},

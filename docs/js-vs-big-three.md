@@ -73,7 +73,7 @@ pi retries once. Codex does not recover inside a normal turn.
 
 **Tool descriptions adapt to the tools present.** The `{{#if read}}` blocks in `tool_descriptions/*.md` mean the shell text says "use fs_search, not grep" only when `fs_search` is on the surface. None of the others do this.
 
-**The tool policy is declarative, and you can see why each tool is on or off.** `agent.yaml` noun:modifier entries resolve against `tools.yaml` tags, and `/tools` prints the rule that decided each tool. The others decide in code.
+**The tool policy is declarative, and you can see why each tool is on or off.** `agent.yaml` `NAME:modifier` entries resolve against `tools.yaml` tags, and `/tools` prints the rule that decided each tool. The others decide in code.
 
 **One grammar for config.** `set key value` is the same line in `defaults/jsrc`, in `/set` and in `--extra`. `/save` writes the settings you changed into your jsrc in place, and `set -key` reverts a setting. The others keep their file format and their runtime settings separate.
 

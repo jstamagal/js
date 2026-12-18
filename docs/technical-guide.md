@@ -126,7 +126,7 @@ persists each completed turn.
 | `js/pastes.py` | large bracketed pastes kept behind `[paste #N ...]` markers |
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, argument coercion, handler invocation |
 | `js/toolkit/registry.py` | default registry assembly, per-agent surfaces, lazy catalog |
-| `js/toolkit/policy.py` | `noun:modifier` chains, `tools.yaml` tags and argument bans, `/tools` table |
+| `js/toolkit/policy.py` | the one tool-entry grammar (agent.yaml, `--tools`, `js init agent -t`, `/tools session`), `tools.yaml` tags and argument bans, `/tools` table |
 | `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and patch results |
 | `js/toolkit/fs.py` | read, write, remove and undo tools; the file byte and text helpers and the stale-read guard patch and the searches share |
 | `js/toolkit/patch.py` | patch tool: exact and fuzzy string replacement behind the read guard |
@@ -197,7 +197,7 @@ tools:
   - task:eager
 ```
 
-`tools` entries are `noun:modifier` (`eager`, `lazy`, `ban`) or `tag:NAME`;
+`tools` entries are `NAME` or `NAME:modifier` (`eager`, `lazy`, `ban`; bare is `eager`) or `tag:NAME`;
 resolution and `tools.yaml` are described in [tool-system.md](tool-system.md).
 No entries means no tools exposed to the model. A `00-tools.yaml` or a
 frontmatter `00*.md` fails the load with a line naming `agent.yaml`; `just

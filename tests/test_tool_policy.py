@@ -129,7 +129,7 @@ def test_intrinsic_tag_takes_a_modifier():
     assert selected.lazy == {tool.name for tool in full.tools if tool.read_only}
 
 
-@pytest.mark.parametrize("entry", ["read", "read:sometimes", ":eager", "tag:code_editor:lazy"])
+@pytest.mark.parametrize("entry", ["read:sometimes", ":eager", "read:", "tag:", "tag:code_editor:lazy"])
 def test_malformed_entries_are_refused(tmp_path, entry):
     with pytest.raises(policy.ToolPolicyError):
         policy.expand([entry], _config(tmp_path), "test")
@@ -149,14 +149,21 @@ def test_unknown_tag_and_tag_cycles_are_refused(tmp_path):
         policy.expand(["tag:a"], config, "test")
 
 
-def test_bare_selector_in_an_agent_manifest_fails_the_prompt_load(tmp_path):
+def test_a_bare_name_in_an_agent_manifest_is_eager(tmp_path):
     prompts = tmp_path / "agent"
     prompts.mkdir()
-    (prompts / "agent.yaml").write_text("tools:\n  - read\n", encoding="utf-8")
+    (prompts / "agent.yaml").write_text("tools:\n  - read\n  - fs_*\n  - fetch:lazy\n", encoding="utf-8")
     (prompts / "01.md").write_text("SYSTEM\n", encoding="utf-8")
 
-    with pytest.raises(ValueError):
-        persona.load_prompt_spec(prompts)
+    spec = persona.load_prompt_spec(prompts)
+    selected = build_default_registry().select(spec.tool_selectors, config=policy.ToolsConfig())
+    assert {"read", "fs_search"} <= {tool.name for tool in selected.tools} - selected.lazy
+    assert selected.lazy == {"fetch"}
+
+
+@pytest.mark.parametrize("text", ["*:ban, shell fetch:lazy", "*:ban,shell,fetch:lazy", " *:ban  shell,, fetch:lazy "])
+def test_one_line_lists_split_on_commas_and_spaces(text):
+    assert policy.parse_text(text, "test") == ("*:ban", "shell", "fetch:lazy")
 
 
 def test_a_tool_the_chain_does_not_name_is_not_in_the_discovery_catalog(tmp_path):

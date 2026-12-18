@@ -66,3 +66,11 @@ def test_a_surface_naming_nothing_is_refused_not_the_full_table(surface, capsys)
 def test_no_surface_flag_still_prints_the_full_table(capsys):
     assert tooldiag.main([]) == 0
     assert "TOTAL" in capsys.readouterr().out
+
+
+def test_surface_takes_the_tool_policys_entries(capsys):
+    from js import tooldiag
+
+    assert tooldiag.main(["--surface", "*:ban, read fs_search"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "surface: read, fs_search (2 tools)"
+    assert tooldiag.main(["--surface", "read:weird"]) == 2

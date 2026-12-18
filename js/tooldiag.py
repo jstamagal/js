@@ -11,19 +11,17 @@ each description carries before conditional sections resolve.
     uv run python -m js.tooldiag
     uv run python -m js.tooldiag --surface shell
     uv run python -m js.tooldiag --surface shell,read,write,undo
+    uv run python -m js.tooldiag --surface "jev:ban, tag:read_only"
+
+`--surface` takes the tool policy's one-line list, as `js --tools` does.
 """
 from __future__ import annotations
 
 from . import messages as msgs
+from .toolkit import policy
 from .toolkit.core import compact_json
 from .toolkit.descriptions import render_tool_name_sections
-from .toolkit.policy import ToolPolicyError
 from .toolkit.registry import ToolRegistry, build_default_registry
-
-
-def parse_surface(value: str) -> list[str]:
-    names = [name.strip() for name in value.split(",")]
-    return [name for name in names if name]
 
 
 def surface_row(tool, surface: list[str]) -> tuple[int, int, int]:
@@ -56,16 +54,10 @@ def render_table(registry: ToolRegistry, surface: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _entry(name: str) -> str:
-    """A `--surface` name as a policy entry: `shell` becomes `shell:eager`;
-    `shell:lazy` (the noun:modifier form js uses everywhere) is kept as typed."""
-    return name if ":" in name else f"{name}:eager"
-
-
-def _registry(names: list[str]) -> ToolRegistry | None:
+def _registry(entries: tuple[str, ...]) -> ToolRegistry | None:
     registry = build_default_registry()
-    if names:
-        registry = registry.select([_entry(name) for name in names])
+    if entries:
+        registry = registry.select(entries)
         if not registry.tools:
             return None
     return registry
@@ -79,14 +71,14 @@ def main(argv: list[str] | None = None) -> int:
         help=msgs.OPT_TOOLDIAG_SURFACE.words(),
     )
     args = parser.parse_args(argv)
-    names = parse_surface(args.surface or "")
-    if args.surface is not None and not names:
-        # `--surface ,` named nothing; the full table would answer another question.
-        msgs.warn(msgs.TOOLDIAG_NO_TOOLS)
-        return 1
     try:
-        registry = _registry(names)
-    except ToolPolicyError as exc:
+        entries = policy.parse_text(args.surface or "", "--surface")
+        if args.surface is not None and not entries:
+            # `--surface ,` named nothing; the full table would answer another question.
+            msgs.warn(msgs.TOOLDIAG_NO_TOOLS)
+            return 1
+        registry = _registry(entries)
+    except policy.ToolPolicyError as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
     if registry is None:

@@ -871,10 +871,11 @@ CMD_WIPE = Message("Start a new chat: js restarts in it with the same agent and 
                    "chat stays saved as it is. An unsaved session is only cleared.")
 CMD_PERSONA = Message("Print the system prompt, up to its first 2048 characters.")
 CMD_TOOLS = Message(
-    "Bare, the verbs and the model's tools now. /tools session +NAME -NAME adds or removes tools for this "
-    "chat, NAME a glob too (-* none, +* all); show NAME... prints what the model is sent; edit NAME edits "
-    "one tool's description, your home copy; reset goes back to the agent's own; rules shows the policy "
-    "table.")
+    "Bare, the verbs and the model's tools now. /tools session ENTRY... changes this chat's tools with "
+    "agent.yaml's entries: NAME, NAME:lazy, NAME:ban, globs and tag:NAME, applied in order over the tools "
+    "now, a later one winning, e.g. /tools session *:ban, shell. show NAME... prints what the model is "
+    "sent; edit NAME edits one tool's description, your home copy; reset goes back to the agent's own; "
+    "rules shows the policy table.")
 CMD_SKILL = Message(
     "List the enabled skills. Typed at the prompt, /skill name request sends that skill's instructions "
     "with the request; user-only skills work too, ones switched off in /skills do not.")
@@ -1046,7 +1047,7 @@ SHORT_HELP = Message(
     '  -f PATH                 Attach a file or image; repeat for more files.\n'
     '  -C DIR                  Work inside DIR, with tools jailed there.\n'
     '  --max-out N             Cap output tokens.\n'
-    '  --tools LIST            Choose tools, comma separated.\n'
+    '  --tools LIST            Replace the agent\'s tools, agent.yaml grammar: "*:ban, jev".\n'
     '  --you-are TEXT          Use TEXT as the persona.\n'
     '  -n, --no-save           Run without saving a resumable session.\n'
     '  -q                      Omit the Continue command.\n'
@@ -1061,7 +1062,6 @@ ARGS_OPTIONS = Message("Options")
 ARGUMENTS_REFUSED = Message("{error}")
 UNKNOWN_OPTION = Message("unknown option {option}")
 BARE_WITH_AGENT = Message("--bare and --agent cannot be used together")
-TOOLS_LIST_ENTRY = Message("--tools: {entry!r} is not NAME, NAME:eager or NAME:lazy")
 TOOLS_ENTRY_MATCHES_NOTHING = Message("--tools: {entry!r} matches no tool")
 TOOLS_LIST_ENTRY_MATCHES_NOTHING = Message("tools: {entry!r} matches no tool")
 UNEXPECTED_ARGUMENT = Message("unexpected argument '{word}'")
@@ -1126,7 +1126,10 @@ OPT_NO_ENV = Message("Skip the agent's *-env.md files and envctx output.")
 OPT_CHAT = Message(
     "Plain chat: no tools, *-env.md, AGENTS.md, skills or MCP. With --agent, that agent's *-prompt.md is the "
     "persona; without it, no persona. --tools still adds tools.")
-OPT_TOOLS = Message("Exactly these comma-separated tools, globs or tags, each optionally :eager or :lazy.")
+OPT_TOOLS = Message(
+    "Replaces the agent's tools with LIST, in agent.yaml's grammar: NAME:eager, NAME:lazy, NAME:ban, a bare "
+    "NAME meaning NAME:eager, globs and tag:NAME, separated by commas or spaces, e.g. "
+    "--tools \"*:ban, shell, fetch:lazy\".")
 OPT_NO_TOOLS = Message("Run with zero tools.")
 OPT_PI = Message("Use Pi read, bash, edit and write alongside compatible js tools.")
 OPT_PI_STRICT = Message("Use only Pi read, bash, edit and write.")
@@ -1216,13 +1219,13 @@ INIT_OPT_BACKUP = Message("For the home: move it aside to HOME-YYYY-MM-DD, then 
 INIT_AGENT_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory: an agent.yaml from the "
                                  "scaffold template and an empty 01-prompt.md.")
 INIT_AGENT_EPILOG = Message("Examples: js init agent -t shell,kernel,toolbox -p \"You review diffs.\" "
-                            "reviewer; js init agent -j '{{\"agent\": \"reviewer\", \"tools\": {{\"shell\": \"eager\"}}, "
+                            "reviewer; js init agent -j '{{\"agent\": \"reviewer\", \"tools\": [\"shell\", \"fetch:lazy\"], "
                             "\"model\": \"...\", \"reasoning\": \"high\", \"prompt\": \"...\"}}'.")
 INIT_OPT_AGENT_NAME = Message("The agent's name; a:b makes agent b inside agent a. With -j it may come from the "
                               "object's agent key instead.")
-INIT_OPT_AGENT_TOOLS = Message("The agent.yaml tools, comma separated, replacing the scaffold's. A tool or "
-                               "glob without a modifier is eager: shell,kernel,patch:lazy,read* writes "
-                               "shell:eager, kernel:eager, patch:lazy and read*:eager.")
+INIT_OPT_AGENT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, in agent.yaml's grammar: "
+                               "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
+                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, patch:lazy\".")
 INIT_OPT_AGENT_MODEL = Message("The agent.yaml model.")
 INIT_OPT_AGENT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
 INIT_OPT_AGENT_REASONING = Message("The agent.yaml reasoning effort.")
@@ -1230,9 +1233,8 @@ INIT_OPT_AGENT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call out
 INIT_OPT_AGENT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
 INIT_OPT_AGENT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
                               "key (tools, model, secondary_model, reasoning, max_tokens, sampling, models, "
-                              "aliases). tools is an object of tool to modifier or a list of "
-                              "tool:modifier entries, every modifier named. "
-                              "Goes alone, without the other flags.")
+                              "aliases). tools is a list of entries as in agent.yaml, e.g. [\"*:ban\", \"shell\", "
+                              "\"fetch:lazy\"]. Goes alone, without the other flags.")
 INIT_AGENT_NAME_MISSING = Message("the agent needs a NAME, or an agent key in the -j object")
 INIT_AGENT_JSON_ALONE = Message("-j carries the whole order; put {flags} in the JSON object instead")
 INIT_AGENT_JSON_INVALID = Message("-j is not JSON: {error}")
@@ -1289,7 +1291,8 @@ OPT_TOOLSTATS_TAG = Message("Prefix the JSON line with this word, e.g. TOOLSTATS
 OPT_TOOLSTATS_EXTRA = Message("Extra key=value to include. Repeatable.")
 TOOLSTATS_NEEDS_PATH = Message("Give a session path or --latest.")
 TOOLDIAG_DESCRIPTION = Message("Per-tool byte cost of model-facing descriptions and parameter schemas.")
-OPT_TOOLDIAG_SURFACE = Message("Comma-separated tool names. The full default registry by default.")
+OPT_TOOLDIAG_SURFACE = Message("Tool entries as js --tools takes them, e.g. \"shell, read, fetch:lazy\". The full "
+                               "default registry by default.")
 
 # --- js --list ------------------------------------------------------------------
 
@@ -1919,14 +1922,15 @@ POLICY_UNKNOWN_KEYS = Message("{path}: unknown keys {keys}. Allowed: tags, ban."
 POLICY_TAGS_NOT_A_MAPPING = Message("{path}: tags must map a tag name to a list of entries.")
 POLICY_TAG_NAME_EMPTY = Message("{path}: tag name {name!r} must be a non-empty string.")
 POLICY_TAG_INTRINSIC = Message("{path}: tag {name!r} is intrinsic and cannot be redefined.")
-POLICY_TAG_NOT_A_LIST = Message("{path}: tags.{name} must be a list of noun:modifier entries.")
+POLICY_TAG_NOT_A_LIST = Message("{path}: tags.{name} must be a list of tool entries, e.g. [read, fetch:lazy].")
 POLICY_BAN_NOT_A_MAPPING = Message("{path}: ban must map a tool name to a list of argument patterns.")
 POLICY_BAN_NOT_A_LIST = Message("{path}: ban.{tool} must be a list of non-empty strings.")
-POLICY_ENTRY_NOT_A_STRING = Message("{where}: tool entry {entry!r} must be a string like read:eager.")
-POLICY_ENTRY_SHAPE = Message("{where}: tool entry {entry!r} is not noun:modifier, e.g. read:eager, shell:ban, tag:NAME.")
+POLICY_ENTRY_NOT_A_STRING = Message("{where}: tool entry {entry!r} must be a string like read or fetch:lazy.")
+POLICY_ENTRY_SHAPE = Message("{where}: tool entry {entry!r} is not NAME or NAME:MODIFIER, e.g. read, fetch:lazy, "
+                             "shell:ban, tag:NAME.")
 POLICY_TAG_MODIFIER = Message("{where}: tool entry {entry!r}: only an intrinsic tag takes a modifier.")
 POLICY_BAD_MODIFIER = Message("{where}: tool entry {entry!r}: modifier must be eager, lazy or ban.")
-POLICY_TOOLS_NOT_A_LIST = Message("{where}: tools must be a list of noun:modifier entries.")
+POLICY_TOOLS_NOT_A_LIST = Message("{where}: tools must be a list of tool entries, e.g. [read, fetch:lazy, \"*:ban\"].")
 POLICY_UNKNOWN_TAG = Message("{where}: {entry!r} names no tag in {config}. Known: {known}")
 POLICY_TAG_CYCLE = Message("{config}: tag cycle {cycle}")
 
@@ -1938,20 +1942,23 @@ TOOL_CHAIN_BAN = Message("ban {tool}: {patterns}", banner=False)
 
 # /tools and its verbs.
 TOOLS_VERBS = Message(
-    "/tools                      the model's tools now, below\n"
-    "/tools session +NAME -NAME  change this chat's tools; globs, -* none, +* all\n"
-    "/tools show NAME            what the model is sent for a tool\n"
-    "/tools edit NAME            edit a tool's description, your home copy\n"
-    "/tools reset                back to the agent's own tools\n"
-    "/tools rules                each tool's policy state and the rule behind it", banner=False)
+    "/tools                  the model's tools now, below\n"
+    "/tools session ENTRY... change this chat's tools: NAME, NAME:lazy, NAME:ban, globs or tag:NAME,\n"
+    "                        applied in order, a later one winning: *:ban, shell keeps only shell\n"
+    "/tools show NAME        what the model is sent for a tool\n"
+    "/tools edit NAME        edit a tool's description, your home copy\n"
+    "/tools reset            back to the agent's own tools\n"
+    "/tools rules            each tool's policy state and the rule behind it", banner=False)
 TOOLS_NOW = Message("Tools: {names}")
 TOOLS_NONE = Message("The model has no tools.")
 TOOLS_ADDED = Message("added: {names}")
 TOOLS_REMOVED = Message("removed: {names}")
+TOOLS_LAZY = Message("lazy, loadable through tool_discovery: {names}")
+TOOLS_NOT_LOADABLE = Message("no longer loadable through tool_discovery: {names}")
 TOOLS_UNCHANGED = Message("Tools unchanged.")
 TOOLS_UNKNOWN = Message("No tool matches {name}.")
 TOOLS_CANNOT_RUN = Message("{name} cannot run here, so it is not added.")
-TOOLS_BAD_TOKEN = Message("{token}: give +NAME or -NAME.")
+TOOLS_DISCOVERY_NOT_LAZY = Message("{name} is how the model loads lazy tools, so it cannot be lazy itself.")
 TOOLS_UNKNOWN_VERB = Message("/tools {verb}: the verbs are session, show, edit, reset and rules.")
 TOOLS_NEEDS_NAME = Message("/tools {verb} needs a tool name.")
 TOOLS_EDIT_ONE = Message("/tools edit takes one tool; {name} matches {count}.")

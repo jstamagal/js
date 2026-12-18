@@ -1,9 +1,13 @@
-"""Tool policy: the operator's `noun:modifier` chains and `tools.yaml`.
+"""Tool policy: the operator's tool entry chains and `tools.yaml`.
 
-Every chain entry is `noun:modifier`. The noun is a tool name or a glob over
-tool names; the modifier is `eager` (in the boot surface), `lazy` (loadable
-through tool_discovery) or `ban` (absent for this agent). `tag:NAME` expands
-the tag's own entries in place.
+This is js's one grammar for a list of tools: agent.yaml `tools:`, tools.yaml
+tags, `models:` profiles, `--tools`, `js init agent -t` and `/tools session`
+all read it here. A chain entry is `NAME` or `NAME:modifier`. NAME is a tool
+name or a glob over tool names; the modifier is `eager` (in the boot
+surface), `lazy` (loadable through tool_discovery) or `ban` (absent for this
+agent), and an entry without one is `eager`. `tag:NAME` expands the tag's own
+entries in place. Written as one line (`parse_text`), entries are separated
+by commas, spaces or both.
 
 Resolution walks the expanded chain twice. First pass: the first entry that
 names the tool (its exact name, or an intrinsic tag it carries) decides.
@@ -28,6 +32,7 @@ modifier (`tag:read_only:lazy`); without one it means eager.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
@@ -41,6 +46,8 @@ from . import tool_suites
 from .core import Tool
 
 MODIFIERS = ("eager", "lazy", "ban")
+# What an entry without a modifier means, a tag's included.
+DEFAULT_MODIFIER = "eager"
 _GLOB_CHARS = "*?["
 
 INTRINSIC_TAGS: dict[str, Callable[[Tool], bool]] = {
@@ -110,7 +117,7 @@ def load_tools_config(path: Path | None = None) -> ToolsConfig:
 
 @dataclass(frozen=True)
 class Entry:
-    """One parsed `noun:modifier` or `tag:NAME[:modifier]` entry."""
+    """One parsed `noun[:modifier]` or `tag:NAME[:modifier]` entry."""
 
     text: str
     noun: str
@@ -128,19 +135,21 @@ def parse_entry(raw: Any, where: str) -> Entry:
     text = raw.strip()
     noun, sep, rest = text.partition(":")
     noun, rest = noun.strip().lower(), rest.strip()
-    if not sep or not noun or not rest:
+    if not noun or (sep and not rest):
         raise ToolPolicyError(msgs.POLICY_ENTRY_SHAPE.said(where=where, entry=text))
     if noun == "tag":
         name, _, modifier = rest.partition(":")
         name, modifier = name.strip(), modifier.strip()
+        if not name:
+            raise ToolPolicyError(msgs.POLICY_ENTRY_SHAPE.said(where=where, entry=text))
         if modifier and name not in INTRINSIC_TAGS:
             raise ToolPolicyError(msgs.POLICY_TAG_MODIFIER.said(where=where, entry=text))
         if modifier and modifier not in MODIFIERS:
             raise ToolPolicyError(msgs.POLICY_BAD_MODIFIER.said(where=where, entry=text))
-        return Entry(text, "tag", modifier or "eager", tag=name)
-    if rest not in MODIFIERS:
+        return Entry(text, "tag", modifier or DEFAULT_MODIFIER, tag=name)
+    if sep and rest not in MODIFIERS:
         raise ToolPolicyError(msgs.POLICY_BAD_MODIFIER.said(where=where, entry=text))
-    return Entry(text, noun, rest)
+    return Entry(text, noun, rest or DEFAULT_MODIFIER)
 
 
 def parse_entries(raw: Any, where: str) -> tuple[str, ...]:
@@ -150,6 +159,12 @@ def parse_entries(raw: Any, where: str) -> tuple[str, ...]:
     if not isinstance(raw, list):
         raise ToolPolicyError(msgs.POLICY_TOOLS_NOT_A_LIST.said(where=where))
     return tuple(parse_entry(item, where).text for item in raw)
+
+
+def parse_text(text: str, where: str) -> tuple[str, ...]:
+    """An entry list written as one line (`*:ban, shell fetch:lazy`): the
+    entries are separated by commas, spaces or both. Returns them as written."""
+    return parse_entries([item for item in re.split(r"[,\s]+", text) if item], where)
 
 
 @dataclass(frozen=True)
@@ -342,6 +357,6 @@ def schema_flags(config: Any) -> tuple[str, ...]:
 
 
 def legacy_entry(raw: Any) -> str:
-    """An old bare selector means a tool on the agent's eager boot surface."""
+    """An old bare selector written out with the modifier it means."""
     text = str(raw).strip()
-    return text if ":" in text else f"{text}:eager"
+    return text if ":" in text else f"{text}:{DEFAULT_MODIFIER}"

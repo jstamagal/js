@@ -240,7 +240,7 @@ Model-facing contracts are `defaults/tool_descriptions/<tool>.md`, not code.
 | `__init__.py` | Names the shared core; `STOCK_CONTEXT`. |
 | `core.py` | `Tool`, `ToolContext`, `call_tool()`, schema synthesis. |
 | `registry.py` | Registry assembly and per-agent selection: `stock_registry()`, `.resolve()`, `.select()`, `.openai_specs()`. |
-| `policy.py` | `noun:modifier` chains and `tools.yaml`; "matched no tool" notices. |
+| `policy.py` | the one tool-entry grammar (`NAME[:modifier]`, `parse_text`) and `tools.yaml`; "matched no tool" notices. |
 | `descriptions.py` | Markdown descriptions with conditional sections. |
 | `discovery.py` | `tool_discovery`: lazy per-turn tool loading. |
 | `tool_suites.py` | Compatibility suites (pi) registration. |
