@@ -22,6 +22,7 @@ from .. import (
     board_watch,
     config,
     login_defaults,
+    observer,
     oslock,
     output,
     owning_loop,
@@ -590,12 +591,14 @@ async def _run_one_task_async(
                 # turn; the answer it had given stays in its result. While a
                 # task it stopped waiting on to answer a message runs on, it
                 # waits for it, or for a message, with no model call.
+                # It waits, too, for the observers still reading the workers
+                # it started (`js.observer`): a flag is a turn of its own.
                 while job_worker is not None:
                     await job_worker.hold()
                     notes = finished()
-                    if not notes and not board.wake_due(seat) and _cut_short(owner):
+                    if not notes and not board.wake_due(seat) and _waited_on(owner):
                         async with subagent_gate.lend_slot():
-                            while _cut_short(owner) and not task_jobs.unread(owner) and not board.wake_due(seat):
+                            while _waited_on(owner) and not task_jobs.unread(owner) and not board.wake_due(seat):
                                 await asyncio.sleep(swarm.POLL_S)
                         continue
                     sent = job_worker.take_inbox(last=not notes)
@@ -637,6 +640,9 @@ async def _run_one_task_async(
                 # runs as its own job, after this one has returned.
                 window.finished(resume, outcome, chat=chat)
 
+    if outcome == "ok" and error is None and job_worker is not None and observer.wanted(cfg, agent.removeprefix(NAMESPACE + paths.AGENT_SEP)):
+        # Its chat is let go: the observer reads it in the background.
+        observer.observe(seat, job_worker.job.owner, chat, turn_kwargs)
     earlier = [answer for answer in answered if answer]
     if error is not None and not answered:
         return task_jobs.WorkerFailure(error)
@@ -668,6 +674,13 @@ async def _run_one_task_async(
         room = cap - byte_size(last) - 2
         before = cap_text(before, room, marker) if before and room > 0 else ""
     return f"{before}\n\n{last}" if before else last
+
+
+def _waited_on(owner: str) -> bool:
+    """What a subagent waits for before it ends: a task it stopped waiting
+    on to answer a message (`_cut_short`), or an observer still reading a
+    worker it started."""
+    return bool(_cut_short(owner)) or observer.pending(owner)
 
 
 def _cut_short(owner: str) -> list[task_jobs.TaskJob]:

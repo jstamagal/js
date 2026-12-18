@@ -47,12 +47,48 @@ handed to nobody), then the model and effort it runs on (`start`). Then:
 - `changed`: files it changed outside its own folder (`js/board_watch.py`).
 - `tool`: each tool it loaded through tool discovery, which it did not start
   with (`board.Pickups`).
+- `observer`, `observer-clean`: once it has ended, what the observer found
+  reading its chat (below).
 
-Every post except `start` wakes the agent it goes to when that agent is idle;
-`start` rides along with whatever reaches it next. The main agent gets them as
+Every post except `start` and `observer-clean` wakes the agent it goes to
+when that agent is idle; those two ride along with whatever reaches it next. The main agent gets them as
 background task results come (`<js-reminder>` at its next tool call, or a turn
 of its own with `SUBAGENT_WAKE` on; `repl._finished_task_notes`,
 `prompt_run._background_turns`); a subagent at its next tool boundary.
+
+## The observer
+
+When a worker of an agent `OBSERVER_AGENTS` names (default `["coder"]`) ends
+with an answer, at any depth, js audits its chat in the background
+(`js/observer.py`): one more turn that continues the worker's own last
+request, with the same system prompt, the same tool list and its whole chat,
+and the snippet `observer` appended as one user message
+(`defaults/snippets/observer.md`; `etc/snippets/observer.md` in the home
+replaces it). On the worker's own model and effort, the default, the request
+is the worker's last one plus that message, so its chat is read from the
+prompt cache; `OBSERVER_MODEL` and `OBSERVER_EFFORT` run it on another.
+
+The turn runs on a read-only copy of the chat in the scratch directory
+(`session_catalog.open_read_only`), so every file of the worker's chat stays
+as it was. Every tool call but jev is refused with an error, as the prompt
+tells the model. Its answer is saved beside the chat as
+`observer-<model>.txt` (`observer-claude-opus-5-5.txt`), the report of the
+latest audit, with a last line saying how many of the first call's prompt
+tokens were read from the cache.
+
+Its `flag:` line goes on the worker's board to the agent that started it,
+with the report's path: `flag: none` as `observer-clean`, handed over at
+that agent's next tool call and waking nobody; any other flag, and a turn
+that fails, as `observer`, which wakes it. An agent does not end while an
+observer still reads one of its workers: a `-p` run waits for them as for
+its background tasks (with `SUBAGENT_WAKE` off it only waits, so the reports
+are saved), a subagent before its last look at its inbox. An observer still
+running when a REPL exits ends with it, and saves no report. `OBSERVER off`
+runs none.
+
+A worker that fails, is stopped, or has no saved chat (under `-n`) is not
+audited. Swarm agents are not: their seat reports to no one, so a flag would
+wake nobody. The subagents a swarm agent starts are task workers, and are.
 
 ## Files changed outside a worker's folder
 

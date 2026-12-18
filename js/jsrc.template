@@ -364,6 +364,20 @@
 # Stop the model from choosing which model and effort a subagent runs on.
 #set SUBAGENT_MODEL_LOCK off
 
+# When a worker of an agent OBSERVER_AGENTS names finishes, its chat is
+# read once more in the background and its report checked against what it
+# did. The report is saved beside the worker's chat; a flag wakes the agent
+# that started the worker, flag: none reaches it quietly.
+#set OBSERVER on
+# The observer's model and effort. Unset: the worker's own, so its chat is
+# read from the prompt cache.
+#   example:  set OBSERVER_MODEL cpa/claude-sonnet-5-5
+#set -OBSERVER_MODEL
+#   example:  set OBSERVER_EFFORT high
+#set -OBSERVER_EFFORT
+#   example:  set OBSERVER_AGENTS ["coder", "reviewer"]
+#set OBSERVER_AGENTS ["coder"]
+
 # In a swarm, how many agents may be in the middle of a turn at the same
 # time. 0: no limit.
 #set SWARM_ACTIVE_MAX 0

@@ -21,7 +21,8 @@ its next tool call, or wakes to them when it is idle (`notes`, `wake_due`).
 js posts for it the commits and pushes it makes (`git_env`, `js.board_hook`),
 the files it changes outside its own folder (`js.board_watch`), both through
 what every program its tools start carries (`tool_env`), and each tool it
-loads that it did not start with (`Pickups`).
+loads that it did not start with (`Pickups`), and, once it has ended, what
+the observer found reading its chat (`js.observer`).
 
 Every room echoes its messages to one text log (`log_file`), which `js board`
 follows and the owner can `tail -f`.
@@ -57,8 +58,11 @@ ASK = "ask"
 GIT = "git"
 CHANGED = "changed"
 TOOL = "tool"
+# The observer's report on a worker that ended (`js.observer`): a flag wakes, `flag: none` does not.
+OBSERVER = "observer"
+OBSERVER_CLEAN = "observer-clean"
 # Kinds handed over at the next tool call or user message that do not wake an idle agent.
-QUIET = frozenset({START})
+QUIET = frozenset({START, OBSERVER_CLEAN})
 
 
 def boards_dir() -> Path:

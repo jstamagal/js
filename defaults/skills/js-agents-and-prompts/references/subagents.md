@@ -240,11 +240,24 @@ job id `/jobs` shows.
 | `SUBAGENT_INHERIT_MODEL` | off | workers run on the parent's model, ignoring their `model:` |
 | `SUBAGENT_MODEL_LOCK` | off | no call sets `model` or `reasoning` |
 | `SUBAGENT_RESULT_SHARE` | on | split the result budget among a call's workers |
+| `OBSERVER` | on | audit each finished worker of `OBSERVER_AGENTS` (below) |
+| `OBSERVER_MODEL`, `OBSERVER_EFFORT` | unset: the worker's own | the observer's model and effort |
+| `OBSERVER_AGENTS` | ["coder"] | the agents whose workers are audited |
 | `WINDOW_MAX`, `WINDOW_CLOSE` | 100, ended | REPL windows |
 
 Each is also an env var (`JS_SUBAGENT_WAKE=off`), a jsrc line
 (`set SUBAGENT_WAKE off`, in the home's or a project's `.js/jsrc`) and a
 `/set` in the REPL.
+
+The observer: when a worker of an agent `OBSERVER_AGENTS` names ends with an
+answer, at any depth, js continues its last request once more in the
+background, on a copy of its chat, with the snippet `observer` appended
+(`etc/snippets/observer.md` in the home replaces it) and only jev allowed to
+run; on the worker's own model the chat is a cache read. The report is saved
+beside the worker's chat as `observer-<model>.txt`; its `flag:` line goes on
+the worker's board to the agent that started it, `flag: none` quietly,
+anything else as a post that wakes it. An agent waits for the observers of
+its workers before it ends (`docs/board.md`).
 
 ## Swarm, briefly
 

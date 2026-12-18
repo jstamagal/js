@@ -167,6 +167,10 @@ set -COMPACTION_HINT_COMMAND
 # --- subagents ---
 set SUBAGENT_INHERIT_MODEL off
 set SUBAGENT_MODEL_LOCK off
+set OBSERVER on
+set -OBSERVER_MODEL
+set -OBSERVER_EFFORT
+set OBSERVER_AGENTS ["coder"]
 
 # --- tools ---
 set -TOOL_ALIASES

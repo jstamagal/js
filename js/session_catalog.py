@@ -175,6 +175,13 @@ def open_read_only(session_file: Path, pid: int) -> Path:
     return copy
 
 
+def close_read_only(copy: Path) -> None:
+    """Remove the read-only copy whose session file is *copy*
+    (`open_read_only`), with the scratch directory it is in."""
+    _read_only.pop(Path(copy), None)
+    shutil.rmtree(Path(copy).parent.parent, ignore_errors=True)
+
+
 def read_only(session_file: Path) -> ReadOnly | None:
     """What *session_file* is a read-only copy of (`open_read_only`), or None
     when it is a chat of its own."""
