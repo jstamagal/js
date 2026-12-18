@@ -179,6 +179,17 @@ def wake_due(seat: swarm.Agent | None) -> bool:
     return any(m.kind not in QUIET for m in seat.inbox.peek(skip=swarm.RUNNER_KINDS))
 
 
+# The key a steer message carries when js hands the model what came for it
+# (task results, the board) and nobody typed it: the runtime takes it without
+# announcing it (`runtime._take_steer`), and drops the key.
+HANDOVER = "handover"
+
+
+def handover(notes: list[str]) -> dict | None:
+    """``notes`` as the steer message a tool boundary takes; None for none."""
+    return {"role": "user", "content": "\n\n".join(notes), "steered": True, HANDOVER: True} if notes else None
+
+
 def _asks(msgs: list[swarm.Msg], seat: swarm.Agent, answer_with: str) -> str:
     waiting = [m.sender for m in msgs if m.kind == ASK]
     if not waiting:

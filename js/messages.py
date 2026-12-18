@@ -555,7 +555,6 @@ AGENTS_TREE = Message("{tree}", banner=False)
 AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
 AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open <handle> | new <agent> <task>]")
 TASK_WAKE = Message("A background task finished; handing its result to the agent.")
-BOARD_WAKE = Message("Something came for the agent on the board; handing it over.")
 BOARD_FOLLOW = Message("Subagents post to the board: js board {room} follows it; every board is in {log}")
 
 # Windows on the REPL screen (`js.subagent_windows`, `/window`).
@@ -839,6 +838,7 @@ _HINT_ACTIONS = {
     "SKILLS_KEYS": {"space": ("toggle",), "enter": ("choose",), "/": ("search",), "esc": ("back",)},
     "SKILLS_QUERY_KEYS": {"enter": ("choose",), "esc": ("back",)},
     "DEMO_HINT": {"PgUp/PgDn": ("scroll_up", "scroll_down"), "^O": ("fold_toggle",)},
+    "STATUS_BELOW": {"PgDn": ("scroll_down",)},
 }
 
 TURN_RUNNING = Message("Turn running. {command} would clobber its context. ^C to cancel, or wait.")
@@ -2088,6 +2088,8 @@ STATUS_COST = Message("{cost}", banner=False)
 STATUS_COMPACTING = Message("compacting", banner=False)
 STATUS_WINDOW = Message("[{number}]", banner=False)
 STATUS_ACTIVITY = Message("[Act: {numbers}]", banner=False)
+# Output has landed under a view that does not follow the tail; the key that pages down to it.
+STATUS_BELOW = Message("▼ new output below · PgDn", banner=False)
 # The head of a long activity list and how many windows the rest names.
 STATUS_ACTIVITY_MORE = Message("{numbers} +{more}", banner=False)
 

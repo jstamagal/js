@@ -193,6 +193,7 @@ def status_line(
     window: int | None = None,
     activity: list[int] | None = None,
     keepalive: str | None = None,
+    below: str | None = None,
 ) -> str:
     """The status bar as a plain string of exactly `width` cells.
 
@@ -205,7 +206,9 @@ def status_line(
     while `throbber` is set, i.e. a turn runs), right `agent/session cache N%
     cost`, where `cost` is the session's spend (`usage_display.status_text`).
     ``keepalive``, the clock time of the idle cache keepalive's next refresh,
-    shows before the cache field. Each field is drawn through its /fset
+    shows before the cache field. ``below``, the mark that output has landed
+    under a view that does not follow the tail (`STATUS_BELOW`), heads the
+    right group and gives way to nothing. Each field is drawn through its /fset
     format, STATUS_CLOCK and the rest. Groups that do not fit give way in a
     fixed order: the keepalive, then the activity list past its first
     `ACTIVITY_RUNS_SHORT` runs, then cache, then the model's head, then the
@@ -238,7 +241,7 @@ def status_line(
             centre = " ".join(filter(None, (_field(msgs.STATUS_SPINNER, spinner=throbber),
                                             _field(msgs.STATUS_PHASE, phase=phase) if phase else "", count)))
         who = "/".join(filter(None, (agent_id if show["agent"] else "", session_text)))
-        right = " ".join(filter(None, (activity_text, _field(msgs.STATUS_WHO, who=who) if who else "",
+        right = " ".join(filter(None, (below or "", activity_text, _field(msgs.STATUS_WHO, who=who) if who else "",
                                        _field(msgs.STATUS_KEEPALIVE, at=keepalive) if show["keepalive"] else "",
                                        _field(msgs.STATUS_CACHE, pct=cache_pct) if show["cache"] else "",
                                        _field(msgs.STATUS_COST, cost=cost) if show["cost"] else "")))

@@ -386,6 +386,8 @@ class ConsoleSink:
         self._open: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self._streams: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self._retry_repeat = contextvars.ContextVar("console_retry_repeat", default=None)
+        # The run line drawn last: it is drawn again only when it changes.
+        self._run_fields: list[str] | None = None
 
     def emit(self, event: output.OutputEvent) -> None:
         handler = getattr(self, f"_on_{event.name}", None)
@@ -417,6 +419,11 @@ class ConsoleSink:
     # Lines
 
     def _on_run_line(self, *, fields: list[str]) -> None:
+        # Shown as the run starts and again when what it runs on changes
+        # (model, effort, endpoint, tools), not before every turn.
+        if fields == self._run_fields:
+            return
+        self._run_fields = list(fields)
         with _muted_tee(getattr(self._telemetry, "transcript_log", None)):
             _print_run_line(fields)
 
