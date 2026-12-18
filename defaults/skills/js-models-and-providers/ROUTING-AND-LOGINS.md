@@ -218,7 +218,7 @@ the opencode-go headers. opencode-go also counts by host: any request to
 | `js --login <id>` | Log in to that id directly (registry id or a new custom id) |
 | `js --logout <id>` | Delete the login **and** its model cache |
 | `js --models-edit <id>` | Curses keep-list over cached models. Must be the first argv word |
-| `js --list-models [id]` | Cached list, else live fetch. Text, or `--json` → `{"models": [...]}` |
+| `js --list-models [TERM...]` | Cached list, else live fetch. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
 | `js --refresh-model-catalog` | Download the models.dev catalog now |
 | REPL `/login <name>` | Activate a saved login for this session |
 | REPL `/login <name> <apikey> <baseurl> <provider>` | **Save** a minimal login (no shape, no model cache) and activate it. Prefer `js --login` |

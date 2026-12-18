@@ -155,7 +155,7 @@ js -q --json-stream -p "list the TODOs in src/" </dev/null \
 | Flag | Text | `--json` | `--json-stream` |
 |---|---|---|---|
 | `--list-agents` | one per line | optional: array of names | refused |
-| `--list-models [P]` | `provider/model` lines | optional: `{"models": [...]}` | refused |
+| `--list-models [TERM...]` | matching `provider/model` lines | optional: `{"models": [...]}` | refused |
 | `--list-sessions` | refused | **required**: array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
 | `--list-providers` | refused | **required**: `[{"id","name","source"}]` | refused |
 | `--list-logins` | refused | **required** (keys masked under `PARANOID_MODE`) | refused |

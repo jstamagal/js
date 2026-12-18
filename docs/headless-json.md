@@ -56,7 +56,9 @@ cost and unpriced calls. See [Configuration And Sessions](configuration-and-sess
 
 ## Listings and refusals
 
-`--list-models [PROVIDER]` and `--list-agents [FILTER]` have text and JSON forms.
+`--list-models [TERM...]` and `--list-agents [FILTER]` have text and JSON forms.
+A `--list-models` search keeps the lines that contain every word (`^word`
+anchors at the start); `--json` prints `{"models": [...]}` with the same lines.
 `--list-agents --json` prints `{"agents": [...]}`: each agent's `name`,
 `namespace`, `layer`, `path`, `shadows`, `description`, `kind`,
 `kind_declared`, `model`, `tools`, `benchmarks`, `healthy`, `problems` (each

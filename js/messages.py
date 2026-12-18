@@ -1098,7 +1098,10 @@ SWARM_QUIET = Message("Exit 0 when every agent on the bus is asleep with an empt
 SWARM_CELLS = Message("The work board: open and taken tasks first, done ones last.")
 SWARM_POST = Message("Put a task on the work board. A body of - reads stdin.")
 SWARM_RUN = Message("Run every agent in a JSON spec in this one process; events go to stdout.")
-OPT_LIST_MODELS = Message("List PROVIDER's models, or every logged-in provider's, with the exact --model value for each.")
+OPT_LIST_MODELS = Message(
+    "List every logged-in provider's models, one provider/model per line, the exact --model value. "
+    "TERM words narrow it: each line kept contains every word, case-insensitive; ^word matches the "
+    "line's start; * and ? glob. A provider name lists that provider's models.")
 OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now.")
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
@@ -1247,6 +1250,10 @@ SURVEY_EXITED = Message("commit_helper survey exited {code}")
 
 NO_LOGINS = Message("No providers logged in. Run js --login <provider>.")
 MODEL_LIST_FAILED = Message("{provider}: models not listed: {error}")
+MODEL_NO_MATCH = Message("No model matches {term!r}.")
+MODEL_NO_MATCH_SKIPPED = Message("No model matches {term!r} (not searched: {skipped}).")
+MODEL_SEARCH_NEEDS_KEY = Message("{provider} needs a key")
+MODEL_SEARCH_UNREACHABLE = Message("{provider} unreachable")
 PRESET_NOT_FOUND = Message("--preset {name}: no jsrc.{name}. Looked in {looked}.")
 PRESET_NO_CONFIG_DIRS = Message(
     "--preset {name}: nowhere to look for jsrc.{name}: --no-global-config, --no-local-config or an "

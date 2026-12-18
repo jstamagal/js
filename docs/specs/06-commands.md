@@ -15,7 +15,7 @@ If a flag replaces the chat with a different job, it is a command. If it adjusts
 | Today | As a command |
 |---|---|
 | `--login`, `--logout`, `--list-logins` | `js auth login`, `js auth logout`, `js auth list` |
-| `--list-models [PROVIDER]`, `--list-providers` | `js models [PROVIDER]`, `js providers` |
+| `--list-models [TERM...]`, `--list-providers` | `js models [TERM...]`, `js providers` |
 | `--list-agents`, `js init agent NAME` | `js agents`, `js agents new NAME`, `js agents show NAME` |
 | `--list-sessions` | `js sessions`, with show, rename, search |
 | `--bench AGENT` | `js bench AGENT` |

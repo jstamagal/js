@@ -118,12 +118,15 @@ def test_models_json_shape_with_stubbed_provider(monkeypatch, tmp_logins_dir):
 
 
 def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, monkeypatch):
-    # Offline, with no saved login and no creds, the SDK raises on missing
-    # credentials before any request; cli wraps it as {"error": ...}, rc=1.
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_ADMIN_KEY", raising=False)
+    # The full listing of a provider whose models cannot be fetched is an
+    # error; cli wraps it as {"error": ...}, rc=1.
+    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
 
-    rc = cli.main(["--list-models", "openai", "--json"])
+    def unreachable(login):
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(logins, "test_login", unreachable)
+    rc = cli.main(["--list-models", "--json"])
     payload = _stdout_json(capsys)
 
     assert rc == 1
@@ -213,10 +216,107 @@ def test_list_models_no_arg_covers_every_saved_login(monkeypatch, tmp_logins_dir
 
 def test_list_models_flag_prints_the_model_list(monkeypatch):
     calls: list[str | None] = []
-    monkeypatch.setattr(listings, "print_model_list", lambda provider_arg, cfg: calls.append(provider_arg) or 0)
+    monkeypatch.setattr(listings, "print_model_list", lambda term, cfg: calls.append(term) or 0)
 
     assert cli.main(["--list-models", "openai"]) == 0
-    assert calls == ["openai"]
+    assert cli.main(["--list-models", "deepseek", "flash"]) == 0
+    assert calls == ["openai", "deepseek flash"]
+
+
+# --------------------------------------------------------------------------
+# --list-models TERM: a search over the full listing
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def searchable(monkeypatch, tmp_logins_dir):
+    """Two logged-in providers with cached lists and one without a key; the
+    run's provider is none, so the listing is the saved logins."""
+    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk"))
+    logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
+    logins.cache_models("deepseek", ["deepseek-v4-flash", "deepseek-v4-pro"])
+    logins.cache_models("opencode-go", ["GLM-5.1", "deepseek-v4-flash", "kimi-k3"])
+    monkeypatch.setattr(logins, "test_login", lambda login: pytest.fail("cached search went online"))
+    monkeypatch.setattr(listings, "_models_cached_or_live", _cached_only)
+
+
+def _cached_only(provider_id, cfg):
+    cached = logins.load_model_cache().get(provider_id)
+    if cached is None:
+        raise ValueError(listings.msgs.PROVIDER_NEEDS_KEY.said(provider=provider_id))
+    return cached
+
+
+def _search(capsys, *argv: str) -> tuple[int, str, str]:
+    rc = cli.main(["--list-models", *argv])
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
+def test_list_models_term_keeps_lines_containing_it_in_listing_order(searchable, capsys):
+    rc, out, err = _search(capsys, "flash")
+    assert (rc, err) == (0, "")
+    # The same `provider/model` lines the full listing prints, in its order.
+    assert out == "deepseek/deepseek-v4-flash\nopencode-go/deepseek-v4-flash\n"
+    assert set(out.splitlines()) <= set(_search(capsys)[1].splitlines())
+
+
+def test_list_models_term_is_case_insensitive(searchable, capsys):
+    assert _search(capsys, "glm")[1] == "opencode-go/GLM-5.1\n"
+    assert _search(capsys, "FLASH")[1] == "deepseek/deepseek-v4-flash\nopencode-go/deepseek-v4-flash\n"
+
+
+def test_list_models_term_globs(searchable, capsys):
+    assert _search(capsys, "v4-*o")[1] == "deepseek/deepseek-v4-pro\n"
+    assert _search(capsys, "k?mi")[1] == "opencode-go/kimi-k3\n"
+
+
+def test_list_models_words_must_all_match(searchable, capsys):
+    rc, out, _ = _search(capsys, "deepseek", "flash")
+    assert rc == 0
+    assert out == "deepseek/deepseek-v4-flash\nopencode-go/deepseek-v4-flash\n"
+    assert _search(capsys, "opencode", "FLASH")[1] == "opencode-go/deepseek-v4-flash\n"
+
+
+def test_list_models_caret_anchors_a_word_to_the_line_start(searchable, capsys):
+    assert _search(capsys, "^deepseek", "flash")[1] == "deepseek/deepseek-v4-flash\n"
+    assert _search(capsys, "^opencode-go/d")[1] == "opencode-go/deepseek-v4-flash\n"
+    assert _search(capsys, "^v4")[0] == 1
+
+
+def test_list_models_provider_name_lists_its_models(searchable, capsys):
+    assert _search(capsys, "deepseek")[1].splitlines()[:2] == ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"]
+    # A provider with no saved login is searched when a word names it.
+    logins.cache_models("mimo", ["mimo-v2"])
+    assert _search(capsys, "MIMO")[1] == "mimo/mimo-v2\n"
+
+
+def test_list_models_search_skips_an_unlistable_provider_quietly(searchable, capsys):
+    logins.save_login(logins.Login(provider_id="mimo", provider_api_key=""))
+    rc, out, err = _search(capsys, "flash")
+    assert (rc, err) == (0, "")
+    assert "mimo" not in out
+
+
+def test_list_models_no_match_says_so_in_one_line(searchable, capsys):
+    rc, out, err = _search(capsys, "ember")
+    assert (rc, out) == (1, "")
+    assert err.strip().splitlines() == ["*** No model matches 'ember'."]
+
+    logins.save_login(logins.Login(provider_id="mimo", provider_api_key=""))
+    rc, out, err = _search(capsys, "ember", "x")
+    assert err.strip().splitlines() == ["*** No model matches 'ember x' (not searched: mimo needs a key)."]
+
+
+def test_list_models_search_json_is_the_matching_lines(searchable, capsys):
+    assert cli.main(["--list-models", "^deepseek", "--json"]) == 0
+    assert _stdout_json(capsys) == {"models": ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"]}
+    assert cli.main(["--list-models", "nothing-like-this", "--json"]) == 1
+    assert _stdout_json(capsys) == {"models": []}
+
+
+def test_list_models_words_stop_at_the_next_option(searchable, capsys):
+    assert cli.main(["--list-models", "deepseek", "pro", "--json"]) == 0
+    assert _stdout_json(capsys) == {"models": ["deepseek/deepseek-v4-pro"]}
 
 
 @pytest.mark.parametrize("argv,missing", [

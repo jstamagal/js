@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import sys
 from collections.abc import Callable
@@ -111,15 +112,24 @@ def print_agent_catalog(entries: list[agent_catalog.Entry]) -> None:
 
 
 def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> int:
-    """`js --list-models [PROVIDER]`. With no PROVIDER the listing covers every
-    saved login and the provider of `config()`, the run's Config. A failure
-    prints as an error, a JSON object under --json, and exits 1."""
+    """`js --list-models [TERM...]`. The listing covers every saved login and the
+    provider of `config()`, the run's Config. TERM's words keep only the lines
+    that match them all (`search_models`) and exits 1 when none does. A failure prints as
+    an error, a JSON object under --json, and exits 1."""
     try:
-        cfg = None
-        provider_arg = args.list_models or None
-        if provider_arg is None:
+        term = (args.list_models or "").strip() or None
+        if term is None:
             cfg = config()
-        return print_json(models_json(provider_arg, cfg)) if args.json else print_model_list(provider_arg, cfg)
+        else:
+            try:
+                cfg = config()
+            except Exception:  # noqa: BLE001 - a search with no settled run still searches the logins
+                cfg = None
+        if term is not None and args.json:
+            found, skipped = search_models(term, cfg)
+            print_json({"models": found})
+            return _no_match(term, found, skipped)
+        return print_json(models_json(term, cfg)) if args.json else print_model_list(term, cfg)
     except Exception as e:  # noqa: BLE001
         if args.json:
             print_json({"error": f"{type(e).__name__}: {e}"})
@@ -173,22 +183,88 @@ def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
     return logins.models_for_provider(provider_id, None, None)
 
 
-def _list_models_provider_ids(provider_arg: str | None, cfg: Config | None) -> list[str]:
-    """Which providers `--list-models` covers: the named one, else every provider
-    the operator has a stake in — saved logins plus the active provider."""
-    if provider_arg:
-        return [providers.normalize_provider_id(provider_arg) or provider_arg]
+def _list_models_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
+    """Which providers `--list-models` covers: every provider the operator has
+    a stake in — saved logins plus the active provider — and the provider a
+    search term names, if it names one."""
     ids = set(logins.load_logins())
     if cfg is not None and cfg.provider_id:
         ids.add(cfg.provider_id)
+    if term:
+        known = {provider_id.lower(): provider_id for provider_id in providers.known_provider_ids()}
+        for word in term.split():
+            if (named := known.get(word.removeprefix("^").lower())) is not None:
+                ids.add(providers.normalize_provider_id(named) or named)
     return sorted(ids)
 
 
-def print_model_list(provider_arg: str | None, cfg: Config | None) -> int:
-    """Print one `provider/model` line per model of `provider_arg`, or of
-    every saved login when it is None. A provider whose models cannot be
-    listed gets a `#` line on stderr and the rest still print."""
-    provider_ids = _list_models_provider_ids(provider_arg, cfg)
+def _line_matches(words: list[str], line: str) -> bool:
+    """Whether a `--list-models` line matches every search word, the way
+    `grep -i` would: a word matches anywhere in the line, a leading `^`
+    anchors it to the line's start, and `*`, `?` and `[...]` glob."""
+    line = line.casefold()
+    for word in words:
+        anchored = word.startswith("^")
+        pattern = word.removeprefix("^").casefold()
+        if not fnmatch.fnmatchcase(line, ("" if anchored else "*") + pattern + "*"):
+            return False
+    return True
+
+
+_KEY_MISSING = (msgs.PROVIDER_NEEDS_KEY, msgs.PROVIDER_NO_AUTH_METHOD)
+
+
+def _not_searched(provider_id: str, error: Exception) -> str:
+    """Why `provider_id` was left out of a search: it needs a key, or its
+    list could not be fetched."""
+    said = error.args[0] if error.args else None
+    key_missing = isinstance(said, msgs.Said) and said.message in _KEY_MISSING
+    return (msgs.MODEL_SEARCH_NEEDS_KEY if key_missing else msgs.MODEL_SEARCH_UNREACHABLE).text(provider=provider_id)
+
+
+def search_models(term: str, cfg: Config | None) -> tuple[list[str], list[str]]:
+    """The `--list-models` lines that match every word of `term`
+    (`_line_matches`), in listing order and format, and one note per provider
+    that could not be searched (`deepseek needs a key`). A word that names a
+    provider brings that provider into the search; a provider that cannot be
+    listed is skipped quietly."""
+    words = term.split()
+    found: list[str] = []
+    skipped: list[str] = []
+    for pid in _list_models_provider_ids(term, cfg):
+        try:
+            model_ids = _models_cached_or_live(pid, cfg)
+        except Exception as e:  # noqa: BLE001 - one unlistable provider does not stop a search
+            skipped.append(_not_searched(pid, e))
+            continue
+        lines = (f"{pid}/{model_id}" if pid else model_id for model_id in model_ids)
+        found.extend(line for line in lines if _line_matches(words, line))
+    return found, skipped
+
+
+def _no_match(term: str, found: list[str], skipped: list[str]) -> int:
+    """0 when a search found something; else one line on stderr saying
+    nothing matched `term`, naming the providers not searched, and 1."""
+    if found:
+        return 0
+    if skipped:
+        msgs.warn(msgs.MODEL_NO_MATCH_SKIPPED, term=term, skipped=", ".join(skipped))
+    else:
+        msgs.warn(msgs.MODEL_NO_MATCH, term=term)
+    return 1
+
+
+def print_model_list(term: str | None, cfg: Config | None) -> int:
+    """Print one `provider/model` line per model of every saved login and the
+    active provider. With a search `term`, only the lines that match it
+    (`search_models`). A provider whose models cannot be listed gets a `#`
+    line on stderr and the rest still print; a search skips it quietly."""
+    if term:
+        found, skipped = search_models(term, cfg)
+        for line in found:
+            print(line)
+        return _no_match(term, found, skipped)
+    provider_ids = _list_models_provider_ids(None, cfg)
     if not provider_ids:
         msgs.warn(msgs.NO_LOGINS)
         return 0
@@ -203,9 +279,12 @@ def print_model_list(provider_arg: str | None, cfg: Config | None) -> int:
     return 0
 
 
-def models_json(provider_id: str | None, cfg: Config | None = None) -> dict:
+def models_json(term: str | None, cfg: Config | None = None) -> dict:
+    """`{"models": [...]}`: the lines `print_model_list` prints."""
+    if term:
+        return {"models": search_models(term, cfg)[0]}
     models = []
-    for provider in _list_models_provider_ids(provider_id, cfg):
+    for provider in _list_models_provider_ids(None, cfg):
         models.extend(f"{provider}/{model}" if provider else model
                       for model in _models_cached_or_live(provider, cfg))
     return {"models": models}
