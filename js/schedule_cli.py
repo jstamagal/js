@@ -483,7 +483,7 @@ def schedule(job: Job, at: str) -> int:
     if backend == "systemd":
         systemd_schedule(job, js, at)
         msgs.say(msgs.SCHEDULE_DONE_SYSTEMD, job=job.name, every=job.every(), at=at, unit=f"{job.unit}.timer",
-                 directory=unit_dir())
+                 service=job.unit, directory=unit_dir())
     else:
         try:
             cron_schedule(job, js, at)

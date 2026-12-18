@@ -346,7 +346,10 @@ def _script(path: Path, body: str) -> None:
 def test_the_monthly_timer(scheduling, capsys):
     _script(scheduling["bin"] / "systemctl", 'printf "%s\\n" "$*" >> "$FAKE_STATE/systemctl.log"')
     assert cli.main(["schedule", "bump-deps"]) == 0
-    assert "runs on the 1st of every month at 03:00" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "runs on the 1st of every month at 03:00" in out
+    # the job's output is the service's, not the timer's
+    assert "(journalctl --user -u js-bump-deps)" in out
     units = Path.home() / ".config" / "systemd" / "user"
     timer = (units / "js-bump-deps.timer").read_text()
     service = (units / "js-bump-deps.service").read_text()
