@@ -260,19 +260,24 @@ def test_an_agent_whose_nested_agent_is_on_a_network_mount_is_selected_without_r
     real_iterdir, real_stat = Path.iterdir, Path.stat
     read: list[Path] = []
 
+    def on_remote(path: Path) -> bool:
+        # os.path.realpath, not Path.resolve: on Python 3.12 resolve() calls
+        # the Path.stat patched below, which would call it again without end.
+        return Path(os.path.realpath(path)).is_relative_to(remote)
+
     def iterdir(self):
-        if self.resolve().is_relative_to(remote):
+        if on_remote(self):
             read.append(self)
         return real_iterdir(self)
 
     def stat(self, *args, **kwargs):
-        if kwargs.get("follow_symlinks", True) and self.resolve().is_relative_to(remote):
+        if kwargs.get("follow_symlinks", True) and on_remote(self):
             read.append(self)
         return real_stat(self, *args, **kwargs)
 
     def following(real):
         def check(self, *args, **kwargs):
-            if kwargs.get("follow_symlinks", True) and self.resolve().is_relative_to(remote):
+            if kwargs.get("follow_symlinks", True) and on_remote(self):
                 read.append(self)
             return real(self, *args, **kwargs)
         return check
