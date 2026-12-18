@@ -193,13 +193,14 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
 `/set` is behaviour; `/fset` is how things look. Its entries are:
 
 - **Fixed:** `THEME`, `HOST_COLOR`, `CODE_STYLE`, `MARK_USER`, `MARK_AGENT`, `MARK_GAP`, `TURN_RULE`.
-- **Colour roles (22):**
+- **Colour roles (23):**
   - general: `COLOR_BACKGROUND`, `COLOR_DIM`, `COLOR_ACCENT`, `COLOR_SEPARATOR`, `COLOR_REASONING`;
   - speakers: `COLOR_USER`, `COLOR_USER_MARK`, `COLOR_AGENT`, `COLOR_AGENT_MARK`;
   - states: `COLOR_WARN`, `COLOR_ERROR`, `COLOR_OK`;
   - tools and code: `COLOR_TOOL`, `COLOR_TOOL_OUTPUT`, `COLOR_PANEL`, `COLOR_ADDED`, `COLOR_REMOVED`, `COLOR_CODE`;
   - status bar: `COLOR_STATUS_BACKGROUND`, `COLOR_STATUS_TEXT`, `COLOR_STATUS_ACCENT`;
-  - between turns: `COLOR_TURN_RULE`.
+  - between turns: `COLOR_TURN_RULE`;
+  - panes that take the keys (the agents pane): `COLOR_PANE_BG`, empty by default: a hair off `COLOR_BACKGROUND`, else `#1c1c24` (`#ebebef` under a light theme, one whose `PALETTE_00` is dark), `status_bar.pane_background`.
 
   `defaults/help/fset.txt` says what each one paints.
 - **Palette:** `PALETTE_00` … `PALETTE_98`, the mIRC 99-colour palette, each one a `#rrggbb` sent as 24-bit colour.

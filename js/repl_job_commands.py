@@ -77,6 +77,15 @@ def _main_context(state: ReplState) -> ToolContext:
     return runtime.T.STOCK_CONTEXT
 
 
+def _why_no_window(state: ReplState, target, handle: str) -> str:
+    """Why `/agents open` showed nothing: the same words o says in the pane."""
+    if not isinstance(target, task_jobs.Worker):
+        return msgs.AGENTS_NO_WINDOWS.words(handle=handle)
+    if state.windows is not None and _on_loop(lambda: state.windows.window_of(target))[0] == agents_view.WINDOW_CLOSED:
+        return msgs.AGENTS_WINDOW_SHUT.words(handle=handle)
+    return agents_view.no_window(target, windows=state.windows is not None)
+
+
 # What each /agents op does through the `task` tool's own action.
 _TOOL_OPS = {"stop": "kill", "kill": "kill", "pause": "pause", "resume": "resume"}
 
@@ -114,7 +123,7 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> str | None:
             return None
         if op == "open":
             if state.windows is None or not _on_loop(lambda: state.windows.show_worker(target)):
-                msgs.say(msgs.AGENTS_TREE, tree=msgs.AGENTS_NO_WINDOW.words(handle=handle))
+                msgs.say(msgs.AGENTS_TREE, tree=_why_no_window(state, target, handle))
             return None
         if op == "send":
             said = subagents.task(action="send", handle=handle, message=words[2], context=context)

@@ -9,12 +9,15 @@ it whatever their state. A row says the node's state mark, its label, the
 last thing it wrote, and on the right its name (`task_jobs.agent_name`: its
 handle and run's path), model, tokens and age.
 
-The view is a pane above the status bar (`screen.build_app`'s ``agents``):
-it stays on screen while the operator types, and takes the keys while it has
-focus. Enter opens or folds a row; o shows its window, m puts a message to
-it on the input line, p pauses or resumes it and everything beneath it, x
-twice stops it and everything beneath it, n starts a new task from the
-input line. Every action is also a command (`/agents`), by handle.
+The view is a pane above the status bar (`screen.build_app`'s ``agents``),
+under a title rule: it stays on screen while the operator types, and takes
+the keys while it has focus, the status bar naming them meanwhile. Enter
+opens or folds a row: an opened row lists its task, tools, latest text,
+session and window, each on a line of its own after its label. o shows its
+window, m puts a message to it on the input line, p pauses or resumes it
+and everything beneath it, x twice stops it and everything beneath it, n
+starts a new task from the input line. Every action is also a command
+(`/agents`), by handle.
 """
 
 from __future__ import annotations
@@ -24,7 +27,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import messages as msgs, text_layout
+from prompt_toolkit.formatted_text import ANSI, to_formatted_text
+
+from . import display, fset, messages as msgs, paths, text_layout
 from .toolkit import task_jobs, task_tree
 from .toolkit.task_jobs import TaskJob, Worker
 
@@ -48,6 +53,14 @@ _MARK = {"queued": msgs.AGENTS_MARK_QUEUED, "paused": msgs.AGENTS_MARK_PAUSED,
          "interrupted": msgs.AGENTS_MARK_ERROR, "restarted": msgs.AGENTS_MARK_STOPPED,
          "waiting": msgs.AGENTS_MARK_WAITING}
 
+# Where a worker's window is (`AgentsView`'s ``window_of``): open, with its
+# number; closed and kept, so it can open again; or none to show.
+WINDOW_OPEN, WINDOW_CLOSED, WINDOW_NONE = "open", "closed", "none"
+
+# The most rows an opened row's latest text takes, and its task.
+LATEST_ROWS = 4
+TASK_ROWS = 2
+
 # The header's counts, in order.
 _COUNTED = (("running", msgs.AGENTS_COUNT_RUNNING), ("queued", msgs.AGENTS_COUNT_QUEUED),
             ("paused", msgs.AGENTS_COUNT_PAUSED), ("error", msgs.AGENTS_COUNT_ERROR),
@@ -66,8 +79,8 @@ class Row:
     doing: str
     # Subagents beneath it that are folded away.
     folded: int = 0
-    # Detail lines shown under it while it is open.
-    detail: tuple[str, ...] = ()
+    # Its fields while it is open, (label, value, markdown), one a line under it.
+    detail: tuple[tuple[str, str, bool], ...] = ()
 
 
 def _cut(text: str, room: int) -> str:
@@ -100,16 +113,21 @@ class AgentsView:
 
     ``jobs`` gives the main agent's tasks, oldest first. ``defaults`` is the
     header's note of what new work runs on. ``open_window`` shows a worker's
-    window and says whether it could. ``start`` starts a task from the view
-    (agent, prompt) and returns what to tell the operator."""
+    open window and says whether it could;
+    ``window_of`` says where that window is, (`WINDOW_OPEN`, its number),
+    (`WINDOW_CLOSED`, None) or (`WINDOW_NONE`, None), so what an opened row
+    says of it and what o does agree: o shows an open window and says why
+    there is none to show otherwise."""
 
     def __init__(self, jobs: Callable[[], list[TaskJob]], *,
                  defaults: Callable[[], str] = lambda: "",
                  open_window: Callable[[task_jobs.Worker], bool] | None = None,
+                 window_of: Callable[[task_jobs.Worker], tuple[str, int | None]] | None = None,
                  invalidate: Callable[[], None] = lambda: None) -> None:
         self.jobs = jobs
         self.defaults = defaults
         self.open_window = open_window
+        self.window_of = window_of
         self.invalidate = invalidate
         self.shown = False
         self.help = False
@@ -125,6 +143,8 @@ class AgentsView:
         self.focus_input: Callable[[], None] | None = None
         self._touched = 0
         self._cache: tuple[float, tuple, list] | None = None
+        # Latest texts drawn, by (text, width): rendering Markdown is not free.
+        self._drawn: dict[tuple[str, int], list[list[tuple[str, str]]]] = {}
         self._defaults: tuple[float, str] | None = None
 
     # -- what it shows -----------------------------------------------------
@@ -142,11 +162,87 @@ class AgentsView:
         show = opened if opened is not None else any(w.running() for w in worker.descendants())
         row = Row(worker, depth, state, doing,
                   folded=0 if show or not below else len(worker.descendants()),
-                  detail=tuple(worker.detail()) if opened else ())
+                  detail=self._fields(worker) if opened else ())
         out.append(row)
         if show:
             for child in below:
                 self._rows_under(child, depth + 1, now, out)
+
+    def where(self, worker: Worker) -> tuple[str, int | None]:
+        """Where ``worker``'s window is now (see ``window_of``)."""
+        if self.window_of is None:
+            return WINDOW_NONE, None
+        return self.window_of(worker)
+
+    def _fields(self, worker: Worker) -> tuple[tuple[str, str, bool], ...]:
+        """An opened row's fields: (label, value, whether the value is Markdown)."""
+        fields = [(msgs.AGENTS_FIELD_TASK.words(), _one_line(worker.prompt), False)]
+        names = [call.get("function", {}).get("name") or call.get("name") or "?" for call in worker.tool_calls()]
+        if names:
+            fields.append((msgs.AGENTS_FIELD_TOOLS.words(),
+                           msgs.AGENTS_TOOLS.words(n=len(names), names=", ".join(names[-5:])), False))
+        text = worker.latest_text()
+        if text:
+            fields.append((msgs.AGENTS_FIELD_LATEST.words(), text, True))
+        below = len(worker.descendants())
+        if below:
+            fields.append((msgs.AGENTS_FIELD_BELOW.words(), msgs.AGENTS_BELOW.words(n=below), False))
+        if worker.inbox:
+            fields.append((msgs.AGENTS_FIELD_INBOX.words(), msgs.AGENTS_INBOX.words(n=len(worker.inbox)), False))
+        if worker.session_file is not None:
+            fields.append((msgs.AGENTS_FIELD_SESSION.words(), short_session(worker.session_file), False))
+        where, number = self.where(worker)
+        if where == WINDOW_OPEN:
+            fields.append((msgs.AGENTS_FIELD_WINDOW.words(), msgs.AGENTS_WINDOW_OPEN.words(number=number), False))
+        elif where == WINDOW_CLOSED:
+            fields.append((msgs.AGENTS_FIELD_WINDOW.words(), msgs.AGENTS_WINDOW_CLOSED.words(handle=worker.handle), False))
+        return tuple(fields)
+
+    def _latest(self, text: str, width: int) -> list[list[tuple[str, str]]]:
+        """``text`` drawn as the REPL draws an answer, Markdown and all, in
+        rows of ``width`` cells, `LATEST_ROWS` of them at most."""
+        key = (text, width)
+        if key not in self._drawn:
+            if display.markdown_enabled(None):
+                drawn = display.unmark_code(display.render_markdown(text, width)).rstrip("\n")
+            else:
+                drawn = text_layout.wrap_words(text, width)
+            # Blank rows between its paragraphs would spend the few it has.
+            rows = [row for row in drawn.split("\n") if fset.plain(row).strip()]
+            more = len(rows) - LATEST_ROWS
+            shown = [_fragments(row) for row in rows[:LATEST_ROWS]]
+            if more > 0:
+                shown.append([("", _cut(msgs.AGENTS_LATEST_MORE.words(n=more), width))])
+            if len(self._drawn) > 64:
+                self._drawn.clear()
+            self._drawn[key] = shown
+        return self._drawn[key]
+
+    def _detail_lines(self, row: Row, width: int) -> list[list[tuple[str, str]]]:
+        """An opened row's fields, one a line, indented under it: each label
+        padded to the widest, its value after it, a value that wraps going on
+        in the value's column."""
+        if not row.detail:
+            return []
+        indent = "  " * (row.depth + 2)
+        label_cells = max(text_layout.cells(label) for label, _value, _md in row.detail) + 2
+        lead = text_layout.cells(indent) + label_cells
+        room = max(10, width - lead)
+        lines: list[list[tuple[str, str]]] = []
+        for label, value, markdown in row.detail:
+            head = indent + (label + ":").ljust(label_cells)
+            if markdown:
+                rows = self._latest(value, room)
+            else:
+                plain = text_layout.wrap_words(value, room).split("\n")
+                limit = TASK_ROWS if label == msgs.AGENTS_FIELD_TASK.words() else len(plain)
+                cut = plain[:limit]
+                if len(plain) > limit:
+                    cut[-1] = _cut(cut[-1] + " …", room)
+                rows = [[("", piece)] for piece in cut]
+            for n, pieces in enumerate(rows or [[("", "")]]):
+                lines.append([("", head if n == 0 else " " * lead), *pieces])
+        return lines
 
     def sections(self, now: float | None = None) -> list[tuple[str, list[Row]]]:
         """Each section that has rows, in order, with its rows."""
@@ -212,37 +308,40 @@ class AgentsView:
         return fragments
 
     def _render(self, width: int, height: int | None, now: float) -> list[tuple[str, str]]:
+        # The header, then a note and the keys when there are any, then the
+        # rows; the keys line itself is on the status bar while the pane has
+        # the focus (`screen._agents_pane`), so nothing sits at its bottom.
         width = max(20, width)
-        head = [("bold", _cut(self.header(now), width))]
-        body: list[tuple[str, str]] = []
+        head: list[list[tuple[str, str]]] = [[("bold", _cut(self.header(now), width))]]
+        if self.note:
+            head.append([("", _cut(self.note, width))])
+        if self.help:
+            head.extend([("", _cut(line, width))] for line in msgs.AGENTS_HELP.words().splitlines())
+        body: list[list[tuple[str, str]]] = []
         selected_at = 0
         sections = self.sections(now)
         current = self.current([row for _name, rows in sections for row in rows])
         if not sections:
-            body.append(("", msgs.AGENTS_EMPTY.words()))
+            body.append([("", msgs.AGENTS_EMPTY.words())])
         for name, rows in sections:
-            body.append(("bold", _SECTION_TITLE[name].words(n=len([r for r in rows if r.depth == 0]))))
+            body.append([("bold", _SECTION_TITLE[name].words(n=len([r for r in rows if r.depth == 0])))])
             for row in rows:
                 chosen = current is not None and row.worker is current.worker
                 if chosen:
                     selected_at = len(body)
-                body.append(("reverse" if chosen else "", self._row_text(row, width)))
-                indent = "  " * (row.depth + 2)
-                body.extend(("", _cut(indent + line, width)) for line in row.detail for line in line.splitlines())
-        foot: list[tuple[str, str]] = []
-        if self.note:
-            foot.append(("", _cut(self.note, width)))
-        help_lines = msgs.AGENTS_HELP.words().splitlines() if self.help else [msgs.AGENTS_KEYS.words()]
-        foot.extend(("", _cut(line, width)) for line in help_lines)
+                body.append([("reverse" if chosen else "", self._row_text(row, width))])
+                body.extend(self._detail_lines(row, width))
         if height is not None:
-            room = max(1, height - len(head) - len(foot))
+            room = max(1, height - len(head))
             if len(body) > room:
                 start = min(max(0, selected_at - room // 2), len(body) - room)
                 body = body[start:start + room]
-        lines = head + body + foot
+        lines = head + body
         out: list[tuple[str, str]] = []
-        for n, (style, text) in enumerate(lines):
-            out.append((style, text + ("\n" if n < len(lines) - 1 else "")))
+        for n, pieces in enumerate(lines):
+            out.extend(pieces)
+            if n < len(lines) - 1:
+                out.append(("", "\n"))
         return out
 
     # -- what its keys do ----------------------------------------------------
@@ -296,14 +395,18 @@ class AgentsView:
         return self.note
 
     def window(self) -> str:
-        """Show the selected row's window."""
+        """Show the selected row's open window; else say why there is none."""
         row = self.current()
         if row is None:
             return ""
-        if self.open_window is not None and self.open_window(row.worker):
+        worker = row.worker
+        where = self.where(worker)[0] if self.window_of is not None else WINDOW_OPEN
+        if where == WINDOW_OPEN and self.open_window is not None and self.open_window(worker):
             self.note = ""
+        elif where == WINDOW_CLOSED:
+            self.note = msgs.AGENTS_WINDOW_SHUT.words(handle=worker.handle)
         else:
-            self.note = msgs.AGENTS_NO_WINDOW.words(handle=row.worker.handle)
+            self.note = no_window(worker, windows=self.window_of is not None)
         self._touch()
         return self.note
 
@@ -319,6 +422,35 @@ class AgentsView:
     def say(self, note: str) -> None:
         self.note = _one_line(note)
         self._touch()
+
+
+def no_window(worker: Worker, *, windows: bool = True) -> str:
+    """Why ``worker`` has no window to show: none was free when it
+    started, or its window was closed and is kept no longer; ``windows``
+    false when the screen has none at all."""
+    if not windows or worker.window is None:
+        return msgs.AGENTS_NO_WINDOWS.words(handle=worker.handle)
+    if worker.window == 0:
+        return msgs.AGENTS_NO_WINDOW.words(handle=worker.handle)
+    return msgs.AGENTS_WINDOW_GONE.words(handle=worker.handle)
+
+
+def short_session(path) -> str:
+    """A session file's path under the js home relative to it, else under
+    the home directory as `~/…`."""
+    text = str(path)
+    for base, prefix in ((str(paths.home()), ""), (str(paths.user_home()), "~/")):
+        base = base.rstrip("/")
+        if base and text.startswith(base + "/"):
+            return prefix + text[len(base) + 1:]
+    return text
+
+
+def _fragments(row: str) -> list[tuple[str, str]]:
+    """One row of ANSI text as prompt_toolkit fragments, on the pane's own
+    background: a "default background" in it would punch through the pane."""
+    return [(" ".join(part for part in style.split() if part not in ("bg:ansidefault", "bg:default")), text)
+            for style, text, *_ in to_formatted_text(ANSI(row))] or [("", "")]
 
 
 def find(handle: str, jobs: list[TaskJob]) -> TaskJob | Worker | None:
