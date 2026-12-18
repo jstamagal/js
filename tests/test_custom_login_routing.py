@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from repl_driver import record_turns, run_async, stub_screen, turn_stub
+from task_results import without_digest
 from turn_driver import js, one_turn
 
 from js import (
@@ -988,7 +989,7 @@ def test_a_child_session_stamps_the_effort_its_turn_resolves(monkeypatch, tmp_pa
 
     result = _delegate(cfg, tmp_path)
 
-    assert result == "done"
+    assert without_digest(result) == "done"
     # The worker's agent.yaml `reasoning: high` beats JS_EFFORT=low; the
     # stamp is the effort the turn runs at.
     assert seen["turn"] == "high"

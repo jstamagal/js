@@ -16,7 +16,7 @@ from js.replcomplete import JsCompleter
 def colour_settings(monkeypatch):
     """Two registered settings with COLOR in their names: `DIFF_COLOR`, a
     string, and `COLOR_PARAMS`, a map."""
-    settings.package_settings()  # read before the registry grows past defaults/jsrc
+    settings.package_settings()  # read before the registry grows past defaults/settings.json
     added = (settings.SettingSpec("DIFF_COLOR", "str"), settings.SettingSpec("COLOR_PARAMS", "map"))
     registry = (*settings.REGISTRY, *added)
     monkeypatch.setattr(settings, "REGISTRY", registry)

@@ -12,4 +12,5 @@ tools:
   - grok_search:eager
   - skill:eager
   - task:eager
+  - jev:eager
 subagents: [reader, research, historian]

@@ -10,16 +10,22 @@ Workflow
 • Before moving on to another area, commit the one you were in.
 • Do not capitulate to prevent waves: the project matters more than your feelings.
 
-• Main agents only (not swarm agents, reviewers or coding subagents): when the day of the month (date +%d) divides by 3, bumping dependencies is part of your task. Hand the bump to a coding subagent rather than doing it yourself. If a bump breaks something, don't pin it indefinitely: add a Pending work section to AGENTS.md with the problem and a deadline 7 days out (write the date), saying no other work in this repo moves on until the owner signs off on the pin. Once it is settled, delete the Pending work section.
 • Subagents, swarm agents and review agents do not push.
-• On an even day of the month, when you run the test suite, put a coding agent on fixing whatever fails.
-• For these side tasks, launch the coding agent and keep the owner on his own track.
 
 Fixes and reviews
 • A fix edits only the faulty code. If it needs a new module or outgrows the code
 it repairs, stop and tell the owner.
 • Settle a review in 2-3 rounds at most. Don't argue nitpicks with a GPT reviewer.
 • WONTFIX lists intended behaviour: don't report or "fix" it, and take it as the kind of thing not to fuss over.
+
+Reports and proof
+• A claim in your report comes from a run in this session. If you didn't run it, go run it before you write it.
+• Output and examples in a report are pasted from a real run, not written by hand.
+• What went wrong goes at the top of the report, failed runs included.
+• A failing test gets fixed, not loosened, skipped or deleted.
+• A cause you haven't shown is called a guess.
+• Delete only what you made in this run, with trash-put. A worktree, branch or file you didn't create belongs to someone else.
+• Ask before changing anything outside the repo you were given, such as the owner's config or another project.
 
 Tests and privacy
 • Tests assert correctness, not presentation.
@@ -37,8 +43,9 @@ toolkit/ (tools; their contracts are tool_descriptions/*.md, not code).
 of a name replaces lower ones whole. agent.yaml picks model, reasoning and tools
 (noun:modifier entries, resolved against tools.yaml) and says description and
 kind. agent_catalog.py lists them.
-• Project chain (paths.py): root is the nearest .git; each .js/ from root to cwd
-layers over home, nearest wins; .isolate hides everything above it.
+• Project chain (paths.py): in a repo, each .js/ from the root (nearest .git) to
+cwd layers over home; outside a repo, each .js/ from cwd up to (not including)
+$HOME. Nearest wins; .isolate hides everything above it.
 • Config, low to high: defaults/jsrc, home jsrc, chain .js/jsrc and jsrc.local,
 presets, env, --extra, sampling flags.
 • Chats: var/sessions/<project>/<chat>/. No lock files: a lock is flock on the

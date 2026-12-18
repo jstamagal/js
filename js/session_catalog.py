@@ -117,7 +117,7 @@ class ReadOnly:
 # Each read-only copy this process made (`open_read_only`), by its session file.
 _read_only: dict[Path, ReadOnly] = {}
 # The files of a chat that change in place: a read-only copy gets copies.
-_COPIED = (paths.WORKSPACE_FILE, paths.READS_FILE, paths.UNDO_INDEX)
+_COPIED = (paths.WORKSPACE_FILE, paths.READS_FILE, paths.UNDO_INDEX, paths.OWN_FOLDERS_FILE)
 # The directories of files a run writes once: a read-only copy gets clones of
 # them (`_clone_or_copy`), never hard links, so nothing the copy's run does to
 # them reaches the held chat.
@@ -173,6 +173,13 @@ def open_read_only(session_file: Path, pid: int) -> Path:
             shutil.copy2(source, target)
     _read_only[copy] = ReadOnly(held, pid)
     return copy
+
+
+def close_read_only(copy: Path) -> None:
+    """Remove the read-only copy whose session file is *copy*
+    (`open_read_only`), with the scratch directory it is in."""
+    _read_only.pop(Path(copy), None)
+    shutil.rmtree(Path(copy).parent.parent, ignore_errors=True)
 
 
 def read_only(session_file: Path) -> ReadOnly | None:

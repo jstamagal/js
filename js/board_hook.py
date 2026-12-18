@@ -1,4 +1,4 @@
-"""git's hooks for a worker's board: ``python -m js.board_hook ref|push``.
+"""git's hooks for a worker's board: ``python -m js.board_hook ref|push|own``.
 
 `js.board.git_env` puts these in a worker's environment as hooks from config,
 so every git a worker runs, however it runs it, reports to the worker's board:
@@ -7,7 +7,13 @@ so every git a worker runs, however it runs it, reports to the worker's board:
   deleted, with the git command that did it (a commit, merge, rebase, reset),
   and each remote-tracking ref a push updated;
 - ``push URL`` (pre-push, for a push to a URL that names no remote, which
-  updates no remote-tracking ref): what it is pushing.
+  updates no remote-tracking ref): what it is pushing;
+- ``own`` (post-checkout of a new working tree: a `git worktree add` or a
+  `git clone`): the working tree is the worker's own folder from now on, a
+  line in its writes log (`js.board_watch`).
+
+A push is handed to the agent the worker reports to; the rest is for the
+board alone.
 
 The standard library alone, and it never fails git: whatever goes wrong, it
 exits 0.
@@ -23,6 +29,10 @@ from pathlib import Path
 from .swarm import Room
 
 ZERO = "0" * 40
+# The log of the changes a worker's programs make, in its seat's directory
+# (`js.board_watch`), and the line that names a working tree it added.
+WRITES = "writes"
+OWN = "own"
 # git's options that take the next word as their value.
 _VALUED = frozenset({"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"})
 
@@ -78,7 +88,8 @@ def ref_lines(lines: list[str], command: str) -> list[str]:
             if command == "push" and new != ZERO:
                 said.append(f"pushed {new[:8]} to {ref.removeprefix('refs/remotes/')} in {_where()}")
             continue
-        if not ref.startswith("refs/heads/"):
+        # `git worktree add` resets the branch it checks out to where it already is: no move.
+        if not ref.startswith("refs/heads/") or old == new:
             continue
         branch = ref.removeprefix("refs/heads/")
         by = f" (git {command})" if command else ""
@@ -106,6 +117,13 @@ def push_lines(lines: list[str], url: str) -> list[str]:
 def main(argv: list[str]) -> int:
     try:
         root, seat, to = os.environ["JS_BOARD"], os.environ["JS_BOARD_SEAT"], os.environ["JS_BOARD_TO"]
+        if argv[:1] == [OWN]:
+            # git runs post-checkout at the top of the new working tree.
+            log = Path(root) / seat / WRITES
+            if log.is_file():
+                with open(log, "a", encoding="utf-8") as f:
+                    f.write(f"{OWN}\t{os.getcwd()}\n")
+            return 0
         lines = sys.stdin.read().splitlines()
         if argv[:1] == ["ref"]:
             said = ref_lines(lines, git_command(os.getppid()))
@@ -114,7 +132,12 @@ def main(argv: list[str]) -> int:
         else:
             return 0
         if said and Path(root).is_dir():
-            Room(root).send(seat, to, "\n".join(said), "git")
+            pushes = [line for line in said if line.startswith(("pushed ", "pushing "))]
+            rest = [line for line in said if line not in pushes]
+            if pushes:
+                Room(root).send(seat, to, "\n".join(pushes), "git")
+            if rest:
+                Room(root).send(seat, to, "\n".join(rest), "git", deliver=False)
     except Exception:  # noqa: BLE001 - a hook that fails would fail the git command
         pass
     return 0

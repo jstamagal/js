@@ -7,6 +7,7 @@ from pathlib import Path
 
 import ai
 import pytest
+from task_results import without_digest
 from tool_loading import after_loading
 
 from js import context_window, runtime
@@ -765,7 +766,7 @@ def test_one_task_returns_the_worker_text_verbatim(monkeypatch, tmp_path):
 
     actual = task(["summarize it"], agent_id="worker", context=ToolContext(cwd=tmp_path))
 
-    assert actual == "/tmp/out/summary.md"
+    assert without_digest(actual) == "/tmp/out/summary.md"
 
 
 def test_registered_setting_can_disable_child_reply_share(monkeypatch, tmp_path):
@@ -779,7 +780,7 @@ def test_registered_setting_can_disable_child_reply_share(monkeypatch, tmp_path)
     turn_settings.install(parent, SimpleNamespace(**turn_settings.project({"SUBAGENT_RESULT_SHARE": False})))
     parent.max_tool_result_bytes = 64
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: _fake_stream_result("X" * 500))
-    assert task(["reply"], agent_id="worker", context=parent) == "X" * 500
+    assert without_digest(task(["reply"], agent_id="worker", context=parent)) == "X" * 500
 
 
 @pytest.mark.parametrize("saved", [True, False])
@@ -860,5 +861,5 @@ def test_a_task_runs_an_agent_under_subagents_by_its_name_or_its_full_id(monkeyp
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
 
-    assert task(["work"], agent_id=agent_id, context=context) == "ran"
+    assert without_digest(task(["work"], agent_id=agent_id, context=context)) == "ran"
     assert f"{system} SYSTEM" in seen[0]

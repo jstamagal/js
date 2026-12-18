@@ -389,6 +389,10 @@ REGISTRY: tuple[SettingSpec, ...] = (
                 empty=EMPTY_OFF),
     SettingSpec("SUBAGENT_MODEL_LOCK", "bool",
                 empty=EMPTY_OFF),
+    SettingSpec("OBSERVER", "bool", empty=EMPTY_OFF),
+    SettingSpec("OBSERVER_MODEL", "str", empty=EMPTY_NONE),
+    SettingSpec("OBSERVER_EFFORT", "str", empty=EMPTY_NONE),
+    SettingSpec("OBSERVER_AGENTS", "json"),
     # --- tools ---
     SettingSpec("TOOL_ALIASES", "json",
                 empty=EMPTY_NONE),

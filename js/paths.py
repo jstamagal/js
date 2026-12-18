@@ -1015,6 +1015,9 @@ CHAT_TOKEN = "$JS_CHAT"
 AGENTS_DIR = "agents"
 # The chat's workspace, as its path under the home (`chat_work_dir`).
 WORKSPACE_FILE = "workspace"
+# The folders a subagent made or added as git worktrees, one per line: its own
+# folder in every run of the chat (`js.board_watch`).
+OWN_FOLDERS_FILE = "own-folders"
 
 # The kinds a chat's name starts with: `js -p`, the REPL, piped stdin, a
 # subagent run with no parent chat, a swarm run, and a `js --bench` run (a

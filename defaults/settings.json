@@ -161,6 +161,17 @@
       "_SUBAGENT_WAKE": "on: a background task that finishes while the REPL's main agent is idle starts a turn carrying its result; in js -p the run waits for every background task and gives the agent its result before it ends. off: the result rides the next line you type.",
       "SUBAGENT_WAKE": true
     },
+    "observer": {
+      "_comment": "The observer: a second look at a finished worker's chat, checked against what it did.",
+      "_OBSERVER": "on: when a task worker of an agent OBSERVER_AGENTS names ends with an answer, at any depth, js audits its chat in the background: one more turn on a copy of it, with the same system prompt and tools and the snippet observer as the user message, where only jev may run. Its report is saved beside the worker's chat as observer-<model>.txt and its flag line goes on the worker's board to the agent that started it: flag: none only on the board log, never in that agent's context; any other flag is delivered and wakes it. An agent waits for the observers of its workers before it ends. off: no observer runs.",
+      "OBSERVER": true,
+      "_OBSERVER_MODEL": "The model the observer runs on, as -m takes it. Unset: the worker's own model, so the worker's chat is read from the prompt cache.",
+      "OBSERVER_MODEL": null,
+      "_OBSERVER_EFFORT": "The effort the observer runs at, as -r takes it. Unset: the worker's own effort.",
+      "OBSERVER_EFFORT": null,
+      "_OBSERVER_AGENTS": "The agents whose task workers the observer audits: a JSON list of agent names. [] audits none.",
+      "OBSERVER_AGENTS": ["coder"]
+    },
     "swarm": {
       "_comment": "Swarms: many agents on one bus.",
       "_SWARM_SPAWN_MAX": "Most agents one swarm bus may spawn.",

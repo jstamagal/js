@@ -37,6 +37,7 @@ from . import (
     memory as M,
     messages as msgs,
     network_display,
+    observer,
     output,
     owning_loop,
     paths as _paths,
@@ -442,8 +443,7 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     def finished_tasks() -> dict | None:
         # A background task that finished since the last tool boundary hands
         # the model its result there, as does what came on the board.
-        notes = _finished_task_notes(chat)
-        return {"role": "user", "content": "\n\n".join(notes), "steered": True} if notes else None
+        return board.handover(_finished_task_notes(chat))
 
     turn_kwargs.setdefault("steer", finished_tasks)
     # The run hands back what its tasks return before it ends (`_background_turns`).
@@ -577,15 +577,24 @@ def _background_turns(prepared: _PreparedRun, chat: Conversation, transcript, ec
     """With SUBAGENT_WAKE on, the run waits for each background task the
     agent left running and gives it the result in a turn of its own, until
     none is left; the last of those turns' answers is the run's. What comes
-    for it on the board meanwhile wakes it too."""
+    for it on the board meanwhile wakes it too, an observer's flag on a
+    worker among it (`js.observer`). With it off, the run only waits for its
+    observers, so their reports are saved."""
     cfg = prepared.cfg
-    if not settings.live_bool_setting(getattr(cfg, "settings", None) or {}, ("SUBAGENT_WAKE",), True):
-        return
     owner = chat.context.task_owner
+    if not settings.live_bool_setting(getattr(cfg, "settings", None) or {}, ("SUBAGENT_WAKE",), True):
+        observer.wait(owner)
+        return
     seat = chat.context.seat
-    while task_jobs.outstanding(owner):
-        task_jobs.wait_any(owner, until=lambda: board.wake_due(seat))
+    while task_jobs.outstanding(owner) or observer.pending(owner):
+        if task_jobs.outstanding(owner):
+            task_jobs.wait_any(owner, until=lambda: board.wake_due(seat))
+        else:
+            observer.wait(owner, until=lambda: board.wake_due(seat))
         finished = task_jobs.unread(owner)
+        if not finished and not board.wake_due(seat):
+            # An observer's quiet `flag: none` starts no turn.
+            continue
         notes = _finished_task_notes(chat)
         if not notes:
             continue

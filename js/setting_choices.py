@@ -243,6 +243,7 @@ _SETTINGS: dict[str, Callable[[], Choices]] = {
     "PARANOID_MODE": _paranoid,
     "ROTATE_FORMAT": _rotate_format,
     "EFFORT": _effort,
+    "OBSERVER_EFFORT": _effort,
     "PROVIDER": _provider,
     "REASONING_DISPLAY": _display_levels((
         msgs.CHOICE_REASONING_0, msgs.CHOICE_REASONING_1, msgs.CHOICE_REASONING_2, msgs.CHOICE_REASONING_3)),
