@@ -1,9 +1,11 @@
-"""`js schedule`: daily jobs for the current user that run `js rotate` or
-`js cleanup`, installed only when asked for by name.
+"""`js schedule`: jobs for the current user that run `js rotate` or
+`js cleanup` every day, or `js bump-deps` on the 1st of every month,
+installed only when asked for by name.
 
     js schedule                     what js has scheduled here, and when each next runs
     js schedule rotate [--at HH:MM] run `js rotate` every day
     js schedule cleanup --allow-unattended-cleanup [--at HH:MM]
+    js schedule bump-deps [--at HH:MM]  run `js bump-deps` on the 1st of every month
     js schedule --remove JOB        take the job away
 
 The backend is the first that works here: a systemd user manager
@@ -14,8 +16,9 @@ and the exit is 1.
 What gets installed comes from `defaults/schedule/` through the setup layers
 (`paths.find`), so a home `schedule/service`, `schedule/timer` or
 `schedule/cron` replaces the stock one. The templates are filled with
-`${JOB}`, `${COMMAND}`, `${PATH}`, `${AT}`, `${HOUR}`, `${MINUTE}` and
-`${LOG}`; the values are escaped for the file they go into.
+`${JOB}`, `${COMMAND}`, `${PATH}`, `${AT}`, `${HOUR}`, `${MINUTE}`, `${DAY}`
+(`*` for a daily job, `1` for the monthly one), `${EVERY}` and `${LOG}`; the
+values are escaped for the file they go into.
 
 A job is one (job, home) pair. Its identity is added by this module, not by
 the templates: under systemd the unit names, `js-<job>` for the default home
@@ -25,7 +28,9 @@ line. Every other line of the crontab is kept byte for byte.
 
 The job runs js by absolute path, the launcher `just install` writes, with
 `--home` when the home is not the default one. Its PATH holds the
-launcher's directory and the directory of the `uv` it starts.
+launcher's directory and the directory of the `uv` it starts; bump-deps,
+which builds and tests js, also gets the PATH `js schedule bump-deps` ran
+with, less any virtualenv's bin.
 """
 
 from __future__ import annotations
@@ -43,8 +48,11 @@ from string import Template
 
 from . import messages as msgs, paths
 
-JOBS = ("rotate", "cleanup")
+JOBS = ("rotate", "cleanup", "bump-deps")
 DEFAULT_AT = "05:00"
+# the jobs that run on the 1st of every month, and when by default
+MONTHLY = ("bump-deps",)
+MONTHLY_AT = "03:00"
 LAUNCHER_MARKER = b"# js launcher written by just install"
 CRON_TAG = "# js schedule"
 _BASE_PATH = ("/usr/local/bin", "/usr/bin", "/bin")
@@ -60,7 +68,7 @@ def parser():
     p = msgs.ArgumentParser(prog="js schedule", allow_abbrev=False,
                             description=msgs.SCHEDULE_DESCRIPTION.words())
     p.add_argument("job", nargs="?", choices=JOBS, metavar="JOB", help=msgs.SCHEDULE_JOB.words())
-    p.add_argument("--at", default=DEFAULT_AT, metavar="HH:MM", help=msgs.SCHEDULE_AT.words(at=DEFAULT_AT))
+    p.add_argument("--at", metavar="HH:MM", help=msgs.SCHEDULE_AT.words(at=DEFAULT_AT, bump_at=MONTHLY_AT))
     p.add_argument("--remove", action="store_true", help=msgs.SCHEDULE_REMOVE.words())
     p.add_argument("--allow-unattended-cleanup", action="store_true",
                    help=msgs.SCHEDULE_ALLOW_CLEANUP.words(warning=msgs.SCHEDULE_CLEANUP_WARNING.words()))
@@ -117,13 +125,18 @@ def launcher() -> Path:
     return Path(found).absolute()
 
 
-def job_path(js: Path) -> str:
+def job_path(js: Path, *, inherit: bool = False) -> str:
     """The PATH the job runs with: js's directory, uv's (the launcher starts
-    it), nice's, then the system's."""
+    it), nice's, with `inherit` this process's own PATH less any
+    virtualenv's bin, then the system's."""
     entries = [str(js.parent)]
     for name in ("uv", "nice"):
         if (found := executable(name)) is not None:
             entries.append(str(Path(found).absolute().parent))
+    if inherit:
+        entries.extend(entry for entry in os.environ.get("PATH", "").split(os.pathsep)
+                       if os.path.isabs(entry) and os.path.isdir(entry)
+                       and not (Path(entry).parent / "pyvenv.cfg").exists())
     entries.extend(_BASE_PATH)
     return ":".join(dict.fromkeys(entries))
 
@@ -138,6 +151,24 @@ class Job:
     @property
     def default_home(self) -> bool:
         return self.home == paths.default_home().resolve(strict=False)
+
+    @property
+    def monthly(self) -> bool:
+        return self.name in MONTHLY
+
+    @property
+    def day(self) -> str:
+        """The day of the month it runs: `*` for every day."""
+        return "1" if self.monthly else "*"
+
+    def every(self) -> str:
+        return (msgs.SCHEDULE_MONTHLY if self.monthly else msgs.SCHEDULE_DAILY).text()
+
+    def default_at(self) -> str:
+        return MONTHLY_AT if self.monthly else DEFAULT_AT
+
+    def path(self, js: Path) -> str:
+        return job_path(js, inherit=self.monthly)
 
     @property
     def unit(self) -> str:
@@ -202,13 +233,14 @@ def _cron_escape(text: str) -> str:
 
 def service_text(job: Job, js: Path) -> str:
     body = _fill("service", JOB=job.name, COMMAND=" ".join(_systemd_word(w) for w in job.argv(js)),
-                 PATH=_systemd_value(job_path(js)))
+                 PATH=_systemd_value(job.path(js)))
     return _SERVICE_HOME.format(job=job.name) + str(job.home) + "\n" + body
 
 
 def timer_text(job: Job, at: str) -> str:
     hour, minute = parse_at(at)
-    return _fill("timer", JOB=job.name, AT=f"{hour:02d}:{minute:02d}", HOUR=str(hour), MINUTE=str(minute))
+    return _fill("timer", JOB=job.name, AT=f"{hour:02d}:{minute:02d}", HOUR=str(hour), MINUTE=str(minute),
+                 DAY=job.day, EVERY=job.every())
 
 
 def cron_line(job: Job, js: Path, at: str) -> str:
@@ -216,8 +248,9 @@ def cron_line(job: Job, js: Path, at: str) -> str:
     hour, minute = parse_at(at)
     quoted = lambda text: _cron_escape(shlex.quote(text))  # noqa: E731
     line = _fill("cron", JOB=job.name, COMMAND=" ".join(quoted(w) for w in job.argv(js)),
-                 PATH=quoted(job_path(js)), LOG=quoted(str(job.log())),
-                 AT=f"{hour:02d}:{minute:02d}", HOUR=str(hour), MINUTE=str(minute))
+                 PATH=quoted(job.path(js)), LOG=quoted(str(job.log())),
+                 AT=f"{hour:02d}:{minute:02d}", HOUR=str(hour), MINUTE=str(minute), DAY=job.day,
+                 EVERY=_cron_escape(job.every()))
     return line.rstrip("\n") + " " + job.cron_tag()
 
 
@@ -360,13 +393,13 @@ def cron_remove(job: Job) -> bool:
     return True
 
 
-_CRON_TAGGED = re.compile(rb".* " + re.escape(CRON_TAG.encode()) + rb" (\w+) (.+?)\s*")
-_CRON_DAILY = re.compile(rb"\s*(\d+)\s+(\d+)\s+\*\s+\*\s+\*\s")
+_CRON_TAGGED = re.compile(rb".* " + re.escape(CRON_TAG.encode()) + rb" ([\w-]+) (.+?)\s*")
+_CRON_PLAIN = re.compile(rb"\s*(\d+)\s+(\d+)\s+(\*|\d+)\s+\*\s+\*\s")
 
 
 def cron_jobs() -> list[tuple[Job, str]]:
     """Each js line in the crontab, found by its tag: its job and when it next
-    runs, which is known for a plain `M H * * *` line."""
+    runs, which is known for a plain `M H * * *` or `M H D * *` line."""
     found = []
     for line in _active_cron_lines():
         match = _CRON_TAGGED.fullmatch(line)
@@ -375,18 +408,37 @@ def cron_jobs() -> list[tuple[Job, str]]:
         job = Job(match[1].decode(), Path(match[2].decode(errors="replace").replace("\\%", "%")))
         if job.cron_tag().encode() != line.rstrip()[-len(job.cron_tag().encode()):]:
             continue
-        daily = _CRON_DAILY.match(line)
-        when = _next_daily(int(daily[2]), int(daily[1])) if daily else msgs.SCHEDULE_NEXT_UNKNOWN.text()
+        plain = _CRON_PLAIN.match(line)
+        when = msgs.SCHEDULE_NEXT_UNKNOWN.text()
+        if plain:
+            day = None if plain[3] == b"*" else int(plain[3])
+            when = _next_run(int(plain[2]), int(plain[1]), day) or when
         found.append((job, when))
     return found
 
 
-def _next_daily(hour: int, minute: int, now: dt.datetime | None = None) -> str:
+def _next_run(hour: int, minute: int, day: int | None = None, now: dt.datetime | None = None) -> str | None:
+    """When a cron line at `hour:minute` next runs: every day, or on `day` of
+    every month. None for a time or day no clock has."""
     now = now or dt.datetime.now().astimezone()
-    at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if at <= now:
-        at += dt.timedelta(days=1)
-    return at.strftime("%a %Y-%m-%d %H:%M %Z").strip()
+    try:
+        at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    except ValueError:
+        return None
+    if day is None:
+        if at <= now:
+            at += dt.timedelta(days=1)
+        return at.strftime("%a %Y-%m-%d %H:%M %Z").strip()
+    year, month = now.year, now.month
+    for _ in range(13):
+        try:
+            candidate = at.replace(year=year, month=month, day=day)
+        except ValueError:  # no such day in that month
+            candidate = None
+        if candidate is not None and candidate > now:
+            return candidate.strftime("%a %Y-%m-%d %H:%M %Z").strip()
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return None
 
 
 # --- the command ----------------------------------------------------------
@@ -414,6 +466,13 @@ def _backend() -> str | None:
 def schedule(job: Job, at: str) -> int:
     parse_at(at)
     js = launcher()
+    if job.monthly:
+        from . import bump_deps
+
+        try:
+            bump_deps.checkout()
+        except bump_deps.BumpFailed as exc:
+            raise ScheduleError(msgs.SCHEDULE_NO_CHECKOUT.text(error=exc)) from exc
     # the cron line's output goes here, a line added by hand included
     job.log().parent.mkdir(parents=True, exist_ok=True)
     backend = _backend_holding(job) or _backend()
@@ -423,7 +482,7 @@ def schedule(job: Job, at: str) -> int:
         return 1
     if backend == "systemd":
         systemd_schedule(job, js, at)
-        msgs.say(msgs.SCHEDULE_DONE_SYSTEMD, job=job.name, at=at, unit=f"{job.unit}.timer",
+        msgs.say(msgs.SCHEDULE_DONE_SYSTEMD, job=job.name, every=job.every(), at=at, unit=f"{job.unit}.timer",
                  directory=unit_dir())
     else:
         try:
@@ -431,7 +490,7 @@ def schedule(job: Job, at: str) -> int:
         except ScheduleError:
             print(cron_line(job, js, at))
             raise
-        msgs.say(msgs.SCHEDULE_DONE_CRON, job=job.name, at=at, log=job.log())
+        msgs.say(msgs.SCHEDULE_DONE_CRON, job=job.name, every=job.every(), at=at, log=job.log())
     return 0
 
 
@@ -479,7 +538,7 @@ def main(argv: list[str]) -> int:
             if not args.allow_unattended_cleanup:
                 msgs.warn(msgs.SCHEDULE_CLEANUP_REFUSED)
                 return 2
-        return schedule(job, args.at)
+        return schedule(job, args.at or job.default_at())
     except (ScheduleError, OSError) as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 1

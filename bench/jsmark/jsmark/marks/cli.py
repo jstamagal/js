@@ -334,7 +334,16 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "schedule-remove", P("schedule", "rotate", "--remove"), exits=(0, 1), copy_home=True),
         CliCase(T, "schedule-cleanup", P("schedule", "cleanup", "--allow-unattended-cleanup"), exits=(0, 1),
                 copy_home=True),
+        CliCase(T, "schedule-bump-deps", P("schedule", "bump-deps", "--at", "02:30"), exits=(0, 1), copy_home=True),
         CliCase(T, "schedule-help", P("schedule", "--help")),
+    ]
+    # js bump-deps: never on a real checkout. A directory that is none fails
+    # before anything runs, and its line goes to a file in the copied home.
+    out += [
+        CliCase(T, "bump-deps-not-a-checkout", lambda s, slot, home: [
+            "bump-deps", "--dry-run", "--repo", str(home / "no-checkout"),
+            "--extra", f"BUMP_DEPS_THREADS_FILE={home / 'threads.md'}"], exits=(1,), copy_home=True),
+        CliCase(T, "bump-deps-help", P("bump-deps", "--help")),
     ]
     # js expand: every option
     out += [

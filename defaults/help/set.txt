@@ -1014,6 +1014,11 @@ CLEANUP_TAR_AGE_MAX
     Seconds unmodified before `js cleanup` tars an archived piece of work
     into one file. 90 days.
 
+BUMP_DEPS_THREADS_FILE
+    The file `js bump-deps`, the monthly job of `js schedule bump-deps`,
+    appends one dated line to when a dependency bump fails: what failed
+    and the package it fails with. ~ is the home directory.
+
 LOCAL_API_KEY_PLACEHOLDER
     API key saved for a local server that needs none.
 

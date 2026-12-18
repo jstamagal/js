@@ -19,6 +19,7 @@ COMMANDS: dict[str, tuple[str, msgs.Message]] = {
     "rotate": ("rotate_cli", msgs.COMMAND_ROTATE),
     "cleanup": ("cleanup_cli", msgs.COMMAND_CLEANUP),
     "schedule": ("schedule_cli", msgs.COMMAND_SCHEDULE),
+    "bump-deps": ("bump_deps", msgs.COMMAND_BUMP_DEPS),
     "expand": ("expand_cli", msgs.COMMAND_EXPAND),
     "demo": ("demo_cli", msgs.COMMAND_DEMO),
 }

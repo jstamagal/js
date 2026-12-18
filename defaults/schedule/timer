@@ -1,8 +1,8 @@
 [Unit]
-Description=Run js ${JOB} every day
+Description=Run js ${JOB} ${EVERY}
 
 [Timer]
-OnCalendar=*-*-* ${AT}:00
+OnCalendar=*-*-${DAY} ${AT}:00
 Persistent=true
 RandomizedDelaySec=10m
 
