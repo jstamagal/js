@@ -599,7 +599,7 @@ wheels = [
 
 [[package]]
 name = "js"
-version = "0.2.5"
+version = "0.2.6"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol" },
@@ -610,9 +610,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "markdown-it-py" },
     { name = "openai" },
-    { name = "pexpect" },
     { name = "prompt-toolkit" },
-    { name = "pyte" },
     { name = "pyyaml" },
     { name = "rich" },
     { name = "tomli-w" },
@@ -642,6 +640,8 @@ vision = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "pexpect" },
+    { name = "pyte" },
     { name = "ruff" },
 ]
 
@@ -659,11 +659,9 @@ requires-dist = [
     { name = "jupyter-client", marker = "sys_platform != 'android' and extra == 'kernel'", specifier = ">=8.0" },
     { name = "markdown-it-py", specifier = ">=3.0" },
     { name = "openai", specifier = ">=3.61.0" },
-    { name = "pexpect", specifier = ">=4.9.0" },
     { name = "pillow", marker = "sys_platform != 'android' and extra == 'vision'", specifier = ">=10.0" },
     { name = "playwright", marker = "sys_platform != 'android' and extra == 'browser'", specifier = ">=1.65.2" },
     { name = "prompt-toolkit", specifier = ">=3.0" },
-    { name = "pyte", specifier = ">=0.8.2" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=9.0" },
     { name = "pytest-xdist", marker = "extra == 'test'", specifier = ">=3.6" },
     { name = "pyyaml", specifier = ">=6.0" },
@@ -674,7 +672,11 @@ requires-dist = [
 provides-extras = ["kernel", "vision", "browser", "test"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "ruff", specifier = ">=0.16" }]
+dev = [
+    { name = "pexpect", specifier = ">=4.9.0" },
+    { name = "pyte", specifier = ">=0.8.2" },
+    { name = "ruff", specifier = ">=0.16" },
+]
 
 [[package]]
 name = "jsonschema"

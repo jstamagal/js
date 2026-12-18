@@ -81,7 +81,8 @@ def test_registry_exposes_only_canonical_interactive_tool_names():
     browser = registry.resolve("browser_probe")
     assert terminal.required == ("action",)
     assert set(terminal.params) == {
-        "action", "session", "command", "keys", "text", "cwd", "wait_ms", "wait_for", "cols", "rows"
+        "action", "session", "command", "keys", "text", "actions", "cwd", "wait_ms", "wait_for",
+        "until", "view", "search", "cols", "rows",
     }
     assert snapshot.required == ()
     assert set(snapshot.params) == {"session", "output_path", "wait_ms"}
@@ -92,42 +93,58 @@ def test_registry_exposes_only_canonical_interactive_tool_names():
     }
 
 
+def _ok(result: str) -> str:
+    assert not result.startswith("ERROR:"), result
+    return result
+
+
 def test_terminal_sessions_are_real_persistent_ptys_and_accept_keys(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        started = _payload(
-            terminal_session(
-                action="start",
-                session="demo",
-                command="printf 'ready\\n'; read line; printf 'got:%s\\n' \"$line\"; sleep 10",
-                wait_ms=300,
-                context=context,
-            )
-        )
-        assert started["still_running"] is True
-        assert any("ready" in line for line in started["lines"])
+        started = _ok(terminal_session(
+            action="start", session="demo",
+            command="printf 'ready\\n'; read line; printf 'got:%s\\n' \"$line\"; sleep 10",
+            context=context,
+        ))
+        assert started.startswith("[demo] fg ")
+        assert "waiting for input" in started.splitlines()[0]
+        assert " 1│ready" in started
 
-        sent = _payload(
-            terminal_session(
-                action="send",
-                session="demo",
-                keys="hello,enter",
-                wait_ms=300,
-                context=context,
-            )
-        )
-        assert any("got:hello" in line for line in sent["lines"])
-        assert sent["screen_responded"] is True
-        assert "for look they describe passive change since the prior observation" in sent["reading"]
-        assert "terminal_snapshot updates that comparison baseline" in sent["reading"]
+        sent = _ok(terminal_session(action="send", session="demo", text="hello", keys="enter",
+                                    wait_for="^got:", context=context))
+        assert "got:hello" in sent
+        assert "changed 2 of" in sent
 
-        listed = _payload(terminal_session(action="list", context=context))
-        assert listed["sessions"][0]["session"] == "demo"
+        listed = terminal_session(action="list", context=context)
+        assert listed.startswith("demo  printf")
 
-        stopped = _payload(
-            terminal_session(action="stop", session="demo", context=context)
-        )
-        assert stopped == {"session": "demo", "stopped": True}
+        assert terminal_session(action="stop", session="demo", context=context) == "[demo] stopped"
+        assert terminal_session(action="list", context=context) == "no terminal sessions"
+    finally:
+        close_terminal_sessions(context)
+
+
+def test_ctrl_c_reaches_the_foreground_job_and_job_control_works(tmp_path):
+    context = ToolContext(cwd=tmp_path)
+    try:
+        _ok(terminal_session(action="start", command="bash --norc -i", context=context))
+        running = terminal_session(action="send", text="sleep 30; echo FINISHED\n", wait_ms=500,
+                                   context=context)
+        assert "fg sleep" in running.splitlines()[0]
+        interrupted = _ok(terminal_session(action="send", keys="ctrl-c", text="", context=context))
+        assert "fg bash" in interrupted.splitlines()[0]
+        answered = _ok(terminal_session(action="send", text="echo rc=$?\n", wait_for="^rc=",
+                                        context=context))
+        assert "rc=130" in answered
+        assert "FINISHED" not in answered
+
+        _ok(terminal_session(action="send", text="sleep 30\n", wait_ms=300, context=context))
+        stopped = _ok(terminal_session(action="send", keys="ctrl-z", context=context))
+        assert "Stopped" in stopped
+        resumed = _ok(terminal_session(action="send", actions=[{"text": "fg\n"}, {"pause_ms": 200},
+                                                               {"signal": "INT"}],
+                                       until="fg:bash", context=context))
+        assert "fg bash" in resumed.splitlines()[0]
     finally:
         close_terminal_sessions(context)
 
@@ -150,19 +167,12 @@ def test_terminal_session_state_is_isolated_by_tool_context(tmp_path):
     first.cwd.mkdir()
     second.cwd.mkdir()
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="same-name",
-                command="printf first; sleep 5",
-                wait_ms=200,
-                context=first,
-            )
-        )
+        _ok(terminal_session(action="start", session="same-name", command="printf first; sleep 5",
+                             wait_ms=0, context=first))
         assert terminal_session(
             action="look", session="same-name", context=second
         ).startswith("ERROR: no terminal session")
-        assert _payload(terminal_session(action="list", context=second))["sessions"] == []
+        assert terminal_session(action="list", context=second) == "no terminal sessions"
     finally:
         close_terminal_sessions(first)
         close_terminal_sessions(second)
@@ -171,122 +181,71 @@ def test_terminal_session_state_is_isolated_by_tool_context(tmp_path):
 def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="main",
-                command="cat",
-                wait_ms=0,
-                context=context,
-            )
-        )
-
-        failed = terminal_session(
-            action="start",
-            session="main",
-            command="printf replacement",
-            cwd="missing",
-            context=context,
-        )
-        still_there = _payload(
-            terminal_session(action="look", session="main", wait_ms=0, context=context)
-        )
+        _ok(terminal_session(action="start", session="main", command="cat", wait_ms=0, context=context))
+        failed = terminal_session(action="start", session="main", command="printf replacement",
+                                  cwd="missing", context=context)
 
         assert failed.startswith("ERROR: no such directory")
-        assert still_there["still_running"] is True
-        assert context.terminal_sessions["main"]["command"] == "cat"
+        assert context.terminal_sessions["main"].command == "cat"
+        assert "fg cat" in _ok(terminal_session(action="look", session="main", context=context))
     finally:
         close_terminal_sessions(context)
 
 
-def test_terminal_replacement_keeps_running_session_when_spawn_fails(
-    tmp_path, monkeypatch
-):
-    import pexpect
-
+def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="main",
-                command="cat",
-                wait_ms=0,
-                context=context,
-            )
-        )
+        _ok(terminal_session(action="start", session="main", command="cat", wait_ms=0, context=context))
+        context.terminal_shell_program = str(tmp_path / "no-such-shell")
+        failed = terminal_session(action="start", session="main", command="printf replacement",
+                                  context=context)
 
-        def fail_spawn(*_args, **_kwargs):
-            raise pexpect.ExceptionPexpect("proved spawn failure")
-
-        monkeypatch.setattr(pexpect, "spawn", fail_spawn)
-        failed = terminal_session(
-            action="start",
-            session="main",
-            command="printf replacement",
-            context=context,
-        )
-
-        assert "proved spawn failure" in failed
-        assert context.terminal_sessions["main"]["child"].isalive()
-        assert context.terminal_sessions["main"]["command"] == "cat"
+        assert failed.startswith("ERROR: could not start")
+        assert "no-such-shell" in failed
+        assert context.terminal_sessions["main"].command == "cat"
+        assert context.terminal_sessions["main"].process.poll() is None
     finally:
         close_terminal_sessions(context)
+
+
+def test_a_missing_engine_names_the_command_that_builds_it(tmp_path, monkeypatch):
+    from js.toolkit import terminal
+
+    monkeypatch.setattr(terminal, "engine_path", lambda: tmp_path / "js-term")
+    result = terminal_session(action="start", command="true", context=ToolContext(cwd=tmp_path))
+    assert result.startswith("ERROR: the terminal engine is not built")
+    assert "just install" in result
 
 
 def test_terminal_snapshot_output_is_not_credited_to_later_input(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="main",
-                command=(
-                    "stty -echo; sleep 0.15; printf 'BANNER_PRINTED_BY_ITSELF\\n'; "
-                    "exec sleep 5"
-                ),
-                wait_ms=0,
-                context=context,
-            )
-        )
-        terminal_snapshot(session="main", wait_ms=300, context=context)
+        _ok(terminal_session(
+            action="start", session="main",
+            command="stty -echo; sleep 0.15; printf 'BANNER_PRINTED_BY_ITSELF\\n'; exec cat >/dev/null",
+            wait_ms=0, context=context,
+        ))
+        terminal_snapshot(session="main", wait_ms=1000, context=context)
+        sent = _ok(terminal_session(action="send", session="main", keys="q", context=context))
 
-        sent = _payload(
-            terminal_session(
-                action="send",
-                session="main",
-                keys="q",
-                wait_ms=100,
-                context=context,
-            )
-        )
-
-        assert sent["lines_changed"] == 0
-        assert sent["screen_responded"] is False
+        assert "(screen text unchanged)" in sent
     finally:
         close_terminal_sessions(context)
 
 
-def test_terminal_zero_wait_polls_output_that_is_already_ready(tmp_path):
+def test_terminal_look_answers_at_once_and_waits_when_asked(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="main",
-                command="sleep 0.15; printf 'HELLO_FROM_CHILD\\n'; sleep 5",
-                wait_ms=0,
-                context=context,
-            )
-        )
-        time.sleep(0.25)
+        _ok(terminal_session(action="start", command="sleep 0.5; printf 'HELLO_FROM_CHILD\\n'; sleep 5",
+                             wait_ms=0, context=context))
+        started = time.monotonic()
+        early = _ok(terminal_session(action="look", context=context))
+        assert time.monotonic() - started < 0.4
+        assert "HELLO_FROM_CHILD" not in early
 
-        looked = _payload(
-            terminal_session(action="look", session="main", wait_ms=0, context=context)
-        )
-
-        assert any("HELLO_FROM_CHILD" in line for line in looked["lines"])
-        assert looked["nonblank_lines"] > 0
+        later = _ok(terminal_session(action="look", wait_for="HELLO", context=context))
+        assert "HELLO_FROM_CHILD" in later
+        assert "on screen after" in later.splitlines()[0]
     finally:
         close_terminal_sessions(context)
 
@@ -294,140 +253,61 @@ def test_terminal_zero_wait_polls_output_that_is_already_ready(tmp_path):
 def test_terminal_renders_a_multibyte_code_point_split_across_reads(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="split",
-                # The two halves of U+1F98D (the gorilla emoji) arrive in separate
-                # writes with a pause between them, so a per-read decode sees a
-                # trailing partial sequence.
-                command="printf '\\360\\237'; sleep 0.5; printf '\\246\\215\\n'; sleep 5",
-                wait_ms=200,
-                context=context,
-            )
-        )
-
-        first = _payload(
-            terminal_session(action="look", session="split", wait_ms=0, context=context)
-        )
-        assert not any("🦍" in line for line in first["lines"])
-
-        rest = _payload(
-            terminal_session(action="look", session="split", wait_ms=800, context=context)
-        )
-        assert any("🦍" in line for line in rest["lines"])
-        assert not any("\ufffd" in line for line in rest["lines"])
+        # The two halves of U+1F98D (the gorilla emoji) arrive in separate
+        # writes with a pause between them.
+        _ok(terminal_session(
+            action="start", session="split",
+            command="printf '\\360\\237'; sleep 0.5; printf '\\246\\215 END\\n'; sleep 5",
+            wait_ms=0, context=context,
+        ))
+        rest = _ok(terminal_session(action="look", session="split", wait_for="END", context=context))
+        assert "🦍 END" in rest
+        assert "\ufffd" not in rest
     finally:
         close_terminal_sessions(context)
 
 
-def test_terminal_send_types_tokens_verbatim_including_whitespace(tmp_path):
-    context = ToolContext(cwd=tmp_path)
+def test_terminal_scrollback_keeps_what_scrolled_off(tmp_path):
+    context = ToolContext(cwd=tmp_path, terminal_rows=10)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="literal",
-                # `cat -A` marks the end of each line with `$`, so leading and
-                # trailing spaces survive the screen's own right-trim.
-                command="stty -echo; cat -A; sleep 5",
-                wait_ms=300,
-                context=context,
-            )
-        )
-
-        padded = _payload(
-            terminal_session(
-                action="send",
-                session="literal",
-                keys="  hi  ,enter",
-                wait_ms=300,
-                context=context,
-            )
-        )
-        assert any("  hi  $" in line for line in padded["lines"])
-
-        # `space` is not a named key, so the word itself must reach the child.
-        word = _payload(
-            terminal_session(
-                action="send",
-                session="literal",
-                keys="space,enter",
-                wait_ms=300,
-                context=context,
-            )
-        )
-        assert any("space$" in line for line in word["lines"])
+        _ok(terminal_session(action="start", command="seq 1 100; sleep 5", until="quiet:200",
+                             context=context))
+        found = _ok(terminal_session(action="look", view="scrollback", search="^4[0-2]$",
+                                     context=context))
+        assert found.splitlines()[1:] == ["40", "41", "42"]
+        assert terminal_session(action="send", view="scrollback", keys="q",
+                                context=context).startswith("ERROR:")
     finally:
         close_terminal_sessions(context)
 
 
-def test_terminal_send_does_not_credit_output_that_was_already_pending(tmp_path):
+def test_terminal_resize_reaches_the_program(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="pending",
-                # Echo off so the keystroke itself never reaches the screen, and a
-                # long sleep so the child cannot have read the key before the
-                # comparison. PENDING_OUTPUT is written before the send.
-                command="stty -echo; sleep 0.4; printf 'PENDING_OUTPUT\\n'; sleep 5",
-                wait_ms=0,
-                context=context,
-            )
-        )
-        time.sleep(0.7)
-
-        sent = _payload(
-            terminal_session(
-                action="send",
-                session="pending",
-                keys="x",
-                wait_ms=0,
-                context=context,
-            )
-        )
-
-        assert any("PENDING_OUTPUT" in line for line in sent["lines"])
-        assert sent["lines_changed"] == 0
-        assert sent["screen_responded"] is False
+        _ok(terminal_session(action="start", command="bash --norc -i", cols=80, rows=24, context=context))
+        resized = _ok(terminal_session(action="resize", cols=100, rows=30, context=context))
+        assert "100x30" in resized.splitlines()[0]
+        sized = _ok(terminal_session(action="send", text="stty size\n", wait_for="^30 100", context=context))
+        assert "30 100" in sized
     finally:
         close_terminal_sessions(context)
 
 
-def test_terminal_snapshot_validates_path_before_drain_or_numbering(tmp_path):
+def test_terminal_snapshot_validates_path_before_numbering(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="shot",
-                command="sleep 0.15; printf 'PENDING_OUTPUT\\n'; sleep 5",
-                wait_ms=0,
-                context=context,
-            )
-        )
-        time.sleep(0.25)
+        _ok(terminal_session(action="start", session="shot", command="printf 'OUTPUT\\n'; sleep 5",
+                             wait_ms=0, context=context))
         state = context.terminal_sessions["shot"]
-        screen_before_errors = list(state["screen"].display)
 
-        first_error = terminal_snapshot(
-            session="shot", output_path="bad.txt", wait_ms=500, context=context
-        )
-        second_error = terminal_snapshot(
-            session="shot", output_path="still-bad.jpg", wait_ms=500, context=context
-        )
-
-        assert first_error == "ERROR: output_path must end in .png"
-        assert second_error == "ERROR: output_path must end in .png"
-        assert state["snapshot_n"] == 0
-        assert list(state["screen"].display) == screen_before_errors
+        for bad in ("bad.txt", "still-bad.jpg"):
+            assert terminal_snapshot(session="shot", output_path=bad, context=context) == \
+                "ERROR: output_path must end in .png"
+        assert state.snapshot_n == 0
 
         terminal_snapshot(session="shot", wait_ms=500, context=context)
         assert (paths.terminal_snapshots_dir() / "shot-01.png").is_file()
-        assert not (tmp_path / "terminal-snapshots").exists()
-        assert any("PENDING_OUTPUT" in line for line in state["screen"].display)
+        assert state.snapshot_n == 1
     finally:
         close_terminal_sessions(context)
 
@@ -435,44 +315,32 @@ def test_terminal_snapshot_validates_path_before_drain_or_numbering(tmp_path):
 def test_terminal_dimensions_are_rejected_outside_start(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="main",
-                command="sleep 5",
-                context=context,
-            )
-        )
+        _ok(terminal_session(action="start", session="main", command="sleep 5", wait_ms=0,
+                             context=context))
 
-        result = terminal_session(
-            action="look", session="main", cols=120, rows=50, context=context
-        )
+        result = terminal_session(action="look", session="main", cols=120, rows=50, context=context)
 
         assert result == "ERROR: cols and rows apply only to action=start and action=resize"
     finally:
         close_terminal_sessions(context)
 
 
+@pytest.mark.parametrize("until,wait_for", [("later", ""), ("gone", ""), ("exit", "x")])
+def test_terminal_until_is_checked(tmp_path, until, wait_for):
+    result = terminal_session(action="look", until=until, wait_for=wait_for,
+                              context=ToolContext(cwd=tmp_path))
+    assert result.startswith("ERROR:")
+
+
 def test_terminal_snapshot_writes_png_and_uses_image_result(tmp_path):
     context = ToolContext(cwd=tmp_path, vision_enabled=True)
     try:
-        _payload(
-            terminal_session(
-                action="start",
-                session="picture",
-                command="printf '\\033[31mRED\\033[0m\\n'; sleep 5",
-                wait_ms=250,
-                context=context,
-            )
-        )
-        result = terminal_snapshot(
-            session="picture",
-            output_path="shot.png",
-            context=context,
-        )
+        _ok(terminal_session(action="start", session="picture",
+                             command="printf '\\033[31mRED\\033[0m\\n'; sleep 5", wait_ms=250,
+                             context=context))
+        result = terminal_snapshot(session="picture", output_path="shot.png", context=context)
         assert result.startswith("IMAGE_RESULT\t")
         target = tmp_path / "shot.png"
-        assert target.is_file()
         with Image.open(target) as image:
             assert image.format == "PNG"
             assert image.width > 100
@@ -481,24 +349,33 @@ def test_terminal_snapshot_writes_png_and_uses_image_result(tmp_path):
         close_terminal_sessions(context)
 
 
-def test_terminal_snapshot_draws_the_cursor_and_cell_decorations(tmp_path):
-    import pyte
+def test_terminal_snapshot_draws_colour_and_the_cursor(tmp_path):
+    """Red text is drawn red, and the cursor box (yellow) moves with the cursor."""
+    context = ToolContext(cwd=tmp_path)
+    try:
+        _ok(terminal_session(action="start", cols=20, rows=3,
+                             command="printf '\\033[31mRRRR\\033[0m'; read x; printf '\\r\\033[10C'; read y",
+                             context=context))
+        terminal_snapshot(output_path="a.png", context=context)
+        _ok(terminal_session(action="send", keys="enter", context=context))
+        terminal_snapshot(output_path="b.png", context=context)
+    finally:
+        close_terminal_sessions(context)
 
-    from js.toolkit.terminal import _draw_screen
+    def pixels(name):
+        with Image.open(tmp_path / name) as image:
+            rgb = image.convert("RGB")
+            return rgb.width, [rgb.getpixel((x, y)) for y in range(rgb.height) for x in range(rgb.width)]
 
-    def render(text: str, cursor_col: int, name: str) -> bytes:
-        screen = pyte.Screen(20, 3)
-        pyte.Stream(screen).feed(text)
-        screen.cursor.x = cursor_col
-        target = tmp_path / name
-        _draw_screen(screen, target)
-        return target.read_bytes()
+    width, first = pixels("a.png")
+    _, second = pixels("b.png")
+    assert any(r > 150 and g < 100 and b < 100 for r, g, b in first), "no red text"
 
-    # Two screens that differ only in cursor position must not render the same.
-    assert render("hello", 5, "cursor-5.png") != render("hello", 1, "cursor-1.png")
+    def cursor_columns(image):
+        return {i % width for i, px in enumerate(image) if px == (0xFF, 0xCC, 0x00)}
 
-    # An underlined cell must not render the same as a plain one.
-    assert render("plain", 0, "plain.png") != render("\x1b[4mplain\x1b[0m", 0, "under.png")
+    assert cursor_columns(first) and cursor_columns(second)
+    assert min(cursor_columns(second)) > max(cursor_columns(first))
 
 
 def test_local_probe_server_returns_empty_favicon(tmp_path):

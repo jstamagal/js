@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "js"
-version = "0.2.5"
+version = "0.2.6"
 description = "Personal terminal LLM harness with hacking tools"
 requires-python = ">=3.12"
 dependencies = [
@@ -12,9 +12,7 @@ dependencies = [
     "openai>=3.61.0",
     "anthropic>=1.17.0",
     "httpx>=0.29.0",
-    "pexpect>=4.9.0",
     "prompt_toolkit>=3.0",
-    "pyte>=0.8.2",
     "PyYAML>=6.0",
     "rich>=13.0",
     "tomli_w>=1.0",
@@ -75,6 +73,10 @@ markers = [
 [dependency-groups]
 dev = [
     "ruff>=0.16",
+    # The REPL tests and JS Mark drive js on a pty and read its screen; js's
+    # own terminal tools use its terminal engine (rust/term).
+    "pexpect>=4.9.0",
+    "pyte>=0.8.2",
 ]
 
 [tool.ruff]

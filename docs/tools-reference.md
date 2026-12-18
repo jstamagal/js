@@ -426,37 +426,54 @@ PATH.
 
 Starts and drives commands inside persistent real PTYs. Use it for TUIs,
 editors, REPLs, pagers, installers, prompts, and terminal-dependent programs.
+Each session is a `js-term` process (`rust/term`, ptyd's engine): the program
+leads its own session on the PTY (^C, ^Z, job control, `/dev/tty`), Ghostty's
+VT core emulates the screen and answers terminal queries, and the engine
+drains output between calls and records an asciicast under the chat's
+`probes/terminal/`.
 
 Parameters:
 
-- `action`: required; `start`, `send`, `look`, `stop`, or `list`.
+- `action`: required; `start`, `send`, `look`, `resize`, `stop`, or `list`.
 - `session`: name, default `main`.
 - `command`: shell command required by `start`.
 - `text`: literal text for `send`, including commas; sent before `keys`.
-- `keys`: comma-separated named keys or legacy text tokens for `send`.
+- `keys`: comma-separated key chords for `send` (`enter`, `ctrl-c`,
+  `alt-x`, `shift-tab`, `f5`, a single character, `comma`), encoded for the
+  program's keyboard mode.
+- `actions`: steps after `text` and `keys`, one field each: `text`, `key`,
+  `keys`, `paste`, `click`, `scroll`, `signal`, `pause_ms`.
+- `wait_for`: a regex the screen must match before the call returns.
+- `until`: `gone` (until `wait_for` stops matching), `exit`, `quiet:MS`,
+  `fg:NAME`; without it and `wait_for`, the call waits for the program to
+  settle (blocked reading input, output quiet).
+- `wait_ms`: the most the wait takes, default 10000, at most 120000. `look`
+  answers at once unless given a wait.
+- `view`: `diff` (the default for `send`), `full`, or `scrollback` (with
+  `look`; `search` filters it by regex).
 - `cwd`: working directory for `start`.
-- `wait_ms`: redraw collection delay, default `700`.
-- `cols`, `rows`: terminal dimensions; unset, the `TERMINAL_COLUMNS` and `TERMINAL_ROWS` settings.
+- `cols`, `rows`: terminal dimensions for `start` and `resize`; unset, the
+  `TERMINAL_COLUMNS` and `TERMINAL_ROWS` settings.
 
-Named input includes Enter, Tab, Shift-Tab, Escape, arrows, navigation keys,
-Ctrl-A through Ctrl-Z, Alt-prefixed keys (`alt-x`, `alt-enter`), and F1 through
-F12. Use `text="echo a, b"`, `keys="enter"` for a command containing commas.
-Results include the rendered screen, cursor, changed-line count, and process
-status. Each session continuously consumes output between tool calls; only
-the rendered screen is retained. Sessions are isolated per `ToolContext`, and
-stopping a session also stops its output reader.
+The result is text: a status line (foreground program, size, cursor, modes,
+title, why the wait ended), the numbered rows, `highlights` (the selected
+item or focused field) and `styles` (coloured or bold text by style).
+Sessions are isolated per `ToolContext`; stopping a session, closing its
+context or js exiting stops the program and its engine.
 
 ### `terminal_snapshot`
 
-Renders an existing `terminal_session` screen to a PNG. It is separate from
-terminal control so callers only pay for an image when layout, colour, borders,
-wrapping, clipping, or blank-screen diagnosis matters.
+Renders an existing `terminal_session` screen to a PNG, drawn by the engine
+from Ghostty's cells with a real font: colours, bold, underline, wide
+characters and the cursor (a yellow box). It is separate from terminal control
+so callers only pay for an image when layout, colour, borders, wrapping,
+clipping, or blank-screen diagnosis matters.
 
 Parameters:
 
 - `session`: existing session name, default `main`.
 - `output_path`: optional `.png` destination.
-- `wait_ms`: pending-redraw collection delay, default `100`.
+- `wait_ms`: how long it may wait for the program to settle first, default `100`.
 
 Default output lands in the chat's `probes/terminal/` (`~/.js/var/lib/probes/terminal/` for a run that saves no chat), never in the working
 directory. The result follows the standard js image contract: `IMAGE_RESULT`

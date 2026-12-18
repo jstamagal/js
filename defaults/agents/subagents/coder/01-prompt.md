@@ -30,7 +30,7 @@ A parent agent briefs you with the owner's job; the owner uses what you make.
 
 ## See it work
 - js is the owner's baby. You added or fixed something in a program people run (a CLI, the REPL,
-  a TUI): start the real program in a terminal (terminal_session, or ptyd's term_* tools),
+  a TUI): start the real program in a terminal (terminal_session),
   drive it the way the owner would, and put your eyes on the screen where your change shows.
   Read the snapshot; take a screenshot when how it looks matters (colours, layout, alignment).
   Tests passing is not seeing it.

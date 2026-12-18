@@ -75,14 +75,19 @@ def isolated_user_profile(monkeypatch, tmp_path):
 
 @pytest.fixture(scope="session", autouse=True)
 def sessions_binary():
-    """The `js-sessions` binary (rust/), built once per run: js lists,
-    searches and picks sessions through it. cargo does nothing when it is
-    current; workers that start together wait on cargo's own build lock."""
+    """The `js-sessions` and `js-term` binaries (rust/), built once per run:
+    js lists, searches and picks sessions through the one and runs terminal
+    sessions on the other. cargo does nothing when they are current; workers
+    that start together wait on cargo's own build lock. js-term's Ghostty
+    core builds with the Zig scripts/ghostty-zig.sh provides."""
     from js import session_binary
 
     root = Path(__file__).resolve().parents[1]
+    zig = subprocess.run([str(root / "scripts" / "ghostty-zig.sh")], check=True,
+                         capture_output=True, text=True).stdout.strip()
     subprocess.run(["cargo", "build", "--release", "--locked", "--quiet", "--manifest-path",
-                    str(root / "rust" / "Cargo.toml")], check=True)
+                    str(root / "rust" / "Cargo.toml")], check=True,
+                   env={**os.environ, "PATH": f"{zig}:{os.environ.get('PATH', '')}"})
     return session_binary.binary()
 
 

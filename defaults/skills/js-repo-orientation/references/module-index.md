@@ -177,6 +177,7 @@ Two searches find most things faster than this index:
 | `js/session_picker.py` | `/session` and bare `js --session`: runs the binary's picker; branching at a message. |
 | `js/session_text.py` | The readable `session.txt` beside `session.jsonl`, and what the index stores. |
 | `rust/sessions/` | The `js-sessions` binary: picker, `--list-sessions`, staleness walk (README = contract). |
+| `rust/term/` | The `js-term` binary: ptyd's terminal engine, one session over JSON lines (README = contract). |
 | `js/transcript.py` | Visible-screen transcript (`screen.log`). |
 | `js/resume_view.py` | A resumed session's last exchanges, redrawn. |
 | `js/media.py` | Session media stored once by content. |
@@ -256,7 +257,7 @@ Model-facing contracts are `defaults/tool_descriptions/<tool>.md`, not code.
 | `undo.py` | Undo snapshots. |
 | `notebook.py` | the cell view `read` gives an `.ipynb`. |
 | `shell.py` | `shell` and background handles, `live_tail()`. |
-| `terminal.py` | `terminal_session` / `terminal_snapshot` PTYs. |
+| `terminal.py` | `terminal_session` / `terminal_snapshot`: client of the `js-term` engine (`rust/term`). |
 | `fetch.py` | `fetch` (http/https/file, `save=`). |
 | `web_search.py` | `exa_search`, `tavily_search`, `serper_search`, `grok_search`, `docs_search`, `browse`. |
 | `browser.py` | `browser_probe` (Playwright). |

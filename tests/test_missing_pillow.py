@@ -1,4 +1,4 @@
-"""Without Pillow, terminal_snapshot and browser_probe raise one error, not a traceback."""
+"""Without Pillow, browser_probe raises one error, not a traceback, and\nterminal_snapshot, drawn by the terminal engine, works."""
 
 import builtins
 import shlex
@@ -21,7 +21,7 @@ def without_pillow(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", without_optional)
 
 
-def test_terminal_snapshot_reports_its_install_extra(monkeypatch, tmp_path):
+def test_terminal_snapshot_needs_no_pillow(monkeypatch, tmp_path):
     context = ToolContext(cwd=tmp_path)
     command = f"{shlex.quote(sys.executable)} -c {shlex.quote('import time; time.sleep(60)')}"
     try:
@@ -32,9 +32,8 @@ def test_terminal_snapshot_reports_its_install_extra(monkeypatch, tmp_path):
         monkeypatch.undo()
         terminal.close_terminal_sessions(context)
 
-    # The renderer's own RuntimeError, not the import's ModuleNotFoundError.
-    assert result.startswith("ERROR:")
-    assert "RuntimeError" in result
+    assert not result.startswith("ERROR"), result
+    assert (tmp_path / "screen.png").read_bytes().startswith(b"\x89PNG")
 
 
 def test_browser_frame_metrics_report_their_install_extra(monkeypatch):

@@ -1,5 +1,5 @@
 [workspace]
-members = ["sessions"]
+members = ["sessions", "term"]
 resolver = "3"
 
 [profile.release]
