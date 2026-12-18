@@ -158,6 +158,17 @@ def stop_signals_stay_as_they_were():
 
 
 @pytest.fixture(autouse=True)
+def no_unsaved_surface():
+    """Each test starts as a new process does: no unsaved (-n) session's tool
+    surface or tool list held from an earlier test."""
+    from js import turn_surface
+
+    turn_surface.forget_unsaved()
+    yield
+    turn_surface.forget_unsaved()
+
+
+@pytest.fixture(autouse=True)
 def fresh_fset(monkeypatch):
     """Each test starts with no /fset entry set, no live settings and no
     operator's store bound, colour on whatever NO_COLOR the invoking shell

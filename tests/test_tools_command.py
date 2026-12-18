@@ -14,6 +14,7 @@ import stat
 
 import pytest
 from test_lazy_tool_discovery import _cfg, _result
+from tool_loading import defined_tools
 from turn_driver import one_turn
 
 from js import (
@@ -67,11 +68,14 @@ def chat(tmp_path, monkeypatch):
             return list(said)
 
         def sent_tools(self, *replies):
-            """The tools each model call of one turn is sent, by name."""
+            """The tools each model call of one turn is sent, by name; the
+            tools each call's messages define are in `defined`."""
             seen, script = [], [*replies, _result(text="ok")]
+            self.defined = []
 
             def stream(**kwargs):
                 seen.append([tool.name for tool in kwargs["tools"] or ()])
+                self.defined.append(defined_tools(kwargs["messages"]))
                 return script.pop(0)
 
             monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
@@ -181,8 +185,12 @@ def test_a_tool_that_cannot_run_at_send_time_is_never_claimed(chat, monkeypatch)
 
     assert "serper_search" not in names_of(said, msgs.TOOLS_ADDED)
     [note] = chat.state.pending_notes
+    assert "serper_search" not in note_parts(note)["Tools now"]
+    # The chat's tool list was sent before the change and stays; the tools
+    # the change added are defined in the turn's messages.
     sent = chat.sent_tools()[0]
-    assert note_parts(note)["Tools now"] == set(sent)
+    assert "serper_search" not in sent and "serper_search" not in chat.defined[0]
+    assert set(sent) | chat.defined[0] == note_parts(note)["Tools now"]
     assert chat.run_line_tools()[0] == len(sent)
 
 
@@ -255,15 +263,18 @@ def test_the_note_counts_changes_from_what_the_model_last_saw(chat):
 
 
 def test_the_run_line_counts_the_tools_the_turn_sends(chat):
-    count, sent = chat.run_line_tools()
-    assert count == len(sent) == 4
-
     chat.run("/tools session *:ban, shell")
     assert chat.run_line_tools() == (1, ["shell"])
 
+    # Without tool_discovery the chat has no other way to reach a tool, so
+    # a change of tools sends the list again.
     chat.run("/tools reset")
     count, sent = chat.run_line_tools()
     assert count == len(sent) == 4
+
+    # With it, the list the chat sent stays.
+    chat.run("/tools session *:ban, shell")
+    assert chat.run_line_tools() == (4, sent)
 
 
 def test_a_resumed_chat_has_the_changed_tools(chat):
@@ -277,10 +288,12 @@ def test_the_model_loading_a_tool_keeps_the_change(chat):
     chat.run("/tools session shell:ban")
 
     calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
-    assert "fetch" in calls[1] and "shell" not in calls[1]
+    assert calls[1] == calls[0] and "shell" not in calls[1]
+    assert chat.defined == [set(), {"fetch"}]
 
     chat.state = chat.fresh_state()
-    assert set(chat.sent_tools()[0]) == {"read", "fs_search", "fetch", "tool_discovery"}
+    assert set(chat.sent_tools()[0]) == {"read", "fs_search", "tool_discovery"}
+    assert chat.defined == [{"fetch"}]
 
 
 def test_a_banned_lazy_tool_cannot_be_loaded(chat):
@@ -319,14 +332,15 @@ def test_lazy_takes_a_tool_off_the_surface_into_the_catalog(chat):
     assert note_parts(note) == {"Tools now": {"read", "fs_search", "tool_discovery"}, "Removed": {"shell"}}
 
     calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:shell"}))))
-    assert "shell" not in calls[0] and "shell" in calls[1]
+    assert "shell" not in calls[0] and calls[1] == calls[0]
+    assert chat.defined == [set(), {"shell"}]
     # The load is journaled; a resumed chat has shell loaded, still lazy.
     chat.state = chat.fresh_state()
-    assert "shell" in chat.sent_tools()[0]
+    assert "shell" not in chat.sent_tools()[0] and chat.defined == [{"shell"}]
 
     said = chat.run("/tools session shell:lazy")
     assert names_of(said, msgs.TOOLS_LAZY) == {"shell"}
-    assert "shell" not in chat.sent_tools()[0]
+    assert "shell" not in chat.sent_tools()[0] and chat.defined == [set()]
 
 
 def test_lazy_offers_a_tool_the_agent_does_not_have(chat):
@@ -334,7 +348,8 @@ def test_lazy_offers_a_tool_the_agent_does_not_have(chat):
 
     assert names_of(said, msgs.TOOLS_LAZY) == {"generate"}
     calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:generate"}))))
-    assert calls == [["tool_discovery"], ["generate", "tool_discovery"]]
+    assert calls == [["tool_discovery"], ["tool_discovery"]]
+    assert chat.defined == [set(), {"generate"}]
 
 
 def test_eager_brings_a_lazy_tool_onto_the_surface_and_reset_undoes_lazy(chat):

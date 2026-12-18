@@ -1,0 +1,1 @@
+ A tool not in your tool list is called through {{DISCOVERY}}: {"call": "{{TOOL}}", "arguments": {...}}, the arguments as its parameters say.

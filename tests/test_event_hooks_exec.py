@@ -467,7 +467,9 @@ def test_a_tool_call_guard_vets_a_subagents_calls(monkeypatch, tmp_path):
     child_results: list[str] = []
 
     def stub(**kwargs):
-        last = kwargs["messages"][-1]
+        # The loaded tool's definition follows the load; the stub reads past it.
+        last = next(m for m in reversed(kwargs["messages"])
+                    if "<tool_definition>" not in "".join(getattr(p, "text", "") or "" for p in m.parts))
         tool = getattr(last.parts[0], "tool_name", None)
         # Right after tool loading, the turn still answers its first prompt.
         asked = next(m for m in kwargs["messages"] if m.role == "user") if tool == "tool_discovery" else last

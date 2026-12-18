@@ -1124,6 +1124,49 @@ def append_tool_surface(memory_file: Path, state: dict) -> None:
     append_mark(memory_file, 'tool_surface:' + json.dumps(state, separators=(',', ':')))
 
 
+def append_tool_list(memory_file: Path, state: dict) -> None:
+    """Record the tool list a chat's model calls send, as it was first sent:
+    ``state`` is its scope (`version`, `agent_id`) and its `specs`."""
+    append_mark(memory_file, _TOOL_LIST_MARK + json.dumps(state, separators=(',', ':')))
+
+
+_TOOL_LIST_MARK = 'tool_list:'
+
+
+def load_tool_list(memory_file: Path, *, scope: dict) -> list[dict] | None:
+    """The tool specs `append_tool_list` last recorded under ``scope`` after
+    the last session reset, or None."""
+    try:
+        with _open_locked(memory_file, 'r') as stream:
+            lines = stream.readlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if _TOOL_LIST_MARK not in line and 'session_reset' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if _migrate_record(record) is None or record['kind'] != 'mark':
+            continue
+        marker = record.get('marker')
+        if marker == 'session_reset':
+            return None
+        if not isinstance(marker, str) or not marker.startswith(_TOOL_LIST_MARK):
+            continue
+        try:
+            state = json.loads(marker[len(_TOOL_LIST_MARK):])
+        except json.JSONDecodeError:
+            continue
+        specs = state.get('specs') if isinstance(state, dict) else None
+        if (isinstance(specs, list) and all(key in state and state[key] == value for key, value in scope.items())
+                and all(isinstance(spec, dict) and isinstance(spec.get('function'), dict)
+                        and isinstance(spec['function'].get('name'), str) for spec in specs)):
+            return specs
+    return None
+
+
 def load_tool_surface(memory_file: Path, *, scope: dict | None = None) -> dict | None:
     """Read the latest matching surface snapshot after the last session reset."""
     try:

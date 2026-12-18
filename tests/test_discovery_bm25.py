@@ -6,6 +6,7 @@ import re
 
 import pytest
 from test_lazy_tool_discovery import _cfg, _result
+from tool_loading import callable_names
 from turn_driver import one_turn
 
 from js import runtime
@@ -143,7 +144,7 @@ def test_unloaded_tool_error_names_the_load_call_that_fixes_it(tmp_path, monkeyp
     ])
 
     def stream(**kwargs):
-        seen_tools.append([tool.name for tool in kwargs['tools']])
+        seen_tools.append(callable_names(kwargs))
         return next(steps)()
 
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', stream)

@@ -7,6 +7,7 @@ from pathlib import Path
 import ai
 import ai.types.messages
 import ai.types.usage
+from tool_loading import callable_names
 from turn_driver import one_turn, run
 
 from js import context_budget, runtime, skills as skills_mod
@@ -14,7 +15,7 @@ from js.config import Config
 from js.mcp.host import MCPHost
 from js.mcp_config import MCPConfiguration, MCPServer
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import ToolContext
+from js.toolkit import ToolContext, discovery
 from js.toolkit.registry import build_default_registry
 
 
@@ -185,7 +186,7 @@ def test_turn_and_skill_tool_use_supplied_catalog(tmp_path, monkeypatch):
         calls.append(kwargs)
         if len(calls) == 1:
             return _result(("load-skill", "skill", json.dumps({"name": "inspect"})))
-        assert "read" in [tool.name for tool in kwargs["tools"]]
+        assert "read" in callable_names(kwargs)
         return _result(text="done")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
@@ -324,7 +325,7 @@ def test_repeated_skill_requirements_warn_without_breaking_valid_discovery(tmp_p
 
 
 def test_discovery_cannot_authorize_another_call_from_same_response(monkeypatch, tmp_path):
-    calls: list[list[dict]] = []
+    calls: list[set[str]] = []
     results = iter(
         [
             _result(
@@ -336,7 +337,8 @@ def test_discovery_cannot_authorize_another_call_from_same_response(monkeypatch,
     )
 
     def stream_stub(**kwargs):
-        calls.append(kwargs["tools"] or [])
+        # The request's messages list grows after the call: read it now.
+        calls.append(callable_names(kwargs))
         return next(results)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
@@ -355,8 +357,8 @@ def test_discovery_cannot_authorize_another_call_from_same_response(monkeypatch,
     assert "native:browser_probe" in tool_results[1]
     assert "same response" in tool_results[1]
     assert "<retry>" not in tool_results[1]
-    assert "browser_probe" not in [tool.name for tool in calls[0]]
-    assert "browser_probe" in [tool.name for tool in calls[1]]
+    assert "browser_probe" not in calls[0]
+    assert "browser_probe" in calls[1]
 
 
 def test_runtime_ignores_configured_alias_that_uses_discovery_name(monkeypatch, tmp_path):
@@ -394,7 +396,7 @@ def test_runtime_ignores_configured_alias_that_uses_discovery_name(monkeypatch, 
 
 
 def test_runtime_regenerates_schemas_preserves_alias_history_and_keeps_next_turn(monkeypatch, tmp_path):
-    calls: list[list[dict]] = []
+    calls: list[set[str]] = []
     results = iter(
         [
             _result(("discover", "tool_discovery", '{"load":"native:browser_probe"}')),
@@ -405,7 +407,8 @@ def test_runtime_regenerates_schemas_preserves_alias_history_and_keeps_next_turn
     )
 
     def stream_stub(**kwargs):
-        calls.append(kwargs["tools"] or [])
+        # The request's messages list grows after the call: read it now.
+        calls.append(callable_names(kwargs))
         return next(results)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
@@ -419,9 +422,9 @@ def test_runtime_regenerates_schemas_preserves_alias_history_and_keeps_next_turn
 
     one_turn(cfg, "system", messages, runtime.Telemetry(None), tool_registry=registry, tool_context=context)
 
-    assert "Probe" not in [tool.name for tool in calls[0]]
-    assert "Probe" in [tool.name for tool in calls[1]]
-    assert "Probe" in [tool.name for tool in calls[2]]
+    assert "Probe" not in calls[0]
+    assert "Probe" in calls[1]
+    assert "Probe" in calls[2]
     persisted_names = [
         call["function"]["name"]
         for message in messages
@@ -435,10 +438,10 @@ def test_runtime_regenerates_schemas_preserves_alias_history_and_keeps_next_turn
 
     later_messages = [{"role": "user", "content": "again"}]
     one_turn(cfg, "system", later_messages, runtime.Telemetry(None), tool_registry=registry, tool_context=context)
-    assert "Probe" in [tool.name for tool in calls[3]]
+    assert "Probe" in calls[3]
 
 
-def test_context_budget_tool_tokens_track_each_emitted_schema_set(monkeypatch, tmp_path):
+def test_context_budget_tool_tokens_track_the_emitted_schema_set(monkeypatch, tmp_path):
     emitted: list[list] = []
     estimates: list[int] = []
     results = iter(
@@ -465,7 +468,9 @@ def test_context_budget_tool_tokens_track_each_emitted_schema_set(monkeypatch, t
         tool_context=context,
     )
 
-    assert estimates[1] > estimates[0]
+    # A load leaves the tool list as it was sent: the loaded tool's
+    # definition is in the messages, counted with them.
+    assert estimates[1] == estimates[0]
     assert context.context_budget_state.anchor.tool_tokens == estimates[1]
 
 
@@ -480,3 +485,71 @@ def test_persisted_call_names_canonicalize_even_for_unloaded_lazy_tools(tmp_path
     assert batch.resolve("Probe") is None
     assert canonical_tool_call_name("Probe", batch) == "browser_probe"
     assert canonical_tool_call_name("unknown_thing", batch) == "unknown_thing"
+
+
+def _request_bytes(kwargs) -> tuple[str, list[str]]:
+    """One request as the wire sends it: its tool list, and each message."""
+    tools = json.dumps([tool.model_dump(mode="json") for tool in kwargs.get("tools") or ()], sort_keys=True)
+    return tools, [json.dumps(message.model_dump(mode="json"), sort_keys=True) for message in kwargs["messages"]]
+
+
+def test_loading_a_tool_keeps_the_request_prefix_byte_identical(monkeypatch, tmp_path):
+    """A load, a skill that brings a tool, and calls to the loaded tools,
+    direct and through tool_discovery, never change the tool list or any
+    message an earlier request sent: the provider's cached prefix holds."""
+    skills = tmp_path / "skills"
+    _skill_file(skills, "inspect").write_text("---\ndescription: Inspect files\ntools: [read]\n---\nRead it.\n")
+    catalog = skills_mod.SkillCatalog.discover(tmp_path, builtin_dir=tmp_path / "none", global_dir=skills)
+    (tmp_path / "note.txt").write_text("hello\n", encoding="utf-8")
+    requests: list[tuple[str, list[str]]] = []
+    results = iter([
+        _result(("load", "tool_discovery", '{"load":"native:shell"}')),
+        _result(("direct", "shell", '{"command":"printf direct-ran"}')),
+        _result(("through", "tool_discovery", '{"call":"shell","arguments":{"command":"printf through-ran"}}')),
+        _result(("skill", "tool_discovery", '{"load":"skill:inspect"}')),
+        _result(("read", "tool_discovery", '{"call":"read","arguments":{"file_path":"note.txt"}}')),
+        _result(text="done"),
+    ])
+
+    def stream(**kwargs):
+        requests.append(_request_bytes(kwargs))
+        return next(results)
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    messages = [{"role": "user", "content": "work"}]
+    one_turn(_cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+             tool_registry=build_default_registry().select(["skill:eager", "shell:lazy", "read:lazy"]),
+             tool_context=ToolContext(cwd=tmp_path), skill_catalog=catalog, suppress_output=True)
+
+    assert len(requests) == 6
+    for before, after in zip(requests, requests[1:]):
+        assert after[0] == before[0]
+        assert after[1][:len(before[1])] == before[1]
+    results_by_id = {m["tool_call_id"]: m["content"] for m in messages if m.get("role") == "tool"}
+    assert results_by_id["direct"].startswith("direct-ran")
+    assert results_by_id["through"].startswith("through-ran")
+    assert "hello" in results_by_id["read"]
+    # The result answers the call the model made, under the name it called.
+    assert [m["name"] for m in messages if m.get("role") == "tool"][2] == "tool_discovery"
+    told = discovery.told_definitions(messages)
+    assert {"shell", "read"} <= set(told)
+    assert told["shell"]["parameters"]["properties"]["command"]
+
+
+def test_a_call_through_discovery_is_held_to_the_tools_own_schema(monkeypatch, tmp_path):
+    results = iter([
+        _result(("load", "tool_discovery", '{"load":"native:shell"}')),
+        _result(("bad", "tool_discovery", '{"call":"shell","arguments":{"nope":1}}'),
+                ("unloaded", "tool_discovery", '{"call":"read","arguments":{"file_path":"x"}}'),
+                ("self", "tool_discovery", '{"call":"tool_discovery","arguments":{}}')),
+        _result(text="done"),
+    ])
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kw: next(results))
+    messages = [{"role": "user", "content": "work"}]
+    one_turn(_cfg(tmp_path), "system", messages, runtime.Telemetry(None),
+             tool_registry=build_default_registry().select(["shell:lazy", "read:lazy"]),
+             tool_context=ToolContext(cwd=tmp_path), suppress_output=True)
+    results_by_id = {m["tool_call_id"]: m["content"] for m in messages if m.get("role") == "tool"}
+    assert results_by_id["bad"].startswith("ERROR: invalid arguments for shell")
+    assert "native:read" in results_by_id["unloaded"]
+    assert "cannot call itself" in results_by_id["self"]

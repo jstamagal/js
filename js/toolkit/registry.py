@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import difflib
 import os
 import re
@@ -404,6 +405,13 @@ class TurnToolSurface:
         # `skill` is read-only, so two of its calls can activate tools at once.
         self._activation_lock = threading.Lock()
         self._discovery = discovery.discovery_tool(self)
+        # The tool list the chat's first model call sent, by name, and the
+        # specs it sent: every later call sends the same bytes, so the
+        # provider's cached prefix holds (`request_specs`). `on_publish`
+        # hears each list as it is first sent, to keep it with the chat.
+        self._published: tuple[str, ...] | None = None
+        self._published_specs: list[dict] | None = None
+        self.on_publish: Callable[[list[dict]], None] | None = None
 
     @property
     def mcp_host(self) -> Any:
@@ -533,13 +541,109 @@ class TurnToolSurface:
         return self.public_aliases.get(canonical, canonical)
 
     def openai_specs(self) -> list[dict]:
+        """The tool specs the model is sent: the chat's published list once
+        its first model call sent one, else the surface as it stands."""
+        if self._published_specs is not None:
+            return copy.deepcopy(self._published_specs)
         return _registry_from_tools(self.tools).openai_specs()
+
+    def request_specs(self) -> list[dict]:
+        """The tool specs one model call sends, the same bytes on every call
+        of the chat. The first call publishes the surface as it stands; a
+        tool loaded, added or changed after it is callable without joining
+        the list, and `definitions_note` tells the model of it. A surface
+        without tool_discovery has no other way to reach a tool, so there a
+        change of tools publishes the list again."""
+        names = tuple(tool.name for tool in self.tools)
+        if self._published is None or (
+                discovery.DISCOVERY_TOOL_NAME not in self._published and names != self._published):
+            self._published = names
+            self._published_specs = _registry_from_tools(self.tools).openai_specs()
+            if self.on_publish is not None:
+                self.on_publish(copy.deepcopy(self._published_specs))
+        return copy.deepcopy(self._published_specs)
+
+    @property
+    def published(self) -> tuple[str, ...] | None:
+        """The names of the chat's published tool list; None before its
+        first model call."""
+        return self._published
+
+    def adopt_published(self, specs: list[dict]) -> None:
+        """Send ``specs``, the tool list an earlier turn or launch of this
+        chat sent, from now on: a description, skill or MCP server that
+        changed since reaches the model as a definition (`definitions_note`),
+        not as a new list."""
+        self._published = tuple(spec["function"]["name"] for spec in specs)
+        self._published_specs = copy.deepcopy(specs)
+
+    def _published_tools(self) -> tuple[Tool, ...]:
+        """The published names' tools as js has them now; a name js no
+        longer has a tool for is left out."""
+        by_name = self.by_name
+        return tuple(tool for name in self._published or ()
+                     if (tool := by_name.get(name) or self.tool_for(name)) is not None)
+
+    def _definitions(self) -> dict[str, dict]:
+        """Each tool's definition as the model should have it now, by the
+        name it calls it: a published tool's rendered among the published
+        list, every other callable tool's among all of them."""
+        from .. import tool_calls  # tool_calls reads this registry
+
+        published = set(self._published or ())
+        callable_now = self.tools
+        listed = self._published_tools()
+        specs = _registry_from_tools(listed).openai_specs()
+        extra = tuple(tool for tool in callable_now if tool.name not in published)
+        if extra:
+            have = {tool.name for tool in listed}
+            together = _registry_from_tools((*listed, *(tool for tool in extra if tool.name not in have)))
+            specs += [spec for spec in together.openai_specs() if spec["function"]["name"] not in published]
+        specs = tool_calls.aliased_tool_specs(specs, self.public_aliases)
+        return {spec["function"]["name"]: {"name": spec["function"]["name"],
+                                           "description": spec["function"].get("description", ""),
+                                           "parameters": spec["function"].get("parameters", {})}
+                for spec in specs}
+
+    def definitions_note(self, messages: Iterable[dict]) -> str:
+        """A js-reminder carrying the definition of each tool the model can
+        call whose definition it does not have as it is now: one callable
+        but not in the published list (loaded, added by the operator, an MCP
+        tool that arrived), or one whose definition changed since it was
+        sent. "" when the model has every one, and before the chat's first
+        model call. What the model has is read from ``messages``, so a
+        compaction that summarized a definition away gets it sent again."""
+        if self._published is None:
+            return ""
+        from .. import tool_calls  # tool_calls reads this registry
+
+        told = discovery.told_definitions(messages)
+        sent = {spec["function"]["name"]: {"name": spec["function"]["name"],
+                                           "description": spec["function"].get("description", ""),
+                                           "parameters": spec["function"].get("parameters", {})}
+                for spec in tool_calls.aliased_tool_specs(copy.deepcopy(self._published_specs or []),
+                                                          self.public_aliases)}
+        callable_names = {self.public_name(tool.name) for tool in self.tools}
+        new = [definition for name, definition in self._definitions().items()
+               if name in callable_names and told.get(name, sent.get(name)) != definition]
+        if not new:
+            return ""
+        unlisted = [definition["name"] for definition in new if definition["name"] not in sent]
+        call = (snippets.render("tools-defined-call", DISCOVERY=self.public_name(discovery.DISCOVERY_TOOL_NAME),
+                                TOOL=unlisted[0])
+                if unlisted and discovery.DISCOVERY_TOOL_NAME in (self._published or ()) else "")
+        return snippets.render("tools-defined", CALL=call,
+                               DEFINITIONS="\n".join(discovery.definition_block(item) for item in new))
 
     def names(self) -> str:
         return "/".join(tool.name for tool in self.tools)
 
     def _unavailable_errors(self) -> dict[str, str]:
         errors = dict(self.allowed.unavailable_errors)
+        callable_names = {tool.name for tool in self.tools}
+        for name in self._published or ():
+            if name not in callable_names and name not in errors:
+                errors[name] = f"ERROR: {self.public_name(name)} was taken off this chat's tools; it cannot be called now."
         discover = self.public_name(discovery.DISCOVERY_TOOL_NAME)
         lazy = self._lazy_tools()
         for item in self.catalog():

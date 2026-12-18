@@ -158,7 +158,8 @@ def test_usage_records_stay_off_the_conversation(tmp_path, monkeypatch):
     records = [json.loads(line) for line in cfg.session_file.read_text().splitlines()]
     assert [r["kind"] for r in records].count("usage") == 1
     first_message = next(r for r in records if r["kind"] == "message")
-    assert first_message["parent"] is None
+    usage_ids = {r["id"] for r in records if r["kind"] == "usage"}
+    assert first_message["parent"] not in usage_ids
 
 
 def test_a_call_with_no_reported_usage_counts_as_an_unpriced_call(tmp_path, monkeypatch):

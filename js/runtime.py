@@ -448,6 +448,14 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
     Each result becomes one history record (`tool_result_messages.tool_result_record`)
     and the convo is built from those records, so later turns and a resumed
     session send the same messages this turn does."""
+    # A tool_discovery `call` runs as the loaded tool's own call: hooks,
+    # approval, dispatch and the screen see that tool. Its result is
+    # recorded under the name the model called, beside the model's call.
+    called_as: dict[str, str] = {}
+    for index, pc in enumerate(pending_calls):
+        if (inner := tool_calls.through_discovery(pc, dispatch_registry, context)) is not None:
+            called_as[pc.id] = pc.name
+            pending_calls[index] = inner
     for pc in pending_calls:
         telemetry.event("tool_scheduled", tool=pc.called_name or pc.name, call_id=pc.id)
     for index, pc in enumerate(pending_calls):
@@ -527,7 +535,8 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
                 name=canonical_pc.name,
                 result=result_value,
             )
-            record = tool_result_messages.tool_result_record(pc.id, canonical_pc.name, result_value)
+            record = tool_result_messages.tool_result_record(pc.id, called_as.get(pc.id, canonical_pc.name),
+                                                             result_value)
             records.append(message_times.note_time(record, progress.finished.get(pc.id)))
         # One append for the batch: its media follow all of its tool messages.
         convo.append(*records)

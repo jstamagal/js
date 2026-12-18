@@ -11,7 +11,7 @@ import ai.models
 import ai.types.messages
 import ai.types.usage
 import pytest
-from tool_loading import after_loading
+from tool_loading import after_loading, callable_names
 from turn_driver import (
     ExchangeConsole,
     config as turn_config,
@@ -808,9 +808,8 @@ def test_run_turn_applies_config_alias_profile_to_outgoing_tool_specs(monkeypatc
     )
 
     assert len(calls) == 1
-    actual = [spec.name for spec in calls[0]["tools"]]
     expected = ["Read", "Write", "fs_search", "shell", "Task"]
-    assert set(actual) == {*expected, "tool_discovery"}
+    assert callable_names(calls[0]) == {*expected, "tool_discovery"}
     assert messages[-1] == {"role": "assistant", "content": "OK"}
 
 
@@ -839,8 +838,7 @@ def test_run_turn_without_alias_profile_keeps_default_tool_names(monkeypatch, tm
         suppress_output=True,
     )
 
-    actual = [spec.name for spec in calls[0]["tools"]]
-    assert set(actual) == {"read", "write", "fs_search", "shell", "task", "tool_discovery"}
+    assert callable_names(calls[0]) == {"read", "write", "fs_search", "shell", "task", "tool_discovery"}
 
 
 def test_run_turn_streams_fs_search_tool_call_returns_content_before_final_text(monkeypatch, tmp_path):
@@ -903,8 +901,7 @@ def test_alias_profile_tool_call_dispatches_to_canonical_and_persists_lowercase(
         nonlocal calls
         calls += 1
         if calls == 1:
-            sent_names = [spec.name for spec in kwargs["tools"]]
-            assert "Read" in sent_names
+            assert "Read" in callable_names(kwargs)
             return model_tool_call_result("Read", [json.dumps({"file_path": "note.txt"})])
         return model_text_result("READ_OK")
 

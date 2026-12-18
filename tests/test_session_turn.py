@@ -73,9 +73,11 @@ class _Model:
 
 
 def _records(session: Path) -> list[dict]:
-    """The message and mark records of ``session``, in file order."""
+    """The message and mark records of ``session``, in file order, but the
+    tool list its first model call records (`memory.append_tool_list`)."""
     lines = session.read_text(encoding="utf-8").splitlines()
-    return [r for r in map(json.loads, lines) if r.get("kind") in ("message", "mark")]
+    return [r for r in map(json.loads, lines) if r.get("kind") in ("message", "mark")
+            and not str(r.get("marker", "")).startswith("tool_list:")]
 
 
 def _roles(session: Path) -> list[str]:

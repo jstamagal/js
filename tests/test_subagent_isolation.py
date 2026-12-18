@@ -7,14 +7,14 @@ from pathlib import Path
 
 import ai
 import pytest
-from tool_loading import after_loading
+from tool_loading import after_loading, callable_names
 
 from js import context_window, runtime
 from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_messages
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import ToolContext, file_search, fs, patch, task_jobs
+from js.toolkit import ToolContext, discovery, file_search, fs, patch, task_jobs
 from js.toolkit.bus_tools import BOARD_TOOLS
 from js.toolkit.registry import build_default_registry, select
 from js.toolkit.subagents import task
@@ -128,7 +128,7 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
 
     def completion_stub(**kwargs):
         seen["system"] = kwargs["messages"][0].parts[0].text
-        seen["tools"] = [spec.name for spec in kwargs.get("tools", [])]
+        seen["tools"] = sorted(callable_names(kwargs))
         return _fake_stream_result("SHADOW_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "jev", expected_native={"jev"}))
@@ -518,7 +518,7 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
 
     def completion_stub(**kwargs):
         seen["system"] = kwargs["messages"][0].parts[0].text
-        seen["tools"] = [spec.name for spec in kwargs.get("tools", [])]
+        seen["tools"] = sorted(callable_names(kwargs))
         return _fake_stream_result("AGENTX_DONE")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "jev", expected_native={"jev"}))
@@ -533,7 +533,9 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
     assert "---" not in str(seen["system"])
     assert session_file.exists()
     history = load_messages(session_file)
-    assert [m["role"] for m in history] == ["user", "assistant", "tool", "assistant", "tool", "assistant"]
+    # The catalog search and the load, then the loaded tool's definition.
+    assert [m["role"] for m in history] == ["user", "assistant", "tool", "assistant", "tool", "user", "assistant"]
+    assert "jev" in discovery.told_definitions(history[5:6])
     assert history[1]["tool_calls"][0]["function"]["name"] == "tool_discovery"
     assert history[2]["tool_call_id"] == history[1]["tool_calls"][0]["id"]
 
@@ -545,7 +547,7 @@ def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
     seen_message_counts: list[int] = []
 
     def completion_stub(**kwargs):
-        seen_tools.append([spec.name for spec in kwargs.get("tools", [])])
+        seen_tools.append(sorted(callable_names(kwargs)))
         seen_message_counts.append(len(kwargs["messages"]))
         return _fake_stream_result(f"TURN_{len(seen_tools)}")
 
@@ -561,7 +563,8 @@ def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
     assert all(set(names) == {"jev", "tool_discovery", *BOARD_TOOLS} for names in seen_tools)
     assert seen_message_counts[1] > seen_message_counts[0]
     history = load_messages(session_file)
-    assert [m["role"] for m in history] == ["user", "assistant", "tool", "assistant", "user", "assistant"]
+    # The load and the loaded tool's definition, then the resumed turn.
+    assert [m["role"] for m in history] == ["user", "assistant", "tool", "user", "assistant", "user", "assistant"]
     # The first turn loads the child tool; resume retains it without reloading.
     assert sum(m.get("name") == "tool_discovery" and m["role"] == "tool" for m in history) == 1
 
@@ -697,7 +700,7 @@ def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp
     seen: dict[str, list[str]] = {}
 
     def completion_stub(**kwargs):
-        seen["tools"] = [spec.name for spec in kwargs.get("tools", [])]
+        seen["tools"] = sorted(callable_names(kwargs))
         return _fake_stream_result("SURFACE_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "jev", expected_native={"jev"}))

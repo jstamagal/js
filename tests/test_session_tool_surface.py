@@ -7,7 +7,7 @@ from test_lazy_tool_discovery import _cfg, _result
 from turn_driver import config, one_turn, run
 
 from js import debug_trace, memory, runtime
-from js.toolkit import ToolContext
+from js.toolkit import ToolContext, discovery
 from js.toolkit.registry import build_default_registry
 
 
@@ -29,8 +29,11 @@ def test_loaded_tools_survive_next_turn_and_fresh_context(tmp_path, monkeypatch)
         messages = [{'role': 'user', 'content': prompt}]
         one_turn(cfg, 'system', messages, runtime.Telemetry(None),
                          tool_registry=registry, tool_context=ToolContext(cwd=tmp_path))
+    # The tool list never changes; the loaded tool is defined in the
+    # messages of the turn that uses it, and runs.
     assert 'shell' not in emitted[0]
-    assert 'shell' in emitted[2]
+    assert emitted[2] == emitted[0]
+    assert 'shell' in discovery.told_definitions(messages)
     assert any(m.get('role') == 'tool' and 'retained' in m['content'] for m in messages)
 
 

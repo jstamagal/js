@@ -441,3 +441,37 @@ def rewritten_call(pc: PendingToolCall, arguments_json: str, registry: ToolRegis
     if banned is not None:
         return replace(pc, validation_error=banned, refused=True)
     return replace(pc, arg_chunks=[compact_json(arguments)])
+
+
+def through_discovery(pc: PendingToolCall, registry: ToolRegistry,
+                      context: ToolContext | None = None) -> PendingToolCall | None:
+    """The call a tool_discovery call's `call` names, made fit to run as that
+    tool's own call: its name and ``arguments`` validated, repaired and
+    held to its argument bans as a direct call to it is. None when ``pc`` is
+    no such call. A tool loaded mid-chat stays out of the published tool
+    list (the prompt cache holds), so a model whose calls are held to that
+    list reaches it this way. The id stays the model's, so the result
+    answers the call the model made; history keeps that call as it was."""
+    if pc.validation_error is not None or canonical_tool_call_name(pc.name, registry) != "tool_discovery":
+        return None
+    try:
+        args = json.loads(pc.arguments())
+    except ValueError:
+        return None
+    target = args.get("call") if isinstance(args, dict) else None
+    if not isinstance(target, str) or not target.strip():
+        return None
+    target = target.strip()
+    inner = args.get("arguments", {})
+    problem = None
+    if canonical_tool_call_name(target, registry) == "tool_discovery":
+        problem = "ERROR: tool_discovery cannot call itself; `call` names a loaded tool."
+    elif not isinstance(inner, dict):
+        problem = f"ERROR: `arguments` must be the JSON object of {target}'s arguments."
+    elif any(args.get(key) not in (None, "", 0) for key in ("query", "kind", "source", "load", "offset")):
+        problem = "ERROR: `call` takes only `arguments`; search or load in a call of its own."
+    if problem is not None:
+        return replace(pc, validation_error=problem)
+    (called,), _stats = normalize_tool_call_batch(
+        [PendingToolCall(id=pc.id, name=target, arg_chunks=[compact_json(inner)])], registry, context)
+    return replace(called, called_name=target, source_index=pc.source_index)

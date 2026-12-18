@@ -3,6 +3,9 @@
 A lazy registry changes its surface as the model loads tools. `SurfaceJournal`
 appends each new surface to the session file under a scope (the agent), and
 restores the last one saved under the same scope when the next turn starts.
+It also keeps the tool list the chat's model calls send, as it was first sent
+(`TurnToolSurface.request_specs`): every later turn and launch sends those
+bytes, so the provider's cached prefix holds.
 The working directory is not part of it: the chat keeps its loads and the
 operator's `/tools` change across `/cd`. (A surface saved before carries the
 directory it was saved in; that field is ignored.) A session file of
@@ -20,13 +23,16 @@ from typing import Any
 
 from . import memory
 
-# The last surface of each unsaved session's agent, in this process.
+# The last surface of each unsaved session's agent, in this process, and the
+# tool list its model calls send.
 _UNSAVED: dict[str, dict] = {}
+_UNSAVED_LISTS: dict[str, list[dict]] = {}
 
 
 def forget_unsaved() -> None:
     """Drop the unsaved sessions' surfaces: a `/reset` starts unloaded."""
     _UNSAVED.clear()
+    _UNSAVED_LISTS.clear()
 
 
 class SurfaceJournal:
@@ -78,8 +84,22 @@ class SurfaceJournal:
         prior = self._prior
         if prior is not None and all(prior.get(k) == v for k, v in self._scope.items()):
             await self._registry.restore(prior)
+        if hasattr(self._registry, "adopt_published"):
+            listed = (memory.load_tool_list(self._file, scope=self._scope) if self._file is not None
+                      else _UNSAVED_LISTS.get(self._unsaved) if self._unsaved is not None else None)
+            if listed is not None:
+                self._registry.adopt_published(listed)
+            self._registry.on_publish = self.on_publish
         self._last = self._registry.snapshot()
         self._registry.on_change = self.on_change
+
+    def on_publish(self, specs: list[dict]) -> None:
+        """Keep ``specs``, the tool list the chat's model calls now send, so
+        every later turn and launch of it sends the same bytes."""
+        if self._file is not None:
+            memory.append_tool_list(self._file, {**self._scope, "specs": specs})
+        elif self._unsaved is not None:
+            _UNSAVED_LISTS[self._unsaved] = specs
 
     def on_change(self, state: dict) -> None:
         """Append ``state`` when it differs from the last surface seen."""

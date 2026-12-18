@@ -604,6 +604,10 @@ def meta_cases(env: Env) -> list[ToolCase]:
         ToolCase("tool-discovery", "load-missing", lambda e: [(D, {"load": "native:zz_nothing"})], registry=surface,
                  expect="error"),
         ToolCase("tool-discovery", "bad-kind", lambda e: [(D, {"kind": "zz"})], registry=surface, expect="error"),
+        # A turn runs a `call` as the loaded tool's own call; the dispatcher
+        # alone has no turn, so only the refusal reaches the handler.
+        ToolCase("tool-discovery", "call-self", lambda e: [(D, {"call": D, "arguments": {}})], registry=surface,
+                 expect="error"),
     ]
     return out
 

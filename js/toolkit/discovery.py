@@ -25,8 +25,18 @@ def discovery_tool(surface: Any) -> Tool:
         source: str = "",
         load: str = "",
         offset: int = 0,
+        call: str = "",
+        arguments: dict | None = None,
         context: ToolContext | None = None,
     ) -> str:
+        named = str(call).strip()
+        if named:
+            # A turn runs a `call` as the named tool's own call
+            # (`tool_calls.through_discovery`); only a call made outside a
+            # turn's tool loop reaches the handler.
+            if named == DISCOVERY_TOOL_NAME:
+                return f'ERROR: {DISCOVERY_TOOL_NAME} cannot call itself; `call` names a loaded tool.'
+            return f'ERROR: {named} was not run: `call` runs only in a model turn, as {named}\'s own call.'
         return await surface.discover_async(query=query, kind=kind, source=source, load=load, offset=offset)
 
     return Tool(
@@ -39,6 +49,8 @@ def discovery_tool(surface: Any) -> Tool:
             "kind": {"type": "string", "enum": ["native", "skill", "mcp"], "description": load_parameter_description('tool_discovery', 'kind')},
             "source": {"type": "string", "description": load_parameter_description('tool_discovery', 'source')},
             "load": {"type": "string", "description": load_parameter_description('tool_discovery', 'load')},
+            "call": {"type": "string", "description": load_parameter_description('tool_discovery', 'call')},
+            "arguments": {"type": "object", "description": load_parameter_description('tool_discovery', 'arguments')},
         },
         presentation=Presentation(key=("query",), row=discovery_row),
     )
@@ -49,7 +61,11 @@ def discovery_row(args: dict, text: str | None) -> Row:
     found."""
     load = str(args.get("load") or "").strip()
     query = str(args.get("query") or "").strip()
-    about = f"load {load}" if load else f"search {query}" if query else "index"
+    called = str(args.get("call") or "").strip()
+    about = (f"call {called}" if called else f"load {load}" if load
+             else f"search {query}" if query else "index")
+    if called and text is not None:
+        return about, outcome(text)
     if text is None:
         return about, ""
     try:
@@ -67,6 +83,47 @@ def discovery_row(args: dict, text: str | None) -> Row:
 
 def compact_result(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+# A tool's definition as a message carries it: its name, description and
+# parameters as one line of JSON, name first, so the model reads it the way a
+# tool list gives it and `told_definitions` finds it again.
+_DEFINITION_OPEN = "<tool_definition>"
+_DEFINITION_CLOSE = "</tool_definition>"
+_DEFINITION = re.compile(re.escape(_DEFINITION_OPEN) + r"(\{.*?\})" + re.escape(_DEFINITION_CLOSE))
+
+
+def definition_block(definition: dict) -> str:
+    """``definition`` ({"name", "description", "parameters"}) as the block a
+    message carries it in."""
+    ordered = {"name": definition["name"], "description": definition.get("description", ""),
+               "parameters": definition.get("parameters", {})}
+    return _DEFINITION_OPEN + json.dumps(ordered, ensure_ascii=False, separators=(",", ":")) + _DEFINITION_CLOSE
+
+
+def told_definitions(messages: Iterable[dict]) -> dict[str, dict]:
+    """The last definition of each tool js's messages in ``messages`` carry,
+    by tool name: what the model knows of the tools its published list does
+    not hold, or holds as they were. The model's own replies are not read."""
+    told: dict[str, dict] = {}
+    for message in messages:
+        if message.get("role") not in {"user", "tool"}:
+            continue
+        content = message.get("content")
+        texts = ([content] if isinstance(content, str) else
+                 [part.get("text") for part in content if isinstance(part, dict)]
+                 if isinstance(content, list) else [])
+        for text in texts:
+            if not isinstance(text, str) or _DEFINITION_OPEN not in text:
+                continue
+            for match in _DEFINITION.finditer(text):
+                try:
+                    definition = json.loads(match.group(1))
+                except ValueError:
+                    continue
+                if isinstance(definition, dict) and isinstance(definition.get("name"), str):
+                    told[definition["name"]] = definition
+    return told
 
 
 # Intent vocabulary supplements metadata without changing tool schemas or policy.

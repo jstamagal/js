@@ -7,10 +7,28 @@ import ai
 from ai.providers import history_utils
 
 from js.model_client import ModelStreamResult, ModelToolCall
+from js.toolkit import discovery
+
+
+def defined_tools(messages) -> set[str]:
+    """The tools the request's messages carry a definition of: the ones
+    loaded after the tool list was sent (`<tool_definition>` blocks)."""
+    texts = [part.text for message in messages if message.role != "assistant"
+             for part in message.parts if part.kind == "text"]
+    texts += [part.result for message in messages for part in message.parts
+              if part.kind == "tool_result" and isinstance(part.result, str)]
+    return set(discovery.told_definitions({"role": "user", "content": text} for text in texts))
+
+
+def callable_names(kwargs) -> set[str]:
+    """The tools one model call can call: its tool list's, and the ones its
+    messages define."""
+    return {tool.name for tool in kwargs.get("tools") or ()} | defined_tools(kwargs["messages"])
 
 
 def after_loading(respond, *native_names, aliases=None, expected_native=None):
-    """Run a scripted response only after its tools appear in the actual schema.
+    """Run a scripted response only after its tools are callable: in the
+    request's tool list, or loaded and defined in its messages.
 
     Loading is a separate real model response. The runtime validates and dispatches
     it normally; subsequent calls retain the real discovery exchange in history.
@@ -19,7 +37,7 @@ def after_loading(respond, *native_names, aliases=None, expected_native=None):
 
     def stream(**kwargs):
         history_utils.validate(kwargs["messages"])
-        published = {tool.name for tool in kwargs.get("tools") or ()}
+        published = {tool.name for tool in kwargs.get("tools") or ()} | defined_tools(kwargs["messages"])
         if expected_native is not None:
             catalog = next((part.result for message in kwargs["messages"] for part in message.parts
                             if part.kind == "tool_result" and part.tool_call_id == "catalog_native"), None)
@@ -38,7 +56,7 @@ def after_loading(respond, *native_names, aliases=None, expected_native=None):
                          for part in message.parts if part.kind == "tool_result"}
         failed = {name: prior_results[f"load_{name}"] for name in missing
                   if f"load_{name}" in prior_results}
-        assert not failed, f"Tools still unpublished after loading: {failed}"
+        assert not failed, f"Tools still undefined after loading: {failed}"
         calls = [ModelToolCall(
             id=f"load_{name}", name="tool_discovery",
             arguments=json.dumps({"load": f"native:{name}"}),

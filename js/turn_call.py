@@ -28,6 +28,7 @@ from . import (
     compaction,
     context_budget,
     history_record,
+    message_times,
     messages as msgs,
     model_client,
     model_metadata,
@@ -206,13 +207,16 @@ class ModelCaller:
             try:
                 if self._mcp_host is not None:
                     await self._mcp_host.before_model_call()
-                specs = self._alias(self._registry.openai_specs())
+                self._tell_definitions()
+                specs = self._alias(self._request_specs())
                 if self._on_first_specs is not None:
                     on_first_specs, self._on_first_specs = self._on_first_specs, None
                     on_first_specs(specs)
                 if not budget_checked:
                     await self._budget.fit(phase=phase, specs=specs)
                     budget_checked = True
+                    # A compaction in the fit can summarize a definition away.
+                    self._tell_definitions()
                 ai_tools = model_client.tool_specs_to_ai_tools(specs) if specs else None
                 result = await self._stream(specs, ai_tools, call_max_out)
                 reply = self._reply(result, ai_tools, call_max_out, t0, usage_stale)
@@ -459,6 +463,24 @@ class ModelCaller:
             self._limits.max_output_escalation,
             window - prompt_tokens if window else None,
         )
+
+    def _request_specs(self) -> list[dict]:
+        """The specs this call sends: a turn surface's published list
+        (`TurnToolSurface.request_specs`), the same on every call of the chat."""
+        request_specs = getattr(self._registry, "request_specs", None)
+        return request_specs() if callable(request_specs) else self._registry.openai_specs()
+
+    def _tell_definitions(self) -> None:
+        """Append, as a message that joins the turn, the definitions of the
+        tools the model can call that the history does not carry as they
+        are now (`TurnToolSurface.definitions_note`). The tool list and
+        every earlier message stay as they were sent, so the cached prefix
+        holds."""
+        note_of = getattr(self._registry, "definitions_note", None)
+        note = note_of(self._convo.messages) if callable(note_of) else ""
+        if note:
+            self._convo.append(message_times.note_time({"role": "user", "content": note, "steered": True}))
+            self._telemetry.event("tool_definitions_sent", chars=len(note))
 
     async def _recover(self, error: BaseException) -> bool:
         tools = self._registry.openai_specs()
