@@ -20,6 +20,7 @@ from typing import Any
 import ai
 
 from . import (
+    board,
     compaction_settings,
     console,
     context_budget,
@@ -562,9 +563,12 @@ async def _take_steer(steer: Callable[[], dict | None | Awaitable[dict | None]],
     if inspect.isawaitable(steered):
         steered = await steered
     if steered is not None:
+        # What js hands over unasked (task results, the board) is not news
+        # to the owner: only a line someone typed is announced.
+        handed_over = steered.pop(board.HANDOVER, False)
         convo.append(message_times.note_time(steered))
         telemetry.event("steered", message_index=len(convo.messages) - 1)
-        if not suppress_output:
+        if not suppress_output and not handed_over:
             _notice(telemetry, msgs.STEERED, flush=True)
 
 

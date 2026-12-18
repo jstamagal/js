@@ -96,7 +96,7 @@ js/toolkit/skill.py               skill
 js/toolkit/subagents.py           task and subagents
 js/toolkit/wiki/                  deterministic tools for installed wiki agents
 defaults/tool_descriptions/     model-facing tool contracts
-defaults/                         stock jsrc, fset, agents, themes, help, skills and snippets
+defaults/                         stock settings.json, fset, agents, themes, help, skills and snippets
                                   each file can be shadowed in the selected home;
                                   agents also use project .js/etc/agents/
 tests/                            offline, harness, smoke, and live/proxy tests
@@ -116,34 +116,39 @@ The chosen directory is resolved once and created if needed. Config, agents,
 skills, sessions, logs, state, cache and scratch data stay within that profile.
 Project `.js/` layers still apply in the working directory.
 
-Config is a script: each line of a `jsrc` file is a `set <key> <value>` command,
-applied at startup. Files layer lowest-to-highest as `defaults/jsrc` (shipped with js: one line per setting, the built-in defaults), `~/.js/jsrc`,
-then each project `.js/jsrc` and `.js/jsrc.local` from the repository root down
-to the working directory; env vars override files and
-CLI `--extra key=value` overrides env. js never writes `~/.js/jsrc` on its
-own: it exists once you write it, run `/save`, or run `js init` in the home,
-which copies `defaults/` whole into it.
-`js/jsrc.template` lists every setting, described, at its stock value.
-`defaults/jsrc` sets `MODEL` to `cpa/claude-opus-5-5` and `EFFORT` to `medium`;
+Settings are JSON: `~/.js/settings.json`, laid out in tabs and sections
+(`model`, `subagents`, `look`, `mcp`, `jail`, `compaction`, ...), with real
+JSON values and `"_comment"` keys for notes. `defaults/settings.json`, shipped
+with js, holds every setting at its stock value with what it does, in the same
+layout. Files layer lowest-to-highest as `defaults/settings.json`, then
+`~/.js/settings.json`, then each project `.js/settings.json` and
+`.js/settings.local.json` from the repository root down to the working
+directory; env vars override files and CLI `--extra key=value` overrides env.
+The REPL picks up an edit of a settings file as you save it. A `jsrc` beside
+each settings file holds the commands js runs as it starts (`on`, `alias`,
+`exec`, ...); a `set` line there still works, and `js --migrate-config` moves
+such lines into the settings file. js never writes a config file on its
+own: one exists once you write it, run `/save`, or run `js init`.
+`defaults/settings.json` sets `MODEL` to `cpa/claude-opus-5-5` and `EFFORT` to `medium`;
 `JS_MODEL` overrides it. Explicit
-`set PROVIDER`, `BASE_URL` and `API_KEY` are opt-in only; `JS_PROVIDER`, `JS_BASE_URL`,
+`PROVIDER`, `BASE_URL` and `API_KEY` are opt-in only; `JS_PROVIDER`, `JS_BASE_URL`,
 and `JS_API_KEY` are env overrides. A model runs through a saved login, `PROVIDER`
 or `BASE_URL`. OpenRouter also accepts `-m openrouter/<model>` with
 `OPENROUTER_API_KEY` set. A provider's own env vars
 (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`, ...) fill its key and
 base URL when nothing else sets them. Tune any setting live with
-`/set <key> <value>` (and list them with `/show`); convert a legacy
-`config.toml` once with `js --migrate-config`. Files of commands run
+`/set <key> <value>` (and list them with `/show`). Files of commands run
 with `/load <file>`; any REPL command works there without the `/`, including
 typed event hooks (`on <event> <handler>`) and aliases (`alias <name>
-<command>`). `/save` writes what you changed this session into `~/.js/jsrc`
-in place: the settings you `/set`, the model you picked, the formats you
-`/fset`, and new handlers and aliases. A setting you set back to stock loses
-its line. Nothing from the environment, a login or the defaults goes in, every
-other line is left alone, and no backup copy is made.
+<command>`). `/save` writes what you changed this session into
+`~/.js/settings.json` in place: the settings you `/set`, the model you picked
+and the entries you `/fset`, each in its section; new handlers and aliases go
+into `~/.js/jsrc`. A setting you set back to stock leaves the file. Nothing from
+the environment, a login or the defaults goes in, and every other key and
+comment is left alone.
 
 Everything js keeps outside a project lives in `~/.js/`, laid out like a
-Unix filesystem: `jsrc`; `bin/` for the tools agents saved; `etc/` for
+Unix filesystem: `settings.json` and `jsrc`; `bin/` for the tools agents saved; `etc/` for
 configuration (`agents/`, `commands/`, `auth/` for logins, `themes/`,
 `custom/`); `lib/skills/`; `var/` for what js writes, with one directory per
 chat at `var/sessions/<project>/<chat>/`, filed by the project root (else the
@@ -175,9 +180,9 @@ between directory names, so `js -a meta/workflow-creator` selects
 `etc/agents/meta/workflow-creator/`. The `task` tool runs only the agents
 under a `subagents/` directory (`js init agent subagents/NAME` makes one). Names in listings are the union of the layers.
 Project `.js/` overrides agents (`.js/etc/agents`), skills (`.js/lib/skills`),
-commands (`.js/etc/commands`), tools (`.js/bin`) and jsrc.
+commands (`.js/etc/commands`), tools (`.js/bin`), settings.json and jsrc.
 Themes, tool descriptions, help, snippets and scaffold templates use stock and home.
-`jsrc` files layer settings, and `defaults/fset` loads before jsrc format entries.
+Settings files and jsrc files layer settings, and `defaults/fset` loads before the /fset entries they set.
 
 ```bash
 js --home ~/profiles/review -p "review this change"
@@ -205,7 +210,7 @@ the search directories.
 executes. They are mutually exclusive. Models and agents have text and JSON
 listings; sessions, providers and logins require `--json`.
 
-Sampling flags override `--extra`, agent sampling and jsrc: `--temperature`,
+Sampling flags override `--extra`, agent sampling and the config files: `--temperature`,
 `--top-p`, `--top-k`, `--min-p`, `--top-n-sigma`, `--repetition-penalty`,
 `--presence-penalty`, `--xtc-probability`, `--xtc-threshold`, `--dry-multiplier`,
 `--dry-base`, `--dry-allowed-length`, `--dry-penalty-last-n` and

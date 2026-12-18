@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from task_results import without_digest
 from test_subagent_isolation import make_cfg, prompt_dir
 from test_swarm import _agent_dir, _call, _events, _spec, _text
 
@@ -199,7 +200,7 @@ def test_a_subagent_task_turn(monkeypatch, tmp_path, checks, outcome):
     result = subagents.task(["work"], agent_id="worker", context=context)
 
     if outcome == "complete":
-        assert result == "done"
+        assert without_digest(result) == "done"
     else:
         assert result.startswith("ERROR")
         assert ("RuntimeError" if outcome == "raise" else "CancelledError") in result
@@ -247,7 +248,7 @@ def test_a_turn_typed_into_a_subagent_window(monkeypatch, tmp_path, checks, outc
     async def run() -> None:
         token = subagents.window_opener.set(lambda launch: window)
         try:
-            assert await subagents.task_async(tasks=["work"], agent_id="worker", context=context) == "ok"
+            assert without_digest(await subagents.task_async(tasks=["work"], agent_id="worker", context=context)) == "ok"
         finally:
             subagents.window_opener.reset(token)
         await window.resume("more")

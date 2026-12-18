@@ -144,7 +144,7 @@ def _shutdown_live_kernels() -> None:
 
 
 def resolve_verbosity(context: Any, override: str = "") -> str:
-    """Per-call parameter beats the setting beats its js/jsrc value.
+    """Per-call parameter beats the setting beats its stock value.
 
     `KERNEL_VERBOSITY` sets the level for the session, read as it is drawn
     (`settings.display_value`), so a `/set` reaches every running agent's

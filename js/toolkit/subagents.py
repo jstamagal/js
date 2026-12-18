@@ -23,6 +23,7 @@ from .. import (
     config,
     login_defaults,
     memory,
+    observer,
     oslock,
     output,
     owning_loop,
@@ -583,8 +584,7 @@ async def _run_one_task_async(
         def board_steer() -> dict | None:
             if pickups is not None:
                 pickups()
-            notes = finished()
-            return {"role": "user", "content": "\n\n".join(notes), "steered": True} if notes else None
+            return board.handover(finished())
 
         pickups = (board.Pickups(seat, chat.messages, registry.public_aliases.get(
             discovery.DISCOVERY_TOOL_NAME, discovery.DISCOVERY_TOOL_NAME)) if seat is not None else None)
@@ -609,12 +609,14 @@ async def _run_one_task_async(
                 # turn; the answer it had given stays in its result. While a
                 # task it stopped waiting on to answer a message runs on, it
                 # waits for it, or for a message, with no model call.
+                # It waits, too, for the observers still reading the workers
+                # it started (`js.observer`): a flag is a turn of its own.
                 while job_worker is not None:
                     await job_worker.hold()
                     notes = finished()
-                    if not notes and not board.wake_due(seat) and _cut_short(owner):
+                    if not notes and not board.wake_due(seat) and _waited_on(owner):
                         async with subagent_gate.lend_slot():
-                            while _cut_short(owner) and not task_jobs.unread(owner) and not board.wake_due(seat):
+                            while _waited_on(owner) and not task_jobs.unread(owner) and not board.wake_due(seat):
                                 await asyncio.sleep(swarm.POLL_S)
                         continue
                     sent = job_worker.take_inbox(last=not notes)
@@ -656,9 +658,15 @@ async def _run_one_task_async(
                 # runs as its own job, after this one has returned.
                 window.finished(resume, outcome, chat=chat)
 
+    if outcome == "ok" and error is None and job_worker is not None and observer.wanted(cfg, agent.removeprefix(NAMESPACE + paths.AGENT_SEP)):
+        # Its chat is let go: the observer reads it in the background.
+        observer.observe(seat, job_worker.job.owner, chat, turn_kwargs)
     earlier = [answer for answer in answered if answer]
+    # Its result ends with a digest of what js posted for it, its last changes included.
+    board_watch.unwatch(seat)
+    told = board.digest(seat)
     if error is not None and not answered:
-        return task_jobs.WorkerFailure(error)
+        return task_jobs.WorkerFailure(f"{error}\n\n{told}" if told else error)
 
     # Give each child a FAIR SHARE of the aggregate budget, not the whole thing.
     # The parent's dispatch layer re-clips the joined TASK_RESULTS at
@@ -672,12 +680,17 @@ async def _run_one_task_async(
     budget = int(parent_context.max_tool_result_bytes or 0)
     cap = budget // max(1, total) if budget > 0 and parent_context.subagent_result_share else 0
     marker = f"\n[truncated: TOOL_RESULT_MAX ({cap}) reached]"
+    if told and cap:
+        # The digest comes out of its share, when it leaves the answer most of it.
+        told = told if byte_size(told) + 2 <= cap // 4 else ""
+        cap -= byte_size(told) + 2 if told else 0
+    ending = f"\n\n{told}" if told else ""
     if error is not None:
         # A further turn that failed leads with its error, so the result reads
         # as one that failed and the cap keeps the error; the answers before
         # it follow.
         final = "\n\n".join([error, *earlier])
-        return task_jobs.WorkerFailure(cap_text(final, cap, marker) if cap else final)
+        return task_jobs.WorkerFailure((cap_text(final, cap, marker) if cap else final) + ending)
     last = chat.answer().strip() or "(no final response)"
     before = "\n\n".join(earlier)
     if cap:
@@ -686,7 +699,14 @@ async def _run_one_task_async(
         last = cap_text(last, cap, marker)
         room = cap - byte_size(last) - 2
         before = cap_text(before, room, marker) if before and room > 0 else ""
-    return f"{before}\n\n{last}" if before else last
+    return (f"{before}\n\n{last}" if before else last) + ending
+
+
+def _waited_on(owner: str) -> bool:
+    """What a subagent waits for before it ends: a task it stopped waiting
+    on to answer a message (`_cut_short`), or an observer still reading a
+    worker it started."""
+    return bool(_cut_short(owner)) or observer.pending(owner)
 
 
 def _cut_short(owner: str) -> list[task_jobs.TaskJob]:

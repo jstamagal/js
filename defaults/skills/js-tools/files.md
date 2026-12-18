@@ -2,7 +2,7 @@
 
 Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schemas), `reads.py` (ReadLedger), `patch.py`, `file_search.py`, `undo.py`, `notebook.py`, `file_bytes.py` (hash), `path_hints.py`, `js/held.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/tool_descriptions/{read,write,patch,remove,undo,fs_search}.md`.
 
-## Settings (defaults from `defaults/jsrc`)
+## Settings (defaults from `defaults/settings.json`)
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -21,7 +21,7 @@ Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schem
 | `HELD_WRITE_MIN` / `HELD_TTL` | 512 / 86400 | hold failed writes this big / for this long |
 | `REMOVE_TRASH` / `TRASH_BYTES_MAX` | on / 512 MiB | remove trashes by default |
 
-All of these are on `ToolContext`, so subagents inherit them. Change one for a session with `/set NAME value`, or in jsrc with `set NAME value`.
+All of these are on `ToolContext`, so subagents inherit them. Change one for a session with `/set NAME value`, or in `settings.json` (the `tools` tab's `files` section).
 
 ## read
 

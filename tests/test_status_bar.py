@@ -13,13 +13,13 @@ from repl_driver import run_async
 
 from js import (
     fset,
-    jsrc_save,
     messages as msgs,
     model_client,
     runtime,
     setcmd,
     setting_layers,
     settings,
+    settings_save,
     status_bar,
 )
 from js.config import Config
@@ -214,10 +214,10 @@ def test_status_bar_line_never_raises_on_sparse_state(tmp_path, monkeypatch, tur
 def test_status_colour_survives_save_and_load(tmp_path):
     live = settings.seed_defaults()
     assert setcmd.fset_command(live, "COLOR_STATUS_BACKGROUND #000000").error is None
-    path = tmp_path / "jsrc"
-    jsrc_save.save_settings_to_jsrc(path, live, keys=[], fset_names=["COLOR_STATUS_BACKGROUND"])
+    path = tmp_path / "settings.json"
+    settings_save.save_settings(path, path.with_name("jsrc"), live, keys=[], fset_names=["COLOR_STATUS_BACKGROUND"])
     fset.reset()
 
     reloaded = settings.seed_defaults()
-    assert setting_layers.load_jsrc_files([path], reloaded) == []
+    assert setting_layers.load_config_files([path], reloaded) == []
     assert fset.hex_for("COLOR_STATUS_BACKGROUND") == "#000000"

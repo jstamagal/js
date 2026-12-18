@@ -220,18 +220,22 @@ def test_the_screen_binds_the_history_search_keys():
         assert [binding.handler for binding in bound] == [keys.history_search], key
 
 
-def test_the_marked_block_names_the_toggle_key_and_the_others_the_keys_that_move_the_mark():
+def test_the_marked_block_names_the_toggle_key_and_the_first_other_the_keys_that_move_the_mark():
     scroll = screen_scrollback.Scrollback()
     scroll.toggle_key, scroll.choose_keys = screen_scrollback.fold_key_names(
         keys.parse("bind c-t fold_toggle\nunbind c-o\nunbind escape up\nbind c-up fold_previous\n", "/k")[0])
-    first, second = scroll.reasoning(1), scroll.reasoning(1)
-    for block in (first, second):
+    first, second, third = scroll.reasoning(1), scroll.reasoning(1), scroll.reasoning(1)
+    for block in (first, second, third):
         block.append("thinking")
         block.finish()
 
     assert scroll.step_mark(1)
     assert "Ctrl-T" in first.render() and "Ctrl-T" not in second.render()
-    assert "c-up" in second.render()
+    # The keys that move the mark are named once, by the first block that
+    # named them, whichever other block the mark is on.
+    assert "c-up" not in second.render() and "c-up" not in third.render()
+    assert scroll.step_mark(1)
+    assert "Ctrl-T" in second.render() and "c-up" in first.render() and "c-up" not in third.render()
 
 
 def test_pseudo_keys_are_not_bindable():

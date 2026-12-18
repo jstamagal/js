@@ -26,7 +26,7 @@ from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, looks_around
 from .sanitize import int_or_default, text_or_default
 
-# The js/jsrc SHELL_ENV_KEEP, for a context whose own value is not a list.
+# The stock SHELL_ENV_KEEP, for a context whose own value is not a list.
 _ENV_ALLOW = tuple(_settings.default_value("SHELL_ENV_KEEP"))
 # Where rustup's cargo and rustc on PATH find their toolchains; a command
 # inherits them with PATH, since without them those binaries do not run.

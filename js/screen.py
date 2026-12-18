@@ -411,6 +411,18 @@ class Windows:
         """The hidden windows with output not yet seen, in number order."""
         return [n for n in self.numbers() if self._views[n].active and n not in self.visible]
 
+    def below(self) -> bool:
+        """Whether output has landed under the current window's view since it
+        last followed the tail, and its last line was not on screen at the
+        last paint."""
+        view = self._views[self.current]
+        scrollback = view.scrollback
+        if scrollback.following() or not scrollback.below:
+            return False
+        info = view.window.render_info if view.window is not None else None
+        lines = info.displayed_lines if info is not None else None
+        return not lines or lines[-1] < scrollback.line_count - 1
+
     def page(self) -> int:
         """Rows a scroll key moves the current window: its height less two."""
         rows = self._views[self.current].rows()

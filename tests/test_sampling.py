@@ -181,5 +181,5 @@ def test_the_sampling_keys_are_the_settings_and_the_flags():
     from js.sampling import SAMPLING_FIELDS
 
     assert set(model_profiles._SAMPLING_KEYS) == set(SAMPLING_FIELDS)
-    assert all(settings.SPEC_BY_KEY[field.upper()].group == "sampling" for field in SAMPLING_FIELDS)
+    assert all(settings.SPEC_BY_KEY[field.upper()].section == "sampling" for field in SAMPLING_FIELDS)
     assert {(field, field.upper()) for field in SAMPLING_FIELDS} <= set(cli.SETTING_FLAGS)

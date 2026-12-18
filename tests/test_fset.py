@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import copy
 
-from js import fset, jsrc_save, messages as msgs, setcmd, setting_layers, settings
+from js import fset, messages as msgs, setcmd, setting_layers, settings, settings_save
 
 
 def test_holes_name_words_of_the_line_in_any_order():
@@ -42,11 +42,18 @@ def test_a_set_format_is_what_the_message_shows():
     assert msgs.MODEL_SET.text(model="m1") == "Model: m1"
 
 
+def _layer(jsrc):
+    """The config files of the layer of ``jsrc``: its settings file, then it."""
+    return [jsrc.with_name("settings.json"), jsrc]
+
+
 def _save(path, before, live, *, fset_before):
-    """/save's write: the settings that differ from ``before`` and the /fset
-    entries that differ from ``fset_before``."""
-    jsrc_save.save_settings_to_jsrc(path, live, keys=jsrc_save.changed_keys(before, live),
-                                    fset_names=jsrc_save.changed_fset_names(fset_before))
+    """/save's write into the layer of jsrc ``path``: the settings that
+    differ from ``before`` and the /fset entries that differ from
+    ``fset_before``."""
+    return settings_save.save_settings(path.with_name("settings.json"), path, live,
+                                       keys=settings_save.changed_keys(before, live),
+                                       fset_names=settings_save.changed_fset_names(fset_before))
 
 
 def test_fset_lines_survive_save_and_load(tmp_path):
@@ -59,7 +66,7 @@ def test_fset_lines_survive_save_and_load(tmp_path):
     fset.reset()
 
     reloaded = settings.seed_defaults()
-    assert setting_layers.load_jsrc_files([path], reloaded) == []
+    assert setting_layers.load_config_files(_layer(path), reloaded) == []
     assert fset.theme_name() == "paper"
     assert msgs.MODEL_SET.line(colour=False, model="m") == "now on m"
     assert settings.knob(reloaded, "TOOLS_DISPLAY") == 2
@@ -74,17 +81,17 @@ def test_an_old_display_setting_line_renames_to_an_fset_line():
 
 
 def _saved_then_reloaded(path, change):
-    """Load the jsrc at ``path``, run ``change`` on the live settings, /save,
-    and load the saved file again from scratch."""
+    """Load the layer of jsrc ``path``, run ``change`` on the live settings,
+    /save, and load the layer again from scratch. What the save said is set back."""
     live = settings.seed_defaults()
-    setting_layers.load_jsrc_files([path], live)
+    setting_layers.load_config_files(_layer(path), live)
     before, fset_before = copy.deepcopy(live), fset.overrides()
     change(live)
-    _save(path, before, live, fset_before=fset_before)
+    saved = _save(path, before, live, fset_before=fset_before)
     fset.reset()
     reloaded = settings.seed_defaults()
-    setting_layers.load_jsrc_files([path], reloaded)
-    return reloaded
+    setting_layers.load_config_files(_layer(path), reloaded)
+    return saved
 
 
 def test_a_cleared_entry_set_twice_stays_cleared_after_save(tmp_path):
@@ -95,13 +102,15 @@ def test_a_cleared_entry_set_twice_stays_cleared_after_save(tmp_path):
     assert fset.theme_name() == stock
 
 
-def test_a_cleared_entry_a_loaded_file_set_stays_cleared_after_save(tmp_path):
+def test_a_cleared_entry_a_loaded_file_sets_is_named_as_set_back_by_save(tmp_path):
     stock = fset.theme_name()
     (tmp_path / "child").write_text("fset THEME paper\n", encoding="utf-8")
     path = tmp_path / "jsrc"
     path.write_text("load child\n", encoding="utf-8")
-    _saved_then_reloaded(path, lambda live: setcmd.fset_command(live, "-THEME"))
-    assert fset.theme_name() == stock
+    saved = _saved_then_reloaded(path, lambda live: setcmd.fset_command(live, "-THEME"))
+    # The jsrc runs over its settings file: the save says the file it loads sets THEME back.
+    assert saved.set_back == ("THEME",)
+    assert fset.theme_name() == "paper" != stock
 
 
 def test_save_leaves_the_live_banner_as_it_is(tmp_path):
@@ -109,7 +118,7 @@ def test_save_leaves_the_live_banner_as_it_is(tmp_path):
     path = tmp_path / "jsrc"
     path.write_text("load child\n", encoding="utf-8")
     live = settings.seed_defaults()
-    setting_layers.load_jsrc_files([path], live)
+    setting_layers.load_config_files(_layer(path), live)
     before, fset_before = copy.deepcopy(live), fset.overrides()
     setcmd.set_command(live, "-BANNER")
     stock = msgs.BANNER
@@ -123,7 +132,7 @@ def test_a_format_on_two_lines_survives_save_and_a_fresh_load(tmp_path):
     assert fset.set_entry("MODEL_SET", "first $0\nsecond") is None
     _save(path, settings.seed_defaults(), live, fset_before={})
     fset.reset()
-    setting_layers.load_jsrc_files([path], settings.seed_defaults())
+    setting_layers.load_config_files(_layer(path), settings.seed_defaults())
     assert fset.lookup("MODEL_SET") == "first $0\nsecond"
 
 
@@ -133,7 +142,7 @@ def test_an_entry_set_to_nothing_stays_set_to_nothing_after_save(tmp_path):
     assert setcmd.fset_command(live, 'MODEL_SET ""').error is None
     _save(path, settings.seed_defaults(), live, fset_before={})
     fset.reset()
-    setting_layers.load_jsrc_files([path], settings.seed_defaults())
+    setting_layers.load_config_files(_layer(path), settings.seed_defaults())
     assert fset.lookup("MODEL_SET") == ""
 
 

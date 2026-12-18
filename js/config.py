@@ -156,14 +156,14 @@ class Config(_turn_settings.ConfigSettings):
     ``provider_headers`` and ``mcp`` are plain dicts that callers can and do
     change in place, so a Config is not hashable and not a snapshot.
 
-    ``from_env`` builds the Config a js run uses from jsrc, env and ~/.js.
+    ``from_env`` builds the Config a js run uses from the config files, env and ~/.js.
     A program can build one in code instead: ``model`` is the one required
     argument, and every other field has a default. Built that way, the
     session file is os.devnull, so no session is written; ``agent_dir`` is
     the agent's cache directory (`paths.agent_cache_dir`), not created. ``prompts_dir`` is what the
     agent's prompt is assembled from: the agent's directories in
     ``prompt_roots`` (`paths.agent_dirs`), or with no roots its stock agent
-    directory. The per-turn settings are the `defaults/jsrc` values unless
+    directory. The per-turn settings are the `defaults/settings.json` values unless
     ``settings`` holds them."""
 
     agent_id: str = field(default_factory=lambda: _settings.default_value("DEFAULT_AGENT"))
@@ -183,7 +183,7 @@ class Config(_turn_settings.ConfigSettings):
     provider_headers: dict[str, str] = field(default_factory=dict)
     explicit_model: bool = False  # MODEL was set by JS_MODEL or config (not the built-in default); gates --agent agent.yaml model
     explicit_provider: bool = False  # PROVIDER was set by config/env/CLI extras, not inferred from a model prefix
-    invocation_model: bool = False  # MODEL was set by a JS_* env var or --extra, not a jsrc file
+    invocation_model: bool = False  # MODEL was set by a JS_* env var or --extra, not a config file
     has_unscoped_api_key: bool = False  # settings["API_KEY"] was supplied without PROVIDER or BASE_URL
     vision_enabled: bool = False
     literal_model: bool = False  # cfg.model is the downstream id of the settled route
@@ -428,22 +428,27 @@ class InvocationSources:
 
 
 def _preset_config_paths(sources: InvocationSources, project_dir: Path) -> list[Path]:
-    """Resolve ``--preset foo,bar`` to ``jsrc.foo``/``jsrc.bar`` files, in order.
+    """Resolve ``--preset foo,bar`` to each layer's ``settings.foo.json`` and
+    ``jsrc.foo``, then ``settings.bar.json`` and ``jsrc.bar``, in order.
 
-    Each preset name layers on top of the base jsrc files like another `set`
-    script; later presets win over earlier ones, and each project ``.js/jsrc.<name>``
-    from the root down wins over the global ``jsrc.<name>`` and the ones above it. Missing files are simply skipped by the
-    loader, so an unused preset is a no-op (the CLI warns when a name matches
-    nothing)."""
+    Each preset name layers on top of the base config files like another
+    layer; later presets win over earlier ones, and each project
+    ``.js/settings.<name>.json`` and ``.js/jsrc.<name>`` from the root down
+    wins over the home's and the ones above it. Missing files are simply
+    skipped by the loader, so an unused preset is a no-op (the CLI warns when
+    a name matches nothing)."""
     paths: list[Path] = []
     for raw in sources.presets:
         name = raw.strip()
         if not name:
             continue
+        directories = []
         if not sources.ignore_global_config and _paths.uses_home(project_dir):
-            paths.append(_paths.global_config_file().with_name(f"jsrc.{name}"))
+            directories.append(_paths.home())
         if not sources.ignore_local_config:
-            paths.extend(directory / f"jsrc.{name}" for directory in _paths.project_dirs(project_dir))
+            directories.extend(_paths.project_dirs(project_dir))
+        for directory in directories:
+            paths.extend((directory / f"settings.{name}.json", directory / f"jsrc.{name}"))
     return paths
 
 
@@ -460,27 +465,30 @@ def set_invocation(sources: InvocationSources) -> None:
 def run_settings(cwd: Path | None = None, *, sources: InvocationSources | None = None,
                  held: bool = False) -> dict:
     """The settings a run started in ``cwd`` (default: here) loads: every
-    jsrc layer, the environment and the command line ``sources`` (default:
+    config layer, the environment and the command line ``sources`` (default:
     this process's). ``held`` leaves the live /fset entries as they are."""
     sources = _invocation if sources is None else sources
-    paths = jsrc_paths((cwd or Path.cwd()).resolve(strict=False), sources)
+    paths = config_files((cwd or Path.cwd()).resolve(strict=False), sources)
     if held:
         with _fset.held():
             return setting_layers.collect_settings(config_paths=paths, extras=sources.extras)
     return setting_layers.collect_settings(config_paths=paths, extras=sources.extras)
 
 
-def jsrc_paths(project_dir: Path, sources: InvocationSources = InvocationSources()) -> list[Path]:
-    """The jsrc files a run loads, lowest layer first, each once: the home
-    jsrc, then each project `.js/` from the root down to ``project_dir``,
-    its jsrc then its jsrc.local (`paths.project_dirs`)."""
+def config_files(project_dir: Path, sources: InvocationSources = InvocationSources()) -> list[Path]:
+    """The config files a run loads, lowest layer first, each once: the
+    home's settings.json and jsrc, then each project `.js/` from the root
+    down to ``project_dir`` (`paths.project_dirs`), its settings.json, jsrc,
+    settings.local.json and jsrc.local; then the presets. A layer's jsrc
+    runs over its settings file."""
     paths: list[Path] = []
     if not sources.ignore_global_config and _paths.uses_home(project_dir):
-        paths.append(_paths.global_config_file())
+        paths.extend(_paths.home_config_files())
     if not sources.ignore_local_config:
         for directory in _paths.project_dirs(project_dir):
-            paths.extend((directory / "jsrc", directory / "jsrc.local"))
-    # Presets layer on top of the base jsrc files (still below env / --extra).
+            paths.extend((directory / "settings.json", directory / "jsrc",
+                          directory / "settings.local.json", directory / "jsrc.local"))
+    # Presets layer on top of the base config files (still below env / --extra).
     paths.extend(_preset_config_paths(sources, project_dir))
     return list(dict.fromkeys(paths))
 
@@ -528,7 +536,7 @@ def resolve_agent_id(
     sources: InvocationSources = InvocationSources(),
 ) -> str:
     """The agent `from_env` picks for the same arguments, without building a
-    Config: ``agent_id`` beats env JS_DEFAULT_AGENT, which beats the jsrc layers."""
+    Config: ``agent_id`` beats env JS_DEFAULT_AGENT, which beats the config layers."""
     return agent_from_settings(run_settings(sources=sources), agent_id)
 
 
@@ -565,7 +573,7 @@ def from_env(
     chat_kind: str | None = None,
     sessions_dir: Path | None = None,
 ) -> Config:
-    """Read jsrc + env + CLI extras once, populate everything explicitly.
+    """Read the config files + env + CLI extras once, populate everything explicitly.
 
     A saved run with no session name claims a new chat of ``chat_kind``
     (default: the kind of the start mode, `chat_kind_for`) in
@@ -590,7 +598,7 @@ def from_env(
     resolve_route = _routing.resolve_model_route if assembly.resolve_route is None else assembly.resolve_route
     env = os.environ
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
-    config_paths = jsrc_paths(project_dir, sources)
+    config_paths = config_files(project_dir, sources)
 
     jsrc_settings = collect(
         config_paths=config_paths,

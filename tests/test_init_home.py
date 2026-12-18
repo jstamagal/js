@@ -1,4 +1,5 @@
-"""`js init` in a js home: the layout's directories and an empty jsrc, no
+"""`js init` in a js home: the layout's directories, a settings.json holding
+its comment and an empty jsrc, no
 stock files; `-b` moves the home aside first, `-a` also turns the moved home
 into one checked tarball."""
 
@@ -13,7 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from js import entry, init_home, paths
+from js import entry, init_home, paths, settings_file
+
+# What a new home holds: the settings file's comment and an empty jsrc.
+_FRESH = {"settings.json": settings_file.new_file_text().encode(), "jsrc": b""}
 
 
 @pytest.fixture
@@ -71,10 +75,10 @@ def _files(root: Path) -> dict[str, bytes]:
             if path.is_file() and not path.is_symlink()}
 
 
-def test_a_missing_home_gets_the_layout_and_an_empty_jsrc_and_no_stock_files(where):
+def test_a_missing_home_gets_the_layout_a_settings_file_and_an_empty_jsrc_and_no_stock_files(where):
     _work, home = where
     assert _init(home) == 0
-    assert _files(home) == {"jsrc": b""}
+    assert _files(home) == _FRESH
     for directory in paths.layout_dirs():
         assert directory.is_dir()
     assert os.readlink(home / "agents") == "etc/agents" and os.readlink(home / "skills") == "lib/skills"
@@ -84,7 +88,8 @@ def test_a_missing_home_gets_the_layout_and_an_empty_jsrc_and_no_stock_files(whe
 def test_an_existing_home_is_left_as_it_is(where):
     _work, home = where
     (home / "etc" / "agents" / "slim").mkdir(parents=True)
-    (home / "jsrc").write_text("set BANNER mine\n")
+    (home / "jsrc").write_text("alias hi echo hi\n")
+    (home / "settings.json").write_text('{"repl": {"startup": {"BANNER": "mine"}}}\n')
     (home / "etc" / "agents" / "slim" / "01-prompt.md").write_text("my slim\n")
     (home / "var").mkdir()
     (home / "var" / "sessions").write_text("not a directory\n")
@@ -117,7 +122,7 @@ def test_backup_moves_the_whole_home_aside_and_starts_over(where):
 
     moved = home.with_name(f"{home.name}-{datetime.date.today().isoformat()}")
     assert _files(moved) == before
-    assert _files(home) == {"jsrc": b""}
+    assert _files(home) == _FRESH
 
 
 def test_two_backups_in_one_day_do_not_collide(where):
@@ -158,7 +163,7 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, monkeypatch, ca
     assert {name.removeprefix(moved.name + "/"): body for name, body in held.items()} == before
     with tarfile.open(tarball, "r:gz") as tar:
         assert tar.getmember(f"{moved.name}/etc/agents/link").linkname == "slim"
-    assert _files(home) == {"jsrc": b""}
+    assert _files(home) == _FRESH
     assert [path.name for path in home.parent.iterdir() if path.name.startswith(".")] == []
     assert f"*** created {tarball}" in capsys.readouterr().out
 
@@ -331,10 +336,10 @@ def test_full_is_refused_in_the_home(where):
     assert not (home / "jsrc").exists()
 
 
-def test_after_a_start_init_makes_only_the_jsrc(where):
+def test_after_a_start_init_makes_only_the_settings_file_and_the_jsrc(where):
     _work, home = where
     paths.configure_home(home)
     paths.ensure_home()
     laid = init_home.lay(home)
-    assert laid.made_files == ["jsrc"] and laid.made_dirs == []
-    assert init_home._made(laid) == "jsrc"
+    assert laid.made_files == ["settings.json", "jsrc"] and laid.made_dirs == []
+    assert init_home._made(laid) == "settings.json and jsrc"

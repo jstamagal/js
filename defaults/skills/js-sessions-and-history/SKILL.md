@@ -135,7 +135,7 @@ lines: `reference/record-format.md`.
   `/model` switch), its effort, its recorded system prompt byte for byte, and its
   `/cd`/`/add` workspace. `--session NAME` does **not** restore the agent or `-C`:
   pass `--agent` and `-C` yourself (the picker restores both). `/set` changes are
-  not restored (`/save` writes them to jsrc), except `/set MODEL`, which records
+  not restored (`/save` writes them to settings.json), except `/set MODEL`, which records
   a `model_switch` like `/model`.
 - `-n`/`--no-save` skips saving a resumable chat. With `--session` it reads
   existing history. Enabled logs can still record prompts and replies.

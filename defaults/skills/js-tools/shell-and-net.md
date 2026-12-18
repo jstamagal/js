@@ -160,7 +160,7 @@ Reads a page the way a browser does, JavaScript included.
 
 - `grok_search` posts to `<base>/v1/responses` of a CLIProxyAPI logged in to xAI (the `cpa` login's base URL) with model `GROK_SEARCH_MODEL` and returns Grok's answer, cited URLs and search count. `GROK_SEARCH_TIMEOUT` (900 s) bounds the request. `js --login` warns (and saves) when a `cpa` login is not CLIProxyAPI.
 
-- Keys are registered secret settings. Set them in the environment or in jsrc (`set EXA_API_KEY …`).
+- Keys are registered secret settings. Set them in the environment or in `settings.json` (the `tools` tab's `services` section).
 - Calling a removed tool gives `ERROR: exa_search needs EXA_API_KEY, which is not set, so it is not on this agent's tools.`
 - `docs_search` only returns a library whose name matches as a whole word.
 
@@ -175,7 +175,7 @@ Asks TypeSafe's judgment model (`JEV_MODEL`, default `jev-latest`, through `type
 
 **Order check.** `check_order=true` asks each choice again with the options reversed and reports `order check: stable` or `FLIPPED: order-sensitive, do not trust`.
 
-**Key.** It needs `TYPESAFE_API_KEY`, from the environment or jsrc. The tool stays on the surface without the key and answers `ERROR: TYPESAFE_API_KEY is not set`.
+**Key.** It needs `TYPESAFE_API_KEY`, from the environment or `settings.json`. The tool stays on the surface without the key and answers `ERROR: TYPESAFE_API_KEY is not set`.
 
 ## Managed binaries (`js/tool_binaries.py`, `js/tool_releases.json`)
 

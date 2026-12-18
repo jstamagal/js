@@ -1,17 +1,20 @@
-"""The config layers over `defaults/jsrc`, and their collection
+"""The config layers over `defaults/settings.json`, and their collection
 (`collect_settings`).
 
-A config file is a *script*: each non-comment line is a command (see
-`js.setcmd`). The conventional filenames follow the `rc` lineage (`.ircrc`,
-`bitchtearc`): global `jsrc`, project `.js/jsrc`, local `.js/jsrc.local`.
-There is no TOML — `js --migrate-config` converts a legacy `config.toml` once.
+Each layer has a settings file, `settings.json` (`js.settings_file`), and a
+jsrc: a *script* of the commands js runs as it starts (`on`, `alias`,
+`exec`, ...; see `js.setcmd`), in the `rc` lineage (`.ircrc`, `bitchtearc`).
+A `set` or `fset` line in a jsrc still sets what it names, over the
+settings file beside it; `js --migrate-config` moves such lines into that
+file.
 
 Precedence, lowest to highest:
-    defaults/jsrc < ~/.js/jsrc < each project .js/ from the repository root
-        down to the working directory (its jsrc, then its jsrc.local)
-        < presets < env vars < --extra CLI flag
+    defaults/settings.json < ~/.js/settings.json < ~/.js/jsrc
+        < each project .js/ from the repository root down to the working
+          directory (its settings.json, jsrc, settings.local.json, jsrc.local)
+        < presets (settings.NAME.json, jsrc.NAME) < env vars < --extra CLI flag
 
-`set -KEY` in a file puts KEY back to what the layers below that file set.
+`set -KEY` in a jsrc puts KEY back to what the layers below that file set.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from . import (
     output,
     paths as _paths,
     setcmd,
+    settings_file,
 )
 from .setting_values import coerce_extra_value, coerce_value
 from .settings import (
@@ -144,7 +148,7 @@ def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *,
 
 
 # ---------------------------------------------------------------------------
-# Collect: defaults/jsrc < jsrc files < env < CLI extras
+# Collect: defaults/settings.json < settings files and jsrc files < env < CLI extras
 # ---------------------------------------------------------------------------
 
 
@@ -217,33 +221,39 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
     return None
 
 
-def load_jsrc_files(paths: list[Path], settings: dict, commands: list[JsrcCommand] | None = None) -> list[str]:
-    """Apply each existing jsrc script's settings onto ``settings`` in order;
-    ``commands`` collects every other line. Returns human-readable warnings
-    for bad lines. A named missing theme raises FileNotFoundError with the
-    directories searched. Each file is a layer: its `set -KEY` falls back
-    to the value the files before it left."""
+def load_config_files(paths: list[Path], settings: dict, commands: list[JsrcCommand] | None = None) -> list[str]:
+    """Lay each existing config file over ``settings`` in order: a settings
+    file whole (`settings_file.apply_file`), a jsrc's settings lines, while
+    ``commands`` collects its other lines. Returns human-readable warnings:
+    a settings file js cannot use, a bad jsrc line. A jsrc naming a missing
+    theme raises FileNotFoundError with the directories searched. Each jsrc
+    is a layer: its `set -KEY` falls back to the value the files before it
+    left."""
     warnings: list[str] = []
     for path in paths:
-        if path.exists():
+        if not path.exists():
+            continue
+        if settings_file.is_settings_file(path):
+            settings_file.apply_file(path, settings, warnings)
+        else:
             apply_jsrc(path.resolve(strict=False), settings, [], warnings, commands=commands,
                        baseline=copy.deepcopy(settings))
     return warnings
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
-    """The lines of the jsrc files ``paths`` the settings layer does not own
+    """The lines of the jsrc files among ``paths`` the settings layer does not own
     (`on`, `alias`, any other command), in the order config load meets them
     inside the files it loads. The /fset entries in force stay as they are."""
 
     commands: list[JsrcCommand] = []
     with fset.held():
-        load_jsrc_files(paths, seed_defaults(), commands)
+        load_config_files(paths, seed_defaults(), commands)
     return commands
 
 
-# The layers each list of jsrc files was last collected with, to collect it
-# again (`collect_again`) or to lay over a jsrc layer the REPL ran
+# The layers each list of config files was last collected with, to collect it
+# again (`collect_again`) or to lay over a config layer the REPL ran
 # (`over_jsrc_layer`).
 _COLLECTED: dict[tuple[Path, ...], tuple[dict[str, str] | None, list[str] | None]] = {}
 
@@ -256,19 +266,21 @@ def collect_settings(
     reset_formats=None,
     warnings: list[str] | None = None,
 ) -> dict:
-    """Run precedence: defaults/jsrc < jsrc files (in order) < env < CLI extras.
+    """Run precedence: defaults/settings.json < config files (in order) < env
+    < CLI extras.
 
-    ``config_paths`` defaults to ``~/.js/jsrc``. ``js.config.from_env``
-    passes the global, project, and project-local files explicitly. If
-    supplied, ``warnings`` receives the jsrc loader diagnostics.
+    ``config_paths`` defaults to the home's ``settings.json`` and ``jsrc``.
+    ``js.config.from_env`` passes every layer's files explicitly
+    (`js.config.config_files`). If supplied, ``warnings`` receives the
+    loader's diagnostics.
     """
     settings = seed_defaults()
 
-    # The /fset entries the jsrc files set are rebuilt with the settings.
+    # The /fset entries the config files set are rebuilt with the settings.
     (fset.reset if reset_formats is None else reset_formats)()
 
-    paths = config_paths if config_paths is not None else [_paths.global_config_file()]
-    diagnostics = load_jsrc_files(paths, settings)
+    paths = config_paths if config_paths is not None else _paths.home_config_files()
+    diagnostics = load_config_files(paths, settings)
     if warnings is not None:
         warnings.extend(diagnostics)
 
@@ -281,18 +293,18 @@ def collect_settings(
 
 def collect_again(paths: list[Path]) -> dict:
     """The settings ``paths`` give under the env and CLI layers they were last
-    collected with (`collect_settings`); the jsrc layer alone when they were
-    never collected."""
+    collected with (`collect_settings`); the config files alone when they
+    were never collected."""
     if tuple(paths) not in _COLLECTED:
         settings = seed_defaults()
-        load_jsrc_files(paths, settings)
+        load_config_files(paths, settings)
         return settings
     env, extras = _COLLECTED[tuple(paths)]
     return collect_settings(paths, env=env, extras=extras)
 
 
 def over_jsrc_layer(paths: list[Path], layer: dict) -> dict:
-    """``layer``, the settings the jsrc files ``paths`` set, under the env and
+    """``layer``, the settings the config files ``paths`` set, under the env and
     CLI layers they were last collected with."""
     settings = copy.deepcopy(layer)
     env, extras = _COLLECTED.get(tuple(paths), ({}, None))

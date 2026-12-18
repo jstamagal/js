@@ -63,14 +63,15 @@ Three adapters queue onto the loop in the same order as plain writes:
   - Variation selectors U+FE0E and U+FE0F are always dropped, and skin-tone modifiers are dropped on `TERM=linux`. prompt_toolkit and the terminal disagree on the width of these characters, which leaves ghost cells after a repaint.
 - **Spans** are blocks that are re-rendered in place; a redraw changes the row counts from that block on and nothing before it. There are two kinds:
   - **`AnswerSpan`**: the live answer, or one tool exchange.
-    - An exchange closed with `expanded` stays a span. It shows `text` plus a hint: on the first row when it fits, otherwise on rows of its own. The marked span's hint is `FOLD_HINT_EXPAND` (`▸ {key} to expand`); every other span's is `FOLD_HINT_CHOOSE` (`{keys} to choose`).
+    - An exchange closed with `expanded` stays a span. It shows `text` plus a hint: on the first row when it fits, otherwise on rows of its own. The marked span's hint is `FOLD_HINT_EXPAND` (`▸ {key} to expand`); `FOLD_HINT_CHOOSE` (`{keys} to choose`) is shown once, by the first block that folds other than the marked one (`_chooser`), and every other block shows no hint (it keeps the rows one would take).
     - Ctrl-O swaps the marked span to `expanded`.
   - **`ReasoningBlock`**: the original reasoning text, cleaned, word-wrapped to `block_width()` with a wrap cache.
     - At level 1 it collapses to its heading when the answer starts, unless it was toggled by hand (`manual`).
 - **The fold mark.** One block that folds is `marked`. `mark_on_screen` puts the mark on the block that folds whose first row is lowest among those on screen, unless the fold keys placed it and a row of that block is still there; `step_mark` (Alt-Up / Alt-Down) moves it.
 - **`toggle(block)`** (Ctrl-O, `fold_toggle`, on the block `fold_target` returns: the marked one) unfolds that one block, or folds it when it is open. **`toggle_all()`** (Alt-O, `fold_all`) unfolds every block that folds, or folds them all again when none is folded. The keys act on the current window only.
 - **Trimming.** `_trim` keeps the last `SCROLLBACK_LINES_MAX` lines (`lines_max` for one scrollback: 0 or less keeps every line, as the `/demo` window's does) plus the extra rows of the spans that are open, so unfolding a block never pushes its own top out. A span still replaceable is dropped whole or kept whole; other blocks are cut at a line.
-- **Following the tail.** The cursor is a block and a line of it (`_anchor`), or none while it follows the tail. After PageUp, new output does not yank you back down. Following resumes once PageDown brings the cursor back to the very end.
+- **Following the tail.** The cursor is a block and a line of it (`_anchor`), or none while it follows the tail. After PageUp, new output does not yank you back down, nor does a line you send. Following resumes once PageDown brings the cursor back to the very end.
+- **Output nobody asked for holds the view.** `Scrollback.unasked` (window 1: `repl._Asked.unasked`) is true while what lands is not the owner's doing: a board wake's turn, a background task's result turn, idle compaction, a subagent's line while he is idle. Output then arriving under a view at the tail holds it on the last full line (`_arriving`, as a fold's `hold` does), so nothing on screen moves. A sent line, or the start of a turn for a line he typed (`release`), follows the tail again; PageDown to the end does too. `below` says output landed under the view; `Windows.below` puts `STATUS_BELOW` (`▼ new output below · PgDn`) on the status bar while the last line is off screen.
 - **Notices wait for a reply.** `notice(text)` appends at once, or, while a reply streams into this scrollback (`reply_open` / `reply_close`, from `screen.reply_display`), holds it until the reply ends, so a subagent line never splits an answer.
 
 ## Status bar (`js/status_bar.py`, data from `repl._status_bar_line`)
@@ -86,7 +87,7 @@ Three adapters queue onto the loop in the same order as plain writes:
   3. compacting;
   4. a first-byte wait longer than 1 s;
   5. otherwise, the output-token count.
-- **Right:** `STATUS_ACTIVITY` `[Act: …]` (hidden windows with unseen output), `STATUS_WHO` agent/session, `STATUS_KEEPALIVE` (the next idle cache refresh), `STATUS_CACHE`, `STATUS_COST`.
+- **Right:** `STATUS_BELOW` while output landed under the view (it never gives way), `STATUS_ACTIVITY` `[Act: …]` (hidden windows with unseen output), `STATUS_WHO` agent/session, `STATUS_KEEPALIVE` (the next idle cache refresh), `STATUS_CACHE`, `STATUS_COST`.
 - **When it does not fit,** these steps run in order until it fits:
   1. drop the keepalive;
   2. drop the cache field;

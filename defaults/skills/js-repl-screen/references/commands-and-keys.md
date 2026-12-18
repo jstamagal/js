@@ -26,7 +26,7 @@
 | `/set` | `set [key [value]]`, `set -KEY` | bare: every effective value; one word: a setting, group or wildcard (`*_FILE`); two: set; `-KEY`: back to the session-start value | `repl_settings_commands.cmd_set` → `setcmd.set_command` |
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
 | `/show` | `show [key]` | the bare-`/set` view, optionally narrowed | `repl_settings_commands._cmd_show` |
-| `/save` | `save`, `save server` | writes into `paths.save_config_file()` (the home jsrc; under `.isolate`, the border layer's) only what changed this session: settings, model, fset entries, new `on`/`alias` lines. `server` writes the model settings into the saved login | `repl_settings_commands._cmd_save` |
+| `/save` | `save`, `save server` | writes into `paths.save_settings_file()` (the home settings.json; under `.isolate`, the border layer's) only what changed this session: settings, model, fset entries; new `on`/`alias` lines into that layer's jsrc. `server` writes the model settings into the saved login | `repl_settings_commands._cmd_save` |
 | `/load`, `/source` | `load <file>`, `source <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
 | `/on` | `on [[^]event command]` | list or register event hooks (`^` suppresses) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |

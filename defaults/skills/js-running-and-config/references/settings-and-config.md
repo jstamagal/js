@@ -1,13 +1,13 @@
-# Settings, jsrc, presets, env, /set, /save, fset, instruction files, hooks
+# Settings files, jsrc, presets, env, /set, /save, fset, instruction files, hooks
 
 ## The registry
 
 Every setting is one `SettingSpec` row in `REGISTRY` (`js/settings.py`):
 key, type (`str int float bool json map`), an older env name if any, how an
-empty value shows, `secret`, jsrc verb aliases, and the `/set` group. Its
-stock value is one line in `defaults/jsrc` (one line per registered setting;
-a missing line, or a missing/broken `defaults/jsrc`, stops startup). Its help
-is the entry in `defaults/help/set.txt` (`/help set NAME`).
+empty value shows, `secret`, and jsrc verb aliases. Its stock value, its
+place (a tab and a section) and its help (`_NAME`, the comment above it) are
+in `defaults/settings.json`; a setting missing there, or a missing/broken
+file, stops startup. `/help set NAME` prints the help and the place.
 
 A setting a turn reads is also a `TurnSetting` row in `js/turn_settings.py`:
 the row makes it a `Config` field, and with `on_context` a `ToolContext`
@@ -23,17 +23,20 @@ field that subagents inherit.
 - Setting `NAME` is env var `JS_NAME` (`settings.canonical_env_name`).
 - COLOR, not COLOUR, in a name; the other spelling finds it anyway.
 - A setting reachable only through an env var or a hardcoded default is not
-  finished: add the registry row, the `defaults/jsrc` line and the help entry.
+  finished: add the registry row and its value and `_NAME` help in the
+  right section of `defaults/settings.json`.
 - js output says "setting" and "directory".
 
 ### Listing every setting
 
 - REPL: `/set` (every setting, effective value, and `(live: SOURCE)` where a
-  flag, `/model`, a login or agent sampling overrides the store), `/set GROUP`
-  (e.g. `/set events`, `/set compaction`), `/set *_TIMEOUT`, `/set KEY`.
-- Outside the REPL: `defaults/jsrc` is the full list with stock values;
-  `defaults/help/set.txt` says what each does. The effective values for a
-  directory, without a model:
+  flag, `/model`, a login or agent sampling overrides the store), `/set TAB`
+  (e.g. `/set compaction`, `/set jail`), `/set TAB.SECTION`
+  (`/set jail.paths`; a section's name alone when no tab has it),
+  `/set *_TIMEOUT`, `/set KEY`.
+- Outside the REPL: `defaults/settings.json` is the full list with stock
+  values and what each does. The effective values for a directory, without a
+  model:
 
 ```bash
 cd /path/to/project && uv run --project ~/js python -c '
@@ -46,13 +49,14 @@ for spec in settings.REGISTRY:
 ## Precedence, lowest to highest (verified)
 
 ```
-defaults/jsrc
-  < <home>/jsrc                                    (skipped: --no-global-config, or isolated)
+defaults/settings.json
+  < <home>/settings.json, then <home>/jsrc         (skipped: --no-global-config, or isolated)
   < for each project .js/ from the repo root down to the start dir
     (no repo: each .js/ from the start dir up to, not including, $HOME):
-        .js/jsrc, then .js/jsrc.local              (skipped: --no-local-config)
+        .js/settings.json, .js/jsrc, .js/settings.local.json, .js/jsrc.local
+                                                   (skipped: --no-local-config)
   < presets: for each --preset NAME in order:
-        <home>/jsrc.NAME, then each chain .js/jsrc.NAME root→start
+        <home>/settings.NAME.json, <home>/jsrc.NAME, then each chain .js/ root→start the same
   < env JS_NAME (then the older env name)
   < --extra KEY=VALUE
   < run flags (-r, --max-out, --template-kwargs, sampling flags)
@@ -67,32 +71,59 @@ Checked with SHELL_WAIT in a repo `r/` started in `r/sub/`: home 11 <
 sampling settings, `js/login_defaults.py` merges, low → high:
 
 ```
-agent.yaml max_tokens < jsrc < saved-login server defaults < login model defaults
+agent.yaml max_tokens < config files < saved-login server defaults < login model defaults
   < agent.yaml (reasoning, sampling) < env < --extra / flags < resumed session stamp < typed /set
 ```
 
 So a saved login's `model_defaults` (written by `/save server`) beat your
-jsrc, and **on a resumed session the stamped model and effort beat env,
+settings.json, and **on a resumed session the stamped model and effort beat env,
 `--extra` and `-u`**: only `-m`, `-r` or a typed `/set` change them. Model
 routing itself is the models skill's subject.
 
 - `set -KEY` **in a jsrc file** puts KEY back to what the files before it
   left (`r/sub/.js/jsrc` with `set -SHELL_WAIT` gave 22, from `r/.js/jsrc`).
-  In `defaults/jsrc` it means unset.
+  A `null` in a settings.json clears the setting: nothing set.
 - `set -KEY` **typed in the REPL** puts KEY back to the value the session
   started with (all layers, env and `--extra` included).
 - A bad env value is ignored with a notice
   (`*** JS_SHELL_WAIT: expected an integer. Ignored.`); the layers below
   stand. A bad `--extra` exits 2 (1 under `--json`/`--json-stream`, with the
   error in the stream). A bad jsrc line warns (banner) and the file
-  goes on; inside a `load`ed file the first bad line stops that file.
-- Isolation (`.isolate` / `--isolate`) drops the home layer: no home jsrc,
-  no home presets, no home `JS.md`.
+  goes on; inside a `load`ed file the first bad line stops that file. A
+  settings.json js cannot use (not JSON, a wrong type, an unknown name, a
+  name twice) is left out whole with one line naming file:line and why.
+- Isolation (`.isolate` / `--isolate`) drops the home layer: no home
+  settings.json or jsrc, no home presets, no home `JS.md`.
+
+## settings.json
+
+One JSON object per layer (`js/settings_file.py`). Top-level keys are tabs
+(`model agent subagents look repl tools shell jail mcp compaction requests
+sessions logs system`), their keys sections, and the settings sit in the
+sections; `_`-keys are comments (`_comment`, `_NAME`). Values are real
+JSON of the setting's type; `null` clears. js reads a setting in any
+section; `/save` and `--migrate-config` write it where the stock file has
+it. `/fset` entries (`THEME`, `COLOR_*`, `PALETTE_nn`, a format name) go in
+the `look` tab. The REPL polls its settings files each second
+(`js/settings_watch.py`) and applies only what an edit changed, as a `/set`;
+a broken edit is one line and nothing changes.
+
+```json
+{
+  "subagents": {"limits": {"SUBAGENT_WORKERS_MAX": 16}},
+  "jail": {"paths": {"JAIL_BIND": ["~/.gitconfig", "~/.cache/uv:rw"]}},
+  "look": {"theme": {"THEME": "crush"}}
+}
+```
 
 ## jsrc syntax
 
-A jsrc is a script of commands, one per line (`js/setting_layers.py`,
-`js/jsrc_line.py`, `js/setcmd.py`):
+A jsrc is the commands js runs as it starts, one per line
+(`js/setting_layers.py`, `js/jsrc_line.py`, `js/setcmd.py`). `set`/`fset`
+lines still work there, over the layer's settings.json, but belong in
+settings.json; the REPL names a jsrc that holds them and
+`js --migrate-config` moves them (a copy under `<home>/var/lib/migrate/`
+first). The syntax:
 
 ```
 # Comments are whole lines only. A trailing "# ..." is part of the value:
@@ -145,20 +176,22 @@ alias gs exec git status
   `/fset`, jsrc and fset lines, themes, `set -NAME`, wildcards, the `JS_`
   environment form and `--extra` all find a name in either spelling, and js
   prints and saves the registered one (`COLOR_*`).
-- A display setting (group `display`, what only the operator's terminal
+- A display setting (tab `look`, what only the operator's terminal
   shows) is read as it is drawn (`settings.display_value`), so a `/set`
   reaches every running agent's window at once; any other setting a running
   subagent was started with stays as it was for that subagent's run.
-- `/save` writes to `paths.save_config_file()`: the home `jsrc`, or the
-  isolation border's `.js/jsrc` when isolated. Never a project jsrc otherwise.
+- `/save` writes to `paths.save_settings_file()`: the home `settings.json`,
+  or the isolation border's `.js/settings.json` when isolated; new
+  `on`/`alias` lines go to that layer's jsrc. Never a project layer otherwise.
   It writes **only what changed in this session after the startup replay**:
   changed settings, a changed model (as `provider/model`), changed fset
   entries, new `on`/`alias` lines; else `Nothing changed this session. Nothing saved.` It edits in place
-  (flock, atomic temp file, no backup): rewrites the setting's last live
-  line or uncomments its `#set KEY` line; a value back at stock gets its
-  line commented out; a line after a `load` is appended at the end instead.
-  `/save` is the only thing that writes the user jsrc (plus `js init`
-  creating an empty one).
+  (flock, atomic temp file): sets the key where it sits, or adds it to its
+  stock tab and section with its help; a value back at stock leaves the
+  file. A jsrc still holding settings lines has them moved first (as
+  `--migrate-config`); one a `load`ed file sets back is named.
+  `/save` is the only thing that writes the user's config (plus `js init`
+  creating a settings.json and an empty jsrc).
 - `/save server` stores the session's model settings into the saved login's
   `model_defaults[model]` instead.
 - `/load FILE` (alias `/source`) runs a file's lines through the command
@@ -167,13 +200,13 @@ alias gs exec git status
 ## Presets
 
 `--preset NAME[,NAME…]` (repeatable, comma-split). Each NAME loads
-`<home>/jsrc.NAME` then each chain `.js/jsrc.NAME` root→start; later presets
-win; all sit above the jsrc files and below env. A name that matches no file
-warns (`*** --preset zzz: no jsrc.zzz. Looked in …`). `js --verify` checks
-every `jsrc.*`.
+`<home>/settings.NAME.json` and `<home>/jsrc.NAME`, then each chain
+`.js/`'s root→start; later presets win; all sit above the base config files
+and below env. A name that matches no file warns. `js --verify` checks every
+`settings*.json` and `jsrc.*`.
 
 ```bash
-printf 'set EFFORT high\nset OUTPUT_TOKENS_MAX 64000\n' > ~/.js/jsrc.deep
+printf '{"model": {"model": {"EFFORT": "high", "OUTPUT_TOKENS_MAX": 64000}}}\n' > ~/.js/settings.deep.json
 js --preset deep -p "…"
 ```
 
@@ -200,7 +233,7 @@ js --preset deep -p "…"
 
 `CONTEXT_SIZE` (env `JS_CONTEXT_SIZE`, older `JS_CONTEXT_WINDOW`) overrides
 the active model's window and beats every other source. Per model:
-`set CONTEXT_SIZE_PER_MODEL {"cpa/qwen3-27b": 524288}`. For models nothing
+`"CONTEXT_SIZE_PER_MODEL": {"cpa/qwen3-27b": 524288}`. For models nothing
 knows: `CONTEXT_SIZE_UNKNOWN`. Compaction thresholds are fractions of it:
 `COMPACTION_WARN_AT`, `COMPACTION_START_AT`, `COMPACTION_FORCE_AT`.
 
@@ -214,15 +247,15 @@ Everything that looks like something (`js/fset.py`): one format per
 defaults file > the message's own text. The defaults file is
 `<home>/etc/fset` when it exists (even empty) — it **replaces**
 `defaults/fset` whole — else `defaults/fset`. To change one entry put a
-single `fset NAME value` line in `~/.js/jsrc` (or `/fset NAME value` then
-`/save`); never copy `defaults/fset` into the home, which freezes every
+single `"NAME": "value"` in the `look` tab of `~/.js/settings.json` (or
+`/fset NAME value` then `/save`); never copy `defaults/fset` into the home, which freezes every
 entry. Themes: `<home>/etc/themes/NAME`, else `defaults/themes/NAME`.
 Format codes: `$0..$9`, `$N-`, `$*`, `%Cnn`, `%{COLOR_NAME}`, `%{*COLOR_NAME}` (bold), `%C`, `%G`, `%%`, `$$`.
 
 ## Stock files and the home's `etc/`
 
 A file at `<home>/etc/<rel>` replaces only `defaults/<rel>` (e.g.
-`etc/themes/paper`, `etc/help/set.txt`, `etc/scaffold/…`,
+`etc/themes/paper`, `etc/help/fset.txt`, `etc/scaffold/…`,
 `etc/schedule/cron`); an empty file shadows too; listings union names.
 Agents and skills shadow whole directories by name. A blind
 `cp -a defaults/* ~/.js/etc/` freezes every copied file at today's version.

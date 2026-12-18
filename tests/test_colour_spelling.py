@@ -4,9 +4,11 @@ saves."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from js import fset, jsrc_save, repl_commands, setcmd, setting_layers, settings, spelling
+from js import fset, repl_commands, setcmd, setting_layers, settings, settings_save, spelling
 from js.replcomplete import JsCompleter
 
 
@@ -14,7 +16,7 @@ from js.replcomplete import JsCompleter
 def colour_settings(monkeypatch):
     """Two registered settings with COLOR in their names: `DIFF_COLOR`, a
     string, and `COLOR_PARAMS`, a map."""
-    settings.package_settings()  # read before the registry grows past defaults/jsrc
+    settings.package_settings()  # read before the registry grows past defaults/settings.json
     added = (settings.SettingSpec("DIFF_COLOR", "str"), settings.SettingSpec("COLOR_PARAMS", "map"))
     registry = (*settings.REGISTRY, *added)
     monkeypatch.setattr(settings, "REGISTRY", registry)
@@ -88,20 +90,24 @@ def test_a_jsrc_fset_line_in_either_spelling_loads(tmp_path):
     jsrc = tmp_path / "jsrc"
     jsrc.write_text("fset COLOUR_ERROR 05\nset BANNER $COLOUR_ERROR\n")
     store = settings.seed_defaults()
-    assert setting_layers.load_jsrc_files([jsrc], store) == []
+    assert setting_layers.load_config_files([jsrc], store) == []
     assert fset.overrides() == {"COLOR_ERROR": "05"}
     assert settings.knob(store, "BANNER") == "05"
 
 
-def test_save_writes_the_registered_name_over_the_operators_colour_line(tmp_path):
-    jsrc = tmp_path / "jsrc"
+def test_save_writes_the_registered_name_of_the_operators_colour(tmp_path, monkeypatch):
+    from js import paths
+
+    monkeypatch.setattr(paths, "home", lambda: tmp_path)
+    jsrc, saved = tmp_path / "jsrc", tmp_path / "settings.json"
     jsrc.write_text("fset COLOUR_ERROR 05\n")
     store = settings.seed_defaults()
-    setting_layers.load_jsrc_files([jsrc], store)
+    setting_layers.load_config_files([saved, jsrc], store)
     before = fset.overrides()
     setcmd.fset_command(store, "COLOUR_ERROR 06")
-    jsrc_save.save_settings_to_jsrc(jsrc, store, keys=[], fset_names=jsrc_save.changed_fset_names(before))
-    assert jsrc.read_text().splitlines() == ["fset COLOR_ERROR 06"]
+    settings_save.save_settings(saved, jsrc, store, keys=[], fset_names=settings_save.changed_fset_names(before))
+    assert json.loads(saved.read_text())["look"]["colours"]["COLOR_ERROR"] == "06"
+    assert "COLOUR_ERROR" not in jsrc.read_text()
 
 
 def test_help_fset_finds_either_spelling():

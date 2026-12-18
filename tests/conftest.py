@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from js import jail, logins, model_metadata, opencode_go_prices, oslock, paths
+from js import jail, logins, model_metadata, observer, opencode_go_prices, oslock, paths
 
 
 @pytest.fixture(autouse=True)
@@ -207,6 +207,13 @@ def local_model_catalog(monkeypatch, fresh_model_catalog):
     monkeypatch.setattr(opencode_go_prices, "_http_get", lambda url, **kwargs: no_download(url))
     monkeypatch.setattr(opencode_go_prices, "_checked", [])
     monkeypatch.setattr(opencode_go_prices, "_loaded", [])
+
+
+@pytest.fixture(autouse=True)
+def no_observer(monkeypatch):
+    """No test's workers are audited: an observer is a js run of its own on
+    a real model (`js.observer`). tests/test_observer.py puts it back."""
+    monkeypatch.setattr(observer, "wanted", lambda cfg, agent: False)
 
 
 @pytest.fixture(autouse=True)

@@ -28,7 +28,7 @@ How the table is wired:
 - **Fields.** `ConfigSettings = make_dataclass(... every row ...)` is the base
   of `config.Config`. `ContextSettings` (on_context rows only) is the base of
   `toolkit.core.ToolContext`. Each field defaults to `row.default()`, the
-  `defaults/jsrc` value run through the reader.
+  `defaults/settings.json` value run through the reader.
 - **Readers.** `number`, `integer`, `at_least_one`, `optional_integer`, `flag`
   (bool only), `text`, `optional_text`, `choice(*allowed)`, `names` (tuple
   of stripped strings), `paths`, `variable_map`, `header_lines`, `entries`.
@@ -75,22 +75,24 @@ Read as knobs without a row: `OUTPUT_RESUMES_MAX` 3, `OUTPUT_TOKENS_RETRY_MAX`
 Say a tool needs `SHELL_FOO_MAX` and subagents should get it too.
 
 1. **Register it** in `js/settings.py` `REGISTRY`:
-   `SettingSpec("SHELL_FOO_MAX", "int", group="shell")`. The name rules from
+   `SettingSpec("SHELL_FOO_MAX", "int")`. The name rules from
    AGENTS.md apply: UPPER_SNAKE, words spelled out, a cap ends `_MAX`, a killing
    timeout ends `_TIMEOUT`, a handle-returning wait ends `_WAIT`, a file
    `_FILE`, a directory `_DIR`. The env var `JS_SHELL_FOO_MAX` comes for free.
-2. **Give it its stock value** in `defaults/jsrc`: `set SHELL_FOO_MAX 100`
-   (`set -KEY` means unset). `test_every_js_jsrc_value_reads_as_valid`
-   requires every row's jsrc value to pass its reader.
-3. **Document it**: an entry in `defaults/help/set.txt` (the `/set` help, an
-   unindented key line followed by an indented description) and a commented
-   `#set SHELL_FOO_MAX 100` with a comment in `js/jsrc.template`, the
-   described listing of every setting that README points to. It is packaged,
-   but nothing reads it at run time.
+2. **Give it its stock value, place and help** in `defaults/settings.json`:
+   in the section of the tab a person would look for it in (`shell.shell`
+   here), `"_SHELL_FOO_MAX": "what it does"` then `"SHELL_FOO_MAX": 100`
+   (`null` means unset). The tab decides how a `/set` reaches running agents
+   (`look` is drawn live, `repl` is the REPL's alone) and the section is what
+   `/set shell.shell` lists. `test_every_js_jsrc_value_reads_as_valid`
+   requires every row's stock value to pass its reader, and startup stops
+   on a registered setting the file does not hold.
+3. **Document it** in that `_SHELL_FOO_MAX` comment: it is `/help set` and
+   the help line of the settings screen.
 4. **Add the row** in `js/turn_settings.py` `TURN_SETTINGS`:
    `TurnSetting("shell_foo_max", "SHELL_FOO_MAX", integer, on_context=True)`.
    Leave `on_context` False when only the loop or the model call reads it.
-   Rows of `group="limits"` must have a row
+   The caps and timeouts a turn's tools work under must have a row
    (`test_every_limits_setting_has_a_row`).
 5. **Read it** as `context.shell_foo_max` in the tool, or `cfg.shell_foo_max`
    in the loop. Never read the env var or the store directly in a turn.

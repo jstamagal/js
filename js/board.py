@@ -13,15 +13,20 @@ the room's log. Who sits where:
 - a swarm agent has its name as its seat on the swarm's bus, and the subagents
   it starts sit there as ``<name>.t1.2``.
 
-A worker's board opens with the exact brief it was given (`BRIEF`, logged and
-handed to nobody), then the model and effort it runs on (`START`, handed to
-its parent without waking it). Its posts (`post`), its questions (`ask`) and
-the lines js posts for it go to its parent's inbox: the parent reads them at
-its next tool call, or wakes to them when it is idle (`notes`, `wake_due`).
-js posts for it the commits and pushes it makes (`git_env`, `js.board_hook`),
-the files it changes outside its own folder (`js.board_watch`), both through
-what every program its tools start carries (`tool_env`), and each tool it
-loads that it did not start with (`Pickups`).
+A worker's board opens with the exact brief it was given (`BRIEF`), then the
+model and effort it runs on (`START`). js posts for it the commits, branch
+moves and pushes it makes (`git_env`, `js.board_hook`), the files it changes
+(`js.board_watch`), both through what every program its tools start carries
+(`tool_env`), and each tool it loads that it did not start with (`Pickups`).
+
+What is delivered goes to its parent's inbox: the parent reads it at its next
+tool call, or wakes to it when it is idle (`notes`, `wake_due`). That is the
+worker's own posts (`post`) and questions (`ask`), a push, and a change to a
+file outside its own places. The rest is telemetry, posted undelivered: on the
+board log, in `js board` and the agents pane, never in the parent's context.
+Its result carries a digest of it (`digest`). Once it has ended, what the
+observer found reading its chat (`js.observer`) is posted for it too: a
+flag delivered, `flag: none` as telemetry.
 
 Every room echoes its messages to one text log (`log_file`), which `js board`
 follows and the owner can `tail -f`.
@@ -35,6 +40,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -57,8 +63,10 @@ ASK = "ask"
 GIT = "git"
 CHANGED = "changed"
 TOOL = "tool"
-# Kinds handed over at the next tool call or user message that do not wake an idle agent.
-QUIET = frozenset({START})
+# The observer's report on a worker that ended (`js.observer`): a flag is
+# delivered, `flag: none` is telemetry.
+OBSERVER = "observer"
+OBSERVER_CLEAN = "observer-clean"
 
 
 def boards_dir() -> Path:
@@ -167,16 +175,28 @@ def post(seat: swarm.Agent, body: str, kind: str = POST, *, deliver: bool = True
 
 
 def opening(seat: swarm.Agent, brief: str, model: str, effort: str) -> None:
-    """A worker's board opens with its brief, then the model and effort it runs on."""
+    """A worker's board opens with its brief, then the model and effort it
+    runs on: both for the board alone."""
     post(seat, brief, BRIEF, deliver=False)
-    post(seat, f"runs on {model}" + (f", effort {effort}" if effort else ""), START)
+    post(seat, f"runs on {model}" + (f", effort {effort}" if effort else ""), START, deliver=False)
 
 
 def wake_due(seat: swarm.Agent | None) -> bool:
     """Something waits in ``seat``'s inbox that wakes it."""
     if seat is None or seat.retired:
         return False
-    return any(m.kind not in QUIET for m in seat.inbox.peek(skip=swarm.RUNNER_KINDS))
+    return bool(seat.inbox.peek(skip=swarm.RUNNER_KINDS))
+
+
+# The key a steer message carries when js hands the model what came for it
+# (task results, the board) and nobody typed it: the runtime takes it without
+# announcing it (`runtime._take_steer`), and drops the key.
+HANDOVER = "handover"
+
+
+def handover(notes: list[str]) -> dict | None:
+    """``notes`` as the steer message a tool boundary takes; None for none."""
+    return {"role": "user", "content": "\n\n".join(notes), "steered": True, HANDOVER: True} if notes else None
 
 
 def _asks(msgs: list[swarm.Msg], seat: swarm.Agent, answer_with: str) -> str:
@@ -257,24 +277,82 @@ def tool_env(seat: swarm.Agent | None) -> dict[str, str]:
 
 
 def git_env(seat: swarm.Agent) -> dict[str, str]:
-    """The environment that has git post a worker's commits and pushes to its
-    board (`js.board_hook`): two hooks from config, added to the repository's
-    own, which run whatever git is called from."""
+    """The environment that has git post a worker's commits, branch moves and
+    pushes to its board, and name the worktrees it adds (`js.board_hook`):
+    three hooks from config, added to the repository's own, which run
+    whatever git is called from."""
     python = shlex.quote(sys.executable)
     ref = (f'case "$1" in committed) l=$(cat); case "$l" in *refs/heads/*|*refs/remotes/*) '
-           f"printf '%s\\n' \"$l\" | {python} -m js.board_hook ref >/dev/null 2>&1;; esac;; esac; :")
-    push = f'[ "$1" = "$2" ] && {python} -m js.board_hook push "$2" >/dev/null 2>&1; :'
+           f"printf '%s\\n' \"$l\" | {python} -P -m js.board_hook ref >/dev/null 2>&1;; esac;; esac; :")
+    push = f'[ "$1" = "$2" ] && {python} -P -m js.board_hook push "$2" >/dev/null 2>&1; :'
+    # A new working tree (`git worktree add`, `git clone`) checks out from no commit.
+    own = f'[ "$1" = {"0" * 40} ] && {python} -P -m js.board_hook own </dev/null >/dev/null 2>&1; :'
     try:
         base = int(os.environ.get("GIT_CONFIG_COUNT", "0") or 0)
     except ValueError:
         base = 0
     pairs = [("hook.jsboardref.event", "reference-transaction"), ("hook.jsboardref.command", ref),
-             ("hook.jsboardpush.event", "pre-push"), ("hook.jsboardpush.command", push)]
+             ("hook.jsboardpush.event", "pre-push"), ("hook.jsboardpush.command", push),
+             ("hook.jsboardown.event", "post-checkout"), ("hook.jsboardown.command", own)]
     env = {"GIT_CONFIG_COUNT": str(base + len(pairs)), "JS_BOARD": str(seat.room.root),
            "JS_BOARD_SEAT": seat.name, "JS_BOARD_TO": seat.up}
     for n, (key, value) in enumerate(pairs, base):
         env[f"GIT_CONFIG_KEY_{n}"], env[f"GIT_CONFIG_VALUE_{n}"] = key, value
     return env
+
+
+# How many lines of one kind a digest names.
+DIGESTED = 6
+
+
+def digest(seat: swarm.Agent | None) -> str:
+    """What js posted for ``seat`` while it ran, for its result: the model
+    and effort it ran on, its git lines, the files it changed outside its own
+    places, and the tools it picked up. "" for a seat with no board."""
+    if seat is None or seat.up is None:
+        return ""
+    from .board_watch import OUTSIDE
+
+    kinds: dict[str, list[str]] = {START: [], GIT: [], CHANGED: [], TOOL: []}
+    # The changes outside its folder its posts counted but did not name.
+    unnamed = 0
+    with contextlib.suppress(OSError), open(seat.room.log, encoding="utf-8") as f:
+        for raw in f:
+            with contextlib.suppress(ValueError, KeyError):
+                msg = swarm.Msg.loads(raw)
+                if msg.sender != seat.name or msg.kind not in kinds:
+                    continue
+                lines = msg.body.splitlines()
+                if msg.kind == CHANGED:
+                    if lines[0].startswith(f"{OUTSIDE}: "):
+                        lines = [lines[0].removeprefix(f"{OUTSIDE}: ")]
+                    elif re.match(rf"\d+ changes {OUTSIDE}, ", lines[0]):
+                        lines = lines[1:]
+                        if (more := re.fullmatch(r"and (\d+) more", lines[-1])) is not None:
+                            unnamed += int(more[1])
+                            lines = lines[:-1]
+                    else:
+                        continue
+                elif msg.kind == TOOL:
+                    lines = [line.removeprefix("picked up ").removesuffix(", which it did not start with")
+                             for line in lines]
+                kinds[msg.kind] += lines
+    if not any(kinds.values()):
+        return ""
+
+    def listed(lines: list[str], unlisted: int = 0) -> list[str]:
+        more = max(0, len(lines) - DIGESTED) + unlisted
+        return [f"  {line}" for line in lines[:DIGESTED]] + ([f"  and {more} more"] if more > 0 else [])
+
+    ran = kinds[START][-1].replace("runs on", "ran on", 1) if kinds[START] else ""
+    said = [f"{seat.name}'s board" + (f": {ran}." if ran else ":")]
+    if kinds[GIT]:
+        said += ["git:", *listed(kinds[GIT])]
+    if kinds[CHANGED]:
+        said += ["changed outside its folder:", *listed(kinds[CHANGED], unnamed)]
+    if kinds[TOOL]:
+        said.append("picked up: " + ", ".join(kinds[TOOL]))
+    return "\n".join(said)
 
 
 class Pickups:
@@ -307,7 +385,7 @@ class Pickups:
             if load in self.posted or results.get(call_id, "").lstrip().startswith("ERROR"):
                 continue
             self.posted.add(load)
-            post(self.seat, f"picked up {load}, which it did not start with", TOOL)
+            post(self.seat, f"picked up {load}, which it did not start with", TOOL, deliver=False)
 
 
 # -- the board log ---------------------------------------------------------------

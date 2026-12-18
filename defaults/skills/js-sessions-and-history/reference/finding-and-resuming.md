@@ -117,7 +117,7 @@ saved. Resume unavailable.`
 | `-C` jail root | **no** for `--session NAME`. Yes through the picker / `/session` when the first launch used `-C` |
 | `/add` binds, `/cd` cwd | from the newest `workspace:` mark; binds only when a jail with the same root is active |
 | chat mode (`--chat`) | yes |
-| `/set` settings | **no**. Rebuilt from jsrc/env/flags each launch; `/save` persists them to jsrc. Exception: `/set MODEL` writes a `model_switch`, which the last stamp follows |
+| `/set` settings | **no**. Rebuilt from the config files, env and flags each launch; `/save` persists them to settings.json. Exception: `/set MODEL` writes a `model_switch`, which the last stamp follows |
 | sampling | no in the REPL; in `-p` only because the Continue line repeats them |
 | `$JS_WORK` workspace | yes, from the chat's `workspace` file |
 | usage totals | continue from the newest `usage` record |

@@ -1,0 +1,96 @@
+"""`/save`: the settings and /fset entries the operator changed, written
+into the settings file of the layer `/save` writes (`paths.save_layer`), and
+new `on` and `alias` lines appended to that layer's jsrc
+(`save_settings`)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from . import fset, settings_file
+from .settings import REGISTRY, SPEC_BY_KEY, SettingSpec, knob
+
+
+def _at_stock(spec: SettingSpec, value: Any) -> bool:
+    return value == spec.default or (value in (None, "") and spec.default in (None, ""))
+
+
+def changed_keys(before: dict, after: dict) -> list[str]:
+    """The registered settings whose value differs between two stores."""
+    return [spec.key for spec in REGISTRY if knob(before, spec.key) != knob(after, spec.key)]
+
+
+def changed_fset_names(before: Mapping[str, str]) -> list[str]:
+    """The /fset entries that differ from ``before`` (`fset.overrides()` then)."""
+    now = fset.overrides()
+    return sorted(name for name in set(now) | set(before) if now.get(name) != before.get(name))
+
+
+@dataclass
+class Saved:
+    """What one `/save` wrote: how many settings and entries into the
+    settings file, how many lines into the jsrc, the jsrc it moved settings
+    lines out of first, and each setting the layer's jsrc sets back."""
+
+    settings: int = 0
+    lines: int = 0
+    migrated: Any = None  # migrate_config.Moved
+    backup: Path | None = None
+    set_back: tuple[str, ...] = ()
+
+
+def save_settings(
+    settings_path: Path,
+    jsrc_path: Path,
+    settings: dict,
+    *,
+    keys: Iterable[str],
+    fset_names: Iterable[str] = (),
+    extra_lines: Iterable[str] = (),
+) -> Saved:
+    """Write the settings named in ``keys`` and the /fset entries named in
+    ``fset_names`` into the settings file at ``settings_path``, editing it
+    in place (`settings_file.update`): a setting or entry back at js's own
+    default leaves the file. ``extra_lines`` (`on` and `alias` lines) not in
+    the jsrc at ``jsrc_path`` yet are appended to it. A jsrc that still holds
+    settings lines has them moved into the settings file first
+    (`migrate_config.migrate_jsrc`), so none of them sets a saved value back.
+    The layer is then loaded the way a start loads it; a setting it gives
+    differently from ``settings`` is named in `Saved.set_back`."""
+    from . import migrate_config  # only a save needs it
+
+    saved = Saved()
+    keys, fset_names, extra_lines = list(keys), list(fset_names), list(extra_lines)
+    if (keys or fset_names) and migrate_config.setting_lines(jsrc_path):
+        saved.backup = migrate_config.backup_dir()
+        saved.migrated = migrate_config.migrate_jsrc(jsrc_path, saved.backup)
+    values: dict[str, Any] = {}
+    for key in keys:
+        spec = SPEC_BY_KEY[key]
+        value = knob(settings, key)
+        values[key] = settings_file.REMOVE if _at_stock(spec, value) else value
+    entries = fset.overrides()
+    for name in fset_names:
+        values[name] = entries.get(name, settings_file.REMOVE)
+    if values:
+        settings_file.update(settings_path, values)
+        saved.settings = len(values)
+    if extra_lines:
+        text = jsrc_path.read_text(encoding="utf-8-sig") if jsrc_path.exists() else ""
+        present = {line.strip() for line in text.splitlines()}
+        new = [line for line in extra_lines if line.strip() not in present]
+        if new:
+            body = text if not text or text.endswith("\n") else text + "\n"
+            settings_file.write_text(jsrc_path, body + "\n".join(new) + "\n")
+            saved.lines = len(new)
+    if keys or fset_names:
+        loaded, loaded_entries, _warnings = migrate_config._layer_settings([settings_path, jsrc_path])
+        back = [key for key in keys if knob(loaded, key) != knob(settings, key)
+                and not (_at_stock(SPEC_BY_KEY[key], knob(loaded, key))
+                         and _at_stock(SPEC_BY_KEY[key], knob(settings, key)))]
+        back += [name for name in fset_names if loaded_entries.get(name) != entries.get(name)]
+        saved.set_back = tuple(back)
+    return saved

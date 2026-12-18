@@ -4,7 +4,7 @@ Code: `js/mcp_config.py` (settings parse, normalization, `load`), `js/mcp/host.p
 
 ## Configuration
 
-Two jsrc settings control MCP. There is no `.mcp.json`. Each `MCP_SERVERS` entry is plain JSON, read the same wherever the setting is held.
+Two settings control MCP, in the `mcp` tab of `settings.json`. There is no `.mcp.json`. Each `MCP_SERVERS` entry is plain JSON, read the same wherever the setting is held.
 
 ```
 set MCP_SERVERS {"files": {"command": "uvx", "args": ["mcp-server-filesystem", "/tmp"], "env": {"TOKEN": "abc"}}, "remote": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer xyz"}}}
@@ -18,7 +18,7 @@ set MCP_TIMEOUT 20
 - `load` is `"lazy"` (the default), `"eager"` or `"off"`; see "How MCP tools reach the model". `"off"` drops the server: never started, its tools in no catalog and no list.
 - The old `enabled` field is refused: `mcp server 'x' has the old on/off field, which "load" replaced: write "load": "off" to turn it off, "lazy" or "eager" to keep it on`.
 
-**Layering.** The setting follows the normal jsrc chain: home `jsrc` < each project `.js/jsrc` < `.js/jsrc.local` < env `JS_MCP_SERVERS` < `--extra`. A higher layer **replaces the whole object**; servers are not merged across layers.
+**Layering.** The setting follows the normal config chain: home `settings.json` < each project `.js/settings.json` < `.js/settings.local.json` < env `JS_MCP_SERVERS` < `--extra`. A higher layer **replaces the whole object**; servers are not merged across layers.
 
 **`MCP_TIMEOUT`** (default 10 s) bounds initialize and every request. Each tool call carries a progress token, and every progress report from the server restarts the clock. A request that goes that long with neither a response nor a progress report is cancelled; its error names MCP_TIMEOUT and carries the server's last output.
 

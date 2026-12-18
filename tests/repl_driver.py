@@ -6,7 +6,8 @@ returns the session's state; `type_into_js` starts js through `cli.main` over
 it. `turn_stub` stands a plain function in for the turn the REPL awaits;
 `record_turns` stands in one that records each turn. `live_screen` runs the
 real screen instead, painted to a terminal that is not there, for a test
-that presses its keys and reads what each frame showed.
+that presses its keys and reads what each frame showed; `run_on_screen` runs
+the whole REPL on that screen at a terminal size, typed into key by key.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ import threading
 from dataclasses import dataclass
 
 from prompt_toolkit.application import create_app_session
+from prompt_toolkit.application.current import get_app_session
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.keys import Keys
@@ -27,6 +30,7 @@ from prompt_toolkit.output import DummyOutput
 
 from js import (
     cli,
+    fset,
     keys,
     owning_loop,
     persona as P,
@@ -315,6 +319,111 @@ async def live_screen(**build_kwargs):
             if app.is_running:
                 app.exit()
             await task
+
+
+class _SizedOutput(DummyOutput):
+    """A terminal that is not there, ``columns`` wide and ``rows`` tall."""
+
+    def __init__(self, columns: int, rows: int) -> None:
+        self._size = Size(rows=rows, columns=columns)
+
+    def get_size(self) -> Size:
+        return self._size
+
+
+async def until(condition, what: str, timeout: float = WAIT_TIMEOUT) -> None:
+    """Return once ``condition()`` holds; the test fails naming ``what`` when
+    it has not within ``timeout`` seconds."""
+    async def poll():
+        while not condition():
+            await asyncio.sleep(0.01)
+    await within(poll(), what, timeout)
+
+
+class ReplScreen:
+    """The REPL running on its real screen (`run_on_screen`): type into it,
+    press its keys, paint a frame and read what window 1 shows."""
+
+    def __init__(self, session: repl.Repl, app, pipe) -> None:
+        self.session, self.app, self._pipe = session, app, pipe
+
+    @property
+    def windows(self) -> screen.Windows:
+        return self.session.state.windows.windows
+
+    @property
+    def scrollback(self) -> screen_scrollback.Scrollback:
+        return self.windows.view(1).scrollback
+
+    async def enter(self, line: str) -> None:
+        """Type ``line`` and Enter, and wait for the turns it started to end."""
+        buffer = self.app.current_buffer
+        self._pipe.send_text(line)
+        await until(lambda: buffer.text == line, f"{line!r} on the input line")
+        self._pipe.send_text("\r")
+        await until(lambda: buffer.text == "", f"{line!r} to be sent")
+        await settled()
+        await self.idle()
+
+    async def idle(self) -> None:
+        """Wait for every queued turn to end, and the writes it queued to land."""
+        await self.session.idle()
+        for _ in range(3):
+            await settled()
+
+    def press(self, action: str) -> None:
+        """Press the first key sequence the keymap binds to ``action``, and paint."""
+        for name in (self.session.state.keymap or keys.default_keymap())[action][0]:
+            self.app.key_processor.feed(KeyPress(Keys(name) if name in Keys._value2member_map_ else name))
+        self.app.key_processor.process_keys()
+        self.paint()
+
+    def paint(self) -> None:
+        """Paint frames until one changes nothing (one can move the fold mark)."""
+        for _ in range(5):
+            generation = self.scrollback.generation
+            self.app._redraw()
+            if self.scrollback.generation == generation:
+                return
+
+    def shown(self) -> tuple[int, int]:
+        """The first and last line of window 1 on screen at the last paint."""
+        return self.windows.shown_lines(self.windows.view(1))
+
+    def rows(self) -> list[str]:
+        """The text of the lines window 1 showed at the last paint, plain."""
+        top, bottom = self.shown()
+        return [fset.plain(self.scrollback.line(n)) for n in range(top, bottom + 1)]
+
+    def status(self) -> str:
+        """The status bar as it reads now."""
+        return fset.plain(self.session.status(self.app.output.get_size().columns))
+
+
+def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 50, **state_kwargs):
+    """Run the REPL on its real screen, on a terminal ``columns`` by ``rows``
+    that nothing reads, and ``await script(ReplScreen)`` once it is up; then
+    Ctrl-D closes it. Returns the session's state."""
+    state, prompt_spec = repl_state(cfg, **state_kwargs)
+    session = repl.Repl(cfg, state, prompt_spec)
+
+    async def main():
+        with create_pipe_input() as pipe, create_app_session(input=pipe, output=_SizedOutput(columns, rows)):
+            run = asyncio.ensure_future(session.run())
+            app_session = get_app_session()
+            await until(lambda: run.done() or (app_session.app is not None and app_session.app.is_running),
+                        "the screen to start")
+            if not run.done():
+                live = ReplScreen(session, app_session.app, pipe)
+                try:
+                    await settled()
+                    live.paint()
+                    await script(live)
+                finally:
+                    pipe.send_text("\x04")
+            return await within(run, "the REPL to close")
+
+    return owning_loop.run_owning_loop(main())
 
 
 def type_into_js(monkeypatch, lines, *argv: str, wait: bool = True, screen_parts: dict | None = None) -> int:

@@ -5,6 +5,7 @@
 
 # This machine's own js settings for the project
 .js/jsrc.local
+.js/settings.local.json
 
 # Editors and OS
 .DS_Store

@@ -1,5 +1,5 @@
 # js/fset: the /fset defaults. Every line here is an `fset NAME value` line,
-# the same lines a jsrc carries and /save writes. A theme (THEME, a file of
+# the same lines a jsrc carries; a settings.json sets an entry by its NAME. A theme (THEME, a file of
 # PALETTE_nn lines in ~/.js/etc/themes or defaults/themes) sits over these; the
 # operator's own fset lines sit over the theme. No theme is set here.
 #
@@ -200,7 +200,6 @@ fset FAILED %C04%G%C $0-
 fset CLEARING_FLIGHT_FAILED %C04%G%C Tool-result clearing not run: its flight log could not be opened: $0-
 fset MODELS_NOT_LISTED %C04%G%C Models not listed: $0-
 fset CATALOG_REFRESH_FAILED %C04%G%C Model catalog not refreshed: $0-
-fset MIGRATE_NO_LEGACY %C04%G%C No legacy config at $0-
 fset MIGRATE_TARGET_EXISTS %C04%G%C $0- already exists. Remove it first to migrate again.
 fset SAVE_FAILED %C04%G%C Not saved: $0-
 fset SAVE_NO_SERVER %C04%G%C Not saved: no saved login for $0-. js --login adds one.
@@ -255,7 +254,8 @@ fset TOOLDIAG_NO_TOOLS %C04%G%C tooldiag: the surface matched no tools.
 fset FLIGHT_AUTOLOG_FAILED %C04%G%C Compaction not noted in the chat's debug.log: $0. Its flight log: $1-
 fset DEFAULTS_MISSING %C04%G%C Stock settings file $0- is missing or unreadable, so js cannot start; restore it in the js checkout.
 fset DEFAULTS_BAD_LINE %C04%G%C $0: $1-
-fset DEFAULTS_UNLISTED %C04%G%C $0 has no line for $1-; every registered setting needs its default there.
+fset DEFAULTS_BROKEN %C04%G%C $0-. That is the stock settings file, so js cannot start; restore it in the js checkout.
+fset DEFAULTS_UNLISTED %C04%G%C $0 does not hold $1- as it should: every registered setting, and no /fset entry, has its stock value there.
 fset GIT_NOT_A_REPO %C04%G%C Not a git repository: $0-
 fset GIT_FAILED %C04%G%C Git failed in $0: git $1: $2-
 fset STAGE_NO_CHANGES %C04%G%C $0- has no pending changes.
@@ -275,7 +275,12 @@ fset AUTO_COMPACT_DUE %C07%G%C Context $0- full; auto-compacting.
 fset AUTO_COMPACT_PAUSED %C07%G%C Auto-compaction paused after two compactions in a row. It resumes when context drops below the trigger.
 fset AUTO_COMPACT_BREAKER %C07%G%C Auto-compaction paused after $0- failed summaries in a row. /compact retries it.
 fset SUMMARY_SPLIT %C07%G%C Summary too large. Summarizing both halves, depth $0-.
-fset MIGRATE_DELETED %C07%G%C $0-: setting deleted. Written as a comment; edit by hand.
+fset MIGRATE_DELETED %C07%G%C $0-: setting deleted; not carried over.
+fset MIGRATE_FAILED %C04%G%C Not migrated: $0-
+fset SETTINGS_FILE_SKIPPED %C04%G%C $0-. None of that file's settings are in use.
+fset SETTINGS_FILE_KEPT %C04%G%C $0-. The settings stay as they were until the file is fixed.
+fset SAVE_SET_BACK %C07%G%C $0: saved, but $1- sets it back as js starts; edit that file.
+fset JSRC_HAS_SETTINGS %C07%G%C $0 holds $1; settings belong in $2- now. `js --migrate-config` moves them there, a copy of each file kept first.
 fset CANCELLING %C07%G%C Cancelling $0-
 fset SESSION_NOT_SAVED_TITLE %C07%G%C This session is not saved. Nothing to title.
 fset UNKNOWN_SLASH_COMMAND %C07%G%C Unknown command $0-. /help lists the commands.
@@ -287,8 +292,8 @@ fset TURN_INTERRUPTED_KEPT %C07%G%C Turn interrupted. Partial work kept.
 fset TURN_ABORTED %C07%G%C Turn cancelled before the model answered; the prompt was dropped.
 fset SNAPSHOT_FAILED %C07%G%C Worktree snapshot not saved, so this commit run has no backup to go back to: $0-
 fset MODEL_LIST_FAILED %C07%G%C $0: models not listed: $1-
-fset PRESET_NOT_FOUND %C07%G%C --preset $0: no jsrc.$0. Looked in $1-.
-fset PRESET_NO_CONFIG_DIRS %C07%G%C --preset $0-: nowhere to look for jsrc.$0-: --no-global-config, --no-local-config or an .isolate border leaves this run reading neither the home's jsrc nor a project .js/.
+fset PRESET_NOT_FOUND %C07%G%C --preset $0: no settings.$0.json or jsrc.$0. Looked in $1-.
+fset PRESET_NO_CONFIG_DIRS %C07%G%C --preset $0-: nowhere to look for settings.$0-.json or jsrc.$0-: --no-global-config, --no-local-config or an .isolate border leaves this run reading neither the home nor a project .js/.
 fset BINARY_MISSING %C07%G%C $0 not in tools/bin or PATH. $1- uses it. just install provisions it.
 fset DROPPED_QUEUED %C07%G%C Dropped $0-.
 fset CLIPBOARD_NONE %C07%G%C No clipboard: no Wayland or X11 display. PASTE_IMAGE_COMMAND names a command that prints the image.

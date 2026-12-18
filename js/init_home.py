@@ -1,6 +1,7 @@
 """`js init` in a js home: the directories of the layout
 (`paths.layout_dirs`), the `agents` and `skills` links (`paths.LAYER_LINKS`)
-and an empty `jsrc`, each only where nothing is there.
+a `settings.json` holding only its comment and an empty `jsrc`, each only
+where nothing is there.
 
 The stock setup is read from the shipped `defaults/` and is not copied into
 the home: a file the operator puts in the home replaces the shipped file of
@@ -17,7 +18,7 @@ Three forms:
   fails nothing is asked and the renamed home stays.
 
 Something other than a directory where the layout has one, and anything at
-`jsrc`, is left alone in every form. No form runs git.
+`settings.json` or `jsrc`, is left alone in every form. No form runs git.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import home as home_mod, messages as msgs, oslock, paths
+from . import home as home_mod, messages as msgs, oslock, paths, settings_file
 
 
 @dataclass
@@ -44,8 +45,8 @@ class Laid:
 
 
 def lay(home: Path) -> Laid:
-    """Make the layout's directories, its two links and an empty `jsrc` in
-    ``home`` where nothing is there yet."""
+    """Make the layout's directories, its two links, a `settings.json` and an
+    empty `jsrc` in ``home`` where nothing is there yet."""
     laid = Laid()
     for directory in paths.layout_dirs():
         if not directory.is_relative_to(home):
@@ -59,13 +60,14 @@ def lay(home: Path) -> Laid:
         laid.made_dirs.append(rel)
     laid.made_links = paths.make_layer_links(home)
     laid.kept += [name for name, _target in paths.LAYER_LINKS if name not in laid.made_links]
-    try:
-        with open(home / "jsrc", "x", encoding="utf-8"):
-            pass
-    except FileExistsError:
-        laid.kept.append("jsrc")
-    else:
-        laid.made_files.append("jsrc")
+    for name, text in ((settings_file.FILE_NAME, settings_file.new_file_text()), ("jsrc", "")):
+        try:
+            with open(home / name, "x", encoding="utf-8") as handle:
+                handle.write(text)
+        except FileExistsError:
+            laid.kept.append(name)
+        else:
+            laid.made_files.append(name)
     return laid
 
 

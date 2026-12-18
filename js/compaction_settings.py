@@ -12,10 +12,10 @@ from .config import Config
 # --------------------------------------------------------------------------
 
 
-# A reader called without a default falls back to the knob's js/jsrc value.
+# A reader called without a default falls back to the knob's stock value.
 
 
-# A reader called without a default falls back to the knob's js/jsrc value.
+# A reader called without a default falls back to the knob's stock value.
 _JSRC = object()
 
 

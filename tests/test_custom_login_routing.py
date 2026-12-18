@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from repl_driver import record_turns, run_async, stub_screen, turn_stub
+from task_results import without_digest
 from turn_driver import js, one_turn
 
 from js import (
@@ -727,7 +728,7 @@ def test_after_a_model_switch_set_and_save_see_the_values_the_turn_uses(monkeypa
     assert "model" in shown
 
 
-def test_save_leaves_a_models_login_defaults_out_of_jsrc(monkeypatch, tmp_path):
+def test_save_leaves_a_models_login_defaults_out_of_the_settings_file(monkeypatch, tmp_path):
     from js import paths
 
     _isolate_config(monkeypatch, tmp_path)
@@ -738,7 +739,7 @@ def test_save_leaves_a_models_login_defaults_out_of_jsrc(monkeypatch, tmp_path):
 
     run_async(monkeypatch, cfg, ["go", "/save"], wait=True, model="testes/b")
     assert turns[0].cfg.model_context_window == 32768
-    assert "32768" not in paths.global_config_file().read_text()
+    assert "32768" not in paths.global_settings_file().read_text()
 
     monkeypatch.setenv("JS_MODEL", "testes/c")
     fresh = from_env(cwd=tmp_path, save_session=False)
@@ -988,7 +989,7 @@ def test_a_child_session_stamps_the_effort_its_turn_resolves(monkeypatch, tmp_pa
 
     result = _delegate(cfg, tmp_path)
 
-    assert result == "done"
+    assert without_digest(result) == "done"
     # The worker's agent.yaml `reasoning: high` beats JS_EFFORT=low; the
     # stamp is the effort the turn runs at.
     assert seen["turn"] == "high"

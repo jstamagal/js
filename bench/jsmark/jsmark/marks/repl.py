@@ -87,7 +87,7 @@ def surface() -> dict:
            "themes": fset.themes(), "fset": {}, "settings": {}}
     for spec in settings.REGISTRY:
         doc = getattr(spec, "doc", "") or ""
-        out["settings"][spec.key.upper()] = {"group": spec.group, "doc": textwrap.wrap(doc, 72)[0] if doc else ""}
+        out["settings"][spec.key.upper()] = {"group": f"{spec.tab}.{spec.section}", "doc": textwrap.wrap(doc, 72)[0] if doc else ""}
     for key, doc in settings.read_help(settings.FSET_HELP_FILE).items():
         out["fset"][key] = textwrap.wrap(doc, 72)[0] if doc else ""
     code = setting_choices.for_setting("CODE_STYLE")

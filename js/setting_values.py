@@ -45,7 +45,7 @@ def is_key_name(value: object) -> bool:
     return True
 
 def steer_mode(value: Any) -> str:
-    """The STEER_MODE mode ``value`` names, or its defaults/jsrc value for anything else."""
+    """The STEER_MODE mode ``value`` names, or its stock value for anything else."""
     text = str(value or "").strip().lower()
     return text if text in setting_choices.STEER_MODES else default_value("STEER_MODE")
 

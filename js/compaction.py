@@ -143,7 +143,7 @@ def _post_compact_rehydration(
     content is current — the model may have edited the file since. Files that
     are unavailable, non-text, or exceed a reattachment budget are named with
     omission notices rather than inlined. Jail-denied paths remain omitted.
-    A budget left None is its COMPACTION_REATTACH_* value in js/jsrc.
+    A budget left None is its COMPACTION_REATTACH_* value in defaults/settings.json.
     ``room`` is what the whole message may take in the next request
     (`context_window.attachment_room`), None for no bound: a file past it is
     named as over the budget, and a notice past it is left out.

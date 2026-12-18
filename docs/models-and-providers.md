@@ -10,10 +10,10 @@ when it has a saved login or is the pinned `PROVIDER`; an unprefixed id goes to
 
 Configuration precedence is:
 
-1. `defaults/jsrc`, shipped in the package: the built-in defaults
-2. platform `jsrc`
-3. each project `.js/jsrc`, then `.js/jsrc.local`, from the repository root
-   down to the working directory
+1. `defaults/settings.json`, shipped in the package: the built-in defaults
+2. the home's `settings.json`, then its `jsrc`
+3. each project `.js/`'s `settings.json`, `jsrc`, `settings.local.json`,
+   `jsrc.local`, from the repository root down to the working directory
 4. presets
 5. env vars
 6. `--extra` CLI flags (may be repeated)
@@ -24,12 +24,18 @@ Model env vars:
 export JS_MODEL=cpa/claude-opus-5-5
 ```
 
-Optional explicit provider config in `jsrc`:
+Optional explicit provider config in `settings.json`:
 
-```text
-set PROVIDER openai
-set BASE_URL http://127.0.0.1:8317/v1
-set API_KEY sk-local
+```json
+{
+  "model": {
+    "provider": {
+      "PROVIDER": "openai",
+      "BASE_URL": "http://127.0.0.1:8317/v1",
+      "API_KEY": "sk-local"
+    }
+  }
+}
 ```
 
 When `PROVIDER` is set, the provider is constructed explicitly with the given
@@ -42,7 +48,7 @@ neither it is an error. Direct
 providers use their default endpoint and official SDK env vars (`OPENAI_API_KEY`,
 `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, etc.).
 
-Provider env overrides (always win over `jsrc` files):
+Provider env overrides (always win over the config files):
 
 | Variable | Effect |
 | --- | --- |
@@ -149,7 +155,7 @@ layered config and `JS_MODEL`.
 Agent manifests may also declare `model:` and `reasoning:` in `agent.yaml`.
 Either may be `inherit`, which means the same as leaving the key out: the
 run's settings for a main agent, the parent's for a subagent.
-A one-shot `js --agent <id> -p` applies both over the jsrc files; only what the
+A one-shot `js --agent <id> -p` applies both over the config files; only what the
 run itself names wins over them: `-m` / `--model`, `--reasoning`, a `JS_*` env
 var, or `--extra`. A resumed session stays on the model and effort of its last
 stamp. The REPL, `--bench` and `--commit` apply the manifest `model:` unless
@@ -373,7 +379,7 @@ sampling:
 
 Precedence for a turn is:
 
-1. `jsrc` set-script sampling
+1. sampling in the config files (`settings.json`, jsrc)
 2. a saved login's server defaults, then its per-model defaults
 3. agent manifest `sampling:`
 4. `JS_*` sampling env vars
@@ -396,7 +402,7 @@ Order:
 
 1. `--max-out` or `/set OUTPUT_TOKENS_MAX <tokens>`
 2. `JS_OUTPUT_TOKENS_MAX` (or the older `JS_MAX_OUTPUT_TOKENS`)
-3. `OUTPUT_TOKENS_MAX` in `jsrc`
+3. `OUTPUT_TOKENS_MAX` in the config files
 4. agent manifest `max_tokens:` in `agent.yaml`
 5. unset: no cap is sent, except on the Anthropic wire, which requires one and
    gets the model's known output limit, else `ANTHROPIC_OUTPUT_TOKENS_MAX`
@@ -596,7 +602,7 @@ never heard of the id, the harness falls back to the name-based check.
 ## Shell And Terminal Tools
 
 The `shell` tool runs commands with the `SHELL_PROGRAM` setting (default
-`bash`). `set SHELL_PROGRAM zsh` in jsrc makes it zsh.
+`bash`). `"SHELL_PROGRAM": "zsh"` in `settings.json` makes it zsh.
 
 Current behavior:
 

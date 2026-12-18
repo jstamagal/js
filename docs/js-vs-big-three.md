@@ -75,7 +75,7 @@ pi retries once. Codex does not recover inside a normal turn.
 
 **The tool policy is declarative, and you can see why each tool is on or off.** `agent.yaml` `NAME:modifier` entries resolve against `tools.yaml` tags, and `/tools` prints the rule that decided each tool. The others decide in code.
 
-**One grammar for config.** `set key value` is the same line in `defaults/jsrc`, in `/set` and in `--extra`. `/save` writes the settings you changed into your jsrc in place, and `set -key` reverts a setting. The others keep their file format and their runtime settings separate.
+**One check for config.** A setting's value is read the same way from `settings.json`, from `/set` and from `--extra`. Settings are one JSON file per layer in tabs and sections, picked up live as you edit it; `/save` writes the settings you changed into it in place, and `set -key` reverts a setting. The others keep their file format and their runtime settings separate.
 
 **`JS.md` rather than a global `AGENTS.md`**, so repo-shaped instructions don't leak into every project (`paths.global_instruction_files`). **Single-pass prompt directives**, so a directive's output is never re-scanned (`promptexpand.py`). **Agents are prompt directories** with ordered fragments and a manifest, which is a richer unit than Claude Code's single file or pi's `SYSTEM.md`.
 
@@ -119,7 +119,7 @@ pi retries once. Codex does not recover inside a normal turn.
 - **`toolstats` audits shell habits:** calls to `cat`, `grep`, `find` or `sed -i` where a dedicated tool exists.
 - **An ircII scripting layer:** `on <event> <command>`, `alias`, `load`, and `/save` persisting them. The hook language is the command language.
 - **A vi input buffer with a real ex line** (`:w`, `:x`, `:e`, `:r`, `:n`, and `:<program>` runs the program on the buffer).
-- **`set -key` reverts a setting through the layers,** and `defaults/jsrc` must list every setting.
+- **`set -key` reverts a setting through the layers,** and `defaults/settings.json` must list every setting.
 - **Session leases with pid and start-time checks,** so the listing can show which sessions are in flight.
 - **The mode-switch note** (-p ↔ REPL) and prompt-drift marks.
 

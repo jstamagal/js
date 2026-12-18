@@ -19,7 +19,9 @@ paths:
   - "js/prompt_run.py"
   - "js/repl.py"
   - "js/acp_agent.py"
-  - "defaults/jsrc"
+  - "defaults/settings.json"
+  - "settings.json"
+  - "settings.local.json"
   - "jsrc"
   - "jsrc.local"
 ---
@@ -127,20 +129,20 @@ js -C ~/benchmarks/pelican/qwen3-27b -n -p "Draw a pelican on a bicycle as pelic
 
 | Scope | How |
 |---|---|
-| One run | `--extra KEY=VALUE` (repeatable; beats env and every jsrc), a dedicated flag (`-r high`, `--max-out 8000`, `--temperature 0.2`, which beat `--extra`), or `JS_KEY=VALUE js …`. On a resumed session the model and effort move only with `-m`/`-r`. |
-| A named bundle | `~/.js/jsrc.NAME` or `.js/jsrc.NAME`, then `--preset NAME`. |
-| A project (shared) | `set KEY VALUE` in `<repo>/.js/jsrc` (`js init` makes it). |
-| A project (you only) | `<repo>/.js/jsrc.local` (wins over `.js/jsrc`; `js init --full` gitignores it). |
-| For good | `set KEY VALUE` in `~/.js/jsrc`, or `/set KEY VALUE` then `/save` in the REPL. |
-| Back to the layer below | `set -KEY` (in a file: what the files before it set; typed: the session's start value). |
+| One run | `--extra KEY=VALUE` (repeatable; beats env and every config file), a dedicated flag (`-r high`, `--max-out 8000`, `--temperature 0.2`, which beat `--extra`), or `JS_KEY=VALUE js …`. On a resumed session the model and effort move only with `-m`/`-r`. |
+| A named bundle | `~/.js/settings.NAME.json` or `.js/settings.NAME.json`, then `--preset NAME`. |
+| A project (shared) | `"KEY": value` in `<repo>/.js/settings.json` (`js init` makes it). |
+| A project (you only) | `<repo>/.js/settings.local.json` (wins over `.js/settings.json`; `js init --full` gitignores it). |
+| For good | `"KEY": value` in `~/.js/settings.json` (the REPL takes the edit live), or `/set KEY VALUE` then `/save`. |
+| Back to the layer below | `/set -KEY` (the session's start value); in a settings.json, take the key out (`null` clears it). |
 
 The keys are setting names, in any case. Find them with `/set`, `/set GLOB`
-(`/set *_TIMEOUT`), `/help set NAME`, or read `defaults/jsrc` (every
-setting at its stock value) and `defaults/help/set.txt`.
+(`/set *_TIMEOUT`), `/help set NAME`, or read `defaults/settings.json`
+(every setting at its stock value, with what it does, in its tab and section).
 
 Examples: the context window is `CONTEXT_SIZE` (env `JS_CONTEXT_SIZE`;
 the older `JS_CONTEXT_WINDOW` is still read), and per model
-`CONTEXT_SIZE_PER_MODEL {"provider/model": 524288}`. The agent is
+`"CONTEXT_SIZE_PER_MODEL": {"provider/model": 524288}`. The agent is
 `DEFAULT_AGENT`. A turn has no cap on model calls: it ends when the model stops.
 
 ### Resume what you ran
@@ -153,23 +155,29 @@ agent's latest) · bare `js --session` (picker, needs a TTY, re-applies `-C`)
 ## Settings in one screen
 
 - Every setting is a `REGISTRY` row in `js/settings.py` with its stock
-  value in `defaults/jsrc` and help in `defaults/help/set.txt`. Setting
+  value, tab, section and help in `defaults/settings.json`. Setting
   `NAME` = env `JS_NAME`.
-- **Precedence** (low → high, verified): `defaults/jsrc` < `~/.js/jsrc` <
-  each `.js/jsrc` then `.js/jsrc.local` from the repo root down to the cwd
+- Settings live in `settings.json` per layer: JSON in tabs and sections,
+  `_`-keys comments, real JSON values. A layer's `jsrc` is the commands js
+  runs as it starts (`on`, `alias`, `exec`); a `set` line there still
+  works, over the settings.json, and `js --migrate-config` moves it.
+- **Precedence** (low → high, verified): `defaults/settings.json` <
+  `~/.js/settings.json` < `~/.js/jsrc` < each `.js/` from the repo root down
+  to the cwd (`settings.json`, `jsrc`, `settings.local.json`, `jsrc.local`)
   < presets < env `JS_NAME` < `--extra` < run flags. For `EFFORT`,
   `CONTEXT_SIZE`, `OUTPUT_TOKENS_MAX` and sampling, saved-login defaults sit
-  above jsrc and agent.yaml below env; **a resumed session's stamped model
+  above the config files and agent.yaml below env; **a resumed session's stamped model
   and effort beat env, `--extra` and `-u`**: use `-m`/`-r`.
 - jsrc lines: `set KEY value`, `set -KEY`, `model x` (short names
   `model provider baseurl apikey`), `fset NAME value`, `load FILE`,
   `on EVENT exec CMD`, `alias`. Comments are **whole lines only**: a trailing
   `# …` becomes part of the value.
-- `/save` writes only what changed in this session, to `~/.js/jsrc` (or the
-  isolation border's `.js/jsrc`). Nothing else writes the user jsrc.
+- `/save` writes only what changed in this session, to `~/.js/settings.json`
+  (or the isolation border's `.js/settings.json`); `on`/`alias` lines to the
+  jsrc beside it. Nothing else writes the user's config.
 - Names: UPPER_SNAKE, words spelled out; caps `_MAX`, killing timeouts
   `_TIMEOUT`, handle-returning waits `_WAIT`, files `_FILE`, dirs `_DIR`.
-- Full detail (jsrc syntax, `/set` forms, fset, `.env`, instruction files,
+- Full detail (settings.json, jsrc syntax, `/set` forms, fset, `.env`, instruction files,
   hooks): references/settings-and-config.md.
 
 ## Where things live
@@ -262,12 +270,14 @@ references/jail-and-home.md.
 | `js/acp_agent.py`, `js/acp_turn.py` | ACP server; per-prompt worker. |
 | `js/repl.py`, `js/repl_*_commands.py`, `js/repl_commands.py` | REPL loop; the slash command table. |
 | `js/run_assembly.py` | Config + agent + model → a settled run (shared by `-p`, REPL, `--bench`, swarm). |
-| `js/settings.py` | `REGISTRY`, env names, `defaults/jsrc` loading, `knob`/`live_value`. |
+| `js/settings.py` | `REGISTRY`, env names, `defaults/settings.json` loading and layout (tab, section, doc), `knob`/`live_value`. |
 | `js/turn_settings.py` | `TurnSetting` rows → `Config` / `ToolContext` fields, subagent inheritance. |
-| `js/setting_layers.py` | Layer collection: jsrc files, env, `--extra`; `set -KEY` baselines. |
-| `js/config.py` | `run_settings`, `jsrc_paths`, presets, session lookup, instruction files, `Config`. |
+| `js/setting_layers.py` | Layer collection: settings files, jsrc files, env, `--extra`; `set -KEY` baselines. |
+| `js/settings_file.py`, `js/settings_watch.py` | settings.json read, checked and edited in place; the REPL's live re-read. |
+| `js/migrate_config.py` | `--migrate-config`: jsrc settings lines into settings.json. |
+| `js/config.py` | `run_settings`, `config_files`, presets, session lookup, instruction files, `Config`. |
 | `js/setcmd.py`, `js/jsrc_line.py`, `js/setting_values.py` | `set`/`fset`/`on`/`load` lines, line syntax, value coercion. |
-| `js/jsrc_save.py`, `js/repl_settings_commands.py` | `/save` editing; `/set` `/save` commands. |
+| `js/settings_save.py`, `js/repl_settings_commands.py` | `/save` editing; `/set` `/save` commands, a live reload applied. |
 | `js/fset.py` | Formats, palette, themes. |
 | `js/dotenv.py` | `.env` loading. |
 | `js/paths.py` | The home map (docstring), project chain, `.isolate`, chat dirs, names. |
@@ -275,13 +285,15 @@ references/jail-and-home.md.
 | `js/jail.py` | bubblewrap jail, `JAIL_*`. |
 | `js/events.py`, `js/hookexec.py`, `js/standalone_hooks.py` | `on` hooks. |
 | `js/install.py`, `justfile` | Install-time prompts; recipes and the launcher. |
-| `defaults/jsrc`, `defaults/help/set.txt`, `defaults/fset` | Stock settings, their help, stock look. |
-| `js/jsrc.template` | Commented jsrc template (packaged and tested; nothing at run time reads it). |
+| `defaults/settings.json`, `defaults/fset` | Stock settings with their help and layout, stock look. |
 
-Older names that sessions and notes still mention: `js/jsrc` →
-`defaults/jsrc`; `js/help/set.txt` → `defaults/help/set.txt`; `js/jsrc.py`,
+Older names that sessions and notes still mention: `js/jsrc`,
+`defaults/jsrc`, `js/jsrc.template` → `defaults/settings.json`;
+`js/help/set.txt`, `defaults/help/set.txt` → the `_NAME` comments of
+`defaults/settings.json`; `js/jsrc_save.py` → `js/settings_save.py`;
+`config.jsrc_paths` → `config.config_files`; `js/jsrc.py`,
 `js/jsrc_files.py`, `js/live_config.py` → `js/setting_layers.py`,
-`js/jsrc_line.py`, `js/jsrc_save.py`, `settings.live_value`;
+`js/jsrc_line.py`, `settings.live_value`;
 `docs/user/project-settings.md` → `docs/configuration-and-sessions.md`;
 `~/.config/js` and top-level `~/.js/{agents,sessions,logs,work,…}` → the
 layout above.

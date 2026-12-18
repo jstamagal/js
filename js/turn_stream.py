@@ -67,7 +67,7 @@ class TurnEvents:
 
 def reasoning_level(settings: dict | None) -> int:
     """REASONING_DISPLAY as it is drawn now (`settings.display_value`), or its
-    js/jsrc value when that is no level 0-3."""
+    stock value when that is no level 0-3."""
     level = _settings.display_value(settings, "REASONING_DISPLAY")
     if not isinstance(level, int) or level not in range(4):
         level = _settings.default_value("REASONING_DISPLAY")

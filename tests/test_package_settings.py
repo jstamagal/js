@@ -1,12 +1,13 @@
-"""js/jsrc, shipped in the package, is the built-in default layer.
+"""defaults/settings.json, shipped in the package, is the built-in default layer.
 
-Every registered knob starts at the value that file gives it. Changing a line
-there changes what runs and what /show reports; without the file js does not
-start.
+Every registered knob starts at the value that file gives it, and its tab,
+section and help come from it. Changing a value there changes what runs and
+what /show reports; without the file js does not start.
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from dataclasses import replace
@@ -16,30 +17,33 @@ import pytest
 from repl_driver import output_of, record_turns, type_into_js
 from turn_driver import one_turn
 
-from js import cli, jsrc_save, setcmd, setting_layers, settings
+from js import cli, setcmd, setting_layers, settings, settings_file, settings_save
 from js.config import Config, from_env
 from js.toolkit import ToolContext, python_kernel
 
 REPO = Path(__file__).resolve().parents[1]
 
 
-def _set_lines(text: str) -> list[str]:
-    return [line.split()[1] for line in text.splitlines() if line.startswith(("set ", "fset "))]
+def _stock_keys(document: dict) -> list[str]:
+    """Every key the stock file holds a value for, in its order."""
+    return [key for tab, sections in document.items() if not tab.startswith("_")
+            for section, body in sections.items() if not section.startswith("_")
+            for key in body if not key.startswith("_")]
 
 
-def _package_copy(tmp_path: Path, monkeypatch, **changes: str) -> Path:
-    """A copy of js/jsrc with ``changes`` (key -> raw value) applied, installed
-    as the default layer for this test."""
-    lines = settings.PACKAGE_JSRC.read_text(encoding="utf-8").splitlines()
-    out = []
-    for line in lines:
-        parts = line.split()
-        key = parts[1].lstrip("-") if len(parts) >= 2 and parts[0] == "set" else None
-        out.append(f"set {key} {changes[key]}" if key in changes else line)
-    path = tmp_path / "pkg" / "jsrc"
+def _package_copy(tmp_path: Path, monkeypatch, **changes) -> Path:
+    """A copy of defaults/settings.json with ``changes`` (key -> value)
+    applied, installed as the default layer for this test."""
+    document = json.loads(settings.PACKAGE_SETTINGS.read_text(encoding="utf-8"))
+    for sections in document.values():
+        if isinstance(sections, dict):
+            for body in sections.values():
+                if isinstance(body, dict):
+                    body.update({key: value for key, value in changes.items() if key in body})
+    path = tmp_path / "pkg" / "settings.json"
     path.parent.mkdir()
-    path.write_text("\n".join(out) + "\n", encoding="utf-8")
-    monkeypatch.setattr(settings, "PACKAGE_JSRC", path)
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "PACKAGE_SETTINGS", path)
     return path
 
 
@@ -55,26 +59,35 @@ def _isolated_home(monkeypatch, tmp_path: Path) -> Path:
     return project
 
 
-def test_package_jsrc_sets_every_registered_knob_exactly_once():
-    keys = [key.lstrip("-") for key in _set_lines(settings.PACKAGE_JSRC.read_text(encoding="utf-8"))]
+def test_package_settings_holds_every_registered_knob_exactly_once_with_its_help():
+    document = json.loads(settings.PACKAGE_SETTINGS.read_text(encoding="utf-8"))
+    keys = _stock_keys(document)
 
     assert sorted(keys) == sorted(spec.key for spec in settings.REGISTRY)
+    assert all(settings.SPEC_BY_KEY[key].doc for key in keys)
+    for tab, sections in document.items():
+        if not tab.startswith("_"):
+            assert sections["_comment"], tab
+            assert all(body["_comment"] for name, body in sections.items() if not name.startswith("_")), tab
 
 
-def test_seeded_settings_are_what_package_jsrc_sets():
+def test_seeded_settings_are_what_package_settings_holds():
     seeded = settings.seed_defaults()
-    text = settings.PACKAGE_JSRC.read_text(encoding="utf-8")
-    applied: dict = {}
-    for line in text.splitlines():
-        assert setcmd.apply_config_line(applied, line).error is None
+    layer = settings_file.read(settings.PACKAGE_SETTINGS)
+    applied = {key: value for key, value in layer.settings.items() if value is not None}
 
     assert seeded == applied
     seeded["READ_LINES_MAX"] = -1
     assert settings.default_value("READ_LINES_MAX") != -1
 
 
-def test_a_number_changed_in_package_jsrc_changes_behaviour_and_show(monkeypatch, tmp_path, capsys):
-    _package_copy(tmp_path, monkeypatch, **{"PYTHON_KERNEL_WAIT": "9", "READ_LINES_MAX": "17"})
+def test_set_lists_the_settings_in_the_stock_file_s_order():
+    document = json.loads(settings.PACKAGE_SETTINGS.read_text(encoding="utf-8"))
+    assert [spec.key for spec in settings.in_layout_order()] == _stock_keys(document)
+
+
+def test_a_number_changed_in_package_settings_changes_behaviour_and_show(monkeypatch, tmp_path, capsys):
+    _package_copy(tmp_path, monkeypatch, PYTHON_KERNEL_WAIT=9, READ_LINES_MAX=17)
     project = _isolated_home(monkeypatch, tmp_path)
 
     context = ToolContext(cwd=tmp_path)
@@ -89,26 +102,31 @@ def test_a_number_changed_in_package_jsrc_changes_behaviour_and_show(monkeypatch
     assert _show_value(printed["/show PYTHON_KERNEL_WAIT"]) == "9"
 
 
-def test_user_jsrc_layers_over_package_jsrc(monkeypatch, tmp_path):
-    _package_copy(tmp_path, monkeypatch, **{"FETCH_TIMEOUT": "44", "READ_LINES_MAX": "17"})
+def test_user_settings_and_jsrc_layer_over_package_settings(monkeypatch, tmp_path):
+    _package_copy(tmp_path, monkeypatch, FETCH_TIMEOUT=44, READ_LINES_MAX=17)
     project = _isolated_home(monkeypatch, tmp_path)
-    user = tmp_path / "home" / ".js" / "jsrc"
+    user = tmp_path / "home" / ".js" / "settings.json"
     user.parent.mkdir(parents=True)
-    user.write_text("set READ_LINES_MAX 33\n", encoding="utf-8")
+    user.write_text('{"tools": {"files": {"READ_LINES_MAX": 33}}, "x": {"FETCH_TIMEOUT": 45}}\n', encoding="utf-8")
+    (user.parent / "jsrc").write_text("set FETCH_TIMEOUT 46\n", encoding="utf-8")
 
     cfg = from_env(save_session=False, cwd=project)
 
-    assert cfg.fetch_timeout_s == 44
     assert cfg.max_read_lines == 33
+    assert cfg.fetch_timeout_s == 46
 
 
-def test_missing_package_jsrc_stops_startup_with_one_line_naming_the_path(tmp_path):
-    missing = tmp_path / "gone" / "jsrc"
+@pytest.mark.parametrize("text", [None, "{ broken", '{"tools": {"files": {"READ_LINES_MAX": "many"}}}'])
+def test_a_missing_or_broken_package_settings_stops_startup_with_one_line_naming_the_path(tmp_path, text):
+    missing = tmp_path / "gone" / "settings.json"
+    if text is not None:
+        missing.parent.mkdir()
+        missing.write_text(text, encoding="utf-8")
     script = (
         "import runpy, sys\n"
         "from pathlib import Path\n"
         "import js.settings\n"
-        "js.settings.PACKAGE_JSRC = Path(sys.argv[1])\n"
+        "js.settings.PACKAGE_SETTINGS = Path(sys.argv[1])\n"
         "sys.argv = ['js', '-p', 'hello']\n"
         "runpy.run_module('js', run_name='__main__')\n"
     )
@@ -122,20 +140,21 @@ def test_missing_package_jsrc_stops_startup_with_one_line_naming_the_path(tmp_pa
     assert proc.returncode != 0
     lines = proc.stderr.strip().splitlines()
     assert len(lines) == 1
-    assert str(missing) in lines[0]
+    assert str(missing) in lines[0] or "gone/settings.json" in lines[0]
 
 
-def test_a_start_writes_no_jsrc_and_leaves_an_existing_one_alone(monkeypatch, tmp_path):
+def test_a_start_writes_no_config_file_and_leaves_an_existing_one_alone(monkeypatch, tmp_path):
     project = _isolated_home(monkeypatch, tmp_path)
     monkeypatch.chdir(project)
     user = tmp_path / "home" / ".js" / "jsrc"
 
     assert cli.main(["--list-sessions", "--json"]) == 0
-    assert not user.exists()
+    assert not user.exists() and not user.with_name("settings.json").exists()
 
     user.write_text("set READ_LINES_MAX 33\n", encoding="utf-8")
     assert cli.main(["--list-sessions", "--json"]) == 0
     assert user.read_text(encoding="utf-8") == "set READ_LINES_MAX 33\n"
+    assert not user.with_name("settings.json").exists()
 
 
 def _type(monkeypatch, project, capsys, lines) -> dict[str, str]:
@@ -202,26 +221,23 @@ def test_live_set_dash_returns_to_the_session_start_value_in_show_turn_and_save(
     assert reloaded.max_read_lines == 33
 
 
-def test_save_uncomments_changed_settings_in_place_and_leaves_the_rest(tmp_path):
-    target = tmp_path / "jsrc"
-    template = Path(settings.__file__).with_name("jsrc.template").read_text(encoding="utf-8")
-    target.write_text(template + "# my note\n", encoding="utf-8")
-    before = target.read_text(encoding="utf-8").splitlines()
+def test_save_writes_each_setting_where_the_stock_file_has_it_with_its_help(tmp_path):
+    target = tmp_path / "settings.json"
+    target.write_text('{"_comment": "my note"}\n', encoding="utf-8")
     live = settings.seed_defaults()
     setcmd.set_command(live, "FETCH_TIMEOUT 77")
     setcmd.set_command(live, "PROVIDER deepseek")
 
-    assert jsrc_save.save_settings_to_jsrc(target, live, keys=["FETCH_TIMEOUT", "PROVIDER"]) == 2
-    after = target.read_text(encoding="utf-8").splitlines()
-    changed = {before[i]: after[i] for i in range(len(before)) if before[i] != after[i]}
+    settings_save.save_settings(target, tmp_path / "jsrc", live, keys=["FETCH_TIMEOUT", "PROVIDER"])
+    written = json.loads(target.read_text(encoding="utf-8"))
 
-    assert len(after) == len(before)
-    assert changed == {
-        f"#set FETCH_TIMEOUT {settings.default_value('FETCH_TIMEOUT')}": "set FETCH_TIMEOUT 77",
-        "#set -PROVIDER": "set PROVIDER deepseek",
-    }
+    assert written["_comment"] == "my note"
+    assert written["tools"]["web"]["FETCH_TIMEOUT"] == 77
+    assert written["tools"]["web"]["_FETCH_TIMEOUT"] == settings.SPEC_BY_KEY["FETCH_TIMEOUT"].doc
+    assert written["model"]["provider"]["PROVIDER"] == "deepseek"
+    assert list(written) == ["_comment", "model", "tools"]
     assert setting_layers.collect_settings(config_paths=[target], env={}) == live
-    assert [path.name for path in tmp_path.glob("jsrc*")] == ["jsrc"]
+    assert not (tmp_path / "jsrc").exists()
 
 
 def test_jsrc_tool_knobs_reach_the_turn_tool_context(monkeypatch, tmp_path):
@@ -261,10 +277,10 @@ def test_jsrc_tool_knobs_reach_the_turn_tool_context(monkeypatch, tmp_path):
     assert context.shell_program == "zsh"
 
 
-def test_config_and_tool_context_defaults_come_from_package_jsrc(monkeypatch, tmp_path):
+def test_config_and_tool_context_defaults_come_from_package_settings(monkeypatch, tmp_path):
     _package_copy(
         tmp_path, monkeypatch,
-        **{"BROWSE_TIMEOUT": "61", "SHELL_WAIT": "31", "TERMINAL_COLUMNS": "70"},
+        BROWSE_TIMEOUT=61, SHELL_WAIT=31, TERMINAL_COLUMNS=70,
     )
     d = tmp_path / "sessions"
     cfg = Config(

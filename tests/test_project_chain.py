@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from js import paths, persona, prompt_commands, setting_layers, settings, skills
-from js.config import InvocationSources, from_env, instruction_files_for, jsrc_paths, run_settings
+from js.config import InvocationSources, config_files, from_env, instruction_files_for, run_settings
 from js.toolkit import toolbox
 
 
@@ -138,6 +138,11 @@ def test_submodule_in_a_linked_worktree_uses_the_linked_project(tmp_path):
     assert paths.project_dirs(standalone) == (standalone_setup,)
 
 
+def _layer(directory):
+    """A project `.js/`'s config files, lower first."""
+    return [directory / "settings.json", directory / "jsrc", directory / "settings.local.json", directory / "jsrc.local"]
+
+
 def test_home_as_the_root_loads_the_home_once(tmp_path):
     # The suite's HOME is tmp_path, so ~/.js is tmp_path/.js.
     (tmp_path / ".git").mkdir()
@@ -145,7 +150,7 @@ def test_home_as_the_root_loads_the_home_once(tmp_path):
     work = tmp_path / "work"
     (work / ".js").mkdir(parents=True)
     assert paths.project_dirs(work) == (work / ".js",)
-    assert jsrc_paths(work) == [paths.global_config_file(), work / ".js" / "jsrc", work / ".js" / "jsrc.local"]
+    assert config_files(work) == [*paths.home_config_files(), *_layer(work / ".js")]
 
 
 # -- jsrc -------------------------------------------------------------------
@@ -165,11 +170,7 @@ def test_jsrc_local_sits_over_its_own_layer_and_under_the_nearer_one(mono):
     root, package = mono
     _write(root / ".js" / "jsrc.local", "set BANNER root-local\n")
     _write(package / ".js" / "jsrc", "set NOTE_TIMESTAMP_FORMAT pkg\n")
-    assert jsrc_paths(package) == [
-        paths.global_config_file(),
-        root / ".js" / "jsrc", root / ".js" / "jsrc.local",
-        package / ".js" / "jsrc", package / ".js" / "jsrc.local",
-    ]
+    assert config_files(package) == [*paths.home_config_files(), *_layer(root / ".js"), *_layer(package / ".js")]
     assert settings.knob(run_settings(package), "BANNER") == "root-local"
 
 
