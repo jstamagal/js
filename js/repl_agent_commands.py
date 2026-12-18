@@ -3,20 +3,33 @@ system prompt, tools and skills a turn carries."""
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 from . import (
+    exline,
+    fset,
     messages as msgs,
+    paths,
     repl_settings_commands,
     repl_state,
     run_assembly,
+    runtime,
+    screen,
     skill_picker,
     skills,
+    snippets,
+    supervisor,
+    tool_calls,
 )
 from .config import Config
 from .repl_state import Command, ReplState
-from .toolkit import policy as tool_policy
+from .toolkit import discovery, policy as tool_policy
+from .toolkit.registry import ToolRegistry, TurnToolSurface, reload_descriptions
+from .turn_surface import SurfaceJournal
 
 
 def _cmd_persona(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -41,9 +54,253 @@ def _print_tool_chain(state: ReplState, cfg: Config) -> None:
         print(row)
 
 
-def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> str | None:
-    _print_tool_chain(state, cfg)
+def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, SurfaceJournal, ToolRegistry]:
+    """The surface the next turn builds (runtime.run_turn_async): the agent's
+    tools on the live model, with the session's loads and `/tools` change
+    restored; an MCP tool counts once the host knows it. Also the journal it
+    was restored from, and every tool js has."""
+    turn_cfg = state.config_for_turn(cfg)
+    context = runtime.T.STOCK_CONTEXT
+    full = run_assembly.registry_for(turn_cfg)
+    base = state.tool_registry if state.tool_registry is not None else full.select(state.tool_selectors, warn=False)
+    base = base.with_public_aliases(tool_calls.resolve_alias_profile(
+        getattr(turn_cfg, "settings", {}) or {}, turn_cfg.model, turn_cfg.provider_id, base))
+    pool = full.runnable(context, turn_cfg.model)[0]
+    surface = base.runnable(context, turn_cfg.model)[0].lazy_surface(
+        context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled, pool=lambda: pool)
+    journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, cwd=context.cwd, registry=surface)
+    surface.restore_known(journal.saved)
+    return surface, journal, full
+
+
+def _names(surface: TurnToolSurface) -> list[str]:
+    return [surface.public_name(tool.name) for tool in surface.tools]
+
+
+def _loadable(surface: TurnToolSurface) -> list[str]:
+    """The catalog's tools the model may load and has not."""
+    have = {tool.name for tool in surface.tools}
+    return [item.name for item in surface.catalog()
+            if item.kind in {"native", "mcp"} and item.loadable and item.id.partition(":")[2] not in have]
+
+
+def _print_tools_now(surface: TurnToolSurface) -> None:
+    names = _names(surface)
+    line = msgs.line_for(msgs.TOOLS_NOW, names=", ".join(names)) if names else msgs.line_for(msgs.TOOLS_NONE)
+    if loadable := _loadable(surface):
+        line += "  " + fset.paint("COLOR_DIM", msgs.TOOLS_LAZY.text(names=", ".join(loadable)))
+    print(msgs.for_stream(line))
+
+
+def _known(surface: TurnToolSurface, full: ToolRegistry) -> list[str]:
+    """Every tool name a /tools pattern can match: the model's, js's, and
+    the MCP host's."""
+    names = dict.fromkeys(tool.name for tool in surface.tools)
+    names.update(dict.fromkeys(tool.name for tool in full.tools))
+    names.update(dict.fromkeys(item.id.partition(":")[2] for item in surface.catalog()
+                               if item.kind in {"native", "mcp"} and item.loadable))
+    names[discovery.DISCOVERY_TOOL_NAME] = None
+    if surface.mcp_host is not None:
+        names.update(dict.fromkeys(surface.mcp_host.remote_tools))
+        names.update(dict.fromkeys(name for name, _ in surface.mcp_host.control_tools()))
+    return list(names)
+
+
+def _matches(pattern: str, known: list[str], surface: TurnToolSurface) -> list[str]:
+    return [name for name in known
+            if fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(surface.public_name(name), pattern)]
+
+
+def _turn_running() -> bool:
+    return (sup := supervisor.get_current()) is not None and sup.turn_active()
+
+
+def _apply_tokens(tokens: list[str], surface: TurnToolSurface, known: list[str]) -> None:
+    """Each +PATTERN or -PATTERN in turn, onto the surface's operator change."""
+    for token in tokens:
+        sign, pattern = token[:1], token[1:]
+        if sign not in {"+", "-"} or not pattern:
+            msgs.say(msgs.TOOLS_BAD_TOKEN, token=token)
+            continue
+        matched = _matches(pattern, known, surface)
+        if not matched:
+            msgs.say(msgs.TOOLS_UNKNOWN, name=pattern)
+            continue
+        add, remove = list(surface.operator_add), set(surface.operator_remove)
+        present = {tool.name for tool in surface.tools}
+        removable = present | {item.id.partition(":")[2] for item in surface.catalog()}
+        if surface.mcp_host is not None:
+            removable |= set(surface.mcp_host.remote_tools)
+        for name in matched:
+            if sign == "-":
+                add = [kept for kept in add if kept != name]
+                if name in removable:
+                    remove.add(name)
+            elif surface.tool_for(name) is None:
+                if matched == [name] and not any(ch in pattern for ch in "*?["):
+                    msgs.say(msgs.TOOLS_CANNOT_RUN, name=name)
+            else:
+                remove.discard(name)
+                if name not in present and name not in add:
+                    add.append(name)
+        surface.set_operator(add, remove)
+
+
+def _changed(state: ReplState, journal: SurfaceJournal, surface: TurnToolSurface,
+             before: list[str], operator_before: dict | None) -> None:
+    """Say what changed, journal the change, and queue the model's note."""
+    after = _names(surface)
+    added = [name for name in after if name not in before]
+    removed = [name for name in before if name not in after]
+    if removed:
+        msgs.say(msgs.TOOLS_REMOVED, names=", ".join(removed))
+    if added:
+        msgs.say(msgs.TOOLS_ADDED, names=", ".join(added))
+    operator = surface.snapshot().get("operator")
+    if operator != operator_before:
+        journal.record_operator(operator or {})
+    if after == before:
+        if not removed and not added:
+            msgs.say(msgs.TOOLS_UNCHANGED)
+        return
+    _queue_tools_note(state, after)
+
+
+def tools_note(names: list[str]) -> str:
+    """The note the model gets at its next user message: the tools it has now."""
+    return snippets.render("tools-now", TOOLS=", ".join(names)) if names else snippets.render("tools-none")
+
+
+def _queue_tools_note(state: ReplState, names: list[str]) -> None:
+    """Queue the tools note in place of an earlier one the model has not seen."""
+    lead = snippets.render("tools-now", TOOLS="\0").partition("\0")[0]
+    none = snippets.render("tools-none")
+    state.pending_notes[:] = [note for note in state.pending_notes if not (note.startswith(lead) or note == none)]
+    repl_state.queue_note(state, tools_note(names))
+
+
+def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = False) -> str | None:
+    tokens = arg.split()
+    if not reset and not tokens:
+        return msgs.TOOLS_NEEDS_NAME.said(verb="session")
+    if _turn_running():
+        return repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/tools")
+    surface, journal, full = _next_surface(state, cfg)
+    before = _names(surface)
+    operator_before = surface.snapshot().get("operator")
+    if reset:
+        surface.set_operator()
+    else:
+        _apply_tokens(tokens, surface, _known(surface, full))
+    _changed(state, journal, surface, before, operator_before)
     return None
+
+
+def _tools_show(arg: str, state: ReplState, cfg: Config) -> str | None:
+    """What the model is sent for each tool ``arg`` names, as it would be
+    sent on this surface."""
+    if not arg.split():
+        return msgs.TOOLS_NEEDS_NAME.said(verb="show")
+    surface, _journal, full = _next_surface(state, cfg)
+    known = _known(surface, full)
+    present = surface.tools
+    for pattern in arg.split():
+        matched = _matches(pattern, known, surface)
+        if not matched:
+            msgs.say(msgs.TOOLS_UNKNOWN, name=pattern)
+        for name in matched:
+            tool = surface.tool_for(name) or full.by_name.get(name)
+            if tool is None:
+                continue
+            shown = present if any(have.name == tool.name for have in present) else (*present, tool)
+            spec = next(spec for spec in ToolRegistry(tools=shown, aliases={}).openai_specs()
+                        if spec["function"]["name"] == tool.name)["function"]
+            print(msgs.for_stream(fset.strong("COLOR_ACCENT", surface.public_name(name))))
+            print(spec["description"])
+            print(json.dumps(spec["parameters"], indent=2, ensure_ascii=False))
+    return None
+
+
+def _description_edited(name: str, target: Path, state: ReplState, cfg: Config) -> None:
+    """The live registry reads ``name``'s description again from ``target``."""
+    with repl_state.LIVE_STATE_LOCK:
+        reload_descriptions()
+        repl_state.sync_tool_registry_from_live_settings(cfg, state)
+    msgs.say(msgs.TOOLS_DESCRIPTION_EDITED, name=name, path=target)
+
+
+async def _edit_on_screen(argv: list[str], name: str, target: Path, state: ReplState, cfg: Config) -> None:
+    import asyncio
+
+    try:
+        await screen.InputEditor.run([*argv, str(target)])
+    except OSError as exc:
+        msgs.say(msgs.FAILED, error=exc)
+        return
+    await asyncio.get_running_loop().run_in_executor(None, _description_edited, name, target, state, cfg)
+
+
+def _tools_edit(arg: str, state: ReplState, cfg: Config) -> str | None:
+    """Edit a tool's description in the home's copy, seeded from the one js
+    reads now; the live surface reads it from the next model call."""
+    if not arg.split():
+        return msgs.TOOLS_NEEDS_NAME.said(verb="edit")
+    surface, _journal, full = _next_surface(state, cfg)
+    matched = _matches(arg.strip(), _known(surface, full), surface)
+    if not matched:
+        return msgs.TOOLS_UNKNOWN.said(name=arg.strip())
+    if len(matched) > 1:
+        return msgs.TOOLS_EDIT_ONE.said(name=arg.strip(), count=len(matched))
+    name = matched[0]
+    relative = Path("tool_descriptions") / f"{name}.md"
+    source = paths.find(relative)
+    if source is None:
+        return msgs.TOOLS_NO_DESCRIPTION_FILE.said(name=name)
+    if not paths.uses_home():
+        return msgs.TOOLS_EDIT_NO_HOME.said()
+    try:
+        argv = exline.editor_argv()
+    except ValueError as exc:
+        return msgs.of_error(exc)
+    target = paths.etc_dir() / relative
+    try:
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    except OSError as exc:
+        return msgs.FAILED.said(error=exc)
+    if state.schedule_on_screen is not None:
+        state.schedule_on_screen(_edit_on_screen(argv, name, target, state, cfg))
+        return None
+    try:
+        subprocess.call([*argv, str(target)])
+    except OSError as exc:
+        return msgs.FAILED.said(error=exc)
+    # The command already holds LIVE_STATE_LOCK.
+    reload_descriptions()
+    repl_state.sync_tool_registry_from_live_settings(cfg, state)
+    msgs.say(msgs.TOOLS_DESCRIPTION_EDITED, name=name, path=target)
+    return None
+
+
+def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> str | None:
+    verb, _, rest = arg.strip().partition(" ")
+    if not verb:
+        msgs.say(msgs.TOOLS_VERBS)
+        _print_tools_now(_next_surface(state, cfg)[0])
+        return None
+    if verb == "session":
+        return _tools_session(rest, state, cfg)
+    if verb == "reset" and not rest.strip():
+        return _tools_session("", state, cfg, reset=True)
+    if verb == "show":
+        return _tools_show(rest, state, cfg)
+    if verb == "edit":
+        return _tools_edit(rest, state, cfg)
+    if verb == "rules" and not rest.strip():
+        _print_tool_chain(state, cfg)
+        return None
+    return msgs.TOOLS_UNKNOWN_VERB.said(verb=arg.strip())
 
 
 def _print_skill_catalog(state: ReplState) -> None:
@@ -83,7 +340,8 @@ def _cmd_skills(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 COMMANDS: dict[str, Command] = {
     "persona": Command(_cmd_persona, "persona", msgs.CMD_PERSONA),
-    "tools": Command(_cmd_tools, "tools", msgs.CMD_TOOLS),
+    "tools": Command(_cmd_tools, "tools [session +NAME -NAME | show NAME | edit NAME | reset | rules]",
+                     msgs.CMD_TOOLS),
     "skill": Command(_cmd_skill, "skill [name [request]]",
                      msgs.CMD_SKILL),
     "skills": Command(_cmd_skills, "skills", msgs.CMD_SKILLS),

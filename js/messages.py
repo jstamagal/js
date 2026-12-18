@@ -764,7 +764,9 @@ CMD_MODELS = Message("List the provider's models.")
 CMD_RESET = Message("Clear the model's context. The session log keeps the conversation.")
 CMD_WIPE = Message("Start a new chat; the current one stays saved as it is.")
 CMD_PERSONA = Message("Print the system prompt.")
-CMD_TOOLS = Message("Show each tool's state and the entry that decided it. A state is eager, lazy or ban.")
+CMD_TOOLS = Message(
+    "The model's tools now. session +NAME -NAME changes them for this chat, show NAME prints what the model "
+    "is sent, edit NAME edits a description, reset returns to the agent's own, rules shows the policy table.")
 CMD_SKILL = Message(
     "List skills. With a name, send that skill's instructions with the request. User-only skills work too.")
 CMD_SKILLS = Message("Open the skill picker: switch each skill on or off. Enter sets SKILLS_DISABLED.")
@@ -1800,6 +1802,30 @@ TOOL_CHAIN_TOOL = Message("Tool")
 TOOL_CHAIN_STATE = Message("State")
 TOOL_CHAIN_DECIDED_BY = Message("Decided by")
 TOOL_CHAIN_BAN = Message("ban {tool}: {patterns}", banner=False)
+
+# /tools and its verbs.
+TOOLS_VERBS = Message(
+    "/tools                      the model's tools now, below\n"
+    "/tools session +NAME -NAME  change this chat's tools; globs, -* none, +* all\n"
+    "/tools show NAME            what the model is sent for a tool\n"
+    "/tools edit NAME            edit a tool's description, your home copy\n"
+    "/tools reset                back to the agent's own tools\n"
+    "/tools rules                each tool's policy state and the rule behind it", banner=False)
+TOOLS_NOW = Message("Tools: {names}")
+TOOLS_NONE = Message("The model has no tools.")
+TOOLS_LAZY = Message("· loadable: {names}", banner=False)
+TOOLS_ADDED = Message("added: {names}")
+TOOLS_REMOVED = Message("removed: {names}")
+TOOLS_UNCHANGED = Message("Tools unchanged.")
+TOOLS_UNKNOWN = Message("No tool matches {name}.")
+TOOLS_CANNOT_RUN = Message("{name} cannot run here, so it is not added.")
+TOOLS_BAD_TOKEN = Message("{token}: give +NAME or -NAME.")
+TOOLS_UNKNOWN_VERB = Message("/tools {verb}: the verbs are session, show, edit, reset and rules.")
+TOOLS_NEEDS_NAME = Message("/tools {verb} needs a tool name.")
+TOOLS_EDIT_ONE = Message("/tools edit takes one tool; {name} matches {count}.")
+TOOLS_NO_DESCRIPTION_FILE = Message("{name} has no description file to edit.")
+TOOLS_EDIT_NO_HOME = Message("This run reads no home directory, so an edited description would not be read.")
+TOOLS_DESCRIPTION_EDITED = Message("{name}: description from {path}, from the next model call.")
 
 # --- Status bar --------------------------------------------------------------
 

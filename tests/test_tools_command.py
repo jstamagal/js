@@ -1,0 +1,225 @@
+"""`/tools` changes the model's tools for the rest of a chat: `session +NAME
+-NAME` (globs) adds any tool js has and removes any it has, `reset` returns
+to the agent's own set, `show` prints what the model is sent for a tool and
+`edit` edits a tool's description in the home's copy. A change reaches the
+next model call, is journaled in the session file so a resumed chat keeps
+it, and is told to the model once at its next user message."""
+
+from __future__ import annotations
+
+import json
+import stat
+
+import pytest
+from test_lazy_tool_discovery import _cfg, _result
+from turn_driver import one_turn
+
+from js import (
+    memory,
+    messages as msgs,
+    paths,
+    persona,
+    repl,
+    repl_agent_commands,
+    repl_commands,
+    runtime,
+)
+from js.toolkit import ToolContext
+from js.toolkit.descriptions import render_tool_name_sections
+from js.toolkit.registry import build_default_registry, reload_descriptions
+
+AGENT_TOOLS = ("shell:eager", "read:eager", "fs_search:eager", "fetch:lazy")
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch):
+    """A REPL state on an agent with shell, read and fs_search, fetch lazy;
+    `chat.run(line)` runs a command and returns what it said, by entry."""
+    monkeypatch.setattr(runtime.T.STOCK_CONTEXT, "cwd", tmp_path)
+    cfg = _cfg(tmp_path)
+    cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
+    said: list[tuple[msgs.Message, dict]] = []
+    real_say = msgs.say
+
+    def say(message, /, **fields):
+        said.append((message, fields))
+        real_say(message, **fields)
+
+    monkeypatch.setattr(msgs, "say", say)
+
+    class Chat:
+        def __init__(self):
+            self.cfg = cfg
+            self.state = self.fresh_state()
+
+        def fresh_state(self):
+            spec = persona.PromptSpec(system="", tool_selectors=AGENT_TOOLS)
+            return repl.live_state(cfg, spec, messages=[],
+                                   tool_registry=build_default_registry().select(AGENT_TOOLS))
+
+        def run(self, line):
+            said.clear()
+            assert repl_commands.handle_command(line, self.state, cfg)
+            return list(said)
+
+        def sent_tools(self, *replies):
+            """The tools each model call of one turn is sent, by name."""
+            seen, script = [], [*replies, _result(text="ok")]
+
+            def stream(**kwargs):
+                seen.append([tool.name for tool in kwargs["tools"] or ()])
+                return script.pop(0)
+
+            monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+            one_turn(cfg, "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None),
+                     tool_registry=self.state.tool_registry, tool_context=ToolContext(cwd=tmp_path))
+            return seen
+
+    yield Chat()
+    reload_descriptions()
+
+
+def names_of(said, entry):
+    return {name for message, fields in said if message is entry for name in fields["names"].split(", ")}
+
+
+def test_minus_star_leaves_no_tools_and_tells_the_model(chat):
+    said = chat.run("/tools session -*")
+
+    assert names_of(said, msgs.TOOLS_REMOVED) == {"shell", "read", "fs_search", "tool_discovery"}
+    assert names_of(said, msgs.TOOLS_ADDED) == set()
+    assert chat.sent_tools() == [[]]
+    assert chat.state.pending_notes == [repl_agent_commands.tools_note([])]
+
+
+def test_plus_adds_a_tool_the_agent_does_not_have(chat):
+    said = chat.run("/tools session +generate")
+
+    assert names_of(said, msgs.TOOLS_ADDED) == {"generate"}
+    assert names_of(said, msgs.TOOLS_REMOVED) == set()
+    sent = chat.sent_tools()[0]
+    assert "generate" in sent and {"shell", "read", "fs_search"} <= set(sent)
+    assert chat.state.pending_notes == [repl_agent_commands.tools_note(sent)]
+
+
+def test_globs_add_and_remove_what_they_match(chat):
+    said = chat.run("/tools session -fs_* -re?d +browser_*")
+
+    assert names_of(said, msgs.TOOLS_REMOVED) == {"fs_search", "read"}
+    assert names_of(said, msgs.TOOLS_ADDED) == {"browser_probe"}
+    assert set(chat.sent_tools()[0]) == {"shell", "browser_probe", "tool_discovery"}
+
+
+def test_plus_star_adds_every_tool_and_names_each(chat):
+    said = chat.run("/tools session +*")
+
+    added = names_of(said, msgs.TOOLS_ADDED)
+    assert {"generate", "write", "fetch"} <= added
+    assert set(chat.sent_tools()[0]) == {"shell", "read", "fs_search", "tool_discovery"} | added
+
+
+def test_an_unknown_name_is_named_and_changes_nothing(chat):
+    said = chat.run("/tools session +no_such_tool -read")
+
+    assert [fields for message, fields in said if message is msgs.TOOLS_UNKNOWN] == [{"name": "no_such_tool"}]
+    assert names_of(said, msgs.TOOLS_REMOVED) == {"read"}
+    assert names_of(said, msgs.TOOLS_ADDED) == set()
+
+
+def test_a_token_that_changes_nothing_says_nothing_of_it(chat):
+    said = chat.run("/tools session +shell")
+
+    assert names_of(said, msgs.TOOLS_ADDED) == names_of(said, msgs.TOOLS_REMOVED) == set()
+    assert chat.state.pending_notes == []
+
+
+def test_reset_returns_to_the_agents_own_tools(chat):
+    before = chat.sent_tools()
+    chat.run("/tools session -* +generate")
+
+    said = chat.run("/tools reset")
+
+    assert names_of(said, msgs.TOOLS_REMOVED) == {"generate"}
+    assert names_of(said, msgs.TOOLS_ADDED) == {"shell", "read", "fs_search", "tool_discovery"}
+    assert chat.sent_tools() == before
+    assert "operator" not in memory.load_tool_surface(chat.cfg.session_file)
+    # Only the latest note reaches the model.
+    assert chat.state.pending_notes == [repl_agent_commands.tools_note(before[0])]
+
+
+def test_a_resumed_chat_has_the_changed_tools(chat):
+    chat.run("/tools session -shell +generate")
+    chat.state = chat.fresh_state()
+
+    assert set(chat.sent_tools()[0]) == {"read", "fs_search", "generate", "tool_discovery"}
+
+
+def test_the_model_loading_a_tool_keeps_the_change(chat):
+    chat.run("/tools session -shell")
+
+    calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
+    assert "fetch" in calls[1] and "shell" not in calls[1]
+
+    chat.state = chat.fresh_state()
+    assert set(chat.sent_tools()[0]) == {"read", "fs_search", "fetch", "tool_discovery"}
+
+
+def test_a_removed_lazy_tool_cannot_be_loaded(chat):
+    chat.run("/tools session -fetch")
+
+    calls = chat.sent_tools(_result(("c1", "tool_discovery", json.dumps({"load": "native:fetch"}))))
+    assert "fetch" not in calls[1]
+
+
+def test_bare_tools_lists_what_the_model_has(chat, capsys):
+    chat.run("/tools session -read")
+    capsys.readouterr()
+
+    chat.run("/tools")
+
+    out = capsys.readouterr().out
+    assert all(name in out for name in ("shell", "fs_search", "tool_discovery", "fetch"))
+    assert "read," not in out and not out.rstrip().endswith("read")
+
+
+@pytest.mark.parametrize("name", ["shell", "generate"])
+def test_show_prints_what_the_model_is_sent(chat, capsys, name):
+    chat.run(f"/tools show {name}")
+
+    out = capsys.readouterr().out
+    tool = build_default_registry().resolve(name)
+    present = {"shell", "read", "fs_search", "tool_discovery", name}
+    assert json.dumps(tool.openai_spec()["function"]["parameters"], indent=2, ensure_ascii=False) in out
+    assert render_tool_name_sections(tool.description, present, tool=name) in out
+    assert chat.state.pending_notes == []
+
+
+def test_edit_changes_the_description_the_model_gets(chat, tmp_path, monkeypatch):
+    stock = paths.defaults_dir() / "tool_descriptions" / "shell.md"
+    stock_text = stock.read_text()
+    editor = tmp_path / "editor"
+    editor.write_text('#!/bin/sh\nsed -i "1i EDITED-BY-TEST" "$1"\n')
+    editor.chmod(editor.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("VISUAL", str(editor))
+    descriptions = []
+
+    chat.run("/tools edit shell")
+
+    def stream(**kwargs):
+        descriptions.append({t.name: t.spec.description for t in kwargs["tools"]})
+        return _result(text="ok")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    one_turn(chat.cfg, "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None),
+             tool_registry=chat.state.tool_registry, tool_context=ToolContext(cwd=tmp_path))
+    assert "EDITED-BY-TEST" in descriptions[0]["shell"]
+    assert "EDITED-BY-TEST" not in descriptions[0]["read"]
+    assert (paths.etc_dir() / "tool_descriptions" / "shell.md").read_text() == "EDITED-BY-TEST\n" + stock_text
+    assert stock.read_text() == stock_text
+
+
+def test_an_unknown_verb_is_refused(chat):
+    said = chat.run("/tools +shell")
+
+    assert [message for message, _ in said] == [msgs.TOOLS_UNKNOWN_VERB]
+    assert chat.state.pending_notes == []

@@ -26,6 +26,22 @@ class SurfaceJournal:
                        if session_file is not None else None)
         self._last: dict | None = None
 
+    @property
+    def saved(self) -> dict:
+        """The surface saved under this scope, or an empty one."""
+        return dict(self._prior or {})
+
+    def record_operator(self, change: dict) -> None:
+        """Append the saved surface with the operator's `/tools` change in
+        place of its own; an empty ``change`` leaves the agent's own set."""
+        state = {"ids": [], "mcp_sources": [], **self.saved, **self._scope}
+        state.pop("operator", None)
+        if change:
+            state["operator"] = change
+        if self._file is not None:
+            memory.append_tool_surface(self._file, state)
+        self._prior = state
+
     async def restore(self) -> None:
         """Restore the surface saved under this scope, then journal every
         change the registry reports."""

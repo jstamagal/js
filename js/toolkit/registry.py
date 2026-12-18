@@ -260,13 +260,14 @@ class ToolRegistry:
 
     def lazy_surface(
         self, cwd: Path, mcp_host: object | None = None, disabled_skills: Iterable[str] = (),
-        *, skill_catalog: SkillCatalog | None = None,
+        *, skill_catalog: SkillCatalog | None = None, pool: Callable[[], ToolRegistry] | None = None,
     ) -> TurnToolSurface:
         """Create a fresh view; the runtime restores session visibility within selection.
         ``skill_catalog`` supplies the discovery policy; otherwise discover with
-        ``disabled_skills`` (SKILLS_DISABLED) left out of the catalog."""
+        ``disabled_skills`` (SKILLS_DISABLED) left out of the catalog. ``pool``
+        gives every tool js has, the ones the operator's `/tools +NAME` may add."""
         return TurnToolSurface(self, cwd, mcp_host=mcp_host, disabled_skills=disabled_skills,
-                               skill_catalog=skill_catalog)
+                               skill_catalog=skill_catalog, pool=pool)
 
 
 def _search_text(tool: Tool, present: set[str]) -> str:
@@ -297,9 +298,15 @@ class TurnToolSurface:
     def __init__(
         self, allowed: ToolRegistry, cwd: Path, mcp_host: object | None = None,
         disabled_skills: Iterable[str] = (),
-        *, skill_catalog: SkillCatalog | None = None,
+        *, skill_catalog: SkillCatalog | None = None, pool: Callable[[], ToolRegistry] | None = None,
     ) -> None:
         self.allowed = allowed
+        # The operator's `/tools` change: names added from anywhere js has a
+        # tool (`pool`), and names taken off this surface and its catalog.
+        self._pool = pool
+        self._pool_tools: dict[str, Tool] | None = None
+        self.operator_add: tuple[str, ...] = ()
+        self.operator_remove: frozenset[str] = frozenset()
         self.on_change: Callable[[dict], None] | None = None
         self.mcp_host = mcp_host if allowed.mcp else None
         self.aliases = {
@@ -352,7 +359,45 @@ class TurnToolSurface:
         )
         mcp_tools = self.mcp_host.tools(self._mcp_loaded) if self.mcp_host is not None else ()
         include_discovery = bool(self._lazy or self._skills or self.mcp_host is not None)
-        return self._eager + loaded + tuple(mcp_tools) + ((self._discovery,) if include_discovery else ())
+        natural = self._eager + loaded + tuple(mcp_tools) + ((self._discovery,) if include_discovery else ())
+        if not self.operator_add and not self.operator_remove:
+            return natural
+        kept = [tool for tool in natural if tool.name not in self.operator_remove]
+        have = {tool.name for tool in kept}
+        for name in self.operator_add:
+            tool = None if name in have else self.tool_for(name)
+            if tool is not None:
+                kept.append(tool)
+                have.add(name)
+        return tuple(kept)
+
+    def tool_for(self, name: str) -> Tool | None:
+        """The tool ``name`` names whether or not it is on this surface: one
+        of this agent's, a loadable MCP tool, or any tool in the pool."""
+        for tool in self._eager:
+            if tool.name == name:
+                return tool
+        if (tool := self._lazy.get(f"native:{name}")) is not None:
+            return tool
+        if name == discovery.DISCOVERY_TOOL_NAME:
+            return self._discovery
+        if self.mcp_host is not None and self.mcp_host.load(f"mcp:{name}") is not None:
+            found = self.mcp_host.tools({name})
+            if found:
+                return found[0]
+        if self._pool is not None and self._pool_tools is None:
+            self._pool_tools = self._pool().by_name
+        return (self._pool_tools or {}).get(name)
+
+    def set_operator(self, add: Iterable[str] = (), remove: Iterable[str] = ()) -> None:
+        """Set the operator's change over this agent's surface: ``add`` joins
+        it, ``remove`` leaves it and its catalog. Journaled with `snapshot`."""
+        self.operator_add = tuple(dict.fromkeys(add))
+        self.operator_remove = frozenset(remove) - set(self.operator_add)
+
+    def _operator_removed(self, item_id: str) -> bool:
+        kind, _, name = item_id.partition(":")
+        return kind in {"native", "mcp"} and name in self.operator_remove
 
     def dispatch_registry(self) -> ToolRegistry:
         """Freeze the tools available for one model response's dispatch batch."""
@@ -413,7 +458,7 @@ class TurnToolSurface:
                 errors[canonical] = f'ERROR: {item.name} is a catalog status entry, not a loadable tool.'
         if self.mcp_host is not None:
             for name in self.mcp_host.remote_tools:
-                if self.mcp_host.load(f"mcp:{name}") is not None:
+                if name not in self.operator_remove and self.mcp_host.load(f"mcp:{name}") is not None:
                     errors[name] = (
                         f'ERROR: {self.public_name(name)} is not in the published tool set for this call. Fix: {discover} {{"load":"mcp:{name}"}} then re-issue on the next model call. Retrying unchanged will fail again.'
                     )
@@ -432,6 +477,8 @@ class TurnToolSurface:
         state: dict = {"ids": sorted(self._loaded_ids), "mcp_sources": sorted(sources)}
         if self._offered_skills:
             state["offered_skills"] = sorted(self._offered_skills)
+        if self.operator_add or self.operator_remove:
+            state["operator"] = {"add": list(self.operator_add), "remove": sorted(self.operator_remove)}
         return state
 
     def _state_changed(self) -> None:
@@ -440,17 +487,27 @@ class TurnToolSurface:
 
     async def restore(self, state: dict) -> None:
         """Restore visibility through current policy; never replay skill instructions."""
+        sources = state.get("mcp_sources", [])
+        if self.mcp_host is not None and isinstance(sources, list) and isinstance(state.get("ids", []), list):
+            for source in sources:
+                if isinstance(source, str) and self.mcp_host.is_server_source(source):
+                    await self.mcp_host.discover(source=source)
+        self.restore_known(state)
+
+    def restore_known(self, state: dict) -> None:
+        """`restore` without discovering MCP servers again: an MCP tool the
+        host does not know yet stays unloaded."""
+        operator = state.get("operator")
+        if isinstance(operator, dict):
+            self.set_operator(*(
+                [name for name in operator.get(key, ()) if isinstance(name, str)]
+                if isinstance(operator.get(key), list) else [] for key in ("add", "remove")))
         offered = state.get("offered_skills", [])
         if isinstance(offered, list):
             self._offered_skills.update(name for name in offered if isinstance(name, str))
         ids = state.get("ids", [])
         if not isinstance(ids, list):
             return
-        sources = state.get("mcp_sources", [])
-        if self.mcp_host is not None and isinstance(sources, list):
-            for source in sources:
-                if isinstance(source, str) and self.mcp_host.is_server_source(source):
-                    await self.mcp_host.discover(source=source)
         for item_id in ids:
             if not isinstance(item_id, str):
                 continue
@@ -549,12 +606,13 @@ class TurnToolSurface:
             for item_id, skill in self._skills.items()
         )
         mcp = self._alias_mcp_catalog(self.mcp_host.initial_catalog()) if self.mcp_host is not None else ()
-        return tuple(sorted((*native, *skills, *mcp), key=lambda item: item.id))
+        return tuple(sorted((item for item in (*native, *skills, *mcp) if not self._operator_removed(item.id)),
+                            key=lambda item: item.id))
 
     def _alias_mcp_catalog(self, entries: Iterable[CatalogEntry]) -> tuple[CatalogEntry, ...]:
         return tuple(
             replace(item, name=self.public_name(item.name)) if item.loadable else item
-            for item in entries
+            for item in entries if not self._operator_removed(item.id)
         )
 
     async def discover_async(self, *, query: str = "", kind: str = "", source: str = "", load: str = "", offset: int = 0) -> str:
@@ -596,6 +654,8 @@ class TurnToolSurface:
         return discovery.catalog_result(entries, query, self._loaded_ids, offset)
 
     def _load(self, item_id: str) -> str:
+        if self._operator_removed(item_id):
+            return f'ERROR: no allowed catalog entry with id {item_id!r}'
         if self.mcp_host is not None:
             loaded = self.mcp_host.load(item_id)
             if loaded is not None:
@@ -680,6 +740,15 @@ def _rendered_description(description: str, present: frozenset[str], tool: str) 
 @cache
 def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...]) -> ToolRegistry:
     return build_default_registry(prompt_roots or None, flags=flags)
+
+
+def reload_descriptions() -> None:
+    """Read every tool description file again: the registries built from
+    now on carry what the files say now (`/tools edit`)."""
+    from .descriptions import reset_cache
+
+    reset_cache()
+    _cached_registry.cache_clear()
 
 
 def registry_for_roots(

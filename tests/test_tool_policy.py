@@ -264,7 +264,7 @@ def test_tools_command_prints_each_tool_with_its_deciding_entry(tmp_path, monkey
     printed: list[str] = []
 
     async def typing(enter):
-        printed.append(await output_of(enter, capsys, "/tools"))
+        printed.append(await output_of(enter, capsys, "/tools rules"))
 
     run_async(monkeypatch, cfg, typing)
 

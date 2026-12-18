@@ -53,11 +53,12 @@ from .config import Config, vision_enabled_for_model
 from .mcp import host as mcp_hosts
 from .reasoning_display import ReasoningDisplay
 from .sampling import Sampling
+from .toolkit import policy as tool_policy
 from .toolkit.core import (
     Output,
     ToolContext,
 )
-from .toolkit.registry import ToolRegistry, stock_registry
+from .toolkit.registry import ToolRegistry, registry_for_roots, stock_registry
 from .turn_budget import TurnBudget, TurnConvo, last_user_message_index as _last_user_message_index
 from .turn_call import (
     CallLimits,
@@ -693,9 +694,14 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         runnable_registry, left_out = base_registry.runnable(active_context, model)
         for name, reason in left_out.items():
             telemetry.event("tool_unpublished", tool=name, reason=reason)
+        def pool() -> ToolRegistry:
+            # Every tool js has, for the operator's `/tools session +NAME`.
+            everything = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=tool_policy.schema_flags(cfg))
+            return everything.runnable(active_context, model)[0]
+
         active_registry = runnable_registry.lazy_surface(
             active_context.cwd, mcp_host=mcp_host, disabled_skills=cfg.skills_disabled,
-            skill_catalog=skill_catalog)
+            skill_catalog=skill_catalog, pool=pool if ceiling is None else None)
         active_context.skill_catalog = skill_catalog
         surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
                                  cwd=active_context.cwd, registry=active_registry)

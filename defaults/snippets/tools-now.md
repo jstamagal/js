@@ -1,0 +1,1 @@
+<js-reminder>Tools now: {{TOOLS}}.</js-reminder>

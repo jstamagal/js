@@ -137,8 +137,9 @@ tag it carries) decides it. Only when nothing names the tool does the first
 matching glob decide. So `"*:ban"` is deny-by-default and a name allows past
 it, while two names resolve by position: in `[tavily_search:ban,
 tag:read_only]` the ban fires. A tool no entry matches is not on the surface.
-js has no built-in policy; the chain is what the files say. `/tools` in the
-REPL prints every tool with its state and the entry that decided it.
+js has no built-in policy; the chain is what the files say. `/tools rules` in
+the REPL prints every tool with its state and the entry that decided it;
+`/tools session +NAME -NAME` changes the model's tools for the rest of a chat.
 
 `tool_discovery` is published only when the surface has lazy tools, skills,
 or MCP servers. Its native catalog is exactly the agent's lazy set.

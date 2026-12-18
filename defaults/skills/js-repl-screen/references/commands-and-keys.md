@@ -51,7 +51,7 @@
 | `/compact-auto` | `compact-auto on\|off` | sets `COMPACTION_AUTO` | `repl_settings_commands._cmd_compact_auto` |
 | `/quit` | `quit [note]` | quit; a note is appended to the last user message for the next launch | `repl_session_commands._cmd_quit` |
 | `/persona` | `persona` | the system prompt (first 2048 characters) | `repl_agent_commands._cmd_persona` |
-| `/tools` | `tools` | each tool's resolved state and the rule that decided it | `repl_agent_commands._cmd_tools` |
+| `/tools` | `tools [session +NAME -NAME \| show NAME \| edit NAME \| reset \| rules]` | bare: the verbs and the model's tools now; `session` adds/removes tools for this chat (globs, `-*` none, `+*` all), journaled and told to the model; `show` what the model is sent for a tool; `edit` the home copy of its description; `reset` the agent's own set; `rules` each tool's state and the rule that decided it | `repl_agent_commands._cmd_tools` |
 | `/skill` | `skill [name [request]]` | bare lists skills; with a name, typed at the prompt, it becomes a turn | `repl_agent_commands._cmd_skill` |
 | `/skills` | `skills` | skill picker; Enter sets `SKILLS_DISABLED` | `repl_agent_commands._cmd_skills` |
 | `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
