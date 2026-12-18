@@ -41,12 +41,19 @@ def expand_user(exchange, cfg, prompt: str, *, trace: list | None = None,
     """The user file of ``exchange`` expanded, its PROMPT built-in ``prompt``."""
     return persona.expand_agent_text(
         exchange.user, cfg, {"PROMPT": prompt}, trace=trace, variable_spans=variable_spans,
+        parts=_parts(exchange.user_file, exchange.user),
     )
+
+
+def _parts(file, text: str) -> tuple:
+    """An exchange file's text as the one part it is, for `expand_agent_text`."""
+    return () if file is None else (persona.PromptPart(str(file), text),)
 
 
 def expand_agent(exchange, cfg, *, trace: list | None = None) -> str:
     """The agent file of ``exchange`` expanded."""
-    return persona.expand_agent_text(exchange.agent, cfg, trace=trace)
+    return persona.expand_agent_text(exchange.agent, cfg, trace=trace,
+                                     parts=_parts(exchange.agent_file, exchange.agent))
 
 
 async def initialize(cfg, spec, messages: list[dict], telemetry, *,

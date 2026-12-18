@@ -726,7 +726,9 @@ class _Run:
 
                         async def run_benchmark():
                             nonlocal prompt_text
-                            prompt_text = P.expand_agent_text(bench.prompt, chat.cfg)
+                            prompt_text = P.expand_agent_text(
+                                bench.prompt, chat.cfg,
+                                parts=(P.PromptPart(str(bench.file), bench.prompt),) if bench.file else ())
                             if agent_messages.control_word(prompt_text) == agent_messages.HALT:
                                 raise _BenchHalt
                             if not quiet:

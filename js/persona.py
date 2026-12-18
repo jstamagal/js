@@ -13,8 +13,10 @@ import yaml
 
 from . import (
     agent_files,
+    jail,
     messages as msgs,
     model_profiles,
+    paranoid,
     paths,
     secret_patterns,
     session_store,
@@ -24,7 +26,7 @@ from . import (
 from .agent_files import AGENT_MANIFEST
 from .cli_options import current
 from .config import apply_route
-from .promptexpand import expand_prompt, session_variables
+from .promptexpand import Confinement, expand_prompt, session_variables
 from .routing import resolve_model_route
 from .toolkit import policy
 from .toolkit.registry import registry_for_roots
@@ -108,6 +110,7 @@ class Benchmark:
     prompt: str                  # the one-shot user turn (file body)
     max_tokens: int | None       # coerced per-benchmark cap; None = uncapped/default
     max_tokens_set: bool         # whether the frontmatter set max_tokens (distinguishes absent from -1)
+    file: Path | None = field(default=None, compare=False)   # the file it came from
 
 
 @dataclass(frozen=True)
@@ -536,7 +539,8 @@ def load_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> list[Benchmark]:
         max_tokens_set = frontmatter is not None and "max_tokens" in frontmatter
         if max_tokens_set:
             max_tokens = _coerce_max_tokens(path, frontmatter.get("max_tokens"))
-        out.append(Benchmark(name=path.stem, prompt=body, max_tokens=max_tokens, max_tokens_set=max_tokens_set))
+        out.append(Benchmark(name=path.stem, prompt=body, max_tokens=max_tokens, max_tokens_set=max_tokens_set,
+                             file=path))
     return out
 
 
@@ -545,27 +549,94 @@ def has_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> bool:
     return any(path.suffix == ".md" and agent_files.is_benchmark_file(path) for path in _prompt_files(prompts_dir))
 
 
+def _confinement(text: str, parts, cfg, environ: dict[str, str]) -> Confinement | None:
+    """How the directives of ``text`` that the run's own tools could have
+    written are resolved under `js -C`: inside the jail. Those are the
+    directives in each of ``parts`` whose origin is a file the jail lets
+    tools write (the project's AGENTS.md, an agent directory in DIR). None
+    without a jail, or when no part is such a file: every directive is then
+    the operator's and runs as ever. A part that cannot be placed in
+    ``text`` confines the whole of it. ``environ`` holds the variables js
+    itself gives a prompt's directives."""
+    active = jail.active()
+    if active is None or not parts:
+        return None
+    bind, hide = getattr(cfg, "jail_bind", ()), getattr(cfg, "jail_hide", None)
+
+    def writable(origin: str) -> bool:
+        path = Path(origin)
+        if not path.is_absolute():
+            if not path.exists():
+                return False    # an option of the command line, a snippet, stdin
+            path = Path.cwd() / path
+        try:
+            active.confine(path, write=True, setting=bind, hide=hide)
+        except jail.JailError:
+            return False
+        return True
+
+    def placed(piece: str, start: int) -> tuple[int, int] | None:
+        """Where ``piece``, as it is or without the space around it, stands in ``text``."""
+        for candidate in (piece, piece.strip()):
+            at = text.find(candidate, start) if candidate else -1
+            if at >= 0:
+                return at, at + len(candidate)
+        return None
+
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    for part in parts:
+        found = placed(part.text, cursor)
+        if found is not None:
+            cursor = found[1]
+        if not part.text.strip() or not writable(part.origin):
+            continue
+        if found is None:
+            spans = [(0, len(text))]
+            break
+        spans.append(found)
+    if not spans:
+        return None
+    # What a jailed command gets, with the variables js gives a prompt.
+    env = paranoid.tool_environment(cfg, tuple(getattr(cfg, "shell_env_allow", ()) or ()))
+    env.update(environ)
+
+    def wrap(argv: list[str], cwd: str | None) -> list[str]:
+        return jail.wrap(argv, cfg, cwd=cwd or os.getcwd(), env=env)
+
+    def readable(path: Path) -> Path:
+        return active.confine(path if path.is_absolute() else Path.cwd() / path, setting=bind, hide=hide)
+
+    return Confinement(spans=tuple(spans), wrap=wrap, readable=readable, environ=env,
+                       scratch=jail.scratch_dir())
+
+
 def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *,
                       variable_spans: dict[str, list[tuple[int, int]]] | None = None,
-                      trace: list | None = None) -> str:
-    """Expand trusted agent text with this session's built-ins and code policy.
+                      trace: list | None = None, parts=()) -> str:
+    """Expand agent text with this session's built-ins and code policy.
     ``variables`` adds built-ins only this text sees, such as PROMPT.
-    ``trace`` gets each directive's `promptexpand.Directive`."""
+    ``trace`` gets each directive's `promptexpand.Directive`. ``parts`` are
+    the `PromptPart`s ``text`` was joined from: under `js -C` the directives
+    of a part the jail's tools can write are resolved inside the jail
+    (`_confinement`)."""
     allow_code = bool(getattr(cfg, "allow_inline_code", False))
     timeout_s = int(settings.knob_attr(cfg, "inline_code_timeout_s", "INLINE_CODE_TIMEOUT"))
     max_output_bytes = int(settings.knob_attr(cfg, "max_bash_output_bytes", "SHELL_OUTPUT_MAX"))
     # The prompt's commands (envctx) report the shell the shell tool runs
     # commands in, which is SHELL_PROGRAM, not the operator's $SHELL.
     program = str(settings.knob(getattr(cfg, "settings", None), "SHELL_PROGRAM"))
-    environ = dict(os.environ)
-    environ["JS_SHELL"] = shutil.which(program) or program
-    environ["JS_HOME"] = str(paths.home())
-    environ["JS_WORK"] = str(session_store.work_dir(getattr(cfg, "agent_id", ""), getattr(cfg, "session_file", None)))
-    # JS_ROOT is where js itself is: the directory holding the js package,
-    # defaults/ and tools/, so a prompt reaches `$JS_ROOT/tools/envctx.c`
-    # wherever js is installed.
-    environ["JS_ROOT"] = str(Path(__file__).resolve().parents[1])
-    environ[secret_patterns.ENV_VAR] = str(secret_patterns.patterns_file())
+    given = {
+        "JS_SHELL": shutil.which(program) or program,
+        "JS_HOME": str(paths.home()),
+        "JS_WORK": str(session_store.work_dir(getattr(cfg, "agent_id", ""), getattr(cfg, "session_file", None))),
+        # JS_ROOT is where js itself is: the directory holding the js package,
+        # defaults/ and tools/, so a prompt reaches `$JS_ROOT/tools/envctx.c`
+        # wherever js is installed.
+        "JS_ROOT": str(Path(__file__).resolve().parents[1]),
+        secret_patterns.ENV_VAR: str(secret_patterns.patterns_file()),
+    }
+    environ = {**os.environ, **given}
     return expand_prompt(
         text,
         allow_code=allow_code,
@@ -574,6 +645,7 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         timeout_s=timeout_s,
         max_output_bytes=max_output_bytes,
         variable_spans=variable_spans,
+        confinement=_confinement(text, parts, cfg, given),
         **({"trace": trace} if trace is not None else {}),
         **({"variables": session_variables(cfg) | (variables or {})} if "%%" in text else {}),
     )
@@ -601,8 +673,8 @@ def expansion_input(spec: PromptSpec, cfg) -> tuple[str, tuple[PromptPart, ...]]
 def _expand_spec(spec: PromptSpec, cfg, *, trace: list | None = None) -> PromptSpec:
     """Expand directives in the assembled system prompt, retaining its source.
     ``trace`` gets each directive's `promptexpand.Directive`."""
-    text, _parts = expansion_input(spec, cfg)
-    system = expand_agent_text(text, cfg, trace=trace)
+    text, parts = expansion_input(spec, cfg)
+    system = expand_agent_text(text, cfg, trace=trace, parts=parts)
     if system == spec.system:
         return spec
     return replace(spec, system=system, source=spec.source)

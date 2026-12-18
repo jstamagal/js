@@ -107,7 +107,7 @@ def enhance(a, target, values):
                             provider_base_url=route.base_url, settings=values, prompt_roots=paths.agent_roots(),
                             **turn_settings.project(values))
         spec = persona.for_model(spec, cfg)
-        system = persona.expand_agent_text(spec.system, cfg)
+        system = persona.expand_agent_text(spec.system, cfg, parts=spec.parts)
     brief = {"operation": a.op, "target": target, "prompt": a.prompt}
     for field in ["image", "ref", "mask", "markup", "duration", "aspect_ratio", "size", "resolution",
                   "first_frame", "last_frame", "video", "language", "instructions", "lyrics", "negative_prompt"]:

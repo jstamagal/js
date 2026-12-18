@@ -33,6 +33,15 @@ it met: where it stands, what it became, and why it became nothing (a missing
 file, a non-zero exit and its stderr, code off, an unknown built-in left
 literal), with the time it took. `js expand --trace` shows them.
 
+Under `js -C DIR` the tools of the run can write some of the text a prompt
+is assembled from: the project's AGENTS.md, an agent directory inside DIR.
+`expand_prompt` takes a `Confinement` for it: the spans of the text that
+came from such files, and how a directive there is resolved, which is
+inside the jail. A code directive runs under the jail's bubblewrap, `!{file}`
+reads only what the jail's file tools may, and a variable is looked up in
+the environment a jailed command gets. A directive anywhere else is the
+operator's own and runs as ever.
+
 A prompt that documents the directive syntax to itself must be able to show a
 directive without the loader running it. Two ways:
 
@@ -54,7 +63,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,7 +71,7 @@ from pathlib import Path
 from . import jail, messages as msgs, paths, session_store, settings
 from .capped_process import CappedProcessResult, run_capped, truncation_marker
 
-__all__ = ["expand_prompt", "session_variables", "PromptExpansionError", "Directive"]
+__all__ = ["expand_prompt", "session_variables", "PromptExpansionError", "Directive", "Confinement"]
 
 # What a traced directive did (`Directive.status`).
 OK = "ok"              # it produced text
@@ -130,6 +139,31 @@ _VARIABLE = re.compile(r"(?P<vbs>\\)?(?P<vtick>`)?%%(?P<variable>[A-Za-z_][A-Za-
 
 _WARNING: ContextVar = ContextVar("js_expansion_warning", default=None)
 _CODE_ENV: ContextVar[dict | None] = ContextVar("js_expansion_code_env", default=None)
+
+
+@dataclass(frozen=True)
+class Confinement:
+    """How the directives in part of a prompt are resolved inside the
+    `js -C` jail: the part the run's own tools can write."""
+    # Where that part stands in the text expanded, as (start, end) offsets.
+    spans: Sequence[tuple[int, int]]
+    # A command line and its working directory (None is js's own) as the
+    # command line that runs it in the jail.
+    wrap: Callable[[list[str], str | None], list[str]]
+    # The host path of a file the jail's file tools may read; raises
+    # `jail.JailError` for any other.
+    readable: Callable[[Path], Path]
+    # What a variable lookup sees and a command runs with.
+    environ: Mapping[str, str]
+    # Where a snippet's file is written: a directory the jail shows.
+    scratch: Path
+
+    def holds(self, offset: int) -> bool:
+        return any(start <= offset < end for start, end in self.spans)
+
+
+# The confinement of the directive being resolved; None for one that runs as ever.
+_CONFINED: ContextVar[Confinement | None] = ContextVar("js_expansion_confined", default=None)
 
 
 def session_variables(cfg) -> dict[str, str]:
@@ -245,6 +279,7 @@ def expand_prompt(
     subsystems: Mapping | None = None,
     warn=None,
     trace: list[Directive] | None = None,
+    confinement: Confinement | None = None,
 ) -> str:
     """Expand ``%%VAR%%``, ``{{VAR}}``, inline and fenced subsystem directives.
 
@@ -275,6 +310,9 @@ def expand_prompt(
 
     ``trace`` gets a `Directive` for each directive, in text order; its
     warnings are in the records and none is printed.
+
+    ``confinement`` names the spans of ``text`` whose directives are resolved
+    inside the `js -C` jail, and how (`Confinement`).
     """
     if "{{" not in text and "!{" not in text and "```!" not in text and "%%" not in text:
         return text
@@ -307,9 +345,15 @@ def expand_prompt(
                 record.unknown = (*record.unknown, m.group(0))
         return _variable(m)
 
+    def lookups() -> Mapping:
+        """The environment the directive being resolved reads."""
+        confined = _CONFINED.get()
+        return environ if confined is None else confined.environ
+
     def _expand_body(name: str, body: str) -> str:
         nonlocal forwarded_span
-        result = dispatch(name, _VARIABLE.sub(_body_variable, body), allow_code, environ, timeout_s, max_output_bytes)
+        result = dispatch(name, _VARIABLE.sub(_body_variable, body), allow_code, lookups(), timeout_s,
+                          max_output_bytes)
         if variable_spans is not None and name.lower() in {"sh", "bash"}:
             forwarded_span = _shell_forwarded_span(body, result, builtins)
         return result
@@ -367,9 +411,9 @@ def expand_prompt(
             if not _NAME.fullmatch(name):
                 _note(status=LITERAL)
                 return m.group(0)  # not a real placeholder -> leave the literal alone
-            if name not in environ:
+            if name not in lookups():
                 _note(status=UNSET)
-            return environ.get(name, "")
+            return lookups().get(name, "")
         except PromptExpansionError as exc:
             if on_error == "raise":
                 raise
@@ -419,7 +463,17 @@ def expand_prompt(
     code_token = _CODE_ENV.set(code_env)
     try:
         resolve = _resolve if trace is None and variable_spans is None else _resolve_with_metadata
-        return _DIRECTIVE.sub(resolve, text)
+        if confinement is None:
+            return _DIRECTIVE.sub(resolve, text)
+
+        def resolve_where_it_stands(m: re.Match) -> str:
+            confined = _CONFINED.set(confinement if confinement.holds(m.start()) else None)
+            try:
+                return resolve(m)
+            finally:
+                _CONFINED.reset(confined)
+
+        return _DIRECTIVE.sub(resolve_where_it_stands, text)
     finally:
         _CODE_ENV.reset(code_token)
         _WARNING.reset(token)
@@ -489,8 +543,14 @@ def _sub_env(body: str, *, environ: dict, timeout_s: int) -> str:
 
 def _sub_file(body: str, *, environ: dict, timeout_s: int, on_missing=None) -> str:
     path = Path(os.path.expanduser(body.strip()))
+    confined = _CONFINED.get()
     try:
+        if confined is not None:
+            path = confined.readable(path)
         return path.read_text(encoding="utf-8")
+    except jail.JailError as exc:
+        _note(status=MISSING, reason=str(exc))
+        return ""
     except OSError as exc:
         _note(status=MISSING, reason=f"{path}: {exc.strerror or exc}")
         return "" if on_missing is None else on_missing(path, exc)
@@ -514,11 +574,16 @@ def _decode_capped(data: bytes, *, truncated: bool, max_output_bytes: int) -> st
 def run_capture(
     argv, *, cwd=None, timeout_s: int, label: str, max_output_bytes: int, strict: bool = False
 ) -> str:
+    confined = _CONFINED.get()
+    env = _CODE_ENV.get()
+    if confined is not None:
+        env = dict(confined.environ)
+        argv = confined.wrap(list(argv), cwd)
     try:
         proc = run_capped(
             argv,
             cwd=cwd,
-            env=_CODE_ENV.get(),
+            env=env,
             timeout=timeout_s,
             cap=max_output_bytes,
         )
@@ -570,6 +635,13 @@ def _sub_bash(body: str, *, timeout_s: int, max_output_bytes: int) -> str:
     )
 
 
+def _snippet_dir() -> Path:
+    """Where a snippet's file is written: js's scratch directory, or for a
+    confined directive the directory the jail shows (`Confinement.scratch`)."""
+    confined = _CONFINED.get()
+    return paths.tmp_dir() if confined is None else confined.scratch
+
+
 def _interpreted(label: str, interp_argv, ext: str):
     """Build a runner: write body to a temp <ext> file, run `interp file`.
 
@@ -579,7 +651,7 @@ def _interpreted(label: str, interp_argv, ext: str):
     throwaway compile dir. This matches the bare ``!{sh}``/``!{bash}`` runners.
     """
     def runner(body: str, *, timeout_s: int, max_output_bytes: int) -> str:
-        with tempfile.TemporaryDirectory(dir=paths.tmp_dir()) as d:
+        with tempfile.TemporaryDirectory(dir=_snippet_dir()) as d:
             src = Path(d) / f"snippet{ext}"
             src.write_text(body, encoding="utf-8")
             return run_capture(
@@ -599,7 +671,7 @@ def _compiled(label: str, compiler: str, ext: str):
     """
     def runner(body: str, *, timeout_s: int, max_output_bytes: int) -> str:
         cc = shutil.which(compiler) or compiler
-        with tempfile.TemporaryDirectory(dir=paths.tmp_dir()) as d:
+        with tempfile.TemporaryDirectory(dir=_snippet_dir()) as d:
             src = Path(d) / f"snippet{ext}"
             exe = Path(d) / "snippet.out"
             src.write_text(body, encoding="utf-8")

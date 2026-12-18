@@ -195,8 +195,9 @@ def _files(args: argparse.Namespace, stdin_text: str | None, cfg, traced: bool) 
         # A user file always has PROMPT, empty with no -p; -p gives any file it.
         variables = {"PROMPT": args.prompt or ""} if user or args.prompt is not None else None
         trace: list | None = [] if traced else None
-        expanded = P.expand_agent_text(text, cfg, variables, trace=trace)
-        sections += _sections("file", text, (P.PromptPart(origin, text),), trace, expanded)
+        parts = (P.PromptPart(origin, text),)
+        expanded = P.expand_agent_text(text, cfg, variables, trace=trace, parts=parts)
+        sections += _sections("file", text, parts, trace, expanded)
     return sections
 
 

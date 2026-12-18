@@ -229,6 +229,15 @@ or `JS_INLINE_CODE_TIMEOUT` to override it. `SHELL_OUTPUT_MAX` caps output.
   `!{sh pwd}` does.
 - **Environment.** Directives inherit js's environment, including the
   exported `JS_ROOT`, `JS_HOME`, `JS_WORK`, `JS_SHELL` and `JS_SECRET_PATTERNS`.
+- **Under `-C DIR`.** A directive runs on the host, outside the jail, when
+  the file that holds it is outside what the jail lets tools write: the stock
+  and home agents, a file bound read-only. A directive in a file the run's
+  own tools can write (the project's `AGENTS.md`, an agent directory or a
+  user file inside DIR) is resolved inside the jail: its code runs under the
+  jail's bubblewrap with the environment a jailed command gets, `!{file}`
+  reads only what the file tools may, and `{{VAR}}` reads that environment.
+  So a jailed agent that edits `AGENTS.md` and starts a subagent has run
+  nothing outside its jail.
 - **How often.** The system prompt is expanded each time js loads the agent:
   every js run, `--session` resumes included. A side effect in a prompt file
   (making a directory, writing a file, downloading something) happens again on

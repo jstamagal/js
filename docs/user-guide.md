@@ -949,6 +949,13 @@ see `<dir>`, and it puts the tools in a jail:
   it, so it is off in a jailed run, with the same one line.
 - `exec` commands (typed, or run by an `on` handler) are not tools: they run
   on the host with js's environment.
+- A prompt directive (`!{sh …}`, `!{file …}`) in your own agents runs on the
+  host as ever. One in a file the jail lets tools write, such as the
+  project's `AGENTS.md`, is resolved inside the jail
+  ([inline-directives.md](inline-directives.md)).
+- `toolbox` saves go to the jail's own toolbox (`~/.js/bin/.jails/`), which
+  only runs jailed at the same `<dir>` load: a jailed save never changes a
+  tool another session loads.
 - The `JAIL_BIND` setting shows more paths: a JSON list of `"path"`
   (read-only) or `"path:rw"` entries. The default binds `~/.gitconfig`,
   `~/.config/git`, `~/.local/share/uv` and `~/.cache/uv:rw`, so git and uv
