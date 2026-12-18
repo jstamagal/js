@@ -1,6 +1,7 @@
 """^C while a turn waits on a generate call: the call's HTTP request is
 aborted so the turn ends at once, and presses that find a turn still
-cancelling count toward exit as at an idle prompt."""
+cancelling count toward exit as at an idle prompt. Quitting while the turn
+waits on a call nothing can interrupt stops the turn waiting."""
 from __future__ import annotations
 
 import asyncio
@@ -17,7 +18,7 @@ from prompt_toolkit.output import DummyOutput
 
 from js import repl, runtime, screen, supervisor, tool_calls, tool_errors, turn_dispatch
 from js.toolkit import generate as generate_tool
-from js.toolkit.core import ToolContext
+from js.toolkit.core import Tool, ToolContext
 from js.toolkit.registry import _registry_from_tools
 
 
@@ -149,3 +150,40 @@ def test_repeated_interrupts_while_a_turn_is_still_cancelling_reach_exit_as_when
     assert said[0] == (repl.msgs.CANCELLING, {"jobs": repl.msgs.plural(1, "turn")})
     assert messages.count(repl.msgs.CANCEL_WAITING_ON_TOOL) == 1
     assert dict(said)[repl.msgs.CANCEL_WAITING_ON_TOOL] == {"tool": "generate"}
+
+
+def test_quitting_stops_a_cancelled_turn_waiting_on_a_call_nothing_interrupts(tmp_path, monkeypatch):
+    monkeypatch.setattr(turn_dispatch, "_ABANDON", threading.Event())
+    monkeypatch.setattr(turn_dispatch, "_STRANDED", [])
+    started, release = threading.Event(), threading.Event()
+
+    def stuck(context=None) -> str:
+        started.set()
+        release.wait(30)
+        return "late"
+
+    registry = _registry_from_tools((Tool("stuck", "Blocks.", stuck, {}),))
+
+    async def drive():
+        task = asyncio.create_task(turn_dispatch.dispatch_batch(
+            [tool_calls.PendingToolCall("1", "stuck", ["{}"])],
+            runtime.Telemetry(debug_log=None), 0, False, tool_errors.ToolErrorTracker(),
+            registry, ToolContext(cwd=tmp_path), asyncio.get_running_loop(),
+        ))
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        await asyncio.sleep(0.3)
+        assert not task.done(), "a cancelled turn waits for its call to return"
+        assert turn_dispatch.abandon_stuck_calls() and not turn_dispatch.abandon_stuck_calls()
+        begun = time.monotonic()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return time.monotonic() - begun
+
+    assert asyncio.run(drive()) < 1
+    assert turn_dispatch.stranded_calls() == 1
+    release.set()
+    deadline = time.monotonic() + 5
+    while turn_dispatch.stranded_calls() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert turn_dispatch.stranded_calls() == 0

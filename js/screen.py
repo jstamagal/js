@@ -1097,7 +1097,7 @@ def build_app(
             focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
             if focused is not None:
                 # The pane's keys stand in for the bar while it has the focus.
-                return _cut_cells(focused.keys(), columns)
+                return _cut_cells(focused.keys(columns), columns)
             return ANSI(status_bar.accent_clock(status(columns)))
         except Exception:  # noqa: BLE001 — the bar must never take the screen down
             return " "
@@ -1216,13 +1216,14 @@ def build_app(
 class KeysPane:
     """A pane on the screen that takes the focus and, while it has it, puts
     its own keys on the status bar in place of the bar (`build_app`).
-    ``window`` is what takes the focus, ``keys`` the line the bar shows
-    (`msgs.PANE_KEYS`), ``shown`` whether the pane is on screen. ``asked``
+    ``window`` is what takes the focus, ``keys`` the line the bar shows on
+    a terminal so many columns wide (`msgs.PANE_KEYS`), ``shown`` whether
+    the pane is on screen. ``asked``
     is set when a sent line's handler gives the pane the focus, so the
     screen gives it again once the line is done."""
 
     window: Window
-    keys: Callable[[], str]
+    keys: Callable[[int], str]
     shown: Callable[[], bool]
     asked: bool = False
 
@@ -1231,15 +1232,28 @@ class KeysPane:
 _KEY_GLYPHS = {"up": "↑", "down": "↓", "left": "←", "right": "→", "escape": "esc"}
 
 
-def pane_keys(pane: msgs.Message, table) -> str:
-    """The status bar's line for a pane: its name, then each entry of
-    ``table`` (label, ((sequences, act), ...)) as the first key of each of
-    its bindings and the label, `↑↓ move`."""
-    keys = " · ".join(
-        "".join(" ".join(_KEY_GLYPHS.get(key, key) for key in sequences[0]) for sequences, _act in bindings)
-        + " " + label.words()
-        for label, bindings in table)
-    return msgs.PANE_KEYS.words(pane=pane.words(), keys=keys)
+# The entries at the end of a pane's key table that its keys line always
+# names: the keys that close the pane and that list all its keys.
+_PANE_KEYS_KEPT = 2
+
+
+def pane_keys(pane: msgs.Message, table, columns: int) -> str:
+    """The status bar's line for a pane on a terminal ``columns`` wide: its
+    name, then each entry of ``table`` (label, ((sequences, act), ...)) as
+    the first key of each of its bindings and the label, `↑↓ move`. The
+    last two entries (close, and the key that lists them all) are always
+    named; the others, in order, as many as fit."""
+    entries = ["".join(" ".join(_KEY_GLYPHS.get(key, key) for key in sequences[0]) for sequences, _act in bindings)
+               + " " + label.words() for label, bindings in table]
+    optional, kept = entries[:-_PANE_KEYS_KEPT], entries[-_PANE_KEYS_KEPT:]
+
+    def line(shown: list[str]) -> str:
+        return msgs.PANE_KEYS.words(pane=pane.words(), keys=" · ".join(shown))
+
+    shown = list(optional)
+    while shown and text_layout.cells(line([*shown, *kept])) > columns:
+        shown.pop()
+    return line([*shown, *kept])
 
 
 def _cut_cells(text: str, columns: int) -> str:
@@ -1321,7 +1335,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         for keys_of, act in bindings:
             for sequence in keys_of:
                 kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: act())
-    keys_pane = KeysPane(pane, lambda: pane_keys(msgs.AGENTS_PANE, table), lambda: agents.shown)
+    keys_pane = KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown)
     panes.append(keys_pane)
 
     def _toggle(event) -> None:

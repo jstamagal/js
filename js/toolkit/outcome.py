@@ -6,7 +6,8 @@ and its fold row (`js.tool_display`, `js.console`), `--json-stream`'s
 `js.toolstats`.
 
 error  The tool or the command failed. A result that says ERROR or is marked
-       `is_error`: a refused, unknown or malformed call; a `read` of a file
+       `is_error` (a command that ran is read by its exit, whatever it
+       printed): a refused, unknown or malformed call; a `read` of a file
        that is not there; a `patch` that did not apply; a `fetch` that got an
        HTTP error status (a 404 included) or timed out. A shell command whose
        exit is not 0 and not an answer, among them one killed at its deadline
@@ -78,8 +79,7 @@ def of_text(text: str, is_error: bool, *, command: bool, script: str = "", answe
     if code == 0 or text.startswith(KILLED):
         return Outcome(OK)
     if script:
-        answered = answer(script, code, len(output.encode("utf-8")),
-                          _answer_table() if answers is None else answers)
+        answered = answer(script, code, output, _answer_table() if answers is None else answers)
         if answered is not None:
             return Outcome(NO, answered[1])
     return Outcome(ERROR)
@@ -232,18 +232,35 @@ def _pipeline_answer(commands: list[tuple[list[str], bool, str]], returncode: in
     return candidate
 
 
-def answer(command: str, returncode: int, printed: int, answers: Any) -> tuple[str, str] | None:
+# What bash (failglob) and zsh (nomatch) print when a glob matches nothing
+# and the command after it never starts: "bash: line 1: no match: *.x",
+# "zsh:1: no matches found: *.x".
+_SHELL_NO_MATCH = re.compile(r"^\S*sh\b[^\n]*: no match(?:es found)?: ", re.MULTILINE)
+
+
+def _said_failure(commands: list[tuple[list[str], bool, str]], output: str) -> bool:
+    """Whether ``output`` holds a diagnostic from one of ``commands``: a line
+    opening with its name ("cat: x: No such file", "bash: line 1: printf: …")."""
+    names = {Path(words[0]).name for raw, _, _ in commands for words in (raw, _unwrapped(raw)) if words}
+    if not names:
+        return False
+    alternatives = "|".join(map(re.escape, sorted(names)))
+    said = re.compile(rf"^(?:[^:\n]*: (?:line \d+: )?)?(?:{alternatives}): ", re.MULTILINE)
+    return said.search(output) is not None
+
+
+def answer(command: str, returncode: int, output: str, answers: Any) -> tuple[str, str] | None:
     """(key, words) of the SHELL_ANSWER_EXITS entry when a simple command
-    list explains ``returncode``; ``printed`` is how many bytes of output
-    (stderr merged in) it printed."""
+    list explains ``returncode``; ``output`` is what it printed (stderr
+    merged in)."""
     if not returncode or not isinstance(answers, dict):
         return None
     commands = _simple_commands(command)
     if not commands or any(join in {"|&", "||"} for _, _, join in commands):
         return None
     # A glob can fail in the shell before the named command starts, and an
-    # earlier command can fail and say so.
-    if printed and (len(commands) > 1 or any(char in command for char in "*?[]{}~")):
+    # earlier command can fail and say so: either leaves its line in the output.
+    if _SHELL_NO_MATCH.search(output) or _said_failure(commands[:-1], output):
         return None
     if any(join == "|" for _, _, join in commands):
         return _pipeline_answer(commands, returncode, answers)

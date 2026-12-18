@@ -137,6 +137,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("CLEANUP_ARCHIVE_AGE_MAX", "float", group="runtime"),
     SettingSpec("CLEANUP_GZIP_AGE_MAX", "float", group="runtime"),
     SettingSpec("CLEANUP_TAR_AGE_MAX", "float", group="runtime"),
+    SettingSpec("BUMP_DEPS_THREADS_FILE", "str", group="runtime"),
     SettingSpec("DOTENV_WALK_UP", "bool", group="runtime"),
     SettingSpec("ENDPOINT_DEFAULT_KEY", "str", secret=True, group="providers"),
     SettingSpec("MODEL_CONTEXT_PROBE", "bool", group="runtime"),

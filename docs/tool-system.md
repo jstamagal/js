@@ -186,7 +186,9 @@ leaves only shell, `/tools session fetch:lazy` moves fetch into the catalog
 adds a tool the agent does not have, `/tools session tag:web` applies the tag's
 entries in turn. It prints what was removed, added, made lazy or taken out of the catalog, journals the
 change in the session's `tool_surface` mark as `operator: {add, lazy, remove}`
-so a resumed chat keeps it, and tells the model once at its next message.
+(with the servers of the MCP tools it adds, which a resume connects) so a
+resumed chat keeps it, `/cd` included, and tells the model once at its next
+message.
 `/tools reset` goes back to the agent's own tools.
 
 `tool_discovery` is published only when the surface has lazy tools, skills,

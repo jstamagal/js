@@ -571,7 +571,9 @@ class TurnToolSurface:
     def snapshot(self) -> dict:
         sources = set()
         if self.mcp_host is not None:
-            for name in self._mcp_loaded:
+            # The servers of the MCP tools loaded and of those the operator
+            # added: a resume connects them before it restores either.
+            for name in (*self._mcp_loaded, *self.operator_add):
                 remote = self.mcp_host.remote_tools.get(name)
                 if remote is not None:
                     sources.add(remote[0])

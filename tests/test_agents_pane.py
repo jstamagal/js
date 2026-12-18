@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
@@ -128,10 +129,31 @@ def test_while_the_pane_has_the_focus_the_status_bar_names_its_keys_and_comes_ba
         assert focused.startswith(msgs.AGENTS_PANE.words() + ": ") and "BAR" not in focused
 
 
-def test_each_key_the_status_bar_names_does_what_it_says():
+def _bar_keys(columns: int) -> list[tuple[str, str]]:
+    """The keys the status bar names while the pane has the focus, on a
+    terminal ``columns`` wide; the bar fits it whole."""
     frames: list[list[str]] = []
-    _drive(["\x17a"], agents_view.AgentsView(lambda: [_job()]), frames, columns=200)
-    named = _named_keys(frames[0][_status_row(frames[0])])
+    _drive(["\x17a"], agents_view.AgentsView(lambda: [_job()]), frames, columns=columns)
+    bar = frames[0][_status_row(frames[0])]
+    assert len(bar) <= columns and not bar.endswith("…")
+    return _named_keys(bar)
+
+
+@pytest.mark.parametrize("columns", [40, 60, 80])
+def test_the_status_bar_always_names_close_and_keys_on_a_normal_terminal(columns):
+    named = dict(_bar_keys(columns))
+    assert named["q"] == msgs.AGENTS_KEY_CLOSE.words() and named["?"] == msgs.AGENTS_KEY_HELP.words()
+    if columns == 80:
+        assert named["↑↓"] == msgs.AGENTS_KEY_MOVE.words() and named["enter"] == msgs.AGENTS_KEY_FOLD.words()
+
+
+def test_a_wide_terminal_names_every_key():
+    assert len(_bar_keys(200)) == 10
+
+
+@pytest.mark.parametrize("columns", [80, 200])
+def test_each_key_the_status_bar_names_does_what_it_says(columns):
+    named = _bar_keys(columns)
     assert dict(named)["enter"] == msgs.AGENTS_KEY_FOLD.words()
     assert dict(named)["o"] == msgs.AGENTS_KEY_WINDOW.words()
 
@@ -150,7 +172,6 @@ def test_each_key_the_status_bar_names_does_what_it_says():
             msgs.AGENTS_KEY_HELP.words(): lambda: view.help,
         }[label]()
 
-    assert len(named) == 10
     for key, label in named:
         job, opened = _job(), []
         view = agents_view.AgentsView(lambda job=job: [job], open_window=lambda worker: opened.append(worker) or True)

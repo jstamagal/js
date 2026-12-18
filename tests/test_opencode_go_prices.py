@@ -194,6 +194,39 @@ def test_an_opencode_go_login_keeps_the_list_fresh(cached):
     assert len(cached) == 1
 
 
+@pytest.fixture
+def auto_refresh_off(monkeypatch):
+    from contextvars import ContextVar
+
+    monkeypatch.setattr(model_metadata, "_policy_settings", ContextVar("test_go_policy", default=None))
+    model_metadata.bind_settings({"MODEL_CATALOG_AUTO_REFRESH": False})
+
+
+def test_with_auto_refresh_off_a_missing_list_is_still_fetched_once(cached, auto_refresh_off):
+    go.cache_path().unlink()
+    _cost("opencode-go/deepseek-v4.1-flash", "cpa", TUE_PEAK)
+    assert len(cached) == 1
+
+
+def test_with_auto_refresh_off_a_stale_list_is_kept(cached, auto_refresh_off):
+    go.write_cache(MODELS, fetched_at=0.0)
+    assert _cost("opencode-go/deepseek-v4.1-flash", "cpa", TUE_PEAK) == pytest.approx(0.30)
+    assert cached == []
+
+
+def test_a_forced_catalog_refresh_fetches_the_list_when_opencode_go_is_in_use(cached, monkeypatch):
+    logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
+    monkeypatch.setattr(model_metadata, "ensure_fresh_catalog", lambda force=False: SimpleNamespace(
+        refreshed_at=None, generated_at=None, model_count=1, provider_count=1, db_path="db"))
+    fetched = []
+    monkeypatch.setattr(go, "refresh", lambda: fetched.append(True) or 3)
+    said = []
+    monkeypatch.setattr(model_metadata.msgs, "say", lambda message, **fields: said.append((message, fields)))
+    assert model_metadata.force_refresh_model_catalog()
+    assert fetched == [True]
+    assert (model_metadata.msgs.OPENCODE_GO_PRICES_REFRESHED, {"models": 3, "path": go.cache_path()}) in said
+
+
 def test_refresh_keeps_id_canonical_id_and_cost(monkeypatch):
     payload = {"object": "list", "data": [{**MODELS[0], "name": "DeepSeek V4.1 Flash 1214", "go": {}}]}
     seen = []

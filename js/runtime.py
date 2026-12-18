@@ -659,7 +659,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
             skill_catalog=skill_catalog, pool=pool if ceiling is None else None)
         active_context.skill_catalog = skill_catalog
         surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
-                                 cwd=active_context.cwd, registry=active_registry)
+                                 registry=active_registry)
         token_state = _prepare_turn_context(active_context, cfg, request, active_registry, event_hooks, approve)
         turn_approval = active_context.tool_approval
         turn_status = active_context.turn_status

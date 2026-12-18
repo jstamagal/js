@@ -115,10 +115,10 @@ Where to create an agent:
 | you, everywhere | `~/.js/etc/agents/<name>/` |
 | everyone who installs js | `defaults/agents/<name>/` in the js repo |
 
-A project layer needs a project: the root is the nearest `.git` (a
-submodule is lifted to its superproject). Outside any repository only stock
-and home are read, unless an untracked `.isolate` marks the directory as a
-root. Scratch experiments therefore want `git init` first.
+Inside a repository the root is the nearest `.git` (a submodule is lifted
+to its superproject) and each `.js/` from it down is a layer. Outside any
+repository each `.js/` from the start directory up to, not including,
+`$HOME` is a layer; an untracked `.isolate` still borders.
 
 ## Names, `-a`, `foo:bar`
 

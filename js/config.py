@@ -501,8 +501,9 @@ def instruction_files_for(project_dir: Path, setup_names: list[str], project_nam
     Then, for each directory from the project root down to ``project_dir``:
     its `.js/` reads ``setup_names`` too, and the directory itself reads each
     ``project_names`` entry (PROJECT_INSTRUCTION_FILES), the first present
-    name of the entry. Nothing above the root is read, and outside a
-    repository only the home is. Under isolation to a project `.js/` the
+    name of the entry. Nothing above the root is read; outside a repository
+    the chain starts at the farthest `.js/` below `$HOME` (`paths.project_chain`),
+    and with none only the home is. Under isolation to a project `.js/` the
     home reads nothing."""
     found = [_paths.home() / name for name in setup_names] if _paths.uses_home(project_dir) else []
     setup = {directory.parent: directory for directory in _paths.project_dirs(project_dir)}

@@ -95,8 +95,8 @@ async def run_turn_async(cfg, system, messages, telemetry,
    - `lazy_surface(cwd, mcp_host=, disabled_skills=, skill_catalog=)`: the surface the model sees, which grows through `tool_discovery`.
 8. `SurfaceJournal(...)` is built here. Its `restore()` runs later, as the
    first statement inside the `try`, after `turn_start`: it reloads the lazy
-   surface saved under (agent, cwd) in the session file, then journals every
-   change.
+   surface saved under the agent in the session file (in any directory, so
+   it survives `/cd`), then journals every change.
 9. `_prepare_turn_context(context, cfg, request, registry, event_hooks, approve)`:
    - `context.config = replace(cfg, model=..., effort=..., max_output_tokens=..., vision_enabled=...)`: what subagents inherit
    - `turn_settings.install(context, cfg)`: the on-context TurnSetting rows

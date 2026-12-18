@@ -217,6 +217,35 @@ def test_mcp_restore_reconnects_loaded_sources_and_obeys_policy(tmp_path):
     asyncio.run(run())
 
 
+def test_an_mcp_tool_the_operator_added_comes_back_on_resume(tmp_path):
+    import asyncio
+
+    from test_mcp_runtime import FakeClient
+
+    from js.mcp.host import MCPHost
+    from js.mcp_config import MCPConfiguration, MCPServer
+    servers = (MCPServer('Alpha', 'alpha', 'stdio', command='fake'),
+               MCPServer('Unused', 'unused', 'stdio', command='fake'))
+
+    async def run():
+        host = MCPHost(MCPConfiguration(servers), client_factory=FakeClient)
+        surface = build_default_registry().select(['shell:lazy']).lazy_surface(tmp_path, mcp_host=host)
+        await surface.discover_async(source='Alpha')
+        name = next(name for name in sorted(host.remote_tools) if "denied" not in name)
+        surface.set_operator([name], [], [])
+        assert surface.resolve(name) is not None
+        state = surface.snapshot()
+        await host.close()
+        replacement = MCPHost(MCPConfiguration(servers), client_factory=FakeClient)
+        resumed = build_default_registry().select(['shell:lazy']).lazy_surface(tmp_path, mcp_host=replacement)
+        await resumed.restore(state)
+        assert resumed.resolve(name) is not None
+        assert name in {tool.name for tool in resumed.tools}
+        assert set(replacement.clients) == {'Alpha'}
+        await replacement.close()
+    asyncio.run(run())
+
+
 def test_every_request_trace_lists_published_names():
     import io
 

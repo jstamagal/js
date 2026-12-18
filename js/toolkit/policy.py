@@ -194,13 +194,23 @@ class Rule:
     def label(self) -> str:
         return " > ".join((*self.via, self.entry.text))
 
-    def matches(self, tool: Tool) -> bool:
+    def matches(self, tool: Tool, also: Iterable[str] = ()) -> bool:
+        """Whether this entry names ``tool``: by its tag, or by its name or
+        one of its aliases, or one of the names in ``also`` (the name the
+        model sees it by, for `/tools session`)."""
         if self.entry.noun == "tag":
             return INTRINSIC_TAGS[self.entry.tag](tool)
-        names = (tool.name.lower(), *(alias.lower() for alias in tool.aliases))
+        return self.matches_name(tool.name, *tool.aliases, *also)
+
+    def matches_name(self, *names: str) -> bool:
+        """Whether this entry's NAME or glob names any of ``names``, ignoring
+        case; a tag names none. The one name matcher of the tool grammar."""
+        if self.entry.noun == "tag":
+            return False
+        lowered = [name.lower() for name in names]
         if self.entry.is_glob:
-            return any(fnmatchcase(name, self.entry.noun) for name in names)
-        return self.entry.noun in names
+            return any(fnmatchcase(name, self.entry.noun) for name in lowered)
+        return self.entry.noun in lowered
 
 
 def expand(entries: Iterable[Any], config: ToolsConfig, where: str) -> tuple[Rule, ...]:

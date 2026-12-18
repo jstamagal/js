@@ -1,5 +1,5 @@
 """The tool surface a session loaded is journaled to the session file and
-restored on the next turn of the same agent in the same directory."""
+restored on the next turn of the same agent, in whatever directory."""
 
 from __future__ import annotations
 
@@ -18,11 +18,9 @@ from js.toolkit.registry import build_default_registry
 from js.turn_surface import SurfaceJournal
 
 
-@pytest.mark.parametrize("field", ["agent_id", "cwd"])
-def test_a_surface_saved_under_another_scope_is_not_restored(tmp_path, monkeypatch, field):
+def test_a_surface_saved_by_another_agent_is_not_restored(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
-    scope = {"version": 1, "agent_id": cfg.agent_id, "cwd": str(tmp_path.resolve())}
-    scope[field] = "elsewhere"
+    scope = {"version": 1, "agent_id": "elsewhere"}
     memory.append_tool_surface(cfg.session_file, {**scope, "ids": ["native:shell"], "mcp_sources": []})
     seen = []
 
@@ -37,10 +35,13 @@ def test_a_surface_saved_under_another_scope_is_not_restored(tmp_path, monkeypat
     assert seen == [["tool_discovery"]]
 
 
-def test_a_surface_saved_under_this_scope_is_restored(tmp_path, monkeypatch):
+@pytest.mark.parametrize("cwd", [None, "elsewhere"])
+def test_a_surface_saved_under_this_scope_is_restored(tmp_path, monkeypatch, cwd):
+    """A surface saved before the directory left the scope carries its
+    directory; it is restored in any other."""
     cfg = _cfg(tmp_path)
     memory.append_tool_surface(cfg.session_file, {
-        "version": 1, "agent_id": cfg.agent_id, "cwd": str(tmp_path.resolve()),
+        "version": 1, "agent_id": cfg.agent_id, **({"cwd": cwd} if cwd else {}),
         "ids": ["native:shell"], "mcp_sources": []})
     seen = []
 
@@ -73,12 +74,12 @@ class _Registry:
         return self.state
 
 
-def _journal(path, registry, tmp_path):
-    return SurfaceJournal(path, agent_id="agent", cwd=tmp_path, registry=registry)
+def _journal(path, registry, tmp_path, agent="agent"):
+    return SurfaceJournal(path, agent_id=agent, registry=registry)
 
 
 def _scope(tmp_path):
-    return {"version": 1, "agent_id": "agent", "cwd": str(tmp_path.resolve())}
+    return {"version": 1, "agent_id": "agent"}
 
 
 def test_restore_takes_the_surface_saved_under_the_same_scope(tmp_path):
@@ -101,20 +102,17 @@ def test_restore_skips_a_surface_saved_under_another_scope(tmp_path):
     assert registry.restored == []
 
 
-def test_returning_to_a_directory_restores_its_latest_surface(tmp_path):
+def test_the_latest_surface_is_restored_wherever_it_was_saved_until_a_reset(tmp_path):
     path = tmp_path / "session.jsonl"
     saved = {**_scope(tmp_path), "ids": ["native:shell"], "mcp_sources": []}
     memory.append_tool_surface(path, {**saved, "ids": ["native:read"]})
-    memory.append_tool_surface(path, saved)
-    memory.append_tool_surface(path, {**saved, "cwd": str(tmp_path / "other"),
-                                      "ids": ["native:write"]})
+    memory.append_tool_surface(path, {**saved, "cwd": str(tmp_path / "other"), "ids": ["native:write"]})
     registry = _Registry({"ids": [], "mcp_sources": []})
 
     asyncio.run(_journal(path, registry, tmp_path).restore())
 
-    assert registry.restored == [saved]
+    assert [state["ids"] for state in registry.restored] == [["native:write"]]
     memory.append_mark(path, "session_reset")
-    memory.append_tool_surface(path, {**saved, "cwd": str(tmp_path / "other")})
     registry = _Registry({"ids": [], "mcp_sources": []})
     asyncio.run(_journal(path, registry, tmp_path).restore())
     assert registry.restored == []
@@ -163,9 +161,9 @@ def test_an_unsaved_session_keeps_its_surface_in_the_process_until_a_reset(tmp_p
     [restored] = later.restored
     assert restored["ids"] == ["native:shell"]
     assert restored["operator"] == {"add": [], "lazy": ["ptyd__term_start"], "remove": []}
-    # Another directory's session is its own.
+    # Another agent's surface is its own.
     elsewhere = _Registry({"ids": [], "mcp_sources": []})
-    asyncio.run(_journal(Path(os.devnull), elsewhere, tmp_path / "other").restore())
+    asyncio.run(_journal(Path(os.devnull), elsewhere, tmp_path, agent="other").restore())
     assert elsewhere.restored == []
 
     turn_surface.forget_unsaved()

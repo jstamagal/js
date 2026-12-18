@@ -33,15 +33,21 @@ file is read.
 1. `defaults/jsrc`, shipped in the package: the built-in defaults
 2. user `jsrc` (`~/.js/jsrc`)
 3. each project `.js/` from the repository root down to the working
-   directory: its `jsrc`, then its `jsrc.local`
+   directory (outside a repository: from the farthest `.js/` below `$HOME`
+   down): its `jsrc`, then its `jsrc.local`
 4. presets (`--preset NAME`: `~/.js/jsrc.NAME`, then each project `.js/jsrc.NAME`)
 5. env vars
 6. `--extra` CLI flags (may be repeated)
 
 The repository root is the nearest directory at or above the working directory
 holding a `.git`; inside a submodule it is the superproject's. Outside any
-repository there is no project layer. A `.js/` that is the home is the global
-layer only, so a repository rooted at `$HOME` reads `~/.js` once.
+repository every `.js/` from the working directory up to, not including,
+`$HOME` is a project layer (every parent, outside `$HOME`), the nearest
+winning, and the directories from the farthest of them down are the chain
+whose `JS.md`/`AGENTS.md` are read; a directory with no `.js/` at or above it
+has no project layer. Sessions are still filed by the working directory
+there: such a directory is not a project root. A `.js/` that is the home is
+the global layer only, so a repository rooted at `$HOME` reads `~/.js` once.
 
 ### Isolation
 
@@ -534,8 +540,9 @@ blank-line separated:
   silently apply repo-shaped instructions everywhere.
 - From each directory from the repository root down to the working directory
   (PROJECT_INSTRUCTION_FILES): `JS.md`, else `AGENTS.md`; then `JS.local.md`,
-  else `AGENTS.local.md`. Nothing above the root is read, and outside a
-  repository none of these is.
+  else `AGENTS.local.md`. Nothing above the root is read. Outside a
+  repository the chain starts at the farthest directory below `$HOME`
+  holding a `.js/`, and with none no directory's files are read.
 
 The assembled system prompt is run through inline-directive expansion
 ([inline-directives.md](inline-directives.md)) before it reaches the model.
@@ -641,8 +648,11 @@ and shows them as usual, and says once at the start which pid holds the
 chat and that nothing from this run is saved to it. It works in a copy of the
 chat in a directory of its own under `~/.js/tmp/` (`read-only-*/<chat>/`):
 the record and the files that change in place are copied, the images,
-spilled results and undo copies are hard links, and logs, kernels and
-subagent chats stay behind. Its records, spilled tool results, logs and
+spilled results and undo copies are cloned (copy-on-write where the
+filesystem can, a full copy elsewhere; never hard links, so nothing the run
+does in its copy changes the held chat), and logs, kernels and subagent chats
+stay behind. The run reads the held chat under shared locks only, so it never
+keeps you from `js --session` on that chat. Its records, spilled tool results, logs and
 subagents go there and are swept with the rest of `tmp/`. It prints no
 Continue line and no resume command, and reports no session id under
 `--json`. `--no-save` on a held chat reads it and writes nothing, as anywhere.
@@ -1011,15 +1021,22 @@ and the other env names do.
 
 ## Scheduling
 
-Nothing is scheduled by default. `js schedule` sets up a daily job for the
+Nothing is scheduled by default. `js schedule` sets up a job for the
 current user when asked for one by name:
 
 ```
 js schedule                      list what js has scheduled here and when each next runs
 js schedule rotate [--at HH:MM]  run `js rotate` every day (default 05:00)
 js schedule cleanup --allow-unattended-cleanup [--at HH:MM]
+js schedule bump-deps [--at HH:MM]  run `js bump-deps` on the 1st of every month (default 03:00)
 js schedule --remove JOB         remove it; removing what is not there is not an error
 ```
+
+`js bump-deps` bumps js's own dependencies and lands them only when
+`just lint` and the offline suite pass; a failure lands nothing and appends a
+dated line to `BUMP_DEPS_THREADS_FILE`. It is in the
+[user guide](user-guide.md). Scheduling it needs js to run from a git checkout
+(`just install`).
 
 The job goes to the first backend that works on the machine: a systemd user
 manager (`systemctl --user`), then the user's crontab. A job already
@@ -1029,13 +1046,16 @@ hand and exits 1.
 
 The job runs js by absolute path: the launcher `just install` writes to
 `~/.local/bin/js`, else the `js` on PATH. Its PATH holds that launcher's
-directory and the directory of `uv`, which the launcher starts. A home other
+directory and the directory of `uv`, which the launcher starts; bump-deps,
+which builds and tests js, also gets the PATH `js schedule bump-deps` was run
+with, less any virtualenv's `bin`. A home other
 than the default one (`--home DIR`, `JS_HOME`) is passed as `--home DIR`
 and has a job of its own beside the default home's.
 
 - systemd: `js-<job>.service` and `js-<job>.timer` in
   `~/.config/systemd/user/` (`$XDG_CONFIG_HOME/systemd/user/`), and
-  `js-<job>-<hash>` for another home. The timer is `Persistent=true`, so a
+  `js-<job>-<hash>` for another home. The bump-deps timer fires on the 1st of the
+  month, the others every day. The timer is `Persistent=true`, so a
   machine that was off runs the job when it comes back; the service runs at
   `Nice=10` with idle IO priority. Output goes to the journal:
   `journalctl --user -u js-rotate`. A `js-rotate` pair already in that
@@ -1048,7 +1068,9 @@ and has a job of its own beside the default home's.
 What is installed comes from `defaults/schedule/service`, `timer` and `cron`,
 found through the setup layers, so `~/.js/etc/schedule/service` (and `timer`,
 `cron`) replaces the stock file. They are `${NAME}` templates with `JOB`,
-`COMMAND`, `PATH`, `AT`, `HOUR`, `MINUTE` and `LOG`. The unit names, the
+`COMMAND`, `PATH`, `AT`, `HOUR`, `MINUTE`, `DAY` (`*` every day, `1` for
+bump-deps), `EVERY` (`every day`, `on the 1st of every month`) and `LOG`. A
+home `timer` or `cron` without `${DAY}` runs bump-deps on the days it names. The unit names, the
 service's first line naming the home and the cron tag are added by js, so an
 edited template is still found and removed.
 

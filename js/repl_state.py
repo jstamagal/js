@@ -280,10 +280,11 @@ def sync_provider_from_live_settings(state: ReplState, changed_keys: list[str]) 
     state.has_unscoped_api_key = bool(api_key) and not (provider_id or base_url or state.route_overrides)
 
 
-def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> None:
-    """Rebuild the live registry. The agent load already printed the
-    unmatched-entry notices; a tools.yaml that no longer resolves keeps the
-    current registry and prints one line."""
+def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> Exception | None:
+    """Rebuild the live registry; the error when it could not be rebuilt.
+    The agent load already printed the unmatched-entry notices; a tools.yaml
+    that no longer resolves, or a tool description that cannot be read,
+    keeps the current registry and prints one line."""
     selectors = state.tool_selectors
     aliases = state.prompt_spec.tool_aliases if state.prompt_spec is not None else {}
     starts = state.prompt_spec.subagents if state.prompt_spec is not None else None
@@ -291,8 +292,10 @@ def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> None
         state.tool_registry = run_assembly.registry_for(state.config_for_turn(cfg)).select(
             selectors, warn=False, tool_aliases=aliases, subagents=starts,
         )
-    except tool_policy.ToolPolicyError as exc:
+    except (tool_policy.ToolPolicyError, ValueError, OSError) as exc:
         msgs.say(msgs.TOOL_SURFACE_KEPT, error=exc)
+        return exc
+    return None
 
 
 def apply_saved_login_to_state(state: ReplState, provider_name: str) -> bool:

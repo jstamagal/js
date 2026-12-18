@@ -11,7 +11,7 @@ import json
 import threading
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -462,6 +462,28 @@ def _dispatch_tool_calls(
     ]
 
 
+# Set when the operator quits while a cancelled turn still waits on a sync
+# tool call that nothing can interrupt: the turn stops waiting, and the call
+# is left on its worker thread (`stranded_calls`) for the process exit to end.
+_ABANDON = threading.Event()
+_STRANDED: list[Future] = []
+
+
+def abandon_stuck_calls() -> bool:
+    """Stop every cancelled turn waiting on its sync tool calls; false when
+    that was done already. For quitting only: the calls go on running with
+    no turn to take their results."""
+    if _ABANDON.is_set():
+        return False
+    _ABANDON.set()
+    return True
+
+
+def stranded_calls() -> int:
+    """How many tool calls a turn stopped waiting on are still running."""
+    return sum(not future.done() for future in _STRANDED)
+
+
 def _interrupt_inflight(tool_context: ToolContext) -> None:
     """Stop the external process a cancelled turn's tool call is blocked on.
 
@@ -525,30 +547,39 @@ async def dispatch_batch(
         # The calls run in a copy of the turn's context, as asyncio.to_thread
         # runs a function: what they print lands in the turn's window
         # (`screen.writing_to`).
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-runtime-leaf") as executor:
-            future = loop.run_in_executor(
-                executor, contextvars.copy_context().run, _dispatch_tool_calls, calls, telemetry, cap_bytes,
-                trace, error_tracker, registry, tool_context, progress, concurrent,
-            )
-            try:
-                await asyncio.shield(future)
-            except asyncio.CancelledError:
-                progress.stopped.set()
-                _interrupt_inflight(tool_context)
-                while not future.done():
-                    try:
-                        await asyncio.wait_for(asyncio.shield(future), 0.05)
-                    except TimeoutError:
-                        # A shell command or HTTP request started just before
-                        # the cancel registers as stoppable only once its call
-                        # is under way; signal again until it returns.
-                        shell.interrupt_inflight(tool_context)
-                        generate.interrupt_inflight(tool_context)
-                        web_search.interrupt_inflight(tool_context)
-                    except asyncio.CancelledError:
-                        continue
-                future.result()
-                raise
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-runtime-leaf")
+        running = executor.submit(
+            contextvars.copy_context().run, _dispatch_tool_calls, calls, telemetry, cap_bytes,
+            trace, error_tracker, registry, tool_context, progress, concurrent,
+        )
+        future = asyncio.wrap_future(running, loop=loop)
+        abandoned = False
+        try:
+            await asyncio.shield(future)
+        except asyncio.CancelledError:
+            progress.stopped.set()
+            _interrupt_inflight(tool_context)
+            while not future.done():
+                if _ABANDON.is_set():
+                    # The operator quit: the call is left running.
+                    abandoned = True
+                    _STRANDED.append(running)
+                    raise
+                try:
+                    await asyncio.wait_for(asyncio.shield(future), 0.05)
+                except TimeoutError:
+                    # A shell command or HTTP request started just before
+                    # the cancel registers as stoppable only once its call
+                    # is under way; signal again until it returns.
+                    shell.interrupt_inflight(tool_context)
+                    generate.interrupt_inflight(tool_context)
+                    web_search.interrupt_inflight(tool_context)
+                except asyncio.CancelledError:
+                    continue
+            future.result()
+            raise
+        finally:
+            executor.shutdown(wait=not abandoned)
 
     async def async_call(i: int) -> None:
         if progress.stopped.is_set():

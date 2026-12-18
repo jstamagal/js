@@ -492,11 +492,15 @@ endpoint answers a request without it with 400 `MissingSessionID`.
 Both endpoints advertise their live catalog through the API. js does not apply a
 client-side allow-list. The model listing uses saved cached models when available,
 and the live endpoint on a cache miss. Use `js --models-edit PROVIDER` to update
-a saved catalog:
+a saved catalog. A word naming a provider brings it into the listing, and every
+word must appear in a line, so `^opencode-go/` keeps only opencode-go's models
+(a bare `opencode-go` also matches `opencode-go-anthropic/...`):
 
 ```bash
-python -m js --list-models opencode-go --json
+js --list-models ^opencode-go/ --json
 # {"models": ["opencode-go/model-name", ...]}
+js --list-models ^opencode-go/ '<1.00'
+# opencode-go's models whose blended price is under $1 per million tokens
 ```
 
 There is no model gate: a model id is passed straight through to the provider,
@@ -516,10 +520,15 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   boolean. With `PARANOID_MODE on`, API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
-- `python -m js --list-models <provider> --json` — the model list for a
-  provider, using qualified provider/model ids and cached models when available.
-  Omit the provider to list all saved providers plus the active provider.
-  Text and JSON listings use the same selection.
+- `python -m js --list-models [TERM...] --json` — `{"models": [...]}`, one
+  `provider/model` id per model (the exact `--model` value) of every saved
+  login and the active provider, cached models when available, else the live
+  list. TERM words narrow it: each kept line contains every word, ignoring
+  case; `^word` anchors a word to the line's start; `*`, `?` and `[...]` glob;
+  a word naming a provider brings that provider in; `<1.00`, `<=`, `>`, `>=`
+  keep models by blended price, (3 x input + output) / 4 dollars per million
+  tokens, and an unpriced model drops out. A search that matches nothing exits
+  1. Text and JSON listings use the same selection.
 
 ## Tool Name Aliases
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import atexit
 import contextlib
 import contextvars
 import copy
@@ -88,6 +89,7 @@ from . import (
     swarm,
     tool_display,
     transcript as transcript_mod,
+    turn_dispatch,
     turn_settings,
     usage as usage_mod,
     usage_display,
@@ -772,6 +774,17 @@ def _interrupt_turn_and_queue(sup, drop_pending) -> bool:
     return bool(cancelled or flushed)
 
 
+def _quit_without_waiting() -> None:
+    """Quit without waiting for a cancelled turn's tool call to return
+    (`turn_dispatch.abandon_stuck_calls`), saying so the first time."""
+    if turn_dispatch.abandon_stuck_calls():
+        tool = runtime.T.STOCK_CONTEXT.turn_status.tool
+        if tool:
+            msgs.say(msgs.QUIT_NOT_WAITING_ON_TOOL, tool=tool)
+        else:
+            msgs.say(msgs.QUIT_NOT_WAITING)
+
+
 def _echoes(line: str, state: ReplState) -> bool:
     """Whether a typed line shows in the scrollback: not when dispatch
     (`repl_commands.handle_command`) takes it as a command, a command or alias from the
@@ -1217,7 +1230,11 @@ class Repl:
         def close() -> asyncio.Future:
             # exit and EOF cancel a running turn as ^C does. The screen closes
             # once it has ended, so everything the turn prints lands in the
-            # scrollback.
+            # scrollback. A turn already told to stop that still runs waits
+            # on a tool call nothing can interrupt: quitting stops waiting
+            # for it, and the process exit ends the call.
+            if any(job.task.cancelling() for job in sup.jobs("turn") if not job.task.done()):
+                _quit_without_waiting()
             if not closing:
                 closing.append(asyncio.ensure_future(close_screen()))
             return closing[0]
@@ -1492,4 +1509,16 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         transcript_stack.close()
     print_exit_summary(cfg, state, explicit_endpoint=sources.explicit_endpoint)
     _queue_switch(state)
+    if turn_dispatch.stranded_calls() and not pending_switch:
+        _exit_leaving_stranded_calls()
     return 0
+
+
+def _exit_leaving_stranded_calls() -> None:
+    """End the process now. A tool call the operator quit on still runs on
+    its worker thread, and a normal exit joins that thread: it would wait for
+    the call forever. The exit handlers run first, as on a normal exit."""
+    atexit._run_exitfuncs()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)

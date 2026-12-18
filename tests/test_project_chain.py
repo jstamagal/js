@@ -1,5 +1,7 @@
 """The project chain: the repository root found from `.git`, each `.js/` from
-the root down to the working directory layered over the home, nearest wins."""
+the root down to the working directory layered over the home, nearest wins.
+Outside a repository, each `.js/` from the working directory up to, not
+including, $HOME."""
 from __future__ import annotations
 
 import subprocess
@@ -34,12 +36,37 @@ def mono(tmp_path):
 
 # -- root and chain ---------------------------------------------------------
 
-def test_no_repository_means_no_project_layer(tmp_path):
-    work = tmp_path / "loose"
+def test_outside_a_repository_every_js_up_to_home_is_a_layer(tmp_path):
+    # The suite's HOME is tmp_path: ~/.js is the home, never a project layer.
+    (tmp_path / ".js").mkdir(exist_ok=True)
+    project = tmp_path / "reel" / "project"
+    work = project / "shots" / "one"
+    (project / ".js").mkdir(parents=True)
     (work / ".js").mkdir(parents=True)
+    _write(project / ".js" / "jsrc", "set BANNER project\nset EFFORT high\n")
+    _write(work / ".js" / "jsrc", "set BANNER work\n")
     assert paths.project_root(work) is None
-    assert paths.project_chain(work) == ()
-    assert paths.project_dirs(work) == ()
+    assert paths.project_chain(work) == (project, project / "shots", work)
+    assert paths.project_dirs(work) == (project / ".js", work / ".js")
+    assert paths.project_dirs(project) == (project / ".js",)
+    values = run_settings(work)
+    assert settings.knob(values, "BANNER") == "work" and settings.knob(values, "EFFORT") == "high"
+
+
+def test_outside_a_repository_a_directory_with_no_js_above_it_has_no_layer(tmp_path):
+    work = tmp_path / "loose"
+    work.mkdir()
+    assert paths.project_chain(work) == () and paths.project_dirs(work) == ()
+
+
+def test_outside_a_repository_an_isolate_marker_is_still_a_border(tmp_path):
+    outer = tmp_path / "outer"
+    inner = outer / "inner"
+    (outer / ".js").mkdir(parents=True)
+    (inner / ".js").mkdir(parents=True)
+    _write(inner / ".isolate", "")
+    assert paths.project_dirs(inner / "deeper") == (inner / ".js",)
+    assert not paths.uses_home(inner)
 
 
 def test_chain_runs_from_the_root_down_to_the_working_directory(mono):
@@ -223,11 +250,22 @@ def test_instructions_are_read_from_each_js_dir(mono):
     assert found == (home_md, package_md)
 
 
-def test_no_repository_reads_only_the_home_instructions(tmp_path):
+def test_no_repository_and_no_js_reads_only_the_home_instructions(tmp_path):
     work = tmp_path / "loose"
     _write(work / "AGENTS.md", "loose\n")
     home_md = _write(paths.home() / "JS.md", "home\n")
     assert instruction_files_for(work, ["JS.md"], [["JS.md", "AGENTS.md"]]) == (home_md,)
+
+
+def test_no_repository_reads_instructions_from_the_topmost_js_down(tmp_path):
+    above = _write(tmp_path / "AGENTS.md", "above every .js\n")
+    project = tmp_path / "reel"
+    work = project / "shot"
+    setup_md = _write(project / ".js" / "JS.md", "project setup\n")
+    project_md = _write(project / "AGENTS.md", "project\n")
+    work_md = _write(work / "AGENTS.md", "shot\n")
+    found = instruction_files_for(work, ["JS.md"], [["JS.md", "AGENTS.md"]])
+    assert found == (setup_md, project_md, work_md) and above not in found
 
 
 # -- skills, commands, toolbox, tools.yaml ----------------------------------

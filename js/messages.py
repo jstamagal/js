@@ -443,6 +443,8 @@ LOGIN_UNKNOWN_PROVIDER = Message(
 LOGIN_SAVED = Message("Login saved and active: {provider}")
 CATALOG_REFRESH_FAILED = Message("Model catalog not refreshed: {error}")
 CATALOG_REFRESHED = Message("models.dev catalog refreshed at {stamp}: {providers} providers, {models} models. {path}")
+OPENCODE_GO_PRICES_REFRESHED = Message("opencode-go price list refreshed: {models} models. {path}")
+OPENCODE_GO_PRICES_FAILED = Message("opencode-go price list not refreshed: {error}")
 
 # --- Commands ----------------------------------------------------------------
 
@@ -530,7 +532,7 @@ AGENTS_FIELD_WINDOW = Message("window", banner=False)
 AGENTS_TOOLS = Message("{n} calls, latest {names}", banner=False)
 AGENTS_BELOW = Message("{n} subagents of its own", banner=False)
 AGENTS_INBOX = Message("{n} messages waiting for its next model call", banner=False)
-AGENTS_LATEST_MORE = Message("… {n} more lines; o shows its window", banner=False)
+AGENTS_LATEST_MORE = Message("… {n} more lines", banner=False)
 AGENTS_WINDOW_OPEN = Message("{number}; o shows it", banner=False)
 AGENTS_WINDOW_CLOSED = Message("closed; /window reopen {handle} opens it again", banner=False)
 AGENTS_HELP = Message(
@@ -705,9 +707,21 @@ WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, 
 CANCELLING = Message("Cancelling {jobs}")
 CANCEL_WAITING = Message("Still cancelling the turn.")
 CANCEL_WAITING_ON_TOOL = Message("Still cancelling the turn: waiting for {tool} to return.")
+QUIT_NOT_WAITING = Message("Quitting without waiting for the turn to end.")
+QUIT_NOT_WAITING_ON_TOOL = Message("Quitting without waiting for {tool} to return.")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
 SKILL_IS_A_TURN = Message("skill {name}: a skill goes to the model as a turn, so only the input line runs it; type /skill {name} there.")
-HELP_HEADING = Message("Commands:", banner=False)
+HELP_GROUP_LINE = Message("{text}", banner=False)
+HELP_GROUP_SETTINGS = Message("Settings, aliases and scripts:")
+HELP_GROUP_MODEL = Message("Model and provider:")
+HELP_GROUP_CHAT = Message("This chat:")
+HELP_GROUP_AGENT = Message("Agent, tools and skills:")
+HELP_GROUP_JOBS = Message("Subagents, jobs and windows:")
+HELP_GROUP_FILES = Message("Directories and shell:")
+HELP_GROUP_OTHER = Message("Other commands:")
+HELP_GROUP_ALIASES = Message("Your aliases:")
+HELP_GROUP_COMMAND_FILES = Message("Command files:")
+HELP_GROUP_PROMPT = Message("At the prompt:")
 HELP_ROW = Message("  {usage} {doc}", banner=False)
 HELP_SETTING = Message("{key}", banner=False)
 HELP_SETTING_LINE = Message("    {text}", banner=False)
@@ -848,7 +862,8 @@ CMD_SAVE = Message("Write what you changed this session (settings, model, /fset,
                    "saved login instead.")
 CMD_LOAD = Message("Run each line of a file as a command, its $NAMEs expanded; # starts a comment line. The "
                    "first failing line stops the file. A relative path starts where js started, or in a "
-                   "loaded file at that file's directory. /source is the same command.")
+                   "loaded file at that file's directory.")
+CMD_SOURCE = Message("The same as /load.")
 CMD_ON = Message("Bare, list the handlers. /on EVENT command runs the command each time EVENT fires "
                  "(turn_start, tool_call, session_end and the rest; Tab completes them), its $NAMEs expanded "
                  "as it runs. Under tool_call, /exec can refuse or rewrite the call.")
@@ -917,7 +932,7 @@ CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the 
                       "words give the summary a focus. /compact up to here compacts even when it saves "
                       "little. The session log keeps every message.")
 CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
-CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now.")
+CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now, and opencode-go's price list when you have an opencode-go login.")
 CMD_QUIT = Message("Quit. A note after it reaches the model when this session is resumed.")
 CMD_CD = Message(
     "Print the working directory, or change it; the model is told with your next message. Under -C, only "
@@ -1008,7 +1023,9 @@ COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=F
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
-COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day on this machine.", banner=False)
+COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day, or js bump-deps every month, on this machine.",
+                           banner=False)
+COMMAND_BUMP_DEPS = Message("Bump js's dependencies in a worktree; land them when lint and tests pass.", banner=False)
 COMMAND_EXPAND = Message("Print a prompt file, or an agent's whole prompt, expanded as a run sends it.", banner=False)
 COMMAND_DEMO = Message("Print one of everything js draws, in the theme and settings in force.", banner=False)
 COMMAND_BOARD = Message("Follow the agent board: what subagents and swarm agents post while they work.", banner=False)
@@ -1048,6 +1065,8 @@ SHORT_HELP = Message(
     '  js --list-sessions --json            Inspect saved sessions.\n'
     '  js --list-agents                     List agents: what each is for, and whether it works.\n'
     '  js --list-models                     List runnable provider/model names.\n'
+    '  js --list-models qwen \'<1.00\'        Narrow by words and by blended price:\n'
+    '                                       3 x input + output, over 4, $ per million tokens.\n'
     '  js --login                           Sign in to a provider.\n'
     '  js --verify                          Check agents and tool configuration.\n'
     '  js expand --agent NAME --trace       Show the prompt a run sends, each directive\n'
@@ -1222,7 +1241,7 @@ OPT_LIST_MODELS = Message(
     "TERM words narrow it: each line kept contains every word, case-insensitive; ^word matches the "
     "line's start; * and ? glob. A provider name lists that provider's models. "
     "'<1.00', '<=', '>', '>=' keep models by blended price: 3 x input + output, over 4, per million tokens.")
-OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now.")
+OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now, and opencode-go's price list when you have an opencode-go login.")
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
@@ -1724,11 +1743,11 @@ ROTATE_OPT_RESTORE = Message("Put rotated files back: every one, or SESSION's re
 ROTATE_OPT_DRY_RUN = Message("List what would move and the bytes, and change nothing.")
 ROTATE_RESTORE_WITH_AGE = Message("--restore takes a session, not an age: {age}")
 SCHEDULE_DESCRIPTION = Message(
-    "Run js rotate or js cleanup every day for this user, on the systemd user manager, "
-    "else in the crontab. With no JOB, list what js has scheduled here and when each next runs. "
-    "Nothing is scheduled unless asked for here.")
-SCHEDULE_JOB = Message("rotate or cleanup.")
-SCHEDULE_AT = Message("Time of day the job runs, 24-hour (default {at}).")
+    "Run js rotate or js cleanup every day, or js bump-deps on the 1st of every month, for this user, "
+    "on the systemd user manager, else in the crontab. With no JOB, list what js has scheduled here "
+    "and when each next runs. Nothing is scheduled unless asked for here.")
+SCHEDULE_JOB = Message("rotate, cleanup or bump-deps.")
+SCHEDULE_AT = Message("Time of day the job runs, 24-hour (default {at}; bump-deps {bump_at}).")
 SCHEDULE_REMOVE = Message("Remove JOB's schedule. Removing one that is not there is not an error.")
 SCHEDULE_CLEANUP_WARNING = Message(
     "js cleanup runs with nobody watching, and it deletes and archives files in the directories "
@@ -1742,14 +1761,72 @@ SCHEDULE_TEMPLATE_EMPTY = Message("Schedule template is empty: {path}")
 SCHEDULE_TEMPLATE_BAD = Message("Schedule template {path}: {error}")
 SCHEDULE_COMMAND_FAILED = Message("{command} failed: {error}")
 SCHEDULE_NO_BACKEND = Message("No systemd user manager and no crontab here. Add this line to whatever runs your daily jobs:")
-SCHEDULE_DONE_SYSTEMD = Message("js {job} runs every day at {at}: systemd timer {unit}, output in the journal (journalctl --user -u {unit}). Timer directory: {directory}")
-SCHEDULE_DONE_CRON = Message("js {job} runs every day at {at}: a line in your crontab. Output goes to: {log}")
+SCHEDULE_DONE_SYSTEMD = Message("js {job} runs {every} at {at}: systemd timer {unit}, output in the journal (journalctl --user -u {service}). Timer directory: {directory}")
+SCHEDULE_DONE_CRON = Message("js {job} runs {every} at {at}: a line in your crontab. Output goes to: {log}")
 SCHEDULE_REMOVED = Message("js {job} is no longer scheduled.")
 SCHEDULE_NOT_SCHEDULED = Message("js {job} was not scheduled.")
-SCHEDULE_REMOVE_NEEDS_JOB = Message("--remove needs a JOB: rotate or cleanup.")
+SCHEDULE_REMOVE_NEEDS_JOB = Message("--remove needs a JOB: rotate, cleanup or bump-deps.")
 SCHEDULE_NOTHING = Message("Nothing is scheduled by js here.")
-SCHEDULE_ROW = Message("{job:<8} {backend:<8} next {next}  home {home}", banner=False)
+SCHEDULE_ROW = Message("{job:<9} {backend:<8} next {next}  home {home}", banner=False)
 SCHEDULE_NEXT_UNKNOWN = Message("unknown")
+SCHEDULE_DAILY = Message("every day", banner=False)
+SCHEDULE_MONTHLY = Message("on the 1st of every month", banner=False)
+SCHEDULE_NO_CHECKOUT = Message("Not scheduled: {error}")
+# `js bump-deps`.
+BUMP_DESCRIPTION = Message(
+    "Bump the dependencies of the js checkout js runs from, in a fresh worktree of its main: uv lock "
+    "--upgrade, declared floors follow the lock, js's patch version up one, uv lock, then just lint "
+    "and just test. All green: commit, fast-forward main, push, just install, remove the worktree. "
+    "Anything failing lands nothing and appends one dated line saying what failed to "
+    "BUMP_DEPS_THREADS_FILE. A second run while one is going does nothing.")
+BUMP_OPT_REPO = Message("The checkout to bump; the one this js runs from by default.")
+BUMP_OPT_DRY_RUN = Message("Bump, lint, test and commit in the worktree, then stop: main is not touched.")
+BUMP_RUNNING = Message("$ {command}   (in {directory})")
+BUMP_NO_OUTPUT = Message("no output")
+BUMP_STEP_FAILED = Message("{step} failed: {error}")
+BUMP_NO_VERSION = Message("pyproject.toml has {count} lines of the form version = \"X.Y.Z\", not one")
+BUMP_CHANGE = Message("{name} {old} → {new}", banner=False)
+BUMP_CHANGE_ADDED = Message("{name} {new} (new)", banner=False)
+BUMP_CHANGE_DROPPED = Message("{name} {old} (dropped)", banner=False)
+BUMP_MORE = Message(" and {count} more", banner=False)
+BUMP_TRACING_MAIN = Message("Tracing the failure: does it happen on main's own lock?")
+BUMP_TRACING = Message("Tracing the failure: {change} alone")
+BUMP_ON_MAIN = Message("on main without the bump too", banner=False)
+BUMP_WITH = Message("with {packages}", banner=False)
+BUMP_TOGETHER = Message("with the upgrades together but with no one alone ({packages})", banner=False)
+BUMP_LINT_FAILS = Message("just lint fails {culprits}: {findings}", banner=False)
+BUMP_TESTS_FAIL = Message("tests fail {culprits}: {tests}", banner=False)
+BUMP_LOG_HINT = Message(" Log: journalctl --user -u {unit}", banner=False)
+BUMP_NOT_A_CHECKOUT = Message("{path} is not the top of a git checkout")
+BUMP_LINKED_WORKTREE = Message("{path} is a linked worktree; bump the main checkout (--repo DIR)")
+BUMP_ALREADY_RUNNING = Message("A dependency bump of {repo} is already running (pid {pid}); this one does nothing.")
+BUMP_LEFTOVER = Message("Removing the worktree an earlier bump left behind: {path}")
+BUMP_NO_UPSTREAM = Message("main in {repo} has no remote to push to (git config branch.main.remote)")
+BUMP_NOT_ON_MAIN = Message("{repo} does not have main checked out")
+BUMP_DIRTY = Message("{repo} has uncommitted changes to {files}")
+BUMP_PUSH_FAILED = Message("git push {remote} main failed, so main is back at {base}: {error}")
+BUMP_WORKTREE = Message("Bumping in {tree}, off main at {base}.")
+BUMP_NOTHING = Message("Nothing to bump: every locked package is already the newest pyproject.toml allows.")
+BUMP_MOVED = Message("  {change}", banner=False)
+BUMP_COMMIT_SUBJECT = Message("Bump dependencies", banner=False)
+BUMP_COMMIT_BODY = Message("uv lock --upgrade, by js bump-deps: {changes}. {floors} Version {version}. "
+                           "just lint and the offline suite pass.", banner=False)
+BUMP_COMMIT_FLOORS = Message("Declared floors follow the lock: {floors}.", banner=False)
+BUMP_COMMIT_NO_FLOORS = Message("No declared floor moved.", banner=False)
+BUMP_DRY_PASSED = Message("Dry run: {commit} (version {version}) passes just lint and just test; main is left as it is.")
+BUMP_LANDED = Message("Landed {commit} on main and pushed it: version {version}.")
+BUMP_INSTALL_SKIPPED = Message("Not running just install: the js launcher does not run {repo}.")
+BUMP_INSTALL_FAILED = Message("landed {commit} on main and pushed it, but just install failed: {error}", banner=False)
+BUMP_REMOVED = Message("Removed the worktree {tree} and its branch {branch}.")
+BUMP_MISSING_PROGRAM = Message("{program} is not on PATH")
+BUMP_MAIN_MOVED = Message("main moved while the bump was tested; starting over from the new main.")
+BUMP_MAIN_KEPT_MOVING = Message("main moved during each of {count} runs", banner=False)
+BUMP_FAILED = Message("The dependency bump failed, nothing landed: {what}")
+BUMP_LANDED_BUT = Message("The dependency bump {what}")
+BUMP_THREAD_FAILED = Message("- {date} monthly dependency bump failed, nothing landed: {what}.{log}", banner=False)
+BUMP_THREAD_LANDED = Message("- {date} monthly dependency bump {what}.{log}", banner=False)
+BUMP_THREAD_WRITTEN = Message("Said so in {path}.")
+BUMP_THREAD_UNWRITTEN = Message("Could not append the failure to {path}: {error}")
 SESSION_BRANCH_NO_MESSAGE = Message("{path} has no message {message}")
 SESSION_RECORDS_SKIPPED = Message(
     "{path}: skipped {records} from an incompatible schema version. No migration to {version} yet. "
@@ -1992,6 +2069,7 @@ TOOLS_EDIT_ONE = Message("/tools edit takes one tool; {name} matches {count}.")
 TOOLS_NO_DESCRIPTION_FILE = Message("{name} has no description file to edit.")
 TOOLS_EDIT_NO_HOME = Message("This run reads no home directory, so an edited description would not be read.")
 TOOLS_DESCRIPTION_EDITED = Message("{name}: description from {path}, from the next model call.")
+TOOLS_DESCRIPTION_REJECTED = Message("{name}: the edit is not usable ({error}), so the description from before it stays. The edit is saved as {path}.")
 
 # --- Status bar --------------------------------------------------------------
 

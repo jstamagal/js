@@ -1257,6 +1257,9 @@
 #set CLEANUP_GZIP_AGE_MAX 5184000
 #set CLEANUP_TAR_AGE_MAX 7776000
 
+# The file `js bump-deps` appends one dated line to when a dependency bump fails.
+#set BUMP_DEPS_THREADS_FILE ~/threads.md
+
 # API key saved for a local server that needs none.
 #set LOCAL_API_KEY_PLACEHOLDER x
 

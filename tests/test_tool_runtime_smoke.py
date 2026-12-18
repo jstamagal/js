@@ -250,9 +250,13 @@ def test_patch_refuses_a_match_outside_the_ranges_actually_read(tmp_path):
 def test_patch_accepts_target_covered_by_union_of_ranged_reads(tmp_path):
     target = tmp_path / "pieces.txt"
     target.write_text("one\ntwo\nthree\nfour\nfive\nsix\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
     fs.fs_read("pieces.txt", start_line=1, end_line=2, context=context)
     fs.fs_read("pieces.txt", start_line=4, end_line=5, context=context)
+
+    # The guard is on: line 3, between the two reads, is still refused.
+    gap = patch.patch(file_path="pieces.txt", old_string="three", new_string="THREE", context=context)
+    assert gap == "ERROR: You must read the target line (3) before attempting to edit it."
 
     result = patch.patch(
         file_path="pieces.txt",
@@ -1409,7 +1413,11 @@ def test_batch_result_cap_is_a_noop_under_budget_and_when_disabled():
 def test_patch_exact_long_match_needs_no_prior_read(tmp_path):
     target = tmp_path / "unread_long.txt"
     target.write_text("def compute_total(items):\n    return sum(items)\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, file_require_read=True)
+
+    # The guard is on: a short exact match of the same unread file is refused.
+    short = patch.patch(file_path="unread_long.txt", old_string="sum", new_string="total", context=context)
+    assert short.startswith("ERROR") and "has not been read" in short
 
     result = patch.patch(
         file_path="unread_long.txt",

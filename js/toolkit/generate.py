@@ -170,7 +170,11 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         p, allowed = generate_cli.parser()
         p.on_error = _refuse
         a = generate_cli.read_args(argv(args, context), (p, allowed))
-        a.base, a.say = context.resolve_path(".", write=True), lambda _line: None
+        # Each output is checked as it is named (`a.writable`), not the
+        # directory: under -C a directory holding a read-only `.js/` may not
+        # be changed as a whole, and a file beside it may be written.
+        a.base, a.say = context.resolve_path("."), lambda _line: None
+        a.writable = lambda path: context.resolve_path(path, write=True)
         values = getattr(context.config, "settings", None) or config.run_settings(context.cwd)
         with _RUNNING_LOCK:
             _RUNNING.setdefault(key, []).append(a.network)

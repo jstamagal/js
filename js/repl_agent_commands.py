@@ -30,7 +30,12 @@ from . import (
 from .config import Config
 from .repl_state import Command, ReplState
 from .toolkit import discovery, policy as tool_policy
-from .toolkit.registry import ToolRegistry, TurnToolSurface, reload_descriptions
+from .toolkit.registry import (
+    ToolRegistry,
+    TurnToolSurface,
+    build_default_registry,
+    reload_descriptions,
+)
 from .turn_surface import SurfaceJournal
 
 
@@ -82,7 +87,7 @@ def _surface_now(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, Surfac
     pool = full.runnable(context, turn_cfg.model)[0]
     surface = base.runnable(context, turn_cfg.model)[0].lazy_surface(
         context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled, pool=lambda: pool)
-    journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, cwd=context.cwd, registry=surface)
+    journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, registry=surface)
     surface.restore_known(journal.saved)
     return surface, journal, full
 
@@ -146,15 +151,14 @@ def _matches(pattern: str, known: list[str], surface: TurnToolSurface) -> list[s
 
 def _entry_names(rule: tool_policy.Rule, known: list[str], surface: TurnToolSurface,
                  full: ToolRegistry) -> list[str]:
-    """The known tools one expanded entry names: its NAME or glob, ignoring
-    case, over each tool's name and the name the model sees; for an
-    intrinsic tag, the tools that carry it; for `mcp` or an MCP server's
+    """The known tools one expanded entry names, matched as the agent's tool
+    policy matches them (`Rule.matches`): its NAME or glob, ignoring case,
+    over each tool's name and aliases and also the name the model sees; for
+    an intrinsic tag, the tools that carry it; for `mcp` or an MCP server's
     name, the tools of it the host knows."""
-    if rule.entry.noun == "tag":
-        return [name for name in known
-                if (tool := surface.tool_for(name) or full.by_name.get(name)) is not None and rule.matches(tool)]
     host = surface.host
-    if host is not None and not rule.entry.is_glob and rule.entry.noun not in full.by_name:
+    if (host is not None and rule.entry.noun != "tag" and not rule.entry.is_glob
+            and rule.entry.noun not in full.by_name):
         servers = {server.name: server.normalized_name for server in host.config.servers}
         named = [name for name, remote in host.remote_tools.items()
                  if rule.entry.noun in (tool_policy.MCP, servers.get(remote[0]))]
@@ -162,9 +166,13 @@ def _entry_names(rule: tool_policy.Rule, known: list[str], surface: TurnToolSurf
             named += [name for name, _ in host.control_tools()]
         if named:
             return named
-    return [name for name in known
-            if fnmatch.fnmatchcase(name.lower(), rule.entry.noun)
-            or fnmatch.fnmatchcase(surface.public_name(name).lower(), rule.entry.noun)]
+    named = []
+    for name in known:
+        tool = surface.tool_for(name) or full.by_name.get(name)
+        public = surface.public_name(name)
+        if rule.matches(tool, also=(public,)) if tool is not None else rule.matches_name(name, public):
+            named.append(name)
+    return named
 
 
 def _turn_running() -> bool:
@@ -338,15 +346,37 @@ def _tools_show(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _description_edited(name: str, target: Path, state: ReplState, cfg: Config) -> None:
-    """The live registry reads ``name``'s description again from ``target``."""
-    with repl_state.LIVE_STATE_LOCK:
+def _description_edited(name: str, target: Path, before: str, state: ReplState, cfg: Config) -> None:
+    """The live registry reads ``name``'s description again from ``target``.
+    An edit js cannot build the tool from is moved aside to
+    ``<target>.rejected`` and ``before``, the text it replaced, put back: a
+    description js cannot read breaks every turn that follows. The caller
+    holds LIVE_STATE_LOCK."""
+    reload_descriptions()
+    try:
+        build_default_registry()
+    except (ValueError, OSError) as exc:
+        rejected = target.with_name(f"{target.name}.rejected")
+        try:
+            shutil.copyfile(target, rejected)
+            target.write_text(before, encoding="utf-8")
+        except OSError as failed:
+            msgs.say(msgs.FAILED, error=failed)
         reload_descriptions()
-        repl_state.sync_tool_registry_from_live_settings(cfg, state)
+        msgs.say(msgs.TOOLS_DESCRIPTION_REJECTED, name=name, error=str(exc).replace(f" in {target}", ""),
+                 path=rejected)
+        return
+    repl_state.sync_tool_registry_from_live_settings(cfg, state)
     msgs.say(msgs.TOOLS_DESCRIPTION_EDITED, name=name, path=target)
 
 
-async def _edit_on_screen(argv: list[str], name: str, target: Path, state: ReplState, cfg: Config) -> None:
+def _description_edited_locked(name: str, target: Path, before: str, state: ReplState, cfg: Config) -> None:
+    with repl_state.LIVE_STATE_LOCK:
+        _description_edited(name, target, before, state, cfg)
+
+
+async def _edit_on_screen(argv: list[str], name: str, target: Path, before: str, state: ReplState,
+                          cfg: Config) -> None:
     import asyncio
 
     try:
@@ -354,7 +384,8 @@ async def _edit_on_screen(argv: list[str], name: str, target: Path, state: ReplS
     except OSError as exc:
         msgs.say(msgs.FAILED, error=exc)
         return
-    await asyncio.get_running_loop().run_in_executor(None, _description_edited, name, target, state, cfg)
+    await asyncio.get_running_loop().run_in_executor(None, _description_edited_locked, name, target, before,
+                                                     state, cfg)
 
 
 def _tools_edit(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -384,19 +415,18 @@ def _tools_edit(arg: str, state: ReplState, cfg: Config) -> str | None:
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
-    except OSError as exc:
+        before = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
         return msgs.FAILED.said(error=exc)
     if state.schedule_on_screen is not None:
-        state.schedule_on_screen(_edit_on_screen(argv, name, target, state, cfg))
+        state.schedule_on_screen(_edit_on_screen(argv, name, target, before, state, cfg))
         return None
     try:
         subprocess.call([*argv, str(target)])
     except OSError as exc:
         return msgs.FAILED.said(error=exc)
     # The command already holds LIVE_STATE_LOCK.
-    reload_descriptions()
-    repl_state.sync_tool_registry_from_live_settings(cfg, state)
-    msgs.say(msgs.TOOLS_DESCRIPTION_EDITED, name=name, path=target)
+    _description_edited(name, target, before, state, cfg)
     return None
 
 

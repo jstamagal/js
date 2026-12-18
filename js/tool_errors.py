@@ -24,6 +24,14 @@ _ERROR_PATH = re.compile(r"\S*/\S*")
 _ERROR_NUMBER = re.compile(r"\d+")
 
 
+def _ran_command(tool_name: str, text: str) -> bool:
+    """Whether ``text`` is what a command printed: the result of a tool whose
+    result is a command's, ending in the command's exit line."""
+    from .toolkit import outcome, tool_screen
+
+    return tool_screen.declared(tool_name).result == "command" and outcome.shell_exit(text) is not None
+
+
 def _error_signature(result: str) -> str:
     """``result`` with quoted text, paths and numbers blanked and whitespace
     collapsed: two errors with one signature are the same error."""
@@ -73,7 +81,8 @@ class ToolErrorTracker:
                 with self._lock:
                     self.errors.pop(tool_name, None)
             return result
-        if not isinstance(result, str) or isinstance(result, Output) or not result.startswith("ERROR"):
+        if (not isinstance(result, str) or isinstance(result, Output) or not result.startswith("ERROR")
+                or _ran_command(tool_name, result)):
             with self._lock:
                 self.errors.pop(tool_name, None)
             return result

@@ -801,6 +801,33 @@ deletes and archives files in the directories it is pointed at. Most people
 should run js cleanup by hand and read what it reports instead. See
 [Scheduling](configuration-and-sessions.md#scheduling).
 
+`js schedule bump-deps [--at HH:MM]` keeps js's own dependencies up to date
+with nobody starting it: on the 1st of every month at 03:00 it runs
+`js bump-deps`, which bumps the checkout js runs from the way AGENTS.md says
+a bump is done. In a fresh worktree of main under `~/.js/home/` it runs
+`uv lock --upgrade`, raises each declared `>=` floor of a package the lock
+moved to the locked version, puts js's patch version up by one and relocks,
+then runs `just lint` and the offline suite (`just test --force`). When all of
+it passes it commits, fast-forwards main, pushes it and runs `just install`
+(only when the `js` launcher runs that checkout), then removes the worktree and
+its branch. When the lock does not move it says so and stops. When anything
+fails nothing lands: the worktree and branch go, and one dated line is
+appended to `BUMP_DEPS_THREADS_FILE` (`~/threads.md`), such as
+
+```
+- 2027-01-01 03:14 monthly dependency bump failed, nothing landed: tests fail with rich 14.2.0 → 15.0.0: tests/test_render.py::test_table. Log: journalctl --user -u js-bump-deps.service
+```
+
+A failing test or lint finding is traced to the package whose upgrade alone
+brings it back, or said to fail on main without the bump too. Uncommitted
+changes to `pyproject.toml` or `uv.lock` in the checkout, or a failed push,
+also land nothing (main goes back where it was). If main moves while a run
+tests, the run starts over from the new main, at most three times. A second
+run while one is going does nothing. No model runs: every step passes or
+fails, and a failure waits for you rather than being fixed unreviewed at night.
+`js bump-deps` also runs by hand; `--dry-run` stops before main, and
+`--repo DIR` bumps another checkout.
+
 Sampling flags set registered settings for this run: `--temperature`, `--top-p`,
 `--top-k`, `--min-p`, `--top-n-sigma`, `--repetition-penalty`, `--presence-penalty`,
 `--xtc-probability`, `--xtc-threshold`, `--dry-multiplier`, `--dry-base`,

@@ -23,11 +23,12 @@ def test_installed_provider_stack_matches_project_constraints():
         "anthropic": "1.17.0",
         "httpx": "0.29.0",
     }
+    # the oldest each one js's code works with; the declared floor may be
+    # newer, since a dependency bump (`js bump-deps`) raises it to the lock.
     for package, version in expected.items():
-        assert any(
-            dependency == f"{package}>={version}"
-            or dependency.startswith(f"{package}[")
-            and dependency.endswith(f">={version}")
-            for dependency in dependencies
-        )
+        floors = [
+            match[1] for dependency in dependencies
+            if (match := re.fullmatch(rf"{re.escape(package)}(?:\[[^\]]*\])?>=([^,;\s]+)", dependency))
+        ]
+        assert floors and _release(floors[0]) >= _release(version), (package, floors)
         assert _release(metadata.version(package)) >= _release(version)

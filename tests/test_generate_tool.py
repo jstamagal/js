@@ -98,3 +98,43 @@ def test_a_call_writes_the_file_in_its_directory_and_reports_path_and_cost(tool,
 def test_a_refused_command_line_is_an_error_not_an_exit(tool, tmp_path):
     text = call_tool(tool, {"operation": "i2v", "prompt": "owl"}, ToolContext(cwd=tmp_path))
     assert text.startswith("ERROR:") and "--first-frame" in text
+
+
+@pytest.fixture
+def jailed_project(tmp_path, monkeypatch):
+    """A jail at a project whose `.js/` was there before the jail was made:
+    the jail shows it read-only (`jail.Jail.guard`)."""
+    import subprocess
+    import time
+
+    from js import jail
+
+    root = tmp_path / "project"
+    (root / ".js").mkdir(parents=True)
+    (root / ".js" / "jsrc").write_text("set EFFORT high\n")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    current = jail.Jail(root=root.resolve(), bwrap="bwrap", private=tmp_path / "private")
+    current.entered = time.time() + 1
+    monkeypatch.setattr(jail, "ACTIVE", current)
+    return root.resolve()
+
+
+def test_a_jailed_call_writes_beside_a_read_only_project_js(tool, jailed_project, monkeypatch):
+    def endpoint(request):
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png()).decode()}]})
+
+    stub_http(monkeypatch, endpoint)
+    context = ToolContext(cwd=jailed_project)
+    text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "url": "http://grok-imagine-image@paint.test/v1"},
+                     context)
+    assert text.splitlines()[0] == str(jailed_project / "out.png")
+    assert Image.open(jailed_project / "out.png").format == "PNG"
+
+
+def test_a_jailed_call_may_not_write_into_the_read_only_project_js(tool, jailed_project, monkeypatch):
+    stub_http(monkeypatch, lambda request: httpx.Response(500))
+    for output in (".js/out.png", ".js/jsrc.png"):
+        text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "output": output,
+                                "url": "http://grok-imagine-image@paint.test/v1"}, ToolContext(cwd=jailed_project))
+        assert text.startswith("ERROR:") and "read-only in the jail" in text
+    assert sorted(path.name for path in (jailed_project / ".js").iterdir()) == ["jsrc"]

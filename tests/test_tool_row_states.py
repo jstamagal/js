@@ -23,6 +23,8 @@ from js import (
     toolstats,
 )
 from js.headless import tool_result_summary
+from js.history_record import history_to_ai_messages
+from js.tool_errors import ToolErrorTracker
 from js.toolkit import outcome, shell
 from js.toolkit.core import Output, ToolContext, ToolOutput, ToolResult
 from js.toolkit.tool_screen import ScreenResult, outcome_of, tool_output
@@ -44,8 +46,8 @@ def _no() -> str:
 RG = {"command": "rg x"}
 
 
-def _answer(command: str, code: int = 1, printed: int = 0, *, table=TABLE) -> str | None:
-    found = outcome.answer(command, code, printed, table)
+def _answer(command: str, code: int = 1, output: str = "", *, table=TABLE) -> str | None:
+    found = outcome.answer(command, code, output, table)
     return None if found is None else found[0]
 
 
@@ -70,35 +72,45 @@ def test_an_exit_the_table_lists_is_an_answer_of_the_command_that_set_it(command
     assert _answer(command) == program
 
 
-@pytest.mark.parametrize("command, code, printed", [
-    ("grep absent [invalid\n# trailing comment", 1, 20),
-    ("exec -a grep false", 1, 0),
-    ("exec -ca grep false", 1, 0),
-    ("grep absent /dev/null && git grep absent", 1, 0),
-    ("rg zzz src", 2, 0),                        # rg's 2 is an error
-    ("python t.py | tail -5", 1, 0),             # python is not in the table
-    ("curl -fsSL URL | rg zzz", 1, 40),          # curl failed, rg searched nothing
-    ("gen 2>/dev/null | rg zzz", 1, 0),          # gen's failure would not reach stderr
-    ("cd /nowhere && rg zzz", 1, 30),
-    ("python check.py && rg zzz", 1, 0),         # the 1 can be python's: rg never ran
-    ("set -e\nfalse\nrg zzz f", 1, 0),
-    ("set -euo pipefail; make; rg zzz log", 1, 0),
-    ("cd /nowhere || exit 1\nrg zzz f", 1, 0),
-    ("if [ ! -d x ]; then exit 1; fi\nrg zzz f", 1, 0),
-    ("[ -d x ] || { exit 1; }\nrg zzz f", 1, 0),
-    ("python check.py &&\n  rg zzz f", 1, 0),     # one && chain over two lines
-    ("sudo -u nobody rg zzz f", 1, 0),           # sudo exits 1 when it fails itself
-    ("for f in *; do rg x $f; done", 1, 0),
-    ("rg zzz | head input.txt", 1, 0),           # a pipeline exits with its last stage
-    ("rg 'unclosed", 1, 0),
+@pytest.mark.parametrize("command, code, output", [
+    ("grep absent [invalid\n# trailing comment", 1, "bash: line 1: no match: [invalid\n"),
+    ("grep absent *.nope", 1, "zsh:1: no matches found: *.nope\n"),
+    ("echo ---; grep absent *.nope", 1, "---\nbash: line 2: no match: *.nope\n"),
+    ("cat missing | diff - b", 1, "cat: missing: No such file or directory\n0a1\n> b\n"),
+    ("printf '%d' x; diff a b", 1, "bash: line 1: printf: x: invalid number\n1c1\n"),
+    ("exec -a grep false", 1, ""),
+    ("exec -ca grep false", 1, ""),
+    ("grep absent /dev/null && git grep absent", 1, ""),
+    ("rg zzz src", 2, ""),                        # rg's 2 is an error
+    ("python t.py | tail -5", 1, ""),             # python is not in the table
+    ("curl -fsSL URL | rg zzz", 1, "curl: (6) Could not resolve host\n"),  # rg searched nothing
+    ("gen 2>/dev/null | rg zzz", 1, ""),          # gen's failure would not reach stderr
+    ("cd /nowhere && rg zzz", 1, "bash: line 1: cd: /nowhere: No such file\n"),
+    ("python check.py && rg zzz", 1, ""),        # the 1 can be python's: rg never ran
+    ("set -e\nfalse\nrg zzz f", 1, ""),
+    ("set -euo pipefail; make; rg zzz log", 1, ""),
+    ("cd /nowhere || exit 1\nrg zzz f", 1, ""),
+    ("if [ ! -d x ]; then exit 1; fi\nrg zzz f", 1, ""),
+    ("[ -d x ] || { exit 1; }\nrg zzz f", 1, ""),
+    ("python check.py &&\n  rg zzz f", 1, ""),     # one && chain over two lines
+    ("sudo -u nobody rg zzz f", 1, ""),           # sudo exits 1 when it fails itself
+    ("for f in *; do rg x $f; done", 1, ""),
+    ("rg zzz | head input.txt", 1, ""),           # a pipeline exits with its last stage
+    ("rg 'unclosed", 1, ""),
 ])
-def test_an_exit_that_is_not_an_answer_is_none(command, code, printed):
-    assert _answer(command, code, printed) is None
+def test_an_exit_that_is_not_an_answer_is_none(command, code, output):
+    assert _answer(command, code, output) is None
 
 
-def test_only_a_command_that_is_the_whole_script_answers_with_output():
-    assert _answer("which nosuchprogram", 1, 40) == "which"
-    assert _answer("echo hi\nwhich nosuchprogram", 1, 40) is None
+@pytest.mark.parametrize("command, output", [
+    ("which nosuchprogram", "which: no nosuchprogram in (/usr/bin)\n"),
+    ("echo hi\nwhich nosuchprogram", "hi\nwhich: no nosuchprogram in (/usr/bin)\n"),
+    ("echo ---; diff a b", "---\n1c1\n< a\n---\n> b\n"),
+    ("diff *.txt b", "1c1\n< a\n---\n> b\n"),
+    ("cat a | diff - b", "1c1\n< a\n---\n> b\n"),
+])
+def test_output_does_not_stop_an_exit_being_an_answer(command, output):
+    assert _answer(command, 1, output) is not None
 
 
 def test_the_table_is_the_setting():
@@ -183,6 +195,24 @@ def test_a_shell_call_comes_out_by_its_command_and_the_model_sees_only_the_exit(
         assert came_out.words not in str(result)
 
 
+@pytest.mark.parametrize("command, state", [
+    ("echo ---; diff a b", outcome.NO),
+    ("diff a.t* b", outcome.NO),
+    ("cat a.txt | diff - b", outcome.NO),
+    ("cat missing | diff - b", outcome.ERROR),
+    ("echo ---; diff a missing", outcome.ERROR),
+])
+@pytest.mark.parametrize("program", ["bash", "zsh"])
+def test_a_command_that_prints_and_exits_with_an_answer_comes_out_no(tmp_path, command, state, program):
+    if shell._resolve_shell(program) is None:
+        pytest.skip(f"{program} is unavailable")
+    (tmp_path / "a").write_text("a\n")
+    (tmp_path / "a.txt").write_text("a\n")
+    (tmp_path / "b").write_text("b\n")
+    context = ToolContext(cwd=tmp_path, shell_program=program)
+    assert _outcome(command, shell.shell(command, context=context)).state == state
+
+
 @pytest.mark.parametrize("program", ["bash", "zsh"])
 @pytest.mark.parametrize("operator", ["|", "|&"])
 @pytest.mark.parametrize("pipeline, code, state", [
@@ -262,6 +292,28 @@ def test_classified_pipeline_preserves_stdout_and_runs_once(tmp_path, program):
     came_out = outcome.of_text(str(result), False, command=True, script=command,
                                answers={"sh": {1: "fixture answer"}})
     assert came_out == outcome.Outcome(outcome.NO, "fixture answer")
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_a_command_that_prints_error_first_is_read_by_its_exit(tmp_path, code):
+    command = f"printf 'ERROR: from the command\\n'; exit {code}"
+    result = shell.shell(command, context=ToolContext(cwd=tmp_path))
+    assert str(result).startswith("ERROR: from the command")
+    state = outcome.OK if code == 0 else outcome.ERROR
+    assert _outcome(command, result).state == state
+    assert tool_output("shell", result, {"command": command}).outcome.state == state
+    assert tool_result_summary(result, "shell", {"command": command})["outcome"] == state
+    tracker = ToolErrorTracker(limit=1)
+    tracker.record("shell", result)
+    assert bool(tracker.errors) is False
+    sent = history_to_ai_messages("", [{"role": "tool", "tool_call_id": "c", "name": "shell",
+                                        "content": str(result)}])[-1]
+    assert sent.parts[0].result_kind != "error"
+
+
+def test_the_shell_tools_own_refusal_is_still_an_error():
+    result = shell.shell("", context=ToolContext())
+    assert str(result).startswith("ERROR") and _outcome("", result).state == outcome.ERROR
 
 
 def test_a_command_named_with_its_subcommand_answers(tmp_path):

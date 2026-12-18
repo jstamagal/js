@@ -195,14 +195,15 @@ def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
 def _list_models_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
     """Which providers `--list-models` covers: every provider the operator has
     a stake in — saved logins plus the active provider — and the provider a
-    search term names, if it names one."""
+    search term names, if it names one (`opencode-go`, or `^opencode-go/` as a
+    line starts)."""
     ids = set(logins.load_logins())
     if cfg is not None and cfg.provider_id:
         ids.add(cfg.provider_id)
     if term:
         known = {provider_id.lower(): provider_id for provider_id in providers.known_provider_ids()}
         for word in term.split():
-            if (named := known.get(word.removeprefix("^").lower())) is not None:
+            if (named := known.get(word.removeprefix("^").partition("/")[0].lower())) is not None:
                 ids.add(providers.normalize_provider_id(named) or named)
     return sorted(ids)
 

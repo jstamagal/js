@@ -24,11 +24,13 @@ from js import (
     repl,
     repl_agent_commands,
     repl_commands,
+    repl_state,
     runtime,
 )
 from js.toolkit import ToolContext, policy as tool_policy
 from js.toolkit.descriptions import render_tool_name_sections
 from js.toolkit.registry import build_default_registry, reload_descriptions
+from js.turn_surface import SurfaceJournal
 
 AGENT_TOOLS = ("shell:eager", "read:eager", "fs_search:eager", "fetch:lazy")
 
@@ -427,6 +429,89 @@ def test_edit_changes_the_description_the_model_gets(chat, tmp_path, monkeypatch
     assert "EDITED-BY-TEST" not in descriptions[0]["read"]
     assert (paths.etc_dir() / "tool_descriptions" / "shell.md").read_text() == "EDITED-BY-TEST\n" + stock_text
     assert stock.read_text() == stock_text
+
+
+def test_an_edit_that_breaks_the_description_is_set_aside_and_the_old_one_kept(chat, tmp_path, monkeypatch):
+    editor = tmp_path / "editor"
+    editor.write_text('#!/bin/sh\nsed -i "/^### timeout/,\\$d" "$1"\n')
+    editor.chmod(editor.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("VISUAL", str(editor))
+    stock_text = (paths.defaults_dir() / "tool_descriptions" / "shell.md").read_text()
+
+    said = chat.run("/tools edit shell")
+
+    target = paths.etc_dir() / "tool_descriptions" / "shell.md"
+    [(message, fields)] = [(m, f) for m, f in said if m == msgs.TOOLS_DESCRIPTION_REJECTED]
+    assert "missing parameter description 'timeout'" in str(fields["error"])
+    assert target.read_text() == stock_text
+    rejected = target.with_name("shell.md.rejected")
+    assert fields["path"] == rejected and "### timeout" not in rejected.read_text()
+    # The next registry js builds still has the tool and its parameter's description.
+    reload_descriptions()
+    assert build_default_registry().resolve("shell").openai_spec()["function"]["parameters"]["properties"]["timeout"]
+
+
+def test_a_rebuild_that_fails_on_a_description_keeps_the_surface(chat, monkeypatch):
+    before = chat.state.tool_registry
+
+    def broken(*args, **kwargs):
+        raise ValueError("missing parameter description 'timeout' in shell.md")
+
+    monkeypatch.setattr(repl_state.run_assembly, "registry_for", broken)
+    said = []
+    monkeypatch.setattr(repl_state.msgs, "say", lambda message, **fields: said.append((message, fields)))
+    assert repl_state.sync_tool_registry_from_live_settings(chat.cfg, chat.state) is not None
+    assert chat.state.tool_registry is before
+    assert [message for message, _ in said] == [msgs.TOOL_SURFACE_KEPT]
+
+
+def test_a_tools_change_follows_the_chat_to_another_directory(chat, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sub").mkdir()
+    chat.run("/tools session read:ban")
+    chat.run("/cd sub")
+    assert runtime.T.STOCK_CONTEXT.cwd == (tmp_path / "sub").resolve()
+
+    said = chat.run("/tools")
+
+    assert names_of(said, msgs.TOOLS_NOW) == {"shell", "fs_search", "tool_discovery"}
+
+
+def test_an_mcp_tool_added_for_the_session_comes_back_on_resume(mcp_chat):
+    import asyncio
+
+    from test_tool_list_mcp import host
+
+    mcp_chat.run("/tools session ptyd__term_start")
+    assert "ptyd__term_start" in surface_of(mcp_chat).by_name
+
+    # Resumed: a new process, whose host has connected no server yet.
+    fresh = host()
+    resumed = build_default_registry().select(AGENT_TOOLS, warn=False).lazy_surface(
+        runtime.T.STOCK_CONTEXT.cwd, mcp_host=fresh)
+    journal = SurfaceJournal(mcp_chat.cfg.session_file, agent_id=mcp_chat.cfg.agent_id, registry=resumed)
+    asyncio.run(journal.restore())
+    assert "ptyd__term_start" in {tool.name for tool in resumed.tools}
+    asyncio.run(fresh.close())
+
+
+def test_tools_session_names_a_tool_as_the_agent_policy_does(tmp_path):
+    """One grammar, one matcher: an entry names a tool by its name, its
+    aliases or the name the model sees it by."""
+    from dataclasses import replace
+
+    from js.toolkit.registry import _registry_from_tools
+
+    stock = build_default_registry()
+    aliased = replace(stock.by_name["fs_search"], aliases=("grep",))
+    full = _registry_from_tools(tuple(aliased if tool.name == "fs_search" else tool for tool in stock.tools))
+    surface = full.select(AGENT_TOOLS, warn=False).lazy_surface(tmp_path)
+    known = repl_agent_commands._known(surface, full)
+
+    for text in ("grep:ban", "GREP", "gre*:lazy"):
+        [rule] = tool_policy.expand(tool_policy.parse_text(text, "test"), tool_policy.load_tools_config(), "test")
+        assert rule.matches(aliased)
+        assert repl_agent_commands._entry_names(rule, known, surface, full) == ["fs_search"]
 
 
 def test_an_unknown_verb_is_refused(chat):

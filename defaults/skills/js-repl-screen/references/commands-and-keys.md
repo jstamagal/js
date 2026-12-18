@@ -8,7 +8,7 @@
   - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `keys`, `names`, `events`, `path` or `None`.
   - `turn_state=True` means the command clears, rotates or compacts `state.messages`, so it is refused while a turn runs.
   - `stands_alone=True` means it can run with `state=None`, for example as an `on` handler outside the REPL (`repl_commands.standalone`).
-- **The table.** Each `js/repl_<area>_commands.py` exports `COMMANDS`. `repl_commands._ROWS` merges them with `help`, `load`/`source` and `alias`. `repl_commands.COMMANDS` is `_ROWS` put in /help order by a fixed tuple, with any row the tuple does not name appended last. A tuple name with no row raises `KeyError` at import.
+- **The table.** Each `js/repl_<area>_commands.py` exports `COMMANDS`. `repl_commands._ROWS` merges them with `help`, `load`/`source` and `alias`. `repl_commands.HELP_GROUPS` sorts the verbs under /help's plain headings (settings, model, this chat, agent and tools, subagents and windows, directories), each group listed alphabetically; `repl_commands.COMMANDS` is `_ROWS` in that order, and a row no group names is listed under "Other commands". A group verb with no row raises `KeyError` at import. Each verb has its own /help row, `/source` included.
 - **`repl_commands.handle_command(line, state, cfg)`**:
   1. A quit word (`exit`, `quit`, `:q`, written without a slash) sets `state.running = False`.
   2. A line that does not start with `/`, or is `/skill <name> …`, returns False, so the line becomes a turn.
@@ -27,7 +27,7 @@
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
 | `/show` | `show [key]` | the bare-`/set` view, optionally narrowed | `repl_settings_commands._cmd_show` |
 | `/save` | `save`, `save server` | writes into `paths.save_config_file()` (the home jsrc; under `.isolate`, the border layer's) only what changed this session: settings, model, fset entries, new `on`/`alias` lines. `server` writes the model settings into the saved login | `repl_settings_commands._cmd_save` |
-| `/load`, `/source` | `load <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
+| `/load`, `/source` | `load <file>`, `source <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
 | `/on` | `on [[^]event command]` | list or register event hooks (`^` suppresses) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
 | `/model` | `model [name]` | switch the focused chat through the saved-login gate; bare shows a worker's model or opens the picker in main | `repl_window_commands.window_model` |
@@ -83,7 +83,7 @@ Lines handled outside the table:
 2. Add `CMD_X = Message("…")` beside the other `CMD_*` entries in `js/messages.py`.
 3. Add `"x": Command(_cmd_x, "x [arg]", msgs.CMD_X, complete=…, turn_state=…, stands_alone=…)` to that module's `COMMANDS`.
 4. For a new module, import it in `repl_commands.py` and add `**module.COMMANDS` to `_ROWS`.
-5. To give it a place in /help, add the verb to the order tuple in `repl_commands.COMMANDS`.
+5. To give it a place in /help, add the verb to its group in `repl_commands.HELP_GROUPS`.
 6. Completion picks it up on its own: `repl._command_completions` reads the table on every Tab.
 
 A command that changes `state.messages` must be `turn_state=True`.
@@ -126,7 +126,7 @@ Defaults:
 | `c-r` | `history_search` | reverse incremental search over input history; again = older match |
 | `:` | `ex_open` | vi normal mode only |
 | `enter` / `escape` | `ex_run` / `ex_cancel` (ex) | |
-| `c-c` | `interrupt` | cancel turn + drop queue; else (idle, or the turn already cancelling) clear line and arm exit; empty line twice within `EXIT_ARM_TIMEOUT` quits |
+| `c-c` | `interrupt` | cancel turn + drop queue; else (idle, or the turn already cancelling) clear line and arm exit; empty line twice within `EXIT_ARM_TIMEOUT` quits; quitting while a cancelled turn still waits on a tool that cannot be interrupted quits without waiting, and the process exit ends the tool |
 | `escape` | `cancel_turn` (input) | only while a turn runs, completion menu closed, not searching, not vi insert |
 | `c-d` | `eof` | empty line quits; mid-line deletes; at end of non-empty line arms then quits |
 | `c-z` | `suspend` | |

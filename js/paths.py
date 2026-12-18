@@ -3,7 +3,9 @@
 One home: `--home DIR`, else `$JS_HOME`, else `~/.js/`. Startup resolves it
 once to an absolute directory. Project `.js/` directories (laid out as below)
 stay with their project: each one from the project root (`project_root`)
-down to the working directory is a layer over the home, the nearest winning. A `.isolate` marker is a border: no
+down to the working directory is a layer over the home, the nearest winning.
+Outside a git repository each `.js/` from the working directory up to, not
+including, `$HOME` is one (`project_chain`). A `.isolate` marker is a border: no
 layer above it is read, the home included (`isolation`).
 
 The home is laid out like a Unix filesystem:
@@ -348,14 +350,19 @@ def uses_home(cwd: Path | None = None) -> bool:
 
 def project_chain(cwd: Path | None = None) -> tuple[Path, ...]:
     """Every directory from the project root down to ``cwd`` (default: here),
-    root first. Empty outside any repository and any border. Under isolation
-    it starts at the border directory."""
+    root first. Under isolation it starts at the border directory. Outside
+    any repository it starts at the farthest directory at or above ``cwd``,
+    below `$HOME` (`_scanned`), that holds a project `.js/`, and is empty
+    when none does."""
     current = (cwd or Path.cwd()).resolve(strict=False)
     found = isolation(current)
     if found is not None:
         return _chain_from(found.directory, current)
     root = _git_root(current)
-    return () if root is None else _chain_from(root, current)
+    if root is not None:
+        return _chain_from(root, current)
+    holders = [directory for directory in _scanned(current) if (directory / ".js").is_dir()]
+    return _chain_from(holders[-1], current) if holders else ()
 
 
 def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:

@@ -81,6 +81,7 @@ def destinations(a):
                [path.with_name(f"{path.stem}-{i:03}{path.suffix}") for i in range(1, count + 1)])
     if a.submit_only:
         return fmt, []
+    outputs = [dest if dest == Path("-") else a.writable(dest) for dest in outputs]
     for dest in outputs:
         if dest == Path("-"):
             continue
