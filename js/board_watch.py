@@ -229,10 +229,14 @@ def post_changes(watched: _Watched) -> None:
     watched.own.extend(made)
     if not lines:
         return
-    more = len(lines) - LISTED
-    head = f"{len(lines)} change{'s' if len(lines) != 1 else ''} outside its folder:"
-    board.post(watched.seat, "\n".join([head, *lines[:LISTED], *([f"and {more} more"] if more > 0 else [])]),
-               board.CHANGED)
+    # The first line says it all for one change, and leads the list of several.
+    if len(lines) == 1:
+        body = f"outside its folder: {lines[0]}"
+    else:
+        more = len(lines) - LISTED
+        body = "\n".join([f"{len(lines)} changes outside its folder, first: {lines[0]}", *lines[:LISTED],
+                          *([f"and {more} more"] if more > 0 else [])])
+    board.post(watched.seat, body, board.CHANGED)
 
 
 # -- the shim ----------------------------------------------------------------------

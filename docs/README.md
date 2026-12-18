@@ -17,6 +17,7 @@ Root `README.md` is only a launch pad.
 6. [Tools Reference](tools-reference.md): every built-in tool and what it does.
 7. [Subagents](subagents.md): `task`, who may call which agent, parallelism, isolation,
    and what is not implemented.
+   [The agent board](board.md): what subagents post while they work, `js board`, `js say`.
 8. [Models And Providers](models-and-providers.md): ai-python, proxies, Claude
    name handling, reasoning, output caps, and vision.
 9. [Testing And Development](testing-and-development.md): test suite layout and

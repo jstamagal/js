@@ -42,7 +42,7 @@ from ..usage import session_key
 from . import bus_tools, discovery, subagent_budget, task_jobs, task_tree
 from .core import CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation, Row, outcome
+from .presentation import BookkeepingText, Presentation, Row, outcome
 from .sanitize import int_or_default, text_or_default
 from .terminal import close_terminal_sessions
 
@@ -1266,8 +1266,17 @@ def _resumed(resume: _Resume, model: str, reasoning: str, context: ToolContext, 
     if prepared is None:
         return error  # type: ignore[return-value]
     indexed_items, coro_factory, agent_id = prepared
-    return _start_background(indexed_items, coro_factory, agent_id, None, context, on_loop=on_loop,
-                             resuming=str(text_or_default(handle) or "").strip())
+    resuming = str(text_or_default(handle) or "").strip()
+    started = _start_background(indexed_items, coro_factory, agent_id, None, context, on_loop=on_loop,
+                                resuming=resuming)
+    if not kept or not isinstance(started, BookkeepingText):
+        return started
+    # Said before its handle line, which stays the last.
+    lead, _, last = started.rpartition("\n")
+    runs_on = ", effort ".join(part for part in (resume.model, resume.effort) if part)
+    said = (f"It continues {resuming}'s chat, which holds what it did and said, on what it ran on"
+            + (f": {runs_on}." if runs_on else "."))
+    return started.with_text(f"{lead}\n{said}\n{last}")
 
 
 def task(
@@ -1386,6 +1395,8 @@ async def task_async(
             async with nullcontext() if answer.target.future.done() else subagent_gate.lend_slot():
                 waited = asyncio.ensure_future(task_jobs.wait_async(answer.target, limit))
                 told = not await _until_done_or_told(waited, context)
+                if told:
+                    waited.cancel()
         reply = _wait_reply(answer, detail=_flag(detail))
         return f"{reply}\n{_TOLD}" if told else reply
     in_background = _in_background(background, context)
@@ -1412,7 +1423,7 @@ async def task_async(
                 # short: the job runs on in the background, its result coming
                 # back as a background task's does.
                 text = _left_running(job, fan, lambda results: _assemble_task_results(
-                    results, agent_id, session_id, job), context)
+                    results, agent_id, session_id, job))
                 return text
             results = fan.result()
         context.invalidate_search_cache()
@@ -1447,13 +1458,12 @@ async def _until_done_or_told(work: asyncio.Future, context: ToolContext) -> boo
     return work.done()
 
 
-def _left_running(job: task_jobs.TaskJob, fan: asyncio.Future, assemble, context: ToolContext) -> str:
+def _left_running(job: task_jobs.TaskJob, fan: asyncio.Future, assemble) -> str:
     """Hand a job its caller stopped waiting on to the background: its result
     is noted to the caller when it finishes, as a background task's is."""
     job.background = True
     job.delivered = False
     job.cut_short = True
-
     fan.add_done_callback(lambda done: task_jobs.settle(job, done, assemble))
     return "\n".join([
         f"task {job.id} is still running, now in the background: a message came for you while you "

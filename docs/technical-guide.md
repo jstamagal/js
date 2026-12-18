@@ -54,6 +54,8 @@ persists each completed turn.
 | `js/history_record.py` | the history record of a message, and the SDK message it becomes |
 | `js/swarm.py` | the swarm bus: inboxes, the room log, claims, the work board, the bus tools |
 | `js/swarm_run.py` | every agent of a swarm in one process (`python -m js.swarm run SPEC.json`) |
+| `js/board.py` | the agent board: every agent's seat on the bus, what workers post and ask, `js board` and `js say` (`board_cli.py`) |
+| `js/board_watch.py`, `js/board_shim.c`, `js/board_hook.py` | what js posts for a worker: files changed outside its folder, commits and pushes |
 | `js/repl.py` | the interactive REPL: startup (`start_repl`), the input loop, the turn queue and steering, the status bar, the `/session` switch |
 | `js/repl_commands.py` | the REPL's slash commands: the command table (`COMMANDS`) assembled from the `repl_*_commands` rows, dispatch, `/help`, `/load`, aliases and the startup run of the jsrc files |
 | `js/repl_agent_commands.py` | `/persona`, `/tools`, `/skill`, `/skills`: the system prompt, tools and skills a turn carries |
@@ -651,7 +653,7 @@ the whole process; a parent blocked on its children lends them its slot.
 Cancelling the parent cancels
 its foreground children in both the REPL and one-shot mode.
 
-See [Subagents](subagents.md).
+See [Subagents](subagents.md) and [The agent board](board.md).
 
 ## Images And Vision
 

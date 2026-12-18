@@ -139,7 +139,7 @@ def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_pa
         shutil.rmtree(scratch.parent, ignore_errors=True)
     assert msg.kind == board.CHANGED and msg.sender == "t1.1"
     lines = msg.body.splitlines()
-    assert lines[0] == "5 changes outside its folder:"
+    assert lines[0].startswith("5 changes outside its folder, first: ")
     assert sorted(lines[1:]) == sorted([
         "wrote ~/outside/deep/agent.yaml", "wrote ~/outside/notes.md", "removed ~/outside/gone.txt",
         "made ~/outside/new/", "wrote ~/outside/made.txt"])
@@ -157,7 +157,7 @@ def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
         [msg] = _until(lambda: main.inbox.drain(), "a changed line")
     finally:
         board_watch.unwatch(worker)
-    assert msg.body.splitlines()[1:] == ["wrote ~/elsewhere.txt"]
+    assert msg.body == "outside its folder: wrote ~/elsewhere.txt"
 
 
 def test_js_say_reaches_the_main_agent_or_a_worker_of_the_newest_run(tmp_path, capsys):

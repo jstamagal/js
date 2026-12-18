@@ -160,7 +160,7 @@ HANDLE t1 RUNNING
 | `poll` `tN` | running: each worker's state (`waiting`, `running`, `done`, `error`, `stopped`), elapsed time, its task's start, tool-call count and the latest tool names, its last text, its session file; finished: the whole result, which also stops its reminder |
 | `poll` `tN.K` | that worker's report only |
 | `wait` | the whole job, even when given `tN.K`; with `timeout` it returns the current report when time is up (the job keeps running) |
-| `send` `tN.K` | to a running worker: `sent to tN.K; it reads it at its next tool call, or as its next turn when it makes none`; it arrives as a user message after the worker's next tool result. A bare `tN` works only for a one-worker job. |
+| `send` `tN.K` | to a running worker: `sent to tN.K; it reads it at its next tool call, or as its next turn when it makes none`; it arrives as a board reminder after the worker's next tool result. To a finished one: a new turn in its chat, on the model and effort it ran on. A bare `tN` works only for a one-worker job. |
 | `kill` `tN.K` | `stopping tN.K; the rest of task tN carries on`; the stopped slot reads `STOPPED tN.K was stopped before it finished` |
 | `kill` `tN` | cancels the job (waits up to 5 s) |
 | `list` | your jobs: `t1 [finished] agent ..., 3 of 3 done, 67s` and one line per worker |

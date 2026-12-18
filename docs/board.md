@@ -1,0 +1,96 @@
+# The agent board
+
+Every agent js runs has a seat on one bus, and every subagent's board is what
+it and js post there while it works (`js/board.py`). The spec is
+`docs/specs/agent-board.md`.
+
+## Seats
+
+The bus is the swarm's (`js/swarm.py`): a room is a directory, each seat in it
+has an inbox, every message is a line of the room's `log.jsonl`.
+
+- The main agent of a REPL or `js -p` run has the seat `main` in a room of its
+  own, `var/boards/<chat>-<pid>/` (`board.open_main`). The room goes when the
+  run ends.
+- Each subagent, at any depth, sits in the room of the agent that started it,
+  under its task handle (`t1.2`), and reports to that agent's seat
+  (`Agent.up`). Its seat is given when its job opens (`task_jobs.open_job`),
+  so a message reaches it while it is still queued, and given up when its run
+  ends.
+- A swarm agent's seat is its name on the swarm's bus; the subagents it starts
+  sit there as `<name>.t1.2`.
+- What the operator launches himself (a window's agent) reports to `owner`:
+  its posts are on the board and in nobody's inbox.
+
+`ToolContext.seat` holds an agent's seat. `task action="send"`, `/agents send`
+and the agents pane's `m` put a message in a worker's inbox; the worker reads
+its inbox at its next tool boundary (`Worker.steer`), or as a turn of its own
+when it makes no more tool calls.
+
+## What a board holds
+
+A worker's board opens with the exact brief it was given (`brief`, logged and
+handed to nobody), then the model and effort it runs on (`start`). Then:
+
+- `post`: what the worker posts with its `post` tool: milestones, findings.
+- `ask`: a question from its `ask` tool. The worker waits, with no model call,
+  for a message from the seat it reports to or from the owner
+  (`board.ask`), lending its subagent slot meanwhile; the agents pane lists it
+  under "needs you". A question from below cuts short a parent's wait on its
+  subagents (a foreground `task` call, `action="wait"`): the job goes on in
+  the background (`TaskJob.cut_short`), its result comes back as a background
+  task's does, and the parent waits for it after its turn.
+- `git`: the commits, branch moves and pushes it makes, from any git it runs
+  however it runs it (`board.git_env`, `js/board_hook.py`): two hooks from git
+  config (`reference-transaction`, `pre-push`) in the environment of every
+  program its tools start, run beside the repository's own hooks.
+- `changed`: files it changed outside its own folder (`js/board_watch.py`).
+- `tool`: each tool it loaded through tool discovery, which it did not start
+  with (`board.Pickups`).
+
+Every post except `start` wakes the agent it goes to when that agent is idle;
+`start` rides along with whatever reaches it next. The main agent gets them as
+background task results come (`<js-reminder>` at its next tool call, or a turn
+of its own with `SUBAGENT_WAKE` on; `repl._finished_task_notes`,
+`prompt_run._background_turns`); a subagent at its next tool boundary.
+
+## Files changed outside a worker's folder
+
+Every program a worker's tools start (shell, terminal sessions, kernel, and
+whatever those run) is started with `js/board_shim.c` preloaded (`LD_PRELOAD`,
+built with the system's C compiler the first time it is needed and kept in
+`var/lib/board/`). The shim adds a line to the worker's log,
+`<room>/<seat>/writes`, for each file a program opens for writing, creates,
+renames onto or removes and each directory it makes; the worker's file tools
+add theirs from `ToolContext.snapshot`. A thread of js reads the logs while
+workers run and posts each burst outside the worker's own folder as one line.
+
+The log is written by the worker's own processes, so a line is that worker's
+whatever else runs on the machine (the owner's editor, other agents, builds),
+and nothing is watched or walked. Watching the filesystem (inotify, fanotify)
+says what changed but not who changed it; tracing system calls (ptrace,
+seccomp) would stop `sudo` and setuid programs and slow every open. Not seen:
+statically linked programs, programs that drop the environment they were given
+(`env -i`, `sudo`), and anything in a `-C` jail, which cannot write outside its
+directory anyway. Without a C compiler the board says so, and only the file
+tools' changes are posted.
+
+A worker's own folder is its working directory (unless that is the home
+directory or /), its agent's js workspace, and every directory it made while it
+ran. Caches, build output, `.git`, `/tmp` and js's own files are not posted.
+
+## Following it
+
+Every room echoes its messages, as text, to `var/log/board.log` (`Room.set_echo`):
+
+    06:29:41 repl-2026-12-18-06-29-573611 t1.1 -> main changed: outside its folder: wrote ~/.js/home/x/settings.txt
+
+`js board` prints the latest entries and follows the log; `js board WHICH`
+follows one room (the start of its name) or one seat. A `-d` run prints the
+command for its room when its first subagent starts. The agents pane shows a
+worker's latest board lines when its row is open.
+
+`js say TEXT` sends TEXT to the main agent of the newest running js (`--room`
+picks another); `js say t1.2 TEXT` to one of its subagents. It reads it at its
+next tool call, or wakes to it when idle; a `-p` run that waits on its
+subagents wakes to it too.

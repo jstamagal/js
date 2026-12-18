@@ -315,13 +315,14 @@ go on; what was sent meanwhile is read then.
 
 **Talk.** `action="send", handle="t1.2", message="..."`:
 
-- a running worker gets it in its inbox (`Worker.inbox`), joined with any line
-  typed in its window, as a user message at its next tool boundary (the
-  child turn's `steer`). What arrives after its last tool call it answers in
+- a running worker gets it in its inbox on the board (`Worker.seat`, see
+  [The agent board](board.md)), joined with any line typed in its window, as a
+  user message at its next tool boundary (the child turn's `steer`). What arrives after its last tool call it answers in
   a further turn before the job has its result, and its result is the
   answer it had given followed by that turn's;
 - a finished worker answers it in a new turn in its own session, with
-  everything it did before. The call starts a new job with `session_id` set to
+  everything it did before, on the model and effort it ran on (its start
+  record says `model_from: resumed`). The call starts a new job with `session_id` set to
   the session directory and returns its handle. A worker whose parent session is not saved
   has no session to continue.
 
@@ -365,7 +366,14 @@ happens at whichever comes first:
   the turn if you need a result that has yet to arrive.
 
 Callers without automatic delivery, including subagents and swarm agents,
-poll or wait for jobs they start in the background.
+poll or wait for jobs they start in the background. A subagent whose wait on
+its own subagents a question cut short (`TaskJob.cut_short`) gets that job's
+result the same way, and waits for it after its turn.
+
+**The board.** Every subagent posts to its board while it works, asks the
+agent that started it and waits for the answer, and js posts its model,
+commits, pushes, files changed outside its folder and tools it loads: see
+[The agent board](board.md).
 
 Not implemented:
 
