@@ -97,6 +97,7 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
 js --list-models                 # text: one provider/model per line (cache first, live fetch if no cache)
 js --list-models mybox --json    # {"models": ["mybox/...", ...]}
 js --list-models ^cpa sub        # only lines containing every word, case-insensitive; ^ anchors, * ? glob
+js --list-models flash '<1.00'   # and blended price (3 x input + output) / 4 per M tokens under $1; < <= > >=
 js --list-providers --json       # [{"id","name","source": login|env|registry|custom}]  (--json required)
 js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provider_id, provider_base_url,
                                  #   provider_api_key, provider_headers, defaults, model_defaults, has_api_key}]

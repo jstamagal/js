@@ -774,7 +774,10 @@ goes to stderr. The flags are mutually exclusive. See [Headless JSON](headless-j
 `--list-models` and `--list-agents` print text, or JSON with `--json`.
 `js --list-models deepseek flash` keeps the `provider/model` lines that
 contain every word, case-insensitive, like `grep -i deepseek | grep -i flash`;
-`^cpa` matches the line's start and `*`, `?` glob. A provider that cannot be
+`^cpa` matches the line's start and `*`, `?` glob. A quoted `'<1.00'`,
+`'<=0.5'`, `'>5'` or `'>=5'` keeps the models whose blended price, (3 x input +
+output) / 4 dollars per million tokens at the lowest tier, is in range; an
+unpriced model drops out. A provider that cannot be
 listed is skipped, and no match prints one line saying so and exits 1.
 `--list-sessions`, `--list-providers` and `--list-logins` require `--json`.
 `--verify --json` reports configuration errors as JSON. A command without the

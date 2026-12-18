@@ -848,11 +848,14 @@ check for updates and can start a background refresh when the catalog is
 stale and `MODEL_CATALOG_AUTO_REFRESH` is on. The cost counts fresh input,
 cache reads, cache writes and output each at
 their own rate per million tokens, cache rates falling back to the input rate,
-and the price tier whose `min_context` the prompt reaches. A call that names a
-provider is priced only from that provider's catalog row, so a local
-server's model is not charged an API price. A call with no provider goes
-through the gateway and takes the routed row. A model with no price counts
-tokens only and adds to `unpriced_calls`.
+and the price tier whose `min_context` the prompt reaches. The price is the
+model's, not the route's: route prefixes are dropped (`cpa/exp/free/`), known
+other spellings of a model count as it (`deepseek-flash-latest` and
+`deepseek-v4.1-1214` are DeepSeek V4.1 Flash), and the maker's row prices it
+first (claude: anthropic, deepseek: deepseek, glm: zai), then opencode's,
+then openrouter's, then any seller's. The user's own hardware, the `local`
+login and a local server provider (ollama, llama.cpp), costs $0. A model
+with no price counts tokens only and adds to `unpriced_calls`.
 
 Each call appends a `usage` record holding the call and the session's totals
 after it. The newest one is where a resumed session's totals start; `/wipe`

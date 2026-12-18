@@ -62,24 +62,69 @@ def family_candidates(request: str, rows: tuple[Any, ...]) -> list[Any]:
     return matches
 
 
+# Who makes a model, by the start of its name: the models.dev provider ids
+# that sell it first-hand, the one whose price a call is charged first.
+MAKERS: dict[str, tuple[str, ...]] = {
+    "claude": ("anthropic",), "gpt": ("openai",), "grok": ("xai",),
+    "gemini": ("google",), "gemma": ("google",), "imagen": ("google",), "qwen": ("alibaba",),
+    "deepseek": ("deepseek",), "minimax": ("minimax",), "mimo": ("xiaomi",),
+    "nemotron": ("nvidia",), "step": ("stepfun",), "laguna": ("poolside",),
+    "glm": ("zai", "zhipuai"), "kimi": ("moonshotai",), "mistral": ("mistral",),
+    "codestral": ("mistral",), "o1": ("openai",), "o3": ("openai",), "o4": ("openai",),
+    "llama": ("meta",), "phi": ("microsoft",), "command": ("cohere",), "muse": ("meta",),
+}
+
+
+def makers(name: str, family: str | None = None) -> tuple[str, ...]:
+    """The models.dev providers that make the model ``name`` (or catalog
+    ``family``) names, in the order their price is preferred; () when the name
+    is no maker's."""
+    model = name_key(name)
+    family = (family or "").lower()
+    for prefix, providers in MAKERS.items():
+        if family.startswith(prefix) or model.startswith(prefix):
+            return providers
+    return ()
+
+
 def issuer_rank(row: Any) -> int:
     """Prefer the model maker's catalog entry over reseller limits."""
     model = name_key(row.model_id)
-    family = (row.family or "").lower()
     provider = row.provider_id.lower()
-    issuers = {
-        "claude": {"anthropic"}, "gpt": {"openai"}, "grok": {"xai"},
-        "gemini": {"google"}, "gemma": {"google"}, "qwen": {"alibaba"},
-        "deepseek": {"deepseek"}, "minimax": {"minimax"}, "mimo": {"xiaomi"},
-        "nemotron": {"nvidia"}, "step": {"stepfun"}, "laguna": {"poolside"},
-        "glm": {"zhipuai", "zai"}, "kimi": {"moonshotai"}, "mistral": {"mistral"},
-        "o3": {"openai"}, "o4": {"openai"}, "llama": {"meta"}, "phi": {"microsoft"},
-        "command": {"cohere"}, "muse": {"meta"},
-    }
-    for prefix, providers in issuers.items():
-        if family.startswith(prefix) or model.startswith(prefix):
-            return int(provider in providers)
+    providers = makers(model, row.family)
+    if providers:
+        return int(provider in providers)
     return int(model.startswith(provider + "-"))
+
+
+# Spellings of one model that its own name does not give away, each group led
+# by the model's catalog name. Checked against the models.dev catalog: the
+# deepseek row of DeepSeek V4.1 Flash is `deepseek-flash`, opencode's is
+# `deepseek-v4.1-flash`, and both are named "DeepSeek V4.1 Flash 1214";
+# CLIProxyAPI routes it as `deepseek-flash-latest`, `deepseek-v4.1-1214` and,
+# misspelt, `deepeek-v4.1-1214`. Mistral Large 4 is named by its size on
+# Hugging Face.
+SAME_MODEL: tuple[tuple[str, ...], ...] = (
+    ("deepseek-v4.1-flash", "deepseek-flash", "deepseek-flash-latest", "deepseek-v4.1-flash-1214",
+     "deepseek-v4.1-1214", "deepeek-v4.1-1214"),
+    ("mistral-large-4", "mistral-large-4-1t-a52b"),
+)
+# A maker's name a reseller puts before the model's own: Mistral's `zai-glm-5-3`.
+_MAKER_WORDS = ("zai-",)
+_SPELLINGS = {name_key(spelling): tuple(name_key(name) for name in group)
+              for group in SAME_MODEL for spelling in group}
+
+
+def same_model(request: str) -> tuple[str, ...]:
+    """Every catalog name (`name_key` form) of the model ``request`` names:
+    the name as asked, route prefixes (`cpa/exp/free/`) and a maker word
+    (`zai-`) dropped, then its other spellings from `SAME_MODEL`."""
+    key = name_key(request)
+    for word in _MAKER_WORDS:
+        if key.startswith(word) and makers(key[len(word):]):
+            key = key[len(word):]
+    group = _SPELLINGS.get(key, ())
+    return (key, *(name for name in group if name != key))
 
 
 def _date(value: str | None) -> str:

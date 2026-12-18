@@ -260,7 +260,10 @@ def test_an_overlapping_lookup_cant_cache_old_data_in_the_new_catalog(monkeypatc
             assert model_metadata.ensure_fresh_catalog().generated_at == now
         finally:
             finish_old_read.set()
-        assert pending.result() == old
+        # A price lookup reads the catalog's rows, then the chosen row's price
+        # from whichever catalog is in place by then: either answer is fine
+        # for the lookup in flight, so long as the new catalog's is not old.
+        assert pending.result() in ((old,) if lookup_kind == "image" else (old, new))
     assert lookup() == new
 
 

@@ -137,6 +137,7 @@ def reset_caches() -> None:
         _all_models.cache_clear()
         lookup_limits.cache_clear()
         _model_prices.cache_clear()
+        _rows_by_name.cache_clear()
         _accepts_image_input.cache_clear()
         _image_inputs.cache_clear()
         _probe_answers.clear()
@@ -1166,32 +1167,96 @@ def resolve_max_output(model_id: str, provider_id: str | None = None) -> int | N
     return max_output_tokens(model_id, provider_id)
 
 
+# Providers that are the user's own hardware: a call there costs nothing,
+# whatever model it runs. The one place the route, not the model, sets the
+# price. `local` is the owner's own GPU login; a registry provider marked
+# `local` (ollama, llama.cpp) is a server on this box.
+OWN_HARDWARE_PROVIDERS = frozenset({"local"})
+FREE_TIERS = (modelsdotdev.Cost(input=0.0, output=0.0, min_context=0, cache_read=0.0, cache_write=0.0),)
+# Whose row prices a model its maker does not price, before any other seller.
+PRICE_FALLBACK_PROVIDERS = ("opencode", "openrouter")
+
+
 def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ...] | None:
     """The models.dev price tiers of the model a call ran on, in dollars per
     million tokens, lowest ``min_context`` first; None when the catalog has no
     price for it.
 
-    A call with a provider is priced only by that provider's own catalog row,
-    so a local server running a model that some
-    API sells is not charged that API's price. A call with no
-    provider goes through the gateway and is priced by the routed row. A stale
-    catalog is refreshed in the background when auto-refresh is enabled.
+    The price is the MODEL's, whatever route the call took: `cpa/claude-opus-5`
+    costs what anthropic charges, and `cpa/exp/free/deepseek-flash-latest`
+    what deepseek charges for DeepSeek V4.1 Flash (`price_rows`). The one
+    exception is the user's own hardware (`OWN_HARDWARE_PROVIDERS`), which
+    costs $0. A stale catalog is refreshed in the background when
+    auto-refresh is enabled.
     """
     ensure_fresh_catalog()
     return _model_prices(model_id, provider_id)
 
 
+def own_hardware(provider_id: str | None) -> bool:
+    """Whether ``provider_id`` is the user's own hardware, priced at $0."""
+    if not provider_id:
+        return False
+    normalized = providers.normalize_provider_id(provider_id) or provider_id
+    if normalized in OWN_HARDWARE_PROVIDERS:
+        return True
+    provider = providers.get_provider(normalized)
+    return provider is not None and provider.local
+
+
+@_catalog_cache(maxsize=1)
+def _rows_by_name() -> dict[str, tuple[_ModelRow, ...]]:
+    """Every catalog row under its model's `name_key`."""
+    found: dict[str, list[_ModelRow]] = {}
+    for row in _all_models():
+        found.setdefault(model_matching.name_key(row.model_id), []).append(row)
+    return {name: tuple(rows) for name, rows in found.items()}
+
+
+def price_rows(model_id: str) -> list[str]:
+    """The catalog rows (`provider:model`) that may price ``model_id``, best
+    first: the rows of every spelling of the model (`model_matching.same_model`),
+    its maker's first (claude: anthropic, deepseek: deepseek, glm: zai), then
+    `PRICE_FALLBACK_PROVIDERS`, then every other seller by name. A name the
+    catalog does not know is retried without a `:tag` (`gpt-5:cloud`), then
+    without an effort suffix (`gpt-6-luna-high`)."""
+    index = _rows_by_name()
+    key = model_matching.name_key(model_id)
+    rows: list[_ModelRow] = []
+    for request in dict.fromkeys((model_id, key.split(":", 1)[0], model_matching.without_effort(key))):
+        names = model_matching.same_model(request)
+        rows = [row for name in names for row in index.get(name, ())]
+        if rows:
+            break
+    if not rows:
+        return []
+    # The maker of any spelling: a misspelt name (`deepeek-v4.1-1214`) is
+    # still deepseek's model.
+    maker = next((found for name in names if (found := model_matching.makers(name))), ())
+    fallback = PRICE_FALLBACK_PROVIDERS
+
+    def rank(row: _ModelRow) -> tuple:
+        provider = row.provider_id
+        return (
+            maker.index(provider) if provider in maker else len(maker),
+            fallback.index(provider) if provider in fallback else len(fallback),
+            provider,
+            names.index(model_matching.name_key(row.model_id)),
+            row.model_id,
+        )
+
+    return [f"{row.provider_id}:{row.model_id}" for row in sorted(rows, key=rank)]
+
+
 @_catalog_cache(maxsize=256)
 def _model_prices(model_id: str, provider_id: str | None) -> tuple[Any, ...] | None:
-    names = [f"{candidate}:{model_id}" for candidate in _provider_candidates(provider_id, include_sdk=False)]
-    bare_model, bare_provider = _normalize_request(model_id, provider_id)
-    if bare_provider:
-        names += [f"{candidate}:{bare_model}" for candidate in _provider_candidates(bare_provider, include_sdk=False)]
-    else:
-        limits = lookup_limits(bare_model, None)
-        if limits is not None and limits.provider_id is not None:
-            names.append(f"{limits.provider_id}:{limits.model_id}")
-    for name in names:
+    model_id, provider_id = _normalize_request(model_id, provider_id)
+    if own_hardware(provider_id):
+        return FREE_TIERS
+    # Last, the route's own row of the id as asked: a model the catalog
+    # knows by no name of its own.
+    own = [f"{candidate}:{model_id}" for candidate in _provider_candidates(provider_id, include_sdk=False)]
+    for name in dict.fromkeys([*price_rows(model_id), *own]):
         model = modelsdotdev.get_model_by_id(name)
         tiers = getattr(model, "cost", None) if model is not None else None
         if tiers:

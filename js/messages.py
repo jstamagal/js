@@ -1101,7 +1101,8 @@ SWARM_RUN = Message("Run every agent in a JSON spec in this one process; events 
 OPT_LIST_MODELS = Message(
     "List every logged-in provider's models, one provider/model per line, the exact --model value. "
     "TERM words narrow it: each line kept contains every word, case-insensitive; ^word matches the "
-    "line's start; * and ? glob. A provider name lists that provider's models.")
+    "line's start; * and ? glob. A provider name lists that provider's models. "
+    "'<1.00', '<=', '>', '>=' keep models by blended price: 3 x input + output, over 4, per million tokens.")
 OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now.")
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
@@ -1253,6 +1254,8 @@ MODEL_LIST_FAILED = Message("{provider}: models not listed: {error}")
 MODEL_NO_MATCH = Message("No model matches {term!r}.")
 MODEL_NO_MATCH_SKIPPED = Message("No model matches {term!r} (not searched: {skipped}).")
 MODEL_SEARCH_NEEDS_KEY = Message("{provider} needs a key")
+MODEL_PRICE_FILTER_BAD = Message(
+    "Price filter {word!r} is not <N, <=N, >N or >=N (N: dollars per million tokens, e.g. '<1.00').")
 MODEL_SEARCH_UNREACHABLE = Message("{provider} unreachable")
 PRESET_NOT_FOUND = Message("--preset {name}: no jsrc.{name}. Looked in {looked}.")
 PRESET_NO_CONFIG_DIRS = Message(

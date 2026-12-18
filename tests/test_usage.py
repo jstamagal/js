@@ -90,7 +90,7 @@ def test_anthropic_cache_writes_count_as_input_and_cost_the_write_rate():
 
 
 def test_a_model_the_catalog_does_not_price_counts_tokens_only():
-    call = usage.call_usage(_usage(500, 20), model="qwen3:32b", provider_id="ollama")
+    call = usage.call_usage(_usage(500, 20), model="no-such-model-anywhere", provider_id="openai")
 
     assert (call.input_tokens, call.output_tokens) == (500, 20)
     assert call.cost is None
@@ -100,7 +100,7 @@ def test_local_model_named_like_an_api_model_is_not_charged_the_api_price():
     call = usage.call_usage(_usage(500, 20), model="gpt-5", provider_id="llama.cpp")
 
     assert (call.input_tokens, call.output_tokens) == (500, 20)
-    assert call.cost is None
+    assert call.cost == 0
 
 
 def test_a_price_tier_applies_from_its_minimum_context():
@@ -222,7 +222,7 @@ def test_cost_command_prints_the_totals(tmp_path, monkeypatch, capsys):
 
 
 def test_cost_command_shows_tokens_only_for_an_unpriced_model(tmp_path, monkeypatch, capsys):
-    cfg = replace(_cfg(tmp_path), model="qwen3:32b", provider_id="ollama")
+    cfg = replace(_cfg(tmp_path), model="no-such-model-anywhere", provider_id="openai")
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(4_321, 99))])
 
@@ -244,7 +244,7 @@ def test_status_bar_shows_the_session_cost(tmp_path, monkeypatch):
 
 
 def test_status_bar_shows_tokens_when_no_call_was_priced(tmp_path, monkeypatch):
-    cfg = replace(_cfg(tmp_path), model="qwen3:32b", provider_id="ollama")
+    cfg = replace(_cfg(tmp_path), model="no-such-model-anywhere", provider_id="openai")
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(40_000, 2_000))])
 

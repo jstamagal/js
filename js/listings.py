@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import operator
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import asdict
@@ -13,6 +15,7 @@ from . import (
     agent_catalog,
     logins,
     messages as msgs,
+    model_metadata,
     paranoid,
     paths as _paths,
     providers,
@@ -130,6 +133,12 @@ def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> i
             print_json({"models": found})
             return _no_match(term, found, skipped)
         return print_json(models_json(term, cfg)) if args.json else print_model_list(term, cfg)
+    except PriceFilterError as e:
+        if args.json:
+            print_json({"error": str(e)})
+        else:
+            msgs.warn(msgs.FAILED, error=str(e))
+        return 2
     except Exception as e:  # noqa: BLE001
         if args.json:
             print_json({"error": f"{type(e).__name__}: {e}"})
@@ -211,6 +220,46 @@ def _line_matches(words: list[str], line: str) -> bool:
     return True
 
 
+class PriceFilterError(ValueError):
+    """A search word that starts like a price filter (`<`, `>`) but is not one."""
+
+
+_PRICE_FILTER = re.compile(r"(<=|>=|<|>)\$?(\d+(?:\.\d*)?|\.\d+)")
+_COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+PriceFilter = Callable[[float], bool]
+
+
+def _split_price_filters(words: list[str]) -> tuple[list[str], list[PriceFilter]]:
+    """The search words that match text, and the price filters among them:
+    `<1.00`, `<=0.5`, `>5`, `>=5` (a `$` before the number is allowed). A
+    word starting with `<` or `>` that is not one is refused."""
+    text: list[str] = []
+    filters: list[PriceFilter] = []
+    for word in words:
+        if not word.startswith(("<", ">")):
+            text.append(word)
+            continue
+        match = _PRICE_FILTER.fullmatch(word)
+        if match is None:
+            raise PriceFilterError(msgs.MODEL_PRICE_FILTER_BAD.text(word=word))
+        compare, limit = _COMPARE[match[1]], float(match[2])
+        filters.append(lambda price, compare=compare, limit=limit: compare(price, limit))
+    return text, filters
+
+
+def blended_price(provider_id: str | None, model_id: str) -> float | None:
+    """The model's blended price in dollars per million tokens, (3 x input +
+    output) / 4, at its lowest-context tier (`model_metadata.model_prices`,
+    priced by the model, not the route); None when it is unpriced."""
+    try:
+        tiers = model_metadata.model_prices(model_id, provider_id)
+    except Exception:  # noqa: BLE001 - a catalog failure leaves the model unpriced
+        return None
+    if not tiers:
+        return None
+    return (3 * tiers[0].input + tiers[0].output) / 4
+
+
 _KEY_MISSING = (msgs.PROVIDER_NEEDS_KEY, msgs.PROVIDER_NO_AUTH_METHOD)
 
 
@@ -227,8 +276,9 @@ def search_models(term: str, cfg: Config | None) -> tuple[list[str], list[str]]:
     (`_line_matches`), in listing order and format, and one note per provider
     that could not be searched (`deepseek needs a key`). A word that names a
     provider brings that provider into the search; a provider that cannot be
-    listed is skipped quietly."""
-    words = term.split()
+    listed is skipped quietly. A price word (`<1.00`, `>=5`) keeps the models
+    whose `blended_price` it holds for; an unpriced model drops out."""
+    words, price_filters = _split_price_filters(term.split())
     found: list[str] = []
     skipped: list[str] = []
     for pid in _list_models_provider_ids(term, cfg):
@@ -237,8 +287,15 @@ def search_models(term: str, cfg: Config | None) -> tuple[list[str], list[str]]:
         except Exception as e:  # noqa: BLE001 - one unlistable provider does not stop a search
             skipped.append(_not_searched(pid, e))
             continue
-        lines = (f"{pid}/{model_id}" if pid else model_id for model_id in model_ids)
-        found.extend(line for line in lines if _line_matches(words, line))
+        for model_id in model_ids:
+            line = f"{pid}/{model_id}" if pid else model_id
+            if not _line_matches(words, line):
+                continue
+            if price_filters:
+                price = blended_price(pid or None, model_id)
+                if price is None or not all(holds(price) for holds in price_filters):
+                    continue
+            found.append(line)
     return found, skipped
 
 

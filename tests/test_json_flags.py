@@ -369,3 +369,60 @@ def test_text_and_json_model_listings_cover_the_same_cached_routes(monkeypatch, 
     assert listings.print_model_list(None, cfg) == 0
     text = capsys.readouterr().out.splitlines()
     assert listings.models_json(None, cfg) == {"models": text}
+
+
+# --------------------------------------------------------------------------
+# --list-models '<N': a filter on the blended price, (3 x input + output) / 4
+# --------------------------------------------------------------------------
+
+_PRICES = {
+    # blended (3 x 0.15 + 0.6) / 4 = 0.2625; a long-context tier never counts
+    "deepseek-v4-flash": [SimpleNamespace(input=0.15, output=0.6, min_context=0),
+                          SimpleNamespace(input=9.0, output=9.0, min_context=200_000)],
+    "deepseek-v4-pro": [SimpleNamespace(input=0.66, output=1.98, min_context=0)],  # 0.99
+    "GLM-5.1": [SimpleNamespace(input=1.0, output=3.0, min_context=0)],  # 1.5
+}
+
+
+@pytest.fixture
+def priced(searchable, monkeypatch):
+    """The search fixture's models priced by name; kimi-k3 has no price."""
+    monkeypatch.setattr(listings.model_metadata, "model_prices",
+                        lambda model, provider=None: tuple(_PRICES[model]) if model in _PRICES else None)
+
+
+def test_list_models_price_filter_keeps_models_under_a_blended_price(priced, capsys):
+    rc, out, err = _search(capsys, "<1.00")
+    assert (rc, err) == (0, "")
+    assert out == ("deepseek/deepseek-v4-flash\ndeepseek/deepseek-v4-pro\n"
+                   "opencode-go/deepseek-v4-flash\n")
+    assert _search(capsys, "<0.99")[1] == "deepseek/deepseek-v4-flash\nopencode-go/deepseek-v4-flash\n"
+    assert _search(capsys, "<=0.99")[1] == ("deepseek/deepseek-v4-flash\ndeepseek/deepseek-v4-pro\n"
+                                            "opencode-go/deepseek-v4-flash\n")
+
+
+def test_list_models_price_filter_over_and_unpriced_models_drop_out(priced, capsys):
+    # kimi-k3 has no price: no price filter keeps it, whichever way it points.
+    assert _search(capsys, ">1")[1] == "opencode-go/GLM-5.1\n"
+    assert _search(capsys, ">=0.99")[1] == "deepseek/deepseek-v4-pro\nopencode-go/GLM-5.1\n"
+    assert _search(capsys, ">=0")[1].splitlines() == [
+        "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "opencode-go/GLM-5.1",
+        "opencode-go/deepseek-v4-flash"]
+    assert "kimi" in _search(capsys, "kimi")[1]
+
+
+def test_list_models_price_filter_and_words_must_all_hold(priced, capsys):
+    assert _search(capsys, "^opencode", "<0.5")[1] == "opencode-go/deepseek-v4-flash\n"
+    assert _search(capsys, ">0.5", "<1")[1] == "deepseek/deepseek-v4-pro\n"
+    assert cli.main(["--list-models", "deepseek", "<0.5", "--json"]) == 0
+    assert _stdout_json(capsys) == {"models": ["deepseek/deepseek-v4-flash", "opencode-go/deepseek-v4-flash"]}
+    rc, out, err = _search(capsys, "glm", "<1")
+    assert (rc, out) == (1, "")
+    assert err.strip() == "*** No model matches 'glm <1'."
+
+
+@pytest.mark.parametrize("word", ["<", "<x", "<1.0.0", "<<1", ">=-1"])
+def test_list_models_a_malformed_price_filter_is_refused(priced, capsys, word):
+    rc, out, err = _search(capsys, word)
+    assert (rc, out) == (2, "")
+    assert f"Price filter {word!r} is not <N, <=N, >N or >=N" in err
