@@ -85,7 +85,11 @@ def _scripted(monkeypatch, *replies):
 
     def model(**kwargs):
         calls.append(_sent(kwargs))
-        return queue.pop(0)
+        answer = queue.pop(0)
+        # The answer streams as a provider's does, so -d shows it live.
+        if answer.text and kwargs.get("on_text") is not None:
+            kwargs["on_text"](answer.text)
+        return answer
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
     return calls
@@ -116,7 +120,11 @@ def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(m
         assert _tree(chat) == before
     finally:
         _release(other)
-    err = capsys.readouterr().err
+    shown = capsys.readouterr()
+    err = shown.err
+    # -d streams the run to the terminal and the answer is on stdout, as for
+    # a chat of its own.
+    assert "PELICAN" in shown.out
     # Said once, in place of the refusal; no Continue line offers the chat.
     assert err.count(msgs.CHAT_READ_ONLY.text(pid=other.pid, path=chat)) == 1
     assert msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat) not in err
@@ -135,6 +143,31 @@ def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(m
     assert js(monkeypatch, "--session", "held", "-p", "Which word?") == 0
     assert resumed[0] == calls[0]
     assert msgs.CONTINUE_HINT.text(command="") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--json", "--json-stream"])
+def test_a_held_chat_resumes_read_only_under_json_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys, flag):
+    session = _started_chat(monkeypatch, tmp_path)
+    chat = session.parent
+    capsys.readouterr()
+    other = _hold(chat)
+    try:
+        before = _tree(chat)
+        calls = _scripted(monkeypatch, reply(text="PELICAN"))
+        assert js(monkeypatch, "--session", "held", "-p", "Which word?", flag) == 0
+        assert _tree(chat) == before
+    finally:
+        _release(other)
+    out = capsys.readouterr().out
+    lines = [json.loads(line) for line in out.splitlines() if line.strip()]
+    final = lines[-1]
+    # The answer is in the result; no session id offers a chat this run did not save to.
+    assert "PELICAN" in json.dumps(final)
+    assert not final.get("session_id") and str(chat) not in out
+    assert any("Remember PELICAN." in message for message in calls[0])
+    [copy] = _copies()
+    assert [m["content"] for m in memory.load_messages(copy)][-1] == "PELICAN"
+    assert [m["content"] for m in memory.load_messages(session)] == ["Remember PELICAN.", "ok"]
 
 
 def test_a_held_chat_resumes_read_only_in_the_repl_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
@@ -186,9 +219,16 @@ def test_a_read_only_copy_carries_what_a_resume_reads(tmp_path):
     carried = {str(p.relative_to(copy.parent)) for p in copy.parent.rglob("*") if p.is_file()}
     assert carried == {paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.UNDO_INDEX, paths.READS_FILE,
                        "plans/plan.md", "tool-results/r.txt", "undo/x/10.00.00.py"}
-    # What changes in place is a copy of its own: appending to it leaves the chat as it was.
-    for name in (paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.UNDO_INDEX, paths.READS_FILE, "plans/plan.md"):
+    # Every file is a copy of its own: writing to it, in place or appending,
+    # leaves the chat as it was.
+    for name in (paths.SESSION_FILE, paths.WORKSPACE_FILE, paths.UNDO_INDEX, paths.READS_FILE, "plans/plan.md",
+                 "tool-results/r.txt", "undo/x/10.00.00.py"):
         assert not os.path.samefile(chat / name, copy.parent / name)
+    for name in ("tool-results/r.txt", "undo/x/10.00.00.py"):
+        with open(copy.parent / name, "r+") as stream:
+            stream.write("XXX")
+    assert (chat / "tool-results/r.txt").read_text() == "big"
+    assert (chat / "undo/x/10.00.00.py").read_text() == "old"
     held = session.read_bytes()
     memory.append_message(copy, {"role": "assistant", "content": "in the copy"})
     assert session.read_bytes() == held

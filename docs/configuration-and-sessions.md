@@ -641,8 +641,11 @@ and shows them as usual, and says once at the start which pid holds the
 chat and that nothing from this run is saved to it. It works in a copy of the
 chat in a directory of its own under `~/.js/tmp/` (`read-only-*/<chat>/`):
 the record and the files that change in place are copied, the images,
-spilled results and undo copies are hard links, and logs, kernels and
-subagent chats stay behind. Its records, spilled tool results, logs and
+spilled results and undo copies are cloned (copy-on-write where the
+filesystem can, a full copy elsewhere; never hard links, so nothing the run
+does in its copy changes the held chat), and logs, kernels and subagent chats
+stay behind. The run reads the held chat under shared locks only, so it never
+keeps you from `js --session` on that chat. Its records, spilled tool results, logs and
 subagents go there and are swept with the rest of `tmp/`. It prints no
 Continue line and no resume command, and reports no session id under
 `--json`. `--no-save` on a held chat reads it and writes nothing, as anywhere.

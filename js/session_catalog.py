@@ -15,6 +15,7 @@ held.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import functools
 import json
 import os
@@ -117,14 +118,22 @@ class ReadOnly:
 _read_only: dict[Path, ReadOnly] = {}
 # The files of a chat that change in place: a read-only copy gets copies.
 _COPIED = (paths.WORKSPACE_FILE, paths.READS_FILE, paths.UNDO_INDEX)
-# The directories whose files are written once and never changed: a
-# read-only copy gets hard links of them.
-_LINKED = (paths.IMAGES_DIR, paths.TOOL_RESULTS_DIR, paths.UNDO_DIR)
+# The directories of files a run writes once: a read-only copy gets clones of
+# them (`_clone_or_copy`), never hard links, so nothing the copy's run does to
+# them reaches the held chat.
+_CLONED = (paths.IMAGES_DIR, paths.TOOL_RESULTS_DIR, paths.UNDO_DIR)
+# linux/fs.h FICLONE: the target shares the source's blocks copy-on-write.
+_FICLONE = 0x40049409
 
 
-def _link_or_copy(source: str, target: str) -> None:
+def _clone_or_copy(source: str, target: str) -> None:
+    """``source`` at ``target`` as a file of its own: a copy-on-write clone
+    where the filesystem makes one (btrfs, XFS), so a big result costs no
+    space until one side changes, else a full copy."""
     try:
-        os.link(source, target)
+        with open(source, "rb") as src, open(target, "wb") as dst:
+            fcntl.ioctl(dst.fileno(), _FICLONE, src.fileno())
+        shutil.copystat(source, target)
     except OSError:
         shutil.copy2(source, target)
 
@@ -135,9 +144,11 @@ def open_read_only(session_file: Path, pid: int) -> Path:
     The copy is in a directory of its own under the scratch directory, named
     like the chat, and holds what a resume reads: the session file, copied
     under the journal's shared lock; the workspace record, the undo index and
-    the read ledger, copied; the images, spilled results and undo copies, as
-    hard links; and any other file inside the chat that a record names
-    (`_IN_CHAT`), copied. Logs, kernels and subagent chats are left out."""
+    the read ledger, copied; the images, spilled results and undo copies,
+    cloned (`_clone_or_copy`); and any other file inside the chat that a
+    record names (`_IN_CHAT`), copied. Every file is the copy's own: nothing
+    the run does in it changes the held chat. Logs, kernels and subagent chats
+    are left out."""
     held = Path(session_file).resolve(strict=False)
     chat = session_store.chat_of(held)
     scratch = Path(tempfile.mkdtemp(prefix="read-only-", dir=paths.tmp_dir())) / chat.name
@@ -148,11 +159,11 @@ def open_read_only(session_file: Path, pid: int) -> Path:
     for name in _COPIED:
         if (chat / name).is_file():
             shutil.copyfile(chat / name, scratch / name)
-    for name in _LINKED:
+    for name in _CLONED:
         if (chat / name).is_dir():
             # A file the holder removes while this copies is left out.
             with contextlib.suppress(shutil.Error):
-                shutil.copytree(chat / name, scratch / name, symlinks=True, copy_function=_link_or_copy)
+                shutil.copytree(chat / name, scratch / name, symlinks=True, copy_function=_clone_or_copy)
     for relative in _IN_CHAT.findall(copy.read_text(encoding="utf-8", errors="replace")):
         source, target = chat / relative, scratch / relative
         if ".." in Path(relative).parts or not source.is_file() or target.exists():
