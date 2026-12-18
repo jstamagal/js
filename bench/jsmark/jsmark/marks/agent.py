@@ -30,17 +30,34 @@ from ..cases import Case
 # Room for the 32 workers one call starts, with the 34 kept running for the
 # watching cases at the same time.
 SETTINGS = {"SUBAGENT_WORKERS_MAX": "96", "SUBAGENT_TREE_MAX": "64"}
-# No stock subagent starts subagents; a nesting worker is this agent, which
-# the bench puts under the home's subagents/ (a task call runs no other).
+# A task call runs only the agents under subagents/ and must name one, and
+# every stock one names a model of its own, which the scripted model is not.
+# The bench's workers are these two, put under the home's subagents/: the
+# worker answers on the run's model with the shell call each scripted round
+# makes; no stock subagent starts subagents, so a nesting worker is the nester.
+WORKER_AGENT = "jsmark-worker"
+WORKER_MANIFEST = ("description: JS Mark's worker, a subagent on the run's model with a shell.\n"
+                   "kind: subagent\ntools:\n  - shell:eager\n")
 NESTING_AGENT = "jsmark-nester"
 NESTING_MANIFEST = ("description: JS Mark's nesting worker, a subagent with the task tool.\n"
                     "kind: subagent\ntools:\n  - task:eager\n")
+
 FIRST_REQUEST_TIMEOUT_S = 20.0
 
 # Each action and the targets a case fires it at.
 TARGETS = {"run": ("task",), "list": ("all",), "poll": ("worker", "task", "subtree"), "wait": ("worker", "task"),
            "send": ("worker", "task", "finished"), "pause": ("worker", "subtree"), "resume": ("worker", "subtree"),
            "kill": ("worker", "task", "subtree")}
+
+
+def install_workers(agents_dir: Path) -> None:
+    """The bench's worker agents under ``agents_dir`` (a home's etc/agents)."""
+    for name, manifest, prompt in ((WORKER_AGENT, WORKER_MANIFEST, "You are a worker that does as told.\n"),
+                                   (NESTING_AGENT, NESTING_MANIFEST, "You are a worker that delegates as told.\n")):
+        directory = agents_dir / "subagents" / name
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "agent.yaml").write_text(manifest, encoding="utf-8")
+        (directory / "01-prompt.md").write_text(prompt, encoding="utf-8")
 
 
 class Agents:
@@ -61,10 +78,7 @@ class Agents:
         os.chdir(work)
         from js import paths
 
-        nester = paths.global_agents_dir() / "subagents" / NESTING_AGENT
-        nester.mkdir(parents=True, exist_ok=True)
-        (nester / "agent.yaml").write_text(NESTING_MANIFEST, encoding="utf-8")
-        (nester / "01-prompt.md").write_text("You are a worker that delegates as told.\n", encoding="utf-8")
+        install_workers(paths.global_agents_dir())
         cfg = run_assembly.from_env(None, save_session=True, sources=InvocationSources())
         self.settled = run_assembly.settle_for(run_assembly.PROMPT, cfg, resumed=run_assembly.resume(cfg, None, None))
         self.n = 0
@@ -159,7 +173,9 @@ def worker(wid: str, **opts) -> str:
 
 
 def task(tasks: list[str], **more) -> dict:
-    return {"name": "task", "arguments": {"tasks": tasks, "labels": [t.split()[1] for t in tasks], **more}}
+    """A task call running ``tasks``, on the bench's worker unless ``more`` names another agent."""
+    return {"name": "task", "arguments": {"tasks": tasks, "labels": [t.split()[1] for t in tasks],
+                                          "agent_id": WORKER_AGENT, **more}}
 
 
 @dataclass
@@ -330,8 +346,11 @@ def cases_of(ax: Agents) -> list[AgentCase]:
                   covers={"action": "poll", "target": "task"}),
         AgentCase("watching", "poll-subtree", _ack(_act("poll", "subtree")), setup=watch,
                   covers={"action": "poll", "target": "subtree"}),
+        # An unknown or expired handle is an unavailable status, not an error:
+        # finished trees expire as a matter of course (js.toolkit.subagents).
         AgentCase("watching", "poll-unknown", _ack(lambda a, s: {"name": "task", "arguments": {
-            "action": "poll", "handle": "t999"}}, refuse=True), setup=watch, covers={"action": "poll", "target": "none"}),
+            "action": "poll", "handle": "t999"}}, needle="no task status available for t999"), setup=watch,
+                  covers={"action": "poll", "target": "none"}),
     ]
     # Steering
     out += [

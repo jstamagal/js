@@ -127,6 +127,12 @@ def messages_between(low: int, high: int) -> Callable[[str], str]:
     return check
 
 
+# The subagent the commands name by id: written into the full home by
+# `prepare` (no stock agent runs on the scripted model, since each names a
+# model of its own), under a directory so its id has a `/` as stock ids do.
+WORKER = "jsmark/worker"
+
+
 def P(*words: str) -> Callable:
     """A fixed command line."""
     return lambda s, slot, home: list(words)
@@ -160,7 +166,7 @@ def print_cases(setup_values: dict) -> list[CliCase]:
                 contains="jsmark-answer"),
         CliCase(T, "files", lambda s, slot, home: ["-f", str(s.files / "text-1k.txt"), "--file",
                                                    str(s.files / "image.png"), "-p", "look"], contains="jsmark-answer"),
-        CliCase(T, "agent", run_prompt("-a", "worker"), contains="jsmark-answer"),
+        CliCase(T, "agent", run_prompt("-a", WORKER), contains="jsmark-answer"),
         CliCase(T, "agent-long", run_prompt("--agent", "slim"), contains="jsmark-answer"),
         CliCase(T, "model", run_prompt("-m", "fake"), contains="jsmark-answer"),
         CliCase(T, "model-long", run_prompt("--model", "fake"), contains="jsmark-answer"),
@@ -242,9 +248,9 @@ def listing_cases() -> list[CliCase]:
     T = "listings"
     return [
         CliCase(T, "agents", P("--list-agents")),
-        CliCase(T, "agents-filter", P("--list-agents", "worker")),
-        CliCase(T, "agents-json", P("--list-agents", "--json"), contains="worker"),
-        CliCase(T, "agents-filter-json", P("--list-agents", "worker", "--json"), contains="worker"),
+        CliCase(T, "agents-filter", P("--list-agents", "*/worker"), contains=WORKER),
+        CliCase(T, "agents-json", P("--list-agents", "--json"), contains=WORKER),
+        CliCase(T, "agents-filter-json", P("--list-agents", "jsmark/", "--json"), contains=WORKER),
         CliCase(T, "agents-filter-none", P("--list-agents", "zz-no-such-agent", "--json"), exits=(1,)),
         CliCase(T, "models", P("--list-models")),
         CliCase(T, "models-provider", P("--list-models", "openai-compatible"), exits=(0, 1)),
@@ -267,8 +273,7 @@ def command_cases() -> list[CliCase]:
     out = [
         CliCase(T, "help", P("-h")), CliCase(T, "help-long", P("--help")), CliCase(T, "help-full", P("--help-full")),
         # stock agents name models this home has no login for: verify reports them and exits 1
-        CliCase(T, "verify", P("--verify"), exits=(0, 1)), CliCase(T, "verify-agent", P("--verify", "worker"),
-                                                                    exits=(0, 1)),
+        CliCase(T, "verify", P("--verify"), exits=(0, 1)), CliCase(T, "verify-agent", P("--verify", WORKER)),
         CliCase(T, "bench", P("--bench", "jsmark-bench"), contains="jsmark-answer", copy_home=True),
         CliCase(T, "login-list", P("--login"), exits=(0, 1, 2), copy_home=True),
         CliCase(T, "logout", P("--logout", "openai"), exits=(0, 1, 2), copy_home=True),
@@ -362,7 +367,7 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "expand-stdin", P("expand", "-"), stdin="jsmark !{sh echo expanded} %%CURRENT_PROJECT%%\n",
                 contains="expanded"),
         CliCase(T, "expand-agent", P("expand", "-a", "jsmark-messages", "--messages"), contains="fabricated answer"),
-        CliCase(T, "expand-agent-long", P("expand", "--agent", "worker")),
+        CliCase(T, "expand-agent-long", P("expand", "--agent", WORKER), contains="jsmark worker agent"),
         CliCase(T, "expand-model", P("expand", "-m", "fake")), CliCase(T, "expand-model-long", P("expand", "--model", "fake")),
         CliCase(T, "expand-cd", lambda s, slot, home: ["expand", "-C", str(s.project / "sub")]),
         CliCase(T, "expand-session", P("expand", "-s", "jsmark-standard")),
@@ -404,20 +409,25 @@ def init_agent_cases() -> list[CliCase]:
     prompt = "Review the benchmark output."
     expected = {"tools": ["shell:eager", "read:lazy"], "model": "fake", "secondary_model": "fake-small",
                 "reasoning": "low", "max_tokens": 512}
+    # -t writes its entries as typed: a bare name is `:eager` in the grammar.
+    typed = {**expected, "tools": ["shell", "read:lazy"]}
 
-    def check(home: Path, words: list[str]) -> str:
-        import yaml
+    def checker(wanted: dict) -> Callable[[Path, list[str]], str]:
+        def check(home: Path, words: list[str]) -> str:
+            import yaml
 
-        agent = home / "etc" / "agents" / words[-1]
-        manifest = yaml.safe_load((agent / "agent.yaml").read_text())
-        if any(manifest.get(key) != value for key, value in expected.items()):
-            return "the scaffolded manifest does not match the requested values"
-        return "" if (agent / "01-prompt.md").read_text() == prompt + "\n" else "the scaffolded prompt differs"
+            agent = home / "etc" / "agents" / words[-1]
+            manifest = yaml.safe_load((agent / "agent.yaml").read_text())
+            wrong = {key: manifest.get(key) for key, value in wanted.items() if manifest.get(key) != value}
+            if wrong:
+                return f"the scaffolded manifest does not match the requested values: {wrong}"
+            return "" if (agent / "01-prompt.md").read_text() == prompt + "\n" else "the scaffolded prompt differs"
+        return check
 
     def make(name: str, *options: str) -> CliCase:
         return CliCase("commands", f"init-agent-{name}",
                        lambda s, slot, home: ["init", "agent", *options, f"jsmark-{name}-{slot.index}-{slot.n}"],
-                       cwd="scratch", check_files=check)
+                       cwd="scratch", check_files=checker(expected if "json" in name else typed))
 
     order = json.dumps({**expected, "prompt": prompt})
     return [
@@ -638,6 +648,8 @@ def prepare(bench, root: Path) -> Setup:
                                           "agent.yaml": "description: benchmarks.\nkind: benchmark\ntools:\n  - read:eager\n",
                                           "02-benchmark.md": "jsmark benchmark one\n",
                                           "03-benchmark.md": "jsmark benchmark two\n"},
+                         WORKER: {"01-prompt.md": "jsmark worker agent\n",
+                                  "agent.yaml": "description: JS Mark's worker.\nkind: subagent\ntools:\n  - read:eager\n"},
                          "jsmark-messages": {"01-prompt.md": "jsmark messages agent\n",
                                              "agent.yaml": "description: messages.\nkind: subagent\ntools:\n  - read:eager\n",
                                              "02-user.md": "jsmark first user turn %%PROMPT%%\n",

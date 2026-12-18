@@ -347,11 +347,27 @@ def message_cases(px: Prompt, made: dict) -> list[PromptCase]:
                 texts.append("agent: " + px.M.expand_agent(exchange, settled.config))
         return "\n".join(texts)
 
+    def took_prompt(agent: str, prompt: str = "jsmark-p") -> bool:
+        """Whether the agent's message files take the -p prompt, as a run
+        learns it (`agent_messages.initialize`): a user file names
+        %%PROMPT%% and a model turn follows it. The turn is not run."""
+        import asyncio
+        from types import SimpleNamespace
+
+        async def no_turn(*_args, **_kwargs) -> None:
+            return None
+
+        settled = px.settle(agent)
+        done = asyncio.run(px.M.initialize(settled.config, settled.prompt_spec, [],
+                                           SimpleNamespace(transcript_log=None), save=False, prompt=prompt,
+                                           run_turn=no_turn))
+        return done.took_prompt
+
     out += [
         PromptCase("messages", "exchanges", lambda: turns("jsmark-messages"),
                    contains("jsmark first user turn jsmark-messages", "fabricated answer from-sh",
                             "second user turn with jsmark-p", "assistant-only turn"), {"messages": "exchanges"}),
-        PromptCase("messages", "takes-prompt", lambda: str(px.M.takes_prompt(px.settle("jsmark-messages").prompt_spec)),
+        PromptCase("messages", "takes-prompt", lambda: str(took_prompt("jsmark-messages")),
                    equals("True"), {"messages": "takes-prompt"}),
     ]
     for word in (px.M.PASS, px.M.LOOP, px.M.HALT):

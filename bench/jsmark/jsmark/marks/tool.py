@@ -74,6 +74,11 @@ class Env:
         return f"http://127.0.0.1:{self.http}{path}"
 
 
+# The cases of the read-before-edit guard turn it on: FILE_REQUIRE_READ is off
+# by default, and with it off nothing is refused or held.
+GUARDED = lambda e: {"file_require_read": True}  # noqa: E731
+
+
 def result_text(js, result: Any) -> str:
     text, _is_error = js.tool_screen.result_text(js.tool_screen.for_model(result))
     return text
@@ -304,7 +309,7 @@ def file_cases(env: Env) -> list[ToolCase]:
         ToolCase("write", "replace-after-read", lambda e: [("write", {"file_path": str(edit(e)), "content": "replaced\n"})],
                  prepare=edit_file),
         ToolCase("write", "replace-unread", lambda e: [("write", {"file_path": str(edit(e)), "content": "replaced\n"})],
-                 prepare=lambda e, ctx: edit_file(e, ctx, read=False), expect="error"),
+                 prepare=lambda e, ctx: edit_file(e, ctx, read=False), context=GUARDED, expect="error"),
         ToolCase("write", "overwrite", lambda e: [("write", {"file_path": str(edit(e)), "content": "replaced\n",
                                                              "overwrite": True})],
                  prepare=edit_file, context=lambda e: {"write_require_overwrite": True}),
@@ -324,11 +329,11 @@ def file_cases(env: Env) -> list[ToolCase]:
                  prepare=lambda e, ctx: _write(e.ws / "scratch" / "append.txt", "start\n")),
         ToolCase("write", "from-held", lambda e: [("write", {"file_path": _p(e, "scratch/held.txt"),
                                                              "from_held": held_state.get("id", "h1")})],
-                 prepare=held_prepare),
+                 prepare=held_prepare, context=GUARDED),
         ToolCase("write", "from-held-append", lambda e: [("write", {"file_path": _p(e, "scratch/held.txt"),
                                                                     "from_held": held_state.get("id", "h1"),
                                                                     "append": True, "content": " the rest"})],
-                 prepare=held_prepare),
+                 prepare=held_prepare, context=GUARDED),
         # patch
         ToolCase("patch", "one-edit", lambda e: [("patch", {"file_path": str(edit(e)), "old_string": data.code_line(200),
                                                             "new_string": "# patched line\n"})], prepare=edit_file),
@@ -345,7 +350,7 @@ def file_cases(env: Env) -> list[ToolCase]:
         ToolCase("patch", "short-match-unread", lambda e: [("patch", {"file_path": str(edit(e)),
                                                                       "old_string": "handler_300(",
                                                                       "new_string": "h300("})],
-                 prepare=lambda e, ctx: edit_file(e, ctx, read=False), expect="error"),
+                 prepare=lambda e, ctx: edit_file(e, ctx, read=False), context=GUARDED, expect="error"),
         ToolCase("patch", "smart-quote-fallback", lambda e: [("patch", {"file_path": _p(e, "scratch/quotes.py"),
                                                                         "old_string": "say(\u201cjsmark quoted text here\u201d)",
                                                                         "new_string": "say('done')"})],

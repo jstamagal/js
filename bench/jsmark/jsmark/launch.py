@@ -26,9 +26,12 @@ SEARCH_HOSTS = ("google.serper.dev", "api.tavily.com", "api.exa.ai", "context7.c
 
 
 def _redirect_search(port: str) -> None:
-    real = urllib.request.urlopen
+    """Every urllib request to a search host goes to the stand-in: patched in
+    `OpenerDirector.open`, which `urlopen` and every `build_opener` opener
+    (web_search's own, which keeps its connections to abort them) go through."""
+    real = urllib.request.OpenerDirector.open
 
-    def urlopen(req, *args, **kwargs):
+    def open_(self, req, *args, **kwargs):
         url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
         parts = urllib.parse.urlsplit(url)
         if parts.hostname in SEARCH_HOSTS:
@@ -37,9 +40,9 @@ def _redirect_search(port: str) -> None:
                 req.full_url = moved
             else:
                 req = moved
-        return real(req, *args, **kwargs)
+        return real(self, req, *args, **kwargs)
 
-    urllib.request.urlopen = urlopen
+    urllib.request.OpenerDirector.open = open_
 
 
 class _CatalogURL(importlib.abc.MetaPathFinder):

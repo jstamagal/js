@@ -64,6 +64,11 @@ Subagents, with a scripted model, blasted with every action and shape:
   worker, on a task and on a subtree;
 - a worker that fails; a worker that is refused; an agent outside `subagents/`,
   which a task call refuses.
+A task call must name an agent under `subagents/`, and every stock one names
+a model of its own, so the workers are two agents the bench writes into its
+home (`marks/agent.py` `install_workers`): `subagents/jsmark-worker`, on the
+run's model with a shell, and `subagents/jsmark-nester`, with the task tool.
+REPL Mark's workers run as `jsmark-worker` too.
 Time for a case: action to its completion or acknowledgement, with the model
 time taken out.
 

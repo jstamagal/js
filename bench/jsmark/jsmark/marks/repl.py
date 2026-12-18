@@ -32,6 +32,7 @@ from pathlib import Path
 from .. import chat, homes, model as model_mod, profiles, score
 from ..cases import matches, slug
 from ..terminal import BACKENDS, Screen
+from .agent import WORKER_AGENT, install_workers
 
 CASE_SAMPLES = 3
 HELP_SAMPLES = 1
@@ -152,6 +153,26 @@ class Session:
         their checks look for."""
         self.term.quiet(gap_ms, min(timeout, HAMMERED_SETTLE_S) if self.condition == "hammered" else timeout)
 
+    def settle_view(self, gap_ms: float = 150, timeout: float = 5.0) -> bool:
+        """Let what js draws above the input stop changing for ``gap_ms``.
+        Unlike `settle`, the status bar is not waited for: hammered, its
+        spinner and counters never stop, while a page key's redraw (slow
+        under the hammer) must be read before the next timed key. False
+        when the view never held still within ``timeout``."""
+        deadline = time.monotonic() + timeout
+        self.term.drain()
+        last, still = transcript(self.screen.lines), time.monotonic()
+        while time.monotonic() < deadline:
+            chunk = self.term._next(min(deadline, time.monotonic() + gap_ms / 1000))
+            if chunk is not None:
+                self.term._take(chunk)
+                now = transcript(self.screen.lines)
+                if now != last:
+                    last, still = now, time.monotonic()
+            if time.monotonic() - still >= gap_ms / 1000:
+                return True
+        return False
+
     def clear(self) -> None:
         """An empty input line, drawn, the screen quiet."""
         self.term.drain()
@@ -175,6 +196,8 @@ class Session:
         # mid-frame the cursor is wherever the last write left it: snapshot with it back in the input
         if not cursor_at_input(self.screen):
             self.term.wait(cursor_at_input, since=0, timeout=1)
+            # what arrived while that waited is the last step's, not this key's
+            self.term.drain()
         before = Snapshot(self.screen)
         if holds is not None:
             stale(holds, before, self.screen)
@@ -185,8 +208,16 @@ class Session:
                 holds = lambda sc, b: self.term.frame > frame  # noqa: E731
             else:
                 return self.burst(sent)
-        seen = self.term.wait(lambda s: holds_after(holds, before, s), since=sent, timeout=timeout)
+        seen = self.waited(holds, before, sent, timeout)
         return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
+
+    def waited(self, holds, before: Snapshot, sent: int, timeout: float):
+        """The wait for ``holds`` after what was sent at ``sent``. Output js
+        wrote before that, read only now, is the last step's: the screen it
+        leaves is the baseline the effect is judged by (`Terminal.wait`)."""
+        baseline = [before]
+        return self.term.wait(lambda s: holds_after(holds, baseline[0], s), since=sent, timeout=timeout,
+                              rebase=lambda: baseline.__setitem__(0, Snapshot(self.screen)))
 
     def burst(self, sent: int) -> float | None:
         """ms from ``sent`` to the last byte of the output burst it caused
@@ -268,7 +299,7 @@ class Session:
         before = Snapshot(self.screen)
         stale(holds, before, self.screen)
         sent = self.term.send("\r", "submit")
-        seen = self.term.wait(lambda s: holds_after(holds, before, s), since=sent, timeout=timeout)
+        seen = self.waited(holds, before, sent, timeout)
         return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
 
     def idle_prompt(self, timeout: float = 60) -> None:
@@ -660,15 +691,36 @@ def _calls(*calls: tuple[str, dict]) -> str:
 
 
 def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
-    """A turn started; ``key`` timed to js saying the turn is interrupted."""
+    """A turn started; ``key`` timed to js saying the turn is interrupted:
+    the notice below this turn's own prompt, not one an earlier sample left
+    on screen (hammered, a running row's timer changes the screen before it)."""
+    tid = s.token()
+    tag = f"tag={tid}"
+    mine = re.compile(rf"{tid}r?-\d{{4}}")
     s.clear()
-    s.type(prompt)
+    s.type(f"{prompt} {tag}")
     s.term.send("\r", "submit")
-    # the turn accepted (the input empty) and under way before the key
-    s.term.wait(lambda sc: input_text(sc) == "", since=0, timeout=WAIT_S)
+
+    def under_way(sc: Screen) -> bool:
+        # the model has answered (a chunk of this turn sent: reasoning is not drawn), or a tool runs;
+        # before that a key cancels a turn the model never answered, which says so differently
+        if any(mine.fullmatch(str(row.get("tag", ""))) for row in _tail_rows(s.events)):
+            return True
+        text = "".join(transcript(sc.lines))
+        asked = text.rfind(tag)
+        return asked >= 0 and "▌" in text[asked:]
+
+    s.term.wait(lambda sc: input_text(sc) == "" and under_way(sc), since=0, timeout=3 * WAIT_S)
     time.sleep(0.4)
     s.term.drain()
-    ms = s.key(key, shows(stopped))
+
+    def interrupted(sc: Screen, before: Snapshot) -> bool:
+        # rows are the screen's width, so joined they put a wrapped prompt back together
+        text = "".join(transcript(sc.lines))
+        asked = text.rfind(tag)
+        return asked >= 0 and stopped in text[asked:]
+
+    ms = s.key(key, interrupted)
     s.idle_prompt()
     return ms
 
@@ -682,9 +734,11 @@ def _interrupted(s: Session) -> None:
 def help_cases(sf: dict) -> list[ReplCase]:
     out = [L("help", "commands", "/help", shows("/" + list(sf["commands"].values())[-1].split()[0])),
            L("help", "window", "/help window", output_changed(), covers={"command": ["help"]})]
-    # /help VERB prints the command list (help has no page per command): the verb's line is in it
+    # /help VERB prints the command list (help has no page per command): the verb's line is in it.
+    # /help set and /help fset are topics that take a NAME: bare, they say so.
     for verb, usage in sf["commands"].items():
-        out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", shows("/" + usage.split()[0]),
+        needle = f"/help {verb} NAME" if verb in ("set", "fset") else "/" + usage.split()[0]
+        out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", shows(needle),
                      samples=HELP_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
         needle = info["doc"][:40] if info["doc"] else key
@@ -795,7 +849,8 @@ def window_cases(sf: dict) -> list[ReplCase]:
                  reset=lambda s: s.line("/window kill", None), covers={"op": ["reopen"]}),
         # /window agent sets the current window's agent: a window of its own, not the main one
         ReplCase("window-open-and-close", "agent", lambda s: (s.line("/window new", None),
-                                                             s.line("/window agent worker", c))[1],
+                                                             s.line(f"/window agent subagents/{WORKER_AGENT}",
+                                                                    shows(f"subagents/{WORKER_AGENT}")))[1],
                  reset=lambda s: (s.line("/window kill", None), s.line("/window 1", None)), covers={"op": ["agent"]}),
         ReplCase("window-open-and-close", "key-kill", lambda s: (s.line("/window new", None), s.key(W + "k", c))[1],
                  covers={"action": ["window_kill"]}),
@@ -929,7 +984,7 @@ def _active_two(s: Session) -> None:
     _one_window(s)
     tag = s.token()
     s.active_worker = f"act{tag}"
-    s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {
+    s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"agent_id": WORKER_AGENT,
         "tasks": [f"jsmark:worker id={s.active_worker} rounds=20 chunks=5 rate=10"]}}) + f" tag={tag}",
         shows(f"{tag}-done"))
     # not idle_prompt: the running worker keeps the spinner going, and it has to be running
@@ -952,8 +1007,8 @@ def _silent(s: Session, line: str, verify: Callable) -> float | None:
     s.clear()
     s.type(line)
     ms = s.key("\r", lambda sc, b: input_text(sc) == "")
-    s.line("/window list", None)
-    if not verify(s.screen, line):
+    # waited for, not looked at once: hammered, js draws the list late
+    if s.line("/window list", lambda sc, b: verify(sc, line)) is None:
         raise WrongResult(f"{line!r} left no trace in /window list")
     return ms
 
@@ -980,8 +1035,15 @@ OPEN_WINDOWS = re.compile(r"(\d+) windows? open of WINDOW_MAX")
 
 
 def _open_windows(s: Session) -> int:
-    """How many windows /window list says are open."""
-    s.line("/window list", None)
+    """How many windows /window list says are open: its count line waited
+    for (hammered, js draws the list late)."""
+    def listed(sc: Screen, before: Snapshot) -> bool:
+        # below the marker line `Session.line` draws first: not a list an earlier step left
+        rows = transcript(sc.lines)
+        marker = max((n for n, line in enumerate(rows) if "zz-jsmark-" in line), default=-1)
+        return any(OPEN_WINDOWS.search(line) for line in rows[marker + 1:])
+
+    s.line("/window list", listed)
     found = [int(m[1]) for line in s.screen.lines if (m := OPEN_WINDOWS.search(line))]
     return found[-1] if found else 1
 
@@ -992,7 +1054,8 @@ def _new_window(s: Session, name: str = "") -> int | None:
     s.type("/window new" + (f" name {name}" if name else ""))
     before = current_window(s.screen)
     s.term.send("\r", "new window")
-    seen = s.term.wait(lambda sc: current_window(sc) not in (None, before), since=0, timeout=3)
+    # WAIT_S: hammered, js is seconds late, and a window made after this gave up is one nobody closes
+    seen = s.term.wait(lambda sc: current_window(sc) not in (None, before), since=0, timeout=WAIT_S)
     number = current_window(s.screen) if seen.effect is not None else None
     if number is not None:
         s.bench_windows = getattr(s, "bench_windows", set()) | {number}
@@ -1016,14 +1079,15 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         # a page key moves js's scrollback cursor a page and the view follows only once the cursor
         # leaves it, so a press can move nothing on screen: the press that moves the view is timed
         ReplCase("paging", "page-up", lambda s: (_scrollback(s), _page(s, "\x1b[5~", c))[1],
-                 covers={"action": ["scroll_up"]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle(40, 2))),
-        ReplCase("paging", "page-down", lambda s: (_scrollback(s), s.term.send("\x1b[5~" * 6), s.settle(40, 2),
-                                                   _page(s, "\x1b[6~", c))[3],
-                 covers={"action": ["scroll_down"]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle(40, 2))),
+                 covers={"action": ["scroll_up"]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle_view())),
+        ReplCase("paging", "page-down", lambda s: (_scrollback(s), _paged_up(s, 6), _page(s, "\x1b[6~", c))[2],
+                 covers={"action": ["scroll_down"]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle_view())),
         # a redraw draws what was there: timed to the end of its output (the frame it commits)
         K("scrolling", "redraw", "\x0c", None, covers={"action": ["redraw"]}),
         ReplCase("scrolling", "page-to-top", lambda s: (_scrollback(s), s.key("\x1b[5~" * 40, c))[1]),
-        ReplCase("scrolling", "back-to-bottom", lambda s: (s.term.send("\x1b[5~" * 10), s.settle(40, 2),
+        # the view moved up and its redraw read before the timed key: a redraw
+        # still coming would be read in the key's wait and time nothing
+        ReplCase("scrolling", "back-to-bottom", lambda s: (_scrollback(s), _paged_up(s, 10),
                                                           s.key("\x1b[6~" * 40, c))[2]),
         ReplCase("scrolling", "suspend-and-resume", _suspend, covers={"action": ["suspend"]}),
         ReplCase("scrolling", "eof-in-line", lambda s: (s.clear(), s.type("abc"), s.key("\x01"), s.key("\x04", input_changed()))[3],
@@ -1082,7 +1146,7 @@ def screen_cases(sf: dict) -> list[ReplCase]:
     ]
     for count in (1, 8, 32):
         out.append(ReplCase("subagent-notices", f"workers-{count}", lambda s, n=count: s.turn(
-            "jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {
+            "jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"agent_id": WORKER_AGENT,
                 "tasks": [f"jsmark:worker id=sn{n}x{k}" for k in range(n)]}}), shows("started")),
             reset=lambda s: s.idle_prompt(), samples=2))
     out += [
@@ -1091,12 +1155,16 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("status-bar", "tool-running", lambda s: s.turn(_call("shell", command="sleep 1"), c),
                  reset=lambda s: s.idle_prompt()),
         ReplCase("status-bar", "idle-again", _idle_again),
+        # a picker is timed to its first frame (c); a key for it waits until it has the screen
+        # (`_picker`): under the hammer js opens it late, and a key sent before goes to the input line
         ReplCase("pickers", "session-open", lambda s: s.line("/session", c), reset=_escape),
-        ReplCase("pickers", "session-move", lambda s: (s.line("/session", None), s.key("\x1b[B", c))[1], reset=_escape),
-        ReplCase("pickers", "session-close", lambda s: (s.line("/session", None), s.key("\x1b", c))[1]),
+        ReplCase("pickers", "session-move", lambda s: (_picker(s, "/session"), s.key("\x1b[B", c))[1], reset=_escape),
+        ReplCase("pickers", "session-close", lambda s: (_picker(s, "/session"),
+                                                        s.key("\x1b", lambda sc, b: at_prompt(sc)))[1],
+                 reset=_escape),
         ReplCase("pickers", "model-open", lambda s: s.line("/pick-model", c), reset=_escape),
         ReplCase("pickers", "skill-open", lambda s: s.line("/skills", c), reset=_escape),
-        ReplCase("pickers", "skill-move", lambda s: (s.line("/skills", None), s.key("\x1b[B", changed()))[1],
+        ReplCase("pickers", "skill-move", lambda s: (_picker(s, "/skills"), s.key("\x1b[B", changed()))[1],
                  reset=_escape),
         ReplCase("agents-view", "open", lambda s: (_close_agents(s), s.key("\x17a", lambda sc, b: agents_open(sc)))[1], covers={"action": ["agents"]},
                  reset=_close_agents),
@@ -1110,6 +1178,13 @@ def screen_cases(sf: dict) -> list[ReplCase]:
                  covers={"action": ["complete"]}, reset=lambda s: (s.term.send("\x1b"), s.clear())),
     ]
     return out
+
+
+def _paged_up(s: Session, pages: int) -> None:
+    """The view ``pages`` pages up from where it is, its redraw done:
+    synced on the view moving (untimed), then on it holding still."""
+    s.key("\x1b[5~" * pages, output_changed(), label="page up")
+    s.settle_view()
 
 
 def _page(s: Session, key: str, holds, tries: int = 3) -> float | None:
@@ -1128,7 +1203,7 @@ def _scrollback(s: Session) -> None:
             s.line("/set", None)
         s.scrolled = True
     s.term.send("\x1b[6~" * 40, "bottom")
-    s.settle(60, 2)
+    s.settle_view()
     s.clear()
 
 
@@ -1179,15 +1254,26 @@ def _quit(s: Session) -> float | None:
     return None if s.term.alive() else (time.monotonic_ns() - t) / 1e6
 
 
+def _picker(s: Session, command: str) -> None:
+    """``command``'s picker open and drawn, its keys its own (untimed): the
+    prompt gone from the screen, then the picker's drawing done."""
+    s.line(command, None)
+    s.term.wait(lambda sc: not at_prompt(sc), since=0, timeout=WAIT_S)
+    s.settle(100, 2)
+
+
 def _escape(s: Session) -> None:
-    """Close a picker or pane: Esc, then the prompt back."""
-    s.term.send("\x1b", "escape")
-    s.term.wait(at_prompt, since=0, timeout=5)
+    """Close a picker or pane: Esc until the prompt is back. An Esc that
+    reaches js before the picker has the keys goes to the input line."""
+    for _ in range(3):
+        s.term.send("\x1b", "escape")
+        if s.term.wait(at_prompt, since=0, timeout=5).effect is not None:
+            break
     s.settle(50, 2)
     s.clear()
 
 
-AGENTS_VIEW = "enter open/fold"      # the agents view's key line
+AGENTS_VIEW = "── agents ──"      # the agents pane's title rule, on screen while it is open
 
 
 def agents_open(screen: Screen) -> bool:
@@ -1383,7 +1469,7 @@ def _tooled(s: Session) -> None:
 def _agents(s: Session, count: int) -> None:
     if getattr(s, "agents_started", 0) < count:
         tag = s.token()
-        s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {
+        s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"agent_id": WORKER_AGENT,
             "tasks": [f"jsmark:worker id=av{k} sleep=600" for k in range(count)]}}) + f" tag={tag}",
             lambda sc, b: sc.contains(f"{tag}-done"))
         s.idle_prompt()
@@ -1391,13 +1477,24 @@ def _agents(s: Session, count: int) -> None:
 
 
 def _resize(s: Session, size: tuple[int, int]) -> float | None:
+    """A resize is a redraw of what was there (as Ctrl-L is): timed to the
+    end of the output it causes, or with the eval terminal to the first frame
+    committed after it; the prompt must be on screen after. The screen's own
+    lines change the moment the bench resizes it, so they say nothing of js."""
     profile = s.bench.profile
-    before = Snapshot(s.screen)
+    s.term.drain()
+    frame = s.term.frame if s.term.renders else None
     t = s.term.resize(*size)
-    seen = s.term.wait(lambda sc: sc.lines != before.lines and at_prompt(sc), since=t, timeout=WAIT_S)
+    if frame is not None:
+        seen = s.term.wait(lambda sc: s.term.frame > frame and at_prompt(sc), since=t, timeout=WAIT_S)
+        ms = None if seen.effect is None else s.js_ms(t, seen.effect)
+    else:
+        ms = s.burst(t)
+        if ms is not None and not at_prompt(s.screen):
+            ms = None if s.term.wait(at_prompt, since=0, timeout=WAIT_S).effect is None else ms
     s.term.resize(profile.cols, profile.rows)
     s.settle(100, 3)
-    return None if seen.effect is None else s.js_ms(t, seen.effect)
+    return ms
 
 
 def startup_cases(sf: dict) -> list[ReplCase]:
@@ -1432,6 +1529,8 @@ def prepare(bench) -> dict:
     project = root / "project"
     project.mkdir(parents=True, exist_ok=True)
     home = homes.make_home(root / "home")
+    # the agent the bench's task calls run (a task call must name one)
+    install_workers(home / "etc" / "agents")
     with open(home / "jsrc", "a") as rc:
         rc.write(f"set PASTE_IMAGE_COMMAND cat {files}/image.png\nset SUBAGENT_WORKERS_MAX 64\n"
                  "set SUBAGENT_TREE_MAX 64\n")
@@ -1501,7 +1600,7 @@ def _hammer(session: Session) -> None:
     tasks = [f"jsmark:worker id=hw{session.hammers}x{k} rounds={HAMMER_ROUNDS} chunks=20 rate=20"
              for k in range(HAMMER_WORKERS)]
     tag = session.token()
-    session.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"tasks": tasks}})
+    session.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"tasks": tasks, "agent_id": WORKER_AGENT}})
                  + f" tag={tag}", lambda sc, b: sc.contains(f"{tag}-done"), timeout=60)
     session.idle_prompt()
 

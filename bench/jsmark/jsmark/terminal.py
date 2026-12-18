@@ -242,8 +242,13 @@ class PtyTerminal:
                 chunk = self._pending.popleft()
             self._take(chunk)
 
-    def wait(self, predicate: Callable[[Screen], bool], *, since: int, timeout: float) -> Seen:
-        """Feed output until ``predicate(screen)`` holds; when it held."""
+    def wait(self, predicate: Callable[[Screen], bool], *, since: int, timeout: float,
+             rebase: Callable[[], None] | None = None) -> Seen:
+        """Feed output until ``predicate(screen)`` holds; when it held.
+        Output stamped before ``since`` that makes it hold cannot be what
+        happened at ``since``: with ``rebase``, it is called (the caller
+        takes the screen as its new baseline) and the wait goes on, unless
+        the check holds on that baseline too (it does not depend on one)."""
         seen = Seen()
         deadline = time.monotonic() + timeout
         if predicate(self.screen):
@@ -256,6 +261,10 @@ class PtyTerminal:
             self._take(chunk)
             if seen.first is None and chunk[0] >= since:
                 seen.first = chunk[0]
+            if rebase is not None and chunk[0] < since and predicate(self.screen):
+                rebase()
+                if not predicate(self.screen):
+                    continue
             if predicate(self.screen):
                 # output read before ``since`` that makes it hold was there before the key: no time at all
                 seen.effect = max(chunk[0], since)
@@ -560,7 +569,7 @@ class EvalTerminal(PtyTerminal):
         except RuntimeError:
             return False          # never idle (a hammered js keeps drawing): the screen is read as it is
 
-    def wait(self, predicate, *, since, timeout):  # noqa: D102
+    def wait(self, predicate, *, since, timeout, rebase=None):  # noqa: D102 - frames carry their own times
         seen = Seen()
         deadline = time.monotonic() + timeout
         self._sync_screen()

@@ -120,12 +120,13 @@ SEARCH_HOSTS = ("google.serper.dev", "api.tavily.com", "api.exa.ai", "context7.c
 
 def redirect_search(port: int) -> None:
     """Send the search tools' requests to the stand-in at ``port``: the same
-    request with only its scheme and host changed."""
-    from js.toolkit import web_search
+    request with only its scheme and host changed. Patched in
+    `OpenerDirector.open`, which `urlopen` and every `build_opener` opener go
+    through: web_search opens its requests with an opener of its own, which
+    keeps their connections so ^C can abort them."""
+    real = urllib.request.OpenerDirector.open
 
-    real = urllib.request.urlopen
-
-    def urlopen(req, *args, **kwargs):
+    def open_(self, req, *args, **kwargs):
         url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
         parts = urllib.parse.urlsplit(url)
         if parts.hostname in SEARCH_HOSTS:
@@ -134,9 +135,9 @@ def redirect_search(port: int) -> None:
                 req.full_url = moved
             else:
                 req = moved
-        return real(req, *args, **kwargs)
+        return real(self, req, *args, **kwargs)
 
-    web_search.urllib.request.urlopen = urlopen   # the module's own reference to urllib.request
+    urllib.request.OpenerDirector.open = open_
 
 
 class JevClient:
