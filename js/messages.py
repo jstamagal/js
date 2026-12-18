@@ -528,7 +528,7 @@ AGENTS_FIELD_WINDOW = Message("window", banner=False)
 AGENTS_TOOLS = Message("{n} calls, latest {names}", banner=False)
 AGENTS_BELOW = Message("{n} subagents of its own", banner=False)
 AGENTS_INBOX = Message("{n} messages waiting for its next model call", banner=False)
-AGENTS_LATEST_MORE = Message("… {n} more lines; o shows its window", banner=False)
+AGENTS_LATEST_MORE = Message("… {n} more lines", banner=False)
 AGENTS_WINDOW_OPEN = Message("{number}; o shows it", banner=False)
 AGENTS_WINDOW_CLOSED = Message("closed; /window reopen {handle} opens it again", banner=False)
 AGENTS_HELP = Message(

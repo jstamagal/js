@@ -685,6 +685,9 @@ def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monk
         assert window_field() == msgs.AGENTS_WINDOW_CLOSED.words(handle=worker.handle)
         assert view.window() == msgs.AGENTS_WINDOW_SHUT.words(handle=worker.handle)
         assert windows.current == 1
+        # Nothing in the row says o shows a window o cannot show.
+        drawn = "\n".join("".join(text for _style, text in line) for line in view._detail_lines(view.current(), 60))
+        assert "o shows" not in drawn
 
         # Open again (leaving it would close it again), the row names the
         # number it is open under now, and o shows it.
@@ -701,6 +704,8 @@ def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monk
         assert latest and "**" not in "\n".join(drawn) and "Worktree:" in latest[0]
         assert all(text_layout.cells(line) <= 60 for line in drawn)
         assert any(msgs.AGENTS_LATEST_MORE.words(n=0).split()[0] in line for line in drawn)
+        # What o does is said once, on the window's own line.
+        assert "\n".join(drawn).count("o shows") == 1
         # Its session is named from the js home, not by its whole path.
         session = next(value for label, value, _md in view.current().detail
                        if label == msgs.AGENTS_FIELD_SESSION.words())
