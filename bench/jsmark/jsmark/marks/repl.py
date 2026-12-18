@@ -302,6 +302,19 @@ class Session:
         seen = self.waited(holds, before, sent, timeout)
         return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
 
+    def no_turn_on_screen(self, timeout: float = 60) -> None:
+        """Before a sample (untimed): no turn running in the window on screen.
+        A subagent an earlier case started hands its result to the main agent
+        when it ends, which starts a turn of its own; a key timed while that
+        turn streams times the stream (or, with its model time taken out,
+        nothing), and a typed line steers it. The status bar's spinner turns
+        only for the window on screen (`repl._bar_turning`), so the hammer's
+        hidden workers do not hold this up."""
+        self.term.drain()
+        if busy(self.screen):
+            self.term.wait(lambda sc: at_prompt(sc) and not busy(sc), since=0, timeout=timeout)
+            self.settle(60, 2)
+
     def idle_prompt(self, timeout: float = 60) -> None:
         """Wait for the REPL's turn to end: the prompt back and no spinner
         in the status bar. Hammered, the workers keep a spinner going, so
@@ -944,8 +957,10 @@ def _one_window(s: Session) -> None:
     are killed and the rest hidden."""
     if s.condition == "hammered":
         for number in sorted(getattr(s, "bench_windows", set()), reverse=True):
+            # waited for: hammered, the status bar names the window late, and a window
+            # not killed here keeps its name, which the next `_with_two` cannot take
             s.line(f"/window refnum {number}", None)
-            if current_window(s.screen) == number:
+            if s.term.wait(lambda sc, n=number: current_window(sc) == n, since=0, timeout=WAIT_S).effect is not None:
                 s.line("/window kill", None)
         s.bench_windows = set()
         s.line("/window 1", None)
@@ -982,6 +997,8 @@ def _active_two(s: Session) -> None:
     worker the main conversation started, still streaming in its own
     window (a finished worker's window has nothing new)."""
     _one_window(s)
+    # a turn still running (a last step's) would take this line as steering, not as a turn
+    s.idle_prompt()
     tag = s.token()
     s.active_worker = f"act{tag}"
     s.turn("jsmark:call b64=" + model_mod.encode({"name": "task", "arguments": {"agent_id": WORKER_AGENT,
@@ -1680,6 +1697,7 @@ def _samples(session: Session, case: ReplCase) -> tuple[list[float], str]:
     session.term.mark(case.id)
     for _ in range(case.samples):
         try:
+            session.no_turn_on_screen()
             got = case.run(session)
         except WrongResult as exc:
             if session.term.alive():

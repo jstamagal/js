@@ -101,6 +101,11 @@ def chunks(kind: str, n: int, tag: str, size: int = 48) -> list[str]:
     return out
 
 
+def _reminder(message: dict) -> bool:
+    """A user message js put in the conversation itself: a `<js-reminder>`."""
+    return _text(message).lstrip().startswith("<js-reminder>")
+
+
 class Script:
     def __init__(self, log: str, events: str = "") -> None:
         self.log = open(log, "a", encoding="utf-8") if log else None  # noqa: SIM115 - closed with the process
@@ -124,7 +129,9 @@ class Script:
         """(agent, steps): steps are ("text"|"reasoning", chunk), ("pause", s),
         ("calls", [(name, arguments)]) or ("fail",)."""
         messages = body.get("messages") or []
-        users = [m for m in messages if m.get("role") == "user"]
+        # A message js steers in on its own (the board's `<js-reminder>`) is
+        # not the operator's: the directive is in the last one that is.
+        users = [m for m in messages if m.get("role") == "user" and not _reminder(m)]
         first = directive(_text(users[0])) if users else None
         agent = (first[1].get("id") if first and first[0] == "worker" else "") or "main"
         if first is not None and first[0] == "worker":
@@ -136,7 +143,7 @@ class Script:
         verb, opts = found
         rounds = 0
         for m in reversed(messages):
-            if m.get("role") == "user":
+            if m.get("role") == "user" and not _reminder(m):
                 break
             if m.get("role") == "assistant" and m.get("tool_calls"):
                 rounds += 1
