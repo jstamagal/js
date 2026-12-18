@@ -126,20 +126,11 @@
     "instructions": {
       "_comment": "The instruction files an agent reads.",
       "_GLOBAL_INSTRUCTION_FILES": "Instruction files read from ~/.js and from each project .js/ directory, in order.",
-      "GLOBAL_INSTRUCTION_FILES": [
-        "JS.md",
-        "JS.local.md"
-      ],
+      "GLOBAL_INSTRUCTION_FILES": ["JS.md", "JS.local.md"],
       "_PROJECT_INSTRUCTION_FILES": "Instruction files read from each directory from the project root down to the start directory, in order. An entry that is a list reads its first file present.",
       "PROJECT_INSTRUCTION_FILES": [
-        [
-          "JS.md",
-          "AGENTS.md"
-        ],
-        [
-          "JS.local.md",
-          "AGENTS.local.md"
-        ]
+        ["JS.md", "AGENTS.md"],
+        ["JS.local.md", "AGENTS.local.md"]
       ]
     },
     "skills": {
@@ -363,11 +354,7 @@
       "_PASTE_IMAGE_COMMAND": "Command that prints the clipboard image. Unset = `wl-paste --type image/png` under Wayland, `xclip -selection clipboard -t image/png -o` under X11.",
       "PASTE_IMAGE_COMMAND": null,
       "_PASTE_IMAGE_BACKENDS": "Clipboard backends tried in order when pasting an image: wayland, x11, kitty.",
-      "PASTE_IMAGE_BACKENDS": [
-        "wayland",
-        "x11",
-        "kitty"
-      ],
+      "PASTE_IMAGE_BACKENDS": ["wayland", "x11", "kitty"],
       "_PASTE_IMAGE_TIMEOUT": "Seconds one clipboard backend may take.",
       "PASTE_IMAGE_TIMEOUT": 5.0
     },
@@ -547,69 +534,27 @@
       ],
       "_SHELL_ANSWER_EXITS": "Exits that are a command's answer, not a failure: a JSON object of commands, each a program or a program and its subcommand as \"git diff\", to exit statuses and what each means. rg's 1 is \"no match\". In a plain pipeline the answer comes from the last stage, the others being recognized forms that diagnose their errors. Pipelines and command chains must print nothing. Such a call is drawn in COLOR_WARN and its row says what the exit means; the model sees only the exit. One more: set SHELL_ANSWER_EXITS.pytest.5 \"no tests\".",
       "SHELL_ANSWER_EXITS": {
-        "rg": {
-          "1": "no match"
-        },
-        "grep": {
-          "1": "no match"
-        },
-        "egrep": {
-          "1": "no match"
-        },
-        "fgrep": {
-          "1": "no match"
-        },
-        "zgrep": {
-          "1": "no match"
-        },
-        "git grep": {
-          "1": "no match"
-        },
-        "diff": {
-          "1": "files differ"
-        },
-        "cmp": {
-          "1": "files differ"
-        },
-        "git diff": {
-          "1": "files differ"
-        },
-        "test": {
-          "1": "test false"
-        },
-        "[": {
-          "1": "test false"
-        },
-        "[[": {
-          "1": "test false"
-        },
-        "pgrep": {
-          "1": "no process"
-        },
-        "pidof": {
-          "1": "no process"
-        },
-        "which": {
-          "1": "not found"
-        },
-        "getent": {
-          "2": "not found"
-        },
-        "jq": {
-          "1": "false or null"
-        },
-        "git merge-base": {
-          "1": "not an ancestor"
-        },
-        "git check-ignore": {
-          "1": "not ignored"
-        },
-        "systemctl is-active": {
-          "3": "inactive"
-        },
-        "systemctl is-enabled": {
-          "1": "not enabled"
-        }
+        "rg": {"1": "no match"},
+        "grep": {"1": "no match"},
+        "egrep": {"1": "no match"},
+        "fgrep": {"1": "no match"},
+        "zgrep": {"1": "no match"},
+        "git grep": {"1": "no match"},
+        "diff": {"1": "files differ"},
+        "cmp": {"1": "files differ"},
+        "git diff": {"1": "files differ"},
+        "test": {"1": "test false"},
+        "[": {"1": "test false"},
+        "[[": {"1": "test false"},
+        "pgrep": {"1": "no process"},
+        "pidof": {"1": "no process"},
+        "which": {"1": "not found"},
+        "getent": {"2": "not found"},
+        "jq": {"1": "false or null"},
+        "git merge-base": {"1": "not an ancestor"},
+        "git check-ignore": {"1": "not ignored"},
+        "systemctl is-active": {"3": "inactive"},
+        "systemctl is-enabled": {"1": "not enabled"}
       },
       "_KILL_LOG_FILE": "Where js logs every process tree it kills: the time, the command, the pids hit and the js calls that led to it. Unset = ~/.js/var/log/kill.log.",
       "KILL_LOG_FILE": null
@@ -633,7 +578,7 @@
     "_comment": "What a command sees under `js -C DIR`.",
     "paths": {
       "_comment": "Paths and variables the jail shows or hides.",
-      "_JAIL_BIND": "Under `js -C DIR`, more paths the jail shows: a JSON list of entries, absolute or starting with ~. \"path\" is read-only and \"path:rw\" read- write. A path that does not exist is skipped. Commands see each at its real path; the file tools may read it, and write it when it is :rw. A command may not connect to a unix socket inside an entry that a process outside the jail made, unless the entry names that socket itself.",
+      "_JAIL_BIND": "Under `js -C DIR`, more paths the jail shows: a JSON list of entries, absolute or starting with ~. \"path\" is read-only and \"path:rw\" read-write. A path that does not exist is skipped. Commands see each at its real path; the file tools may read it, and write it when it is :rw. A command may not connect to a unix socket inside an entry that a process outside the jail made, unless the entry names that socket itself.",
       "JAIL_BIND": [
         "~/.gitconfig",
         "~/.config/git",
@@ -671,10 +616,7 @@
         "/nix"
       ],
       "_JAIL_BASE_HIDDEN_DIRS": "Directories the -C jail always hides.",
-      "JAIL_BASE_HIDDEN_DIRS": [
-        "/home",
-        "/run/user"
-      ],
+      "JAIL_BASE_HIDDEN_DIRS": ["/home", "/run/user"],
       "_JAIL_HIDE_OPERATOR_HOME": "on: the -C jail hides your home directory.",
       "JAIL_HIDE_OPERATOR_HOME": true,
       "_JAIL_HIDE_NETWORK_FILESYSTEMS": "on: the -C jail hides network file systems.",
@@ -724,7 +666,7 @@
       "COMPACTION_KEEP_RECENT_TOKENS": 16384,
       "_COMPACTION_KEEP_RECENT_SHARE": "Most of the context window, from 0 to 1, the recent tail a compaction keeps may take: COMPACTION_KEEP_RECENT_TOKENS is held to it.",
       "COMPACTION_KEEP_RECENT_SHARE": 0.125,
-      "_COMPACTION_KEEP_TOOL_RESULTS": "Tool results left intact when an over-budget request clears old tool- result bodies before falling back to a summary.",
+      "_COMPACTION_KEEP_TOOL_RESULTS": "Tool results left intact when an over-budget request clears old tool-result bodies before falling back to a summary.",
       "COMPACTION_KEEP_TOOL_RESULTS": 20,
       "_COMPACTION_REATTACH_FILES_MAX": "Recently read files re-attached after a summary compaction, newest first. 0 = none.",
       "COMPACTION_REATTACH_FILES_MAX": 5,
@@ -838,12 +780,7 @@
       "_SESSION_SORT": "The order the session picker opens in: last, the chat last written to first; started, the newest start first; name, by name or title, A to Z; turns, the most turns first. s in the picker cycles them. Words in the query list the best match first until s.",
       "SESSION_SORT": "last",
       "_SESSION_HIDDEN_KINDS": "Session kinds the session list hides unless asked for all: empty, quick, subagent, script.",
-      "SESSION_HIDDEN_KINDS": [
-        "empty",
-        "quick",
-        "subagent",
-        "script"
-      ],
+      "SESSION_HIDDEN_KINDS": ["empty", "quick", "subagent", "script"],
       "_SESSION_STATUS_MARK": "In the session list, the last reply line starting with this mark is shown as the session's status. A session's preview is taken when it is written, so a change shows on sessions written after it.",
       "SESSION_STATUS_MARK": "📌",
       "_SESSION_QUICK_REPLY_CHARACTERS_MAX": "A session whose last reply is shorter than this can count as quick.",
@@ -853,9 +790,7 @@
       "_SESSION_QUICK_TURNS_MAX": "A session with at most this many turns can count as quick.",
       "SESSION_QUICK_TURNS_MAX": 1,
       "_SESSION_SCRIPT_MODES": "Run modes whose sessions count as script sessions.",
-      "SESSION_SCRIPT_MODES": [
-        "commit"
-      ],
+      "SESSION_SCRIPT_MODES": ["commit"],
       "_SESSION_TEXT_AUTO_REFRESH": "on: a session's text file is rewritten when its journal changes.",
       "SESSION_TEXT_AUTO_REFRESH": true
     },

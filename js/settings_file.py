@@ -447,9 +447,38 @@ def edited(document: dict, values: Mapping[str, Any], commented: Mapping[str, An
     return document
 
 
+# A list or object of plain values this short stays on one line (`dumps`).
+_INLINE_MAX = 60
+
+
+def _inline(value: Any) -> str | None:
+    """``value`` on one line, when it is a list or object of plain values
+    short enough to read that way; else None."""
+    items = value.values() if isinstance(value, dict) else value
+    if any(isinstance(item, (dict, list)) for item in items):
+        return None
+    text = json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= _INLINE_MAX else None
+
+
+def _dump(value: Any, indent: int) -> str:
+    if not isinstance(value, (dict, list)) or not value:
+        return json.dumps(value, ensure_ascii=False)
+    short = _inline(value)
+    if short is not None and indent > 0:
+        return short
+    pad, inner = " " * indent, " " * (indent + 2)
+    if isinstance(value, dict):
+        rows = [f"{inner}{json.dumps(key, ensure_ascii=False)}: {_dump(item, indent + 2)}" for key, item in value.items()]
+        return "{\n" + ",\n".join(rows) + f"\n{pad}}}"
+    rows = [f"{inner}{_dump(item, indent + 2)}" for item in value]
+    return "[\n" + ",\n".join(rows) + f"\n{pad}]"
+
+
 def dumps(document: dict) -> str:
-    """A settings document as its file holds it: two-space indents, UTF-8."""
-    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+    """A settings document as its file holds it: two-space indents, UTF-8, a
+    short list or object of plain values on one line."""
+    return _dump(document, 0) + "\n"
 
 
 def new_file_text() -> str:
