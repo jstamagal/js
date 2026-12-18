@@ -29,8 +29,8 @@ when it makes no more tool calls.
 
 ## What a board holds
 
-A worker's board opens with the exact brief it was given (`brief`, logged and
-handed to nobody), then the model and effort it runs on (`start`). Then:
+A worker's board opens with the exact brief it was given (`brief`), then the
+model and effort it runs on (`start`). Then:
 
 - `post`: what the worker posts with its `post` tool: milestones, findings.
 - `ask`: a question from its `ask` tool. The worker waits, with no model call,
@@ -41,18 +41,38 @@ handed to nobody), then the model and effort it runs on (`start`). Then:
   the background (`TaskJob.cut_short`), its result comes back as a background
   task's does, and the parent waits for it after its turn.
 - `git`: the commits, branch moves and pushes it makes, from any git it runs
-  however it runs it (`board.git_env`, `js/board_hook.py`): two hooks from git
-  config (`reference-transaction`, `pre-push`) in the environment of every
-  program its tools start, run beside the repository's own hooks.
-- `changed`: files it changed outside its own folder (`js/board_watch.py`).
+  however it runs it (`board.git_env`, `js/board_hook.py`): three hooks from
+  git config (`reference-transaction`, `pre-push`, and `post-checkout`, which
+  names a worktree or clone it adds) in the environment of every program its
+  tools start, run beside the repository's own hooks.
+- `changed`: files it changed, outside its own places or in them
+  (`js/board_watch.py`).
 - `tool`: each tool it loaded through tool discovery, which it did not start
   with (`board.Pickups`).
 
-Every post except `start` wakes the agent it goes to when that agent is idle;
-`start` rides along with whatever reaches it next. The main agent gets them as
-background task results come (`<js-reminder>` at its next tool call, or a turn
-of its own with `SUBAGENT_WAKE` on; `repl._finished_task_notes`,
-`prompt_run._background_turns`); a subagent at its next tool boundary.
+A line is either delivered or telemetry, by the bus's own `deliver`.
+Delivered: its `post`s and `ask`s, a push, and a `changed` outside its own
+places. These go to the inbox of the agent it reports to and wake it when it
+is idle. The main agent gets them as background task results come
+(`<js-reminder>` at its next tool call, or a turn of its own with
+`SUBAGENT_WAKE` on; `repl._finished_task_notes`,
+`prompt_run._background_turns`); a subagent gets them at its next tool
+boundary. Telemetry: `brief`, `start`, `tool`, every other `git` line
+(commits, branches, resets, rebases) and a `changed` in its own places. These
+are logged for the board log, `js board` and the agents pane, and never reach
+the parent's context.
+
+The worker's result ends with a digest of its board (`board.digest`): the
+model and effort it ran on, its git lines, the files it changed outside its
+own places, and the tools it picked up.
+
+    t1.1's board: ran on cpa/claude-opus-5-5, effort high.
+    git:
+      committed 1a2b3c4d "Fix the parser" on fix in ~/.js/home/fix-wt
+      pushed 1a2b3c4d to origin/main in ~/js
+    changed outside its folder:
+      wrote ~/.bashrc
+    picked up: native:browser_probe
 
 ## Files changed outside a worker's folder
 
@@ -63,7 +83,8 @@ built with the system's C compiler the first time it is needed and kept in
 `<room>/<seat>/writes`, for each file a program opens for writing, creates,
 renames onto or removes and each directory it makes; the worker's file tools
 add theirs from `ToolContext.snapshot`. A thread of js reads the logs while
-workers run and posts each burst outside the worker's own folder as one line.
+workers run and posts each burst as at most two lines: its changes outside the
+worker's own places, delivered, and its changes in them, as telemetry.
 
 The log is written by the worker's own processes, so a line is that worker's
 whatever else runs on the machine (the owner's editor, other agents, builds),
@@ -75,15 +96,22 @@ statically linked programs, programs that drop the environment they were given
 directory anyway. Without a C compiler the board says so, and only the file
 tools' changes are posted.
 
-A worker's own folder is its working directory (unless that is the home
-directory or /), its agent's js workspace, and every directory it made while it
-ran. Caches, build output, `.git`, `/tmp` and js's own files are not posted.
+A worker's own places are its working directory (unless that is the home
+directory or /) with the git repository or worktree that holds it; every js
+workspace (`~/.js/home/`); the trash and uv's tools and Pythons
+(`~/.local/share/Trash`, `~/.local/share/uv`); every directory it made; and
+every git worktree or clone it added. What it made or added is kept in its
+chat (`own-folders`), so a resumed worker has it in every later run. A
+directory it makes in js's own configuration (`~/.js` outside `home/`: its
+agents, `jsrc`, `settings.json`) stays the owner's, and changes there are
+delivered. Caches, build output, `.git`, `/tmp` and js's var files are not
+posted at all.
 
 ## Following it
 
 Every room echoes its messages, as text, to `var/log/board.log` (`Room.set_echo`):
 
-    06:29:41 repl-2026-12-18-06-29-573611 t1.1 -> main changed: outside its folder: wrote ~/.js/home/x/settings.txt
+    06:29:41 repl-2026-12-18-06-29-573611 t1.1 -> main changed: outside its folder: wrote ~/.config/app/settings.txt
 
 `js board` prints the latest entries and follows the log; `js board WHICH`
 follows one room (the start of its name) or one seat. A `-d` run prints the

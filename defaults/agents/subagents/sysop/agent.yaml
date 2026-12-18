@@ -14,3 +14,4 @@ tools:
   - exa_search:lazy
   - grok_search:lazy
   - terminal_session:lazy
+  - jev:eager

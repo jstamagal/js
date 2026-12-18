@@ -16,6 +16,7 @@ import weakref
 
 import pytest
 from repl_driver import record_turns, run_async as run_repl
+from task_results import without_digest
 from test_agent_messages import _agent as _prompt_agent
 from test_runtime_offline_integration import offline_config
 from turn_driver import (
@@ -980,7 +981,7 @@ def test_a_subagent_that_launches_its_own_stays_the_one_its_handle_reaches(monke
     assert [m["content"] for m in worker.messages if m["role"] == "user"] == ["outer"]
     outer_session = worker.session_file
     loop.call_soon_threadsafe(release.set)
-    assert _job(handle, main).future.result(timeout=10) == "outer saw inner answer"
+    assert without_digest(_job(handle, main).future.result(timeout=10)) == "outer saw inner answer"
     assert worker.session_file == outer_session
 
 
@@ -1009,7 +1010,7 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     loop.call_soon_threadsafe(release.set)
 
     # Its first answer is still in the result, ahead of the one to the message.
-    assert _job(handle, main).future.result(timeout=10) == "answer to alpha\n\nanswer to and beta"
+    assert without_digest(_job(handle, main).future.result(timeout=10)) == "answer to alpha\n\nanswer to and beta"
     [worker] = _job(handle, main).workers
     assert not worker.send("too late")
 
@@ -1021,7 +1022,7 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     assert subagents.task(action="send", handle=handle, message="now fail", context=main).startswith("sent to")
     loop.call_soon_threadsafe(release.set)
     result = _job(handle, main).future.result(timeout=10)
-    assert result.startswith("ERROR RuntimeError") and result.endswith("answer to alpha")
+    assert result.startswith("ERROR RuntimeError") and without_digest(result).endswith("answer to alpha")
     [worker] = _job(handle, main).workers
     assert worker.state == "error"
 

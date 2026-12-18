@@ -14,6 +14,7 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from repl_driver import run_async
+from task_results import without_digest
 
 from js import cli, screen, screen_scrollback, status_bar
 from js.config import from_env
@@ -134,7 +135,7 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
 
         await on_line("hello child")
         await _until(lambda: "result" in seen)
-        assert seen["result"] == "child reply 1"
+        assert without_digest(seen["result"]) == "child reply 1"
 
         await on_line("and again")
         await _until(lambda: len(child_turns) == 2 and not child.owner.busy())
