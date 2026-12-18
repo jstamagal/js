@@ -72,12 +72,17 @@ class _Model:
         return _text("done")
 
 
+# The marks that keep what a chat sends from launch to launch: its system
+# prompt, the prompt files it last saw, its tool list.
+_SENT_MARKS = ("system:", "prompt_seen:", "tool_list:")
+
+
 def _records(session: Path) -> list[dict]:
     """The message and mark records of ``session``, in file order, but the
-    tool list its first model call records (`memory.append_tool_list`)."""
+    marks that keep what the chat sends (`_SENT_MARKS`)."""
     lines = session.read_text(encoding="utf-8").splitlines()
     return [r for r in map(json.loads, lines) if r.get("kind") in ("message", "mark")
-            and not str(r.get("marker", "")).startswith("tool_list:")]
+            and not str(r.get("marker", "")).startswith(_SENT_MARKS)]
 
 
 def _roles(session: Path) -> list[str]:

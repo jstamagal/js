@@ -22,6 +22,7 @@ from .. import (
     board_watch,
     config,
     login_defaults,
+    memory,
     oslock,
     output,
     owning_loop,
@@ -250,6 +251,22 @@ def _place_note(total: int, parent: ToolContext, node: task_jobs.Worker | None, 
     if not on_board:
         return place
     return f"{place}\n\n{snippets.render('subagent-board', PARENT=who).strip()}"
+
+
+def _kept_system_prompt(session_file: Path, system: str, source: str) -> str:
+    """The system prompt the chat at ``session_file`` sends: the one its
+    first launch recorded, so a resumed chat's cached prefix holds though its
+    place note and ENV block are new; ``system`` is recorded when none is.
+    When the agent's prompt files (``source``) changed since the last launch,
+    the chat gets the one note the REPL gives for it."""
+    recorded = memory.load_system_prompt(session_file)
+    changed = memory.record_prompt_seen(session_file, source)
+    if recorded is None:
+        memory.append_system_prompt(session_file, system)
+        return system
+    if changed:
+        memory.append_message(session_file, {"role": "user", "content": snippets.render("prompt-changed")})
+    return recorded
 
 
 def _task_text(item: Any) -> str:
@@ -496,6 +513,7 @@ async def _run_one_task_async(
                                  job_id=job_worker.handle if job_worker is not None else None,
                                  subagent={**why, "parent_agent": parent_context.agent_id,
                                            "effort": _sent_effort(cfg, reasoning)})
+            system = _kept_system_prompt(Path(cfg.session_file), system, prompt_spec.source)
         telemetry = Telemetry(debug_log=cfg.debug_log)
         chat = Conversation(cfg, system, registry=registry, context=child_context, telemetry=telemetry,
                             run_turn=assembly.turn)

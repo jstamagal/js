@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -9,7 +10,7 @@ import ai
 import pytest
 from tool_loading import after_loading, callable_names
 
-from js import context_window, runtime
+from js import context_window, runtime, snippets
 from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_messages
@@ -567,6 +568,37 @@ def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
     assert [m["role"] for m in history] == ["user", "assistant", "tool", "user", "assistant", "user", "assistant"]
     # The first turn loads the child tool; resume retains it without reloading.
     assert sum(m.get("name") == "tool_discovery" and m["role"] == "tool" for m in history) == 1
+
+
+def test_a_resumed_subagent_sends_the_prompt_and_tools_it_started_with(monkeypatch, tmp_path):
+    """A resumed subagent's system prompt is rebuilt from its files: its ENV
+    output, its place note and edits to its files would change the bytes the
+    provider cached. It sends the prompt and tool list it started with, and
+    an edit of its files is told in one message."""
+    clock = tmp_path / "clock"
+    clock.write_text("1", encoding="utf-8")
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - jev:eager\n",
+                         body=f"WORKER\n\n```!sh\ncat {clock}\n```\n")
+    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
+    sent: list[tuple[str, str]] = []
+
+    def completion_stub(**kwargs):
+        tools = json.dumps([tool.model_dump(mode="json") for tool in kwargs.get("tools") or ()], sort_keys=True)
+        sent.append((kwargs["messages"][0].parts[0].text, tools))
+        return _fake_stream_result(f"TURN_{len(sent)}")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
+    task(["first"], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
+    clock.write_text("2", encoding="utf-8")
+    (prompts / "01-prompt.md").write_text("WORKER, EDITED\n", encoding="utf-8")
+    second = task(["second"], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
+
+    assert "TURN_2" in second
+    assert "WORKER" in sent[0][0] and "1" in sent[0][0]
+    assert sent[1] == sent[0]
+    session_file = tmp_path / ".js" / "var" / "sessions" / "defaultagent" / "auto" / "agents" / "resume-me" / "session.jsonl"
+    users = [m["content"] for m in load_messages(session_file) if m["role"] == "user"]
+    assert users == ["first", snippets.render("prompt-changed"), "second"]
 
 
 def test_task_workers_run_in_parallel_not_serially(monkeypatch, tmp_path):
