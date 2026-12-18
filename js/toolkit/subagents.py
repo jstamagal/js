@@ -1358,7 +1358,7 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
     caller's agent.yaml `subagents:` is refused before anything starts."""
     patterns = getattr(tool.handler, "_js_subagents", None)
     agent_id = str(args.get("agent_id", "")).strip()
-    if _job_action(args.get("action", "run")) == "run" and agent_id and not may_start(agent_id, patterns):
+    if _job_action(args.get("action", "run")) == "run" and patterns is not None and not may_start(agent_id, patterns):
         names = ", ".join(name for name, _ in getattr(tool.handler, "_js_agents", ())) or "none"
         return (f"ERROR: this agent may start only the agents its agent.yaml `subagents:` names, "
                 f"and {agent_id!r} is not one of them. agent_id is one of: {names}")
@@ -1454,7 +1454,8 @@ def narrowed(tool: Tool, patterns: tuple[str, ...] | None) -> Tool:
         return tool
     agents = tuple(a for a in getattr(tool.handler, "_js_agents", ()) if may_start(a[0], patterns))
     flags = ("model_override",) if "model" in tool.params else ()
-    return replace(tools(flags, agents)[0], handler=_handler(agents, patterns))
+    fresh = tools(flags, agents)[0]
+    return replace(tool, description=fresh.description, handler=_handler(agents, patterns))
 
 
 def tools(flags: tuple[str, ...] = ("model_override",),

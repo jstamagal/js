@@ -283,9 +283,10 @@ def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> None
     current registry and prints one line."""
     selectors = state.tool_selectors
     aliases = state.prompt_spec.tool_aliases if state.prompt_spec is not None else {}
+    starts = state.prompt_spec.subagents if state.prompt_spec is not None else None
     try:
         state.tool_registry = run_assembly.registry_for(state.config_for_turn(cfg)).select(
-            selectors, warn=False, tool_aliases=aliases,
+            selectors, warn=False, tool_aliases=aliases, subagents=starts,
         )
     except tool_policy.ToolPolicyError as exc:
         msgs.say(msgs.TOOL_SURFACE_KEPT, error=exc)

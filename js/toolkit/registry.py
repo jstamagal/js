@@ -201,8 +201,10 @@ class ToolRegistry:
         names it otherwise or another tool holds that name."""
         config = config if config is not None else policy.load_tools_config()
         chosen = policy.select(self.tools, entries or (), config, agent_id=agent_id, warn=warn)
+        # An empty `subagents:` leaves the task tool nothing to start: it is left off.
         selected = tuple(subagents_module.narrowed(tool, subagents) if subagents_module.is_fan_out_handler(tool.handler)
-                         else tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy)
+                         else tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy
+                         and not (subagents == () and subagents_module.is_fan_out_handler(tool.handler)))
         known_names = self.known_names or frozenset(self.by_name)
         return replace(
             _registry_from_tools(selected, known_names=known_names),

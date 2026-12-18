@@ -450,7 +450,8 @@ def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:
         base = load_agent_prompt_spec(cfg.agent_id, getattr(cfg, "prompt_roots", ()) or paths.agent_roots(), env=False)
         system = options.prompt_text()
         spec = PromptSpec(system=system, tool_selectors=base.tool_selectors, models=base.models,
-                          tool_aliases=base.tool_aliases, parts=(PromptPart(_prompt_option(options), system),))
+                          tool_aliases=base.tool_aliases, subagents=base.subagents,
+                          parts=(PromptPart(_prompt_option(options), system),))
         return _finish_configured_spec(_with_model_profile(spec, cfg, None), cfg, expand)
     env = not options.skips_env
     agents_files = () if options.skips_agents_md else tuple(getattr(cfg, "agents_files", ()))
