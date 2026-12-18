@@ -317,7 +317,8 @@ def test_server_configuration_comes_from_its_caller(project):
 
 def test_jailed_server_cache_uses_mapped_environment(project, monkeypatch):
     root, context, _ = project
-    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(root=root, argv=lambda argv, **_: argv))
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(root=root, argv=lambda argv, **_: argv,
+                                                               guard=lambda *_: None))
     monkeypatch.setenv("JS_TEST_DEST", "inherited")
     monkeypatch.setenv("JS_TEST_SOURCE", "original")
     context.shell_env_allow = ("JS_TEST_DEST",)

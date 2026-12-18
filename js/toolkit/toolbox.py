@@ -36,7 +36,8 @@ goes to the nearest project `.js/bin`, else the border's, and a `global`
 save is refused.
 
 JAIL. Under `js -C DIR` a save or a restore writes only where the jail's own
-tools could: a project `.js/bin` inside DIR, else the jail's own toolbox,
+tools could (a project `.js/` that was there at the start is read-only to
+them), else the jail's own toolbox,
 `<home>/bin/.jails/<DIR hash>/`, which js writes for it as it writes its chat.
 That toolbox is read last, by runs jailed at the same DIR and by no other, so
 what a jailed agent saves is never exec'd outside a jail and never replaces
@@ -278,10 +279,16 @@ def jail_layer() -> Layer | None:
 
 def _jail_writes(layer: Layer) -> bool:
     """Whether a run may write ``layer``: any layer outside a jail; in one,
-    the jail's own toolbox and a project `.js/bin` inside DIR."""
+    the jail's own toolbox and a directory the jail lets tools write (a
+    project `.js/` that was there when the jail was entered is read-only)."""
     active = _jail.active()
-    return (active is None or layer.label == JAIL
-            or layer.directory.resolve(strict=False).is_relative_to(active.root))
+    if active is None or layer.label == JAIL:
+        return True
+    try:
+        active.confine(layer.directory, write=True)
+    except _jail.JailError:
+        return False
+    return True
 
 
 def layers(cwd: Path) -> tuple[Layer, ...]:

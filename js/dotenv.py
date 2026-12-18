@@ -16,7 +16,7 @@ import os
 import re
 from pathlib import Path
 
-from . import config, paths as _paths, settings as _settings
+from . import config, paranoid, paths as _paths, settings as _settings
 
 FILENAME = ".env"
 
@@ -116,8 +116,14 @@ def candidate_files(cwd: Path | None = None, *, settings: dict | None = None) ->
     return [path for path in files if not (path in seen or seen.add(path))]
 
 
-def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, settings: dict | None = None) -> list[Path]:
-    """Fill unset env names from `.env` files. Returns the files that applied."""
+def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, settings: dict | None = None,
+         jailed: bool = False) -> list[Path]:
+    """Fill unset env names from `.env` files. Returns the files that applied.
+
+    ``jailed``: ``cwd`` is the DIR of a `js -C DIR` run. Its own `.env` is a
+    file the jail lets tools write, so it fills only the environment of the
+    processes those tools start (`paranoid.give_jailed`), nearest winning as
+    ever; the files above DIR and the global one fill js's as before."""
     if settings is None:
         try:
             settings = config.run_settings(cwd, held=True)
@@ -126,6 +132,7 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
             # .env files load with the shipped DOTENV_WALK_UP.
             settings = None
     env = os.environ if environ is None else environ
+    inside = (cwd or Path.cwd()).resolve(strict=False) / FILENAME if jailed else None
     applied: list[Path] = []
     for path in candidate_files(cwd, settings=settings):
         try:
@@ -136,6 +143,9 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
         if not values:
             continue
         applied.append(path)
+        if path == inside:
+            paranoid.give_jailed(values)
+            continue
         for name, value in values.items():
             env.setdefault(name, value)
     return applied

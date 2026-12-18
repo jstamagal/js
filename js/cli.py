@@ -131,11 +131,13 @@ def enter_run_directory(cd: str | None) -> int | None:
     """The directory a run works in: unset env names filled from .env, the
     run's directory (DIR under -C) upward, then ~/.js/etc/auth/.env, the real
     environment always winning; then under -C the jail, entered and made the
-    working directory. An exit code when the jail cannot be entered."""
+    working directory. Under -C, DIR's own .env fills only the environment of
+    the jailed commands (`dotenv.load`). An exit code when the jail cannot
+    be entered."""
     # `just run` already loads .env via the justfile's dotenv-load; this gives
     # a bare `js` on PATH the same keys. Every setting source is loaded before
     # the jail below is checked and built.
-    dotenv.load(Path(cd).expanduser() if cd else None)
+    dotenv.load(Path(cd).expanduser() if cd else None, jailed=bool(cd))
     loop_controller.clear_session_env()
     if not cd:
         return None

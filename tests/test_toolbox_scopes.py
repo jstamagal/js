@@ -433,10 +433,22 @@ def test_a_jailed_restore_of_a_tool_outside_the_jail_is_refused(jailed):
     assert (paths.global_toolbox_dir() / "everywhere.py").read_text() == before
 
 
-def test_a_jailed_save_into_a_project_toolbox_inside_the_jail_stays_there(jailed):
-    (jailed / ".js" / "bin").mkdir(parents=True)
+def test_a_jailed_save_leaves_the_projects_own_toolbox_as_it_was(tmp_path, monkeypatch):
+    from jail_probe import bwrap_starts
 
-    report = _save(jailed, "in_the_project")
+    from js import jail
 
-    assert "[project]" in report
-    assert (jailed / ".js" / "bin" / "in_the_project.py").is_file()
+    if not bwrap_starts():
+        pytest.skip("bubblewrap cannot start a jail here")
+    root = _repo(tmp_path / "work" / "alpha")
+    (root / ".js" / "bin").mkdir(parents=True)
+    _save(root, "of_the_project")
+    monkeypatch.chdir(root)
+    jail.enter(root)
+
+    report = _save(root, "made_in_jail")
+
+    # The project's `.js/` configures the run: read-only in the jail.
+    assert "[jail]" in report
+    assert _files(root / ".js" / "bin") == {"of_the_project.py"}
+    assert {"of_the_project", "made_in_jail"} <= set(tbmod.discover(root))

@@ -957,6 +957,15 @@ see `<dir>`, and it puts the tools in a jail:
 - `toolbox` saves go to the jail's own toolbox (`~/.js/bin/.jails/`), which
   only runs jailed at the same `<dir>` load: a jailed save never changes a
   tool another session loads.
+- What configures the run from inside `<dir>` is not the jailed agent's to
+  change. A project `.js/` that is there when js starts (its `jsrc`, `on`
+  handlers, agents, `tools.yaml`) is read as ever and is read-only in the
+  jail, for commands and file tools alike; a `JAIL_BIND` or `/add` entry
+  that names it (`"<dir>/.js:rw"`) opens it. `<dir>/.env` fills only the
+  environment of the commands the tools start, never js's own: no setting
+  (`JS_JAIL_BIND`), and nothing a program js starts on the host reads, comes
+  from it. A `.env` above `<dir>` and `~/.js/etc/auth/.env` fill js's
+  environment as before.
 - The `JAIL_BIND` setting shows more paths: a JSON list of `"path"`
   (read-only) or `"path:rw"` entries. The default binds `~/.gitconfig`,
   `~/.config/git`, `~/.local/share/uv` and `~/.cache/uv:rw`, so git and uv

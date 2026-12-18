@@ -49,7 +49,7 @@ def test_jailed_prompt_and_named_resume_reuse_the_same_session(tmp_path, monkeyp
     active = []
 
     def enter(path, **kwargs):
-        active[:] = [SimpleNamespace(root=path.resolve())]
+        active[:] = [jail.Jail(root=path.resolve(), bwrap="bwrap", private=tmp_path / "private")]
         return active[0]
 
     monkeypatch.setattr(jail, "enter", enter)

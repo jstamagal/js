@@ -28,6 +28,10 @@ Under `-C`:
 - the file tools resolve every path and refuse one outside DIR and the bound
   paths (`confine`). Their results name the jail's /tmp and ~/.js/tmp as the
   jail shows them, not the private directory behind them (`shown`).
+- what configures the run from inside DIR is not the jailed agent's to
+  change: each setup layer js reads there (a project `.js/`, with its jsrc,
+  hooks, agents and tools.yaml) is bound read-only on top of DIR
+  (`Jail.guarded`), unless a `JAIL_BIND` or /add entry opens it.
 
 The stock jail is process-wide; assemblies can scope their own jail state.
 The operator's `exec` commands (js/hookexec.py) are not tools and run on the
@@ -511,6 +515,10 @@ class Jail:
     private: Path                       # holds the jail's /tmp and ~/.js/tmp
     added: list[Bind] = field(default_factory=list)   # /add binds
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
+    # The setup layers inside DIR, read-only in the jail (`guard`), and the
+    # working directories they were looked up for.
+    guarded: list[Bind] = field(default_factory=list)
+    _guarded_for: set[Path] = field(default_factory=set, repr=False)
 
     @property
     def tmp(self) -> Path:
@@ -523,13 +531,30 @@ class Jail:
     # --- what is visible -------------------------------------------------
 
     def binds(self, setting: object = ()) -> list[Bind]:
-        """The `JAIL_BIND` entries plus the `/add` binds. Invalid entries in
-        ``setting`` are skipped; `/set` refuses them."""
+        """The guarded setup layers, then the `JAIL_BIND` entries and the
+        `/add` binds, which win over them: an entry that names a guarded
+        layer opens it. Invalid entries in ``setting`` are skipped; `/set`
+        refuses them."""
         out: list[Bind] = []
         for item in setting or ():
             with contextlib.suppress(ValueError):
                 out.append(parse_bind(item))
-        return [*out, *self.added]
+        named = {real_path(bind.path) for bind in (*out, *self.added)}
+        return [*(bind for bind in self.guarded if bind.path not in named), *out, *self.added]
+
+    def guard(self, cwd: Path | str | None = None) -> None:
+        """Make the setup layers a run working in ``cwd`` (default: DIR)
+        reads from inside DIR read-only in the jail: each project `.js/`
+        from DIR down to ``cwd`` that exists now. The jailed agent reads
+        them and cannot change what configures its own run."""
+        cwd = real_path(Path(cwd)) if cwd is not None else self.root
+        if cwd in self._guarded_for:
+            return
+        self._guarded_for.add(cwd)
+        for layer in paths.project_dirs(cwd):
+            real = real_path(layer)
+            if _under(real, self.root) and real != self.root and all(real != bind.path for bind in self.guarded):
+                self.guarded.append(Bind(real, False))
 
     def hides(self, hide: object = None) -> list[Path]:
         """The `JAIL_HIDE` paths as the host resolves them; None is the
@@ -1143,6 +1168,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     jail = active()
     if jail is None:
         return list(argv)
+    jail.guard(getattr(context, "cwd", None))
     if env is not None and map_env:
         apply_environment_map(env, context)
     path_value = (env if env is not None else os.environ).get("PATH", "")
@@ -1202,6 +1228,7 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
         raise JailError(msgs.JAIL_SETTING_C_IS_INSIDE_A_PATH_HIDDEN_IN.format(directory=directory, inside=inside))
     jail.tmp.mkdir()
     jail.js_tmp.mkdir()
+    jail.guard()
     failure = jail.self_test(setting=setting, hide=hide)
     if failure is not None:
         jail.cleanup()

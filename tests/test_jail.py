@@ -917,7 +917,8 @@ def test_jail_env_masks_inherited_destination_when_source_has_no_value(monkeypat
         monkeypatch.delenv("JS_TEST_SOURCE", raising=False)
     else:
         monkeypatch.setenv("JS_TEST_SOURCE", source)
-    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv))
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
+                                                               guard=lambda *_: None))
     context = SimpleNamespace(jail_env=(("JS_TEST_DEST", "JS_TEST_SOURCE"),))
     env = {"JS_TEST_DEST": "inherited", "PATH": "/bin"}
 
@@ -928,7 +929,8 @@ def test_jail_env_masks_inherited_destination_when_source_has_no_value(monkeypat
 
 @needs_kernel
 def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
-    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv))
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
+                                                               guard=lambda *_: None))
     monkeypatch.setenv("JS_TEST_DEST", "inherited")
     monkeypatch.setenv("JS_TEST_SOURCE", "original")
     context = ToolContext(cwd=tmp_path)
@@ -957,7 +959,8 @@ def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
 
 @needs_kernel
 def test_jailed_kernel_environment_follows_paranoid_mode_and_restarts_on_a_flip(tmp_path, monkeypatch):
-    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv))
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
+                                                               guard=lambda *_: None))
     monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
     context = ToolContext(cwd=tmp_path, paranoid_mode="off")
     context.shell_env_allow = ("PATH",)

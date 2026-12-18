@@ -430,6 +430,7 @@ class ToolContext(_turn_settings.ContextSettings):
             path = self.cwd / path
         jail = _jail.active()
         if jail is not None:
+            jail.guard(self.cwd)
             return jail.confine(path, write=write, follow=follow, setting=self.jail_bind,
                                 hide=self.jail_hide)
         if not follow:

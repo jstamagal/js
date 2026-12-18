@@ -57,12 +57,26 @@ def filters_environment(source: object) -> bool:
     return masks(read(getattr(source, "paranoid_mode", None)))
 
 
+# What the `.env` in the directory of a `js -C DIR` run sets (`give_jailed`).
+_JAILED: dict[str, str] = {}
+
+
+def give_jailed(values: dict[str, str]) -> None:
+    """Keep ``values``, the `.env` of a `js -C DIR` run's DIR, for the
+    processes its tools start. The jail lets those tools write that file, so
+    it never fills js's own environment: no setting, and nothing a program js
+    starts on the host reads, comes from it."""
+    _JAILED.update(values)
+
+
 def tool_environment(source: object, names: Iterable[str]) -> dict[str, str]:
     """The environment a process a tool starts begins from: all of js's with
-    PARANOID_MODE off in ``source``, else only the ``names`` that are set."""
+    PARANOID_MODE off in ``source``, else only the ``names`` that are set.
+    Under `js -C DIR` the names DIR's `.env` sets and js's own environment
+    does not are there too (`give_jailed`)."""
     if not filters_environment(source):
-        return dict(os.environ)
-    return {key: os.environ[key] for key in names if key in os.environ}
+        return {**_JAILED, **os.environ}
+    return {key: value for key in names if (value := os.environ.get(key, _JAILED.get(key))) is not None}
 
 
 def wire_headers() -> dict[str, str]:
