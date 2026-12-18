@@ -539,6 +539,9 @@ class Runner:
                 async with self.gate:
                     await runtime.run_turn_async(*args, **kwargs)
 
+            if Path(cfg.session_file) != Path(os.devnull):
+                # A runner that resumes the agent's chat sends the prompt it started with.
+                system = subagents.kept_system_prompt(Path(cfg.session_file), system, settled.prompt_spec.source)
             chat = Conversation(cfg, system, registry=settled.registry, context=context, telemetry=telemetry,
                                 on_notice=lambda _notice: None, run_turn=gated)
             if not chat.messages and Path(cfg.session_file) != Path(os.devnull):

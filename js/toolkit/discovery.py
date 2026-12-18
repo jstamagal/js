@@ -102,12 +102,13 @@ def definition_block(definition: dict) -> str:
 
 
 def told_definitions(messages: Iterable[dict]) -> dict[str, dict]:
-    """The last definition of each tool js's messages in ``messages`` carry,
-    by tool name: what the model knows of the tools its published list does
-    not hold, or holds as they were. The model's own replies are not read."""
+    """The last definition of each tool the user messages in ``messages``
+    carry (js's definition notes), by tool name: what the model knows of the
+    tools its published list does not hold, or holds as they were. Replies
+    and tool results are not read: a file that quotes a block is no note."""
     told: dict[str, dict] = {}
     for message in messages:
-        if message.get("role") not in {"user", "tool"}:
+        if message.get("role") != "user":
             continue
         content = message.get("content")
         texts = ([content] if isinstance(content, str) else

@@ -13,10 +13,8 @@ from js.toolkit import discovery
 def defined_tools(messages) -> set[str]:
     """The tools the request's messages carry a definition of: the ones
     loaded after the tool list was sent (`<tool_definition>` blocks)."""
-    texts = [part.text for message in messages if message.role != "assistant"
+    texts = [part.text for message in messages if message.role == "user"
              for part in message.parts if part.kind == "text"]
-    texts += [part.result for message in messages for part in message.parts
-              if part.kind == "tool_result" and isinstance(part.result, str)]
     return set(discovery.told_definitions({"role": "user", "content": text} for text in texts))
 
 
