@@ -156,33 +156,48 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
     if topic.lower() == "window":
         repl_window_commands.say_lines(repl_window_commands.key_lines(repl_window_commands.keymap_of(state)))
         return None
-    rows = [(f"/{c.usage}", c.doc.said()) for c in dict.fromkeys(commands(state).values())]
-    rows += [(f"/{name}", msgs.HELP_ALIAS.said(body=body)) for name, body in state.aliases.items()]
-    rows += [(f"/{name}", msgs.HELP_PROMPT_COMMAND.said(path=command.path, description=command.description))
-             for name, command in prompt_commands.discover(Path.cwd()).items()
-             if name not in commands(state) and name not in state.aliases]
-    rows += [("@path/to/file", msgs.HELP_ATTACH.said()), ("exit", msgs.HELP_EXIT.said())]
+    table = commands(state)
+    sections: list[tuple[msgs.Message, list[tuple[str, msgs.Said]]]] = []
+    grouped: set[str] = set()
+    for heading, verbs in HELP_GROUPS:
+        present = sorted(verb for verb in verbs if verb in table)
+        grouped.update(present)
+        sections.append((heading, [(f"/{table[verb].usage}", table[verb].doc.said()) for verb in present]))
+    other = sorted(verb for verb in table if verb not in grouped)
+    sections.append((msgs.HELP_GROUP_OTHER, [(f"/{table[verb].usage}", table[verb].doc.said()) for verb in other]))
+    sections.append((msgs.HELP_GROUP_ALIASES, [(f"/{name}", msgs.HELP_ALIAS.said(body=body))
+                                               for name, body in sorted(state.aliases.items())]))
+    sections.append((msgs.HELP_GROUP_COMMAND_FILES, [
+        (f"/{name}", msgs.HELP_PROMPT_COMMAND.said(path=command.path, description=command.description))
+        for name, command in sorted(prompt_commands.discover(Path.cwd()).items())
+        if name not in table and name not in state.aliases]))
+    sections.append((msgs.HELP_GROUP_PROMPT, [("@path/to/file", msgs.HELP_ATTACH.said()),
+                                              ("exit", msgs.HELP_EXIT.said())]))
+    sections = [(heading, rows) for heading, rows in sections if rows]
     columns = max(9, text_layout.terminal_width() - 1)
     # Two columns, two spaces apart: the row's own one and one more here, so
     # the longest usage does not run into its text.
-    width = min(max(text_layout.cells(usage) for usage, _doc in rows), (columns - 4) // 2)
-    msgs.say(msgs.HELP_HEADING)
-    for usage, doc in rows:
-        usages = text_layout.wrap_words(usage, width).splitlines()
-        docs = text_layout.wrap_words(msgs.words_of(doc), columns - width - 4).splitlines()
-        for index in range(max(len(usages), len(docs))):
-            label = usages[index] if index < len(usages) else ""
-            text = docs[index] if index < len(docs) else ""
-            msgs.say(msgs.HELP_ROW, usage=label + " " * (width + 1 - text_layout.cells(label)), doc=text)
+    width = min(max(text_layout.cells(usage) for _heading, rows in sections for usage, _doc in rows),
+                (columns - 4) // 2)
+    for number, (heading, rows) in enumerate(sections):
+        if number:
+            msgs.say(msgs.HELP_GROUP_LINE, text="")
+        for line in text_layout.wrap_words(heading.words(), columns).splitlines():
+            msgs.say(msgs.HELP_GROUP_LINE, text=line)
+        for usage, doc in rows:
+            usages = text_layout.wrap_words(usage, width).splitlines()
+            docs = text_layout.wrap_words(msgs.words_of(doc), columns - width - 4).splitlines()
+            for index in range(max(len(usages), len(docs))):
+                label = usages[index] if index < len(usages) else ""
+                text = docs[index] if index < len(docs) else ""
+                msgs.say(msgs.HELP_ROW, usage=label + " " * (width + 1 - text_layout.cells(label)), doc=text)
     return None
-
-
-_LOAD = Command(_cmd_load, "load <file>", msgs.CMD_LOAD, complete="path")
 
 
 _ROWS: dict[str, Command] = {
     "help": Command(_cmd_help, "help [set|fset NAME | window]", msgs.CMD_HELP),
-    **{verb: _LOAD for verb in setcmd.LOAD_VERBS},
+    "load": Command(_cmd_load, "load <file>", msgs.CMD_LOAD, complete="path"),
+    "source": Command(_cmd_load, "source <file>", msgs.CMD_SOURCE, complete="path"),
     "alias": Command(_cmd_alias, "alias [name [command]]", msgs.CMD_ALIAS),
     **repl_settings_commands.COMMANDS,
     **repl_hook_commands.COMMANDS,
@@ -194,16 +209,20 @@ _ROWS: dict[str, Command] = {
     **repl_workspace_commands.COMMANDS,
 }
 
-# /help lists the commands in this order; a row not named here comes last.
-COMMANDS: dict[str, Command] = {verb: _ROWS[verb] for verb in (
-    "help", "set", "fset", "show", "save", *setcmd.LOAD_VERBS, "on", "alias",
-    "model", "pick-model", "provider", "baseurl", "apikey", "login", "logout", "models",
-    "reset", "wipe", "agent", "persona", "tools", "skill", "skills",
-    "turns", "cost", "stats", "copy", "view", "session", "name",
-    "agents", "jobs", "cancel", "window", "fold", "demo", "flush",
-    "compact", "compact-auto", "refresh-model-catalog", "quit",
-    "cd", "add", "drop", "exec",
-)} | _ROWS
+# /help lists the commands under these headings, each group in alphabetical
+# order; a command in no group is listed under "Other".
+HELP_GROUPS: tuple[tuple[msgs.Message, tuple[str, ...]], ...] = (
+    (msgs.HELP_GROUP_SETTINGS, ("alias", "fset", "help", "load", "on", "save", "set", "show", "source")),
+    (msgs.HELP_GROUP_MODEL, ("apikey", "baseurl", "login", "logout", "model", "models", "pick-model", "provider",
+                             "refresh-model-catalog")),
+    (msgs.HELP_GROUP_CHAT, ("compact", "compact-auto", "copy", "cost", "name", "quit", "reset", "session",
+                            "stats", "turns", "view", "wipe")),
+    (msgs.HELP_GROUP_AGENT, ("agent", "persona", "skill", "skills", "tools")),
+    (msgs.HELP_GROUP_JOBS, ("agents", "cancel", "demo", "flush", "fold", "jobs", "window")),
+    (msgs.HELP_GROUP_FILES, ("add", "cd", "drop", "exec")),
+)
+
+COMMANDS: dict[str, Command] = {verb: _ROWS[verb] for _heading, verbs in HELP_GROUPS for verb in verbs} | _ROWS
 
 
 def standalone(line: str) -> Command | None:

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from repl_driver import output_of, record_turns, type_into_js
 
-from js import prompt_commands, text_layout
+from js import messages as msgs, prompt_commands, repl_commands, text_layout
 
 
 def _help(monkeypatch, tmp_path, capsys, *before: str) -> str:
@@ -36,7 +36,7 @@ def test_help_wraps_descriptions_under_their_column(monkeypatch, tmp_path, capsy
     doc_column = first.index("Alias:")
     parts = [first[doc_column:]]
     for line in lines[start + 1:]:
-        if line[:doc_column].strip():
+        if not line.strip() or line[:doc_column].strip():
             break
         parts.append(line[doc_column:])
     assert " ".join(parts) == f"Alias: {description}"
@@ -63,7 +63,26 @@ def test_help_keeps_long_prompt_path_and_description_when_wrapped(monkeypatch, t
     column = lines[start].index("Command file")
     parts = [lines[start][column:]]
     for line in lines[start + 1:]:
-        if line[:column].strip():
+        if not line.strip() or line[:column].strip():
             break
         parts.append(line[column:])
     assert "".join("".join(parts).split()) == f"Commandfile{path}:Reviewafile"
+
+
+def test_help_lists_each_command_once_under_its_heading_in_alphabetical_order(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(text_layout, "terminal_width", lambda: 200)
+    monkeypatch.setattr(prompt_commands, "discover", lambda _cwd: {})
+    lines = _help(monkeypatch, tmp_path, capsys).splitlines()
+    headings = [line for line in lines if line.endswith(":") and not line.startswith(" ")]
+    assert headings == [heading.words().strip() for heading, _verbs in repl_commands.HELP_GROUPS] + [
+        msgs.HELP_GROUP_PROMPT.words().strip()]
+    verbs: list[list[str]] = []
+    for line in lines:
+        if line in headings:
+            verbs.append([])
+        elif line.startswith("  /"):
+            verbs[-1].append(line.split()[0].lstrip("/"))
+    assert all(group == sorted(group) for group in verbs)
+    listed = [verb for group in verbs for verb in group]
+    assert sorted(listed) == sorted(repl_commands.COMMANDS)
+    assert "source" in listed and "load" in listed

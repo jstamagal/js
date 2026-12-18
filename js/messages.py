@@ -705,7 +705,17 @@ QUIT_NOT_WAITING = Message("Quitting without waiting for the turn to end.")
 QUIT_NOT_WAITING_ON_TOOL = Message("Quitting without waiting for {tool} to return.")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
 SKILL_IS_A_TURN = Message("skill {name}: a skill goes to the model as a turn, so only the input line runs it; type /skill {name} there.")
-HELP_HEADING = Message("Commands:", banner=False)
+HELP_GROUP_LINE = Message("{text}", banner=False)
+HELP_GROUP_SETTINGS = Message("Settings, aliases and scripts:")
+HELP_GROUP_MODEL = Message("Model and provider:")
+HELP_GROUP_CHAT = Message("This chat:")
+HELP_GROUP_AGENT = Message("Agent, tools and skills:")
+HELP_GROUP_JOBS = Message("Subagents, jobs and windows:")
+HELP_GROUP_FILES = Message("Directories and shell:")
+HELP_GROUP_OTHER = Message("Other commands:")
+HELP_GROUP_ALIASES = Message("Your aliases:")
+HELP_GROUP_COMMAND_FILES = Message("Command files:")
+HELP_GROUP_PROMPT = Message("At the prompt:")
 HELP_ROW = Message("  {usage} {doc}", banner=False)
 HELP_SETTING = Message("{key}", banner=False)
 HELP_SETTING_LINE = Message("    {text}", banner=False)
@@ -846,7 +856,8 @@ CMD_SAVE = Message("Write what you changed this session (settings, model, /fset,
                    "saved login instead.")
 CMD_LOAD = Message("Run each line of a file as a command, its $NAMEs expanded; # starts a comment line. The "
                    "first failing line stops the file. A relative path starts where js started, or in a "
-                   "loaded file at that file's directory. /source is the same command.")
+                   "loaded file at that file's directory.")
+CMD_SOURCE = Message("The same as /load.")
 CMD_ON = Message("Bare, list the handlers. /on EVENT command runs the command each time EVENT fires "
                  "(turn_start, tool_call, session_end and the rest; Tab completes them), its $NAMEs expanded "
                  "as it runs. Under tool_call, /exec can refuse or rewrite the call.")
