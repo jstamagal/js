@@ -36,6 +36,12 @@ Parameters:
   lives. Pass `scope=global` only when the user asks for the tool everywhere,
   in every project, and `scope=local` only when the user asks for a
   project-only copy of a tool that is already global.
+{{#if jail}}
+  This run is jailed: a save goes to the jail's own toolbox, which later
+  runs jailed at {{JAIL_DIR}} load too. `scope=global` is refused, and so is
+  a `restore` of a tool that lives outside the jail; a save of its name
+  makes the jail's own copy.
+{{/if}}
 - `revision`: for `restore`, the revision number to roll back to.
 - `source`: for `save`, pass the definition text to save directly without
   accessing the kernel.

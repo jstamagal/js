@@ -35,6 +35,15 @@ its shelf. Under isolation nothing in the home is read or written: a local save
 goes to the nearest project `.js/bin`, else the border's, and a `global`
 save is refused.
 
+JAIL. Under `js -C DIR` a save or a restore writes only where the jail's own
+tools could: a project `.js/bin` inside DIR, else the jail's own toolbox,
+`<home>/bin/.jails/<DIR hash>/`, which js writes for it as it writes its chat.
+That toolbox is read last, by runs jailed at the same DIR and by no other, so
+what a jailed agent saves is never exec'd outside a jail and never replaces
+a tool another session loads. A `global` save is refused, a save of a name
+that lives outside the jail makes the jail's own copy, and a restore of one
+is refused.
+
 This module sits ON TOP of `python_kernel`. It imports it to reach the live
 session; the kernel never imports this. Remove `toolbox` from an agent's surface
 and the kernel is unaffected.
@@ -52,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import messages as msgs, paths as _paths
+from .. import jail as _jail, messages as msgs, paths as _paths
 from . import python_kernel
 from .core import Tool, ToolContext
 from .descriptions import load_description
@@ -229,10 +238,11 @@ del __js_load
 
 
 # Labels a listing shows: a tool flat in the home `bin/`, one on this project's
-# shelf inside it, and one in a project `.js/bin`.
+# shelf inside it, one in a project `.js/bin`, and one a jailed run saved.
 GLOBAL = "global"
 SHELF = "shelf"
 PROJECT = "project"
+JAIL = "jail"
 
 # The `scope` a save takes: `local` is the project the session is in, `global`
 # the top of the home `bin/`. Without one, a save revises the tool of that name
@@ -256,11 +266,30 @@ def shelf_dir(cwd: Path) -> Path:
     return _paths.global_toolbox_dir() / ".shelves" / identity
 
 
+def jail_layer() -> Layer | None:
+    """The toolbox of the jail this run is in (`js -C DIR`), keyed by DIR;
+    None outside a jail."""
+    active = _jail.active()
+    if active is None:
+        return None
+    identity = hashlib.sha256(bytes(active.root)).hexdigest()
+    return Layer(JAIL, _paths.global_toolbox_dir() / ".jails" / identity)
+
+
+def _jail_writes(layer: Layer) -> bool:
+    """Whether a run may write ``layer``: any layer outside a jail; in one,
+    the jail's own toolbox and a project `.js/bin` inside DIR."""
+    active = _jail.active()
+    return (active is None or layer.label == JAIL
+            or layer.directory.resolve(strict=False).is_relative_to(active.root))
+
+
 def layers(cwd: Path) -> tuple[Layer, ...]:
     """What a session in ``cwd`` reads, lowest first: the home `bin/`'s own
     tools, this project's shelf in it, then each project `.js/bin` from the
-    root down to ``cwd``. A nearer one wins on a name clash. Under isolation
-    only the project ones."""
+    root down to ``cwd``, then under `js -C` the jail's own toolbox. A nearer
+    one wins on a name clash. Under isolation only the project ones and the
+    jail's."""
     found: list[Layer] = []
     if _paths.uses_home(Path(cwd)):
         found.append(Layer(GLOBAL, _paths.global_toolbox_dir()))
@@ -268,6 +297,9 @@ def layers(cwd: Path) -> tuple[Layer, ...]:
         if shelf != found[0].directory:
             found.append(Layer(SHELF, shelf))
     found.extend(Layer(PROJECT, directory / _paths.BIN_REL) for directory in _paths.project_dirs(Path(cwd)))
+    jailed = jail_layer()
+    if jailed is not None:
+        found.append(jailed)
     return tuple(found)
 
 
@@ -282,8 +314,20 @@ def save_layer(cwd: Path, scope: str = "", name: str = "") -> Layer | str:
     `.js/bin` that exists, else this project's shelf in the home `bin/`;
     under isolation, where the home is not read, the border's `.js/bin`.
     No scope revises the tool called ``name`` that ``cwd`` loads, in the
-    layer it lives in, and is `local` for a name that does not exist yet."""
-    cwd = Path(cwd)
+    layer it lives in, and is `local` for a name that does not exist yet.
+    Under `js -C` a save that would land outside the jail goes to the jail's
+    own toolbox instead (`jail_layer`), and `global` is refused."""
+    jailed = jail_layer()
+    if jailed is not None and scope == "global":
+        return (f"ERROR: this run is jailed (js -C {_jail.active().root}), so it has no global toolbox; "
+                "save without scope to keep the tool in the jail's own")
+    chosen = _save_layer(Path(cwd), scope, name)
+    if jailed is not None and not isinstance(chosen, str) and not _jail_writes(chosen):
+        return jailed
+    return chosen
+
+
+def _save_layer(cwd: Path, scope: str, name: str) -> Layer | str:
     if not scope:
         record = discover(cwd).get(name) if name else None
         if record is not None:
@@ -344,7 +388,7 @@ def _history_model(entry: dict) -> str:
 class ToolRecord:
     name: str
     path: Path
-    scope: str                      # GLOBAL, SHELF or PROJECT
+    scope: str                      # GLOBAL, SHELF, PROJECT or JAIL
     revision: int = 1
     history: list[dict] = field(default_factory=list)
     error: str = ""
@@ -467,6 +511,9 @@ def write_revision(
         if isinstance(resolved, str):
             return resolved
         layer = resolved
+    if not _jail_writes(layer):
+        return (f"ERROR: {layer.directory} is outside the jail (js -C {_jail.active().root}), "
+                "so this run cannot save there")
     directory, label = layer.directory, layer.label
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -539,6 +586,10 @@ def restore(cwd: Path, name: str, revision: int, *, model: str = "") -> str:
     record = discover(cwd).get(name)
     if record is None:
         return f"ERROR: no tool named {name!r}"
+    layer = Layer(record.scope, record.path.parent)
+    if not _jail_writes(layer):
+        return (f"ERROR: {name} [{record.scope}] lives outside the jail (js -C {_jail.active().root}), "
+                "so this run cannot change it; a save of that name makes the jail's own copy")
     archive = record.path.parent / ".history" / f"{name}.r{revision}.py"
     if not archive.is_file():
         available = _archived_revisions(record)
@@ -550,7 +601,7 @@ def restore(cwd: Path, name: str, revision: int, *, model: str = "") -> str:
         return f"ERROR: could not read {archive}: {exc}"
     body = _HEADER.sub("", text).strip()
     return write_revision(cwd, name, body, model=model or "restore",
-                          note=f"rolled back to r{revision}", layer=Layer(record.scope, record.path.parent))
+                          note=f"rolled back to r{revision}", layer=layer)
 
 
 @dataclass

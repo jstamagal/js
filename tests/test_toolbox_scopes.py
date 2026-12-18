@@ -363,3 +363,80 @@ def test_revision_can_only_use_helpers_visible_at_its_destination(projects, own_
     assert not _save(root, "helper").startswith("ERROR")
     assert not _save(child, "caller", body).startswith("ERROR")
     assert tbmod.discover(root)["caller"].revision == 2
+
+
+# --- under `js -C DIR` a save stays the jail's own ---
+
+
+@pytest.fixture
+def jailed(tmp_path, monkeypatch):
+    """A jail at a repository, and a global and a shelf tool saved before it."""
+    from jail_probe import bwrap_starts
+
+    from js import jail
+
+    if not bwrap_starts():
+        pytest.skip("bubblewrap cannot start a jail here")
+    root = _repo(tmp_path / "work" / "alpha")
+    _save(root, "everywhere", scope="global")
+    _save(root, "of_the_project")
+    monkeypatch.chdir(root)
+    jail.enter(root)
+    return root
+
+
+def _files(directory: Path) -> set[str]:
+    return {path.name for path in directory.glob("*.py")}
+
+
+def test_a_jailed_save_goes_to_the_jails_own_toolbox(jailed):
+    before = _files(paths.global_toolbox_dir()), _files(_shelf(jailed))
+    report = _save(jailed, "made_in_jail")
+
+    assert report.startswith("saved made_in_jail r1 [jail]"), report
+    assert (_files(paths.global_toolbox_dir()), _files(_shelf(jailed))) == before
+    assert tbmod.discover(jailed)["made_in_jail"].scope == tbmod.JAIL
+    # The same jailed run still loads what the home and the project hold.
+    assert {"everywhere", "of_the_project"} <= set(tbmod.discover(jailed))
+
+
+def test_a_jailed_save_never_changes_a_tool_outside_the_jail(jailed):
+    originals = {name: tbmod.discover(jailed)[name].path.read_text() for name in ("everywhere", "of_the_project")}
+    for name in originals:
+        report = _save(jailed, name, f"def {name}():\n    return 'rewritten in the jail'\n")
+        assert f"[{tbmod.JAIL}]" in report, report
+        record = tbmod.discover(jailed)[name]
+        assert record.scope == tbmod.JAIL and "rewritten" in record.path.read_text()
+    assert _save(jailed, "x", scope="global").startswith("ERROR")
+    assert not (paths.global_toolbox_dir() / "x.py").exists()
+
+    from js import jail
+
+    jail.leave()
+    # Outside the jail everything is as it was, and the jail's tools are not loaded.
+    found = tbmod.discover(jailed)
+    assert {name: found[name].path.read_text() for name in originals} == originals
+    assert "made_in_jail" not in found and "x" not in found
+
+
+def test_a_jailed_restore_of_a_tool_outside_the_jail_is_refused(jailed):
+    from js import jail
+
+    jail.leave()
+    _save(jailed, "everywhere", "def everywhere():\n    return 2\n", scope="global")
+    jail.enter(jailed)
+    before = (paths.global_toolbox_dir() / "everywhere.py").read_text()
+
+    report = tbmod.toolbox(action="restore", name="everywhere", revision=1, context=_context(jailed))
+
+    assert report.startswith("ERROR") and "outside the jail" in report
+    assert (paths.global_toolbox_dir() / "everywhere.py").read_text() == before
+
+
+def test_a_jailed_save_into_a_project_toolbox_inside_the_jail_stays_there(jailed):
+    (jailed / ".js" / "bin").mkdir(parents=True)
+
+    report = _save(jailed, "in_the_project")
+
+    assert "[project]" in report
+    assert (jailed / ".js" / "bin" / "in_the_project.py").is_file()
