@@ -18,7 +18,7 @@
 2. **A description file**, `defaults/tool_descriptions/<name>.md`. It holds the contract prose, a line `<!--parameters-->`, and then a `### <param>` heading per parameter. Nested parameters use dotted paths, such as `### questions.items.options`. `load_description(name)` returns the text above the marker, and `load_parameter_description(name, param)` returns one section.
    - A missing file raises `FileNotFoundError: missing tool description: …` when the registry is built.
    - A missing heading raises `ValueError: missing parameter description 'x' in …`.
-3. **Registration.** Import the module in `js/toolkit/registry.py` and add `mod.tools()` to a suite in `build_default_registry`. The suite name becomes `Tool.source`, the label `tool_discovery` shows. Suites are assembled in this order: pi, fs, shell, search, jev, terminal, browser, meta, media, wiki, kernel, toolbox, lsp, notebook, swarm. No agent is a tool.
+3. **Registration.** Import the module in `js/toolkit/registry.py` and add `mod.tools()` to a suite in `build_default_registry`. The suite name becomes `Tool.source`, the label `tool_discovery` shows. Suites are assembled in this order: pi, fs, shell, search, jev, terminal, browser, meta, media, wiki, kernel, toolbox, swarm. No agent is a tool.
 4. **Selection.** Nothing selects a new tool automatically. Add `<name>:eager` or `:lazy` to the agents that should have it, for example `defaults/agents/defaultagent/agent.yaml` and `defaults/scaffold/agent.yaml`.
 5. **Tests.**
    - `tests/test_tool_descriptions.py` requires the set of `.md` stems to equal the registered tool names. The exceptions are `tool_discovery` and the MCP controls.

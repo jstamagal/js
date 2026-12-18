@@ -35,9 +35,7 @@ the transcript log):
 | `fs_search`, file names | 4.0 ms | 4.5 ms | 36.4 ms | 7.9 ms |
 | `fs_search`, content | 4.9 ms | 5.2 ms | 60.8 ms | 12.9 ms |
 | `shell`, `true` | 11.2 ms | 1.9 ms | 15.1 ms | 3.0 ms |
-| `plan` | 0.04 ms | 0.06 ms | 6.9 ms | 1.8 ms |
 | `remove` | 0.08 ms | 0.12 ms | 5.4 ms | 1.5 ms |
-| `notebook_edit` | 0.8 ms | 0.8 ms | 7.0 ms | 2.7 ms |
 | `skill` | 5.0 ms | 1.7 ms | 41.8 ms | 6.9 ms |
 | `fetch`, local server | 0.7 ms | 0.5 ms | 7.5 ms | 1.7 ms |
 

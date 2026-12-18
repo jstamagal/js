@@ -33,7 +33,7 @@ MODEL_CONFIG_ID = "model"
 MODEL_VALUE = "configured"
 TOOL_KINDS = {
     "read": "read", "write": "edit", "edit": "edit", "shell": "execute",
-    "patch": "edit", "notebook_edit": "edit", "undo": "edit", "remove": "delete",
+    "patch": "edit", "undo": "edit", "remove": "delete",
     "pi_read": "read", "pi_write": "edit", "pi_edit": "edit", "pi_bash": "execute",
     "search": "search", "fs_search": "search", "fetch": "fetch",
 }

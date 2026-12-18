@@ -33,7 +33,7 @@ set TOOLS_DISPLAY 1
 set TOOLS_PREVIEW_LINES 12
 set GENERATE_PREVIEW auto
 set GENERATE_PREVIEW_ROWS_MAX 30
-set TOOLS_QUIET ["read", "fs_search", "lsp", "fetch", "browse", "browser_probe", "exa_search", "serper_search", "tavily_search", "grok_search", "docs_search", "claim", "release", "take_task", "undo", "terminal_snapshot"]
+set TOOLS_QUIET ["read", "fs_search", "fetch", "browse", "browser_probe", "exa_search", "serper_search", "tavily_search", "grok_search", "docs_search", "claim", "release", "take_task", "undo", "terminal_snapshot"]
 set SHELL_QUIET ["cd", "ls", "cat", "head", "tail", "wc", "pwd", "tree", "stat", "file", "which", "find", "fd", "grep", "rg", "du", "df", "ps", "echo", "sort", "uniq", "git status", "git log", "git diff", "git show", "git branch"]
 set MARKDOWN on
 set RESUME_EXCHANGES 3
@@ -182,10 +182,6 @@ set SKILLS_DISABLED []
 set TERMINAL_COLUMNS 64
 set TERMINAL_ROWS 36
 
-# --- lsp ---
-set LSP_SERVERS [{"name": "basedpyright", "command": ["basedpyright-langserver", "--stdio"], "extensions": [".py", ".pyi"], "roots": ["pyproject.toml", "setup.py", "setup.cfg", "pyrightconfig.json"]}, {"name": "pyright", "command": ["pyright-langserver", "--stdio"], "extensions": [".py", ".pyi"], "roots": ["pyproject.toml", "setup.py", "setup.cfg", "pyrightconfig.json"]}, {"name": "rust-analyzer", "command": ["rust-analyzer"], "extensions": [".rs"], "roots": ["Cargo.toml"]}, {"name": "gopls", "command": ["gopls"], "extensions": [".go"], "roots": ["go.work", "go.mod"]}, {"name": "typescript-language-server", "command": ["typescript-language-server", "--stdio"], "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"], "roots": ["tsconfig.json", "jsconfig.json", "package.json"]}]
-set LSP_TIMEOUT 30
-
 # --- notebook ---
 set NOTEBOOK_OUTPUT_LINES_MAX 10
 
@@ -302,14 +298,6 @@ set TYPESAFE_API_KEY ""
 set TOOLBOX_SEED_EXAMPLES on
 
 set TOOLBOX_REQUIRE_BOUND_NAMES on
-
-set LSP_ENVIRONMENT_INHERIT on
-
-set LSP_ALLOW_HOME_ROOT off
-
-set NOTEBOOK_REQUIRE_READ on
-
-set NOTEBOOK_CLEAR_OUTPUTS on
 
 set LOOP_ATTEMPTS_MULTIPLIER 3
 

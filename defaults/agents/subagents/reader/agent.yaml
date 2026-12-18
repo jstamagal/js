@@ -5,4 +5,3 @@ reasoning: xhigh
 tools:
   - read:eager
   - fs_search:eager
-  - lsp:lazy

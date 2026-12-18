@@ -9,7 +9,7 @@ from js.repl_state import ReplState
 
 
 @pytest.mark.parametrize("columns", [20, 40, 50, 60, 100])
-@pytest.mark.parametrize("key", ["LSP_SERVERS", "MCP_SERVERS"])
+@pytest.mark.parametrize("key", ["CLEANUP_DIRS", "MCP_SERVERS"])
 def test_settings_values_wrap_under_the_value(monkeypatch, tmp_path, capsys, columns, key):
     from repl_driver import output_of, run_async
 
@@ -90,21 +90,21 @@ def test_hanging_rows_keeps_room_for_wide_characters(width, indent):
 @pytest.mark.parametrize("columns", [40, 50, 100])
 def test_set_confirmation_wraps_and_preserves_ordinary_words(monkeypatch, capsys, columns):
     monkeypatch.setattr(text_layout, "terminal_width", lambda: columns)
-    raw = json.dumps({"example": {"command": "pyright-langserver", "url": "https://example.org/" + "x" * 180}})
-    assert repl_settings_commands.cmd_set("LSP_SERVERS " + raw, ReplState(settings={}), None) is None
+    raw = json.dumps({"example": {"command": "long-hyphenated-word", "url": "https://example.org/" + "x" * 180}})
+    assert repl_settings_commands.cmd_set("CLEANUP_DIRS " + raw, ReplState(settings={}), None) is None
     lines = capsys.readouterr().out.splitlines()
     assert all(text_layout.cells(line) < columns for line in lines)
-    assert any("pyright-langserver" in line for line in lines)
-    original = messages.SETTING_CHANGED.plain(key="LSP_SERVERS", value=raw)
+    assert any("long-hyphenated-word" in line for line in lines)
+    original = messages.SETTING_CHANGED.plain(key="CLEANUP_DIRS", value=raw)
     assert "".join("".join(lines).split()) == "".join(original.split())
 
 
 def test_unset_confirmation_wraps_restored_value():
-    spec = settings.spec_for("LSP_SERVERS")
+    spec = settings.spec_for("CLEANUP_DIRS")
     values, baseline = {}, {}
     settings.set_dotted(values, spec.path, {"old": "short"})
     settings.set_dotted(baseline, spec.path, {"new": "word " * 50})
-    result = setcmd.set_command(values, "-LSP_SERVERS", baseline, columns=50)
+    result = setcmd.set_command(values, "-CLEANUP_DIRS", baseline, columns=50)
     assert not result.error
     assert all(text_layout.cells(line) <= 50 for line in result.lines)
     assert "".join(result.lines).count("word") == 50

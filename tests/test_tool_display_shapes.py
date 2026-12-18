@@ -101,13 +101,6 @@ def test_write_shows_the_file_it_writes_as_numbered_rows_and_its_result_on_the_h
     assert _numbered(one_line, 1, "solo")
 
 
-def test_notebook_edit_collapses_its_result_to_the_header_at_level_one():
-    args = {"path": "/srv/n.ipynb", "cell": 2}
-    assert tool_screen.call_kind("notebook_edit", args, NOTHING_QUIET) == "diff"
-    rows = _rows("notebook_edit", args, FIVE_LINES, level=1)
-    assert "result row 1" not in rows and "result row 5" in rows[-1]
-
-
 # -- shell and fetch -------------------------------------------------------
 
 
@@ -210,14 +203,6 @@ def test_claim_and_release_show_their_key():
 
 
 # -- the rest --------------------------------------------------------------
-
-
-def test_plan_shows_its_name_and_its_content_as_a_panel():
-    args = {"plan_name": "rollout", "version": "1", "content": "# Steps\none\ntwo"}
-    rows = _rows("plan", args, "saved", level=2)
-    assert "rollout" in _header(rows) and not _listed(_header(rows), "content")
-    assert rows[1:4] == ["# Steps", "one", "two"]
-    assert tool_screen.call_kind("plan", args, NOTHING_QUIET) == "loud"
 
 
 def test_skill_shows_its_name():

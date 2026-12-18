@@ -1431,7 +1431,7 @@ def prepare(bench) -> dict:
     user = homes.user_home(root / "user")
     project = root / "project"
     project.mkdir(parents=True, exist_ok=True)
-    home = homes.make_home(root / "home", bench.python)
+    home = homes.make_home(root / "home")
     with open(home / "jsrc", "a") as rc:
         # TURN_ROUNDS_MAX: a hammer worker is one turn of a round a second, and at the stock cap
         # (500) it ended a quarter hour in, mid-pass, and its result started turns in the main chat

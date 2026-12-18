@@ -80,7 +80,7 @@ resume nudge uses up a round.
    `js-runtime-read`, up to `PARALLEL_TOOLS_MAX`, default 8). **Any other call
    runs alone**, after the calls before it. read, read, patch, read →
    [read ∥ read] → patch → read. Read-only means `Tool.read_only` or
-   `read_only_when(args)`: `read`, `fs_search`, the web searches, `lsp`,
+   `read_only_when(args)`: `read`, `fs_search`, the web searches,
    `skill`, `jev`, a GET/HEAD `fetch` that saves nothing, `browse` without a
    screenshot. **`shell` is not read-only, so two shell calls never overlap.**
 5. Batch with no async leaf: every fan-out call and the whole sync-leaf group

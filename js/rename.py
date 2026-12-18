@@ -152,8 +152,6 @@ RENAMED_SETTINGS: dict[str, str] = {
     "tools.user_agent": "HTTP_USER_AGENT",
     "tools.terminal_cols": "TERMINAL_COLUMNS",
     "tools.terminal_rows": "TERMINAL_ROWS",
-    "lsp.servers": "LSP_SERVERS",
-    "lsp.timeout_s": "LSP_TIMEOUT",
     "notebook.output_lines": "NOTEBOOK_OUTPUT_LINES_MAX",
     "mcp.servers": "MCP_SERVERS",
     "mcp.agents": "MCP_AGENT_POLICY",
@@ -166,7 +164,8 @@ RENAMED_SETTINGS: dict[str, str] = {
 }
 
 # Settings that were removed, not renamed.
-DELETED_SETTINGS: tuple[str, ...] = ("compact.context_window", "limits.max_bash_output_ceiling", "limits.max_text_attachment_bytes")
+DELETED_SETTINGS: tuple[str, ...] = ("compact.context_window", "limits.max_bash_output_ceiling", "limits.max_text_attachment_bytes",
+                                     "lsp.servers", "lsp.timeout_s")
 
 # Old env var names and the ones that replaced them. js itself still reads
 # the three that `SettingSpec.env` names.
@@ -369,7 +368,7 @@ _LEFT_UNDOTTED = re.compile(r"(?<![\w.-])[\"']?" + _OLD_UNDOTTED + r"[\"']?=|\bs
 # An undotted old name as a whole quoted string (`"agent"`) is reported too:
 # it may be a settings key.
 _QUOTED_UNDOTTED = re.compile(r"([\"'])" + _OLD_UNDOTTED + r"\1", re.IGNORECASE)
-# Deleted settings: the two removed with the rename, and session tagging.
+# Deleted settings: DELETED_SETTINGS, and session tagging.
 _DELETED_NAME = r"(?:" + "|".join(re.escape(key) for key in DELETED_SETTINGS) + r"|tags\.[a-z_]+)"
 _LEFT_DELETED = re.compile(r"(?<![\w.])(" + _DELETED_NAME + r")(?![\w])|\b("
                            + "|".join(DELETED_ENV) + r"|JS_TAGS_[A-Z_]+)\b")

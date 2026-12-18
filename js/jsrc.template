@@ -129,7 +129,7 @@
 
 # Whether js hides keys on your own screen and from the processes its tools
 # start. off: keys show as typed and in full, and shell commands, terminal
-# sessions, the kernel and language servers get all of js's environment.
+# sessions and the kernel get all of js's environment.
 # on: prompts don't echo keys, /set and js --login mask them, and those
 # processes get only the names in SHELL_ENV_KEEP (under js -C for all but
 # the shell). Logs, tool output to the model and the X-JS-Scrub wire header
@@ -224,7 +224,7 @@
 # Tools TOOLS_DISPLAY 1 counts as quick: each folds into one row instead of
 # showing its result. A JSON list of tool names.
 #   example:  set TOOLS_QUIET ["read", "fs_search"]
-#set TOOLS_QUIET ["read", "fs_search", "lsp", "fetch", "browse", "browser_probe", "exa_search", "serper_search", "tavily_search", "grok_search", "docs_search", "claim", "release", "take_task", "undo", "terminal_snapshot"]
+#set TOOLS_QUIET ["read", "fs_search", "fetch", "browse", "browser_probe", "exa_search", "serper_search", "tavily_search", "grok_search", "docs_search", "claim", "release", "take_task", "undo", "terminal_snapshot"]
 
 # Shell commands TOOLS_DISPLAY 1 counts as quick, matched by the command's first
 # word or first two words. A JSON list.
@@ -783,20 +783,6 @@
 
 
 ################################################################################
-#  LANGUAGE SERVERS  --  the lsp tool
-################################################################################
-
-# Language servers the lsp tool may start, as JSON. For a file, js uses the
-# first one whose extensions include the file's and whose program is
-# installed. "roots" are the files that mark a project's top directory;
-# without any, the nearest directory with .git in it.
-#set LSP_SERVERS [{"name": "basedpyright", "command": ["basedpyright-langserver", "--stdio"], "extensions": [".py", ".pyi"], "roots": ["pyproject.toml", "setup.py", "setup.cfg", "pyrightconfig.json"]}, {"name": "pyright", "command": ["pyright-langserver", "--stdio"], "extensions": [".py", ".pyi"], "roots": ["pyproject.toml", "setup.py", "setup.cfg", "pyrightconfig.json"]}, {"name": "rust-analyzer", "command": ["rust-analyzer"], "extensions": [".rs"], "roots": ["Cargo.toml"]}, {"name": "gopls", "command": ["gopls"], "extensions": [".go"], "roots": ["go.work", "go.mod"]}, {"name": "typescript-language-server", "command": ["typescript-language-server", "--stdio"], "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"], "roots": ["tsconfig.json", "jsconfig.json", "package.json"]}]
-
-# How long an lsp call waits for its server to start or answer, in seconds.
-#set LSP_TIMEOUT 30
-
-
-################################################################################
 #  MCP SERVERS
 ################################################################################
 
@@ -1035,12 +1021,6 @@
 # on: directory searches do not cross into other mounted file systems.
 #set SEARCH_ONE_FILE_SYSTEM on
 
-# on: a notebook must be read before a cell is edited.
-#set NOTEBOOK_REQUIRE_READ on
-
-# on: editing a code cell clears its outputs and execution count.
-#set NOTEBOOK_CLEAR_OUTPUTS on
-
 
 ################################################################################
 #  SHELL, TERMINAL AND HOOKS
@@ -1079,12 +1059,6 @@
 # on: parallel subagents split the parent's TOOL_RESULT_MAX, so each reply is
 # capped at its share.
 #set SUBAGENT_RESULT_SHARE on
-
-# on: language servers inherit js's environment when not jailed.
-#set LSP_ENVIRONMENT_INHERIT on
-
-# on: your home directory or / may be a language server's project root.
-#set LSP_ALLOW_HOME_ROOT off
 
 # on: listing or loading the toolbox first adds the shipped example tools.
 #set TOOLBOX_SEED_EXAMPLES on

@@ -149,12 +149,11 @@ EXTRA_HEADERS
 PARANOID_MODE
     Whether js hides keys on your own screen and from the processes its
     tools start: off or on. off: keys echo as typed and print in full, and
-    shell commands, terminal sessions, the kernel and language servers get
-    all of js's environment. on: login and install prompts do not echo,
-    /set shows a secret as <set>, js --login shows a key's ends only, a
-    shell command gets only SHELL_ENV_KEEP and its env names, and under
-    js -C the kernel, terminal sessions and language servers get only
-    SHELL_ENV_KEEP. A jailed kernel or terminal session started under the
+    shell commands, terminal sessions and the kernel get all of js's
+    environment. on: login and install prompts do not echo, /set shows a
+    secret as <set>, js --login shows a key's ends only, a shell command
+    gets only SHELL_ENV_KEEP and its env names, and under js -C the kernel
+    and terminal sessions get only SHELL_ENV_KEEP. A jailed kernel or terminal session started under the
     other mode is restarted or stopped. In either mode compaction logs
     drop keys, search and MCP output to the model carry [REDACTED], and
     every model request carries X-JS-Scrub: on for the CLIProxyAPI
@@ -197,10 +196,9 @@ FETCH_TIMEOUT
 SHELL_ENV_KEEP
     With PARANOID_MODE on, the environment-variable names a shell command
     gets without naming them per call in env, and under js -C the names the
-    kernel, terminal sessions and language servers get; a JSON string list.
-    With PARANOID_MODE off they get all of js's environment and this list
-    is not read, except where TERMINAL_ENVIRONMENT_INHERIT or
-    LSP_ENVIRONMENT_INHERIT is off.
+    kernel and terminal sessions get; a JSON string list. With PARANOID_MODE
+    off they get all of js's environment and this list is not read, except
+    where TERMINAL_ENVIRONMENT_INHERIT is off.
 
 BROWSE_TIMEOUT
     browse() page budget in seconds. obscura is told to give up one second
@@ -600,17 +598,6 @@ TERMINAL_COLUMNS
 TERMINAL_ROWS
     Rows of a terminal_session started without rows.
 
-LSP_SERVERS
-    Language servers the `lsp` tool may start: a JSON list of {name,
-    command, extensions, roots}. For a file, the first entry whose
-    extensions hold its extension and whose command[0] is on PATH is used.
-    roots are the files that mark a workspace root; without one, the nearest
-    directory holding .git is the root.
-
-LSP_TIMEOUT
-    Seconds an `lsp` call waits for its language server: to start, to answer
-    a request, or to publish diagnostics.
-
 NOTEBOOK_OUTPUT_LINES_MAX
     Lines of each cell output a `read` of an .ipynb shows; the rest is
     counted. 0 shows only what kind each output is.
@@ -788,12 +775,6 @@ SEARCH_DEDUPLICATE
 SEARCH_ONE_FILE_SYSTEM
     on: directory searches do not cross into other mounted file systems.
 
-NOTEBOOK_REQUIRE_READ
-    on: a notebook must be read before a cell is edited.
-
-NOTEBOOK_CLEAR_OUTPUTS
-    on: editing a code cell clears its outputs and execution count.
-
 SHELL_ANSWER_EXITS
     Exits that are a command's answer, not a failure: a JSON object of
     commands, each a program or a program and its subcommand as "git diff",
@@ -833,14 +814,6 @@ SWARM_SPAWN_MAX
 SUBAGENT_RESULT_SHARE
     on: parallel subagents split the parent's TOOL_RESULT_MAX, so each
     reply is capped at its share.
-
-LSP_ENVIRONMENT_INHERIT
-    on: language servers inherit js's environment when not jailed. off:
-    they get only the names in SHELL_ENV_KEEP. Under js -C, PARANOID_MODE
-    decides.
-
-LSP_ALLOW_HOME_ROOT
-    on: your home directory or / may be a language server's project root.
 
 TOOLBOX_SEED_EXAMPLES
     on: listing or loading the toolbox first adds the shipped example

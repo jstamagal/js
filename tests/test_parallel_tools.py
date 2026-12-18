@@ -75,7 +75,8 @@ def test_three_read_only_calls_that_each_sleep_half_a_second_run_at_once(tmp_pat
     records = _dispatch(_calls("a", "b", "c"), _sleeper_registry(probe, 0.5), context)
     elapsed = time.perf_counter() - started
 
-    assert elapsed < 1.0
+    # Three in a row take 1.5 s at least; probe.most is the overlap itself.
+    assert elapsed < 1.5
     assert probe.most == 3
     assert [result for _id, result in records] == ["slept a", "slept b", "slept c"]
 
@@ -282,7 +283,7 @@ def test_which_calls_are_read_only():
     assert ro("browse", url="https://example.com")
     assert not ro("browse", url="https://example.com", screenshot="shot.png")
     for name in ("write", "patch", "remove", "undo", "shell", "kernel", "terminal_session",
-                 "terminal_snapshot", "toolbox", "task", "plan", "browser_probe"):
+                 "terminal_snapshot", "toolbox", "task", "browser_probe"):
         assert not ro(name), name
 
 

@@ -92,7 +92,6 @@ js/toolkit/patch.py               patch
 js/toolkit/file_search.py         fs_search
 js/toolkit/shell.py               shell
 js/toolkit/fetch.py               fetch
-js/toolkit/plan.py                plan
 js/toolkit/skill.py               skill
 js/toolkit/subagents.py           task and subagents
 js/toolkit/wiki/                  deterministic tools for installed wiki agents

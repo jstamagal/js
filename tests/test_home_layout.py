@@ -8,7 +8,6 @@ import os
 from types import SimpleNamespace
 
 from js import capped_process, cli, home, paths, settings
-from js.toolkit import ToolContext, plan
 
 
 def _write(path, text=""):
@@ -117,15 +116,6 @@ def test_a_project_js_whose_old_names_are_the_links_is_of_the_new_shape(tmp_path
     paths.make_layer_links(project / ".js")
     monkeypatch.chdir(project)
     assert paths.old_shape_layers() == ()
-
-
-def test_a_plan_goes_into_the_chat_that_wrote_it(tmp_path):
-    chat = paths.sessions_root() / "-p" / "repl-2026-01-01-00-00"
-    chat.mkdir(parents=True)
-    context = ToolContext(cwd=tmp_path)
-    context.configure_snapshot_store(chat / paths.SESSION_FILE)
-    plan.plan(plan_name="rollout", version="v1", content="# r\n", context=context)
-    assert (chat / "plans" / "rollout-v1.md").read_text() == "# r\n"
 
 
 def test_a_killed_command_is_logged_under_var_log_by_default(monkeypatch):

@@ -254,7 +254,7 @@ Model-facing contracts are `defaults/tool_descriptions/<tool>.md`, not code.
 | `path_hints.py` | Hints for missing paths. |
 | `patch.py` | `patch`: exact replacement with fuzzy quote/dash/space match. |
 | `undo.py` | Undo snapshots. |
-| `notebook.py` | `.ipynb` read and `notebook_edit`. |
+| `notebook.py` | the cell view `read` gives an `.ipynb`. |
 | `shell.py` | `shell` and background handles, `live_tail()`. |
 | `terminal.py` | `terminal_session` / `terminal_snapshot` PTYs. |
 | `fetch.py` | `fetch` (http/https/file, `save=`). |
@@ -262,9 +262,7 @@ Model-facing contracts are `defaults/tool_descriptions/<tool>.md`, not code.
 | `browser.py` | `browser_probe` (Playwright). |
 | `python_kernel.py` / `python_kernel_bridge.py` / `python_kernel_client.py` | `kernel` tool, and `tools.<name>()` inside cells. |
 | `toolbox.py` | `toolbox` (saved tools in `<home>/bin`, `.js/bin`); `toolbox_examples/word_frequencies.py`. |
-| `lsp.py` | `lsp` tool. |
 | `jev.py` | `jev` (TypeSafe). |
-| `plan.py` | `plan` into the chat's `plans/`. |
 | `skill.py` | `skill` tool; 8,192-byte catalog budget. |
 | `subagents.py` | `task`; `callable_agent` limits it to the agents under `subagents/`. |
 | `generate.py` | `generate`: `js generate`'s pipeline as a tool. |

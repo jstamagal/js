@@ -1,7 +1,7 @@
 Read one file: text, PDF, image, or notebook. PDFs come back as extracted text,
 images as images when the model has vision. A notebook (.ipynb) comes back as
-its cells, each with its id, source and a summary of its outputs; edit cells
-with notebook_edit. A line or byte range reads a notebook's raw JSON. Text comes
+its cells, each with its id, source and a summary of its outputs. A line or
+byte range reads a notebook's raw JSON, which is what patch edits. Text comes
 back as `12|content`: line number, then the text. Lines are returned whole,
 however long they are. The prefix is not file content; strip it when you quote
 text back into an edit. Reading the same lines again while the file is

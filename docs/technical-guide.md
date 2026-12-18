@@ -134,7 +134,6 @@ persists each completed turn.
 | `js/toolkit/path_hints.py` | the hint for a path that does not exist: nearest directory, close names, same-tail paths |
 | `js/toolkit/shell.py` | shell tool: commands, their background jobs and the output it reports |
 | `js/toolkit/fetch.py` | fetch tool: http, https and file:// requests, read inline or saved with `save=` |
-| `js/toolkit/plan.py` | plan tool |
 | `js/toolkit/skill.py` | skill tool |
 | `js/toolkit/subagents.py` | the task tool; `callable_agent` holds a task call to the agents under `subagents/` |
 | `js/toolkit/results.py` | tool results: the adapters output sinks share, and the spill and cut that bound what a model gets |
@@ -408,14 +407,11 @@ web_search.py     web search, docs search and browse
 jev.py            jev
 terminal.py       terminal sessions
 browser.py        browser probe
-plan.py           plan
 skill.py          skill
 subagents.py      task
 wiki/             wiki tools
 python_kernel.py  kernel
 toolbox.py        toolbox
-lsp.py            lsp
-notebook.py       notebook editing
 js/swarm.py       swarm tools
 generate.py       generate (js generate's pipeline, js/generate_cli.py)
 ```

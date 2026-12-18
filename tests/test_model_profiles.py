@@ -24,7 +24,7 @@ from js.toolkit.registry import TurnToolSurface, build_default_registry
 from js.toolkit.subagents import task
 
 FOURTEEN = ("read", "write", "fs_search", "remove", "patch", "undo", "shell", "fetch",
-            "plan", "skill", "task", "lsp", "notebook_edit", "jev")
+            "skill", "task", "browse", "terminal_session", "terminal_snapshot", "jev")
 
 
 @pytest.fixture(autouse=True)

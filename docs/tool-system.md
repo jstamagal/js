@@ -42,9 +42,9 @@ guards, task parallelism, and provider-specific name handling at the boundary.
 2. shell and fetch (`shell.py`, `fetch.py`)
 3. web search, docs search and browse (`web_search.py`)
 4. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
-5. plan, skill and task (`plan.py`, `skill.py`, `subagents.py`)
+5. skill and task (`skill.py`, `subagents.py`)
 6. wiki tools (`wiki/`)
-7. kernel, toolbox, lsp and notebook tools (`python_kernel.py`, `toolbox.py`, `lsp.py`, `notebook.py`)
+7. kernel and toolbox tools (`python_kernel.py`, `toolbox.py`)
 8. swarm bus tools (`bus_tools.py`)
 9. generated agent tools from layered prompt roots
 
@@ -332,7 +332,7 @@ Dispatch rules:
 - a repeated-error limit appends a final assistant error
 
 A call is read-only when its tool sets `read_only` (`read`, `fs_search`,
-`lsp`, `skill`, `jev`, `docs_search`, `exa_search`, `serper_search`,
+`skill`, `jev`, `docs_search`, `exa_search`, `serper_search`,
 `tavily_search`, and the swarm `who` and `tasks`), or
 when its tool's `read_only_when` accepts its arguments: `fetch` as a GET or HEAD without `save`, `browse` without
 `screenshot`. A call that cannot be resolved or parsed is not read-only.
@@ -365,7 +365,7 @@ loading `mcp:<server>__<tool>` adds that remote schema for the rest of the
 current turn.
 
 Under `js -C DIR` a stdio server is started inside the jail, through the same
-`jail.wrap` as the shell, kernel, terminal and language-server processes: the
+`jail.wrap` as the shell, kernel and terminal processes: the
 jail's mounts and socket guard, the turn's `JAIL_BIND`, `JAIL_HIDE`,
 `JAIL_ENV` and root view, the environment a jailed command gets with the
 server's `env` on top, its executable and that file's directory bound back

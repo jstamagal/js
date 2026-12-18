@@ -55,8 +55,7 @@ Layout:
   - `repl_driver.py`: the REPL headless (`stub_screen`, `run_async`,
     `type_into_js`, `turn_stub`, `record_turns`).
   - `tool_loading.py` (`after_loading`), `session_marks.py`
-    (`append_compaction_mark`), `jail_probe.py` (`needs_bwrap`),
-    `fake_lsp_server.py`.
+    (`append_compaction_mark`), `jail_probe.py` (`needs_bwrap`).
   - `fixtures/` (recorded SSE streams, provider routes, a fake MCP stdio
     server, a session journal), `compaction_harness/`.
 - Markers: `e2e`, `ai_provider`, `vision`, `live`. All four are excluded by

@@ -3,10 +3,7 @@ functions: which edits the read gate admits, and which it refuses and why."""
 
 from __future__ import annotations
 
-import json
-
-from js.toolkit import ToolContext, call_tool, fs, patch
-from js.toolkit.registry import build_default_registry
+from js.toolkit import ToolContext, fs, patch
 from js.toolkit.subagents import _child_context
 
 
@@ -228,22 +225,3 @@ def test_with_file_require_read_off_nothing_is_gated(tmp_path):
 
     assert _patch(context, target, "line 2\n", "line two\n") == "accepted"
     assert _overwrite(context, target, "new\n") == "accepted"
-
-
-def test_a_notebook_cell_edit_needs_a_read_of_the_notebook(tmp_path):
-    target = tmp_path / "nb.ipynb"
-    target.write_text(json.dumps({
-        "cells": [{"cell_type": "markdown", "id": "a1", "metadata": {}, "source": ["old"]}],
-        "metadata": {}, "nbformat": 4, "nbformat_minor": 5,
-    }))
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-    registry = build_default_registry()
-
-    def edit() -> str:
-        return _outcome(call_tool(registry.resolve("notebook_edit"),
-                                  {"file_path": str(target), "cell_id": "a1", "new_source": "new"}, context))
-
-    assert edit() == "unread"
-    call_tool(registry.resolve("read"), {"file_path": str(target)}, context)
-    assert edit() == "accepted"
-    assert edit() == "accepted"

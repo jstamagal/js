@@ -115,7 +115,7 @@ def test_yaml_tools_manifest_is_parsed_and_not_prompt_body(tmp_path):
 ])
 def test_pre_agent_yaml_manifests_are_refused_naming_agent_yaml(tmp_path, name, text):
     prompts = write_prompt_dir(tmp_path, text, ("01-prompt.md", "BODY\n"), zero_name=name)
-    (prompts / "agent.yaml").write_text("tools: [plan:eager]\n", encoding="utf-8")
+    (prompts / "agent.yaml").write_text("tools: [jev:eager]\n", encoding="utf-8")
 
     with pytest.raises(ValueError) as excinfo:
         persona.load_prompt_spec(prompts)
@@ -253,7 +253,7 @@ def test_runtime_omits_tools_when_agent_selection_is_empty(monkeypatch, tmp_path
 
 
 def test_runtime_dispatch_rejects_unselected_tool_cleanly(tmp_path, monkeypatch):
-    registry = select(["plan:lazy"])
+    registry = select(["jev:lazy"])
     (tmp_path / "note.txt").write_text("unselected tool must not read this", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
 

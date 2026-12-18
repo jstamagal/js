@@ -149,7 +149,7 @@ def start_services(bench: Bench, marks: list[str]) -> list[subprocess.Popen]:
 def run_child(bench: Bench, mark: str, run: int, *, listing: bool = False) -> list[dict]:
     """One run of an in-process mark in a child of the js under test."""
     work = bench.work(mark, 0 if mark == "tool" else run)
-    home = homes.make_home(work / f"home-{run}", bench.python)
+    home = homes.make_home(work / f"home-{run}")
     user = homes.user_home(work / f"user-{run}")
     out = bench.run_dir / "runs" / f"{mark}-{'list' if listing else run}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -389,7 +389,7 @@ def import_js_under_test(root: Path, home: Path) -> None:
     the benchmark's own: CLI and REPL Mark read what that js can do (its
     parsers, keys, commands, settings) here."""
     sys.path.insert(0, str(root))
-    homes.make_home(home, sys.executable)
+    homes.make_home(home)
     os.environ["JS_HOME"] = str(home)
     from js import paths
 

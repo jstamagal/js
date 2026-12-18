@@ -8,7 +8,6 @@ tools:
   - shell:eager
   - docs_search:eager
   - fetch:eager
-  - lsp:lazy
   - serper_search:lazy
   - grok_search:eager
   - skill:eager

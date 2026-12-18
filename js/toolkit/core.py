@@ -346,7 +346,6 @@ class ToolContext(_turn_settings.ContextSettings):
     vision_enabled: bool = False
     model: str = ""                       # model id, for toolbox revision provenance
     kernel_session: Any = None            # the live IPython kernel, one per process
-    lsp_configuration: Any = field(default=None, repr=False)
     subagent_assembly: Any = field(default=None, repr=False)
     skill_catalog: SkillCatalog | None = field(default=None, repr=False)
     swarm: Any = None                     # js.swarm.Agent of a swarm agent (js.swarm_run)

@@ -151,10 +151,6 @@ def answer_exits(raw: Any) -> Any:
         return INVALID
 
 
-def entries(raw: Any) -> Any:
-    return raw if isinstance(raw, list) else INVALID
-
-
 @dataclass(frozen=True)
 class TurnSetting:
     attr: str                    # attribute on Config, and on ToolContext when on_context
@@ -189,10 +185,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("model_context_probe", "MODEL_CONTEXT_PROBE", flag),
     TurnSetting("model_catalog_age_max", "MODEL_CATALOG_AGE_MAX", number),
     TurnSetting("model_catalog_auto_refresh", "MODEL_CATALOG_AUTO_REFRESH", flag),
-    TurnSetting("notebook_clear_outputs", "NOTEBOOK_CLEAR_OUTPUTS", flag, on_context=True),
-    TurnSetting("notebook_require_read", "NOTEBOOK_REQUIRE_READ", flag, on_context=True),
-    TurnSetting("lsp_allow_home_root", "LSP_ALLOW_HOME_ROOT", flag, on_context=True),
-    TurnSetting("lsp_environment_inherit", "LSP_ENVIRONMENT_INHERIT", flag, on_context=True),
     TurnSetting("toolbox_require_bound_names", "TOOLBOX_REQUIRE_BOUND_NAMES", flag, on_context=True),
     TurnSetting("toolbox_seed_examples", "TOOLBOX_SEED_EXAMPLES", flag, on_context=True),
     TurnSetting("typesafe_api_key", "TYPESAFE_API_KEY", text, on_context=True),
@@ -266,8 +258,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("jail_bind", "JAIL_BIND", paths, on_context=True),
     TurnSetting("jail_hide", "JAIL_HIDE", paths, on_context=True),
     TurnSetting("jail_env", "JAIL_ENV", variable_map, on_context=True),
-    TurnSetting("lsp_servers", "LSP_SERVERS", entries, on_context=True),
-    TurnSetting("lsp_timeout_s", "LSP_TIMEOUT", integer, on_context=True),
     TurnSetting("notebook_output_lines", "NOTEBOOK_OUTPUT_LINES_MAX", integer, on_context=True),
     TurnSetting("jev_model", "JEV_MODEL", text, on_context=True),
     TurnSetting("paranoid_mode", "PARANOID_MODE", choice("PARANOID_MODE"), on_context=True),

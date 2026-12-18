@@ -583,46 +583,7 @@ def web_cases(env: Env) -> list[ToolCase]:
 
 def meta_cases(env: Env) -> list[ToolCase]:
     skills = env.js.skill_names()
-    nb = lambda e: _p(e, "scratch/book.ipynb")  # noqa: E731
-
-    def notebook(e, ctx):
-        shutil.copyfile(e.ws / "book.ipynb", e.ws / "scratch" / "book.ipynb")
-        _read_first(e, ctx, nb(e))
-
-    counter = [0]
-
-    def version() -> str:
-        counter[0] += 1
-        return str(counter[0])
-
-    out = [
-        ToolCase("plan", "new", lambda e: [("plan", {"plan_name": "jsmark", "version": version(),
-                                                     "content": "# plan\n\n" + "- step\n" * 200})]),
-        ToolCase("plan", "overwrite", lambda e: [("plan", {"plan_name": "jsmark-fixed", "version": "1",
-                                                           "content": "# again\n", "overwrite": True})]),
-        ToolCase("plan", "exists", lambda e: [("plan", {"plan_name": "jsmark-fixed", "version": "1",
-                                                        "content": "# again\n"})],
-                 prepare=lambda e, ctx: e.js.call_tool(e.registry.resolve("plan"), {
-                     "plan_name": "jsmark-fixed", "version": "1", "content": "#\n", "overwrite": True}, ctx),
-                 expect="error"),
-        ToolCase("notebook_edit", "replace", lambda e: [("notebook_edit", {"file_path": nb(e), "cell_id": "c1",
-                                                                           "new_source": "x = 'replaced'\n"})],
-                 prepare=notebook),
-        ToolCase("notebook_edit", "replace-markdown", lambda e: [("notebook_edit", {
-            "file_path": nb(e), "cell_id": "m2", "new_source": "# new heading\n", "cell_type": "markdown",
-            "edit_mode": "replace"})], prepare=notebook),
-        ToolCase("notebook_edit", "insert-code", lambda e: [("notebook_edit", {
-            "file_path": nb(e), "cell_id": "c4", "new_source": "y = 1\n", "cell_type": "code", "edit_mode": "insert"})],
-                 prepare=notebook),
-        ToolCase("notebook_edit", "insert-raw", lambda e: [("notebook_edit", {
-            "file_path": nb(e), "cell_id": "c4", "new_source": "raw text\n", "cell_type": "raw", "edit_mode": "insert"})],
-                 prepare=notebook),
-        ToolCase("notebook_edit", "delete", lambda e: [("notebook_edit", {"file_path": nb(e), "cell_id": "c7",
-                                                                          "edit_mode": "delete"})], prepare=notebook),
-        ToolCase("notebook_edit", "missing-cell", lambda e: [("notebook_edit", {"file_path": nb(e), "cell_id": "zz",
-                                                                                "new_source": "x"})],
-                 prepare=notebook, expect="error"),
-    ]
+    out: list[ToolCase] = []
     for name in skills:
         out.append(ToolCase("skill", f"load-{slug(name)}", lambda e, n=name: [("skill", {"name": n})]))
     out.append(ToolCase("skill", "missing", lambda e: [("skill", {"name": "no-such-skill-at-all"})], expect="error"))
@@ -631,14 +592,14 @@ def meta_cases(env: Env) -> list[ToolCase]:
     surface = lambda e: e.js.lazy_surface(e)  # noqa: E731
     out += [
         ToolCase("tool-discovery", "index", lambda e: [(D, {})], registry=surface, fresh=True),
-        ToolCase("tool-discovery", "query", lambda e: [(D, {"query": "edit a notebook cell"})], registry=surface),
+        ToolCase("tool-discovery", "query", lambda e: [(D, {"query": "run python in a kernel"})], registry=surface),
         ToolCase("tool-discovery", "kind-native", lambda e: [(D, {"query": "search", "kind": "native"})],
                  registry=surface),
         ToolCase("tool-discovery", "kind-skill", lambda e: [(D, {"kind": "skill"})], registry=surface),
         ToolCase("tool-discovery", "kind-mcp", lambda e: [(D, {"kind": "mcp"})], registry=surface),
         ToolCase("tool-discovery", "source", lambda e: [(D, {"source": "fs"})], registry=surface),
         ToolCase("tool-discovery", "offset", lambda e: [(D, {"offset": 5})], registry=surface),
-        ToolCase("tool-discovery", "load", lambda e: [(D, {"load": "native:notebook_edit"})], registry=surface),
+        ToolCase("tool-discovery", "load", lambda e: [(D, {"load": "native:jev"})], registry=surface),
         ToolCase("tool-discovery", "load-missing", lambda e: [(D, {"load": "native:zz_nothing"})], registry=surface,
                  expect="error"),
         ToolCase("tool-discovery", "bad-kind", lambda e: [(D, {"kind": "zz"})], registry=surface, expect="error"),
@@ -722,24 +683,6 @@ def toolbox_cases(env: Env) -> list[ToolCase]:
     for level in env.js.schema_enum(env.registry, T, "verbosity"):
         out.append(ToolCase(T, f"list-{level}", lambda e, v=level: [(T, {"action": "list", "verbosity": v})],
                             prepare=saved))
-    return out
-
-
-def lsp_cases(env: Env) -> list[ToolCase]:
-    L = "lsp"
-    mod = lambda e: _p(e, "mod.py")  # noqa: E731
-    out = []
-    for op in env.js.schema_enum(env.registry, L, "operation"):
-        args = {"operation": op, "file_path": None}
-        if op != "diagnostics":
-            args.update(line=3, character=6)
-        out.append(ToolCase(L, op, lambda e, a=args: [(L, {**a, "file_path": mod(e)})], fresh=False))
-    out += [
-        ToolCase(L, "by-symbol", lambda e: [(L, {"operation": "references", "file_path": mod(e), "line": 9,
-                                                 "symbol": "handler_5"})], fresh=False),
-        ToolCase(L, "no-server", lambda e: [(L, {"operation": "hover", "file_path": _p(e, "text-1k.txt"), "line": 1,
-                                                 "character": 1})], expect="error"),
-    ]
     return out
 
 
@@ -1050,7 +993,7 @@ def generate_cases(env: Env) -> list[ToolCase]:
 
 
 BUILDERS = (file_cases, search_cases, shell_cases, pi_cases, web_cases, meta_cases, kernel_cases, toolbox_cases,
-            lsp_cases, terminal_cases, wiki_cases, swarm_cases, batch_cases, result_cases, generate_cases)
+            terminal_cases, wiki_cases, swarm_cases, batch_cases, result_cases, generate_cases)
 
 
 def tool_cases(env: Env) -> list[ToolCase]:

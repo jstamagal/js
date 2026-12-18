@@ -126,15 +126,14 @@ settings, and `<unset>` for settings that explicitly defer to provider defaults.
 
 `PARANOID_MODE` also decides what the processes js's tools start get of its
 environment. With the default `off`, the shell and `pi_bash` commands, terminal
-sessions, the Python kernel, language servers and the wiki tools' commands get
-all of it, provider keys and tokens included; the shell's `env` parameter
-changes nothing. With `on`, a shell or `pi_bash` command gets only the names
-in `SHELL_ENV_KEEP` (and the shell's `env` parameter), a wiki command only
-`PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C` the kernel,
-terminal sessions and language servers only the `SHELL_ENV_KEEP` names.
-Outside the jail the kernel always gets all of it, and terminal sessions and
-language servers do unless `TERMINAL_ENVIRONMENT_INHERIT` or
-`LSP_ENVIRONMENT_INHERIT` is off, which keeps them to `SHELL_ENV_KEEP` in
+sessions, the Python kernel and the wiki tools' commands get all of it,
+provider keys and tokens included; the shell's `env` parameter changes
+nothing. With `on`, a shell or `pi_bash` command gets only the names in
+`SHELL_ENV_KEEP` (and the shell's `env` parameter), a wiki command only
+`PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C` the kernel and
+terminal sessions only the `SHELL_ENV_KEEP` names. Outside the jail the kernel
+always gets all of it, and terminal sessions do unless
+`TERMINAL_ENVIRONMENT_INHERIT` is off, which keeps them to `SHELL_ENV_KEEP` in
 either mode. Shell and `pi_bash` commands get `JS_HOME`, `JS_WORK`,
 `RUSTUP_HOME`/`CARGO_HOME` and the managed tools directory leading PATH in
 both modes, and under `js -C` `JAIL_ENV` applies on top of every one of them.
@@ -425,7 +424,6 @@ project.
           images/        # images the chat sent: hard links of var/cache/images
           tool-results/  # results too large to inline
           kernel/<run>/  # kernel.log and rich-output images
-          plans/         # the plan tool
           probes/browser/ probes/terminal/   # browser_probe runs, terminal_snapshot images
           agents/<name>-NN/   # each subagent run the chat started, the same shape
         swarm-<time>/    # a swarm run: one chat directory per member
@@ -446,7 +444,7 @@ project.
     lib/                 # state that belongs to no chat
       commit-backups/    # uncommitted work js --commit copied aside
       notes/             # :n and :w
-      plans/ probes/     # what the plan and probe tools wrote in a run that saves no chat
+      probes/            # what the probe tools wrote in a run that saves no chat
     archive/             # what js rotate compressed, mirroring var/
   tmp/                   # js scratch; entries a day old are removed at start
   home/

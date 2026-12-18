@@ -319,8 +319,6 @@ SAMPLES: dict[str, tuple[dict, Any]] = {
     "task": ({"tasks": ["List every COLOR_* entry the tool rows read."], "agent_id": "explore"},
              "t1: 1 task done\n[t1.1 explore] COLOR_TOOL, COLOR_OK, COLOR_ERROR, COLOR_WARN, COLOR_DIM, COLOR_PANEL"),
     "kernel": ({"code": _PYTHON}, "display.py\nfset.py\ndemo.py"),
-    "plan": ({"plan_name": "demo", "version": "1", "content": "# Demo\n\n1. Walk the messages.\n2. Walk the tools.\n"},
-             "wrote plan demo v1 to ~/.js/var/plans/demo-1.md"),
 }
 
 

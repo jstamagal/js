@@ -7,9 +7,7 @@ operator's dotfiles either.
 
 from __future__ import annotations
 
-import json
 import os
-import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent          # bench/jsmark
@@ -19,20 +17,17 @@ REPO = HERE.parent.parent
 KEYS = ("SERPER_API_KEY", "TAVILY_API_KEY", "EXA_API_KEY", "CONTEXT7_API_KEY", "TYPESAFE_API_KEY")
 
 
-def jsrc(python: str) -> str:
-    lsp = [{"name": "jsmark", "command": [python, "-m", "jsmark.standins", "lsp"], "extensions": [".py"],
-            "roots": ["pyproject.toml"]}]
+def jsrc() -> str:
     return "\n".join([
         "set MODEL_CATALOG_AUTO_REFRESH off",
-        f"set LSP_SERVERS {json.dumps(lsp)}",
         "set BROWSE_ALLOW_PRIVATE_NETWORK on",
         "",
     ])
 
 
-def make_home(home: Path, python: str = sys.executable) -> Path:
+def make_home(home: Path) -> Path:
     home.mkdir(parents=True, exist_ok=True)
-    (home / "jsrc").write_text(jsrc(python), encoding="utf-8")
+    (home / "jsrc").write_text(jsrc(), encoding="utf-8")
     return home
 
 

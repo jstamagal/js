@@ -24,7 +24,6 @@ CORE_TOOL_NAMES = {
     "undo",
     "shell",
     "fetch",
-    "plan",
     "skill",
     "task",
 }
@@ -109,7 +108,6 @@ def test_core_tool_schemas_match_canonical_surface_names():
     read = registry.resolve("read")
     write = registry.resolve("write")
     search = registry.resolve("fs_search")
-    plan = registry.resolve("plan")
     task = registry.resolve("task")
 
     assert read.required == ("file_path",)
@@ -123,8 +121,6 @@ def test_core_tool_schemas_match_canonical_surface_names():
     # rg-style spellings still reach the handler through **rg_flags but are not
     # declared: the schema is what the model reads, and declaring both doubled it.
     assert not {"-A", "-B", "-C", "-i", "-n", "type"} & set(search.params)
-    assert plan.required == ("plan_name", "version", "content")
-    assert set(plan.params) == {"plan_name", "version", "content", "overwrite"}
     # The schema requires agent_id; a call that leaves it out (poll, wait and
     # kill do not need it) reaches the handler with it blank.
     assert task.required == ("agent_id",)

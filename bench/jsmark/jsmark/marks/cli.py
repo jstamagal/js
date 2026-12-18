@@ -603,8 +603,8 @@ def prepare(bench, root: Path) -> Setup:
         path.chmod(0o755)
     models_dev = root / "models-dev.json"
     models_dev.write_text(json.dumps(MODELS_DEV))
-    empty = homes.make_home(root / "home-empty", bench.python)
-    full = homes.make_home(root / "home-full", bench.python)
+    empty = homes.make_home(root / "home-empty")
+    full = homes.make_home(root / "home-full")
     (full / "jsrc.jsmark").write_text("set TOOLS_DISPLAY 2\n")
     setup = Setup(bench, root, full, empty, user, project, repo, files, stubs, models_dev)
     env = homes.child_env(bench.js_root, full, user)

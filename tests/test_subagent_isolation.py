@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -106,7 +105,7 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
     for root, body, tool in (
         (repo, "REPO SYSTEM\n", "shell"),
         (glob, "GLOBAL SYSTEM\n", "skill"),
-        (proj, "PROJECT SYSTEM\n", "plan"),
+        (proj, "PROJECT SYSTEM\n", "jev"),
     ):
         worker = root / "subagents" / "worker"
         worker.mkdir(parents=True)
@@ -132,7 +131,7 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
         seen["tools"] = [spec.name for spec in kwargs.get("tools", [])]
         return _fake_stream_result("SHADOW_OK")
 
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "plan", expected_native={"plan"}))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "jev", expected_native={"jev"}))
 
     actual = task(["use the most specific prompt"], agent_id="worker", context=ToolContext(cwd=tmp_path))
 
@@ -140,7 +139,7 @@ def test_subagent_prompt_roots_use_project_global_repo_precedence(monkeypatch, t
     assert "PROJECT SYSTEM" in str(seen["system"])
     assert "GLOBAL SYSTEM" not in str(seen["system"])
     assert "REPO SYSTEM" not in str(seen["system"])
-    assert set(seen["tools"]) == {"plan", "tool_discovery"}
+    assert set(seen["tools"]) == {"jev", "tool_discovery"}
 
 
 @pytest.mark.parametrize("agent_id", ["", None])
@@ -335,7 +334,7 @@ def test_missing_agent_fails_without_worker_or_session_changes(monkeypatch, tmp_
 def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeypatch, tmp_path, stale_context):
     import js.config as config
 
-    prompts = prompt_dir(tmp_path, "worker", "tools: [plan:lazy]\n", "WORKER RULES\n")
+    prompts = prompt_dir(tmp_path, "worker", "tools: [jev:lazy]\n", "WORKER RULES\n")
     rules = tmp_path / "AGENTS.md"
     rules.write_text("SHARED RULES\n")
     cfg = replace(
@@ -391,7 +390,7 @@ def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeyp
     assert child.reasoning_effort == "low"
     assert child.max_output_tokens == 321
     assert "SHARED RULES" in system and "WORKER RULES" in system
-    assert registry.resolve("plan") is not None
+    assert registry.resolve("jev") is not None
     assert child.agent_id == "subagents/worker"
     assert child.session_file != cfg.session_file
     assert cfg.model == "offline-test-model"
@@ -513,7 +512,7 @@ def test_task_return_clears_the_parent_search_cache(monkeypatch, tmp_path):
 
 
 def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "workerx", "tools:\n  - plan:lazy\n", "WORKERX SYSTEM\n")
+    prompts = prompt_dir(tmp_path, "workerx", "tools:\n  - jev:lazy\n", "WORKERX SYSTEM\n")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     seen: dict[str, object] = {}
 
@@ -522,14 +521,14 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
         seen["tools"] = [spec.name for spec in kwargs.get("tools", [])]
         return _fake_stream_result("AGENTX_DONE")
 
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "plan", expected_native={"plan"}))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "jev", expected_native={"jev"}))
 
     actual = task(["hello"], agent_id="workerx", session_id="child-session", context=ToolContext(cwd=tmp_path))
 
     # A subagent run is filed in its parent chat's agents/, by the name it was given.
     session_file = tmp_path / ".js" / "var" / "sessions" / "defaultagent" / "auto" / "agents" / "child-session" / "session.jsonl"
     assert "AGENTX_DONE" in actual
-    assert set(seen["tools"]) == {"plan", "tool_discovery"}
+    assert set(seen["tools"]) == {"jev", "tool_discovery"}
     assert "WORKERX SYSTEM" in str(seen["system"])
     assert "---" not in str(seen["system"])
     assert session_file.exists()
@@ -540,7 +539,7 @@ def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_
 
 
 def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - jev:lazy\n")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     seen_tools: list[list[str]] = []
     seen_message_counts: list[int] = []
@@ -550,7 +549,7 @@ def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
         seen_message_counts.append(len(kwargs["messages"]))
         return _fake_stream_result(f"TURN_{len(seen_tools)}")
 
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "plan"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "jev"))
 
     first = task(["first"], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
     second = task(["second"], agent_id="worker", session_id="resume-me", context=ToolContext(cwd=tmp_path))
@@ -559,7 +558,7 @@ def test_task_session_id_resumes_a_subagent_conversation(monkeypatch, tmp_path):
     assert "TURN_1" in first
     assert "TURN_2" in second
     assert len(seen_tools) == 2
-    assert all(set(names) == {"plan", "tool_discovery"} for names in seen_tools)
+    assert all(set(names) == {"jev", "tool_discovery"} for names in seen_tools)
     assert seen_message_counts[1] > seen_message_counts[0]
     history = load_messages(session_file)
     assert [m["role"] for m in history] == ["user", "assistant", "tool", "assistant", "user", "assistant"]
@@ -571,21 +570,28 @@ def test_task_workers_run_in_parallel_not_serially(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
 
+    # Each model call waits, on the shared loop, until all three are in flight:
+    # gathered turns get there at once, serial ones never do and time out. A
+    # wall-clock bound measured the machine's load as much as the overlap.
+    in_flight = 0
+    all_in = asyncio.Event()
+
     async def completion_stub(**kwargs):
-        # Async I/O, awaited on the shared loop: three gathered turns overlap
-        # (~0.25s total), not serialize (~0.75s). A blocking time.sleep here
-        # would model the model call wrong — real stream_model_async is async.
-        await asyncio.sleep(0.25)
+        nonlocal in_flight
+        in_flight += 1
+        if in_flight == 3:
+            all_in.set()
+        try:
+            await asyncio.wait_for(all_in.wait(), timeout=10)
+        except TimeoutError:
+            return _fake_stream_result("SERIAL")
         return _fake_stream_result(kwargs["messages"][-1].parts[0].text.upper())
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
-    started = time.perf_counter()
     actual = task(["a", "b", "c"], agent_id="worker", context=ToolContext(cwd=tmp_path))
-    elapsed = time.perf_counter() - started
 
     assert "1. A" in actual and "2. B" in actual and "3. C" in actual
-    assert elapsed < 0.65
 
 
 def test_one_failing_parallel_worker_does_not_sink_siblings(monkeypatch, tmp_path):
@@ -687,7 +693,7 @@ def test_subagent_reresolves_mcp_policy_and_cannot_see_parent_server(monkeypatch
 
 
 def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - jev:lazy\n")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path)
     parent.tool_registry = select(["shell:lazy", "write:lazy"])
@@ -697,17 +703,17 @@ def test_subagent_does_not_inherit_parent_selected_tool_surface(monkeypatch, tmp
         seen["tools"] = [spec.name for spec in kwargs.get("tools", [])]
         return _fake_stream_result("SURFACE_OK")
 
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "plan", expected_native={"plan"}))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "jev", expected_native={"jev"}))
 
     actual = task(["check tools"], agent_id="worker", context=parent)
 
     assert "SURFACE_OK" in actual
-    assert set(seen["tools"]) == {"plan", "tool_discovery"}
+    assert set(seen["tools"]) == {"jev", "tool_discovery"}
 
 
 @pytest.mark.parametrize("body", ["X", "é", "😀"])
 def test_subagent_final_is_capped_per_child_with_visible_marker(monkeypatch, tmp_path, body):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - jev:lazy\n")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path, max_tool_result_bytes=64)
 
@@ -729,7 +735,7 @@ def test_one_fat_sibling_does_not_starve_the_others(monkeypatch, tmp_path):
     # The adversary's repro: with a single per-child budget equal to the whole
     # aggregate budget, one fat child fills it and the aggregate re-clip slices
     # the short siblings away. Fair-share (budget//N) must keep them all visible.
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - jev:lazy\n")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path, max_tool_result_bytes=400)
 
@@ -770,7 +776,7 @@ def test_registered_setting_can_disable_child_reply_share(monkeypatch, tmp_path)
 
     from js import turn_settings
 
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - plan:lazy\n")
+    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - jev:lazy\n")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
     parent = ToolContext(cwd=tmp_path, max_tool_result_bytes=64)
     turn_settings.install(parent, SimpleNamespace(**turn_settings.project({"SUBAGENT_RESULT_SHARE": False})))

@@ -73,7 +73,7 @@ Many common paths were renamed or removed. The ones agents reach for most:
 | Old | Now |
 |---|---|
 | `js/tools.py` | `js/toolkit/registry.py`, `js/toolkit/core.py` |
-| `js/toolkit/meta.py` | `js/toolkit/subagents.py` (+ `subagent_gate.py`, `plan.py`, `skill.py`) |
+| `js/toolkit/meta.py` | `js/toolkit/subagents.py` (+ `subagent_gate.py`, `skill.py`) |
 | `js/toolkit/process_net.py` | `js/toolkit/shell.py`, `js/toolkit/fetch.py` |
 | `js/toolkit/kernel.py` | `js/toolkit/python_kernel.py` |
 | `js/codex_provider.py`, `codex_auth.py`, `xai_auth.py`, `oauth_loopback.py` | Removed (OAuth logins cut); API-key providers in `js/providers.py` |

@@ -169,7 +169,7 @@ if __name__ == "__main__":
     import atexit
 
     code = main()
-    # js's exit handlers stop the kernels and language servers it started;
+    # js's exit handlers stop the kernels it started;
     # then the process ends without waiting on threads a tool left running.
     atexit._run_exitfuncs()
     sys.stdout.flush()

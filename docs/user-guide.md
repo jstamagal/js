@@ -903,8 +903,8 @@ doing anything, so the working directory, project config lookup, and tools all
 see `<dir>`, and it puts the tools in a jail:
 
 - Every tool that starts a process (`shell`, `kernel` and the toolbox on it,
-  `terminal_session`, the wiki converters, the language servers of `lsp`,
-  the MCP stdio servers) runs under bubblewrap. `<dir>` is
+  `terminal_session`, the wiki converters, the MCP stdio servers) runs under
+  bubblewrap. `<dir>` is
   bound read-write at its real path. What else `/` shows is `JAIL_ROOT`:
   `full` is the host's `/`, read-only; `system` is only the `JAIL_SYSTEM_DIRS`
   entries of `/` (`/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`,

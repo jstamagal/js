@@ -75,7 +75,7 @@ A separate check, `HOME_OLD_LAYOUT`, fires for the older *chat* layout: a
 | `tool-results/` | spilled tool results (below) | `toolkit/results`, shell, task jobs |
 | `compactions/` | one JSONL flight log per compaction attempt, `YYYY-MM-DD-HH-MM-SS[-N].jsonl` | `compaction_flight.CompactionFlight` |
 | `workspace` | one line: the workspace path relative to the home, e.g. `home/defaultagent/repl-…` | `session_store.work_dir` |
-| `kernel/`, `plans/`, `probes/` | python kernel output and `kernel.log`; plan tool files; browser/terminal captures | the respective tools |
+| `kernel/`, `probes/` | python kernel output and `kernel.log`; browser/terminal captures | the respective tools |
 | `agents/<name>-NN/` | each subagent run, the same shape | `session_store.claim_subagent` |
 
 **`screen.log` and the request trace exist only for the REPL, `-p` and

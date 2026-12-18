@@ -18,8 +18,8 @@ Deeper references sit beside this file:
 | File | Read it for |
 |---|---|
 | [surface.md](surface.md) | agent.yaml `tools:`, tools.yaml, eager/lazy/ban, `tool_discovery`, aliases, `--tools`/`--pi`, Claude Code → js names |
-| [files.md](files.md) | read/write/patch/remove/undo/fs_search/notebook_edit, the read gate and hashes, held content, result caps and spill files |
-| [shell-and-net.md](shell-and-net.md) | shell process model, terminal_session, pi_bash, fetch, browse, browser_probe, web search, lsp, jev, managed binaries, `on tool_call` hooks |
+| [files.md](files.md) | read/write/patch/remove/undo/fs_search, the read gate and hashes, held content, result caps and spill files |
+| [shell-and-net.md](shell-and-net.md) | shell process model, terminal_session, pi_bash, fetch, browse, browser_probe, web search, jev, managed binaries, `on tool_call` hooks |
 | [kernel-toolbox.md](kernel-toolbox.md) | the stateful IPython kernel, `tools.*` bridge, toolbox save/load/history/restore and where files live |
 | [skills.md](skills.md) | skill roots across layers, frontmatter keys, how a skill loads, `/skill` |
 | [mcp.md](mcp.md) | `MCP_SERVERS`, transports, `server__tool` naming, lazy loading, controls, redaction |
@@ -45,10 +45,8 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | terminal | `terminal_session` `terminal_snapshot` | `toolkit/terminal.py` | Drive interactive programs in a PTY; PNG of the screen |
 | kernel | `kernel` | `toolkit/python_kernel*.py` | Stateful IPython; cells can call other tools as `tools.<name>()` |
 | toolbox | `toolbox` | `toolkit/toolbox.py` | Save kernel functions as revisioned files that later sessions load |
-| lsp | `lsp` | `toolkit/lsp.py` | diagnostics/definition/references/hover through language servers |
 | jev | `jev` | `toolkit/jev.py` | TypeSafe's judgment model: calibrated yes/no, choice and score answers |
-| notebook | `notebook_edit` | `toolkit/notebook.py` | Replace, insert or delete `.ipynb` cells by id |
-| meta | `plan` `skill` `task` | `toolkit/plan.py`, `skill.py`, `subagents.py` | Plan file, load a skill, run subagents (only the agents under `subagents/`; no agent is a tool) |
+| meta | `skill` `task` | `toolkit/skill.py`, `subagents.py` | Load a skill, run subagents (only the agents under `subagents/`; no agent is a tool) |
 | pi | `pi_read` `pi_write` `pi_edit` `pi_bash` | `toolkit/pi_files.py`, `pi_bash.py` | Ports of Pi's four tools, with no read gate. `--pi` publishes them as read/write/edit/bash |
 | wiki | `wiki_convert` `wiki_write` `wiki_finish_ingest` | `toolkit/wiki/` | Wiki-agent ingest |
 | swarm | `send` `who` `claim` `release` `subscribe` `wake_me` `retire` `recruit` `post_task` `take_task` `finish_task` `tasks` | `toolkit/bus_tools.py` | Message bus. Swarm members get these automatically |
@@ -59,7 +57,7 @@ Some tools are only published when something is present:
 - `exa_search`, `tavily_search` and `serper_search` are dropped from the surface without `EXA_API_KEY`, `TAVILY_API_KEY` or `SERPER_API_KEY`; `grok_search` without a `cpa` login. `docs_search` works without `CONTEXT7_API_KEY`.
 - `kernel` is dropped without `jupyter_client` and `ipykernel`.
 - `jev` stays published without `TYPESAFE_API_KEY` and errors when called.
-- `browse` needs obscura, `browser_probe` needs Playwright and Chromium, and `lsp` needs a server on PATH. These three only check when called.
+- `browse` needs obscura and `browser_probe` needs Playwright and Chromium. Both only check when called.
 
 ## The facts that matter most
 
@@ -74,7 +72,7 @@ Some tools are only published when something is present:
 9. **Skills are discovered from** `defaults/skills/`, then `~/.js/lib/skills/`, then each directory from the repository root down to the cwd (its `.js/lib/skills/`). The nearest layer wins. `.agents/skills` and `.claude/skills` are **not** read. The frontmatter keys js honours are `name`, `description`, `tools`, `disable-model-invocation` and `paths`; others are ignored. A `disable-model-invocation: true` skill is loaded only by the user with `/skill <name>` in the REPL.
 10. **MCP** is configured by one JSON jsrc setting, `MCP_SERVERS` (`command`/`args`/`env` or `url`/`headers`). Its tools are always lazy and are named `<server>__<tool>`, with catalog id `mcp:<server>__<tool>`. An agent has one only when its tool list names it (`mcp`, `<server>`, `<server>__<tool>` or a glob); see [mcp.md](mcp.md). An invalid `MCP_SERVERS` is dropped silently at run time; only `js --verify` reports it.
 11. **envctx `mode=`** is the `JS_MODE` environment variable verbatim. js sets it to `repl` (`repl.py` `start_repl`) or `headless` (`cli.py` `_run_headless`: `-p`, pipes, `-f`). It is process-global, so subagents of a REPL also say `mode=repl`. `-i`/`--no-shell-history` (or `ENVCTX_HIST=0`) drops the shell history lines.
-12. **Parallel calls:** in one response, consecutive `read_only` calls (read, fs_search, the search tools, lsp, jev, skill, and fetch/browse when their arguments write nothing) run together, up to `PARALLEL_TOOLS_MAX` (8). Fan-out calls can overlap these groups. Synchronous writes run in order: `read, read, patch, read` runs as `[read, read]`, `[patch]`, `[read]`.
+12. **Parallel calls:** in one response, consecutive `read_only` calls (read, fs_search, the search tools, jev, skill, and fetch/browse when their arguments write nothing) run together, up to `PARALLEL_TOOLS_MAX` (8). Fan-out calls can overlap these groups. Synchronous writes run in order: `read, read, patch, read` runs as `[read, read]`, `[patch]`, `[read]`.
 13. **Hooks:** `on tool_call exec CMD` gets JSON on stdin, and its `arguments` field is a JSON *string*. Exit 0 allows the call, 2 refuses it (first stderr line), 3 rewrites the arguments (stdout is a JSON object). Any other exit lets the call run.
 
 ## Common tasks
@@ -92,8 +90,7 @@ tools:
   - toolbox:eager
   - skill:eager
   - task:eager
-  - lsp:lazy        # in tool_discovery's catalog until loaded
-  - jev:lazy
+  - jev:lazy        # in tool_discovery's catalog until loaded
   - "*search:lazy"  # glob; quote entries that start with *
   - remove:ban
 ```
@@ -127,10 +124,10 @@ A matching call is refused before it runs: `ERROR: shell call refused before run
 | WebFetch | `fetch`; `browse` for pages built by JavaScript |
 | WebSearch | `exa_search` / `tavily_search` / `serper_search` / `grok_search` |
 | Task | `task` |
-| NotebookEdit | `notebook_edit` |
+| NotebookEdit | none; `patch` the raw JSON after a ranged `read` |
 | Skill | `skill` |
 | ToolSearch | `tool_discovery` |
-| TodoWrite | none; `plan` is the nearest |
+| TodoWrite | none |
 
 Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` still works. `Bash`, `Edit`, `Grep` and `Glob` do not resolve unless an alias maps them: an `aliases:` block in agent.yaml or the `TOOL_ALIASES` setting. `--pi` publishes `pi_*` as `read`/`write`/`edit`/`bash`. See surface.md.
 
@@ -138,7 +135,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 
 | Old path | Now |
 |---|---|
-| `js/toolkit/meta.py` | `js/toolkit/subagents.py` (task); `plan.py`, `skill.py` |
+| `js/toolkit/meta.py` | `js/toolkit/subagents.py` (task); `skill.py` |
 | `js/toolkit/process_net.py` → `shell_fetch.py` | `js/toolkit/shell.py` (shell) and `js/toolkit/fetch.py` (fetch) |
 | `js/toolkit/kernel.py`, `kernel_bridge.py`, `kernel_client.py` | `js/toolkit/python_kernel.py`, `python_kernel_bridge.py`, `python_kernel_client.py` |
 | `js/toolkit/search.py` | `js/toolkit/web_search.py` |
@@ -168,7 +165,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 | `js/held.py` | held content for failed writes (`from_held`) |
 | `js/toolkit/shell.py`, `js/capped_process.py` | shell jobs and handles; capped head/tail capture, spill logs, process-session kill, `kill.log` |
 | `js/toolkit/terminal.py`, `pi_bash.py`, `pi_files.py` | PTY sessions; Pi tools |
-| `js/toolkit/fetch.py`, `web_search.py`, `browser.py`, `lsp.py`, `jev.py` | network, browser, language server, judgment tools |
+| `js/toolkit/fetch.py`, `web_search.py`, `browser.py`, `jev.py` | network, browser, judgment tools |
 | `js/tool_binaries.py`, `js/tool_releases.json`, `scripts/refresh_tool_releases.py` | managed binaries in `tools/bin/` |
 | `js/toolkit/python_kernel.py`, `python_kernel_bridge.py`, `python_kernel_client.py`, `js/kernel_display.py` | kernel process, `tools` bridge, in-kernel client, screen render |
 | `js/toolkit/toolbox.py`, `toolbox_examples/` | toolbox layers, revisions, save probe, load |

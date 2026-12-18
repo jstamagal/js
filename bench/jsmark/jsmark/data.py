@@ -112,7 +112,6 @@ def workspace(ws: Path) -> Path:
     (ws / "pages.md").write_text("# jsmark page\n\n" + "".join(f"Paragraph {n} of the markdown.\n\n" for n in range(50)))
     (ws / "page.html").write_text("<html><body><h1>jsmark html</h1>" + "".join(f"<p>para {n}</p>" for n in range(50))
                                   + "<button id='go' onclick=\"document.body.dataset.done='yes'\">go</button></body></html>")
-    (ws / "mod.py").write_text("".join(code_line(n) + "    return value\n" for n in range(1, 200)))
     (ws / "pyproject.toml").write_text("[project]\nname = 'jsmark-data'\n")
     tree(ws / "tree")
     done.write_text("")

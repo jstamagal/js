@@ -161,25 +161,6 @@ Reads a page the way a browser does, JavaScript included.
 - Calling a removed tool gives `ERROR: exa_search needs EXA_API_KEY, which is not set, so it is not on this agent's tools.`
 - `docs_search` only returns a library whose name matches as a whole word.
 
-## lsp (`js/toolkit/lsp.py`)
-
-**Parameters:** `operation` (`diagnostics|definition|references|hover`), `file_path`, `line` (1-based), and either `character` (1-based) or `symbol`.
-
-**Servers.** `LSP_SERVERS` lists them by extension; the first match on PATH wins:
-- basedpyright-langserver or pyright-langserver: `.py`/`.pyi`
-- rust-analyzer: `.rs`
-- gopls: `.go`
-- typescript-language-server: ts/js family
-
-**Lifecycle**
-- One server per workspace root (marker file, else `.git`, else cwd) lives as long as the js process.
-- Each call re-sends the file from disk, so call `diagnostics` after an edit.
-- `LSP_TIMEOUT` is 30 s. The server is jailed under `-C`.
-
-**Errors**
-- `ERROR: no language server for .py files is on PATH (looked for basedpyright-langserver, pyright-langserver); install one or add an entry to LSP_SERVERS`
-- When the server is still loading, results may come back empty; call again.
-
 ## jev (`js/toolkit/jev.py`)
 
 Asks TypeSafe's judgment model (`JEV_MODEL`, default `jev-latest`, through `typesafe_sdk`) typed questions about a `state`, which is JSON or text.

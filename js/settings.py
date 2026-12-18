@@ -176,10 +176,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("LOOP_BACKOFF_MAX", "int", group="runtime"),
     SettingSpec("LOOP_FAILURES_MAX", "int", group="runtime"),
     SettingSpec("LOOP_ATTEMPTS_MULTIPLIER", "int", group="runtime"),
-    SettingSpec("NOTEBOOK_CLEAR_OUTPUTS", "bool", group="notebook"),
-    SettingSpec("NOTEBOOK_REQUIRE_READ", "bool", group="notebook"),
-    SettingSpec("LSP_ALLOW_HOME_ROOT", "bool", group="lsp"),
-    SettingSpec("LSP_ENVIRONMENT_INHERIT", "bool", group="lsp"),
     SettingSpec("TOOLBOX_REQUIRE_BOUND_NAMES", "bool", group="tools"),
     SettingSpec("TOOLBOX_SEED_EXAMPLES", "bool", group="tools"),
     SettingSpec("TYPESAFE_API_KEY", "str", env="TYPESAFE_API_KEY", secret=True, group="tools"),
@@ -399,9 +395,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SKILLS_DISABLED", "json", group="tools"),
     SettingSpec("TERMINAL_COLUMNS", "int", group="tools"),
     SettingSpec("TERMINAL_ROWS", "int", group="tools"),
-    # --- lsp ---
-    SettingSpec("LSP_SERVERS", "json", group="lsp"),
-    SettingSpec("LSP_TIMEOUT", "int", group="lsp"),
     # --- notebook ---
     SettingSpec("NOTEBOOK_OUTPUT_LINES_MAX", "int", group="notebook"),
     # --- mcp ---

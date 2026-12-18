@@ -66,37 +66,13 @@ are fitted the same way. PDFs use `pdftotext` and are refused when the file
 exceeds `FILE_BYTES_MAX`.
 
 A notebook (`.ipynb`) read without a range shows its cells: index, id (the
-nbformat `id`, or a collision-free `cell-N` positional name before the first
-edit of an older notebook), type, execution
-count and source, then each output summarised. A stream or `text/plain`
-output shows at most `NOTEBOOK_OUTPUT_LINES_MAX` lines; other MIME types show only
-their size; an error shows `ename: evalue`. That read records the file's hash
-for `notebook_edit` and `write`, but no line coverage: a `patch` of the raw
-JSON needs a ranged read, which returns the raw JSON. A `.ipynb` that is not a
-notebook is read as text.
-
-### `notebook_edit`
-
-Changes one cell of a notebook by id.
-
-Parameters:
-
-- `file_path`
-- `cell_id`: the cell to replace or delete, or to insert after; an insert
-  without one goes to the top.
-- `new_source`: the cell's whole new source; not used by `delete`.
-- `cell_type`: `code`, `markdown` or `raw`; required by `insert`, and on
-  `replace` it changes the cell's type.
-- `edit_mode`: `replace` (default), `insert` or `delete`.
-
-It needs a prior `read` of the notebook, and the file's hash must still match
-that read. A replaced code cell gets empty outputs and a null execution count.
-The first edit persists all displayed cell ids, upgrading nbformat 4 versions
-older than 4.5 to 4.5. An inserted cell gets a new 8-hex id. Later edits keep
-addressing the same cells after insertions or deletions. The JSON keeps its
-key order, indent and line endings. The notebook is
-snapshotted for `undo`, and after the edit the new hash counts as read, so
-edits in a row need no second read.
+nbformat `id`, or a collision-free `cell-N` positional name for an older
+notebook that has none), type, execution count and source, then each output
+summarised. A stream or `text/plain` output shows at most
+`NOTEBOOK_OUTPUT_LINES_MAX` lines; other MIME types show only their size; an
+error shows `ename: evalue`. That read records the file's hash for `write`, but
+no line coverage: a `patch` of the raw JSON needs a ranged read, which returns
+the raw JSON. A `.ipynb` that is not a notebook is read as text.
 
 ### `write`
 
@@ -249,46 +225,6 @@ hidden paths are skipped unless named by `path` or a dot-leading glob; binary
 files are skipped in content modes. Results are absolute paths, `content` lines
 are `path:line:text`, and bytes that are not valid UTF-8 render as `\xNN`. When
 more matches exist than `head_limit`, the result ends with a continuation note.
-
-### `lsp`
-
-Asks a language server about one file. Lazy in the default agent.
-
-Parameters:
-
-- `operation`: `diagnostics`, `definition`, `references` or `hover`.
-- `file_path`
-- `line`: 1-based; used by every operation but `diagnostics`.
-- `character`: 1-based column on that line, or instead
-- `symbol`: text on that line; the position is its first occurrence.
-
-`LSP_SERVERS` lists the servers: `{name, command, extensions, roots}`. The
-first entry that serves the file's extension and whose `command[0]` is on PATH
-is used; by default basedpyright, then pyright, for Python, rust-analyzer,
-gopls and typescript-language-server. A file no entry serves, or whose servers
-are all missing, returns one ERROR line naming them.
-
-The workspace root is the nearest directory holding one of the entry's
-`roots` files, else the nearest holding `.git`, else the working directory
-when it holds the file, else the file's directory. The operator's home, any
-directory above it, and `/` are never a root unless `LSP_ALLOW_HOME_ROOT` is
-on; the search stops at home. One server runs per entry, root and jail for the life of the
-process.
-
-Each call sends the file's content from disk: `didOpen` the first time, then
-`didChange` (whole text) and `didSave` when it changed. Other files the server
-has open are resent when they changed, and closed when they are gone.
-`diagnostics` waits for the server to publish for the new version, then
-0.3 s more for later publishes; an unchanged file returns the last ones at
-once. Nothing within `LSP_TIMEOUT` returns a line saying so, not an empty
-list. Positions are converted between code point columns and LSP's UTF-16
-offsets both ways.
-
-Under `-C` the server runs in the jail with all of js's environment, or with
-`PARANOID_MODE on` only the names in `SHELL_ENV_KEEP`, and `JAIL_ENV` on top;
-the command's directory and the symlinks it
-resolves through are bound back. A server that needs more (its runtime, a
-toolchain) gets it through `JAIL_BIND`.
 
 ## Process And Network
 
@@ -551,18 +487,6 @@ errors, and uncaught page errors. Use `read` on returned PNG paths for vision.
 Use `browse` instead when rendered text or links are sufficient.
 
 ## Meta Tools
-
-### `plan`
-
-Writes a markdown plan in the chat's `plans/` (`~/.js/var/lib/plans/` for a run that saves no chat).
-
-Parameters:
-
-- `plan_name`
-- `version`
-- `content`
-- `overwrite`: replace an existing plan of that name and version; without it
-  the call is refused.
 
 ### `skill`
 

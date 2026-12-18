@@ -22,8 +22,8 @@ jail).
 ### What is jailed
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
-  Python kernel (and the toolbox on it), `terminal`, `pi_bash`, LSP servers,
-  the wiki converters.
+  Python kernel (and the toolbox on it), `terminal`, `pi_bash`, the wiki
+  converters.
 - **Path-checked** (no bwrap; a path outside is one `ERROR: … is outside the
   jail` line): `read`, `write`, `patch`, `remove`, `undo`, `fs_search`,
   `pi_read`/`pi_edit`/`pi_write`, `fetch` `file://` and `save=`, local
@@ -167,7 +167,7 @@ every Continue line.
     log/                logs that belong to no chat (<agent>/, transcript/, kill.log, schedule/)
     cache/              rebuildable: models-cache.json, modelsdotdev/, images/<sha256>,
                         agents/<agent>/{latest.json,run.lock}, jail/<pid>-…/, sessions.sqlite
-    lib/                commit-backups/, notes/, plans/, probes/
+    lib/                commit-backups/, notes/, probes/
     archive/            js rotate / js cleanup output
   tmp/                  scratch; top-level entries older than TMP_AGE_MAX (86400 s) removed at start
   home/<agent>/<chat>/  the chat's workspace = $JS_WORK (made when named)

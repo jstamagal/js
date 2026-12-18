@@ -47,7 +47,7 @@ This is js's one grammar for a list of tools. agent.yaml `tools:`, tools.yaml ta
 **Noun**
 - A tool name. It is matched case-insensitively against `Tool.name` and its aliases. An agent is no tool: an entry naming one matches nothing.
 - A glob containing `*`, `?` or `[`, matched with `fnmatchcase`. Quote it in YAML when it starts with `*`.
-- `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, pi_read, fs_search, the search tools, jev, skill, lsp, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
+- `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, pi_read, fs_search, the search tools, jev, skill, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
 - There is **no `mcp:NAME` noun**. MCP tools are never selected from agent.yaml; they only arrive through `tool_discovery`. The plain noun `mcp` (`mcp:ban`) switches the MCP servers off for the agent.
 - There is **no `pi:` noun** either. Name `pi_read` and the other Pi tools directly, or use `--pi`.
 
@@ -170,10 +170,10 @@ ban:
 | `WebFetch(url, prompt)` | `fetch {"url"}` (no prompt; you read the text), or `browse {"url","dump":"markdown"}` |
 | `WebSearch(query)` | `exa_search`/`tavily_search`/`serper_search {"query"}` |
 | `Task(subagent_type, prompt)` | `task {"agent_id", "tasks":[...]}`, or the agent's own tool `{"tasks":[...]}` |
-| `NotebookEdit` | `notebook_edit {"file_path","cell_id","new_source","edit_mode"}` |
+| `NotebookEdit` | none; `patch` the raw JSON after a ranged `read` |
 | `Skill(name)` | `skill {"name"}`, or `tool_discovery {"load":"skill:NAME"}` |
 | ToolSearch | `tool_discovery` |
-| TodoWrite | none; `plan` writes a markdown plan in the chat's `plans/` |
+| TodoWrite | none |
 
 To make a Claude-trained model see Claude names, add to agent.yaml:
 ```yaml

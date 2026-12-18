@@ -1,6 +1,6 @@
 # File tools, the read gate, held content, caps and spills
 
-Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schemas), `reads.py` (ReadLedger), `patch.py`, `file_search.py`, `undo.py`, `notebook.py`, `file_bytes.py` (hash), `path_hints.py`, `js/held.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/tool_descriptions/{read,write,patch,remove,undo,fs_search,notebook_edit}.md`.
+Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schemas), `reads.py` (ReadLedger), `patch.py`, `file_search.py`, `undo.py`, `notebook.py`, `file_bytes.py` (hash), `path_hints.py`, `js/held.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/tool_descriptions/{read,write,patch,remove,undo,fs_search}.md`.
 
 ## Settings (defaults from `defaults/jsrc`)
 
@@ -20,7 +20,6 @@ Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schem
 | `READ_DEDUPLICATE` / `SEARCH_DEDUPLICATE` | on | repeat-read stub / repeat-search marker |
 | `HELD_WRITE_MIN` / `HELD_TTL` | 512 / 86400 | hold failed writes this big / for this long |
 | `REMOVE_TRASH` / `TRASH_BYTES_MAX` | on / 512 MiB | remove trashes by default |
-| `NOTEBOOK_REQUIRE_READ` / `NOTEBOOK_CLEAR_OUTPUTS` | on / on | notebook_edit gate; clear outputs on replace |
 
 All of these are on `ToolContext`, so subagents inherit them. Change one for a session with `/set NAME value`, or in jsrc with `set NAME value`.
 
@@ -58,13 +57,13 @@ Do not read again; the earlier result is current. Any write, patch or undo of th
 
 ## The hash
 
-`sha256(raw file bytes).hexdigest()[:16]` (`file_bytes.py`). It is printed as `(hash H)` in write, patch, undo and notebook results, in the empty-file and past-EOF read messages, in the notebook header and in the dedupe stub. An ordinary line page does not print it. Get it from a write result, or by computing it: `sha256sum f | cut -c1-16`.
+`sha256(raw file bytes).hexdigest()[:16]` (`file_bytes.py`). It is printed as `(hash H)` in write, patch and undo results, in the empty-file and past-EOF read messages, in the notebook header and in the dedupe stub. An ordinary line page does not print it. Get it from a write result, or by computing it: `sha256sum f | cut -c1-16`.
 
 ## The read-before-write gate (`reads.py` `ReadLedger`)
 
 **What counts as a read**
 - Any `read` result: a line page, a byte page (when the file is at most `FILE_BYTES_MAX`), an image, a PDF, the notebook view, or the dedupe stub.
-- Any successful write, patch, notebook_edit or undo of the file.
+- Any successful write, patch or undo of the file.
 - Coverage is narrowed to what the model actually received. A read whose result was spilled covers only the preview, and a clipped byte read covers nothing.
 
 **What each tool needs**
@@ -76,13 +75,12 @@ Do not read again; the earlier result is current. Any write, patch or undo of th
 | `write` with `append=true` | nothing (any `expected_hash` given is still checked) |
 | `write` to a new path | nothing |
 | `patch` | the hash still matching, and every line an edit touches already shown. **Except:** an exact `old_string` of at least `EDIT_READ_BYPASS_CHARACTERS` (24) characters needs no read at all |
-| `notebook_edit` | a read with a matching hash, unless `NOTEBOOK_REQUIRE_READ` is off |
 | `pi_write`, `pi_edit` | nothing; the Pi tools have no gate |
 
 **Persistence.** The ledger is saved to `<chat>/reads.json` as `{path: {hash, ranges, total, whole}}`, so it survives a restart and a resume. The cached file *content* (up to 64 MiB) is kept in memory only.
 
 **Messages, exactly**
-- Never read: `ERROR: You must read the file with the read tool before attempting to overwrite it.` For patch the action reads `edit it`; for notebook_edit it reads `replace a cell of it`.
+- Never read: `ERROR: You must read the file with the read tool before attempting to overwrite it.` For patch the action reads `edit it`.
 - Lines not shown: `ERROR: You must read the target lines (9-12) before attempting to edit it.`
 - Changed on disk since the read, content cached:
   ```
@@ -149,7 +147,7 @@ Parameters: `file_path`, `old_string`, `new_string` and `replace_all`, or `edits
 - Results: `trashed X`, `removed X`.
 
 **undo** takes `path` and restores the newest snapshot of it.
-- write, patch, remove, notebook_edit, pi_write and pi_edit each take a snapshot before they change anything.
+- write, patch, remove, pi_write and pi_edit each take a snapshot before they change anything.
 - A snapshot holds the file's bytes and mode, a directory tree, a symlink target, or the fact that the path did not exist.
 - Snapshots live in the chat directory: copies under `<chat>/undo/<path relative to $HOME, or @/abs/path>/<HH.MM.SS>[-N]<ext>`, and an index in `<chat>/undo.jsonl` (`copy` and `drop` records, flocked). **Nothing is pruned.**
 - Results: `restored X (hash H)`, `ERROR: no snapshot available for X`.
@@ -171,15 +169,6 @@ It also accepts the short forms `-A`, `-B`, `-C`, `-n`, `-i` and `type`.
 - With more results than `head_limit`, the footer is `[more matches than head_limit=N; continue with offset=M]`. With none, `(no matches)`.
 - Missing rg: `ERROR: rg (ripgrep) not found in tools/bin or PATH; run \`just install\` to provision it.`
 - To list directories, use `shell` with `fd --type d`.
-
-## notebook_edit
-
-Parameters: `file_path`, `cell_id`, `new_source`, `cell_type` (code|markdown|raw) and `edit_mode` (replace|insert|delete).
-- Cell ids come from the read cell view. Cells without one are given a synthetic `cell-N`, which is written into the file.
-- Insert places the new cell after `cell_id`, or first when there is none.
-- With `NOTEBOOK_CLEAR_OUTPUTS` on, a replace clears the cell's outputs.
-- The write is atomic.
-- Viewing cells records no line ranges, so a `patch` on the raw JSON needs a ranged read first.
 
 ## Result caps and spill files (`js/result_caps.py` `cap_result`, `results.py`)
 

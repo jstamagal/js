@@ -55,7 +55,7 @@ One chat is one directory, `var/sessions/<project>/<chat>/` (`chat_dir`):
     agents/<name>-NN/   each subagent the chat started, the same shape
 
 and, when the chat made them, `events.jsonl` (DEBUG_LOG), `compactions/`,
-`kernel/`, `plans/` and `probes/`.
+`kernel/` and `probes/`.
 """
 
 from __future__ import annotations
@@ -831,12 +831,6 @@ def commit_backups_dir() -> Path:
     return var_lib_dir() / "commit-backups"
 
 
-def plans_dir(chat: Path | None = None) -> Path:
-    """Where the plan tool writes: chat ``chat``'s `plans/`, else, for a run
-    that saves no chat, `var/lib/plans`."""
-    return Path(chat) / PLANS_DIR if chat is not None else var_lib_dir() / PLANS_DIR
-
-
 def probes_dir(chat: Path | None = None) -> Path:
     """Where the browser and terminal tools put what they capture: chat
     ``chat``'s `probes/`, else, for a run that saves no chat, `var/lib/probes`."""
@@ -980,7 +974,6 @@ COMPACTIONS_DIR = "compactions"
 # The chat's DEBUG_LOG record of every internal event.
 EVENTS_LOG = "events.jsonl"
 KERNEL_DIR = "kernel"
-PLANS_DIR = "plans"
 PROBES_DIR = "probes"
 # How a session record names a path inside its own chat (a spilled tool
 # result): `$JS_CHAT/tool-results/...`, the chat's directory when it is read.

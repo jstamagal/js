@@ -194,8 +194,8 @@ Child contexts copy:
 - cwd
 - model
 - every `on_context` row of `js/turn_settings.py` (read and file limits,
-  tool result and shell output caps, network timeouts, shell, kernel, jail,
-  lsp and notebook settings)
+  tool result and shell output caps, network timeouts, shell, kernel, jail
+  and notebook settings)
 
 Child contexts do not inherit:
 

@@ -158,8 +158,8 @@ the three, and the scorecard shows the three beside it.
 
 #### Tool Mark tests
 One test per tool in the registry, named for the tool (Read, Write, Patch,
-Search, Remove, Undo, Shell, Kernel, Toolbox, Fetch, Browse, LSP, Notebook,
-Plan, Skill, Tool discovery, and every other one the registry holds), each
+Search, Remove, Undo, Shell, Kernel, Toolbox, Fetch, Browse, Skill, Tool
+discovery, and every other one the registry holds), each
 covering every way that tool can be used as described above. Plus:
 
 | Test | Cases |
@@ -290,7 +290,7 @@ recorded under `full`.
 | `complete.py` | Tool Mark's completeness rules |
 | `model.py` | the scripted model: an OpenAI-compatible server driven by `jsmark:` directives |
 | `launch.py` | js's own entry point with the search APIs and models.dev pointed at stand-ins |
-| `standins.py` | the stand-in web service, LSP server and Jev client |
+| `standins.py` | the stand-in web service and Jev client |
 | `terminal.py` | the pty and eval-terminal backends REPL Mark drives |
 | `homes.py`, `data.py`, `chat.py` | the homes, files and chats the cases run against |
 | `profiles.py` | the machine profiles, as systemd scopes |

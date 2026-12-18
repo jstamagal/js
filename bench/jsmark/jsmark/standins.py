@@ -2,17 +2,12 @@
 offline and repeats exactly.
 
     python -m jsmark.standins http DIR      # prints its port, serves until killed
-    python -m jsmark.standins lsp           # a language server on stdio
 
 - ``http``: web pages, a large body, JSON, a 404, an image, and the four
   search APIs (serper, tavily, exa, context7) answering in each API's own
   shape. The search tools are pointed at it by ``redirect_search`` in the
   process running them: their requests keep their path and body and only
   change host.
-- ``lsp``: answers initialize, hover, definition, references and publishes
-  one diagnostic per opened file, and says it is quiescent at once (as
-  rust-analyzer does), so js's client is measured and not a third-party
-  server.
 - ``JevClient``: stands in for the TypeSafe client the jev tool builds; it
   answers each question with a fixed, well-formed answer.
 """
@@ -21,7 +16,6 @@ from __future__ import annotations
 
 import json
 import sys
-import threading
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -182,77 +176,6 @@ class _JevResponse:
         self.answers = answers
 
 
-# ------------------------------------------------------------------ lsp
-
-def _lsp_read(stream) -> dict | None:
-    length = 0
-    while True:
-        line = stream.readline()
-        if not line:
-            return None
-        if line in (b"\r\n", b"\n"):
-            break
-        name, _, value = line.decode().partition(":")
-        if name.lower() == "content-length":
-            length = int(value.strip())
-    return json.loads(stream.read(length))
-
-
-def _lsp_write(stream, lock: threading.Lock, message: dict) -> None:
-    body = json.dumps({"jsonrpc": "2.0", **message}).encode()
-    with lock:
-        stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
-        stream.flush()
-
-
-def serve_lsp() -> None:
-    reader, writer, lock = sys.stdin.buffer, sys.stdout.buffer, threading.Lock()
-    docs: dict[str, str] = {}
-
-    def publish(uri: str, version: int | None) -> None:
-        _lsp_write(writer, lock, {"method": "textDocument/publishDiagnostics", "params": {
-            "uri": uri, "version": version, "diagnostics": [{
-                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 4}},
-                "severity": 2, "source": "jsmark", "message": "jsmark diagnostic"}]}})
-
-    def location(uri: str, line: int) -> dict:
-        return {"uri": uri, "range": {"start": {"line": line, "character": 4}, "end": {"line": line, "character": 10}}}
-
-    while True:
-        message = _lsp_read(reader)
-        if message is None:
-            return
-        method, ident, params = message.get("method"), message.get("id"), message.get("params") or {}
-        doc = (params.get("textDocument") or {}) if isinstance(params, dict) else {}
-        if method == "initialize":
-            _lsp_write(writer, lock, {"id": ident, "result": {"capabilities": {
-                "hoverProvider": True, "definitionProvider": True, "referencesProvider": True,
-                "textDocumentSync": 1}}})
-        elif method == "initialized":
-            _lsp_write(writer, lock, {"method": "experimental/serverStatus",
-                                      "params": {"health": "ok", "quiescent": True}})
-        elif method in ("textDocument/didOpen", "textDocument/didChange"):
-            uri = doc.get("uri", "")
-            docs[uri] = doc.get("text", "")
-            publish(uri, doc.get("version"))
-        elif method == "textDocument/hover":
-            _lsp_write(writer, lock, {"id": ident, "result": {"contents": {"kind": "markdown",
-                                                                           "value": "```python\ndef jsmark_target()\n```"}}})
-        elif method == "textDocument/definition":
-            _lsp_write(writer, lock, {"id": ident, "result": [location(doc.get("uri", ""), 0)]})
-        elif method == "textDocument/references":
-            uri = doc.get("uri", "")
-            _lsp_write(writer, lock, {"id": ident, "result": [location(uri, n) for n in range(0, 40, 2)]})
-        elif method == "shutdown":
-            _lsp_write(writer, lock, {"id": ident, "result": None})
-        elif method == "exit":
-            return
-        elif ident is not None:
-            _lsp_write(writer, lock, {"id": ident, "result": None})
-
-
 if __name__ == "__main__":
     if sys.argv[1] == "http":
         serve_http(Path(sys.argv[2]))
-    elif sys.argv[1] == "lsp":
-        serve_lsp()
