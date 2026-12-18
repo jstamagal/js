@@ -24,6 +24,7 @@ from js import (
     repl,
     repl_agent_commands,
     repl_commands,
+    repl_state,
     runtime,
 )
 from js.toolkit import ToolContext, policy as tool_policy
@@ -427,6 +428,40 @@ def test_edit_changes_the_description_the_model_gets(chat, tmp_path, monkeypatch
     assert "EDITED-BY-TEST" not in descriptions[0]["read"]
     assert (paths.etc_dir() / "tool_descriptions" / "shell.md").read_text() == "EDITED-BY-TEST\n" + stock_text
     assert stock.read_text() == stock_text
+
+
+def test_an_edit_that_breaks_the_description_is_set_aside_and_the_old_one_kept(chat, tmp_path, monkeypatch):
+    editor = tmp_path / "editor"
+    editor.write_text('#!/bin/sh\nsed -i "/^### timeout/,\\$d" "$1"\n')
+    editor.chmod(editor.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("VISUAL", str(editor))
+    stock_text = (paths.defaults_dir() / "tool_descriptions" / "shell.md").read_text()
+
+    said = chat.run("/tools edit shell")
+
+    target = paths.etc_dir() / "tool_descriptions" / "shell.md"
+    [(message, fields)] = [(m, f) for m, f in said if m == msgs.TOOLS_DESCRIPTION_REJECTED]
+    assert "missing parameter description 'timeout'" in str(fields["error"])
+    assert target.read_text() == stock_text
+    rejected = target.with_name("shell.md.rejected")
+    assert fields["path"] == rejected and "### timeout" not in rejected.read_text()
+    # The next registry js builds still has the tool and its parameter's description.
+    reload_descriptions()
+    assert build_default_registry().resolve("shell").openai_spec()["function"]["parameters"]["properties"]["timeout"]
+
+
+def test_a_rebuild_that_fails_on_a_description_keeps_the_surface(chat, monkeypatch):
+    before = chat.state.tool_registry
+
+    def broken(*args, **kwargs):
+        raise ValueError("missing parameter description 'timeout' in shell.md")
+
+    monkeypatch.setattr(repl_state.run_assembly, "registry_for", broken)
+    said = []
+    monkeypatch.setattr(repl_state.msgs, "say", lambda message, **fields: said.append((message, fields)))
+    assert repl_state.sync_tool_registry_from_live_settings(chat.cfg, chat.state) is not None
+    assert chat.state.tool_registry is before
+    assert [message for message, _ in said] == [msgs.TOOL_SURFACE_KEPT]
 
 
 def test_an_unknown_verb_is_refused(chat):

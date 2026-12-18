@@ -30,7 +30,12 @@ from . import (
 from .config import Config
 from .repl_state import Command, ReplState
 from .toolkit import discovery, policy as tool_policy
-from .toolkit.registry import ToolRegistry, TurnToolSurface, reload_descriptions
+from .toolkit.registry import (
+    ToolRegistry,
+    TurnToolSurface,
+    build_default_registry,
+    reload_descriptions,
+)
 from .turn_surface import SurfaceJournal
 
 
@@ -338,15 +343,37 @@ def _tools_show(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _description_edited(name: str, target: Path, state: ReplState, cfg: Config) -> None:
-    """The live registry reads ``name``'s description again from ``target``."""
-    with repl_state.LIVE_STATE_LOCK:
+def _description_edited(name: str, target: Path, before: str, state: ReplState, cfg: Config) -> None:
+    """The live registry reads ``name``'s description again from ``target``.
+    An edit js cannot build the tool from is moved aside to
+    ``<target>.rejected`` and ``before``, the text it replaced, put back: a
+    description js cannot read breaks every turn that follows. The caller
+    holds LIVE_STATE_LOCK."""
+    reload_descriptions()
+    try:
+        build_default_registry()
+    except (ValueError, OSError) as exc:
+        rejected = target.with_name(f"{target.name}.rejected")
+        try:
+            shutil.copyfile(target, rejected)
+            target.write_text(before, encoding="utf-8")
+        except OSError as failed:
+            msgs.say(msgs.FAILED, error=failed)
         reload_descriptions()
-        repl_state.sync_tool_registry_from_live_settings(cfg, state)
+        msgs.say(msgs.TOOLS_DESCRIPTION_REJECTED, name=name, error=str(exc).replace(f" in {target}", ""),
+                 path=rejected)
+        return
+    repl_state.sync_tool_registry_from_live_settings(cfg, state)
     msgs.say(msgs.TOOLS_DESCRIPTION_EDITED, name=name, path=target)
 
 
-async def _edit_on_screen(argv: list[str], name: str, target: Path, state: ReplState, cfg: Config) -> None:
+def _description_edited_locked(name: str, target: Path, before: str, state: ReplState, cfg: Config) -> None:
+    with repl_state.LIVE_STATE_LOCK:
+        _description_edited(name, target, before, state, cfg)
+
+
+async def _edit_on_screen(argv: list[str], name: str, target: Path, before: str, state: ReplState,
+                          cfg: Config) -> None:
     import asyncio
 
     try:
@@ -354,7 +381,8 @@ async def _edit_on_screen(argv: list[str], name: str, target: Path, state: ReplS
     except OSError as exc:
         msgs.say(msgs.FAILED, error=exc)
         return
-    await asyncio.get_running_loop().run_in_executor(None, _description_edited, name, target, state, cfg)
+    await asyncio.get_running_loop().run_in_executor(None, _description_edited_locked, name, target, before,
+                                                     state, cfg)
 
 
 def _tools_edit(arg: str, state: ReplState, cfg: Config) -> str | None:
@@ -384,19 +412,18 @@ def _tools_edit(arg: str, state: ReplState, cfg: Config) -> str | None:
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
-    except OSError as exc:
+        before = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
         return msgs.FAILED.said(error=exc)
     if state.schedule_on_screen is not None:
-        state.schedule_on_screen(_edit_on_screen(argv, name, target, state, cfg))
+        state.schedule_on_screen(_edit_on_screen(argv, name, target, before, state, cfg))
         return None
     try:
         subprocess.call([*argv, str(target)])
     except OSError as exc:
         return msgs.FAILED.said(error=exc)
     # The command already holds LIVE_STATE_LOCK.
-    reload_descriptions()
-    repl_state.sync_tool_registry_from_live_settings(cfg, state)
-    msgs.say(msgs.TOOLS_DESCRIPTION_EDITED, name=name, path=target)
+    _description_edited(name, target, before, state, cfg)
     return None
 
 

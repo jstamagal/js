@@ -1969,6 +1969,7 @@ TOOLS_EDIT_ONE = Message("/tools edit takes one tool; {name} matches {count}.")
 TOOLS_NO_DESCRIPTION_FILE = Message("{name} has no description file to edit.")
 TOOLS_EDIT_NO_HOME = Message("This run reads no home directory, so an edited description would not be read.")
 TOOLS_DESCRIPTION_EDITED = Message("{name}: description from {path}, from the next model call.")
+TOOLS_DESCRIPTION_REJECTED = Message("{name}: the edit is not usable ({error}), so the description from before it stays. The edit is saved as {path}.")
 
 # --- Status bar --------------------------------------------------------------
 
