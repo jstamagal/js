@@ -8,4 +8,3 @@ tools:
   - kernel:eager
   - toolbox:eager
   - skill:eager
-  - mcp:lazy

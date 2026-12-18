@@ -113,26 +113,28 @@ parsed in one place (`js/toolkit/policy.py`): agent.yaml, tools.yaml tags,
 spaces or both. `js --tools "*:ban, jev"` replaces the agent's list with that
 one for the run.
 
-The same list decides the MCP tools (`MCP_SERVERS`). One reaches the agent
-only when an entry names it:
+The MCP tools (`MCP_SERVERS`) work the other way round: every agent with a
+tool list has every configured server's tools, and the `mcp_*` resource and
+prompt controls, loadable through `tool_discovery`, whether or not its list
+names MCP. The list turns them off with a ban, in the same grammar:
 
-- `mcp`: every server's tools, and the `mcp_*` resource and prompt controls
-- `ptyd`: every tool of server `ptyd`, by the server's normalized name (an
+- `mcp:ban`: every server's tools, and the `mcp_*` controls
+- `ptyd:ban`: every tool of server `ptyd`, by the server's normalized name (an
   entry that names one of js's own tools does not also name a server called
   the same)
-- `ptyd__term_start`: that one tool; `ptyd__*`: a glob over tool names
-- `mcp_resource_read`: that one control, which then works on the servers the
-  list reaches
+- `ptyd__term_start:ban`: that one tool; `ptyd__*:ban`: a glob over tool names
+- `mcp_resource_read:ban`: that one control; a control works only on the
+  servers the list does not ban
 
 For an MCP tool the most specific name decides: the tool's own, then its
 server's, then `mcp`; only when none names it does the first matching glob.
-So `[mcp:lazy, cua:ban]` is every server but `cua` in either order, and
-`"*:ban"` keeps MCP away unless a name allows it past. An MCP tool is always
-loaded through `tool_discovery`: `eager` and `lazy` both make it loadable.
-js connects only to the servers the list reaches. A list that names nothing
-of MCP has no MCP tool, and no `tool_discovery` unless it has lazy tools or
-skills of its own. `/tools session` is the operator's and reaches any tool
-the session's host knows.
+So `[mcp:ban, ptyd:lazy]` is `ptyd` alone in either order, and `"*:ban"`
+bans MCP too unless a name allows it past: `js --tools "*:ban, jev"` is jev
+alone. An MCP tool is always loaded through `tool_discovery`: `eager` and
+`lazy` both leave it loadable. js connects only to the servers the list does
+not ban. An empty list is an agent with no tools, and has no MCP tool
+either. `/tools session` is the operator's and reaches any tool the
+session's host knows.
 
 `tag:NAME` expands the tag's entries in place. Tags are defined in
 `~/.js/tools.yaml`:
@@ -180,7 +182,7 @@ so a resumed chat keeps it, and tells the model once at its next message.
 `/tools reset` goes back to the agent's own tools.
 
 `tool_discovery` is published only when the surface has lazy tools, skills,
-or MCP tools its list names. Its native catalog is exactly the agent's lazy set.
+or an MCP server its list does not ban. Its native catalog is exactly the agent's lazy set.
 
 An entry that is not `NAME` or `NAME:modifier`, an unknown tag, or a tag cycle fails
 the agent load with one line. An exact noun that names no tool prints one
@@ -355,12 +357,12 @@ Inside the `task` tool, multiple task strings also run concurrently.
 
 ## Lazy MCP Host
 
-The MCP servers an agent's tool list names (see above) join the turn surface
+The MCP servers an agent's tool list does not ban (see above) join the turn surface
 through the eager canonical `tool_discovery` tool, not by adding every remote
 schema at startup. Before an MCP-scoped discovery, no server process or HTTP
 connection is opened and adding more configured servers does not enlarge the
 emitted tool schemas beyond the fixed discovery schema. Discovery initializes
-only the candidates the list reaches (an exact `source` can select one);
+only the candidates the list does not ban (an exact `source` can select one);
 loading `mcp:<server>__<tool>` adds that remote schema for the rest of the
 current turn.
 
@@ -373,8 +375,8 @@ read-only. A server started outside the jail, or under other jail settings,
 is started again before it serves another call. A server that does not start
 there is off for the run: its catalog entry says `off in this jailed run`
 with the reason, in one line. An HTTP server is not js's to start: it runs
-where the operator put it, and a jailed agent whose list names it reaches it
-over the shared network, like any other listener.
+where the operator put it, and a jailed agent whose list does not ban it
+reaches it over the shared network, like any other listener.
 
 Remote names are normalized and namespaced as
 `<normalized_server>__<normalized_tool>`. The agent's tool list and the

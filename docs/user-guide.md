@@ -1506,17 +1506,17 @@ entry matches is not available; no entries means the model gets no tools.
 `js --tools LIST` (replacing the agent's list for one run), `js init agent -t`
 and `/tools session` take.
 
-The list decides the tools of the `MCP_SERVERS` servers too: an agent has one
-only when its list names it. `mcp` names every server (and the `mcp_*`
-resource and prompt controls), `ptyd` the whole of server `ptyd`,
-`ptyd__term_start` one tool of it, and `ptyd__*` is a glob over them. An MCP
-tool is always loaded through `tool_discovery`, so `eager` and `lazy` both
-make it loadable and `ban` keeps it away: `[mcp:lazy, cua:ban]` is every
-server but `cua`. A list that names none of them has no MCP tool and no
-`tool_discovery` for them: `js --tools jev` is `jev` alone. The stock agents
-that run programs, and the `agent.yaml` `js init agent` writes, carry
-`mcp:lazy`; `--no-mcp` turns the servers off for a whole run, its subagents
-included.
+The tools of the `MCP_SERVERS` servers are the other way round: every agent
+with a tool list can load all of them through `tool_discovery`, whether or
+not its list names MCP, and the list turns them off with a ban. `mcp:ban`
+bans every server (and the `mcp_*` resource and prompt controls),
+`ptyd:ban` the whole of server `ptyd`, `ptyd__term_start:ban` one tool of
+it, and `ptyd__*:ban` is a glob over them. `"*:ban"` bans them too, so
+`js --tools "*:ban, jev"` is `jev` alone, while `js --tools jev` is `jev`
+with every server's tools behind `tool_discovery`. Naming a server or tool
+`eager` or `lazy` lets it past a broader ban: `[mcp:ban, ptyd:lazy]` is
+`ptyd` alone. `--no-mcp` turns the servers off for a whole run, its
+subagents included.
 Details: [tool-system.md](tool-system.md).
 
 A run without `--agent` uses the `DEFAULT_AGENT` setting: `set DEFAULT_AGENT slim` in

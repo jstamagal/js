@@ -11,4 +11,3 @@ tools:
   - docs_search:eager
   - jev:eager
   - fetch:lazy
-  - mcp:lazy

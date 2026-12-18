@@ -1747,18 +1747,21 @@ def test_tools_replaces_the_agents_tools_in_the_policy_grammar(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize("selection,sent", [
-    # A list that names nothing of MCP has none of it: no tool_discovery either.
-    ("read", {"read"}),
-    ("read, shell, kernel", {"read", "shell", "kernel"}),
-    # Named, a server's tools are loadable through tool_discovery.
+    # A list that says nothing of MCP has every server, through tool_discovery.
+    ("read", {"read", "tool_discovery"}),
+    ("jev:eager", {"jev", "tool_discovery"}),
+    ("read, shell, kernel", {"read", "shell", "kernel", "tool_discovery"}),
     ("read, mcp:lazy", {"read", "tool_discovery"}),
     ("read, files", {"read", "tool_discovery"}),
-    ("read, files__*:lazy", {"read", "tool_discovery"}),
-    ("read, files__write", {"read", "tool_discovery"}),
-    ("read, mcp:lazy, files:ban", {"read", "tool_discovery"}),
-    ("read, files, files:ban", {"read", "tool_discovery"}),
+    ("read, files__write:ban", {"read", "tool_discovery"}),
+    # A ban takes them away, and tool_discovery with them.
+    ("read, mcp:ban", {"read"}),
+    ("*:ban, read", {"read"}),
+    ("read, files:ban", {"read"}),
+    ("read, files__*:ban", {"read"}),
+    ("read, mcp:lazy, files:ban", {"read"}),
 ])
-def test_tools_decides_the_mcp_tools_too(monkeypatch, tmp_path, selection, sent):
+def test_tools_bans_the_mcp_tools_it_does_not_want(monkeypatch, tmp_path, selection, sent):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)
@@ -1786,7 +1789,7 @@ def test_tools_refuses_an_mcp_entry_that_names_no_configured_server(monkeypatch,
     assert "matches no tool" in capsys.readouterr().err
 
 
-def test_the_stock_agent_names_the_mcp_servers(monkeypatch, tmp_path):
+def test_the_stock_agent_has_the_mcp_servers(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
     monkeypatch.delenv("JS_SESSION", raising=False)

@@ -12,7 +12,7 @@ from turn_driver import one_turn, run
 from js import context_budget, runtime, skills as skills_mod
 from js.config import Config
 from js.mcp.host import MCPHost
-from js.mcp_config import MCPConfiguration, MCPPolicy
+from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
 from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
@@ -274,9 +274,9 @@ def test_discovery_loaded_state_is_kind_aware_for_native_skill_and_mcp(tmp_path,
         "---\ndescription: Skill sharing a native name\n---\nInstructions.\n",
         encoding="utf-8",
     )
-    host = MCPHost(MCPConfiguration((), MCPPolicy()))
+    host = MCPHost(MCPConfiguration((MCPServer("files", "files", "stdio", command="unused"),), MCPPolicy()))
     surface = build_default_registry().select(
-        ["skill:lazy", "terminal_session:lazy", "mcp:lazy"]
+        ["skill:lazy", "terminal_session:lazy"]
     ).lazy_surface(tmp_path, mcp_host=host)
 
     surface.discover(load="native:terminal_session")

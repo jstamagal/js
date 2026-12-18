@@ -61,7 +61,7 @@ class RunOptions:
     @property
     def skips_mcp(self) -> bool:
         """No MCP server reaches the run. A run that starts from no tools
-        has none unless --tools names them."""
+        has none unless --tools gives it a list."""
         return self.no_mcp or self.pi_strict or (self.zero_tools and self.tools is None)
 
     def selectors(self, original: tuple[str, ...]) -> tuple[str, ...]:

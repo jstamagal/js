@@ -218,6 +218,10 @@ references/jail-and-home.md.
     jail is off for the run; an HTTP server runs wherever it runs.
 15. `just install` from a worktree (refused), or `just commit ARGS` (just
     reads the args as recipe names).
+16. Expecting `--tools jev` (or an agent.yaml list) to be jev alone: every
+    MCP server's tools stay loadable through `tool_discovery` unless the
+    list bans them. `--tools "jev, mcp:ban"` or `--tools "*:ban, jev"` is
+    jev alone; `ptyd:ban` drops one server; `--no-mcp` drops them all.
 
 ## References
 

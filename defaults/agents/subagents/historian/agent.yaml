@@ -4,4 +4,3 @@ model: cpa/gpt-6.2-sol
 reasoning: high
 tools:
   - pi_*:eager
-  - mcp:lazy

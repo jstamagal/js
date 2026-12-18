@@ -9,4 +9,3 @@ tools:
   - generate:eager
   - skill:eager
   - task:eager
-  - mcp:lazy

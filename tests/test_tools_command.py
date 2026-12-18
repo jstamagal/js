@@ -441,7 +441,7 @@ def test_an_unknown_verb_is_refused(chat):
 
 @pytest.fixture
 def mcp_chat(chat):
-    """`chat`, whose agent's list names nothing of MCP, on a session host
+    """`chat`, whose agent's list says nothing of MCP, on a session host
     that has connected server ptyd (term_start, term_stop) and cua."""
     import asyncio
 
@@ -457,15 +457,22 @@ def surface_of(chat):
     return repl_agent_commands._next_surface(chat.state, chat.cfg)[0]
 
 
-def test_the_agents_list_keeps_mcp_from_the_model_until_the_operator_says(mcp_chat):
+def test_the_agents_list_leaves_mcp_to_the_model_until_the_operator_bans_it(mcp_chat):
     surface = surface_of(mcp_chat)
-    assert surface.mcp_host is None
-    assert not [item for item in surface.catalog() if item.kind == "mcp"]
+    assert surface.mcp_host is not None
+    assert "mcp:ptyd__term_start" in json.loads(surface.discover(load="mcp:ptyd__term_start"))["id"]
+    assert "mcp:cua__term_stop" in json.loads(surface.discover(load="mcp:cua__term_stop"))["id"]
+
+    mcp_chat.run("/tools session mcp:ban")
+
+    surface = surface_of(mcp_chat)
+    assert [item.id for item in surface.catalog() if item.kind == "mcp"] == []
+    assert surface.discover(load="mcp:ptyd__term_start").startswith("ERROR")
+    assert surface.discover(load="mcp:cua__term_stop").startswith("ERROR")
 
     mcp_chat.run("/tools session ptyd__term_start:lazy")
 
     surface = surface_of(mcp_chat)
-    assert [item.id for item in surface.catalog() if item.kind == "mcp"] == []
     assert "mcp:ptyd__term_start" in json.loads(surface.discover(load="mcp:ptyd__term_start"))["id"]
     assert surface.discover(load="mcp:ptyd__term_stop").startswith("ERROR")
     assert surface.discover(load="mcp:cua__term_start").startswith("ERROR")

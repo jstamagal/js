@@ -6,4 +6,3 @@ tools:
   - pi_*:eager
   - browser_probe:lazy
   - fetch:lazy
-  - mcp:lazy

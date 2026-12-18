@@ -13,15 +13,6 @@ The conversion is `js.agent_migration`, the same one the ~/.js home migration
 runs. An entry is kept when it is a `tag:` entry, a glob that matches a tool, or
 a name that is a tool or an agent in the repo prompts, the global agents dir or
 a ROOT.
-
-    uv run python scripts/migrate_agents.py --name-mcp [--apply] [--show] [ROOT ...]
-
-A tool list decides the MCP tools as it does js's own: an agent has them only
-when its list names them. --name-mcp adds `mcp:lazy` to each agent.yaml that
-had the MCP servers before that (every agent with tools did, unless its list
-banned them), names nothing of MCP now, and holds a tool that runs programs
-(shell, kernel, toolbox, terminal_session, pi_bash, task): what it could
-already do. An agent without such a tool is left without the MCP tools.
 """
 
 from __future__ import annotations
@@ -36,7 +27,6 @@ from js.agent_migration import (  # noqa: F401 - the tests reach these through t
     default_roots,
     migrate_agent_dir,
     migrate_root,
-    name_mcp_root,
     plan,
     render_manifest,
     tool_matcher,
@@ -48,28 +38,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("roots", nargs="*", type=Path, help="agent roots (default: the global agents dir)")
     parser.add_argument("--apply", action="store_true", help="write the changes; default is a dry run")
     parser.add_argument("--show", action="store_true", help="print each agent.yaml that would be written")
-    parser.add_argument("--name-mcp", action="store_true",
-                        help="instead: add mcp:lazy to each agent that had the MCP servers and runs programs")
     args = parser.parse_args(argv)
     roots = args.roots or [paths.global_agents_dir()]
     failed = False
     counts: dict[str, int] = {}
-    keep = None if args.name_mcp else tool_matcher(default_roots(*(root for root in roots if root.is_dir())))
+    keep = tool_matcher(default_roots(*(root for root in roots if root.is_dir())))
     for root in roots:
         if not root.is_dir():
             print(f"{root}: not a directory", file=sys.stderr)
             failed = True
             continue
-        results = name_mcp_root(root, apply=args.apply) if args.name_mcp else migrate_root(
-            root, apply=args.apply, keep=keep)
-        for result in results:
+        for result in migrate_root(root, apply=args.apply, keep=keep):
             counts[result.action] = counts.get(result.action, 0) + 1
             if result.action == "none":
                 continue
             verb = {
                 "migrate": "migrated" if args.apply else "would migrate",
                 "prune": "pruned" if args.apply else "would prune",
-                "mcp": "named MCP" if args.apply else "would name MCP",
             }.get(result.action, result.action)
             line = f"{verb}: {result.agent_dir}: {result.message}"
             if result.dropped:

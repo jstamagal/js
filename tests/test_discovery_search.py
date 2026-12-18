@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
 from js.toolkit.core import CatalogEntry
 from js.toolkit.registry import build_default_registry
 
@@ -58,13 +59,15 @@ def test_word_boundaries_and_partial_match_ranking(tmp_path, monkeypatch):
 
 def test_async_mcp_results_are_bounded(tmp_path):
     class Host:
+        config = MCPConfiguration((MCPServer('Server', 'server', 'stdio', command='unused'),), MCPPolicy())
+
         def reserve_public_names(self, names):
             pass
 
         async def discover(self, **kwargs):
             return tuple(CatalogEntry(f'mcp:tool-{i}', f'tool-{i}', 'search ' + '長' * 5000, 'mcp', 'server') for i in range(100))
 
-    surface = build_default_registry().select(['read:lazy', 'mcp:lazy']).lazy_surface(tmp_path, mcp_host=Host())
+    surface = build_default_registry().select(['read:lazy']).lazy_surface(tmp_path, mcp_host=Host())
     raw = asyncio.run(surface.discover_async(kind='mcp', query='search'))
     assert len(raw.encode()) <= 8192
     assert json.loads(raw)['truncated']
@@ -97,7 +100,6 @@ def test_empty_search_provides_browse_hint(tmp_path):
 
 def test_mcp_host_token_matching_preserves_partial_results(tmp_path):
     from js.mcp.host import MCPHost
-    from js.mcp_config import MCPConfiguration, MCPPolicy, MCPServer
 
     class Client:
         def __init__(self, factory, **kwargs):
@@ -113,7 +115,7 @@ def test_mcp_host_token_matching_preserves_partial_results(tmp_path):
     async def drive():
         server = MCPServer('Tools', 'tools', 'stdio', command='unused')
         host = MCPHost(MCPConfiguration((server,), MCPPolicy()), client_factory=Client)
-        surface = build_default_registry().select(["shell:ban", "mcp:lazy"]).lazy_surface(tmp_path, mcp_host=host)
+        surface = build_default_registry().select(["shell:ban"]).lazy_surface(tmp_path, mcp_host=host)
         results = json.loads(await surface.discover_async(query='kill process unknown', kind='mcp'))['results']
         assert [item['id'] for item in results] == ['mcp:tools__kill_process']
 

@@ -13,4 +13,3 @@ tools:
   - read:eager
   - fs_search:eager
   - shell:eager
-  - mcp:lazy

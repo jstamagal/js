@@ -85,11 +85,11 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `--append-system-prompt TEXT` | Appended to whatever prompt was chosen (repeatable). |
 | `--no-env` | Skip `*-env.md` and envctx. |
 | `--chat` | No tools, env, instruction files, skills, MCP. With `--agent`, its `*-prompt.md` is the persona. |
-| `--tools LIST` | Replaces the agent's tools with LIST, in agent.yaml's grammar: `NAME` (eager), `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, separated by commas or spaces, e.g. `--tools "*:ban, jev"`. |
+| `--tools LIST` | Replaces the agent's tools with LIST, in agent.yaml's grammar: `NAME` (eager), `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, separated by commas or spaces. Every MCP server's tools stay loadable through `tool_discovery` unless LIST bans them: `--tools jev` is jev plus MCP, `--tools "jev, mcp:ban"` and `--tools "*:ban, jev"` are jev alone, `ptyd:ban` drops one server. |
 | `--no-tools` | Zero tools. |
 | `--pi` / `--pi-strict` | Pi's read/bash/edit/write beside js tools / only those. |
 | `--no-agents-md` | Skip `JS.md`/`AGENTS.md` instruction files. |
-| `--no-skills`, `--no-mcp` | Skills off / MCP servers off. |
+| `--no-skills`, `--no-mcp` | Skills off / MCP servers off (the run and its subagents). |
 | `--bare` | Agent `slim` without envctx, skills, MCP. |
 | `--im-a-pussy` | Inline code directives (`!{sh …}`, ```` ```!lang ```` fences) stay literal this run. Permanent: `set INLINE_CODE off`. |
 | `-i`, `--no-shell-history` | envctx skips its recent shell commands block. |

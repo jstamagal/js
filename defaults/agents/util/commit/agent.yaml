@@ -8,4 +8,3 @@ tools:
   - patch:eager
   - undo:eager
   - shell:eager
-  - mcp:lazy

@@ -7,4 +7,3 @@ tools:
   - read:eager
   - kernel:eager
   - toolbox:eager
-  - mcp:lazy

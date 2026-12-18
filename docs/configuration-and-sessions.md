@@ -193,22 +193,20 @@ An absent `allow` permits everything not denied; an empty `allow` permits
 nothing. The resolved policy is also applied defensively during discovery, so a
 denied server is never connected.
 
-An agent has an MCP tool only when its tool list names it, as it has js's own
-tools: `mcp` (every server and the `mcp_*` controls), a server's normalized
-name (`ptyd`), one tool (`ptyd__term_start`) or a glob (`ptyd__*`), in
-`agent.yaml` `tools:`, `--tools`, a `models:` profile or a tag
-([tool-system.md](tool-system.md)). A list that names none has none, and js
-connects only to the servers the list reaches. `MCP_AGENT_POLICY` narrows
-that further; it never adds. The stock agents that run programs carry
-`mcp:lazy`. MCP tools reach the model through the canonical `tool_discovery`
-tool. `--no-mcp` turns every server off for the run and its subagents.
+Every agent with a tool list has every configured server's tools, loadable
+through the canonical `tool_discovery` tool, whether or not its list names
+MCP. The list turns them off with a ban, in the grammar of js's own tools
+([tool-system.md](tool-system.md)): `mcp:ban` (every server and the `mcp_*`
+controls), `ptyd:ban` (a server, by its normalized name),
+`ptyd__term_start:ban` (one tool) or `ptyd__*:ban` (a glob), in `agent.yaml`
+`tools:`, `--tools`, a `models:` profile or a tag. `"*:ban"` bans them too
+unless a name allows one past it, and js connects only to the servers the
+list does not ban. `MCP_AGENT_POLICY` narrows that further; it never adds.
+`--no-mcp` turns every server off for the run and its subagents.
 
 Under `js -C DIR` a stdio server starts inside the jail, and one that cannot
 start there is off for the run (the catalog says so in one line); an HTTP
 server runs where you put it and is reached over the shared network.
-`scripts/migrate_agents.py --name-mcp` adds `mcp:lazy` to the
-agents of a home written before the list decided this, each one that had the
-servers and holds a tool that runs programs.
 
 MCP connections are lazy. Merely configuring servers starts no subprocess and
 opens no HTTP connection. An MCP-scoped `tool_discovery` call initializes the

@@ -29,14 +29,17 @@ Intrinsic tags are computed from tool properties: `tag:read_only` matches
 every tool whose `read_only` is true. An intrinsic tag takes an optional
 modifier (`tag:read_only:lazy`); without one it means eager.
 
-The chain decides the MCP tools too (`McpReach`): one reaches the agent only
-when an entry names it. `ptyd__term_start` names one tool of server `ptyd`,
-`ptyd__*` is a glob over its tools, `ptyd` names the whole server and `mcp`
-every server, with the `mcp_*` resource and prompt controls. The most
-specific name decides, the tool's own, then its server's, then `mcp`; only
-when none names it does the first matching glob. An MCP tool is always
-loaded through tool_discovery, so `eager` and `lazy` both make it loadable
-and `ban` keeps it away.
+The MCP tools work the other way round (`McpReach`): every tool of every
+configured server, and the `mcp_*` resource and prompt controls, is
+loadable through tool_discovery for any agent with a tool list, whether or
+not the list names MCP; an entry turns them off with `ban`.
+`ptyd__term_start` names one tool of server `ptyd`, `ptyd__*` is a glob over
+its tools, `ptyd` names the whole server and `mcp` every server and the
+controls. The most specific name decides, the tool's own, then its
+server's, then `mcp`; only when none names it does the first matching glob,
+so `*:ban` bans them too. An MCP tool is always loaded through
+tool_discovery, so `eager` and `lazy` both leave it loadable. An empty chain
+is an agent with no tools, and has none of them.
 """
 
 from __future__ import annotations
@@ -293,15 +296,32 @@ def names_nothing(rule: Rule, tools: Sequence[Tool], servers: Iterable[str]) -> 
         return False
     if not rule.entry.is_glob:
         return not names_mcp(rule.entry.noun, servers)
-    reach = McpReach((Rule(Entry(rule.entry.text, rule.entry.noun, "lazy")),))
-    return not (any(reach.reaches(server) for server in servers)
+    return not (any(_may_match(rule.entry.noun, server_heads(server)) for server in servers)
                 or any(fnmatchcase(name, rule.entry.noun) for name in mcp_config.CONTROL_TOOLS))
+
+
+def _may_match(pattern: str, heads: Sequence[str]) -> bool:
+    """Whether glob ``pattern`` can match a tool name starting with one of
+    ``heads``: the pattern up to its first wildcard and the head have to
+    agree as far as both go."""
+    head = pattern[:min(pattern.find(ch) for ch in _GLOB_CHARS if ch in pattern)]
+    return any(head.startswith(start) or start.startswith(head) for start in heads)
+
+
+def _covers(pattern: str, heads: Sequence[str]) -> bool:
+    """Whether glob ``pattern`` matches every tool name starting with one of
+    ``heads``: it ends in `*` and what comes before matches a start of one."""
+    if not pattern.endswith("*"):
+        return False
+    stem = pattern[:-1]
+    return any(fnmatchcase(head[:end], stem) for head in heads for end in range(len(head) + 1))
 
 
 @dataclass(frozen=True)
 class McpReach:
-    """What a chain says of the MCP tools. A tool is asked about by its name
-    and its server's normalized name, an MCP control by its name alone.
+    """What a chain says of the MCP tools: each is loadable unless an entry
+    bans it, and none is for an empty chain. A tool is asked about by its
+    name and its server's normalized name, an MCP control by its name alone.
     ``taken`` holds the native tools' names: an entry that names one of them
     does not name a server called the same."""
 
@@ -324,13 +344,20 @@ class McpReach:
         return next((r for r in leaves if r.entry.is_glob and fnmatchcase(name, r.entry.noun)), None)
 
     def admits(self, name: str, server: str = "") -> bool:
-        """Whether the chain makes MCP tool ``name`` loadable."""
+        """Whether MCP tool ``name`` is loadable: no entry bans it."""
+        if not self.rules:
+            return False
         rule = self.rule_for(name, server)
-        return rule is not None and rule.entry.modifier != "ban"
+        return rule is None or rule.entry.modifier != "ban"
 
     def reaches(self, server: str) -> bool:
-        """Whether the chain can make any tool of ``server`` loadable, which
-        is whether js connects to it for this agent."""
+        """Whether any tool of ``server`` can be loadable, which is whether
+        js connects to it for this agent. A tool of it named eager or lazy
+        keeps it; else the server's own entry, failing that `mcp`'s,
+        decides; else a glob that may match one of its tools keeps it; else
+        a ban glob over all of its tools takes it."""
+        if not self.rules:
+            return False
         server = server.lower()
         heads = server_heads(server)
         allowing = [rule for rule in self._leaves() if rule.entry.modifier != "ban"]
@@ -339,14 +366,10 @@ class McpReach:
         group = self.rule_for("", server)
         if group is not None and not group.entry.is_glob:
             return group.entry.modifier != "ban"
-        for rule in allowing:
-            if rule.entry.is_glob:
-                # The pattern up to its first wildcard and the start of the
-                # server's tool names have to agree as far as both go.
-                head = rule.entry.noun[:min(rule.entry.noun.find(ch) for ch in _GLOB_CHARS if ch in rule.entry.noun)]
-                if any(head.startswith(start) or start.startswith(head) for start in heads):
-                    return True
-        return False
+        if any(r.entry.is_glob and _may_match(r.entry.noun, heads) for r in allowing):
+            return True
+        return not any(r.entry.is_glob and r.entry.modifier == "ban" and _covers(r.entry.noun, heads)
+                       for r in self._leaves())
 
 
 def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule], agent_id: str | None = None) -> None:

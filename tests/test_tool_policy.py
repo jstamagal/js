@@ -360,48 +360,63 @@ def reach(chain, taken=()):
     return policy.McpReach(policy.expand(chain, policy.ToolsConfig(), "test"), frozenset(taken))
 
 
-def test_an_mcp_tool_reaches_an_agent_only_when_its_chain_names_it():
-    for chain in ([], ["read"], ["read", "shell", "kernel"], ["*:ban", "read"], ["read", "mcp:ban"]):
+def test_every_mcp_tool_reaches_an_agent_with_tools_unless_its_chain_bans_it():
+    # A list that says nothing of MCP, or names it, has every tool and control.
+    for chain in (["read"], ["read", "shell", "kernel"], ["jev:eager"], ["tag:read_only"], ["mcp"],
+                  ["mcp:lazy"], ["ptyd"], ["ptyd__term_start"], ["ptyd__*:lazy"], ["*"], ["*:ban", "mcp:lazy"]):
+        assert reach(chain).admits("ptyd__term_start", "ptyd"), chain
+        assert reach(chain).reaches("ptyd"), chain
+        assert reach(chain).admits("mcp_resource_read"), chain
+    # Banned whole: mcp, a glob that matches it all, or no tools at all.
+    for chain in ([], ["read", "mcp:ban"], ["*:ban", "read"], ["read", "*:ban"], ["read", "mcp:ban", "*:lazy"]):
         assert not reach(chain).admits("ptyd__term_start", "ptyd"), chain
         assert not reach(chain).reaches("ptyd"), chain
         assert not reach(chain).admits("mcp_resource_read"), chain
-    # Every way a chain names a tool of server ptyd.
-    for chain in (["mcp"], ["mcp:lazy"], ["ptyd"], ["ptyd:lazy"], ["ptyd__term_start"],
-                  ["ptyd__*:lazy"], ["*"], ["*:ban", "mcp:lazy"], ["*:ban", "ptyd"]):
-        assert reach(chain).admits("ptyd__term_start", "ptyd"), chain
-        assert reach(chain).reaches("ptyd"), chain
 
 
-def test_an_mcp_entry_names_no_more_than_it_says():
-    one = reach(["read", "ptyd__term_start"])
-    assert one.admits("ptyd__term_start", "ptyd") and not one.admits("ptyd__term_stop", "ptyd")
-    assert not one.admits("cua__page", "cua") and not one.reaches("cua")
-    server = reach(["ptyd:lazy"])
-    assert server.admits("ptyd__term_stop", "ptyd") and not server.admits("cua__page", "cua")
-    # A server's name does not name the MCP controls; `mcp` and their own names do.
-    assert not server.admits("mcp_resource_read")
-    assert reach(["mcp"]).admits("mcp_resource_read") and reach(["mcp_*:lazy"]).admits("mcp_resource_read")
-    assert not reach(["ptyd__*"]).admits("ptydx__tool", "ptydx")
+def test_a_ban_takes_no_more_than_it_says():
+    server = reach(["read", "ptyd:ban"])
+    assert not server.admits("ptyd__term_start", "ptyd") and not server.reaches("ptyd")
+    assert server.admits("cua__page", "cua") and server.reaches("cua")
+    # A server's ban does not take the MCP controls; `mcp:ban` and their own names do.
+    assert server.admits("mcp_resource_read")
+    assert not reach(["read", "mcp_*:ban"]).admits("mcp_resource_read")
+    assert reach(["read", "mcp_*:ban"]).admits("ptyd__term_start", "ptyd")
+    one = reach(["read", "ptyd__term_start:ban"])
+    assert not one.admits("ptyd__term_start", "ptyd") and one.admits("ptyd__term_stop", "ptyd")
+    assert one.reaches("ptyd")
+    glob = reach(["read", "ptyd__*:ban"])
+    assert not glob.admits("ptyd__term_view", "ptyd") and not glob.reaches("ptyd")
+    assert glob.admits("ptydx__tool", "ptydx") and glob.reaches("ptydx")
+    part = reach(["read", "ptyd__term_*:ban"])
+    assert not part.admits("ptyd__term_view", "ptyd") and part.admits("ptyd__status", "ptyd")
+    assert part.reaches("ptyd")
 
 
 def test_the_most_specific_mcp_name_decides_then_the_first_glob():
-    for chain in (["mcp:lazy", "cua:ban"], ["cua:ban", "mcp:lazy"]):
+    for chain in (["mcp:lazy", "cua:ban"], ["cua:ban", "mcp:lazy"], ["cua:ban"]):
         assert not reach(chain).admits("cua__page", "cua") and not reach(chain).reaches("cua"), chain
         assert reach(chain).admits("ptyd__term_start", "ptyd"), chain
+    for chain in (["mcp:ban", "ptyd:lazy"], ["ptyd:lazy", "mcp:ban"]):
+        assert reach(chain).admits("ptyd__term_start", "ptyd") and reach(chain).reaches("ptyd"), chain
+        assert not reach(chain).admits("cua__page", "cua") and not reach(chain).reaches("cua"), chain
+        assert not reach(chain).admits("mcp_resource_read"), chain
     for chain in (["ptyd:lazy", "ptyd__term_stop:ban"], ["ptyd__term_stop:ban", "ptyd:lazy"]):
         assert not reach(chain).admits("ptyd__term_stop", "ptyd") and reach(chain).admits("ptyd__term_view", "ptyd")
     # A name allows past a glob wherever either sits; among globs the first wins.
     assert reach(["ptyd:ban", "ptyd__term_view"]).admits("ptyd__term_view", "ptyd")
     assert reach(["ptyd:ban", "ptyd__term_view"]).reaches("ptyd")
+    assert reach(["*:ban", "ptyd__term_view"]).reaches("ptyd")
+    assert not reach(["*:ban", "ptyd__term_view"]).admits("ptyd__term_stop", "ptyd")
     assert not reach(["ptyd__*:ban", "*"]).admits("ptyd__term_view", "ptyd")
     assert reach(["*", "ptyd__*:ban"]).admits("ptyd__term_view", "ptyd")
 
 
 def test_an_entry_that_names_a_native_tool_does_not_name_a_server_called_the_same():
-    assert not reach(["fetch"], taken={"fetch"}).admits("fetch__get", "fetch")
-    assert not reach(["fetch"], taken={"fetch"}).reaches("fetch")
-    assert reach(["fetch"]).admits("fetch__get", "fetch")
-    assert reach(["fetch", "fetch__*"], taken={"fetch"}).admits("fetch__get", "fetch")
+    assert reach(["fetch:ban"], taken={"fetch"}).admits("fetch__get", "fetch")
+    assert reach(["fetch:ban"], taken={"fetch"}).reaches("fetch")
+    assert not reach(["fetch:ban"]).admits("fetch__get", "fetch")
+    assert not reach(["fetch:ban", "fetch__*:ban"], taken={"fetch"}).admits("fetch__get", "fetch")
 
 
 def test_names_mcp_knows_the_configured_servers_and_the_controls():

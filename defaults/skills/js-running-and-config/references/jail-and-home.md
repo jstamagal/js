@@ -23,12 +23,14 @@ jail).
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
   Python kernel (and the toolbox on it), `terminal`, `pi_bash`, the wiki
-  converters.
+  converters, MCP stdio servers (one that cannot start in the jail is off
+  for the run, and its `tool_discovery` entry says why in one line).
 - **Path-checked** (no bwrap; a path outside is one `ERROR: … is outside the
   jail` line): `read`, `write`, `patch`, `remove`, `undo`, `fs_search`,
   `pi_read`/`pi_edit`/`pi_write`, `fetch` `file://` and `save=`, local
   pages for `browse`, the `browser_probe` file server.
-- **Not jailed**: MCP stdio servers, `exec` and `on` hooks, inline prompt
+- **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
+  reaches one over the shared network), `exec` and `on` hooks, inline prompt
   directives and envctx (they run while the prompt is built), the commit
   helper's git, `browser_probe`'s Chromium.
 - File tools see less than the shell: DIR, binds, the private tmp, spilled

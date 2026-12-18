@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from .. import jail, messages as msgs, model_policy, output, paths, snippets
-from ..mcp_config import CONTROL_TOOLS
 from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_skill
 from . import (
     browser,
@@ -72,8 +71,8 @@ class ToolRegistry:
     # tools.yaml `ban:` argument patterns, by lowercased tool name.
     arg_bans: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     public_aliases: dict[str, str] = field(default_factory=dict)
-    # What the chain `select` applied says of the MCP tools; None when no
-    # chain was applied, which leaves them to MCP_AGENT_POLICY alone.
+    # What the chain `select` applied says of the MCP tools (what it bans);
+    # None when no chain was applied, which leaves them to MCP_AGENT_POLICY alone.
     mcp: policy.McpReach | None = None
     # The tools the model's MODEL_POLICY bans, and that model (`runnable`).
     model_bans: frozenset[str] = frozenset()
@@ -388,14 +387,15 @@ class TurnToolSurface:
 
     @property
     def mcp_host(self) -> Any:
-        """The MCP host as the model has it: None unless the agent's list, or
-        the operator's change, names a server, a tool or an MCP control."""
+        """The MCP host as the model has it: None when the agent's list bans
+        every server (or is empty) and the operator's change makes no tool of
+        one loadable. The `mcp_*` controls work only on a server it has, so
+        they alone do not keep it."""
         host = self.host
         if host is None or self.allowed.mcp is None:
             return host
         servers = getattr(getattr(host, "config", None), "servers", ())
-        if (any(self._reach.reaches(server.normalized_name) for server in servers)
-                or any(self._reach.admits(name) for name in CONTROL_TOOLS)):
+        if any(self._reach.reaches(server.normalized_name) for server in servers):
             return host
         return None
 
