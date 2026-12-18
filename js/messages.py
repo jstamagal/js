@@ -1039,7 +1039,7 @@ SHORT_HELP = Message(
     '  js --list-agents                     List agents: what each is for, and whether it works.\n'
     '  js --list-models                     List runnable provider/model names.\n'
     '  js --list-models qwen \'<1.00\'        Narrow by words and by blended price:\n'
-    '                                       (3 x input + output) / 4, $ per million tokens.\n'
+    '                                       3 x input + output, over 4, $ per million tokens.\n'
     '  js --login                           Sign in to a provider.\n'
     '  js --verify                          Check agents and tool configuration.\n'
     '  js expand --agent NAME --trace       Show the prompt a run sends, each directive\n'
