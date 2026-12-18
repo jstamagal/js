@@ -184,9 +184,21 @@ def test_reset_returns_to_the_agents_own_tools(chat):
     assert names_of(said, msgs.TOOLS_ADDED) == {"shell", "read", "fs_search", "tool_discovery"}
     assert chat.sent_tools() == before
     assert "operator" not in memory.load_tool_surface(chat.cfg.session_file)
-    # Only the latest note reaches the model, and the model saw no turn on
-    # the changed tools: nothing is removed or added since it last saw them.
-    assert chat.state.pending_notes == [repl_agent_commands.tools_note(before[0])]
+    # The model saw no turn on the changed tools: they are back to what it
+    # last saw, so it gets no note.
+    assert chat.state.pending_notes == []
+
+
+def test_a_change_undone_before_the_next_turn_queues_no_note(chat):
+    chat.state.pending_notes.append("<js-reminder>other</js-reminder>")
+    chat.run("/tools session -read")
+    chat.run("/tools session +read")
+
+    assert chat.state.pending_notes == ["<js-reminder>other</js-reminder>"]
+
+    chat.run("/tools session -read")
+    [_other, note] = chat.state.pending_notes
+    assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery"}, "Removed": {"read"}}
 
 
 def test_the_note_names_what_was_removed_and_added(chat):

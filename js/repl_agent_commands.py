@@ -177,13 +177,16 @@ def _is_tools_note(note: str) -> bool:
 
 def _queue_tools_note(state: ReplState, before: list[str], names: list[str]) -> None:
     """Queue the tools note in place of an earlier one the model has not
-    seen; its changes count from the tools the model last saw."""
+    seen; its changes count from the tools the model last saw. A change
+    back to those tools queues no note."""
     if not any(_is_tools_note(note) for note in state.pending_notes):
         state.tools_seen = list(before)
     state.pending_notes[:] = [note for note in state.pending_notes if not _is_tools_note(note)]
     seen = state.tools_seen
-    repl_state.queue_note(state, tools_note(
-        names, removed=[name for name in seen if name not in names], added=[name for name in names if name not in seen]))
+    removed = [name for name in seen if name not in names]
+    added = [name for name in names if name not in seen]
+    if removed or added:
+        repl_state.queue_note(state, tools_note(names, removed=removed, added=added))
 
 
 def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = False) -> str | None:
