@@ -126,6 +126,8 @@ ban:
 
 **When it is published.** `tool_discovery` is on the surface whenever any of these exist: a lazy tool, a model-invocable skill (with `skill` selected), or a configured MCP server (eager or lazy) the list does not ban. It is always last in the list. Code: `js/toolkit/discovery.py`, `registry.py` `TurnToolSurface`.
 
+**A short catalog is listed, not searched.** When the catalog's listing (one `- name (id): first sentence` line per entry, plus the names of the MCP servers the list does not ban) fits `discovery.LISTED_CATALOG_MAX` (2048 bytes, about 500 tokens), `tool_discovery`'s own description holds it, so the model loads from the list without searching. The description is part of the published tool list, so it is sent once and stays in the prompt cache. A search of it that finds nothing answers in one line (`No catalog entry matches 'web search'; the whole catalog is listed in tool_discovery's description.`), and an empty query with no MCP server answers that the list is the index. A search that finds something, and every search of an MCP server's tools (which the list names but does not hold), answers as below. The description tells a model whose task needs a tool the list lacks to say so in its answer. A `/tools session` change that alters the catalog sends the new description once as a `<tool_definition>`. A longer catalog (a stock agent with its skills, `*:lazy`) gets the search description and behaviour below. Code: `discovery.catalog_listing`, `listed_answer`, `TurnToolSurface._discovery_tool`, `_listed_answer`.
+
 **Parameters**
 - `query`: intent words. An empty query returns a compact index (4 KiB cap) instead of a search.
 - `kind`: `native`, `skill` or `mcp`.

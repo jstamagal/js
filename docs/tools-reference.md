@@ -884,6 +884,13 @@ surface has lazy native tools, skills, or MCP servers, tools or controls the
 agent's tool list does not ban ([tool-system.md](tool-system.md)). It lists
 and loads only those.
 
+A short catalog, one whose listing (a `- name (id): first sentence` line per
+entry and the names of the MCP servers) fits 2048 bytes, is listed in full in
+the tool's own description, so the model loads without searching. A search of
+it that finds nothing answers in one line that the catalog is listed in the
+description; an empty query without MCP servers answers the same way. A longer
+catalog is searched as below.
+
 Parameters:
 
 - `query`: intent or words to search. Entries rank by BM25: the name (split at `_` and camelCase, plus a few intent words for native tools) counts double, added to the id, source, full description and the schema's property names and descriptions. Plurals fold to their singular; stop words carry no weight. Empty returns an index without descriptions for loadable entries (at most 4 KiB); searches include short descriptions (at most 8 KiB).

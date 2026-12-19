@@ -7,8 +7,10 @@ import math
 import re
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
+from .. import snippets
 from .core import CatalogEntry, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, Row, outcome
@@ -16,8 +18,10 @@ from .presentation import Presentation, Row, outcome
 DISCOVERY_TOOL_NAME = "tool_discovery"
 
 
-def discovery_tool(surface: Any) -> Tool:
-    """Build the eager discovery tool bound to one turn's lazy surface."""
+def discovery_tool(surface: Any, listing: CatalogListing | None = None) -> Tool:
+    """Build the eager discovery tool bound to one turn's lazy surface. With
+    ``listing`` its description lists the whole catalog, so the model loads
+    without searching; without it the description teaches the search."""
 
     async def discover(
         query: str = "",
@@ -39,12 +43,21 @@ def discovery_tool(surface: Any) -> Tool:
             return f'ERROR: {named} was not run: `call` runs only in a model turn, as {named}\'s own call.'
         return await surface.discover_async(query=query, kind=kind, source=source, load=load, offset=offset)
 
+    if listing is None:
+        description = load_description(DISCOVERY_TOOL_NAME, flags=("searched",))
+        empty_query = "; empty returns a compact index"
+    else:
+        flags = ("listed", "listed_mcp" if listing.servers else "listed_plain")
+        description = snippets.substitute(load_description(DISCOVERY_TOOL_NAME, flags=flags),
+                                          {"CATALOG": listing.text, "SERVERS": ", ".join(listing.servers)})
+        empty_query = ""
     return Tool(
         DISCOVERY_TOOL_NAME,
-        load_description(DISCOVERY_TOOL_NAME),
+        description,
         discover,
         {
-            "query": {"type": "string", "description": load_parameter_description('tool_discovery', 'query')},
+            "query": {"type": "string", "description": load_parameter_description(
+                'tool_discovery', 'query', EMPTY_QUERY=empty_query)},
             "offset": {"type": "integer", "minimum": 0, "description": load_parameter_description('tool_discovery', 'offset')},
             "kind": {"type": "string", "enum": ["native", "skill", "mcp"], "description": load_parameter_description('tool_discovery', 'kind')},
             "source": {"type": "string", "description": load_parameter_description('tool_discovery', 'source')},
@@ -54,6 +67,67 @@ def discovery_tool(surface: Any) -> Tool:
         },
         presentation=Presentation(key=("query",), row=discovery_row),
     )
+
+
+# The most UTF-8 bytes a catalog's listing may take for tool_discovery's own
+# description to hold it. 2 KiB is about 500 tokens, a dozen or so entries:
+# less than the one or two searches it spares a model that would otherwise
+# look for what to load. The description rides in the tool list, so a chat
+# sends it once and the prompt cache holds it. A longer catalog keeps the
+# search.
+LISTED_CATALOG_MAX = 2048
+# The most characters of one entry's description its listing line keeps.
+_LISTED_SUMMARY_MAX = 120
+
+
+@dataclass(frozen=True)
+class CatalogListing:
+    """A catalog short enough to list in full: one line per entry, and the
+    MCP servers whose tools a search lists."""
+
+    text: str
+    servers: tuple[str, ...] = ()
+
+
+def _one_line(description: str) -> str:
+    """The first sentence of ``description``, on one line and at most
+    `_LISTED_SUMMARY_MAX` characters."""
+    text = " ".join(str(description).split())
+    sentence = re.match(r"(.+?[.!?])(?:\s|$)", text)
+    if sentence is not None:
+        text = sentence.group(1)
+    if len(text) <= _LISTED_SUMMARY_MAX:
+        return text
+    cut = text[:_LISTED_SUMMARY_MAX - 1].rsplit(" ", 1)[0]
+    return cut.rstrip(",;:") + "…"
+
+
+def catalog_listing(entries: Iterable[CatalogEntry], servers: Iterable[str] = ()) -> CatalogListing | None:
+    """``entries`` (and the MCP ``servers``) as tool_discovery's description
+    lists them, or None when the catalog is empty or its listing passes
+    `LISTED_CATALOG_MAX`."""
+    lines = [f"- {item.name} ({item.id}): {_one_line(item.description)}" if item.loadable
+             else f"- {item.name} ({item.id}, a status entry, not loadable): {_one_line(item.description)}"
+             for item in entries]
+    named = tuple(servers)
+    if not lines and not named:
+        return None
+    text = "\n".join(lines)
+    if len(text.encode("utf-8")) + len(", ".join(named).encode("utf-8")) > LISTED_CATALOG_MAX:
+        return None
+    return CatalogListing(text, named)
+
+
+def listed_answer(query: str, kind: str, source: str, discovery_name: str) -> str:
+    """The one line a listed catalog's search that found nothing answers
+    with: the catalog is in the tool's description. An empty search with no
+    filter asks for the index, which the description holds too."""
+    query = str(query).strip()
+    filters = [f"{name} {value!r}" for name, value in (("kind", str(kind).strip()), ("source", str(source).strip())) if value]
+    if not query and not filters:
+        return snippets.render("discovery-listed-index", DISCOVERY=discovery_name)
+    asked = " with ".join(([repr(query)] if query else []) + ([" and ".join(filters)] if filters else []))
+    return snippets.render("discovery-listed-miss", ASKED=asked, DISCOVERY=discovery_name)
 
 
 def discovery_row(args: dict, text: str | None) -> Row:
