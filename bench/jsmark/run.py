@@ -104,6 +104,8 @@ def resolve_root(commit: str | None, js_root: str | None) -> Path:
     if not bins.exists() and (REPO / "tools" / "bin").is_dir():
         bins.parent.mkdir(parents=True, exist_ok=True)
         bins.symlink_to(REPO / "tools" / "bin")
+    if (tree / "rust/term/Cargo.toml").is_file() and not (tree / "rust/target/release/js-term").is_file():
+        subprocess.run(["just", "rust-build"], cwd=tree, stdout=sys.stderr, check=True)
     return tree
 
 
