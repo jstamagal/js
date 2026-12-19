@@ -257,3 +257,6 @@ graphify-out/
 .scratch/*
 .scratch/
 .beads.gate.lock
+
+# Worker worktrees (js-repo-orientation)
+.wt/
