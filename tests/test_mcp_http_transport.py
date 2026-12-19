@@ -309,6 +309,29 @@ def test_notification_stream_reconnects_with_last_event_id():
         assert gets[1][1]["Last-Event-Id"] == "event-one"
 
 
+class RefusingGetHandler(Handler):
+    def do_GET(self):
+        self.state.gets += 1
+        self.state.record("GET", self.headers)
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def test_notification_stream_failure_does_not_tear_down_the_connection():
+    async def scenario(url):
+        transport = StreamableHTTPTransport(url, reconnect_backoff=0, reconnect_attempts=2)
+        await transport.send(request())
+        assert (await asyncio.wait_for(transport.receive(), 1))["result"] == {"ok": "test/json"}
+        await asyncio.wait_for(transport._get_task, 1)
+        await transport.send(request("test/json", 2))
+        assert (await asyncio.wait_for(transport.receive(), 1))["result"] == {"ok": "test/json"}
+        await transport.close()
+
+    with server(handler=RefusingGetHandler) as (_state, url):
+        run(scenario(url))
+
+
 def test_idle_notification_stream_timeout_reconnects():
     async def scenario(url):
         transport = StreamableHTTPTransport(

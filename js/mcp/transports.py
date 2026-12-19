@@ -29,6 +29,11 @@ class StreamableHTTPTransportError(ConnectionError):
     """A safe-to-display streamable HTTP transport failure."""
 
 
+class NotificationFrameError(StreamableHTTPTransportError):
+    """A malformed frame on the notification stream: a protocol error,
+    not a connection failure."""
+
+
 class _TrackedConnectionMixin:
     """Registers the raw TCP socket the instant it is created — before any
     proxy tunnel, TLS handshake, or header wait — so close() can always
@@ -648,7 +653,10 @@ class StreamableHTTPTransport:
                 raise StreamableHTTPTransportError(
                     self._diagnostic("notification stream returned an unsupported Content-Type")
                 )
-            self._consume_sse(response, self._emit_from_thread)
+            try:
+                self._consume_sse(response, self._emit_from_thread)
+            except StreamableHTTPTransportError as exc:
+                raise NotificationFrameError(str(exc)) from None
         except TimeoutError:
             # An idle SSE connection can be reopened from its committed id.
             return
@@ -687,13 +695,20 @@ class StreamableHTTPTransport:
                 failures = 0
             except asyncio.CancelledError:
                 return
-            except StreamableHTTPTransportError as exc:
+            except NotificationFrameError as exc:
+                # A malformed frame is a protocol error: it surfaces
+                # through receive(), as before.
                 if self._closed:
                     return
                 failures += 1
                 if failures > self._reconnect_attempts:
                     self._queue.put_nowait(exc)
                     return
+            except StreamableHTTPTransportError:
+                # The notification stream is optional: an HTTP or connection
+                # failure ends the stream, it does not tear the connection
+                # down.  The next send() restarts it via _ensure_get_stream.
+                return
             if not self._closed:
                 await asyncio.sleep(self._retry_seconds)
 
