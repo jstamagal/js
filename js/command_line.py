@@ -113,6 +113,7 @@ def parser() -> argparse.ArgumentParser:
     groups['OUTPUT & DEBUG'].add_argument("-q", "--quiet", action="store_true", help=msgs.OPT_QUIET.words())
     groups['SAMPLING'].add_argument("-r", "--reasoning", help=msgs.OPT_REASONING.words())
     groups['RUNNING'].add_argument("--max-out", dest="max_out", type=int, help=msgs.OPT_MAX_OUT.words())
+    groups['RUNNING'].add_argument("--cap", action="append", metavar="TIME|TOKENS", help=msgs.OPT_CAP.words())
     groups['SAMPLING'].add_argument("--template-kwargs", dest="template_kwargs", metavar="KEY=VALUE[,...]",
                         help=msgs.OPT_TEMPLATE_KWARGS.words())
     for field in sampling_mod.SAMPLING_FIELDS:

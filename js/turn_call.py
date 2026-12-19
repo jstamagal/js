@@ -406,7 +406,7 @@ class ModelCaller:
         if incomplete_reason:
             finish = provider_errors.incomplete_finish_reason(incomplete_reason)
         usage = result.usage
-        usage_mod.record(usage, model=model, provider_id=provider_id, seconds=time.time() - t0)
+        seconds = time.time() - t0
         context.last_prompt_tokens = int(getattr(usage, "input_tokens", 0) or 0) if usage else 0
         context.last_cached_tokens = int(getattr(usage, "cache_read_tokens", 0) or 0) if usage else 0
         context.last_incomplete_reason = incomplete_reason
@@ -449,6 +449,8 @@ class ModelCaller:
             tokens=out_tokens, first_token_s=getattr(result, "first_token_s", None),
             prompt_tokens=context.last_prompt_tokens, cached_tokens=context.last_cached_tokens,
             trace=self._trace, suppressed=self._suppress))
+        # Charged after its stats line, so a -p run's --cap meter follows it.
+        usage_mod.record(usage, model=model, provider_id=provider_id, seconds=seconds)
         return ModelReply(result=result, finish=finish, provider_metadata=provider_metadata,
                           incomplete_reason=incomplete_reason, ai_tools=ai_tools, usage_stale=usage_stale)
 

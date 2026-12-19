@@ -74,6 +74,7 @@ from . import (
     replcomplete,
     resume_view,
     run_assembly,
+    run_cap,
     runtime,
     screen,
     session_catalog,
@@ -223,7 +224,7 @@ def exec_session(target: session_picker.SessionTarget) -> None:
         ("-a", target.agent or None),
         ("-C", target.cwd if target.jailed and target.cwd else None),
         *command_line.isolate_argv(),
-    ), *target.options]
+    ), *target.options, *(cap.argv() if (cap := run_cap.active()) is not None else ())]
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(sys.executable, argv)
@@ -999,6 +1000,7 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
         session_short=status_bar.session_short(session_file) if session_file is not None else None,
         cache_pct=int(100 * cached_tokens / prompt_tokens) if prompt_tokens else None,
         cost=usage_display.status_text(usage_mod.totals(session_file)) if session_file is not None else None,
+        cap=run_cap.status_text(),
         window=window,
         activity=activity,
         keepalive=keepalive,
@@ -1374,6 +1376,8 @@ class Repl:
             state.running = False
             return close()
 
+        cap = run_cap.active()
+
         async def on_ex(line: str, editor: screen.InputEditor) -> None:
             await exline.run_ex(
                 line,
@@ -1392,6 +1396,8 @@ class Repl:
             subagents.window_opener.reset(opener_token)
             state.windows = None
             state.agents_view = None
+            if cap is not None:
+                cap.disarm()
 
         try:
             app, scrollback = (build_screen or screen.build_app)(
@@ -1456,6 +1462,10 @@ class Repl:
                     keepalive_task = loop.create_task(keepalive.run())
                     try:
                         state.schedule_on_screen = schedule_on_screen
+                        if cap is not None:
+                            # A --cap that runs out ends the session as ^D does: the
+                            # turn and its subagents stop, the chat is saved.
+                            cap.arm(lambda: loop.call_soon_threadsafe(on_eof))
                         await app.run_async()
                     finally:
                         state.schedule_on_screen = None
@@ -1645,18 +1655,26 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
         owning_loop.run_owning_loop(session.run())
     finally:
         transcript_stack.close()
+    code = 0
+    if (cap := run_cap.active()) is not None and cap.ran_out is not None:
+        message, fields = cap.ran_out_line()
+        msgs.warn(message, **fields)
+        code = run_cap.EXIT
     print_exit_summary(cfg, state, explicit_endpoint=sources.explicit_endpoint)
-    _queue_switch(state)
+    if code == 0:
+        # A run its cap ended starts no other in its place.
+        _queue_switch(state)
     if turn_dispatch.stranded_calls() and not pending_switch:
-        _exit_leaving_stranded_calls()
-    return 0
+        _exit_leaving_stranded_calls(code)
+    return code
 
 
-def _exit_leaving_stranded_calls() -> None:
-    """End the process now. A tool call the operator quit on still runs on
-    its worker thread, and a normal exit joins that thread: it would wait for
-    the call forever. The exit handlers run first, as on a normal exit."""
+def _exit_leaving_stranded_calls(code: int) -> None:
+    """End the process now with ``code``. A tool call the operator quit on
+    still runs on its worker thread, and a normal exit joins that thread: it
+    would wait for the call forever. The exit handlers run first, as on a
+    normal exit."""
     atexit._run_exitfuncs()
     sys.stdout.flush()
     sys.stderr.flush()
-    os._exit(0)
+    os._exit(code)

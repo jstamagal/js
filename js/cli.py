@@ -36,6 +36,7 @@ from . import (
     persona as P,
     prompt_run,
     run_assembly,
+    run_cap,
     runtime,
     sampling as sampling_mod,
     session_catalog,
@@ -347,16 +348,19 @@ def _warn_missing_binaries() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        code = _main(argv)
-    except snippets.SnippetError as exc:
-        msgs.warn(msgs.FAILED, error=exc)
-        code = 2
-    repl = sys.modules.get(f"{__package__}.repl")
-    if repl is not None and repl.pending_switch:
-        pending = dict(repl.pending_switch)
-        repl.pending_switch.clear()
-        repl.exec_session(pending["target"])
-    return code
+        try:
+            code = _main(argv)
+        except snippets.SnippetError as exc:
+            msgs.warn(msgs.FAILED, error=exc)
+            code = 2
+        repl = sys.modules.get(f"{__package__}.repl")
+        if repl is not None and repl.pending_switch:
+            pending = dict(repl.pending_switch)
+            repl.pending_switch.clear()
+            repl.exec_session(pending["target"])
+        return code
+    finally:
+        run_cap.end()
 
 
 @session_catalog.session_scope
@@ -425,6 +429,8 @@ def _main(argv: list[str] | None = None) -> int:
         parser.error(msgs.UNEXPECTED_ARGUMENT.text(word=args.target))
     if args.bare and args.agent is not None:
         parser.error(msgs.BARE_WITH_AGENT.text())
+    if args.cap:
+        _start_cap(parser, args)
     if args.loop is not None:
         def run_loop() -> int:
             try:
@@ -461,6 +467,19 @@ def _main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError) as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
+
+
+def _start_cap(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Start the run's --cap; exit 2 on a value it does not take or with a
+    mode that is neither the REPL nor a -p run."""
+    try:
+        caps = run_cap.parse(args.cap)
+    except ValueError as exc:
+        parser.error(str(exc))
+    for name in ("loop", "bench", "commit", "compact", "verify"):
+        if getattr(args, name) not in (None, False):
+            parser.error(msgs.CAP_MODE.text(option=command_line.flag(name)))
+    run_cap.start(caps)
 
 
 def _startup(command: str | None = None) -> int | None:
@@ -508,7 +527,7 @@ def _run_acp(dispatch_argv: list[str]) -> int:
                 "json", "json_stream", "quiet", "debug", "debug_file", "stats_json", "stats_csv",
                 "verify", "bench", "loop", "lock", "commit", "compact", "migrate_config",
                 "login", "logout", "refresh_model_catalog", "list_sessions", "list_agents",
-                "list_models", "list_providers", "list_logins", "target",
+                "list_models", "list_providers", "list_logins", "target", "cap",
             ):
                 value = getattr(args, name)
                 if value not in (None, False, []):

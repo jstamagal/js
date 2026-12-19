@@ -87,7 +87,7 @@ Three adapters queue onto the loop in the same order as plain writes:
   3. compacting;
   4. a first-byte wait longer than 1 s;
   5. otherwise, the output-token count.
-- **Right:** `STATUS_BELOW` while output landed under the view (it never gives way), `STATUS_ACTIVITY` `[Act: …]` (hidden windows with unseen output), `STATUS_WHO` agent/session, `STATUS_KEEPALIVE` (the next idle cache refresh), `STATUS_CACHE`, `STATUS_COST`.
+- **Right:** `STATUS_BELOW` while output landed under the view (it never gives way), `STATUS_ACTIVITY` `[Act: …]` (hidden windows with unseen output), `STATUS_WHO` agent/session, `STATUS_KEEPALIVE` (the next idle cache refresh), `STATUS_CACHE`, `STATUS_COST`, then `STATUS_CAP` (what is left of `--cap`, only with it; it does not give way).
 - **When it does not fit,** these steps run in order until it fits:
   1. drop the keepalive;
   2. drop the cache field;

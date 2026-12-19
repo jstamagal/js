@@ -47,6 +47,7 @@ from . import (
     repl_workspace_commands,
     routing,
     run_assembly,
+    run_cap,
     runtime,
     session_catalog,
     session_store,
@@ -458,17 +459,29 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
         previous_sigterm = signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     repl_state.emit_session_event(state, telemetry, cfg, "session_start")
     opened["end"] = lambda: repl_state.emit_session_event(state, telemetry, cfg, "session_end")
+    # A --cap that runs out stops the turns as ^C does; once they end it stops nothing.
+    cap = run_cap.active()
     try:
         try:
+            if cap is not None:
+                cap.arm(run_cap.interrupt_main, on_call=run_cap.meter_line)
             if inputs.debug:
                 _turns_on_the_terminal(prepared, trace_sink, turns)
             else:
                 _turns_captured(prepared, trace_sink, turns)
+            if cap is not None:
+                cap.disarm()
         except (KeyboardInterrupt, asyncio.CancelledError):
             repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
+            capped = cap is not None and cap.ran_out is not None
             with transcript_mod.transcript_stdio(telemetry):
-                msgs.warn(msgs.TURN_INTERRUPTED)
-            return 130
+                if capped:
+                    message, fields = cap.ran_out_line()
+                    msgs.warn(message, **fields)
+                else:
+                    msgs.warn(msgs.TURN_INTERRUPTED)
+                _stop_subagents(chat)
+            return run_cap.EXIT if capped else 130
         except Exception as e:  # noqa: BLE001
             with transcript_mod.transcript_stdio(telemetry):
                 msgs.warn(msgs.FAILED, error=network_display.error_text(e))
@@ -478,6 +491,8 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
                 headless.emit_failure(events, network_display.error_text(e), code)
             return code
     finally:
+        if cap is not None:
+            cap.disarm()
         chat.context.delivers_task_results = delivered_before
         board.announce = None
         if seat is not None:
@@ -493,6 +508,17 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
             if previous_sigterm is not None:
                 signal.signal(signal.SIGTERM, previous_sigterm)
     return None
+
+
+def _stop_subagents(chat: Conversation) -> None:
+    """The subagents a stopped run leaves running stopped too: each running
+    job's tree is killed, and they get KILL_GRACE_S in all to wind down. A
+    second ^C stops the wait."""
+    kills = [task_jobs.kill_tree(job) for job in task_jobs.jobs(chat.context.task_owner) if job.tree_running()]
+    deadline = time.monotonic() + task_jobs.KILL_GRACE_S
+    with contextlib.suppress(KeyboardInterrupt):
+        for kill in kills:
+            task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
 
 
 def _open_trace_sink(prepared: _PreparedRun) -> debug_trace.DebugTraceSink | None:

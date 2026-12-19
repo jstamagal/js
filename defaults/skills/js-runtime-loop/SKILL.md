@@ -118,7 +118,10 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   (`memory.balance_orphaned_tool_calls`). A turn with no progress is discarded
   and marked `turn_aborted`.
 - `-p`: SIGTERM is raised as KeyboardInterrupt, the run exits 130, and
-  `Conversation.turn`'s `finally` saves.
+  `Conversation.turn`'s `finally` saves. The subagents still running are
+  killed and given `KILL_GRACE_S` to wind down (`prompt_run._stop_subagents`).
+  A `--cap` that runs out sends the process SIGINT, the same path, and exits
+  124 (`js/run_cap.py`); in the REPL it closes the screen as ^D does.
 
 ## Events, hooks, tracing: the short version
 
@@ -229,7 +232,8 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   `Conversation.turn` does not.
 - **Letting a `SnippetError` be caught as a tool error.** It is re-raised
   through dispatch and ends the run (a missing snippet is a broken install).
-  `-p` exits 1 on an error, 2 on a SnippetError, 130 on ^C/SIGTERM.
+  `-p` exits 1 on an error, 2 on a SnippetError, 124 when `--cap` ran out,
+  130 on ^C/SIGTERM.
 - **Asserting on wording in tests.** Pin behaviour: event order, history
   roles, which calls ran, `turn_end` reason.
 

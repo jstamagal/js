@@ -66,6 +66,7 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `-u`, `--url SPEC` | Endpoint with no saved login: `[wire+]scheme://model[:key]@host/path`. Wire `openai+`, `responses+` or `anthropic+`; none means a path ending `/v1` is OpenAI chat-completions, anything else Anthropic. The text after the last `:` is the key only when it looks like a secret, so `qwen3:27b` and `x:free` stay model ids. No key: `JS_API_KEY`, else a dummy. No `@`: the model is `JS_MODEL`. E.g. `-u http://qwen3:27b@box:11434/v1`. |
 | `-C DIR` | Work in DIR with every tool jailed there (bubblewrap). Every mode. See jail-and-home.md. |
 | `--max-out N` | Output token cap per call. |
+| `--cap TIME\|TOKENS` | Hard budget for the run, REPL or `-p`: time `90s`/`60m`/`2h`, tokens `100k`/`1.5M`/bare number; repeat to give both, the first to run out wins. Tokens: the run's model calls, subagents included, uncached input + cache writes + output (cache reads not counted). Meter: REPL status bar; `-p` one stderr line per model call. At zero: stops as ^C does (turn and subagents cancelled, chat saved), one line names the cap, exit 124. Refused with `--loop`, `--bench`, `--commit`, `--compact`, `--verify`, `--acp`. `js/run_cap.py`. |
 | `--list-agents [FILTER]` | The agent catalog: each agent's kind, description and problems, grouped by namespace; FILTER takes kinds and health words (`subagent,healthy`). `--json` gives `{"agents": [...]}`. |
 
 ### PROMPT

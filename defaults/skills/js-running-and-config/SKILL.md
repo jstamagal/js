@@ -94,8 +94,8 @@ exit_code, session, error, tool_calls). It sends the prompt on stdin
 so js never waits on it.
 
 Exit codes: 0 answered · 1 no answer or a turn/provider error · 2 usage or
-config error (some are 1 under `--json*`; read `exit_code`) · 130 ^C **or
-SIGTERM** during a turn (a `timeout` wrapper looks like ^C).
+config error (some are 1 under `--json*`; read `exit_code`) · 124 `--cap`
+ran out · 130 ^C **or SIGTERM** during a turn (a `timeout` wrapper looks like ^C).
 Shapes of `--json` and every stream event: references/headless-and-acp.md.
 
 ### Run it against another directory safely

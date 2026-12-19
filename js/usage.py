@@ -314,6 +314,10 @@ class Meter:
 
 _METER: contextvars.ContextVar[Meter | None] = contextvars.ContextVar("js_usage_meter", default=None)
 
+# Sees each call `record` charges, whatever meter it goes to: the run's
+# --cap (`run_cap`) counts them all.
+call_observer: Callable[[CallUsage], None] | None = None
+
 
 def current_meter() -> Meter | None:
     """The meter the running task charges its calls to, or None."""
@@ -332,17 +336,19 @@ def record(usage: Any, *, model: str, provider_id: str | None,
            session_file: Path | None = None, seconds: float | None = None) -> CallUsage | None:
     """Charge one model call to the running meter's sessions, or to
     `session_file` when no meter runs; ``seconds`` is how long the call took,
-    which its records carry (the exit summary's API time). Returns the call,
-    or None when there was nowhere to charge it."""
+    which its records carry (the exit summary's API time). `call_observer`
+    sees the call last, charged or not. Returns the call, or None when there
+    was nowhere to charge it."""
     meter = _METER.get()
     sessions: tuple[Path | None, ...] = meter.sessions if meter is not None else (
         (session_file,) if session_file is not None else ())
-    if not sessions:
-        return None
     # One time for the call: its price's time-of-day factor is the one in
     # force at the time its records carry.
     ts = time.time()
     call = call_usage(usage, model=model, provider_id=provider_id, at=ts)
+    if not sessions:
+        _observe(call)
+        return None
     first: UsageTotals | None = None
     # One charge per session even when it is named twice (relative and
     # absolute, or through a symlink): dedupe on the resolved key, keeping the
@@ -359,4 +365,13 @@ def record(usage: Any, *, model: str, provider_id: str | None,
             meter.on_call(call, first)
         except Exception as exc:  # noqa: BLE001 - an observer never breaks the turn
             output.failed_once("usage observer", exc)
+    _observe(call)
     return call
+
+
+def _observe(call: CallUsage) -> None:
+    if call_observer is not None:
+        try:
+            call_observer(call)
+        except Exception as exc:  # noqa: BLE001 - an observer never breaks the turn
+            output.failed_once("usage observer", exc)

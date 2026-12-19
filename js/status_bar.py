@@ -194,6 +194,7 @@ def status_line(
     activity: list[int] | None = None,
     keepalive: str | None = None,
     below: str | None = None,
+    cap: str | None = None,
 ) -> str:
     """The status bar as a plain string of exactly `width` cells.
 
@@ -208,8 +209,9 @@ def status_line(
     ``keepalive``, the clock time of the idle cache keepalive's next refresh,
     shows before the cache field. ``below``, the mark that output has landed
     under a view that does not follow the tail (`STATUS_BELOW`), heads the
-    right group and gives way to nothing. Each field is drawn through its /fset
-    format, STATUS_CLOCK and the rest. Groups that do not fit give way in a
+    right group and gives way to nothing; ``cap``, what is left of the run's
+    --cap, ends it and gives way to nothing either. Each field is drawn
+    through its /fset format, STATUS_CLOCK and the rest. Groups that do not fit give way in a
     fixed order: the keepalive, then the activity list past its first
     `ACTIVITY_RUNS_SHORT` runs, then cache, then the model's head, then the
     provider, then the centre count, then the cost, then the agent id. The
@@ -244,7 +246,8 @@ def status_line(
         right = " ".join(filter(None, (below or "", activity_text, _field(msgs.STATUS_WHO, who=who) if who else "",
                                        _field(msgs.STATUS_KEEPALIVE, at=keepalive) if show["keepalive"] else "",
                                        _field(msgs.STATUS_CACHE, pct=cache_pct) if show["cache"] else "",
-                                       _field(msgs.STATUS_COST, cost=cost) if show["cost"] else "")))
+                                       _field(msgs.STATUS_COST, cost=cost) if show["cost"] else "",
+                                       _field(msgs.STATUS_CAP, left=cap) if cap else "")))
         return left, centre, right
 
     def fits(left: str, centre: str, right: str) -> bool:

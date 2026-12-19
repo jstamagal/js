@@ -1101,6 +1101,7 @@ SHORT_HELP = Message(
     '  -f PATH                 Attach a file or image; repeat for more files.\n'
     '  -C DIR                  Work inside DIR, with tools jailed there.\n'
     '  --max-out N             Cap output tokens.\n'
+    '  --cap 60m|100k          Stop the run when its time or its tokens run out.\n'
     '  --tools LIST            Replace the agent\'s tools, agent.yaml grammar: "*:ban, jev".\n'
     '  --you-are TEXT          Use TEXT as the persona.\n'
     '  -n, --no-save           Run without saving a resumable session.\n'
@@ -1165,6 +1166,13 @@ OPT_REASONING = Message(
     "Thinking effort word, sent as typed: off|minimal|low|medium|high|xhigh|max or any other word. "
     "A model js recognizes may take it as its nearest effort; the banner shows what was sent.")
 OPT_MAX_OUT = Message("Max output tokens per call.")
+OPT_CAP = Message(
+    "A hard budget for this run: time as 90s, 60m or 2h; tokens as 100k, 1.5M or a bare number. "
+    "Give both, as --cap 60m --cap 100k, and whichever runs out first ends the run. "
+    "Tokens count every model call of the run, its subagents included: uncached input, cache writes "
+    "and output. Cache reads are not counted. What is left shows on the REPL's status bar, or on "
+    "stderr after each model call of a -p run. At zero the run stops as ^C stops it, its chat saved, "
+    "and js exits 124.")
 OPT_TEMPLATE_KWARGS = Message(
     "Set TEMPLATE_KWARGS: key=value entries sent as chat_template_kwargs, e.g. enable_thinking=false. "
     "A value is read as JSON; one that is not JSON is a string.")
@@ -1360,6 +1368,13 @@ BAD_REASONING = Message("--reasoning {value}: {error}")
 BAD_FLAG_VALUE = Message("{flag} {value}: {error}")
 PROMPT_EMPTY = Message("Prompt is empty.")
 TURN_INTERRUPTED = Message("Turn interrupted.")
+# --cap (js/run_cap.py): a value it does not take, a mode it does not run in,
+# what is left after a -p run's model call, and the cap that ran out.
+CAP_BAD_VALUE = Message("--cap {value}: give time as 90s, 60m or 2h, or tokens as 100k, 1.5M or a bare number, above 0.")
+CAP_MODE = Message("--cap budgets the REPL or a -p run; {option} is neither.")
+CAP_LEFT = Message("cap: {left} left")
+CAP_RAN_OUT_TIME = Message("--cap {cap} ran out after {elapsed}: the run stopped.")
+CAP_RAN_OUT_TOKENS = Message("--cap {cap} ran out at {spent} tokens: the run stopped.")
 TURN_INTERRUPTED_KEPT = Message("Turn interrupted. Partial work kept.")
 TURN_ABORTED = Message("Turn cancelled before the model answered; the prompt was dropped.")
 NO_ANSWER = Message("The model returned no answer.")
@@ -2100,6 +2115,8 @@ STATUS_CACHE = Message("cache {pct}%", banner=False)
 # The idle cache keepalive's next refresh (js/cache_keepalive.py).
 STATUS_KEEPALIVE = Message("warm {at}", banner=False)
 STATUS_COST = Message("{cost}", banner=False)
+# What is left of the run's --cap (js/run_cap.py).
+STATUS_CAP = Message("cap {left}", banner=False)
 STATUS_COMPACTING = Message("compacting", banner=False)
 STATUS_WINDOW = Message("[{number}]", banner=False)
 STATUS_ACTIVITY = Message("[Act: {numbers}]", banner=False)

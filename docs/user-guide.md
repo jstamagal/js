@@ -797,10 +797,26 @@ js -p "prompt" --debug
 js -p "prompt" --debug-file /tmp/js-debug.log
 js -p "prompt" --reasoning off
 js -p "prompt" --max-out 64000
+js -p "prompt" --cap 20m --cap 200k
 js -p "prompt" --quiet
 js -p "prompt" --json
 js --migrate-config
 ```
+
+`--cap` is a hard budget for one run, `-p` or the REPL: time as `90s`, `60m`
+or `2h`, tokens as `100k`, `1.5M` or a bare number. Given both, whichever runs
+out first ends the run. Tokens count every model call of the run, its
+subagents, compaction and the cache keepalive included: uncached input, cache
+writes and output. Cache reads are not counted, or a long cached prompt would
+spend a cap in a few calls. A `-p` run prints what is left on stderr after
+each model call (`*** cap: 4m12s, 87k tokens left`); the REPL shows it on the
+status bar (`cap 4m12s 87k tok`). When a cap runs out the run stops as ^C stops
+it: the turn and every running subagent are cancelled, the chat is saved so
+it resumes, one line names the cap (`*** --cap 20s ran out after 20s: the run
+stopped.`), and js exits 124, the code of `timeout(1)`; the REPL closes. The
+model is told nothing about the cap. `--cap` is refused with `--loop`,
+`--bench`, `--commit`, `--compact`, `--verify` and `--acp`. A `/session`
+switch carries what is left of the cap into the js it starts.
 
 `--json` writes one final JSON object with the answer, session, provider, model,
 effort and usage. `--json-stream` writes JSON Lines as the run proceeds, with

@@ -98,6 +98,7 @@ piped they get `Prompt is empty.` and exit 2.
 | 1 | No answer, a provider/turn error, a stats file not written. |
 | 2 | Usage or config error: bad flag, empty prompt, unknown agent, bad `-C`, session not found, `--last` with none, bad `--extra`. Some of these (a bad `--extra`) are 1 under `--json`/`--json-stream`: trust the object's `exit_code`. |
 | 130 | ^C, **or SIGTERM** during a turn (so `timeout 60 js …` looks like ^C); the session is saved. A SIGTERM before the turn starts gives 143. |
+| 124 | `--cap` ran out: the run stopped as on ^C (turn and running subagents cancelled, session saved) and `*** --cap X ran out …` is the last line before the Continue line. The REPL exits 124 too. |
 | 75 / 76 | `%%LOOP%%` / `%%HALT%%` control words (agent user files), returned raw only by a `--loop` child. |
 | 143 | `--acp` server ended by SIGTERM. |
 
