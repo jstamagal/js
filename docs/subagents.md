@@ -373,7 +373,10 @@ result the same way, and waits for it after its turn.
 **The board.** Every subagent posts to its board while it works, asks the
 agent that started it and waits for the answer, and js posts its model,
 commits, pushes, files changed outside its folder and tools it loads: see
-[The agent board](board.md).
+[The agent board](board.md). Only its posts, questions, result and an
+observer flag reach the agent that started it on their own; with
+`SUBAGENT_BOARD_LIVE` on (board-style subagents) its pushes and outside
+changes do too.
 
 Not implemented:
 

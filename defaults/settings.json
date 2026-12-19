@@ -159,7 +159,9 @@
       "_SUBAGENT_RESULT_SHARE": "on: parallel subagents split the parent's TOOL_RESULT_MAX, so each reply is capped at its share.",
       "SUBAGENT_RESULT_SHARE": true,
       "_SUBAGENT_WAKE": "on: a background task that finishes while the REPL's main agent is idle starts a turn carrying its result; in js -p the run waits for every background task and gives the agent its result before it ends. off: the result rides the next line you type.",
-      "SUBAGENT_WAKE": true
+      "SUBAGENT_WAKE": true,
+      "_SUBAGENT_BOARD_LIVE": "on: board-style subagents. A worker's pushes and the files it changes outside its own places are handed to the agent that started it as they happen, and wake it when idle. off: normal subagents. Those lines go only on the board log, which js board and the agents pane show, and the worker's result carries a digest of them; what still reaches the agent that started it on its own is the worker's posts, its questions, its result and an observer flag.",
+      "SUBAGENT_BOARD_LIVE": false
     },
     "observer": {
       "_comment": "The observer: a second look at a finished worker's chat, checked against what it did.",

@@ -53,8 +53,10 @@ model and effort it runs on (`start`). Then:
   reading its chat (below).
 
 A line is either delivered or telemetry, by the bus's own `deliver`.
-Delivered: its `post`s and `ask`s, a push, a `changed` outside its own
-places, and an `observer` flag. These go to the inbox of the agent it
+Delivered: its `post`s and `ask`s and an `observer` flag; for a board-style
+worker (`SUBAGENT_BOARD_LIVE` on) a push and a `changed` outside its own
+places too. A normal worker (the default) keeps those two on its board, and
+its result's digest names them. These go to the inbox of the agent it
 reports to and wake it when it is idle. The main agent gets them as
 background task results come (`<js-reminder>` at its next tool call, or a
 turn of its own with `SUBAGENT_WAKE` on; `repl._finished_task_notes`,
@@ -120,7 +122,8 @@ built with the system's C compiler the first time it is needed and kept in
 renames onto or removes and each directory it makes; the worker's file tools
 add theirs from `ToolContext.snapshot`. A thread of js reads the logs while
 workers run and posts each burst as at most two lines: its changes outside the
-worker's own places, delivered, and its changes in them, as telemetry.
+worker's own places, delivered only for a board-style worker
+(`SUBAGENT_BOARD_LIVE`), and its changes in them, as telemetry.
 
 The log is written by the worker's own processes, so a line is that worker's
 whatever else runs on the machine (the owner's editor, other agents, builds),
@@ -139,8 +142,8 @@ workspace (`~/.js/home/`); the trash and uv's tools and Pythons
 every git worktree or clone it added. What it made or added is kept in its
 chat (`own-folders`), so a resumed worker has it in every later run. A
 directory it makes in js's own configuration (`~/.js` outside `home/`: its
-agents, `jsrc`, `settings.json`) stays the owner's, and changes there are
-delivered. Caches, build output, `.git`, `/tmp` and js's var files are not
+agents, `jsrc`, `settings.json`) stays the owner's, and changes there count
+as outside. Caches, build output, `.git`, `/tmp` and js's var files are not
 posted at all.
 
 ## Following it

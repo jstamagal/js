@@ -21,8 +21,9 @@ moves and pushes it makes (`git_env`, `js.board_hook`), the files it changes
 
 What is delivered goes to its parent's inbox: the parent reads it at its next
 tool call, or wakes to it when it is idle (`notes`, `wake_due`). That is the
-worker's own posts (`post`) and questions (`ask`), a push, and a change to a
-file outside its own places. The rest is telemetry, posted undelivered: on the
+worker's own posts (`post`) and questions (`ask`); for a board-style worker
+(SUBAGENT_BOARD_LIVE on) a push and a change to a file outside its own places
+too. The rest is telemetry, posted undelivered: on the
 board log, in `js board` and the agents pane, never in the parent's context.
 Its result carries a digest of it (`digest`). Once it has ended, what the
 observer found reading its chat (`js.observer`) is posted for it too: a
@@ -138,10 +139,11 @@ class OwnerSeat:
     retired: bool = False
 
 
-def join(parent: swarm.Agent | OwnerSeat, handle: str) -> swarm.Agent:
-    """A seat for the worker ``handle`` in its parent's room, reporting to the parent."""
+def join(parent: swarm.Agent | OwnerSeat, handle: str, *, live: bool = False) -> swarm.Agent:
+    """A seat for the worker ``handle`` in its parent's room, reporting to the
+    parent; ``live`` makes it board-style (SUBAGENT_BOARD_LIVE)."""
     seat = swarm.Agent(parent.room.root / f"{parent.prefix}{handle}")
-    seat.prefix, seat.up = parent.prefix, parent.name
+    seat.prefix, seat.up, seat.live = parent.prefix, parent.name, live
     return seat
 
 
@@ -171,6 +173,10 @@ def post(seat: swarm.Agent, body: str, kind: str = POST, *, deliver: bool = True
         return None
     # A parent that has ended has no inbox to drop it in: the board keeps it.
     deliver = deliver and seat.up in seat.room.members()
+    # A normal worker's pushes and outside changes are for the board alone;
+    # its result's digest names them.
+    if kind in (CHANGED, GIT) and not getattr(seat, "live", False):
+        deliver = False
     return seat.room.send(seat.name, seat.up, body, kind, deliver=deliver)
 
 
@@ -295,7 +301,8 @@ def git_env(seat: swarm.Agent) -> dict[str, str]:
              ("hook.jsboardpush.event", "pre-push"), ("hook.jsboardpush.command", push),
              ("hook.jsboardown.event", "post-checkout"), ("hook.jsboardown.command", own)]
     env = {"GIT_CONFIG_COUNT": str(base + len(pairs)), "JS_BOARD": str(seat.room.root),
-           "JS_BOARD_SEAT": seat.name, "JS_BOARD_TO": seat.up}
+           "JS_BOARD_SEAT": seat.name, "JS_BOARD_TO": seat.up,
+           "JS_BOARD_LIVE": "1" if getattr(seat, "live", False) else "0"}
     for n, (key, value) in enumerate(pairs, base):
         env[f"GIT_CONFIG_KEY_{n}"], env[f"GIT_CONFIG_VALUE_{n}"] = key, value
     return env

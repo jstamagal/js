@@ -34,8 +34,9 @@ every git worktree or clone it added (git's post-checkout hook,
 `js.board_hook`). What it made or added is kept in its chat
 (`paths.OWN_FOLDERS_FILE`), so a run that resumes the chat has it too; a
 directory it makes in js's own configuration stays the owner's. A change
-outside its own places is handed to the agent it reports to; a change in them
-is telemetry, for the board alone. Caches, build output, `.git` (git's own
+outside its own places is handed to the agent it reports to when the worker is
+board-style (SUBAGENT_BOARD_LIVE), and kept on its board otherwise; a change in
+them is telemetry, for the board alone. Caches, build output, `.git` (git's own
 lines come from its hooks), /tmp and js's var files are not posted at all.
 """
 

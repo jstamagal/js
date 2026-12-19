@@ -48,7 +48,16 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import board, board_watch, control_sequences, paths, session_store, snippets, supervisor
+from .. import (
+    board,
+    board_watch,
+    control_sequences,
+    paths,
+    session_store,
+    settings as _settings,
+    snippets,
+    supervisor,
+)
 from ..text_bytes import byte_size, cap_text
 from .presentation import BookkeepingText
 
@@ -800,8 +809,10 @@ def open_job(
             # Each sits on the bus from the start, beside the agent that
             # started it, so a message reaches it even while it is queued.
             up = board.seat_of(owner)
+            live = _settings.live_bool_setting(
+                getattr(getattr(owner, "config", None), "settings", None) or {}, ("SUBAGENT_BOARD_LIVE",), False)
             for worker in job.workers:
-                worker.seat = board.join(up, worker.handle)
+                worker.seat = board.join(up, worker.handle, live=live)
         if parent is None:
             job.tree_max = tree_max
         _JOBS[job.id] = job

@@ -632,6 +632,9 @@ class Agent:
         # The seat this one reports to (a subagent's parent's, `js.board`),
         # and what the seats of the subagents it starts begin with.
         self.up: str | None = None
+        # A board-style worker (SUBAGENT_BOARD_LIVE): the pushes and outside
+        # changes js posts for it are delivered, not kept on the board alone.
+        self.live = False
         self.prefix = ""
         # When the agent last stepped: joined, crossed a tool boundary, went to sleep or woke.
         self.step = time.time()

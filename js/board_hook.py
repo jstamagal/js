@@ -135,7 +135,9 @@ def main(argv: list[str]) -> int:
             pushes = [line for line in said if line.startswith(("pushed ", "pushing "))]
             rest = [line for line in said if line not in pushes]
             if pushes:
-                Room(root).send(seat, to, "\n".join(pushes), "git")
+                # Only a board-style worker's pushes are handed over (SUBAGENT_BOARD_LIVE).
+                live = os.environ.get("JS_BOARD_LIVE") == "1"
+                Room(root).send(seat, to, "\n".join(pushes), "git", deliver=live)
             if rest:
                 Room(root).send(seat, to, "\n".join(rest), "git", deliver=False)
     except Exception:  # noqa: BLE001 - a hook that fails would fail the git command

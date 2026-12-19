@@ -19,9 +19,9 @@ from js import board, board_cli, board_watch
 from js.toolkit import ToolContext
 
 
-def _tree(tmp_path):
+def _tree(tmp_path, *, live: bool = False):
     main = board.open_main(ToolContext(cwd=tmp_path))
-    return main, board.join(main, "t1.1")
+    return main, board.join(main, "t1.1", live=live)
 
 
 def _logged(main, worker, kind: str | None = None):
@@ -94,7 +94,7 @@ def _git(cwd: Path, *args: str, env: dict | None = None) -> str:
 
 
 def test_git_posts_a_workers_commits_and_pushes_from_any_command(tmp_path):
-    main, worker = _tree(tmp_path)
+    main, worker = _tree(tmp_path, live=True)
     remote, repo = tmp_path / "remote.git", tmp_path / "repo"
     _git(tmp_path, "init", "-q", "--bare", str(remote))
     _git(tmp_path, "init", "-q", "-b", "main", str(repo))
@@ -122,7 +122,7 @@ def test_git_posts_a_workers_commits_and_pushes_from_any_command(tmp_path):
 
 
 def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_path):
-    main, worker = _tree(tmp_path)
+    main, worker = _tree(tmp_path, live=True)
     own, outside = tmp_path / "own", tmp_path / "outside"
     own.mkdir()
     (outside / "deep").mkdir(parents=True)
@@ -163,7 +163,7 @@ def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_pa
 
 
 def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
-    main, worker = _tree(tmp_path)
+    main, worker = _tree(tmp_path, live=True)
     context = ToolContext(cwd=tmp_path / "own")
     context.seat = worker
     board_watch.watch(worker, context)
@@ -175,6 +175,35 @@ def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
     finally:
         board_watch.unwatch(worker)
     assert msg.body == "outside its folder: wrote ~/elsewhere.txt"
+
+
+def test_a_normal_workers_outside_changes_and_pushes_stay_on_the_board(tmp_path):
+    main, worker = _tree(tmp_path)
+    remote, repo = tmp_path / "remote.git", tmp_path / "repo"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    _git(repo, "remote", "add", "origin", str(remote))
+    env = {**os.environ, **board.git_env(worker)}
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "first", env=env)
+    _git(repo, "push", "-q", "--no-verify", "origin", "main", env=env)
+    context = ToolContext(cwd=tmp_path / "own")
+    context.seat = worker
+    board_watch.watch(worker, context)
+    try:
+        target = tmp_path / "elsewhere.txt"
+        context.snapshot(target)
+        target.write_text("written by a file tool\n")
+        _until(lambda: _logged(main, worker, board.CHANGED), "a changed line on the board")
+    finally:
+        board_watch.unwatch(worker)
+    # Nothing of it reaches the parent on its own; the result's digest names it.
+    assert main.inbox.drain() == []
+    assert any(m.body.startswith("pushed ") for m in _logged(main, worker, board.GIT))
+    said = board.digest(worker)
+    assert "wrote ~/elsewhere.txt" in said and "pushed " in said
+    # Its own posts are still handed over.
+    board.post(worker, "found the bug")
+    assert [m.body for m in main.inbox.drain()] == ["found the bug"]
 
 
 def _worker_runs(worker, context, script: str) -> None:
@@ -198,7 +227,7 @@ def _chat_context(cwd: Path, session: Path, seat) -> ToolContext:
 
 
 def test_a_resumed_worker_keeps_the_folder_its_earlier_run_made(tmp_path):
-    main, worker = _tree(tmp_path)
+    main, worker = _tree(tmp_path, live=True)
     session = tmp_path / "chat" / "session.jsonl"
     session.parent.mkdir()
     (tmp_path / "foreign.txt").write_text("the owner's\n")
@@ -207,7 +236,7 @@ def test_a_resumed_worker_keeps_the_folder_its_earlier_run_made(tmp_path):
     main.inbox.drain()
     # The resumed chat is another run, on a seat of its own: its writes in that
     # folder, build output included, are still its own; the owner's file is not.
-    again = board.join(main, "t2.1")
+    again = board.join(main, "t2.1", live=True)
     _worker_runs(again, _chat_context(tmp_path, session, again),
                  "echo two > ~/proj/b.txt && mkdir -p ~/proj/pkg.egg-info/sub && echo x > ~/proj/pkg.egg-info/PKG-INFO"
                  " && echo mine > ~/foreign.txt")
@@ -218,7 +247,7 @@ def test_a_resumed_worker_keeps_the_folder_its_earlier_run_made(tmp_path):
 
 
 def test_a_workers_git_repository_and_the_worktrees_it_adds_are_its_own(tmp_path):
-    main, worker = _tree(tmp_path)
+    main, worker = _tree(tmp_path, live=True)
     session = tmp_path / "chat" / "session.jsonl"
     session.parent.mkdir()
     repo, other = tmp_path / "repo", tmp_path / "other"
@@ -242,7 +271,7 @@ def test_a_workers_git_repository_and_the_worktrees_it_adds_are_its_own(tmp_path
     said = [m.body for m in _logged(main, worker, board.GIT)]
     assert len(said) == 1 and said[0].startswith("made branch wt at ")
     # A later run of the chat, from the home directory, still has the worktree.
-    again = board.join(main, "t2.1")
+    again = board.join(main, "t2.1", live=True)
     _worker_runs(again, _chat_context(tmp_path, session, again), "echo e > ~/wt/README && echo f > ~/repo/README")
     [msg] = main.inbox.drain()
     assert msg.body == "outside its folder: wrote ~/repo/README"
@@ -251,7 +280,7 @@ def test_a_workers_git_repository_and_the_worktrees_it_adds_are_its_own(tmp_path
 def test_a_folder_a_worker_makes_in_js_configuration_stays_the_owners(tmp_path):
     from js import paths
 
-    main, worker = _tree(tmp_path)
+    main, worker = _tree(tmp_path, live=True)
     agents = paths.home() / "agents"
     agents.mkdir(parents=True, exist_ok=True)
     _worker_runs(worker, _chat_context(tmp_path, tmp_path / "chat" / "session.jsonl", worker),

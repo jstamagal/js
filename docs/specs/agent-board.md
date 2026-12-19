@@ -28,7 +28,8 @@ saw it until it was over. The board makes every worker visible while it works.
 10. Swarm agents use the same board: one board for task workers and swarm
     agents, the first step toward them being one kind of agent.
 11. Only what needs the parent is handed to it: the worker's `post` and
-    `ask`, a push, a change to a file outside its own places, and its result.
+    `ask` and its result; a push and a change to a file outside its own
+    places only for a board-style worker (`SUBAGENT_BOARD_LIVE` on).
     Everything else (brief, start, tools picked up, commits and other git
     lines, changes in its own places) is telemetry: on the board log, in
     `js board` and the agents pane, never in the parent's context, so a
