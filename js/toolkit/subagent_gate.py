@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -102,40 +102,45 @@ class Slot:
     # outside the gate.
     active: bool = True
 
+    @asynccontextmanager
+    async def lend(self):
+        """Give up this slot while the body runs; take it back after."""
+        if not self.active:
+            yield
+            return
+        self.lent += 1
+        if self.held:
+            self.held = False
+            GATE.release()
+        try:
+            yield
+        except Exception:
+            await self._take_back()
+            raise
+        except BaseException:
+            # Cancelled: the subagent is ending, it needs no slot to end.
+            self.lent -= 1
+            raise
+        else:
+            await self._take_back()
+
+    async def _take_back(self) -> None:
+        self.lent -= 1
+        if self.lent == 0 and not self.held and self.active:
+            await GATE.acquire(self.limit)
+            if self.lent or self.held or not self.active:
+                GATE.release()
+            else:
+                self.held = True
+
 
 # The slot of the subagent this coroutine runs in; None in the main agent.
+# Any object with Slot's `lend` may stand in for one.
 SLOT: ContextVar[Slot | None] = ContextVar("js_subagent_slot", default=None)
 
 
-@asynccontextmanager
-async def lend_slot():
-    """Give up this subagent's slot while it waits on subagents it started."""
+def lend_slot():
+    """Give up this subagent's slot while it waits on subagents it started:
+    the async context of its slot's own `lend`, an empty one in the main agent."""
     slot = SLOT.get()
-    if slot is None or not slot.active:
-        yield
-        return
-    slot.lent += 1
-    if slot.held:
-        slot.held = False
-        GATE.release()
-    try:
-        yield
-    except Exception:
-        await _take_back(slot)
-        raise
-    except BaseException:
-        # Cancelled: the subagent is ending, it needs no slot to end.
-        slot.lent -= 1
-        raise
-    else:
-        await _take_back(slot)
-
-
-async def _take_back(slot: Slot) -> None:
-    slot.lent -= 1
-    if slot.lent == 0 and not slot.held and slot.active:
-        await GATE.acquire(slot.limit)
-        if slot.lent or slot.held or not slot.active:
-            GATE.release()
-        else:
-            slot.held = True
+    return nullcontext() if slot is None else slot.lend()

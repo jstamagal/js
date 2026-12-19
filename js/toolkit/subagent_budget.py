@@ -46,7 +46,12 @@ def held(starter: Worker | None, tree_max: int) -> tuple[int, int]:
 def left(starter: Worker | None, tree_max: int) -> int | None:
     """How many more subagents ``starter`` may start now; None when nothing
     caps it. ``tree_max`` is the cap of a starter outside any tree."""
-    count, cap = held(starter, tree_max)
+    return room(*held(starter, tree_max))
+
+
+def room(count: int, cap: int) -> int | None:
+    """How many more subagents a tree holding ``count`` under ``cap`` (0 is
+    none) may start; None when nothing caps it."""
     return None if cap <= 0 else max(0, cap - count)
 
 

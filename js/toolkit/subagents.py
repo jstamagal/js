@@ -15,7 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .. import (
     board,
@@ -226,11 +226,12 @@ def _starts_subagents(registry: Any) -> bool:
     return any(is_fan_out_handler(tool.handler) for tool in getattr(registry, "tools", ()))
 
 
-def _place_note(total: int, parent: ToolContext, node: task_jobs.Worker | None, delegates: bool,
+def _place_note(total: int, parent: ToolContext, tree: tuple[int, int], delegates: bool,
                 on_board: bool = False) -> str:
     """The note a subagent's system prompt opens with: who started it and
     how many with it, at what depth, when it can start subagents how many it
-    may, and ``on_board``, what its board is for."""
+    may (``tree``: how many its tree holds and its cap, `subagent_budget.held`),
+    and ``on_board``, what its board is for."""
     parent_agent = f"`{parent.agent_id}`" if parent.agent_id else ""
     if parent.task_depth == 0:
         who = f"the main agent ({parent_agent})" if parent_agent else "the main agent"
@@ -238,9 +239,8 @@ def _place_note(total: int, parent: ToolContext, node: task_jobs.Worker | None, 
         who = f"{parent_agent} at depth {parent.task_depth}" if parent_agent else f"the subagent at depth {parent.task_depth}"
     budget = ""
     if delegates:
-        tree_max = subagent_budget.tree_cap(parent)
-        left = subagent_budget.left(node, tree_max)
-        held, cap = subagent_budget.held(node, tree_max)
+        held, cap = tree
+        left = subagent_budget.room(held, cap)
         limits = (f"your tree has {max(0, cap - held)} of {cap} starts left, "
                   "shared with every agent in it, SUBAGENT_TREE_MAX") if cap > 0 else "no cap is set"
         budget = " " + snippets.render(
@@ -393,23 +393,48 @@ def agent_prompt_config(cfg: Any, agent: str) -> Any:
     return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
-async def _run_one_task_async(
+@dataclass(frozen=True)
+class ChildPlan:
+    """What `plan_child` settles for one subagent before it runs, in plain
+    data (str and int), so it goes into JSON and comes back equal. The
+    child's Config and agent prompt, which are not JSON, come beside it."""
+
+    # Its place in its task call: the ``idx``-th of ``total``, at ``depth``.
+    idx: int
+    total: int
+    depth: int
+    # The task as given, and the agent's full id (`subagents/coder`).
+    prompt: str
+    agent_id: str
+    # The session file of the chat that started it, its usage chain's head.
+    parent_session: str
+    # The task call's effort, "" when it names none.
+    reasoning: str = ""
+    # Where its model and its effort came from (`choose_model`, `_effort_from`).
+    model_from: str = ""
+    effort_from: str = ""
+
+
+def plan_child(
     idx: int,
     total: int,
     item: Any,
     parent_context: ToolContext,
     parent_cfg: Any,
-    full_registry: Any,
     agent_id: str,
     global_session_id: str | None,
     model: str = "",
     reasoning: str = "",
     *,
     model_route: ModelRoute | None = None,
-) -> str | task_jobs.WorkerFailure:
-    from .. import agent_messages, run_assembly
-    from ..conversation import Conversation
-    from ..runtime import Telemetry
+) -> tuple[ChildPlan, Any, Any] | task_jobs.WorkerFailure:
+    """Settle one subagent before it runs: its agent and the model it routes
+    to, its chat (reserved, the agent's latest pointer moved to it) and its
+    effort. ``(plan, cfg, prompt_spec)``: the plan, the child's Config and its
+    agent prompt for that model, not yet expanded; or the failure of an agent
+    that does not load or a model that does not route, which starts nothing
+    and leaves no chat behind."""
+    from .. import run_assembly
 
     assembly = parent_context.subagent_assembly or SubagentAssembly()
     prompt = _task_text(item)
@@ -476,23 +501,261 @@ async def _run_one_task_async(
         # The tool call's reasoning wins, as its model does.
         cfg = replace(cfg, reasoning_effort=reasoning)
     effort_from = "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning)
-    depth = parent_context.task_depth + 1
+    plan = ChildPlan(idx=idx, total=total, depth=parent_context.task_depth + 1, prompt=prompt, agent_id=agent,
+                     parent_session=str(parent_cfg.session_file), reasoning=reasoning,
+                     model_from=model_from, effort_from=effort_from)
+    return plan, cfg, prompt_spec
+
+
+class ParentLink(Protocol):
+    """What a subagent's run (`run_child`) asks of the tree it runs in: its
+    node there, its seat, its inbox and pause, the results of the tasks it
+    started, its gate slot, and where its start and end are told.
+    `LocalParent` is the tree in this process."""
+
+    # Its node's handle in the task tree (`t1.2`); None for a run that is no node.
+    handle: str | None
+    # Its seat on the bus (`js.board`); None for none.
+    seat: Any
+
+    def held(self, tree_max: int) -> tuple[int, int]:
+        """How many subagents its tree holds and the tree's cap (0 for none);
+        ``tree_max`` is the cap of a run outside any tree."""
+
+    def started(self, launch: dict[str, Any], chat: Any, context: ToolContext) -> output.OutputEvent:
+        """Tell its start: its node takes its model, window, messages and
+        context from here, and the subagent_start event is emitted; that event."""
+
+    def ended(self, fields: dict[str, Any]) -> output.OutputEvent:
+        """Tell its end: emit the subagent_end event of ``fields``; that event."""
+
+    async def hold(self) -> None:
+        """Wait here while it is paused."""
+
+    @property
+    def steer(self) -> Any:
+        """Its tool-boundary read (`task_jobs.Worker.steer`); None with no node."""
+
+    def take_inbox(self, *, last: bool = False) -> dict | None:
+        """What was sent to it since its last read, as one user message."""
+
+    def notes(self, max_bytes: int) -> list[str]:
+        """The completion notes of its background tasks, as the main agent gets them."""
+
+    def waited_on(self) -> bool:
+        """Whether it waits on a task it cut short or an observer of its own (`_waited_on`)."""
+
+    def unread(self) -> bool:
+        """Whether a task it started has a result it has not had."""
+
+    def lend_slot(self) -> Any:
+        """An async context in which its gate slot is lent (`subagent_gate.lend_slot`)."""
+
+    def observe(self, chat: Any, turn_kwargs: dict) -> None:
+        """Start the observer on its finished chat (`js.observer`)."""
+
+
+class LocalParent:
+    """`ParentLink` to the task tree of this process: its node is the
+    `task_jobs.Worker` the run claimed (None for a run that is no node)."""
+
+    def __init__(self, worker: task_jobs.Worker | None) -> None:
+        self._worker = worker
+        self.handle = worker.handle if worker is not None else None
+        self.seat = worker.seat if worker is not None else None
+        # The task owner of the run's own context: the jobs its turns start.
+        self._owner = ""
+
+    def held(self, tree_max: int) -> tuple[int, int]:
+        return subagent_budget.held(self._worker, tree_max)
+
+    def started(self, launch: dict[str, Any], chat: Any, context: ToolContext) -> output.OutputEvent:
+        worker = self._worker
+        if worker is not None:
+            worker.agent = launch["agent"]
+            worker.model, worker.effort = launch["route"], launch["effort"]
+            worker.window = launch["window"]
+            worker.messages = chat.messages
+            worker.context = context
+            context.task_worker = worker
+            worker.track_usage(session_key(Path(chat.cfg.session_file), context))
+            if Path(chat.cfg.session_file) != Path(os.devnull):
+                worker.session_file = Path(chat.cfg.session_file)
+        self._owner = context.task_owner
+        start = output.event("subagent_start", **launch)
+        output.emit(start)
+        return start
+
+    def ended(self, fields: dict[str, Any]) -> output.OutputEvent:
+        end = output.event("subagent_end", **fields)
+        output.emit(end)
+        return end
+
+    async def hold(self) -> None:
+        if self._worker is not None:
+            await self._worker.hold()
+
+    @property
+    def steer(self) -> Any:
+        return self._worker.steer if self._worker is not None else None
+
+    def take_inbox(self, *, last: bool = False) -> dict | None:
+        return self._worker.take_inbox(last=last) if self._worker is not None else None
+
+    def notes(self, max_bytes: int) -> list[str]:
+        return task_jobs.completion_notes(self._owner, max_bytes)
+
+    def waited_on(self) -> bool:
+        return _waited_on(self._owner)
+
+    def unread(self) -> bool:
+        return task_jobs.unread(self._owner)
+
+    def lend_slot(self) -> Any:
+        return subagent_gate.lend_slot()
+
+    def observe(self, chat: Any, turn_kwargs: dict) -> None:
+        if self._worker is not None:
+            observer.observe(self.seat, self._worker.job.owner, chat, turn_kwargs)
+
+
+class WindowLink(Protocol):
+    """Where a subagent's run (`run_child`) is shown: the REPL window it
+    streams into, once `open` has given it one. `LocalWindow` is a window
+    of this process's screen."""
+
+    def open(self, launch: dict[str, Any]) -> int | None:
+        """Open its window for the subagent_start fields ``launch``: its
+        number, 0 when none was free, None where there are no windows."""
+
+    @property
+    def shown(self) -> bool:
+        """Whether `open` gave it a window; the calls below need one."""
+
+    @property
+    def steer(self) -> Any:
+        """The lines typed in its window, read at its tool boundaries; None with no window."""
+
+    def writing(self) -> Any:
+        """A context in which its prints land in its window (none with no window)."""
+
+    def telemetry(self, debug_log: Any) -> Any:
+        """The telemetry whose events its window draws."""
+
+    def running(self, context: ToolContext, prompt: str) -> None:
+        """Its turn on ``context`` has started on ``prompt``."""
+
+    def notice(self, telemetry: Any, event: output.OutputEvent) -> None:
+        """Draw its start or end line."""
+
+    def finished(self, resume: Any, outcome: str, *, chat: Any) -> None:
+        """Its run is over: a line typed in its window then runs ``resume``."""
+
+
+class LocalWindow:
+    """`WindowLink` to a `subagent_windows.SubagentWindow`, as ``opener``
+    (`window_opener`) gives it; None for no windows."""
+
+    def __init__(self, opener: Any) -> None:
+        self._opener = opener
+        self._window: Any = None
+
+    def open(self, launch: dict[str, Any]) -> int | None:
+        if self._opener is None:
+            return None
+        self._window = self._opener(launch)
+        return self._window.number if self._window is not None else 0
+
+    @property
+    def shown(self) -> bool:
+        return self._window is not None
+
+    @property
+    def steer(self) -> Any:
+        return self._window.steer if self._window is not None else None
+
+    def writing(self) -> Any:
+        return self._window.writing() if self._window is not None else nullcontext()
+
+    def telemetry(self, debug_log: Any) -> Any:
+        return self._window.telemetry(debug_log)
+
+    def running(self, context: ToolContext, prompt: str) -> None:
+        self._window.running(context, prompt)
+
+    def notice(self, telemetry: Any, event: output.OutputEvent) -> None:
+        self._window.notice(telemetry, event)
+
+    def finished(self, resume: Any, outcome: str, *, chat: Any) -> None:
+        self._window.finished(resume, outcome, chat=chat)
+
+
+async def _run_one_task_async(
+    idx: int,
+    total: int,
+    item: Any,
+    parent_context: ToolContext,
+    parent_cfg: Any,
+    full_registry: Any,
+    agent_id: str,
+    global_session_id: str | None,
+    model: str = "",
+    reasoning: str = "",
+    *,
+    model_route: ModelRoute | None = None,
+) -> str | task_jobs.WorkerFailure:
+    """Run one subagent of a task call in this process: settled
+    (`plan_child`), then run on its node of the task tree and in a window of
+    this screen (`run_child`)."""
+    planned = plan_child(idx, total, item, parent_context, parent_cfg, agent_id, global_session_id, model,
+                         reasoning, model_route=model_route)
+    if isinstance(planned, task_jobs.WorkerFailure):
+        return planned
+    plan, cfg, prompt_spec = planned
     # Its node in the task tree, which the budget counts on.
-    job_worker = task_jobs.claim_worker()
+    parent = LocalParent(task_jobs.claim_worker())
+    return await run_child(plan, cfg, prompt_spec, parent_context, full_registry, parent,
+                           LocalWindow(window_opener.get()))
+
+
+async def run_child(
+    plan: ChildPlan,
+    cfg: Any,
+    prompt_spec: Any,
+    parent_context: ToolContext,
+    full_registry: Any,
+    parent: ParentLink,
+    window: WindowLink,
+) -> str | task_jobs.WorkerFailure:
+    """Run the subagent ``plan`` settled, on its Config ``cfg`` and agent
+    prompt ``prompt_spec`` (`plan_child`), with tools selected from
+    ``full_registry``: hold its chat, run its turns and the ones what is sent
+    to it starts, and give its result. ``parent`` is its place in the task
+    tree, ``window`` where it is shown."""
+    from .. import agent_messages, run_assembly
+    from ..conversation import Conversation
+    from ..runtime import Telemetry
+
+    assembly = parent_context.subagent_assembly or SubagentAssembly()
+    idx, total, prompt, agent, reasoning = plan.idx, plan.total, plan.prompt, plan.agent_id, plan.reasoning
     with worker_session(Path(cfg.session_file)):
         prompt_spec = run_assembly.expand(prompt_spec, cfg)
 
         registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
                                         tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents)
-        if depth >= _depth_cap(parent_context):
+        if plan.depth >= _depth_cap(parent_context):
             registry = _without_fan_out(registry)
-        seat = job_worker.seat if job_worker is not None else None
+        seat = parent.seat
         if seat is not None:
             registry = bus_tools.with_board_tools(registry)
+        # How full its tree is: on its place note, its chat's first record
+        # and its start event.
+        tree_started, tree_max = parent.held(subagent_budget.tree_cap(parent_context))
         # Its system prompt opens with where it stands, so the agent's own
         # prompt stays the last word on its delivery and the task stays the
         # user message as given. Siblings of one call get the same note.
-        note = _place_note(total, parent_context, job_worker, _starts_subagents(registry), seat is not None)
+        note = _place_note(total, parent_context, (tree_started, tree_max), _starts_subagents(registry),
+                           seat is not None)
         prompt_spec = replace(prompt_spec, system=f"{note}\n\n{prompt_spec.system}")
         system = prompt_spec.system
         sampling = login_defaults.sampling(cfg)
@@ -501,18 +764,17 @@ async def _run_one_task_async(
         child_context.config = cfg
         child_context.seat = seat
 
-        child_context.usage_chain = (session_key(Path(parent_cfg.session_file), parent_context),
+        child_context.usage_chain = (session_key(Path(plan.parent_session), parent_context),
                                      *parent_context.usage_chain)
         child_context.net_label = f"Subagent {idx}"
         # Why it runs as it does, on its chat's first record and its start event.
-        tree_started, tree_max = subagent_budget.held(job_worker, subagent_budget.tree_cap(parent_context))
-        why = {"depth": depth, "model_from": model_from, "effort_from": effort_from,
+        why = {"depth": plan.depth, "model_from": plan.model_from, "effort_from": plan.effort_from,
                "tree_started": tree_started, "tree_max": tree_max}
         if Path(cfg.session_file) != Path(os.devnull):
             # Its handle, so a resumed parent finds this run among its tasks (`task_records`).
             record_session_start(cfg.session_file, cwd=child_context.cwd, agent=agent, model=cfg.model,
-                                 provider=cfg.provider_id, mode="subagent", parent=parent_cfg.session_file,
-                                 job_id=job_worker.handle if job_worker is not None else None,
+                                 provider=cfg.provider_id, mode="subagent", parent=plan.parent_session,
+                                 job_id=parent.handle,
                                  subagent={**why, "parent_agent": parent_context.agent_id,
                                            "effort": _sent_effort(cfg, reasoning)})
             system = kept_system_prompt(Path(cfg.session_file), system, prompt_spec.source)
@@ -522,37 +784,24 @@ async def _run_one_task_async(
         parent_hooks = parent_context.tool_call_hooks
         parent_approval = parent_context.tool_approval
         launch = _launch_fields(idx, total, agent, cfg, registry, prompt, why, reasoning)
-        if job_worker is not None:
+        if parent.handle is not None:
             # Its node in the tree: what a poll of its handle shows, where a
             # sent message goes, and where the tasks its turns start hang.
-            launch["handle"] = job_worker.handle
-        opener = window_opener.get()
-        window = opener(launch) if opener is not None else None
+            launch["handle"] = parent.handle
         # The window it shows in: None with no windows, 0 when none was free.
-        launch["window"] = None if opener is None else (window.number if window is not None else 0)
+        launch["window"] = window.open(launch)
         # The first of a fan-out to find no window free says why; the rest of
         # it say nothing of a window.
         fan_out = _LAUNCH.get().fan_out
         launch["no_window_reason"] = launch["window"] == 0 and not (fan_out and fan_out.told_no_window)
         if launch["no_window_reason"] and fan_out is not None:
             fan_out.told_no_window = True
-        if job_worker is not None:
-            job_worker.agent = agent
-            job_worker.model, job_worker.effort = launch["route"], launch["effort"]
-            job_worker.window = launch["window"]
-            job_worker.messages = chat.messages
-            job_worker.context = child_context
-            child_context.task_worker = job_worker
-            job_worker.track_usage(session_key(Path(cfg.session_file), child_context))
-            if Path(cfg.session_file) != Path(os.devnull):
-                job_worker.session_file = Path(cfg.session_file)
-        start = output.event("subagent_start", **launch)
-        output.emit(start)
+        start = parent.started(launch, chat, child_context)
         if seat is not None:
             board.opening(seat, prompt, launch["route"], launch["effort"])
             board_watch.watch(seat, child_context)
             board.first_worker(seat)
-        if window is not None:
+        if window.shown:
             # Its window shows what it streams, as window 1 shows a REPL turn.
             telemetry = chat.telemetry = window.telemetry(cfg.debug_log)
             window.running(child_context, prompt)
@@ -563,23 +812,23 @@ async def _run_one_task_async(
         answered: list[str] = []
         outcome = "error"
         error: str | None = None
-        shown = window is not None or not assembly.suppress_output
+        shown = window.shown or not assembly.suppress_output
         if not shown:
             # Shown nowhere: its kernel cells are not drawn, as its answers
             # and tool calls are not.
             telemetry.sink = _Unshown(output.sink_of(telemetry))
         turn_kwargs = {
-            "trace_override": None if window is not None else False,
+            "trace_override": None if window.shown else False,
             "suppress_output": not shown,
             "sampling": sampling,
             "event_hooks": None if parent_hooks is None else RefusableOnly(parent_hooks),
             "approve": parent_approval,
         }
-        owner = child_context.task_owner
+        in_tree = parent.handle is not None
 
         def finished() -> list[str]:
             # Its background tasks' results, as the main agent gets them.
-            return task_jobs.completion_notes(owner, int(child_context.max_tool_result_bytes or 0))
+            return parent.notes(int(child_context.max_tool_result_bytes or 0))
 
         def board_steer() -> dict | None:
             if pickups is not None:
@@ -588,10 +837,7 @@ async def _run_one_task_async(
 
         pickups = (board.Pickups(seat, chat.messages, registry.public_aliases.get(
             discovery.DISCOVERY_TOOL_NAME, discovery.DISCOVERY_TOOL_NAME)) if seat is not None else None)
-        steers = [steer for steer in (window.steer if window is not None else None,
-                                      job_worker.steer if job_worker is not None else None,
-                                      board_steer)
-                  if steer is not None]
+        steers = [steer for steer in (window.steer, parent.steer, board_steer) if steer is not None]
         if steers:
             turn_kwargs["steer"] = _joined_steer(steers)
         if reasoning:
@@ -599,9 +845,9 @@ async def _run_one_task_async(
             # tool call's reasoning is told to the turn so it is what is sent.
             turn_kwargs["reasoning_effort_override"] = reasoning
         try:
-            with _running_turn(), window.writing() if window is not None else nullcontext():
-                if job_worker is not None:
-                    await job_worker.hold()
+            with _running_turn(), window.writing():
+                if in_tree:
+                    await parent.hold()
                 await agent_messages.initialize(cfg, prompt_spec, chat.messages, telemetry, tool_registry=registry,
                                                 tool_context=child_context, checkpoint=chat.save, **turn_kwargs)
                 await chat.turn({"role": "user", "content": prompt}, call_stats=call_stats, **turn_kwargs)
@@ -611,15 +857,15 @@ async def _run_one_task_async(
                 # waits for it, or for a message, with no model call.
                 # It waits, too, for the observers still reading the workers
                 # it started (`js.observer`): a flag is a turn of its own.
-                while job_worker is not None:
-                    await job_worker.hold()
+                while in_tree:
+                    await parent.hold()
                     notes = finished()
-                    if not notes and not board.wake_due(seat) and _waited_on(owner):
-                        async with subagent_gate.lend_slot():
-                            while _waited_on(owner) and not task_jobs.unread(owner) and not board.wake_due(seat):
+                    if not notes and not board.wake_due(seat) and parent.waited_on():
+                        async with parent.lend_slot():
+                            while parent.waited_on() and not parent.unread() and not board.wake_due(seat):
                                 await asyncio.sleep(swarm.POLL_S)
                         continue
-                    sent = job_worker.take_inbox(last=not notes)
+                    sent = parent.take_inbox(last=not notes)
                     if sent is None and not notes:
                         break
                     parts = ([sent["content"]] if sent is not None else []) + notes
@@ -635,14 +881,13 @@ async def _run_one_task_async(
             outcome = "cancelled"
             raise
         finally:
-            end = output.event(
-                "subagent_end", **launch, outcome=outcome, elapsed_s=time.monotonic() - started,
-                prompt_tokens=sum(int(stat.get("prompt_tokens") or 0) for stat in call_stats),
-                output_tokens=sum(int(stat.get("output_tokens") or 0) for stat in call_stats),
-                calls=len(call_stats))
-            output.emit(end)
+            end = parent.ended({
+                **launch, "outcome": outcome, "elapsed_s": time.monotonic() - started,
+                "prompt_tokens": sum(int(stat.get("prompt_tokens") or 0) for stat in call_stats),
+                "output_tokens": sum(int(stat.get("output_tokens") or 0) for stat in call_stats),
+                "calls": len(call_stats)})
             close_child_tools(child_context)
-            if window is not None:
+            if window.shown:
                 window.notice(telemetry, end)
 
                 async def resume(text: str) -> None:
@@ -658,9 +903,9 @@ async def _run_one_task_async(
                 # runs as its own job, after this one has returned.
                 window.finished(resume, outcome, chat=chat)
 
-    if outcome == "ok" and error is None and job_worker is not None and observer.wanted(cfg, agent.removeprefix(NAMESPACE + paths.AGENT_SEP)):
+    if outcome == "ok" and error is None and in_tree and observer.wanted(cfg, agent.removeprefix(NAMESPACE + paths.AGENT_SEP)):
         # Its chat is let go: the observer reads it in the background.
-        observer.observe(seat, job_worker.job.owner, chat, turn_kwargs)
+        parent.observe(chat, turn_kwargs)
     earlier = [answer for answer in answered if answer]
     # Its result ends with a digest of what js posted for it, its last changes included.
     board_watch.unwatch(seat)
@@ -921,7 +1166,7 @@ def _prepare_fan_out(
     worker = _run_one_task_async if assembly.worker is None else assembly.worker
     # With no chat to file it under, the run is a chat of its own, kind `task`.
     parent_cfg = context.config or config_factory(save_session=True, chat_kind="task")
-    # The roots the child loads from (`_run_one_task_async`); a config that
+    # The roots the child loads from (`plan_child`); a config that
     # names none searches the home's.
     roots = (P.config_roots(parent_cfg) if getattr(parent_cfg, "prompt_roots", None)
              or getattr(parent_cfg, "prompts_dir", None) else None)
