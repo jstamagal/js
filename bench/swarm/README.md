@@ -33,3 +33,38 @@ The gap is the number a swarm feels: the model is done and the agent is
 waiting on js. The tools are cheap on purpose, so it is nearly all harness.
 Results for the changes this bench was built for are in
 `docs/swarm-performance.md`.
+
+## REPL lag
+
+`repl_lag.py` times what a typist feels in the REPL while subagents stream:
+keystroke to echo. For each N it starts `fake_llm.py --fan-out N` and a real
+`js` REPL in a pty (120x40, a fresh home), types one line so the main agent
+starts N `reader` workers with one `task` call, waits until every worker has
+sent its first request, then types a letter every 100 ms for 20 s without
+pressing Enter and times each until it is drawn back. Each worker streams four
+400-token markdown replies at 80 tok/s, each ending in a tool call (read,
+fs_search), then a 400-token answer, so all N are still running when the
+typing ends (the run says so when they are not). N = 0 is the idle REPL.
+
+```
+uv run python bench/swarm/repl_lag.py                     # N = 0, 8, 16
+uv run python bench/swarm/repl_lag.py --fan-out 16 --json
+uv run python bench/swarm/repl_lag.py --js-root ~/js/.wt/<branch>   # another checkout's js
+```
+
+Baseline, subagents in-process (`c6af3cdb`, before `SUBAGENT_PROCESS`), on
+yoda (Ryzen 9 9950X, 32 threads), 200 keystrokes per row, two runs on a quiet
+machine (1-minute load under 2.2):
+
+| N | p50 ms | p95 ms | max ms |
+|---|---|---|---|
+| 0 | 3.8 / 4.1 | 4.7 / 5.0 | 37.7 / 37.3 |
+| 8 | 5.2 / 5.5 | 9.0 / 14.1 | 459.4 / 462.1 |
+| 16 | 5.7 / 5.8 | 68.4 / 59.6 | 701.9 / 813.2 |
+
+The middle stays low; the tail grows with N: with 16 workers about one
+keystroke in twenty waits 60-70 ms and the worst waits most of a second.
+Under other load it is far worse and noisier: at load 10-36 (another agent's
+test run) the same bench gave N = 16 p95 96-1249 ms and max 0.9-9.6 s, and
+even N = 0 p95 14-34 ms. Compare runs only at a similar load (the `load`
+column).

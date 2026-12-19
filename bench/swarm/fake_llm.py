@@ -13,9 +13,15 @@ A swarm agent's first turn ends by broadcasting one `send`; a turn that starts
 from bus messages only replies, so a swarm settles instead of waking itself
 forever.
 
+With ``--fan-out N`` it drives a REPL's subagents instead (``repl_lag.py``):
+a main-agent request that offers the `task` tool is answered, once per
+conversation, with one `task` call of N tasks for ``--fan-out-agent``; every
+request of those workers streams a long markdown reply of ``--reply-tokens``
+tokens, ending in a tool call for the first ``--steps`` rounds.
+
 Each request is logged to ``--log`` as one JSON line: when it arrived, when
 its stream ended, and the agent's previous stream end, so ``run.py`` can tell
-model time from harness time.
+model time from harness time. ``--arrivals`` logs each one as it arrives too.
 """
 
 from __future__ import annotations
@@ -29,6 +35,14 @@ import time
 
 WORDS = ("the quick brown fox jumps over a lazy dog while seven agents "
          "argue about tabs and spaces in a terminal ").split()
+# A fan-out worker's reply: markdown, so a subagent window parses and draws
+# what a real one does (headings, lists, emphasis, code).
+MARKDOWN = ("## Findings\n\nThe **quick** brown fox reads `fake_llm.py` while seven agents argue about "
+            "tabs and spaces.\n\n- the *first* point, with `inline code` in it\n- a second point that runs "
+            "on long enough to wrap in a narrow window\n- a third\n\n```python\ndef jump(fox, dog):\n"
+            "    return fox.over(dog)\n```\n\n").split(" ")
+# In every task prompt of a fan-out, so a worker's requests are told from the main agent's.
+WORKER_MARK = "lag-bench worker"
 
 
 class Script:
@@ -38,7 +52,10 @@ class Script:
         self.delay = 1.0 / args.tokens_per_second if args.tokens_per_second > 0 else 0.0
         self.chunk = max(1, args.tokens_per_chunk)
         self.read_path = args.read_path
+        self.fan_out = args.fan_out
+        self.fan_out_agent = args.fan_out_agent
         self.log = open(args.log, "a", encoding="utf-8") if args.log else None  # noqa: SIM115
+        self.arrivals = open(args.arrivals, "a", encoding="utf-8") if args.arrivals else None  # noqa: SIM115
         self.last_end: dict[str, float] = {}
         self.count = 0
 
@@ -46,6 +63,8 @@ class Script:
         """(text, tool call or None) for this request."""
         messages = body.get("messages") or []
         tools = {t.get("function", {}).get("name") for t in body.get("tools") or []}
+        if self.fan_out:
+            return self.fan_out_plan(messages, tools)
         rounds = sum(1 for m in messages if m.get("role") == "assistant" and m.get("tool_calls"))
         users = [m for m in messages if m.get("role") == "user"]
         woke = len(users) > 1
@@ -74,6 +93,28 @@ class Script:
 
     def text(self) -> str:
         return " ".join(WORDS[i % len(WORDS)] for i in range(self.reply_tokens))
+
+    def fan_out_plan(self, messages: list[dict], tools: set) -> tuple[str, dict | None]:
+        """--fan-out: the main agent starts N workers once; each worker streams
+        long replies through ``--steps`` tool rounds."""
+        rounds = sum(1 for m in messages if m.get("role") == "assistant" and m.get("tool_calls"))
+        if not any(WORKER_MARK in _content(m) for m in messages if m.get("role") == "user"):
+            called = any(c.get("function", {}).get("name") == "task"
+                         for m in messages if m.get("role") == "assistant" for c in m.get("tool_calls") or [])
+            if "task" in tools and not called:
+                tasks = [f"{WORKER_MARK} {i + 1:02d} of {self.fan_out}: read the bench files and report."
+                         for i in range(self.fan_out)]
+                return "", {"name": "task", "arguments": {"agent_id": self.fan_out_agent, "tasks": tasks}}
+            woke = sum(1 for m in messages if m.get("role") == "user") > 1
+            return "The workers are done." if woke else "Started the workers.", None
+        text = " ".join(MARKDOWN[i % len(MARKDOWN)] for i in range(self.reply_tokens))
+        order = [(name, args) for name, args in (
+            ("read", {"file_path": self.read_path}),
+            ("fs_search", {"pattern": "def ", "path": os.path.dirname(self.read_path), "head_limit": 20}),
+            ("shell", {"command": "echo hello"})) if name in tools]
+        if rounds < self.steps and order:
+            return text, dict(zip(("name", "arguments"), order[rounds % len(order)], strict=True))
+        return text, None
 
 
 def _sse(obj: dict) -> bytes:
@@ -137,6 +178,10 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, sc
                 await writer.drain()
                 continue
             body = json.loads(raw or b"{}")
+            if script.arrivals is not None:
+                script.arrivals.write(json.dumps({"agent": headers.get("x-bench-agent") or _agent_of(body),
+                                                  "arrived": arrived}) + "\n")
+                script.arrivals.flush()
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                          b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
             await _stream(writer, script, body)
@@ -155,14 +200,18 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, sc
         writer.close()
 
 
+def _content(message: dict) -> str:
+    content = message.get("content")
+    if isinstance(content, list):
+        content = " ".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+    return str(content or "")
+
+
 def _agent_of(body: dict) -> str:
     """Which agent sent this: the first user message is its opener, unique per agent."""
     for m in body.get("messages") or []:
         if m.get("role") == "user":
-            content = m.get("content")
-            if isinstance(content, list):
-                content = " ".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
-            return str(content)[:80]
+            return _content(m)[:80]
     return "?"
 
 
@@ -175,6 +224,10 @@ async def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--steps", type=int, default=3)
     ap.add_argument("--read-path", default=os.path.abspath(__file__))
     ap.add_argument("--log", default="")
+    ap.add_argument("--arrivals", default="", help="also log each request as it arrives, before it streams")
+    ap.add_argument("--fan-out", type=int, default=0,
+                    help="main-agent requests offering `task` start this many workers (repl_lag.py)")
+    ap.add_argument("--fan-out-agent", default="reader", help="the agent_id of the fan-out's workers")
     args = ap.parse_args(argv)
     script = Script(args)
     server = await asyncio.start_server(lambda r, w: _handle(r, w, script), "127.0.0.1", args.port, backlog=1024)
