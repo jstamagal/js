@@ -57,26 +57,13 @@ sync:
 shell:
     uv run {{ extras }} bash
 
-# set js up on this box with one command; a rerun asks only about what is
-# still missing. `js` on PATH is a launcher in ~/.local/bin that brings this
-# checkout's venv in line with uv.lock on every start (`uv sync --inexact`, a
-# few ms when nothing changed) and runs the venv's js: one venv, the project's,
-# so a dependency added to the project is there the next time js starts. The
-# launcher execs .venv/bin/js rather than `uv run js` because uv run puts
-# .venv/bin first on PATH and sets VIRTUAL_ENV, and every shell command the
-# model runs would inherit them. Also: the wiki symlink, js's pinned CLI
-# binaries in tools/bin and the Chromium build, the PATH block in ~/.zshrc and
-# ~/.bashrc, then the questions (`python -m js.install`): each key js uses that
-# is set neither in the environment nor in ~/.js/.env, and a default model when
-# the configured one has no provider to run on.
+# Freeze HEAD before publishing it. Venv scripts embed their absolute path,
+# so build in place and only move the current symlink.
 #   just install   then   js -p "hi"   from anywhere
 # set js up on this box: launcher, binaries, missing keys and default model.
 install:
     #!/usr/bin/env bash
     set -euo pipefail
-    # refuse to install from a linked worktree: the launcher and the wiki
-    # symlink would point at a tree that vanishes when the worktree is cleaned
-    # up, leaving `js` and `wiki` broken everywhere.
     if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
         echo "!! this is a linked git worktree — run 'just install' from the main checkout:" >&2
         echo "!!   $(dirname "$(git rev-parse --git-common-dir)")" >&2
@@ -91,27 +78,67 @@ install:
         esac
     fi
     repo="$(pwd -P)"
-    bin="$HOME/.local/bin"
-    launcher="$bin/js"
+    root="$(realpath -m "${JS_RELEASE_ROOT:-$HOME/.local/share/js}")"
+    launcher="${JS_LAUNCHER:-$HOME/.local/bin/js}"
+    bin="$(dirname "$launcher")"
     wiki="$bin/wiki"
     marker="# js launcher written by just install"
     if [ -e "$wiki" ] || [ -L "$wiki" ]; then
-        if [ ! -L "$wiki" ] || [ "$(readlink "$wiki")" != "$repo/tools/wiki" ]; then
-            echo "!! $wiki is not this checkout's wiki symlink — remove it and rerun" >&2
-            exit 1
-        fi
+        case "$(readlink "$wiki" || true)" in
+            "$repo/tools/wiki"|"$root/current/tools/wiki") ;;
+            *) echo "!! $wiki is not this checkout's wiki symlink — remove it and rerun" >&2; exit 1 ;;
+        esac
     fi
-    # large wheels over a flaky link: retry the transfer before giving up.
-    UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}" uv sync --no-dev --inexact {{ extras }}
-    # the session picker and catalog and the terminal engine (rust/): js runs
-    # the release binaries.
-    just rust-build
+    mkdir -p "$root/releases" "$bin"
+    exec 9<"$root/releases"
+    flock 9
+    commit="$(git rev-parse HEAD)"
+    release="$root/releases/$(git rev-parse --short "$commit")"
+    switch() {
+        ln -sfn "$release" "$root/.current.$$"
+        mv -Tf "$root/.current.$$" "$root/current"
+        "$release/.venv/bin/python" "$release/scripts/prune-releases.py" "$root"
+    }
+    if [ -f "$release/.complete" ] && [ -x "$launcher" ] && grep -qF "$root/current" "$launcher"; then
+        switch
+        exit 0
+    fi
+    if [ ! -f "$release/.complete" ]; then
+        if [ -d "$release" ]; then trash-put "$release"; fi
+        mkdir "$release"
+        git archive "$commit" | tar -x -C "$release"
+        (
+            cd "$release"
+            unset UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR
+            UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}" uv sync --no-dev --inexact {{ extras }}
+            rust=rust/target/release
+            if [ -x "$repo/$rust/js-term" ] && [ -x "$repo/$rust/js-sessions" ] &&
+                git -C "$repo" diff --quiet "$commit" -- rust &&
+                [ -z "$(git -C "$repo" ls-files --others --exclude-standard -- rust)" ]; then
+                mkdir -p "$rust"
+                cp "$repo/$rust/"{js-term,js-sessions} "$rust/"
+            else
+                just rust-build
+            fi
+            # Reuse cached downloads; the installer verifies their pinned hashes.
+            if [ -d "$repo/tools/bin/.archives" ]; then
+                mkdir -p tools/bin
+                cp -R "$repo/tools/bin/.archives" tools/bin/
+            fi
+            if ! just install-tool-binaries; then
+                [ "{{ termux }}" = true ] || exit 1
+            fi
+            just install-browser
+            .venv/bin/js --help >/dev/null
+            .venv/bin/python -m js.install
+            touch .complete
+        )
+    fi
     # the uv tool install this recipe used to make; its shim sits where the
     # launcher goes.
-    if uv tool list 2>/dev/null | grep -q '^js '; then
+    if [ -z "${JS_LAUNCHER:-}" ] && uv tool list 2>/dev/null | grep -q '^js '; then
         uv tool uninstall js
     fi
-    mkdir -p "$bin"
     if [ -e "$launcher" ] && ! grep -qF "$marker" "$launcher" 2>/dev/null; then
         echo "!! $launcher is not a js launcher — remove it and rerun" >&2
         exit 1
@@ -120,26 +147,18 @@ install:
     cat > "$tmp" <<EOF
     #!/bin/sh
     $marker in $repo.
-    # Brings the checkout's venv in line with uv.lock, then runs its js.
-    # uv is looked up on PATH on every start.
-    if ! command -v uv >/dev/null 2>&1; then
-        echo "js launcher: uv not found on PATH" >&2
-        exit 1
-    fi
-    uv sync --quiet --no-dev --inexact --project "$repo" {{ extras }} ||
-        echo "js launcher: uv sync failed; starting the venv as it stands" >&2
-    exec "$repo/.venv/bin/js" "\$@"
+    release=\$(realpath "$root/current") || exit 1
+    exec "\$release/.venv/bin/js" "\$@"
     EOF
     chmod 755 "$tmp"
+    switch
     mv -f "$tmp" "$launcher"
-    ln -sf "$repo/tools/wiki" "$wiki"
-    ln -sf "$repo/tools/jswarm" "$bin/jswarm"
-    # Termux has no verified obscura release: there the installer
-    # names what it could not provide and the install goes on.
-    if ! just install-tool-binaries; then
-        [ "{{ termux }}" = true ] || exit 1
+    ln -sf "$root/current/tools/wiki" "$wiki"
+    ln -sf "$root/current/tools/jswarm" "$bin/jswarm"
+    if [ -n "${JS_LAUNCHER:-}" ]; then
+        "$launcher" --help >/dev/null
+        exit 0
     fi
-    just install-browser
     # put the managed binaries on the operator's PATH too. js itself resolves
     # them by absolute path, but fd/bat/fzf are downloaded for a human and for
     # other agents to call by name, and hunting for them is the whole problem.
@@ -152,6 +171,7 @@ install:
     for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
         [ -f "$rc" ] || continue
         if grep -q '# js tools PATH block begin' "$rc"; then
+            sed -i "/# js tools PATH block begin/,/# js tools PATH block end/s|$repo/tools/bin|$root/current/tools/bin|" "$rc"
             if ! grep -q 'COLORTERM=truecolor' "$rc"; then
                 sed -i '/# js tools PATH block end/i export COLORTERM=truecolor' "$rc"
                 echo "added COLORTERM=truecolor to the js block in $rc"
@@ -166,7 +186,7 @@ install:
         {
             echo ''
             echo '# js tools PATH block begin'
-            echo "export PATH=\"$repo/tools/bin:\$PATH\""
+            echo "export PATH=\"$root/current/tools/bin:\$PATH\""
             [ -z "$bin_line" ] || echo "$bin_line"
             echo 'export COLORTERM=truecolor'
             echo '# js tools PATH block end'
@@ -177,16 +197,15 @@ install:
     # the js PATH resolves.
     "$launcher" --help > /dev/null
     if [ -n "$bin_line" ]; then
-        echo "ok: $launcher runs $repo/.venv/bin/js; open a new shell to put $bin on PATH"
+        echo "ok: $launcher runs $release/.venv/bin/js; open a new shell to put $bin on PATH"
     else
         shim="$(command -v js || true)"
         if [ "$shim" != "$launcher" ]; then
             echo "!! js on PATH is $shim, not $launcher — remove it or put $bin first on PATH" >&2
             exit 1
         fi
-        echo "ok: $launcher runs $repo/.venv/bin/js"
+        echo "ok: $launcher runs $release/.venv/bin/js"
     fi
-    "$repo/.venv/bin/python" -m js.install
 
 # Install CLI binaries into tools/bin: native pkg tools on Termux, otherwise
 # pinned, checksummed downloads bootstrapped by managed aria2c.
@@ -222,20 +241,20 @@ install-browser:
 uninstall:
     #!/usr/bin/env bash
     set -euo pipefail
-    if grep -qF "# js launcher written by just install" "$HOME/.local/bin/js" 2>/dev/null; then
-        rm -f "$HOME/.local/bin/js"
+    launcher="${JS_LAUNCHER:-$HOME/.local/bin/js}"
+    root="$(realpath -m "${JS_RELEASE_ROOT:-$HOME/.local/share/js}")"
+    if grep -qF "# js launcher written by just install" "$launcher" 2>/dev/null; then
+        rm -f "$launcher"
     fi
-    if uv tool list 2>/dev/null | grep -q '^js '; then
+    if [ -z "${JS_LAUNCHER:-}" ] && uv tool list 2>/dev/null | grep -q '^js '; then
         uv tool uninstall js
     fi
-    wiki="$HOME/.local/bin/wiki"
-    if [ -L "$wiki" ] && [ "$(readlink "$wiki")" = "$(pwd -P)/tools/wiki" ]; then
-        rm -f "$wiki"
-    fi
-    jswarm="$HOME/.local/bin/jswarm"
-    if [ -L "$jswarm" ] && [ "$(readlink "$jswarm")" = "$(pwd -P)/tools/jswarm" ]; then
-        rm -f "$jswarm"
-    fi
+    for tool in wiki jswarm; do
+        link="$(dirname "$launcher")/$tool"
+        case "$(readlink "$link" || true)" in
+            "$(pwd -P)/tools/$tool"|"$root/current/tools/$tool") rm -f "$link" ;;
+        esac
+    done
 
 # ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions and js-term) ──
 # js-term is ptyd's engine, whose Ghostty VT core builds with Zig 0.15.2 only:

@@ -18,17 +18,15 @@ environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
 `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
 `~/.js/etc/auth/.env` at mode 600, Enter skips), and a default model when the configured
 one has no provider to run on: add a provider through the login flow until the
-default model routes. A rerun asks only about what is still missing. Without a terminal
+default model routes. Without a terminal
 it asks nothing and names what is missing.
 
-The `js` on PATH is a launcher: on every start it brings this checkout's venv in
-line with `uv.lock` (`uv sync --no-dev --inexact`, a few milliseconds when nothing
-changed) and runs that venv's js, so a dependency added to the project is there
-the next time js starts. The launcher finds `uv` on PATH each time it runs; with
-no `uv` there it exits 1 (`js launcher: uv not found on PATH`), and when
-`uv sync` fails it says so and starts the venv as it stands. It runs the venv's js directly rather than through
-`uv run`, which would put the venv first on PATH for every shell command the
-model runs. `just uninstall` removes the launcher and the `wiki` and `jswarm` symlinks.
+Use `~/js` for development. The live `js` runs from a frozen release in
+`~/.local/share/js/releases/<short-hash>/`. Commit your change and run
+`just install` in the main checkout to make it live. New launches follow
+`current`; running sessions keep their original release. Reinstalling the same
+commit just switches back to it. `just uninstall` removes the launcher and
+the `wiki` and `jswarm` symlinks.
 
 The install includes the kernel, vision and browser packages. An agent has
 kernel/toolbox when its agent.yaml lists them. Playwright does not publish
