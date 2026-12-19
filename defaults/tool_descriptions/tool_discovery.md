@@ -1,4 +1,3 @@
-<!--if:searched-->
 Search the compact catalog of tools and skills allowed for this agent, load one result by stable id, or call a tool you loaded.
 
 An empty `query` returns a compact index capped at 4 KiB. Search accepts intent
@@ -10,29 +9,7 @@ the same filters with `offset` set to `next_offset` to browse the next page.
 Call `load`
 only with the exact `id` of a result whose `loadable` field is `true`.
 Non-loadable MCP server, server-error, and collision results are status messages;
-read them but do not load them.
-<!--endif-->
-<!--if:listed-->
-Load a tool or skill from this agent's catalog by its id, or call a tool you loaded.
-The catalog is short, so here it is in full: each entry's name, the id that loads
-it, and what it does.
-
-{{CATALOG}}
-
-<!--endif-->
-<!--if:listed_plain-->
-If the task needs a tool or skill this list lacks, a search will not find it: say
-in your answer which one you lack and what for, and do what you can without it.
-
-<!--endif-->
-<!--if:listed_mcp-->
-The tools of these MCP servers are not in the list: {{SERVERS}}.
-A search lists them; `source` set to a server's name searches that server alone.
-If the task needs a tool that neither the list nor those servers have, say in your
-answer which one you lack and what for, and do what you can without it.
-
-<!--endif-->
-Loading a skill returns its `<skill_content>` and
+read them but do not load them. Loading a skill returns its `<skill_content>` and
 activates every allowed tool it declares. A new session starts unloaded; current
 agent policy still limits what can be loaded.
 
@@ -68,7 +45,7 @@ Continue the same search at next_offset from a truncated result.
 
 ### query
 
-Intent or words to search{{EMPTY_QUERY}}.
+Intent or words to search; empty returns a compact index.
 
 ### source
 

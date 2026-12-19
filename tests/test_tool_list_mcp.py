@@ -56,12 +56,6 @@ def surface_for(entries, tmp_path, mcp_host):
 
 
 def ids(raw: str) -> set[str]:
-    """The ids a discovery answer lists. A short catalog is listed in
-    tool_discovery's description, and a search of it that finds nothing
-    answers in one line, which lists none."""
-    if not raw.startswith("{"):
-        assert not raw.startswith("ERROR"), raw
-        return set()
     return {item["id"] for item in json.loads(raw)["results"]}
 
 
@@ -130,8 +124,7 @@ def test_a_lazy_native_tool_brings_discovery_without_the_banned_mcp_tools(tmp_pa
         mcp = host()
         surface = surface_for(["jev", "fetch:lazy", "mcp:ban"], tmp_path, mcp)
         assert discovery.DISCOVERY_TOOL_NAME in surface.by_name
-        assert {item.id for item in surface.catalog()} == {"native:fetch"}
-        assert "native:fetch" in surface.by_name[discovery.DISCOVERY_TOOL_NAME].description
+        assert ids(await surface.discover_async()) == {"native:fetch"}
         assert not ids(await surface.discover_async(kind="mcp"))
         assert not mcp.clients
         await mcp.close()

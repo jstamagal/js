@@ -1,1 +1,0 @@
-The whole catalog is listed in {{DISCOVERY}}'s description; load an entry by its id.

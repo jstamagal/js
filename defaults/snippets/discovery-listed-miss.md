@@ -1,1 +1,0 @@
-No catalog entry matches {{ASKED}}; the whole catalog is listed in {{DISCOVERY}}'s description.

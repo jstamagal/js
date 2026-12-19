@@ -5,7 +5,6 @@ import json
 
 import pytest
 
-from js.toolkit import discovery
 from js.toolkit.core import CatalogEntry
 from js.toolkit.registry import ToolRegistry, TurnToolSurface
 
@@ -38,11 +37,6 @@ def test_source_filter_uses_casefolded_exact_match(tmp_path, monkeypatch, asynch
     else:
         result = surface.discover(source=source)
 
-    if asynchronous and source == "other":
-        # The one entry is listed in tool_discovery's description, so a
-        # search that finds nothing says so in one line.
-        assert result == discovery.listed_answer("", "", source, discovery.DISCOVERY_TOOL_NAME)
-        return
     catalog = json.loads(result)
     assert catalog["total"] == (0 if source == "other" else 1)
     if source != "other":

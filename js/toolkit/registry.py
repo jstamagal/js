@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import difflib
-import json
 import os
 import re
 import threading
@@ -405,11 +404,7 @@ class TurnToolSurface:
         self._offered_skills: set[str] = set()
         # `skill` is read-only, so two of its calls can activate tools at once.
         self._activation_lock = threading.Lock()
-        # tool_discovery as the catalog stands, and the listing its
-        # description was built with (`_discovery_tool`).
-        self._discovery: Tool | None = None
-        self._discovery_listing: discovery.CatalogListing | None = None
-        self._discovery_shape: tuple | None = None
+        self._discovery = discovery.discovery_tool(self)
         # The tool list the chat's first model call sent, by name, and the
         # specs it sent: every later call sends the same bytes, so the
         # provider's cached prefix holds (`request_specs`). `on_publish`
@@ -445,7 +440,7 @@ class TurnToolSurface:
         mcp_tools = (host.tools(self._mcp_loaded | host.eager_names(self._reach), self._reach)
                      if host is not None else ())
         include_discovery = bool(lazy or self._skills or host is not None)
-        natural = eager + loaded + tuple(mcp_tools) + ((self._discovery_tool(),) if include_discovery else ())
+        natural = eager + loaded + tuple(mcp_tools) + ((self._discovery,) if include_discovery else ())
         if not self.operator_add and not self.operator_remove:
             return natural
         kept = [tool for tool in natural if tool.name not in self.operator_remove]
@@ -466,7 +461,7 @@ class TurnToolSurface:
         if (tool := self._lazy.get(f"native:{name}")) is not None:
             return tool
         if name == discovery.DISCOVERY_TOOL_NAME:
-            return self._discovery_tool()
+            return self._discovery
         if self.host is not None and self.host.load(f"mcp:{name}") is not None:
             found = self.host.tools({name})
             if found:
@@ -824,32 +819,6 @@ class TurnToolSurface:
         return tuple(sorted((item for item in (*native, *skills, *mcp) if not self._operator_removed(item.id)),
                             key=lambda item: item.id))
 
-    def catalog_listing(self) -> discovery.CatalogListing | None:
-        """The catalog as tool_discovery's description lists it, or None
-        when it is too long to list (`discovery.catalog_listing`): its
-        entries, and the MCP servers whose tools a search lists."""
-        host = self.mcp_host
-        servers = (tuple(server.name for server in getattr(getattr(host, "config", None), "servers", ())
-                         if self._reach.reaches(server.normalized_name))
-                   if host is not None else ())
-        return discovery.catalog_listing(self.catalog(), servers)
-
-    def _discovery_tool(self) -> Tool:
-        """tool_discovery for the catalog as it stands: built again only
-        when its listing changes, so its description is the same on every
-        model call while the catalog is (a change reaches the model as a
-        new definition, `definitions_note`). The catalog is read again only
-        when what shapes it changed: the operator's change and whether an
-        MCP host is reached."""
-        shape = (self.operator_add, self.operator_lazy, self.operator_remove, self.mcp_host is not None)
-        if self._discovery is None or shape != self._discovery_shape:
-            listing = self.catalog_listing()
-            if self._discovery is None or listing != self._discovery_listing:
-                self._discovery = discovery.discovery_tool(self, listing)
-                self._discovery_listing = listing
-            self._discovery_shape = shape
-        return self._discovery
-
     def _alias_mcp_catalog(self, entries: Iterable[CatalogEntry]) -> tuple[CatalogEntry, ...]:
         return tuple(
             replace(item, name=self.public_name(item.name)) if item.loadable else item
@@ -857,31 +826,6 @@ class TurnToolSurface:
         )
 
     async def discover_async(self, *, query: str = "", kind: str = "", source: str = "", load: str = "", offset: int = 0) -> str:
-        found = await self._discover_async(query=query, kind=kind, source=source, load=load, offset=offset)
-        return self._listed_answer(found, query=query, kind=kind, source=source, load=load)
-
-    def _listed_answer(self, found: str, *, query: str, kind: str, source: str, load: str) -> str:
-        """``found`` as a listed catalog answers it: a search that found
-        nothing, or the index a server-less listing already holds, is one
-        line naming the description; a load or a search that found
-        something is ``found`` as it is."""
-        if str(load).strip() or found.startswith("ERROR"):
-            return found
-        index = not (str(query).strip() or str(kind).strip() or str(source).strip()) and self.mcp_host is None
-        if not index:
-            try:
-                value = json.loads(found)
-            except ValueError:
-                return found
-            if not (isinstance(value, dict) and value.get("results") == [] and not value.get("total")):
-                return found
-        self._discovery_tool()
-        if self._discovery_listing is None:
-            return found
-        return discovery.listed_answer(*(("", "", "") if index else (query, kind, source)),
-                                       self.public_name(discovery.DISCOVERY_TOOL_NAME))
-
-    async def _discover_async(self, *, query: str = "", kind: str = "", source: str = "", load: str = "", offset: int = 0) -> str:
         folded_kind = str(kind).strip().lower()
         folded_source = str(source).strip().casefold()
         if folded_kind and folded_kind not in {"native", "skill", "mcp"}:
