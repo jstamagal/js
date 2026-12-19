@@ -118,7 +118,7 @@ class ReplState:
             **turn_settings.project(self.settings, fallback=active),
             settings=self.settings,
             has_unscoped_api_key=self.has_unscoped_api_key,
-            reasoning_effort=_live_reasoning_effort(self.settings, active.reasoning_effort),
+            reasoning_effort=live_reasoning_effort(self.settings, active.reasoning_effort),
             layer_agent_default=agent_default,
             layer_agent=agent,
             layer_set=dict(self.live_set),
@@ -164,7 +164,7 @@ class ReplState:
         return cfg
 
 
-def _live_reasoning_effort(live_settings: dict, default: str | None) -> str | None:
+def live_reasoning_effort(live_settings: dict, default: str | None) -> str | None:
     """The live EFFORT setting, normalized; ``default`` when it is unset or not a string."""
     raw = _settings.get_dotted(live_settings, ("EFFORT",), None)
     if isinstance(raw, str):

@@ -72,6 +72,31 @@ TURN_RULE
     the ─ line with one blank row above it; none draws nothing. Any other
     value is refused. Nothing is drawn by js -p, --json or a pipe.
 
+STATUS_FORMAT
+    The status bar, written in %-codes, each one piece of what the bar
+    knows, drawn through its own STATUS_ format and shown only when it has
+    a value: %c the clock [HH:MM], in COLOR_STATUS_ACCENT; %n the window
+    number, while more than one window is open; %r the route,
+    provider/model; %p the provider; %m the model; %x the context, ctx
+    48,213; %b the spinner, %d the phase (the running tool and its
+    seconds, compacting, a retry's wait) and %o the output count, out 1,200,
+    all three only while a turn runs; %v the new-output-below mark; %a the
+    windows with output not seen, [Act: 3,5]; %w agent/session; %g the
+    agent; %s the session; %u the cache keepalive's next refresh, warm
+    14:05; %h the prompt cache hit, cache 87%; %$ the session's cost; %t
+    what is left of --cap; %e the reasoning effort, effort high; %k the
+    editing mode, emacs or vi.
+    %= starts the group drawn in the middle and %| the group drawn at the
+    right edge; what comes before them is at the left. A code with nothing
+    to show takes the spaces before it with it. %Cnn, %C, %{NAME} and
+    %{*NAME} colour what follows, codes too, as in a format; %G is the
+    banner glyph, %% a %, and any other % code is shown as written. When
+    the bar runs short of room, fields give way in a fixed order: the
+    keepalive, the activity list's tail, the cache, the model's head, the
+    provider, the output count, the cost and the agent. The default,
+    %c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t, is the bar js draws when nothing
+    sets one; /fset -STATUS_FORMAT goes back to it.
+
 COLOR_BACKGROUND
     The screen's background in the async REPL. Empty, the default, leaves
     the terminal's own.

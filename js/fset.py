@@ -16,6 +16,7 @@ entries are:
              marks and the status bar's accent at it.
   CODE_STYLE the Pygments style code is highlighted in.
   TURN_RULE  the line the REPL draws after each turn, one of `TURN_RULES`.
+  STATUS_FORMAT the status bar, in its own %-codes (`js.status_bar.CODES`).
 
 An entry is named in any case and spelling (`js.spelling`: COLOUR is COLOR),
 typed or in a file; `name_for` gives the name it is held, printed and saved
@@ -90,8 +91,11 @@ THEME = "THEME"
 HOST_COLOR = "HOST_COLOR"
 CODE_STYLE = "CODE_STYLE"
 TURN_RULE = "TURN_RULE"
+# The status bar as the owner writes it, in %-codes (`js.status_bar`).
+STATUS_FORMAT = "STATUS_FORMAT"
 # The entries that are neither a colour, a palette slot nor a format.
-FIXED: tuple[str, ...] = (THEME, HOST_COLOR, CODE_STYLE, "MARK_USER", "MARK_AGENT", "MARK_GAP", TURN_RULE)
+FIXED: tuple[str, ...] = (THEME, HOST_COLOR, CODE_STYLE, "MARK_USER", "MARK_AGENT", "MARK_GAP", TURN_RULE,
+                          STATUS_FORMAT)
 
 # Each TURN_RULE value: the character the line is drawn with and the blank
 # rows above it, or None for no line.
@@ -291,7 +295,7 @@ def read_when_drawn(name: str) -> bool:
     or a colour. Any other entry's line expands when it loads, as `set` does."""
 
     name = name_for(name) or name
-    return name in _msgs.ENTRIES or is_colour_name(name)
+    return name in _msgs.ENTRIES or is_colour_name(name) or name == STATUS_FORMAT
 
 
 def banner_text() -> str:

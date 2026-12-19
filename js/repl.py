@@ -949,6 +949,7 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
     provider = state.provider_id or cfg.provider_id
     model = state.model or cfg.model
     agent_id, session_file = cfg.agent_id, cfg.session_file
+    effort = repl_state.live_reasoning_effort(state.settings, cfg.reasoning_effort)
     windows = state.windows
     window = activity = below = None
     benchmark = False
@@ -963,17 +964,20 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
             launch = shown.launch
             benchmark = shown.benchmark
             if benchmark:
-                provider = model = context = None
+                provider = model = context = effort = None
             agent_id, session_file = shown.agent, None
             if isinstance(shown, subagent_windows.SubagentWindow) and not benchmark:
                 route = shown.chat_config or shown.first_route
                 context = shown.context
                 provider = model = None
+                effort = None
                 if launch is not None:
                     provider, model = launch["provider"], launch["model"]
                     session_file = Path(launch["session_file"]) if launch["session_file"] else None
+                    effort = launch.get("effort") or None
                 if route is not None:
                     provider, model = route.provider_id, route.model
+                    effort = getattr(route, "reasoning_effort", None) or effort
             turn_active = shown.busy()
     if provider and isinstance(model, str) and model.startswith(f"{provider}/"):
         model = model[len(provider) + 1:]
@@ -1007,6 +1011,8 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
         activity=activity,
         keepalive=keepalive,
         below=below,
+        effort=effort,
+        editing=settings.knob(state.settings, "EDITING_MODE"),
     )
 
 

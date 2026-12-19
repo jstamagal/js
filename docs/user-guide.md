@@ -368,6 +368,42 @@ in truecolor on every terminal, including the Linux console. With more than
 one window open the bar shows the window on screen after the clock, `[2]`,
 and `[Act: 3,5]` names the windows with output you have not seen.
 
+`/fset STATUS_FORMAT` writes the bar yourself, in js's own %-codes, one per
+piece of what the bar knows; what comes before `%=` sits at the left, what
+follows `%=` in the middle and what follows `%|` at the right edge. The
+default, `%c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t`, is the bar described
+above; `/fset -STATUS_FORMAT` goes back to it. A code with nothing to show
+takes the spaces before it with it, `%Cnn`, `%C`, `%{NAME}` and `%{*NAME}`
+colour what follows as in any format, and a code js does not know shows as
+written. For example `/fset STATUS_FORMAT "%c %m %e%|%w %$"` gives
+`[14:05] claude-opus-5-5 effort high      defaultagent/b61643c8 $1.20`.
+
+| Code | Shows | Format it is drawn through |
+|---|---|---|
+| `%c` | the clock, `[HH:MM]`, in `COLOR_STATUS_ACCENT` | `STATUS_CLOCK` |
+| `%n` | the window on screen, `[2]`, while more than one is open | `STATUS_WINDOW` |
+| `%r` | the route, `provider/model` | `STATUS_ROUTE` |
+| `%p` | the provider | none |
+| `%m` | the model | none |
+| `%x` | the context, `ctx 48,213` | `STATUS_CONTEXT` |
+| `%b` | the spinner, while a turn runs | `STATUS_SPINNER` |
+| `%d` | what the turn is doing: a tool and its seconds, `compacting`, a retry's wait | `STATUS_PHASE` |
+| `%o` | the output count, `out 1,200`, while a turn runs | `STATUS_REPLY` |
+| `%v` | the new-output-below mark | `STATUS_BELOW` |
+| `%a` | windows with output not seen, `[Act: 3,5]` | `STATUS_ACTIVITY` |
+| `%w` | `agent/session` | `STATUS_WHO` |
+| `%g` | the agent | none |
+| `%s` | the session | none |
+| `%u` | the cache keepalive's next refresh, `warm 14:05` | `STATUS_KEEPALIVE` |
+| `%h` | the prompt cache hit, `cache 87%` | `STATUS_CACHE` |
+| `%$` | the session's cost | `STATUS_COST` |
+| `%t` | what is left of `--cap` | `STATUS_CAP` |
+| `%e` | the reasoning effort the next turn asks for, `effort high` | `STATUS_EFFORT` |
+| `%k` | the editing mode, `emacs` or `vi` | `STATUS_EDITING` |
+| `%=` | the centred group starts here | |
+| `%\|` | the right-aligned group starts here | |
+| `%%` | a `%` | |
+
 What came for the main agent on the board is pinned at the top of the
 screen, in the board panel: one row a message, newest at the bottom, its
 sender's handle, its kind and its first line, cut to the width. That is

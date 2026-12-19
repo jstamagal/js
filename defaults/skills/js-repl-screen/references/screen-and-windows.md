@@ -77,6 +77,43 @@ Three adapters queue onto the loop in the same order as plain writes:
 
 ## Status bar (`js/status_bar.py`, data from `repl._status_bar_line`)
 
+The bar is drawn in the /fset entry `STATUS_FORMAT` (`status_bar.status_format`,
+`parse_format`, `render_group`), js's own %-codes. Its stock value,
+`%c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t` (`DEFAULT_FORMAT`, `defaults/fset`), is
+the bar below; `tests/test_status_format.py` holds the bar's code from before
+the format and checks the default draws the same text. A code with nothing to
+show takes the spaces before it with it (after it at a group's start); an
+unknown code is its text; colour codes work as in any format and colour the
+codes' text too. `screen` puts the first `STATUS_CLOCK` in `COLOR_STATUS_ACCENT`
+(`status_bar.accent_clock`), wherever `%c` is. `/help fset STATUS_FORMAT` lists
+the codes.
+
+| Code | Shows | Format it is drawn through |
+|---|---|---|
+| `%c` | the clock, `[HH:MM]`, in `COLOR_STATUS_ACCENT` | `STATUS_CLOCK` |
+| `%n` | the window on screen, `[2]`, while more than one is open | `STATUS_WINDOW` |
+| `%r` | the route, `provider/model` | `STATUS_ROUTE` |
+| `%p` | the provider | none |
+| `%m` | the model | none |
+| `%x` | the context, `ctx 48,213` | `STATUS_CONTEXT` |
+| `%b` | the spinner, while a turn runs | `STATUS_SPINNER` |
+| `%d` | what the turn is doing: a tool and its seconds, `compacting`, a retry's wait | `STATUS_PHASE` |
+| `%o` | the output count, `out 1,200`, while a turn runs | `STATUS_REPLY` |
+| `%v` | the new-output-below mark | `STATUS_BELOW` |
+| `%a` | windows with output not seen, `[Act: 3,5]` | `STATUS_ACTIVITY` |
+| `%w` | `agent/session` | `STATUS_WHO` |
+| `%g` | the agent | none |
+| `%s` | the session | none |
+| `%u` | the cache keepalive's next refresh, `warm 14:05` | `STATUS_KEEPALIVE` |
+| `%h` | the prompt cache hit, `cache 87%` | `STATUS_CACHE` |
+| `%$` | the session's cost | `STATUS_COST` |
+| `%t` | what is left of `--cap` | `STATUS_CAP` |
+| `%e` | the reasoning effort the next turn asks for, `effort high` | `STATUS_EFFORT` |
+| `%k` | the editing mode, `emacs` or `vi` | `STATUS_EDITING` |
+| `%=` | the centred group starts here | |
+| `%\|` | the right-aligned group starts here | |
+| `%%` | a `%` | |
+
 ```
 [HH:MM] [win] provider/model ctx      ⠹ phase 1,200      [Act: 3,5] agent/session keepalive cache 87% $0.0123
 ```

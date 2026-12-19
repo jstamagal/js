@@ -218,7 +218,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 | A folded row never unfolds on Ctrl-O | `console.ToolTrace` (the `whole` form), `AnswerSpan.render`, `Scrollback.fold_target` / `toggle`, `Scrollback.foldable` |
 | Reasoning leaks, never folds, or folds too early | `console._on_reasoning`, `ReasoningBlock.render` / `answer_started`, `REASONING_DISPLAY` |
 | Grey too dim, a colour wrong | `defaults/fset` role → slot (`COLOR_DIM 14`, `COLOR_REASONING 94`, `COLOR_SEPARATOR 93`), the active theme's `PALETTE_nn`, `fset.hex_for`, `NO_COLOR` |
-| Status bar field missing or cut | `status_bar.status_line` (fields drop out in a fixed order), `repl._status_bar_line`, the `STATUS_*` formats |
+| Status bar field missing or cut | `/fset STATUS_FORMAT` (the bar's %-codes), `status_bar.status_line` (fields drop out in a fixed order), `repl._status_bar_line`, the `STATUS_*` formats |
 | `ms finish= … tok/s` line missing | `console.call_stats_visible`: in the REPL it shows only at `NET_DISPLAY` ≥ 3 |
 | Any message's wording or colour | `/fset NAME` shows its format; `messages.py` has the `Message` |
 | Old text disappears | `SCROLLBACK_LINES_MAX` (5000) trims from the top; unfolded spans add their rows |

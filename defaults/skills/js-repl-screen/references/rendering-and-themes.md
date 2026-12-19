@@ -192,8 +192,8 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
 
 `/set` is behaviour; `/fset` is how things look. Its entries are:
 
-- **Fixed:** `THEME`, `HOST_COLOR`, `CODE_STYLE`, `MARK_USER`, `MARK_AGENT`, `MARK_GAP`, `TURN_RULE`.
-- **Colour roles (32):**
+- **Fixed:** `THEME`, `HOST_COLOR`, `CODE_STYLE`, `MARK_USER`, `MARK_AGENT`, `MARK_GAP`, `TURN_RULE`, `STATUS_FORMAT` (the status bar in its own %-codes: `screen-and-windows.md`, "Status bar").
+- **Colour roles (34):**
   - general: `COLOR_BACKGROUND`, `COLOR_DIM`, `COLOR_ACCENT`, `COLOR_SEPARATOR`, `COLOR_REASONING`;
   - speakers: `COLOR_USER`, `COLOR_USER_MARK`, `COLOR_AGENT`, `COLOR_AGENT_MARK`;
   - states: `COLOR_WARN`, `COLOR_ERROR`, `COLOR_OK`;

@@ -2121,6 +2121,10 @@ STATUS_KEEPALIVE = Message("warm {at}", banner=False)
 STATUS_COST = Message("{cost}", banner=False)
 # What is left of the run's --cap (js/run_cap.py).
 STATUS_CAP = Message("cap {left}", banner=False)
+# Shown only where STATUS_FORMAT names them (%e, %k): the reasoning effort the
+# next turn asks for, and the input's editing mode.
+STATUS_EFFORT = Message("effort {effort}", banner=False)
+STATUS_EDITING = Message("{mode}", banner=False)
 STATUS_COMPACTING = Message("compacting", banner=False)
 STATUS_WINDOW = Message("[{number}]", banner=False)
 STATUS_ACTIVITY = Message("[Act: {numbers}]", banner=False)
