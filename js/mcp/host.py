@@ -18,8 +18,8 @@ from typing import Any
 
 from .. import jail, paranoid, settings as _settings, snippets
 from ..mcp_config import CONTROL_TOOLS, MCPConfiguration, MCPServer
+from ..toolkit import descriptions
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
-from ..toolkit.descriptions import load_description
 from ..toolkit.discovery import ranked_entries, schema_search_text, search_tokens
 from .client import MCPClient, MCPClientError
 from .redaction import redact_value
@@ -345,9 +345,13 @@ def prompt_result(result: Any, secrets: tuple[str, ...] = ()) -> ToolResult:
 class MCPHost:
     """Own clients and lazy remote metadata for one js session."""
 
-    @staticmethod
-    def control_tools() -> tuple[tuple[str, str], ...]:
-        return tuple((name, load_description(name)) for name in CONTROL_TOOLS)
+    def control_tools(self) -> tuple[tuple[str, str], ...]:
+        """Each MCP control's name and description, read once per host and
+        again only after the descriptions are reloaded (`/tools edit`)."""
+        current = descriptions.generation()
+        if self._controls is None or self._controls[0] != current:
+            self._controls = (current, tuple((name, descriptions.load_description(name)) for name in CONTROL_TOOLS))
+        return self._controls[1]
 
     def __init__(
         self,
@@ -391,6 +395,8 @@ class MCPHost:
         # The eager servers `connect_eager` has said are down.
         self._eager_reported: set[str] = set()
         self._closed = False
+        # `control_tools`: the descriptions' generation it was read at, and it.
+        self._controls: tuple[int, tuple[tuple[str, str], ...]] | None = None
 
     def _secrets(self, server: MCPServer) -> tuple[str, ...]:
         """A server's configured credentials, which results, errors and
@@ -934,7 +940,7 @@ class MCPHost:
         name = item_id.removeprefix("mcp:")
         if self._public_name_reserved(name) or not self._admitted(name, reach):
             return None
-        if name in dict(self.control_tools()) or name in self.remote_tools:
+        if name in CONTROL_TOOLS or name in self.remote_tools:
             return [name]
         return None
 
@@ -945,7 +951,7 @@ class MCPHost:
         if self._closed:
             return ()
         available = {
-            name for name in set(dict(self.control_tools())) | set(self.remote_tools)
+            name for name in {*CONTROL_TOOLS, *self.remote_tools}
             if not self._public_name_reserved(name) and self._admitted(name, reach)
         }
         return tuple(self._make_tool(name, reach) for name in sorted(set(loaded) & available))

@@ -70,6 +70,17 @@ _PARAMETER_HEADING = re.compile(r"^### ([A-Za-z0-9_.-]+)\n", re.MULTILINE)
 
 _WARNED: set[str] = set()
 
+# Where each description was found, for the rest of the process: a lookup
+# stats every layer and asks whether the run is isolated, and every model
+# call wants the descriptions again. Keyed by the stock and home roots and
+# the working directory, the inputs that choose the layers; `reset_cache`
+# forgets it.
+_PATHS: dict[tuple[str, Path, Path, Path], Path] = {}
+
+# How many times `reset_cache` ran: a holder of descriptions it read keeps
+# them while this is unchanged (`MCPHost.control_tools`).
+_GENERATION = 0
+
 
 def reset_warnings() -> None:
     """Forget which warnings were shown; each shows again once."""
@@ -84,9 +95,17 @@ def _warn_once(message: str) -> None:
 
 
 def reset_cache() -> None:
-    """Drop the descriptions read; the next load reads its file again."""
+    """Drop the descriptions read; the next load finds and reads its file again."""
+    global _GENERATION
+    _PATHS.clear()
     _load_description.cache_clear()
     _parameter_sections.cache_clear()
+    _GENERATION += 1
+
+
+def generation() -> int:
+    """Changes each time the descriptions read are dropped (`reset_cache`)."""
+    return _GENERATION
 
 
 def description_dir() -> Path:
@@ -102,9 +121,16 @@ def load_description(name: str, flags: tuple[str, ...] = ("model_override",)) ->
 
 
 def _description_path(name: str) -> Path:
+    key = (name, paths.defaults_dir(), paths.home(), Path.cwd())
+    # Read once: another thread may clear the cache between a store and a lookup.
+    try:
+        return _PATHS[key]
+    except KeyError:
+        pass
     path = paths.find(Path("tool_descriptions") / f"{name}.md")
     if path is None:
         raise FileNotFoundError(f"missing tool description {name!r}; searched {paths.searched('tool_descriptions')}")
+    _PATHS[key] = path
     return path
 
 
