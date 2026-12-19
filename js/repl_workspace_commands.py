@@ -53,8 +53,13 @@ def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:
     if not target.is_dir():
         return msgs.CD_NOT_A_DIR.said(path=target)
     jail = _jail.active()
-    if jail is not None and not jail.bound(target, settings.knob(state.settings, "JAIL_BIND")):
-        return msgs.CD_OUTSIDE_JAIL.said(path=target, root=jail.root)
+    if jail is not None:
+        if not jail.bound(target, settings.knob(state.settings, "JAIL_BIND")):
+            return msgs.CD_OUTSIDE_JAIL.said(path=target, root=jail.root)
+        # A JAIL_HIDE path is an empty tmpfs in the jail, whatever an /add
+        # bind over it says: there is nothing to work in.
+        if jail.hidden(_jail.real_path(target), settings.knob(state.settings, "JAIL_HIDE")):
+            return msgs.CD_HIDDEN_IN_JAIL.said(path=target)
     set_working_dir(target)
     repl_state.queue_note(state, snippets.render("working-directory", PATH=target))
     _record_workspace(cfg)

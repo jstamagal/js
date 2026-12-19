@@ -195,3 +195,26 @@ def test_drop_keeps_the_path_the_working_directory_is_in(monkeypatch, places, tu
     assert turns.results[0]["pwd"].startswith(f"{extra.resolve()}\n")
     assert snippets.render('jail-path-removed', PATH=extra) not in turns.sent[0]
     assert jail.active().added == [jail.Bind(extra, False)]
+
+
+def test_cd_into_a_jail_hidden_path_is_refused(tmp_path, monkeypatch, capsys):
+    """A path the jail shows as an empty tmpfs is not somewhere to be: /cd
+    refuses it even when an /add bind covers it."""
+    from js import repl_state, repl_workspace_commands
+    from js.config import Config
+
+    root = tmp_path / "foo"
+    hidden = root / "keys"
+    hidden.mkdir(parents=True)
+    monkeypatch.setattr(jail, "ACTIVE",
+                        jail.Jail(root=root, bwrap="bwrap", private=tmp_path / "private"))
+    jail.active().add(jail.Bind(hidden, "rw"))
+    cfg = Config(model="echo", trace=False, session_file=tmp_path / "chat.jsonl",
+                 settings={"JAIL_HIDE": [str(hidden)]})
+    state = repl_state.ReplState(settings={"JAIL_HIDE": [str(hidden)]})
+
+    result = repl_workspace_commands._cmd_cd(str(hidden), state, cfg)
+
+    assert result is not None
+    assert str(hidden) in result
+    assert capsys.readouterr().out == ""
