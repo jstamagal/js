@@ -64,8 +64,8 @@ Subagents, with a scripted model, blasted with every action and shape:
   worker, on a task and on a subtree;
 - a worker that fails; a worker that is refused; an agent outside `subagents/`,
   which a task call refuses.
-A task call must name an agent under `subagents/`, and every stock one names
-a model of its own, so the workers are two agents the bench writes into its
+A task call must name an agent under `subagents/`, and most stock agents name
+their own model, so the workers are two agents the bench writes into its
 home (`marks/agent.py` `install_workers`): `subagents/jsmark-worker`, on the
 run's model with a shell, and `subagents/jsmark-nester`, with the task tool.
 REPL Mark's workers run as `jsmark-worker` too.
@@ -303,10 +303,12 @@ recorded under `full`.
 ### The js under test
 
 `--commit REV` exports that commit with `git archive` into
-`bench/jsmark/results/trees/<sha>`, so no worktree is registered; `--js-root
-DIR` names a checkout; with neither it is this checkout. The runner puts that
-root first on `sys.path` before importing js, so the enumeration of keys,
-commands, parsers and settings reads the js under test. `--against` measures
+`bench/jsmark/results/trees/<sha>`, so no worktree is registered. If the tree
+has `rust/term` but no release `js-term`, the runner runs `just rust-build`
+there before measuring. `--js-root DIR` names a checkout; with neither it is
+this checkout. The runner puts that root first on `sys.path` before importing
+js, so the enumeration of keys, commands, parsers and settings reads the js
+under test. `--against` measures
 the other commit in a process of its own (`run.py --commit A --json`) for the
 same reason.
 
@@ -328,7 +330,9 @@ own, so its log holds only that case's requests. REPL Mark subtracts only the
 conversation's own requests (`agent: main`); the hammered condition's workers
 and a case's subagents are js's work going on meanwhile.
 
-REPL Mark times key in to frame out. On the pty backend that is the key
+REPL Mark times key in to frame out, except that streamed chunks are timed
+from the scripted model sending them to their appearance on screen. For
+keys on the pty backend the interval is from the key
 written to the bytes after which the screen (pyte) shows the effect. On the
 eval terminal it is the key's `key_in` record to the `commit` of the frame
 whose dump first showed the effect, both from foot's timeline.
@@ -344,20 +348,21 @@ Mark checks each tool's output. CLI Mark checks the exit code and the output.
 Prompt Mark checks the expanded text, and Agent Mark checks each action's
 result. A REPL case checks the screen: what a command draws above the input
 (Enter clearing the line is not an effect), the input line for editing keys,
-and the cursor for movement. Each sample of a turn waits for a token of its own
+and the cursor for movement. Answer checks use a token unique to each sample
 (`tag=uNNNN`, which the scripted model puts in its answer), so a later sample
-never finds an earlier one's text. Each timed command line is preceded by an
-untimed marker line, so an output that fills the screen the way the previous
-sample's did still reads as new. A timed command line must start at the
+never finds an earlier one's text. `Session.line` precedes a checked command
+with an untimed marker line, so an output that fills the screen the way the previous
+sample's did still reads as new. Such a line must start at the
 prompt: one typed into a picker left open is wrong. After a wrong case the
 prompt is brought back, or the session is restarted, so one case cannot spoil
 the next.
 
 A turn is over when the prompt is drawn and the status bar's spinner has
-stopped. Under the hammered condition the workers keep the spinner going, so
-that wait is short and each case syncs on its own check; each hammered case
-also needs a hammer worker's request to have reached the scripted model during
-it, or it is wrong.
+stopped. The spinner tracks the window on screen, not hidden hammer workers.
+Under the hammered condition `idle_prompt` waits only briefly for the spinner.
+Except for startup and cases that restart the hammer, a hammered case that
+leaves js running also needs a hammer worker's request to finish after the
+case started, or it is wrong.
 
 A case runs from a state its key or command changes: enough windows for
 `Ctrl-W N`, a hidden window with a worker still streaming for `Ctrl-W +`, two
@@ -382,12 +387,12 @@ before the reference is recorded. Changing the reference's REPL backend
 requires a full run. `JSMARK_REFERENCE` names another file, for a trial
 reference that is not the recorded one.
 
-The reference is recorded on yoda, from integration, on the eval terminal,
-with nothing else running:
+The checked-in reference is from `884e7da0` on yoda, profile `full`, backend
+`pty`. It combines three saved runs, not five runs of `--record-reference`.
+Each case uses the mean of its one or two clean runs; the `how` field in
+`reference.json` gives the breakdown.
 
-    just jsmark --commit c7af0c28 --backend evalterm --record-reference
-
-A case with no reference is timed and listed as "without a reference". A test
+A case with no reference is timed and counted as "without a reference". A test
 with such a case is not scored, and neither is its mark or JS Mark: a score
 over part of a test's cases is not that test's score. `--target` fails when the
 score it names is missing.
@@ -400,7 +405,7 @@ score it names is missing.
   round, for longer than the session lasts. The session ends them when js
   exits.
 - deep: js resumed on the deep chat, the standard chat 100 times over
-  (`chat.py`).
+  (`chat.py`). An untimed first turn lets js compact it before the cases.
 
 ### Completeness
 
@@ -431,31 +436,32 @@ Every run writes `bench/jsmark/results/<run-id>/` (gitignored):
     rig.jsonl                    the live log: one JSON object per line
     scorecard.json               the final scorecard, with every case
     scorecard.txt                the scorecard as printed
-    runs/<mark>-<n>.jsonl        each child run's raw samples
+    runs/<mark>-<n>.jsonl        raw samples for Tool, Prompt and Agent Mark
     cells/repl-<condition>-<n>/  REPL Mark: timeline.jsonl, screens/*.txt, and
                                  foot-timeline.jsonl on the eval terminal
-    model.jsonl                  the scripted model's request log
-    work -> ~/.cache/jsmark/work/<run-id>   (deleted after the run unless --keep-work)
+    model.jsonl                  shared model log for REPL and Agent Mark (CLI logs per slot)
+    work -> ~/.cache/jsmark/work/<run-id>   (target deleted after the run unless --keep-work)
 
 Each `rig.jsonl` record has `t_ns` (CLOCK_MONOTONIC, the eval terminal's clock)
 and `ev`: `run` (commit, machine, profile, reference, marks), `cell_start` and
 `cell_end` (a mark, or a REPL condition), `result` (`cell`, `action` = case id,
 `run`, `n` samples, `time_ms`, `wrong`), `score` (`overall`, and per mark
 `group`, `label`, `mark`, `void`, `actions`) and `run_end`. A REPL timeline
-record is `{"t_ns", "ev": "start"|"key"|"pty_write"|"pty_read"|"resize"|"dump"|"mark", ...}`.
+record is `{"t_ns", "ev": "start"|"key"|"pty_write"|"pty_read"|"resize"|"dump"|"mark"|"zero_sample", ...}`.
 `scorecard.json` is the scorecard as data (`results.scorecard`) plus `cases`,
 each test's cases pooled over the runs.
 
 ### What could not be built as written
 
-- REPL Mark's Demo test has no cases: this js has no `/demo` command.
+- REPL Mark's Demo test opens and closes `/demo` and `/demo colors`, not
+  each group separately or a redraw after a setting change.
 - Tab completion of agent, model, session and skill names, and of `/window`
   ops: no command declares that completion (`Command.complete`), so there is
   nothing to time. Tab on `/provider` and `/login` completes provider and
   login names, and those are cases.
 - `/help` on every command: `/help VERB` prints the whole command list (help
-  takes `set NAME`, `fset NAME` and `window`), so each of those cases checks
-  that the list shows the verb.
+  handles `set NAME`, `fset NAME` and `window` separately), so the cases for
+  ordinary verbs check that the list shows the verb.
 - Paste on the eval terminal: the protocol has no paste request, so a
   bracketed paste goes on the compositor's clipboard (`wl-copy`) and foot
   pastes it with its own binding (Control+Shift+v).
