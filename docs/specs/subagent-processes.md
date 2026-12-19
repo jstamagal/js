@@ -111,7 +111,7 @@ Why a socket and not the alternatives:
 
 **Payload (hub → worker, stdin)**:
 - `mode`: `task`, `turn` (a line typed in a finished window) or `compact`.
-- Bootstrap, from the extracted `child_run.payload`: home, isolate, InvocationSources, RunOptions, live settings (`state.settings`), endpoint env, jail workspace {root, added binds, **the REPL's private dir**}.
+- Bootstrap, from the extracted `child_run.payload`: home, isolate, InvocationSources, RunOptions, live settings (`state.settings`), endpoint env, jail workspace {root, added binds, **the REPL's private dir** and the jail's `entered` time} (`jail.child_workspace(share_tmp=True)`; `entered` keeps the same `.js/` layers guarded read-only in the worker as in the REPL).
 - `plan` (a `ChildPlan`): idx, total, prompt, agent_id, handle, owner (the parent's `task_owner`), depth, wire-encoded child `cfg` (already routed and effort-layered), `reasoning`, `model_from`, `effort_from`, `resumed`, `why`, place-note numbers (left, held, cap, parent agent and depth, depth max), seat {room, name, prefix, up, live}, `usage_chain`, context settings (`turn_settings.inherit`), `tool_ceiling`, result share {`max_tool_result_bytes`, share flag}, `hooks` (does the hub have a tool_call handler), and window {columns, shown} or null.
 
 **Worker → hub** (`req` messages get a `reply` with the same id):
@@ -222,7 +222,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
 - Tests: every existing suite passes untouched: `tests/test_fan_out.py test_task_background.py test_task_tree.py test_task_kill_finished.py test_task_wait_zero.py test_subagent_windows.py test_window_*.py test_observer.py test_board.py test_task_records.py test_subagent_*.py test_subagents_*.py`. New `tests/test_child_plan.py`: a plan from `plan_child` survives `json.dumps`/`loads` unchanged.
 
 **S2. Child bootstrap and codecs.** Parallel with S1.
-- Files: new `js/child_run.py` (`payload()`/`rebuild()`, extracted from `repl_benchmark._payload/_work`; repl_benchmark switches to it); new `js/config_wire.py` (`encode`/`decode` of `Config`: Path and tuple tagging, `mcp` re-resolved); `js/jail.py` `adopt(workspace)`.
+- Files: new `js/child_run.py` (`payload()`/`rebuild()`, extracted from `repl_benchmark._payload/_work`; repl_benchmark switches to it); new `js/config_wire.py` (`encode`/`decode` of `Config`: Path, tuple, int-keyed dict and read-only mapping tagging; `mcp` sent whole, not re-resolved, since a run can drop its servers (exact tool surface) or add an ACP client's, which its settings do not say); `js/jail.py` `adopt(workspace)`.
 - Tests:
   - `tests/test_repl_benchmark_window.py` passes.
   - New `tests/test_config_wire.py`: field-by-field equality, `compare=False` fields included, for a `from_env` config with a `/set` layer, a routed model with headers, `prompt_roots` and a devnull session.

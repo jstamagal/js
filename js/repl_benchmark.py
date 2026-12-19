@@ -15,17 +15,7 @@ import sys
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from . import (
-    cli_options,
-    config,
-    fset,
-    jail,
-    messages as msgs,
-    paths,
-    persona,
-    settings,
-    turn_settings,
-)
+from . import child_run, cli_options, config, jail, messages as msgs, persona
 from .capped_process import descendants
 from .screen_scrollback import Scrollback
 
@@ -40,30 +30,15 @@ class Overrides:
 def _payload(agent: str, cfg: config.Config, directories: tuple[Path, ...],
              sources: config.InvocationSources, options: cli_options.RunOptions,
              overrides: Overrides, live: dict, env: dict[str, str], save_session: bool) -> bytes:
-    active = jail.active()
-    keys = [name for key in ("API_KEY", "BASE_URL", "EXTRA_HEADERS")
-            for name in settings.env_names_for(settings.SPEC_BY_KEY[key])]
-    endpoint_env = {key: env.pop(key) for key in keys if key in env}
-    workspace = None if active is None else {
-        "root": str(active.root), "added": [bind.spec() for bind in active.added],
-    }
-    live_keys = ["BENCH_FRESH_DIR"]
-    if workspace is not None:
-        live_keys.extend(spec.key for spec in settings.REGISTRY if spec.key.startswith("JAIL_"))
-    options = replace(options, agent=agent)
+    boot = child_run.payload(sources, replace(options, agent=agent), live, env, keys=["BENCH_FRESH_DIR"])
     return json.dumps({
+        **boot,
         "agent": agent,
         "project": str(cfg.project_dir),
         "roots": [str(root) for root in persona.config_roots(cfg)],
         "directories": [str(directory) for directory in directories],
-        "sources": asdict(sources),
-        "options": asdict(options),
         "overrides": asdict(overrides),
         "save_session": save_session,
-        "live": {key: settings.knob(live, key) for key in live_keys},
-        "workspace": workspace,
-        "endpoint_env": endpoint_env,
-        "isolate": paths.isolate_override(),
     }).encode()
 
 
@@ -134,38 +109,27 @@ def _work(payload: dict) -> int:
     """Rebuild the selected run from the private launcher pipe."""
     from . import bench, runtime, session_catalog
 
-    os.environ.update(payload["endpoint_env"])
-    os.environ["JS_MODE"] = "bench"
-    paths.configure_home()
-    paths.configure_isolate(payload["isolate"])
+    child = child_run.rebuild(payload, mode="bench")
     cwd = Path.cwd()
-    sources = config.InvocationSources(**payload["sources"])
-    config.set_invocation(sources)
     assembly = config.ConfigAssembly(
         prompt_roots=tuple(map(Path, payload["roots"])),
         prompts_dir=tuple(map(Path, payload["directories"])),
     )
     command = ["js", "--bench", payload["agent"]]
-    with cli_options.invocation(cli_options.RunOptions(**payload["options"])):
+    with cli_options.invocation(child.options):
         try:
-            cfg = config.from_env(save_session=False, agent_id=payload["agent"], sources=sources,
+            cfg = config.from_env(save_session=False, agent_id=payload["agent"], sources=child.sources,
                                   cwd=Path(payload["project"]), assembly=assembly)
-            live = {**cfg.settings, **payload["live"]}
-            cfg = replace(cfg, settings=live, **turn_settings.project(live, fallback=cfg))
-            fset.bind_settings(live)
-            workspace = payload["workspace"]
-            if workspace is not None:
-                bound = settings.knob(live, "JAIL_BIND")
-                active = jail.enter(workspace["root"], setting=bound, hide=settings.knob(live, "JAIL_HIDE"),
-                                    added=jail.parse_binds(workspace["added"]))
-                active.confine(cwd, setting=bound, hide=cfg.jail_hide)
+            cfg = child.layered(cfg)
+            active = child.enter_jail(cwd, cfg)
+            if active is not None:
                 command.extend(("-C", str(active.root)))
             runtime.T.STOCK_CONTEXT.cwd = cwd
         except (OSError, ValueError, jail.JailError) as exc:
             msgs.warn(msgs.FAILED, error=exc)
             return 2
         session_catalog.session_leases.start = {"mode": "bench", "command": command}
-        return bench.run_bench(payload["agent"], sources=sources, quiet=False, stats_json=None, stats_csv=None,
+        return bench.run_bench(payload["agent"], sources=child.sources, quiet=False, stats_json=None, stats_csv=None,
                                save_session=payload["save_session"], prepared=cfg, **payload["overrides"])
 
 
