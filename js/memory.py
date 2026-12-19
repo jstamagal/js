@@ -176,32 +176,45 @@ def _call_id(call: object) -> str | None:
 def _heal_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
     """Make every assistant ``tool_calls`` message be followed by exactly one tool
     message per ``tool_call_id`` — a hard requirement of OpenAI-shape providers
-    (DeepSeek rejects the whole request otherwise). Results lost to crashes or
+    (DeepSeek rejects the whole request otherwise). A result found anywhere later
+    in the history belongs to the call that asked for it and is moved up next to
+    that assistant: a steered message or another turn landing between a call and
+    its result does not cost the real result. Results lost to crashes or
     early-exit bugs are backfilled with a synthetic error. A second result for an
-    id already answered, or a result with no call in front of it, is dropped: a
-    cancelled turn can land the real result after the synthetic one, and the SDK
-    refuses to send either shape."""
+    id already answered, a result with no call in front of it, and a tool call
+    with no usable id are dropped: a cancelled turn can land the real result
+    after the synthetic one, and the SDK refuses to send either shape."""
+    results: dict[str, list[int]] = {}
+    for position, message in enumerate(messages):
+        if message.get("role") == "tool":
+            cid = message.get("tool_call_id")
+            if isinstance(cid, str) and cid:
+                results.setdefault(cid, []).append(position)
+    consumed: set[int] = set()
     healed: list[dict] = []
-    i = 0
-    while i < len(messages):
-        msg = messages[i]
-        if msg.get("role") == "tool":
-            i += 1
+    for position, message in enumerate(messages):
+        if message.get("role") == "tool":
             continue
-        healed.append(msg)
-        i += 1
-        calls = msg.get("tool_calls") if msg.get("role") == "assistant" else None
-        if not calls or not isinstance(calls, list):
-            continue
-        expected = {_call_id(call) for call in calls}
+        calls = message.get("tool_calls") if message.get("role") == "assistant" else None
+        if isinstance(calls, list):
+            usable = [call for call in calls if _call_id(call)]
+            if len(usable) != len(calls):
+                message = ({key: value for key, value in message.items() if key != "tool_calls"}
+                           if not usable else {**message, "tool_calls": usable})
+            calls = usable
+        healed.append(message)
         answered: set[str] = set()
-        while i < len(messages) and messages[i].get("role") == "tool":
-            cid = messages[i].get("tool_call_id")
-            if isinstance(cid, str) and cid in expected and cid not in answered:
-                answered.add(cid)
-                healed.append(messages[i])
-            i += 1
-        for call in calls:
+        for call in calls or ():
+            cid = _call_id(call)
+            if cid in answered:
+                continue
+            for owner in results.get(cid, ()):
+                if owner not in consumed and owner > position:
+                    consumed.add(owner)
+                    answered.add(cid)
+                    healed.append(messages[owner])
+                    break
+        for call in calls or ():
             cid = _call_id(call)
             if cid and cid not in answered:
                 function = call.get("function")
@@ -212,6 +225,18 @@ def _heal_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
                     "content": 'ERROR: tool result was not recorded (session interrupted)',
                 })
     return healed
+
+
+def _heal_reported(history: list[dict]) -> None:
+    """``history`` healed in place. A message the heal drops is deleted, so a
+    ``History`` reports it to its retained log as taken out; the healed order
+    is then assigned."""
+    healed = _heal_orphaned_tool_calls(history)
+    kept = {id(message) for message in healed}
+    for position in range(len(history) - 1, -1, -1):
+        if id(history[position]) not in kept:
+            del history[position]
+    history[:] = healed
 
 
 def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
@@ -470,8 +495,9 @@ def rewrite_history(history: list[dict], marker: object) -> list[tuple[dict, dic
     reasoning dropped: that reasoning was produced with the summarized prefix
     in front of it. Both indexes count in the healed history
     (`balance_orphaned_tool_calls`), the list the writer held, so the history
-    is healed before it is cut. Only the cut is a deletion (``del``); healing,
-    emptying and replacing assign.
+    is healed before it is cut. The cut and the heal's drops are deletions
+    (``del``), reported to a ``History``'s retained log; emptying and replacing
+    assign.
 
     Returns None when ``marker`` leaves the history as it is: not one of these
     marks, or one whose payload no writer produces. Otherwise the
@@ -486,14 +512,14 @@ def rewrite_history(history: list[dict], marker: object) -> list[tuple[dict, dic
             keep = max(0, int(marker.split(":", 1)[1]))
         except ValueError:
             return None
-        history[:] = _heal_orphaned_tool_calls(history)
+        _heal_reported(history)
         del history[keep:]
         return []
     data = _parse_compaction_marker(marker)
     keep_from = _compaction_keep_from(data) if data is not None else None
     if keep_from is None:
         return None
-    history[:] = _heal_orphaned_tool_calls(history)
+    _heal_reported(history)
     keep_from = max(0, min(keep_from, len(history)))
     rehydrated = data.get("rehydrated")
     rehydrated = rehydrated if isinstance(rehydrated, dict) else None
@@ -639,7 +665,10 @@ def _replay_records(memory_file: Path, stamps: dict[int, tuple[dict, dict]] | No
                         if log is not None:
                             log.copied(original, copy)
                     next_epoch()
-                undo.reset()
+                    # Only a mark that rewrote the history invalidates the
+                    # index; a mark that left it alone (prompt_seen:,
+                    # turn_mode:, workspace:, tool_surface:) needs no re-index.
+                    undo.reset()
                 continue
             message = _loaded(memory_file, rec.message)
             for call_id in _tool_call_ids(message):

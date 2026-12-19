@@ -156,6 +156,108 @@ def test_heal_drops_duplicate_and_orphaned_tool_results():
     assert history_utils.check_tool_ids(history_record.history_to_ai_messages("", healed)) == []
 
 
+def test_a_steered_message_between_a_call_and_its_result_costs_no_result():
+    """Q214: only tool messages directly after the assistant counted as its
+    answers, so a steered message between the tool_calls and the result made
+    the real one be replaced by the synthetic error and dropped."""
+    messages = [
+        {"role": "user", "content": "go"},
+        _assistant_toolcall("c1"),
+        {"role": "user", "content": "steer", "steered": True},
+        _tool_result("c1", "REAL"),
+    ]
+
+    healed = M.balance_orphaned_tool_calls(messages)
+
+    assert [m for m in healed if m["role"] == "tool"] == [_tool_result("c1", "REAL")]
+    assert any(m.get("steered") for m in healed)          # the steer survives
+
+
+def test_a_result_whose_id_was_seen_in_an_earlier_turn_is_not_dropped():
+    """Q213: a tool result whose id was seen in an earlier assistant turn was
+    dropped, while the synthetic backfill only covered the current call list."""
+    messages = [
+        _assistant_toolcall("c1"),
+        _assistant_toolcall("c2"),
+        _tool_result("c1", "REAL"),
+    ]
+
+    healed = M.balance_orphaned_tool_calls(messages)
+
+    tools = [m for m in healed if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in tools] == ["c1", "c2"]
+    assert tools[0]["content"] == "REAL"                   # the real result, moved up to its call
+    assert tools[1]["content"].startswith("ERROR")         # c2's synthetic backfill
+
+
+def test_a_tool_call_with_no_usable_id_is_dropped_not_left_unanswered():
+    """Q215: an id-less tool call got no synthetic result and stayed in the
+    assistant message, so the every-tool_call-answered invariant did not hold."""
+    messages = [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "thinking", "tool_calls": [
+            {"id": "", "function": {"name": "shell", "arguments": "{}"}},
+            {"id": "c1", "function": {"name": "shell", "arguments": "{}"}},
+        ]},
+        _tool_result("c1", "REAL"),
+    ]
+
+    healed = M.balance_orphaned_tool_calls(messages)
+
+    assert healed[1]["tool_calls"] == [{"id": "c1", "function": {"name": "shell", "arguments": "{}"}}]
+    assert healed[1]["content"] == "thinking"              # the text survives
+    assert [m["tool_call_id"] for m in healed if m["role"] == "tool"] == ["c1"]
+
+    stripped = M.balance_orphaned_tool_calls([
+        {"role": "assistant", "content": "x",
+         "tool_calls": [{"id": None, "function": {"name": "f", "arguments": "{}"}}]}])
+    assert "tool_calls" not in stripped[0]                 # every call dropped: the key goes too
+
+
+def test_a_result_the_heal_drops_at_a_rollback_is_taken_out_of_retained_messages(tmp_path):
+    """Q218: ``messages[:] = _heal(...)`` bypassed ``_History.__delitem__``, so
+    heal-dropped messages were not recorded in ``_RetainedLog`` and
+    retained_messages kept them."""
+    f = tmp_path / "s.jsonl"
+    M.append_message(f, {"role": "user", "content": "u1"})
+    M.append_message(f, _assistant_toolcall("c1"))
+    M.append_message(f, _tool_result("c1", "one"))
+    M.append_message(f, _tool_result("c1", "two (landed late)"))   # a duplicate the heal drops
+    M.append_mark(f, "rollback_to:4")
+
+    retained = M.retained_messages(f)
+
+    assert [m.get("content") for m in retained if m["role"] == "tool"] == ["one"]
+
+
+def test_undo_reset_runs_only_for_a_history_rewriting_mark(tmp_path, monkeypatch):
+    """Q219: undo.reset() ran after every mark, including non-rewriting
+    ones (prompt_seen:, turn_mode:, workspace:, tool_surface:), re-indexing
+    the whole history each time."""
+    f = tmp_path / "s.jsonl"
+    M.append_message(f, {"role": "user", "content": "u1"})
+    M.append_message(f, _assistant_toolcall("c1"))
+    M.append_message(f, _tool_result("c1", "one"))
+    M.append_mark(f, "prompt_seen:abc")
+    M.append_mark(f, "turn_mode:repl")
+    M.append_mark(f, "rollback_to:3")
+
+    resets = []
+    real = M._Reappends
+
+    class Counting(real):
+        def reset(self):
+            resets.append(1)
+            super().reset()
+
+    monkeypatch.setattr(M, "_Reappends", Counting)
+    M.load_replay_messages(f)
+
+    # One from the construction and one from the rewriting mark; the two
+    # non-rewriting marks leave the index alone.
+    assert len(resets) == 2
+
+
 def test_restarting_thinking_keeps_steered_attachments_between_completed_rounds():
     import ai
 

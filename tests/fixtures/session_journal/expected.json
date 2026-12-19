@@ -1208,16 +1208,7 @@
    },
    {
     "content": "y",
-    "role": "assistant",
-    "tool_calls": [
-     null,
-     {
-      "id": ""
-     },
-     {
-      "function": "f"
-     }
-    ]
+    "role": "assistant"
    },
    {
     "content": "z",
