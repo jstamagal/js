@@ -1405,14 +1405,15 @@ def _fold_setup(s: Session) -> tuple[str, str]:
 
 
 def _fold_mark(screen: Screen, tag: str) -> bool:
-    """The marked fold must be the last reasoning heading before this answer."""
+    """The fold mark is on this answer's own reasoning block: its heading,
+    the nearest `reasoning` row above the answer, carries the mark. A row
+    further up is another block's, whose mark says nothing of this one."""
     for row, line in enumerate(screen.lines):
         if f"{tag}-end" in line:
             for heading in reversed(screen.lines[:row]):
-                if " to choose" in heading:
-                    return False
-                if "▸" in heading and (" to expand" in heading or " to fold" in heading):
-                    return True
+                if heading.lstrip().startswith("reasoning"):
+                    return ("▸" in heading and " to choose" not in heading
+                            and (" to expand" in heading or " to fold" in heading))
     return False
 
 
@@ -1431,9 +1432,15 @@ def fold_cases(sf: dict) -> list[ReplCase]:
 
     def move(s: Session, down: bool) -> float | None:
         first, last = _fold_setup(s)
-        if down and s.key(previous, lambda sc: _fold_mark(sc, first)) is None:
+
+        def marked(tag: str) -> Callable:
+            # one mark on screen: a frame read half-way shows the new mark with the old one not yet repainted
+            other = last if tag == first else first
+            return lambda sc: _fold_mark(sc, tag) and not _fold_mark(sc, other)
+
+        if down and s.key(previous, marked(first)) is None:
             raise WrongResult("the mark did not move to the first reasoning block")
-        return s.key(following if down else previous, lambda sc: _fold_mark(sc, last if down else first))
+        return s.key(following if down else previous, marked(last if down else first))
 
     def every(s: Session, command: str | None) -> float | None:
         tags = _fold_setup(s)
