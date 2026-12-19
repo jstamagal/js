@@ -368,6 +368,9 @@ def _build_user_message(prepared: _PreparedRun, cut_off: bool) -> None:
         prepared.attachments,
         settled_cfg,
         stdin_attachment=inputs.stdin_attachment,
+        # An editor's prompt (ACP) references a big file as the REPL does; a
+        # one-shot run's -f files and stdin always go in.
+        reference_over=settled_cfg.attachment_inline_max if inputs.client is not None else None,
         room=context_window.attachment_room(
             settled_cfg, prepared.settled.system, _with_notes_message(prepared.messages, notes),
             registry=prepared.settled.registry),

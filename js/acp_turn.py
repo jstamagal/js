@@ -250,7 +250,8 @@ def _worker() -> int:
             files = [path for steer in taken for path in steer.get("files", ())]
             if not files:
                 return {"role": "user", "content": text}
-            return attach.build_user_message(text, files, cfg, missing_ok=True, room=room())
+            return attach.build_user_message(text, files, cfg, missing_ok=True, room=room(),
+                                             reference_over=cfg.attachment_inline_max)
 
         client = prompt_run.PromptClient(request["mcp_servers"], approve if request["approval"] else None,
                                          take_steer)

@@ -1133,6 +1133,10 @@ on the Linux console, the key prints one line and the input line stays as it
 was. Placeholders count up for the whole run, so a line recalled from history
 still carries its image.
 
+- In the REPL (an `@path`, a steered line) and an ACP prompt, a text file
+  larger than `ATTACHMENT_INLINE_MAX` (65536 bytes by default) is referenced:
+  the model gets the path and size and reads the parts it needs. A one-shot
+  run's `-f` files and stdin always go in.
 - A text file goes whole when it fits in
   what the request has left: the context window less the reply reserve, the
   headroom and the chat. The files of one message share that room; one that

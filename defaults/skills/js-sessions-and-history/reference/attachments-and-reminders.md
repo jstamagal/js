@@ -39,6 +39,7 @@ What each target becomes (blocks joined with `\n\n`, prompt first):
 | directory | `[User referred to directory /abs/path]`; nothing inlined |
 | image (by magic bytes) | `VISUAL_FILE /abs/path mime=<m> size=<n> bytes` + the bytes as `media` (vision on), or `… (vision disabled; image bytes not sent)` |
 | binary | `ATTACHED_BINARY_FILE <path> type=<mime> size=<n> bytes (content not inlined)` |
+| text over `ATTACHMENT_INLINE_MAX` (REPL `@path`, steered line, ACP) | path and size, with guidance to read the relevant portions through file tools or ask for an excerpt. A one-shot `-f` file or stdin is never referenced |
 | missing | `-f`: exit 2. REPL `@word`: stays in the text; a warning when it had a path's shape |
 | fifo etc. | error `ATTACHMENT_NOT_A_FILE` |
 

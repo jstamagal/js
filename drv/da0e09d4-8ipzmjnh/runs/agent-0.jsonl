@@ -1,0 +1,31 @@
+{"id": "agent.start/workers-1", "samples": [137.6122, 122.0992, 131.3576, 125.6597, 125.186], "wrong": "", "wall": 2.213}
+{"id": "agent.start/workers-8", "samples": [604.4619, 604.5283, 604.5621, 604.5898, 604.6152, 604.6407, 604.6729, 604.694], "wrong": "", "wall": 2.897}
+{"id": "agent.start/workers-32", "samples": [712.6325, 712.7281, 712.7456, 712.7577, 712.7684, 712.7788, 712.7888, 712.7994, 712.8094, 712.8191, 712.8293, 712.8403, 712.9493, 712.9621, 712.9726, 713.093, 713.1195, 713.1336, 713.1437, 713.153, 713.162, 713.1698, 713.182, 713.1957, 713.2037, 713.2118, 713.2189, 713.2262, 713.2334, 713.2409, 713.2482, 713.2555], "wrong": "", "wall": 1.979}
+{"id": "agent.start/streaming-workers-8", "samples": [248.9586, 248.9586, 248.9586, 248.9586, 248.9586, 248.9586, 248.9586, 248.9586], "wrong": "", "wall": 1.058}
+{"id": "agent.start/worker-fails", "samples": [130.0533, 134.867, 145.9925, 123.7606, 131.0869], "wrong": "", "wall": 0.819}
+{"id": "agent.start/refused-not-a-list", "samples": [33.9665, 34.7645, 122.159, 30.732, 31.9909], "wrong": "", "wall": 0.295}
+{"id": "agent.start/unknown-agent-refused", "samples": [56.7655, 56.0772, 57.6026, 55.6693, 59.6767], "wrong": "", "wall": 0.347}
+{"id": "agent.start/agent-outside-subagents-refused", "samples": [61.4426, 54.9522, 53.9556, 57.1941, 57.4969], "wrong": "", "wall": 0.346}
+{"id": "agent.nesting/depth-2", "samples": [245.4802, 240.5985, 227.1492], "wrong": "", "wall": 0.78}
+{"id": "agent.nesting/past-depth", "samples": [276.1922, 284.7012, 290.9048], "wrong": "", "wall": 0.859}
+{"id": "agent.background/result-1", "samples": [45.3346, 52.0837, 53.1822, 48.2375, 55.4636], "wrong": "", "wall": 0.989}
+{"id": "agent.background/result-8", "samples": [64.8426, 66.6506, 67.8726], "wrong": "", "wall": 0.717}
+{"id": "agent.background/explicit-background", "samples": [68.3846, 83.8115, 65.1182, 86.8786, 64.308], "wrong": "", "wall": 1.262}
+{"id": "agent.background/wait-worker", "samples": [85.6745, 68.8429, 72.2212, 60.7966, 53.0318], "wrong": "", "wall": 1.194}
+{"id": "agent.watching/list", "samples": [89.2119, 91.5516, 83.8894, 77.3547, 71.8636], "wrong": "", "wall": 1.321}
+{"id": "agent.watching/list-detail", "samples": [93.2637, 100.6529, 95.7529, 112.2609, 113.8239], "wrong": "", "wall": 0.524}
+{"id": "agent.watching/poll-worker", "samples": [94.7942, 129.7621, 147.9841, 129.5316, 127.9098], "wrong": "", "wall": 0.641}
+{"id": "agent.watching/poll-task", "samples": [272.9656, 228.1612, 77.7501, 100.9979, 80.9505], "wrong": "", "wall": 0.773}
+{"id": "agent.watching/poll-subtree", "samples": [115.5705, 90.81, 66.3997, 64.9625, 104.9434], "wrong": "", "wall": 0.455}
+{"id": "agent.watching/poll-unknown", "samples": [92.6816, 73.6357, 65.2114, 125.7987, 102.7799], "wrong": "", "wall": 0.471}
+{"id": "agent.steering/send-worker", "samples": [115.9686, 70.538, 97.035, 105.4343, 104.8582], "wrong": "", "wall": 0.505}
+{"id": "agent.steering/send-task", "samples": [139.0023, 119.0579, 129.3981, 113.6269, 96.8495], "wrong": "", "wall": 0.609}
+{"id": "agent.steering/send-finished", "samples": [192.193, 227.3171, 293.2816], "wrong": "", "wall": 0.98}
+{"id": "agent.pausing/pause-worker", "samples": [237.4162, 117.8546, 122.3465, 87.6051, 120.0612], "wrong": "", "wall": 1.37}
+{"id": "agent.pausing/resume-worker", "samples": [105.2172, 157.9064, 132.134, 190.3544, 175.1946], "wrong": "", "wall": 1.635}
+{"id": "agent.pausing/pause-subtree", "samples": [193.7072, 133.3067, 126.0932, 125.3319, 147.5028], "wrong": "", "wall": 1.628}
+{"id": "agent.pausing/resume-subtree", "samples": [155.9834, 173.4338, 174.8739, 207.0545, 172.2728], "wrong": "", "wall": 1.673}
+{"id": "agent.stopping/kill-worker", "samples": [156.2748, 143.0414, 174.752], "wrong": "", "wall": 1.182}
+{"id": "agent.stopping/kill-task", "samples": [125.9692, 169.1776, 150.8894], "wrong": "", "wall": 1.139}
+{"id": "agent.stopping/kill-subtree", "samples": [149.4679, 100.3794, 99.2291], "wrong": "", "wall": 1.773}
+{"done": true, "seconds": 33.925, "cases": 30}

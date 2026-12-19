@@ -7,6 +7,7 @@ import json
 import queue
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import ai
 import pytest
@@ -19,6 +20,7 @@ from turn_driver import js
 from js import (
     attach,
     cli,
+    compaction_summary,
     context_budget,
     context_window,
     history_record,
@@ -200,6 +202,54 @@ def test_a_prompt_runs_at_words_are_text_and_attach_nothing(monkeypatch, tmp_pat
     assert js(monkeypatch, "-p", text) == 0
     assert seen[0] == text
     assert "review these commits" not in seen[0]
+
+
+def test_repl_repeated_large_file_mentions_stay_small_across_compaction(monkeypatch, tmp_path, capsys):
+    large = tmp_path / "large.txt"
+    marker = "synthetic attachment contents"
+    large.write_text(f"{marker}\n" + "synthetic text\n" * 733_334)
+    small = tmp_path / "small.txt"
+    small.write_text("small attachment contents")
+    cfg = replace(_cfg(tmp_path), settings={
+        "CONTEXT_SIZE": 1_000_000,
+        "COMPACTION_AUTO": False,
+        "COMPACTION_KEEP_RECENT_TOKENS": 1,
+    })
+    summarize = AsyncMock(return_value="synthetic summary")
+    monkeypatch.setattr(compaction_summary, "summarize", summarize)
+    seen = []
+
+    def run_turn_stub(_cfg, _system, messages, _telemetry, **kwargs):
+        assert not kwargs["tool_registry"].openai_specs()
+        seen.append([message["content"] for message in messages])
+        messages.append({"role": "assistant", "content": "synthetic reply " * 100})
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
+    mention = f"inspect @{large} @{small}"
+    run_async(monkeypatch, cfg, [mention, "another turn", "/compact", mention, mention, "exit"], wait=True)
+
+    summarize.assert_awaited_once()
+    assert len(seen) == 4
+    assert any("synthetic summary" in content for content in seen[2])
+    for index in (0, 2, 3):
+        request = "\n".join(seen[index])
+        assert len(request) < 10_000
+        assert marker not in request
+        assert str(large) in seen[index][-1]
+        assert str(large.stat().st_size) in seen[index][-1]
+        assert "small attachment contents" in seen[index][-1]
+    assert str(large) in capsys.readouterr().out
+
+
+def test_repl_a_big_file_is_referenced_and_a_one_shot_file_goes_in(tmp_path):
+    big = tmp_path / "big.log"
+    big.write_bytes(b"A" * 101)
+    cfg = replace(_cfg(tmp_path), attachment_inline_max=100)
+    repl = attach.build_user_message("read", ["big.log"], cfg, cwd=tmp_path, room=_room(200),
+                                     reference_over=cfg.attachment_inline_max)["content"]
+    assert str(big) in repl and "101 bytes" in repl and "A" * 50 not in repl
+    one_shot = attach.build_user_message("read", ["big.log"], cfg, cwd=tmp_path, room=_room(200))["content"]
+    assert "A" * 101 in one_shot
 
 
 def _sent(monkeypatch, tmp_path, argv: list[str], stdin: bytes | None = None) -> tuple[int, list[str]]:
@@ -409,30 +459,6 @@ def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
     assert "repl attachment" in seen[0]
     assert load_messages(cfg.session_file)[0] == {"role": "user", "content": seen[0]}
 
-
-def test_repl_a_file_bigger_than_the_room_goes_in_cut_to_it(monkeypatch, tmp_path, capsys):
-    large = tmp_path / "large.txt"
-    marker = "synthetic attachment contents"
-    large.write_text(f"{marker}\n" + "synthetic text\n" * 733_334)
-    small = tmp_path / "small.txt"
-    small.write_text("small attachment contents")
-    cfg = replace(_cfg(tmp_path), settings={"CONTEXT_SIZE": 100_000, "COMPACTION_AUTO": False})
-    seen = []
-
-    def run_turn_stub(_cfg, _system, messages, _telemetry, **kwargs):
-        seen.append(messages[-1])
-        messages.append({"role": "assistant", "content": "ok"})
-
-    monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
-    run_async(monkeypatch, cfg, [f"inspect @{small} @{large}", "exit"], wait=True)
-
-    [message] = seen
-    content = message["content"]
-    # Both go in: the small file whole, the big one from its start, cut to what the request holds.
-    assert "small attachment contents" in content and marker in content
-    assert "[cut to its first" in content and str(large.stat().st_size) in content
-    assert context_budget.estimate_message_tokens(message) <= context_window.attachment_room(cfg).tokens
-    assert str(large) in capsys.readouterr().out
 
 def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, capsys):
     binary = tmp_path / "blob.bin"
@@ -772,7 +798,6 @@ def test_view_requires_a_screen(monkeypatch, tmp_path):
 
 
 def test_the_files_of_one_message_share_its_room(tmp_path):
-    from js import context_budget
 
     (tmp_path / "a.txt").write_text("A" * 4000)
     (tmp_path / "b.txt").write_text("B" * 4000)

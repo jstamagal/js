@@ -768,6 +768,7 @@ async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, 
                                    conversation.model_switch_note(turn_cfg), *state.pending_notes) if note]
         user_message = external_message or attach.build_user_message(
             prompt_text, line_attachments, turn_cfg, missing_ok=True,
+            reference_over=turn_cfg.attachment_inline_max,
             room=_attachment_room(turn_cfg, state, [*state.messages, {"role": "user", "content": "\n\n".join(notes)}]
                                   if notes else state.messages))
     except snippets.SnippetError:
@@ -807,7 +808,8 @@ async def _supervised_turn(line, sup, cfg, state, telemetry, prompt_spec, loop, 
                 None,
                 lambda: attach.build_user_message(
                     _expand_skill_line(steer_text, state), steer_attachments, turn_cfg,
-                    missing_ok=True, room=_attachment_room(turn_cfg, state, state.messages),
+                    missing_ok=True, reference_over=turn_cfg.attachment_inline_max,
+                    room=_attachment_room(turn_cfg, state, state.messages),
                 ),
             )
         except snippets.SnippetError:

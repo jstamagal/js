@@ -206,6 +206,7 @@ def build_user_message(
     stdin_attachment: bytes | None = None,
     missing_ok: bool = False,
     room: context_window.AttachmentRoom | None = None,
+    reference_over: int | None = None,
 ) -> dict:
     """Build one user message with optional file attachments.
 
@@ -217,6 +218,9 @@ def build_user_message(
     `context_window.attachment_room` gives a fresh context: a text file that
     fits goes whole, one past the room left is cut there and the operator is
     told. A `Text` among the attachments goes in where it stands, whole.
+    With ``reference_over`` (the REPL's `ATTACHMENT_INLINE_MAX`), a disk text
+    file larger than that many bytes is referenced by path and size instead;
+    a one-shot run gives none, so its files always go in.
     """
 
     paths = list(attachments or [])
@@ -243,6 +247,7 @@ def build_user_message(
             missing_ok=missing_ok,
             # Less the token of the blank line that joins it to the text before.
             room=_Room(room, max(0, left - 1)),
+            reference_over=reference_over,
         )
         left -= prepared.tokens + 1
         text_blocks.append(prepared.text)
@@ -295,6 +300,7 @@ def _prepare_attachment(
     stdin_attachment: bytes | None,
     missing_ok: bool = False,
     room: _Room,
+    reference_over: int | None = None,
 ) -> _PreparedAttachment:
     if raw_path == "-":
         if stdin_attachment is None:
@@ -328,6 +334,8 @@ def _prepare_attachment(
                 return _prepare_image(str(path), mime, len(data), data, cfg, room)
             # A binary file is only sniffed, never read whole.
             data = header + fh.read(_TEXT_SNIFF_BYTES - len(header))
+            if reference_over is not None and opened.st_size > reference_over and _looks_text(data):
+                return _reference_attachment(path, opened.st_size, reference_over, room)
             if _looks_text(data):
                 # As much as the room could hold, and a byte more to tell a cut.
                 data += fh.read(max(0, room.most_bytes() + 1 - len(data)))
@@ -335,6 +343,16 @@ def _prepare_attachment(
     except OSError as exc:
         raise AttachmentError(msgs.ATTACHMENT_UNREADABLE.said(path=path, error=exc)) from exc
     return _prepare_bytes(str(path), path, data, cfg, total_size=size, room=room)
+
+
+def _reference_attachment(path: Path, size: int, cap: int, room: _Room) -> _PreparedAttachment:
+    msgs.warn(msgs.ATTACHMENT_REFERENCED, path=path, size=size, cap=cap)
+    return _note(
+        f"Referenced file: {path} ({size} bytes). Its contents exceed the inline attachment budget. "
+        "Use available file tools to read the relevant portions, or ask the user for an excerpt "
+        "if you cannot access the file.",
+        room,
+    )
 
 
 def _prepare_bytes(

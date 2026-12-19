@@ -1,0 +1,2158 @@
+py-spy> Sampling process 250 times a second. Press Control-C to exit.
+
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 737ms  finish=tool_calls  tool_calls=1  1 tok  1.4 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s1x0 "],
+▌   labels=["id=s1x0"])
+▌ ✓  task  run t1  1 × subagents/jsmark-worker: t1.1
+*** Subagent t1.1 subagents__jsmark-worker-01 started: id=s1x0  fake effort medium
+● jsmark-done
+*** 40ms  finish=stop  tool_calls=0  2 tok  48.8 tok/s  ttft 24ms
+*** Subagent t1.1 subagents__jsmark-worker-01 cancelled: id=s1x0  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 14ms  finish=tool_calls  tool_calls=1  1 tok  68.5 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s2x0 "],
+▌   labels=["id=s2x0"])
+▌ ✓  task  run t2  1 × subagents/jsmark-worker: t2.1
+*** Subagent t2.1 subagents__jsmark-worker-02 started: id=s2x0  fake effort medium
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  188.7 tok/s  ttft 4ms
+*** Subagent t2.1 subagents__jsmark-worker-02 cancelled: id=s2x0  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  114.4 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s3x0 "],
+▌   labels=["id=s3x0"])
+▌ ✓  task  run t3  1 × subagents/jsmark-worker: t3.1
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  210.8 tok/s  ttft 3ms
+*** Subagent t3.1 subagents__jsmark-worker-03 started: id=s3x0  fake effort medium
+*** Subagent t3.1 subagents__jsmark-worker-03 ok: id=s3x0  0s  2,000 tok in  11 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  142.2 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s4x0 "],
+▌   labels=["id=s4x0"])
+▌ ✓  task  run t4  1 × subagents/jsmark-worker: t4.1
+● jsmark-done
+*** 13ms  finish=stop  tool_calls=0  2 tok  143.1 tok/s  ttft 5ms
+*** Subagent t4.1 subagents__jsmark-worker-04 started: id=s4x0  fake effort medium
+*** Subagent t4.1 subagents__jsmark-worker-04 cancelled: id=s4x0  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  140.2 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s5x0 "],
+▌   labels=["id=s5x0"])
+▌ ✓  task  run t5  1 × subagents/jsmark-worker: t5.1
+*** Subagent t5.1 subagents__jsmark-worker-05 started: id=s5x0  fake effort medium
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  209.4 tok/s  ttft 4ms
+*** Subagent t5.1 subagents__jsmark-worker-05 ok: id=s5x0  0s  2,000 tok in  11 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  97.4 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s6x0 "],
+▌   labels=["id=s6x0"])
+▌ ✓  task  run t6  1 × subagents/jsmark-worker: t6.1
+● jsmark-done
+*** Subagent t6.1 subagents__jsmark-worker-06 started: id=s6x0  fake effort medium
+*** 10ms  finish=stop  tool_calls=0  2 tok  187.3 tok/s  ttft 3ms
+*** Subagent t6.1 subagents__jsmark-worker-06 ok: id=s6x0  0s  2,000 tok in  11 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  97.3 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s7x0 ", "jsmark:work…,
+▌   labels=["id=s7x0", "id=s7x1", "id=s7x2", "id=s…)
+▌ ✓  task  run t7  8 × subagents/jsmark-worker: t7.1, t7.2, t7.3, t7.4, t7.5,…
+*** Subagent t7.1 subagents__jsmark-worker-07 (1 of 8) started: id=s7x0  fake effort medium
+*** Subagent t7.2 subagents__jsmark-worker-08 (2 of 8) started: id=s7x1  fake effort medium
+*** Subagent t7.3 subagents__jsmark-worker-09 (3 of 8) started: id=s7x2  fake effort medium
+*** Subagent t7.4 subagents__jsmark-worker-10 (4 of 8) started: id=s7x3  fake effort medium
+*** Subagent t7.5 subagents__jsmark-worker-11 (5 of 8) started: id=s7x4  fake effort medium
+*** Subagent t7.6 subagents__jsmark-worker-12 (6 of 8) started: id=s7x5  fake effort medium
+*** Subagent t7.7 subagents__jsmark-worker-13 (7 of 8) started: id=s7x6  fake effort medium
+*** Subagent t7.8 subagents__jsmark-worker-14 (8 of 8) started: id=s7x7  fake effort medium
+● jsmark-done
+*** 1825ms  finish=stop  tool_calls=0  2 tok  1.1 tok/s  ttft 9ms
+*** Subagent t7.2 subagents__jsmark-worker-08 (2 of 8) ok: id=s7x1  0s  2,000 tok in  11 tok out
+*** Subagent t7.5 subagents__jsmark-worker-11 (5 of 8) cancelled: id=s7x4  0s  1,000 tok in  5 tok out
+*** Subagent t7.1 subagents__jsmark-worker-07 (1 of 8) cancelled: id=s7x0  0s  1,000 tok in  5 tok out
+*** Subagent t7.3 subagents__jsmark-worker-09 (3 of 8) cancelled: id=s7x2  0s  1,000 tok in  5 tok out
+*** Subagent t7.4 subagents__jsmark-worker-10 (4 of 8) cancelled: id=s7x3  0s  1,000 tok in  5 tok out
+*** Subagent t7.6 subagents__jsmark-worker-12 (6 of 8) cancelled: id=s7x5  0s  1,000 tok in  5 tok out
+*** Subagent t7.7 subagents__jsmark-worker-13 (7 of 8) cancelled: id=s7x6  0s  1,000 tok in  5 tok out
+*** Subagent t7.8 subagents__jsmark-worker-14 (8 of 8) cancelled: id=s7x7  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  82.7 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s8x0 ", "jsmark:work…,
+▌   labels=["id=s8x0", "id=s8x1", "id=s8x2", "id=s…)
+▌ ✓  task  run t8  8 × subagents/jsmark-worker: t8.1, t8.2, t8.3, t8.4, t8.5,…
+*** Subagent t8.1 subagents__jsmark-worker-15 (1 of 8) started: id=s8x0  fake effort medium
+● jsmark-done
+*** 8ms  finish=stop  tool_calls=0  2 tok  229.3 tok/s  ttft 3ms
+*** Subagent t8.2 subagents__jsmark-worker-16 (2 of 8) started: id=s8x1  fake effort medium
+*** Subagent t8.3 subagents__jsmark-worker-17 (3 of 8) started: id=s8x2  fake effort medium
+*** Subagent t8.4 subagents__jsmark-worker-18 (4 of 8) started: id=s8x3  fake effort medium
+*** Subagent t8.5 subagents__jsmark-worker-19 (5 of 8) started: id=s8x4  fake effort medium
+*** Subagent t8.6 subagents__jsmark-worker-20 (6 of 8) started: id=s8x5  fake effort medium
+*** Subagent t8.7 subagents__jsmark-worker-21 (7 of 8) started: id=s8x6  fake effort medium
+*** Subagent t8.8 subagents__jsmark-worker-22 (8 of 8) started: id=s8x7  fake effort medium
+*** Subagent t8.1 subagents__jsmark-worker-15 (1 of 8) cancelled: id=s8x0  0s
+*** Subagent t8.2 subagents__jsmark-worker-16 (2 of 8) cancelled: id=s8x1  0s
+*** Subagent t8.3 subagents__jsmark-worker-17 (3 of 8) cancelled: id=s8x2  0s
+*** Subagent t8.4 subagents__jsmark-worker-18 (4 of 8) cancelled: id=s8x3  0s
+*** Subagent t8.5 subagents__jsmark-worker-19 (5 of 8) cancelled: id=s8x4  0s
+*** Subagent t8.6 subagents__jsmark-worker-20 (6 of 8) cancelled: id=s8x5  0s
+*** Subagent t8.7 subagents__jsmark-worker-21 (7 of 8) cancelled: id=s8x6  0s
+*** Subagent t8.8 subagents__jsmark-worker-22 (8 of 8) cancelled: id=s8x7  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  116.6 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s9x0 ", "jsmark:work…,
+▌   labels=["id=s9x0", "id=s9x1", "id=s9x2", "id=s…)
+▌ ✓  task  run t9  32 × subagents/jsmark-worker: t9.1, t9.2, t9.3, t9.4, t9.5,…
+*** Subagent t9.1 subagents__jsmark-worker-23 (1 of 32) started: id=s9x0  fake effort medium
+● jsmark-done
+*** 17ms  finish=stop  tool_calls=0  2 tok  111.6 tok/s  ttft 8ms
+*** Subagent t9.2 subagents__jsmark-worker-24 (2 of 32) started: id=s9x1  fake effort medium
+*** Subagent t9.3 subagents__jsmark-worker-25 (3 of 32) started: id=s9x2  fake effort medium
+*** Subagent t9.4 subagents__jsmark-worker-26 (4 of 32) started: id=s9x3  fake effort medium
+*** Subagent t9.5 subagents__jsmark-worker-27 (5 of 32) started: id=s9x4  fake effort medium
+*** Subagent t9.6 subagents__jsmark-worker-28 (6 of 32) started: id=s9x5  fake effort medium
+*** Subagent t9.7 subagents__jsmark-worker-29 (7 of 32) started: id=s9x6  fake effort medium
+*** Subagent t9.8 subagents__jsmark-worker-30 (8 of 32) started: id=s9x7  fake effort medium
+*** Subagent t9.9 subagents__jsmark-worker-31 (9 of 32) started: id=s9x8  fake effort medium
+*** Subagent t9.10 subagents__jsmark-worker-32 (10 of 32) started: id=s9x9  fake effort medium
+*** Subagent t9.11 subagents__jsmark-worker-33 (11 of 32) started: id=s9x10  fake effort medium
+*** Subagent t9.12 subagents__jsmark-worker-34 (12 of 32) started: id=s9x11  fake effort medium
+*** Subagent t9.13 subagents__jsmark-worker-35 (13 of 32) started: id=s9x12  fake effort medium
+*** Subagent t9.14 subagents__jsmark-worker-36 (14 of 32) started: id=s9x13  fake effort medium
+*** Subagent t9.15 subagents__jsmark-worker-37 (15 of 32) started: id=s9x14  fake effort medium
+*** Subagent t9.16 subagents__jsmark-worker-38 (16 of 32) started: id=s9x15  fake effort medium
+*** Subagent t9.17 subagents__jsmark-worker-39 (17 of 32) started: id=s9x16  fake effort medium
+*** Subagent t9.18 subagents__jsmark-worker-40 (18 of 32) started: id=s9x17  fake effort medium
+*** Subagent t9.19 subagents__jsmark-worker-41 (19 of 32) started: id=s9x18  fake effort medium
+*** Subagent t9.20 subagents__jsmark-worker-42 (20 of 32) started: id=s9x19  fake effort medium
+*** Subagent t9.21 subagents__jsmark-worker-43 (21 of 32) started: id=s9x20  fake effort medium
+*** Subagent t9.22 subagents__jsmark-worker-44 (22 of 32) started: id=s9x21  fake effort medium
+*** Subagent t9.23 subagents__jsmark-worker-45 (23 of 32) started: id=s9x22  fake effort medium
+*** Subagent t9.24 subagents__jsmark-worker-46 (24 of 32) started: id=s9x23  fake effort medium
+*** Subagent t9.25 subagents__jsmark-worker-47 (25 of 32) started: id=s9x24  fake effort medium
+*** Subagent t9.26 subagents__jsmark-worker-48 (26 of 32) started: id=s9x25  fake effort medium
+*** Subagent t9.27 subagents__jsmark-worker-49 (27 of 32) started: id=s9x26  fake effort medium
+*** Subagent t9.28 subagents__jsmark-worker-50 (28 of 32) started: id=s9x27  fake effort medium
+*** Subagent t9.29 subagents__jsmark-worker-51 (29 of 32) started: id=s9x28  fake effort medium
+*** Subagent t9.30 subagents__jsmark-worker-52 (30 of 32) started: id=s9x29  fake effort medium
+*** Subagent t9.31 subagents__jsmark-worker-53 (31 of 32) started: id=s9x30  fake effort medium
+*** Subagent t9.32 subagents__jsmark-worker-54 (32 of 32) started: id=s9x31  fake effort medium
+*** Subagent t9.12 subagents__jsmark-worker-34 (12 of 32) cancelled: id=s9x11  0s
+*** Subagent t9.1 subagents__jsmark-worker-23 (1 of 32) cancelled: id=s9x0  0s  1,000 tok in  5 tok out
+*** Subagent t9.2 subagents__jsmark-worker-24 (2 of 32) cancelled: id=s9x1  0s  1,000 tok in  5 tok out
+*** Subagent t9.3 subagents__jsmark-worker-25 (3 of 32) cancelled: id=s9x2  0s  1,000 tok in  5 tok out
+*** Subagent t9.4 subagents__jsmark-worker-26 (4 of 32) cancelled: id=s9x3  0s  1,000 tok in  5 tok out
+*** Subagent t9.5 subagents__jsmark-worker-27 (5 of 32) cancelled: id=s9x4  0s  1,000 tok in  5 tok out
+*** Subagent t9.6 subagents__jsmark-worker-28 (6 of 32) cancelled: id=s9x5  0s  1,000 tok in  5 tok out
+*** Subagent t9.7 subagents__jsmark-worker-29 (7 of 32) cancelled: id=s9x6  0s  1,000 tok in  5 tok out
+*** Subagent t9.8 subagents__jsmark-worker-30 (8 of 32) cancelled: id=s9x7  0s  1,000 tok in  5 tok out
+*** Subagent t9.9 subagents__jsmark-worker-31 (9 of 32) cancelled: id=s9x8  0s  1,000 tok in  5 tok out
+*** Subagent t9.10 subagents__jsmark-worker-32 (10 of 32) cancelled: id=s9x9  0s  1,000 tok in  5 tok out
+*** Subagent t9.13 subagents__jsmark-worker-35 (13 of 32) cancelled: id=s9x12  0s
+*** Subagent t9.14 subagents__jsmark-worker-36 (14 of 32) cancelled: id=s9x13  0s
+*** Subagent t9.15 subagents__jsmark-worker-37 (15 of 32) cancelled: id=s9x14  0s
+*** Subagent t9.16 subagents__jsmark-worker-38 (16 of 32) cancelled: id=s9x15  0s
+*** Subagent t9.17 subagents__jsmark-worker-39 (17 of 32) cancelled: id=s9x16  0s
+*** Subagent t9.18 subagents__jsmark-worker-40 (18 of 32) cancelled: id=s9x17  0s
+*** Subagent t9.19 subagents__jsmark-worker-41 (19 of 32) cancelled: id=s9x18  0s
+*** Subagent t9.20 subagents__jsmark-worker-42 (20 of 32) cancelled: id=s9x19  0s
+*** Subagent t9.21 subagents__jsmark-worker-43 (21 of 32) cancelled: id=s9x20  0s
+*** Subagent t9.22 subagents__jsmark-worker-44 (22 of 32) cancelled: id=s9x21  0s
+*** Subagent t9.23 subagents__jsmark-worker-45 (23 of 32) cancelled: id=s9x22  0s
+*** Subagent t9.24 subagents__jsmark-worker-46 (24 of 32) cancelled: id=s9x23  0s
+*** Subagent t9.25 subagents__jsmark-worker-47 (25 of 32) cancelled: id=s9x24  0s
+*** Subagent t9.26 subagents__jsmark-worker-48 (26 of 32) cancelled: id=s9x25  0s
+*** Subagent t9.27 subagents__jsmark-worker-49 (27 of 32) cancelled: id=s9x26  0s
+*** Subagent t9.28 subagents__jsmark-worker-50 (28 of 32) cancelled: id=s9x27  0s
+*** Subagent t9.29 subagents__jsmark-worker-51 (29 of 32) cancelled: id=s9x28  0s
+*** Subagent t9.30 subagents__jsmark-worker-52 (30 of 32) cancelled: id=s9x29  0s
+*** Subagent t9.31 subagents__jsmark-worker-53 (31 of 32) cancelled: id=s9x30  0s
+*** Subagent t9.32 subagents__jsmark-worker-54 (32 of 32) cancelled: id=s9x31  0s
+*** Subagent t9.11 subagents__jsmark-worker-33 (11 of 32) cancelled: id=s9x10  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  97.0 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s10x0 ", "jsmark:wor…,
+▌   labels=["id=s10x0", "id=s10x1", "id=s10x2", "i…)
+▌ ✓  task  run t10  32 × subagents/jsmark-worker: t10.1, t10.2, t10.3, t10.4,
+▌   t…
+*** Subagent t10.1 subagents__jsmark-worker-55 (1 of 32) started: id=s10x0  fake effort medium
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  213.7 tok/s  ttft 4ms
+*** Subagent t10.2 subagents__jsmark-worker-56 (2 of 32) started: id=s10x1  fake effort medium
+*** Subagent t10.3 subagents__jsmark-worker-57 (3 of 32) started: id=s10x2  fake effort medium
+*** Subagent t10.4 subagents__jsmark-worker-58 (4 of 32) started: id=s10x3  fake effort medium
+*** Subagent t10.5 subagents__jsmark-worker-59 (5 of 32) started: id=s10x4  fake effort medium
+*** Subagent t10.6 subagents__jsmark-worker-60 (6 of 32) started: id=s10x5  fake effort medium
+*** Subagent t10.7 subagents__jsmark-worker-61 (7 of 32) started: id=s10x6  fake effort medium
+*** Subagent t10.8 subagents__jsmark-worker-62 (8 of 32) started: id=s10x7  fake effort medium
+*** Subagent t10.9 subagents__jsmark-worker-63 (9 of 32) started: id=s10x8  fake effort medium
+*** Subagent t10.10 subagents__jsmark-worker-64 (10 of 32) started: id=s10x9  fake effort medium
+*** Subagent t10.11 subagents__jsmark-worker-65 (11 of 32) started: id=s10x10  fake effort medium
+*** Subagent t10.12 subagents__jsmark-worker-66 (12 of 32) started: id=s10x11  fake effort medium
+*** Subagent t10.13 subagents__jsmark-worker-67 (13 of 32) started: id=s10x12  fake effort medium
+*** Subagent t10.14 subagents__jsmark-worker-68 (14 of 32) started: id=s10x13  fake effort medium
+*** Subagent t10.15 subagents__jsmark-worker-69 (15 of 32) started: id=s10x14  fake effort medium
+*** Subagent t10.16 subagents__jsmark-worker-70 (16 of 32) started: id=s10x15  fake effort medium
+*** Subagent t10.17 subagents__jsmark-worker-71 (17 of 32) started: id=s10x16  fake effort medium
+*** Subagent t10.18 subagents__jsmark-worker-72 (18 of 32) started: id=s10x17  fake effort medium
+*** Subagent t10.19 subagents__jsmark-worker-73 (19 of 32) started: id=s10x18  fake effort medium
+*** Subagent t10.20 subagents__jsmark-worker-74 (20 of 32) started: id=s10x19  fake effort medium
+*** Subagent t10.21 subagents__jsmark-worker-75 (21 of 32) started: id=s10x20  fake effort medium
+*** Subagent t10.22 subagents__jsmark-worker-76 (22 of 32) started: id=s10x21  fake effort medium
+*** Subagent t10.23 subagents__jsmark-worker-77 (23 of 32) started: id=s10x22  fake effort medium
+*** Subagent t10.24 subagents__jsmark-worker-78 (24 of 32) started: id=s10x23  fake effort medium
+*** Subagent t10.25 subagents__jsmark-worker-79 (25 of 32) started: id=s10x24  fake effort medium
+*** Subagent t10.26 subagents__jsmark-worker-80 (26 of 32) started: id=s10x25  fake effort medium
+*** Subagent t10.27 subagents__jsmark-worker-81 (27 of 32) started: id=s10x26  fake effort medium
+*** Subagent t10.28 subagents__jsmark-worker-82 (28 of 32) started: id=s10x27  fake effort medium
+*** Subagent t10.29 subagents__jsmark-worker-83 (29 of 32) started: id=s10x28  fake effort medium
+*** Subagent t10.30 subagents__jsmark-worker-84 (30 of 32) started: id=s10x29  fake effort medium
+*** Subagent t10.31 subagents__jsmark-worker-85 (31 of 32) started: id=s10x30  fake effort medium
+*** Subagent t10.32 subagents__jsmark-worker-86 (32 of 32) started: id=s10x31  fake effort medium
+*** Subagent t10.1 subagents__jsmark-worker-55 (1 of 32) cancelled: id=s10x0  0s  1,000 tok in  5 tok out
+*** Subagent t10.2 subagents__jsmark-worker-56 (2 of 32) cancelled: id=s10x1  0s  1,000 tok in  5 tok out
+*** Subagent t10.3 subagents__jsmark-worker-57 (3 of 32) cancelled: id=s10x2  0s  1,000 tok in  5 tok out
+*** Subagent t10.4 subagents__jsmark-worker-58 (4 of 32) cancelled: id=s10x3  0s  1,000 tok in  5 tok out
+*** Subagent t10.5 subagents__jsmark-worker-59 (5 of 32) cancelled: id=s10x4  0s  1,000 tok in  5 tok out
+*** Subagent t10.6 subagents__jsmark-worker-60 (6 of 32) cancelled: id=s10x5  0s  1,000 tok in  5 tok out
+*** Subagent t10.7 subagents__jsmark-worker-61 (7 of 32) cancelled: id=s10x6  0s  1,000 tok in  5 tok out
+*** Subagent t10.8 subagents__jsmark-worker-62 (8 of 32) cancelled: id=s10x7  0s  1,000 tok in  5 tok out
+*** Subagent t10.12 subagents__jsmark-worker-66 (12 of 32) cancelled: id=s10x11  0s
+*** Subagent t10.13 subagents__jsmark-worker-67 (13 of 32) cancelled: id=s10x12  0s
+*** Subagent t10.14 subagents__jsmark-worker-68 (14 of 32) cancelled: id=s10x13  0s
+*** Subagent t10.15 subagents__jsmark-worker-69 (15 of 32) cancelled: id=s10x14  0s
+*** Subagent t10.16 subagents__jsmark-worker-70 (16 of 32) cancelled: id=s10x15  0s
+*** Subagent t10.17 subagents__jsmark-worker-71 (17 of 32) cancelled: id=s10x16  0s
+*** Subagent t10.18 subagents__jsmark-worker-72 (18 of 32) cancelled: id=s10x17  0s
+*** Subagent t10.19 subagents__jsmark-worker-73 (19 of 32) cancelled: id=s10x18  0s
+*** Subagent t10.20 subagents__jsmark-worker-74 (20 of 32) cancelled: id=s10x19  0s
+*** Subagent t10.21 subagents__jsmark-worker-75 (21 of 32) cancelled: id=s10x20  0s
+*** Subagent t10.22 subagents__jsmark-worker-76 (22 of 32) cancelled: id=s10x21  0s
+*** Subagent t10.23 subagents__jsmark-worker-77 (23 of 32) cancelled: id=s10x22  0s
+*** Subagent t10.24 subagents__jsmark-worker-78 (24 of 32) cancelled: id=s10x23  0s
+*** Subagent t10.25 subagents__jsmark-worker-79 (25 of 32) cancelled: id=s10x24  0s
+*** Subagent t10.26 subagents__jsmark-worker-80 (26 of 32) cancelled: id=s10x25  0s
+*** Subagent t10.27 subagents__jsmark-worker-81 (27 of 32) cancelled: id=s10x26  0s
+*** Subagent t10.28 subagents__jsmark-worker-82 (28 of 32) cancelled: id=s10x27  0s
+*** Subagent t10.29 subagents__jsmark-worker-83 (29 of 32) cancelled: id=s10x28  0s
+*** Subagent t10.30 subagents__jsmark-worker-84 (30 of 32) cancelled: id=s10x29  0s
+*** Subagent t10.31 subagents__jsmark-worker-85 (31 of 32) cancelled: id=s10x30  0s
+*** Subagent t10.32 subagents__jsmark-worker-86 (32 of 32) cancelled: id=s10x31  0s
+*** Subagent t10.11 subagents__jsmark-worker-65 (11 of 32) cancelled: id=s10x10  0s
+*** Subagent t10.9 subagents__jsmark-worker-63 (9 of 32) cancelled: id=s10x8  0s  1,000 tok in  5 tok out
+*** Subagent t10.10 subagents__jsmark-worker-64 (10 of 32) cancelled: id=s10x9  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 11ms  finish=tool_calls  tool_calls=1  1 tok  88.7 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s11x0 chunks=40 rate…,
+▌   labels=["id=s11x0", "id=s11x1", "id=s11x2", "i…)
+▌ ✓  task  run t11  8 × subagents/jsmark-worker: t11.1, t11.2, t11.3, t11.4,
+▌   t1…
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  250.9 tok/s  ttft 2ms
+*** Subagent t11.1 subagents__jsmark-worker-87 (1 of 8) started: id=s11x0  fake effort medium
+*** Subagent t11.2 subagents__jsmark-worker-88 (2 of 8) started: id=s11x1  fake effort medium
+*** Subagent t11.3 subagents__jsmark-worker-89 (3 of 8) started: id=s11x2  fake effort medium
+*** Subagent t11.4 subagents__jsmark-worker-90 (4 of 8) started: id=s11x3  fake effort medium
+*** Subagent t11.5 subagents__jsmark-worker-91 (5 of 8) started: id=s11x4  fake effort medium
+*** Subagent t11.6 subagents__jsmark-worker-92 (6 of 8) started: id=s11x5  fake effort medium
+*** Subagent t11.7 subagents__jsmark-worker-93 (7 of 8) started: id=s11x6  fake effort medium
+*** Subagent t11.8 subagents__jsmark-worker-94 (8 of 8) started: id=s11x7  fake effort medium
+*** Subagent t11.2 subagents__jsmark-worker-88 (2 of 8) cancelled: id=s11x1  0s  1,000 tok in  41 tok out
+*** Subagent t11.3 subagents__jsmark-worker-89 (3 of 8) cancelled: id=s11x2  0s  1,000 tok in  41 tok out
+*** Subagent t11.4 subagents__jsmark-worker-90 (4 of 8) cancelled: id=s11x3  0s  1,000 tok in  41 tok out
+*** Subagent t11.5 subagents__jsmark-worker-91 (5 of 8) cancelled: id=s11x4  0s  1,000 tok in  41 tok out
+*** Subagent t11.6 subagents__jsmark-worker-92 (6 of 8) cancelled: id=s11x5  0s  1,000 tok in  41 tok out
+*** Subagent t11.7 subagents__jsmark-worker-93 (7 of 8) cancelled: id=s11x6  0s  1,000 tok in  41 tok out
+*** Subagent t11.8 subagents__jsmark-worker-94 (8 of 8) cancelled: id=s11x7  0s  1,000 tok in  41 tok out
+*** Subagent t11.1 subagents__jsmark-worker-87 (1 of 8) cancelled: id=s11x0  0s  1,000 tok in  41 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  124.4 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=s12x0 chunks=40 rate…,
+▌   labels=["id=s12x0", "id=s12x1", "id=s12x2", "i…)
+▌ ✓  task  run t12  8 × subagents/jsmark-worker: t12.1, t12.2, t12.3, t12.4,
+▌   t1…
+*** Subagent t12.1 subagents__jsmark-worker-95 (1 of 8) started: id=s12x0  fake effort medium
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  178.1 tok/s  ttft 3ms
+*** Subagent t12.2 subagents__jsmark-worker-96 (2 of 8) started: id=s12x1  fake effort medium
+*** Subagent t12.3 subagents__jsmark-worker-97 (3 of 8) started: id=s12x2  fake effort medium
+*** Subagent t12.4 subagents__jsmark-worker-98 (4 of 8) started: id=s12x3  fake effort medium
+*** Subagent t12.5 subagents__jsmark-worker-99 (5 of 8) started: id=s12x4  fake effort medium
+*** Subagent t12.6 subagents__jsmark-worker-100 (6 of 8) started: id=s12x5  fake effort medium
+*** Subagent t12.7 subagents__jsmark-worker-101 (7 of 8) started: id=s12x6  fake effort medium
+*** Subagent t12.8 subagents__jsmark-worker-102 (8 of 8) started: id=s12x7  fake effort medium
+*** Subagent t12.5 subagents__jsmark-worker-99 (5 of 8) cancelled: id=s12x4  0s
+*** Subagent t12.2 subagents__jsmark-worker-96 (2 of 8) cancelled: id=s12x1  0s  1,000 tok in  41 tok out
+*** Subagent t12.3 subagents__jsmark-worker-97 (3 of 8) cancelled: id=s12x2  0s  1,000 tok in  41 tok out
+*** Subagent t12.4 subagents__jsmark-worker-98 (4 of 8) cancelled: id=s12x3  0s  1,000 tok in  41 tok out
+*** Subagent t12.6 subagents__jsmark-worker-100 (6 of 8) cancelled: id=s12x5  0s
+*** Subagent t12.7 subagents__jsmark-worker-101 (7 of 8) cancelled: id=s12x6  0s
+*** Subagent t12.8 subagents__jsmark-worker-102 (8 of 8) cancelled: id=s12x7  0s
+*** Subagent t12.1 subagents__jsmark-worker-95 (1 of 8) cancelled: id=s12x0  0s  1,000 tok in  41 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  137.7 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=e13x0 fail=1"],
+▌   labels=["id=e13x0"])
+▌ ✓  task  run t13  1 × subagents/jsmark-worker: t13.1
+*** Subagent t13.1 subagents__jsmark-worker-103 started: id=e13x0  fake effort medium
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  198.6 tok/s  ttft 3ms
+*** Subagent t13.1 subagents__jsmark-worker-103 error: id=e13x0  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  124.0 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=e14x0 fail=1"],
+▌   labels=["id=e14x0"])
+▌ ✓  task  run t14  1 × subagents/jsmark-worker: t14.1
+*** Subagent t14.1 subagents__jsmark-worker-104 started: id=e14x0  fake effort medium
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  269.5 tok/s  ttft 2ms
+*** Subagent t14.1 subagents__jsmark-worker-104 error: id=e14x0  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  118.5 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=e15x0 fail=1"],
+▌   labels=["id=e15x0"])
+▌ ✓  task  run t15  1 × subagents/jsmark-worker: t15.1
+*** Subagent t15.1 subagents__jsmark-worker-105 started: id=e15x0  fake effort medium
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  196.5 tok/s  ttft 3ms
+*** Subagent t15.1 subagents__jsmark-worker-105 error: id=e15x0  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  133.6 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=e16x0 fail=1"],
+▌   labels=["id=e16x0"])
+▌ ✓  task  run t16  1 × subagents/jsmark-worker: t16.1
+*** Subagent t16.1 subagents__jsmark-worker-106 started: id=e16x0  fake effort medium
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  211.6 tok/s  ttft 3ms
+*** Subagent t16.1 subagents__jsmark-worker-106 error: id=e16x0  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  111.0 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=e17x0 fail=1"],
+▌   labels=["id=e17x0"])
+▌ ✓  task  run t17  1 × subagents/jsmark-worker: t17.1
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  202.3 tok/s  ttft 3ms
+*** Subagent t17.1 subagents__jsmark-worker-107 started: id=e17x0  fake effort medium
+*** Subagent t17.1 subagents__jsmark-worker-107 error: id=e17x0  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 11ms  finish=tool_calls  tool_calls=1  1 tok  90.2 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=e18x0 fail=1"],
+▌   labels=["id=e18x0"])
+▌ ✓  task  run t18  1 × subagents/jsmark-worker: t18.1
+● jsmark-done
+*** 8ms  finish=stop  tool_calls=0  2 tok  234.5 tok/s  ttft 4ms
+*** Subagent t18.1 subagents__jsmark-worker-108 started: id=e18x0  fake effort medium
+*** Subagent t18.1 subagents__jsmark-worker-108 error: id=e18x0  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  107.3 tok/s
+▌ ✗  task   (tasks=jsmark not a list)
+▌   ERROR: invalid arguments for task: 'jsmark not a list' is not of type 'arr 
+▌   ay'                                                                        
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  346.6 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  107.4 tok/s
+▌ ✗  task   (tasks=jsmark not a list)
+▌   ERROR: invalid arguments for task: 'jsmark not a list' is not of type 'arr 
+▌   ay'                                                                        
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  286.5 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  73.5 tok/s
+▌ ✗  task   (tasks=jsmark not a list)
+▌   ERROR: invalid arguments for task: 'jsmark not a list' is not of type 'arr 
+▌   ay'                                                                        
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  314.2 tok/s  ttft 3ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 100ms  finish=tool_calls  tool_calls=1  1 tok  10.0 tok/s
+▌ ✗  task   (tasks=jsmark not a list)
+▌   ERROR: invalid arguments for task: 'jsmark not a list' is not of type 'arr 
+▌   ay'                                                                        
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  355.7 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  118.5 tok/s
+▌ ✗  task   (tasks=jsmark not a list)
+▌   ERROR: invalid arguments for task: 'jsmark not a list' is not of type 'arr 
+▌   ay'                                                                        
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  361.4 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  124.2 tok/s
+▌ ✗  task   (tasks=jsmark not a list)
+▌   ERROR: invalid arguments for task: 'jsmark not a list' is not of type 'arr 
+▌   ay'                                                                        
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  391.4 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  135.6 tok/s
+▌ …  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'zz-no-such-agent'  
+▌   is not one of them. agent_id is one of: agent-writer, analyst, bench, code 
+▌   r, custom, historian, jsmark-nester, jsmark-worker, judge, planner, reader 
+▌   , research, reviewer, sysop, tester, triage, writer                        
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  389.0 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  133.0 tok/s
+▌ …  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'zz-no-such-agent'  
+▌   is not one of them. agent_id is one of: agent-writer, analyst, bench, code 
+▌   r, custom, historian, jsmark-nester, jsmark-worker, judge, planner, reader 
+▌   , research, reviewer, sysop, tester, triage, writer                        
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  311.9 tok/s  ttft 3ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  131.7 tok/s
+▌ …  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'zz-no-such-agent'  
+▌   is not one of them. agent_id is one of: agent-writer, analyst, bench, code 
+▌   r, custom, historian, jsmark-nester, jsmark-worker, judge, planner, reader 
+▌   , research, reviewer, sysop, tester, triage, writer                        
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  399.5 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  99.2 tok/s
+▌ …  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'zz-no-such-agent'  
+▌   is not one of them. agent_id is one of: agent-writer, analyst, bench, code 
+▌   r, custom, historian, jsmark-nester, jsmark-worker, judge, planner, reader 
+▌   , research, reviewer, sysop, tester, triage, writer                        
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  373.3 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  118.0 tok/s
+▌ …  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'zz-no-such-agent'  
+▌   is not one of them. agent_id is one of: agent-writer, analyst, bench, code 
+▌   r, custom, historian, jsmark-nester, jsmark-worker, judge, planner, reader 
+▌   , research, reviewer, sysop, tester, triage, writer                        
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  322.6 tok/s  ttft 3ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  141.1 tok/s
+▌ …  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  zz-no-such-agent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'zz-no-such-agent'  
+▌   is not one of them. agent_id is one of: agent-writer, analyst, bench, code 
+▌   r, custom, historian, jsmark-nester, jsmark-worker, judge, planner, reader 
+▌   , research, reviewer, sysop, tester, triage, writer                        
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  289.1 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  132.2 tok/s
+▌ …  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'defaultagent' is n 
+▌   ot one of them. agent_id is one of: agent-writer, analyst, bench, coder, c 
+▌   ustom, historian, jsmark-nester, jsmark-worker, judge, planner, reader, re 
+▌   search, reviewer, sysop, tester, triage, writer                            
+● jsmark-done
+*** 4ms  finish=stop  tool_calls=0  2 tok  415.5 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  81.7 tok/s
+▌ …  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'defaultagent' is n 
+▌   ot one of them. agent_id is one of: agent-writer, analyst, bench, coder, c 
+▌   ustom, historian, jsmark-nester, jsmark-worker, judge, planner, reader, re 
+▌   search, reviewer, sysop, tester, triage, writer                            
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  389.2 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  113.4 tok/s
+▌ …  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'defaultagent' is n 
+▌   ot one of them. agent_id is one of: agent-writer, analyst, bench, coder, c 
+▌   ustom, historian, jsmark-nester, jsmark-worker, judge, planner, reader, re 
+▌   search, reviewer, sysop, tester, triage, writer                            
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  357.4 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 6ms  finish=tool_calls  tool_calls=1  1 tok  156.8 tok/s
+▌ …  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'defaultagent' is n 
+▌   ot one of them. agent_id is one of: agent-writer, analyst, bench, coder, c 
+▌   ustom, historian, jsmark-nester, jsmark-worker, judge, planner, reader, re 
+▌   search, reviewer, sysop, tester, triage, writer                            
+● jsmark-done
+*** 4ms  finish=stop  tool_calls=0  2 tok  419.9 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  112.7 tok/s
+▌ …  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'defaultagent' is n 
+▌   ot one of them. agent_id is one of: agent-writer, analyst, bench, coder, c 
+▌   ustom, historian, jsmark-nester, jsmark-worker, judge, planner, reader, re 
+▌   search, reviewer, sysop, tester, triage, writer                            
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  339.7 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  98.5 tok/s
+▌ …  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌ ✗  task  defaultagent  (tasks=["jsmark:worker id=x "], labels=["id=x"])
+▌   ERROR: task runs only the agents under subagents/, and 'defaultagent' is n 
+▌   ot one of them. agent_id is one of: agent-writer, analyst, bench, coder, c 
+▌   ustom, historian, jsmark-nester, jsmark-worker, judge, planner, reader, re 
+▌   search, reviewer, sysop, tester, triage, writer                            
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  283.7 tok/s  ttft 4ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  123.6 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=d19x0 nest=1 agent=j…,
+▌   labels=["id=d19x0"])
+▌ ✓  task  run t19  1 × subagents/jsmark-nester: t19.1
+*** Subagent t19.1 subagents__jsmark-nester-01 started: id=d19x0  fake effort medium
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  198.6 tok/s  ttft 4ms
+*** Subagent t20.1 subagents__jsmark-nester-01/subagents__jsmark-nester-01 started: d19x0 child  fake effort medium
+*** Subagent t20.1 subagents__jsmark-nester-01/subagents__jsmark-nester-01 ok: d19x0 child  0s  2,000 tok in  11 tok out
+*** Subagent t19.1 subagents__jsmark-nester-01 cancelled: id=d19x0  0s  1,000 tok in  1 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  113.7 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=d20x0 nest=1 agent=j…,
+▌   labels=["id=d20x0"])
+▌ ✓  task  run t21  1 × subagents/jsmark-nester: t21.1
+*** Subagent t21.1 subagents__jsmark-nester-02 started: id=d20x0  fake effort medium
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  263.6 tok/s  ttft 3ms
+*** Subagent t22.1 subagents__jsmark-nester-02/subagents__jsmark-nester-01 started: d20x0 child  fake effort medium
+*** Subagent t22.1 subagents__jsmark-nester-02/subagents__jsmark-nester-01 ok: d20x0 child  0s  2,000 tok in  11 tok out
+*** Subagent t21.1 subagents__jsmark-nester-02 cancelled: id=d20x0  0s  1,000 tok in  1 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  116.8 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=d21x0 nest=1 agent=j…,
+▌   labels=["id=d21x0"])
+▌ ✓  task  run t23  1 × subagents/jsmark-nester: t23.1
+*** Subagent t23.1 subagents__jsmark-nester-03 started: id=d21x0  fake effort medium
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  251.0 tok/s  ttft 3ms
+*** Subagent t24.1 subagents__jsmark-nester-03/subagents__jsmark-nester-01 started: d21x0 child  fake effort medium
+*** Subagent t24.1 subagents__jsmark-nester-03/subagents__jsmark-nester-01 ok: d21x0 child  0s  2,000 tok in  11 tok out
+*** Subagent t23.1 subagents__jsmark-nester-03 cancelled: id=d21x0  0s  1,000 tok in  1 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  79.1 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=q22x0 nest=2 agent=j…,
+▌   labels=["id=q22x0"])
+▌ ✓  task  run t25  1 × subagents/jsmark-nester: t25.1
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  196.8 tok/s  ttft 3ms
+*** Subagent t25.1 subagents__jsmark-nester-04 started: id=q22x0  fake effort medium
+*** Subagent t26.1 subagents__jsmark-nester-04/subagents__jsmark-nester-01 started: q22x0 child  fake effort medium
+*** Subagent t26.1 subagents__jsmark-nester-04/subagents__jsmark-nester-01 ok: q22x0 child  0s  3,000 tok in  12 tok out
+*** Subagent t25.1 subagents__jsmark-nester-04 ok: id=q22x0  0s  3,000 tok in  12 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  128.7 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=q23x0 nest=2 agent=j…,
+▌   labels=["id=q23x0"])
+▌ ✓  task  run t27  1 × subagents/jsmark-nester: t27.1
+*** Subagent t27.1 subagents__jsmark-nester-05 started: id=q23x0  fake effort medium
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  199.9 tok/s  ttft 3ms
+*** Subagent t28.1 subagents__jsmark-nester-05/subagents__jsmark-nester-01 started: q23x0 child  fake effort medium
+*** Subagent t28.1 subagents__jsmark-nester-05/subagents__jsmark-nester-01 ok: q23x0 child  0s  3,000 tok in  12 tok out
+*** Subagent t27.1 subagents__jsmark-nester-05 ok: id=q23x0  0s  3,000 tok in  12 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  130.1 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=q24x0 nest=2 agent=j…,
+▌   labels=["id=q24x0"])
+▌ ✓  task  run t29  1 × subagents/jsmark-nester: t29.1
+*** Subagent t29.1 subagents__jsmark-nester-06 started: id=q24x0  fake effort medium
+● jsmark-done
+*** 8ms  finish=stop  tool_calls=0  2 tok  227.4 tok/s  ttft 2ms
+*** Subagent t30.1 subagents__jsmark-nester-06/subagents__jsmark-nester-01 started: q24x0 child  fake effort medium
+*** Subagent t30.1 subagents__jsmark-nester-06/subagents__jsmark-nester-01 ok: q24x0 child  0s  3,000 tok in  12 tok out
+*** Subagent t29.1 subagents__jsmark-nester-06 ok: id=q24x0  0s  3,000 tok in  12 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  127.7 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b25x0 rounds=2"],
+▌   labels=["id=b25x0"])
+▌ ✓  task  run t31  1 × subagents/jsmark-worker: t31.1
+*** Subagent t31.1 subagents__jsmark-worker-109 started: id=b25x0  fake effort medium
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  209.0 tok/s  ttft 4ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 11ms  finish=tool_calls  tool_calls=1  1 tok  86.0 tok/s
+▌ ✗  task   (action=wait, handle=t31, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** Subagent t31.1 subagents__jsmark-worker-109 ok: id=b25x0  0s  3,000 tok in  16 tok out
+*** 7ms  finish=stop  tool_calls=0  2 tok  276.2 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  97.5 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b26x0 rounds=2"],
+▌   labels=["id=b26x0"])
+▌ ✓  task  run t32  1 × subagents/jsmark-worker: t32.1
+● jsmark-done
+*** 8ms  finish=stop  tool_calls=0  2 tok  243.7 tok/s  ttft 3ms
+*** Subagent t32.1 subagents__jsmark-worker-110 started: id=b26x0  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  94.4 tok/s
+▌ ✗  task   (action=wait, handle=t32, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  203.5 tok/s  ttft 4ms
+*** Subagent t32.1 subagents__jsmark-worker-110 cancelled: id=b26x0  0s  2,000 tok in  10 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  112.5 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b27x0 rounds=2"],
+▌   labels=["id=b27x0"])
+▌ ✓  task  run t33  1 × subagents/jsmark-worker: t33.1
+*** Subagent t33.1 subagents__jsmark-worker-111 started: id=b27x0  fake effort medium
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  170.1 tok/s  ttft 7ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  78.8 tok/s
+▌ ✗  task   (action=wait, handle=t33, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  281.8 tok/s  ttft 4ms
+*** Subagent t33.1 subagents__jsmark-worker-111 ok: id=b27x0  0s  3,000 tok in  16 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 6ms  finish=tool_calls  tool_calls=1  1 tok  146.5 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b28x0 rounds=2"],
+▌   labels=["id=b28x0"])
+▌ ✓  task  run t34  1 × subagents/jsmark-worker: t34.1
+*** Subagent t34.1 subagents__jsmark-worker-112 started: id=b28x0  fake effort medium
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  210.1 tok/s  ttft 4ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  80.6 tok/s
+▌ ✗  task   (action=wait, handle=t34, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  300.2 tok/s  ttft 2ms
+*** Subagent t34.1 subagents__jsmark-worker-112 ok: id=b28x0  0s  3,000 tok in  16 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 6ms  finish=tool_calls  tool_calls=1  1 tok  145.0 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b29x0 rounds=2"],
+▌   labels=["id=b29x0"])
+▌ ✓  task  run t35  1 × subagents/jsmark-worker: t35.1
+*** Subagent t35.1 subagents__jsmark-worker-113 started: id=b29x0  fake effort medium
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  197.0 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  74.3 tok/s
+▌ ✗  task   (action=wait, handle=t35, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  195.5 tok/s  ttft 5ms
+*** Subagent t35.1 subagents__jsmark-worker-113 ok: id=b29x0  0s  3,000 tok in  16 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  123.2 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b30x0 rounds=2", "js…,
+▌   labels=["id=b30x0", "id=b30x1", "id=b30x2", "i…)
+▌ ✓  task  run t36  8 × subagents/jsmark-worker: t36.1, t36.2, t36.3, t36.4,
+▌   t3…
+*** Subagent t36.1 subagents__jsmark-worker-114 (1 of 8) started: id=b30x0  fake effort medium
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  204.9 tok/s  ttft 3ms
+*** Subagent t36.2 subagents__jsmark-worker-115 (2 of 8) started: id=b30x1  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  82.3 tok/s
+▌ ✗  task   (action=wait, handle=t36, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  202.4 tok/s  ttft 5ms
+*** Subagent t36.3 subagents__jsmark-worker-116 (3 of 8) started: id=b30x2  fake effort medium
+*** Subagent t36.1 subagents__jsmark-worker-114 (1 of 8) cancelled: id=b30x0  0s
+*** Subagent t36.2 subagents__jsmark-worker-115 (2 of 8) cancelled: id=b30x1  0s
+*** Subagent t36.3 subagents__jsmark-worker-116 (3 of 8) cancelled: id=b30x2  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  117.8 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b31x0 rounds=2", "js…,
+▌   labels=["id=b31x0", "id=b31x1", "id=b31x2", "i…)
+▌ ✓  task  run t37  8 × subagents/jsmark-worker: t37.1, t37.2, t37.3, t37.4,
+▌   t3…
+*** Subagent t37.1 subagents__jsmark-worker-117 (1 of 8) started: id=b31x0  fake effort medium
+● jsmark-done
+*** 12ms  finish=stop  tool_calls=0  2 tok  159.4 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t37.2 subagents__jsmark-worker-118 (2 of 8) started: id=b31x1  fake effort medium
+*** 15ms  finish=tool_calls  tool_calls=1  1 tok  63.4 tok/s
+▌ ✗  task   (action=wait, handle=t37, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 8ms  finish=stop  tool_calls=0  2 tok  225.5 tok/s  ttft 4ms
+*** Subagent t37.3 subagents__jsmark-worker-119 (3 of 8) started: id=b31x2  fake effort medium
+*** Subagent t37.1 subagents__jsmark-worker-117 (1 of 8) cancelled: id=b31x0  0s
+*** Subagent t37.2 subagents__jsmark-worker-118 (2 of 8) cancelled: id=b31x1  0s
+*** Subagent t37.3 subagents__jsmark-worker-119 (3 of 8) cancelled: id=b31x2  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  104.9 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b32x0 rounds=2", "js…,
+▌   labels=["id=b32x0", "id=b32x1", "id=b32x2", "i…)
+▌ ✓  task  run t38  8 × subagents/jsmark-worker: t38.1, t38.2, t38.3, t38.4,
+▌   t3…
+*** Subagent t38.1 subagents__jsmark-worker-120 (1 of 8) started: id=b32x0  fake effort medium
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  171.1 tok/s  ttft 5ms
+*** Subagent t38.2 subagents__jsmark-worker-121 (2 of 8) started: id=b32x1  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  76.1 tok/s
+▌ ✗  task   (action=wait, handle=t38, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  193.0 tok/s  ttft 4ms
+*** Subagent t38.3 subagents__jsmark-worker-122 (3 of 8) started: id=b32x2  fake effort medium
+*** Subagent t38.1 subagents__jsmark-worker-120 (1 of 8) cancelled: id=b32x0  0s
+*** Subagent t38.2 subagents__jsmark-worker-121 (2 of 8) cancelled: id=b32x1  0s
+*** Subagent t38.3 subagents__jsmark-worker-122 (3 of 8) cancelled: id=b32x2  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 11ms  finish=tool_calls  tool_calls=1  1 tok  83.5 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b33x0 rounds=2", "js…,
+▌   labels=["id=b33x0", "id=b33x1"], background=true)
+▌ ✓  task  run t39  2 × subagents/jsmark-worker: t39.1, t39.2
+*** Subagent t39.1 subagents__jsmark-worker-123 (1 of 2) started: id=b33x0  fake effort medium
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  221.3 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t39.2 subagents__jsmark-worker-124 (2 of 2) started: id=b33x1  fake effort medium
+*** 16ms  finish=tool_calls  tool_calls=1  1 tok  61.5 tok/s
+▌ ✗  task   (action=wait, handle=t39, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  170.6 tok/s  ttft 6ms
+*** Subagent t39.1 subagents__jsmark-worker-123 (1 of 2) cancelled: id=b33x0  0s  1,000 tok in  5 tok out
+*** Subagent t39.2 subagents__jsmark-worker-124 (2 of 2) cancelled: id=b33x1  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  130.3 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b34x0 rounds=2", "js…,
+▌   labels=["id=b34x0", "id=b34x1"], background=true)
+▌ ✓  task  run t40  2 × subagents/jsmark-worker: t40.1, t40.2
+*** Subagent t40.1 subagents__jsmark-worker-125 (1 of 2) started: id=b34x0  fake effort medium
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  178.4 tok/s  ttft 3ms
+*** Subagent t40.2 subagents__jsmark-worker-126 (2 of 2) started: id=b34x1  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 16ms  finish=tool_calls  tool_calls=1  1 tok  59.8 tok/s
+▌ ✗  task   (action=wait, handle=t40, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  142.7 tok/s  ttft 5ms
+*** Subagent t40.1 subagents__jsmark-worker-125 (1 of 2) cancelled: id=b34x0  0s  1,000 tok in  5 tok out
+*** Subagent t40.2 subagents__jsmark-worker-126 (2 of 2) cancelled: id=b34x1  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 14ms  finish=tool_calls  tool_calls=1  1 tok  70.9 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b35x0 rounds=2", "js…,
+▌   labels=["id=b35x0", "id=b35x1"], background=true)
+▌ ✓  task  run t41  2 × subagents/jsmark-worker: t41.1, t41.2
+*** Subagent t41.1 subagents__jsmark-worker-127 (1 of 2) started: id=b35x0  fake effort medium
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  191.9 tok/s  ttft 6ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t41.2 subagents__jsmark-worker-128 (2 of 2) started: id=b35x1  fake effort medium
+*** 15ms  finish=tool_calls  tool_calls=1  1 tok  64.7 tok/s
+▌ ✗  task   (action=wait, handle=t41, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 8ms  finish=stop  tool_calls=0  2 tok  246.4 tok/s  ttft 4ms
+*** Subagent t41.1 subagents__jsmark-worker-127 (1 of 2) cancelled: id=b35x0  0s  1,000 tok in  5 tok out
+*** Subagent t41.2 subagents__jsmark-worker-128 (2 of 2) cancelled: id=b35x1  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  76.9 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b36x0 rounds=2", "js…,
+▌   labels=["id=b36x0", "id=b36x1"], background=true)
+▌ ✓  task  run t42  2 × subagents/jsmark-worker: t42.1, t42.2
+*** Subagent t42.1 subagents__jsmark-worker-129 (1 of 2) started: id=b36x0  fake effort medium
+● jsmark-done
+*** 12ms  finish=stop  tool_calls=0  2 tok  156.4 tok/s  ttft 3ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t42.2 subagents__jsmark-worker-130 (2 of 2) started: id=b36x1  fake effort medium
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  73.5 tok/s
+▌ ✗  task   (action=wait, handle=t42, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  177.8 tok/s  ttft 5ms
+*** Subagent t42.2 subagents__jsmark-worker-130 (2 of 2) cancelled: id=b36x1  0s  1,000 tok in  5 tok out
+*** Subagent t42.1 subagents__jsmark-worker-129 (1 of 2) cancelled: id=b36x0  0s  2,000 tok in  10 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  102.6 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b37x0 rounds=2", "js…,
+▌   labels=["id=b37x0", "id=b37x1"], background=true)
+▌ ✓  task  run t43  2 × subagents/jsmark-worker: t43.1, t43.2
+*** Subagent t43.1 subagents__jsmark-worker-131 (1 of 2) started: id=b37x0  fake effort medium
+● jsmark-done
+*** 8ms  finish=stop  tool_calls=0  2 tok  225.2 tok/s  ttft 3ms
+*** Subagent t43.2 subagents__jsmark-worker-132 (2 of 2) started: id=b37x1  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  93.4 tok/s
+▌ ✗  task   (action=wait, handle=t43, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 12ms  finish=stop  tool_calls=0  2 tok  162.1 tok/s  ttft 3ms
+*** Subagent t43.2 subagents__jsmark-worker-132 (2 of 2) cancelled: id=b37x1  0s  1,000 tok in  5 tok out
+*** Subagent t43.1 subagents__jsmark-worker-131 (1 of 2) cancelled: id=b37x0  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  94.3 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b38x0 rounds=2", "js…,
+▌   labels=["id=b38x0", "id=b38x1"])
+▌ ✓  task  run t44  2 × subagents/jsmark-worker: t44.1, t44.2
+*** Subagent t44.1 subagents__jsmark-worker-133 (1 of 2) started: id=b38x0  fake effort medium
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  169.9 tok/s  ttft 5ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t44.2 subagents__jsmark-worker-134 (2 of 2) started: id=b38x1  fake effort medium
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  74.0 tok/s
+▌ ✗  task   (action=wait, handle=t44.1, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  186.6 tok/s  ttft 5ms
+*** Subagent t44.1 subagents__jsmark-worker-133 (1 of 2) cancelled: id=b38x0  0s  1,000 tok in  5 tok out
+*** Subagent t44.2 subagents__jsmark-worker-134 (2 of 2) cancelled: id=b38x1  0s  2,000 tok in  10 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  110.9 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b39x0 rounds=2", "js…,
+▌   labels=["id=b39x0", "id=b39x1"])
+▌ ✓  task  run t45  2 × subagents/jsmark-worker: t45.1, t45.2
+*** Subagent t45.1 subagents__jsmark-worker-135 (1 of 2) started: id=b39x0  fake effort medium
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  211.7 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t45.2 subagents__jsmark-worker-136 (2 of 2) started: id=b39x1  fake effort medium
+*** 16ms  finish=tool_calls  tool_calls=1  1 tok  60.4 tok/s
+▌ ✗  task   (action=wait, handle=t45.1, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  285.8 tok/s  ttft 2ms
+*** Subagent t45.1 subagents__jsmark-worker-135 (1 of 2) cancelled: id=b39x0  0s  1,000 tok in  5 tok out
+*** Subagent t45.2 subagents__jsmark-worker-136 (2 of 2) cancelled: id=b39x1  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  101.4 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b40x0 rounds=2", "js…,
+▌   labels=["id=b40x0", "id=b40x1"])
+▌ ✓  task  run t46  2 × subagents/jsmark-worker: t46.1, t46.2
+*** Subagent t46.1 subagents__jsmark-worker-137 (1 of 2) started: id=b40x0  fake effort medium
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  139.5 tok/s  ttft 4ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t46.2 subagents__jsmark-worker-138 (2 of 2) started: id=b40x1  fake effort medium
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  77.4 tok/s
+▌ ✗  task   (action=wait, handle=t46.1, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 15ms  finish=stop  tool_calls=0  2 tok  128.4 tok/s  ttft 6ms
+*** Subagent t46.2 subagents__jsmark-worker-138 (2 of 2) cancelled: id=b40x1  0s  1,000 tok in  5 tok out
+*** Subagent t46.1 subagents__jsmark-worker-137 (1 of 2) cancelled: id=b40x0  0s  2,000 tok in  10 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  95.7 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b41x0 rounds=2", "js…,
+▌   labels=["id=b41x0", "id=b41x1"])
+▌ ✓  task  run t47  2 × subagents/jsmark-worker: t47.1, t47.2
+*** Subagent t47.1 subagents__jsmark-worker-139 (1 of 2) started: id=b41x0  fake effort medium
+● jsmark-done
+*** 17ms  finish=stop  tool_calls=0  2 tok  111.7 tok/s  ttft 6ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t47.2 subagents__jsmark-worker-140 (2 of 2) started: id=b41x1  fake effort medium
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  81.7 tok/s
+▌ ✗  task   (action=wait, handle=t47.1, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  216.1 tok/s  ttft 3ms
+*** Subagent t47.1 subagents__jsmark-worker-139 (1 of 2) cancelled: id=b41x0  0s  1,000 tok in  5 tok out
+*** Subagent t47.2 subagents__jsmark-worker-140 (2 of 2) cancelled: id=b41x1  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  99.5 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=b42x0 rounds=2", "js…,
+▌   labels=["id=b42x0", "id=b42x1"])
+▌ ✓  task  run t48  2 × subagents/jsmark-worker: t48.1, t48.2
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  269.5 tok/s  ttft 2ms
+*** Subagent t48.1 subagents__jsmark-worker-141 (1 of 2) started: id=b42x0  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  100.7 tok/s
+▌ ✗  task   (action=wait, handle=t48.1, timeout=60)
+▌   ERROR: wait is for subagents. Your tasks' results come to you on their own 
+▌   : a finished task's result reaches you at your next tool call, or starts a 
+▌    new turn when you are idle. If you have nothing else to do, end your turn 
+▌   ; the operator can talk to you meanwhile.                                  
+● jsmark-done
+*** 12ms  finish=stop  tool_calls=0  2 tok  159.7 tok/s  ttft 7ms
+*** Subagent t48.2 subagents__jsmark-worker-142 (2 of 2) started: id=b42x1  fake effort medium
+*** Subagent t48.1 subagents__jsmark-worker-141 (1 of 2) cancelled: id=b42x0  0s
+*** Subagent t48.2 subagents__jsmark-worker-142 (2 of 2) cancelled: id=b42x1  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  106.5 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=r43x0 sleep=60", "js…,
+▌   labels=["id=r43x0", "id=r43x1", "id=r43x2", "i…)
+▌ ✓  task  run t49  32 × subagents/jsmark-worker: t49.1, t49.2, t49.3, t49.4,
+▌   t…
+*** Subagent t49.1 subagents__jsmark-worker-143 (1 of 32) started: id=r43x0  fake effort medium
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  302.1 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t49.2 subagents__jsmark-worker-144 (2 of 32) started: id=r43x1  fake effort medium
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  102.8 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=p44x0 nest=1 sleep=6…,
+▌   labels=["id=p44x0"])
+*** Subagent t49.3 subagents__jsmark-worker-145 (3 of 32) started: id=r43x2  fake effort medium
+*** Subagent t49.4 subagents__jsmark-worker-146 (4 of 32) started: id=r43x3  fake effort medium
+*** Subagent t49.5 subagents__jsmark-worker-147 (5 of 32) started: id=r43x4  fake effort medium
+*** Subagent t49.6 subagents__jsmark-worker-148 (6 of 32) started: id=r43x5  fake effort medium
+*** Subagent t49.7 subagents__jsmark-worker-149 (7 of 32) started: id=r43x6  fake effort medium
+▌ ✓  task  run t50  1 × subagents/jsmark-nester: t50.1
+● jsmark-done
+*** 6ms  finish=stop  tool_calls=0  2 tok  294.3 tok/s  ttft 3ms
+*** Subagent t50.1 subagents__jsmark-nester-07 started: id=p44x0  fake effort medium
+*** Subagent t49.8 subagents__jsmark-worker-150 (8 of 32) started: id=r43x7  fake effort medium
+*** Subagent t49.9 subagents__jsmark-worker-151 (9 of 32) started: id=r43x8  fake effort medium
+*** Subagent t49.10 subagents__jsmark-worker-152 (10 of 32) started: id=r43x9  fake effort medium
+*** Subagent t49.11 subagents__jsmark-worker-153 (11 of 32) started: id=r43x10  fake effort medium
+*** Subagent t49.12 subagents__jsmark-worker-154 (12 of 32) started: id=r43x11  fake effort medium
+*** Subagent t51.1 subagents__jsmark-nester-07/subagents__jsmark-nester-01 started: p44x0 child  fake effort medium
+*** Subagent t49.13 subagents__jsmark-worker-155 (13 of 32) started: id=r43x12  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 15ms  finish=tool_calls  tool_calls=1  1 tok  64.0 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 16 running (14 model, 1 waiting, 1 s…
+*** Subagent t49.14 subagents__jsmark-worker-156 (14 of 32) started: id=r43x13  fake effort medium
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  259.9 tok/s  ttft 3ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t49.15 subagents__jsmark-worker-157 (15 of 32) started: id=r43x14  fake effort medium
+*** 16ms  finish=tool_calls  tool_calls=1  1 tok  61.7 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 17 running (16 model, 1 waiting), 17…
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  192.6 tok/s  ttft 5ms
+*** Subagent t49.16 subagents__jsmark-worker-158 (16 of 32) started: id=r43x15  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 14ms  finish=tool_calls  tool_calls=1  1 tok  69.2 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 19 running (17 model, 1 waiting, 1 s…
+● jsmark-done
+*** 12ms  finish=stop  tool_calls=0  2 tok  160.1 tok/s  ttft 4ms
+*** Subagent t49.17 subagents__jsmark-worker-159 (17 of 32) started: id=r43x16  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 15ms  finish=tool_calls  tool_calls=1  1 tok  63.3 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 20 running (19 model, 1 waiting), 14…
+*** Subagent t49.18 subagents__jsmark-worker-160 (18 of 32) started: id=r43x17  fake effort medium
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  134.9 tok/s  ttft 6ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t49.19 subagents__jsmark-worker-161 (19 of 32) started: id=r43x18  fake effort medium
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  93.1 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 21 running (20 model, 1 waiting), 13…
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  184.6 tok/s  ttft 4ms
+*** Subagent t49.20 subagents__jsmark-worker-162 (20 of 32) started: id=r43x19  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  75.2 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 23 running (21 model, 1 waiting, 1 s…
+*** Subagent t49.21 subagents__jsmark-worker-163 (21 of 32) started: id=r43x20  fake effort medium
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  136.8 tok/s  ttft 7ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t49.22 subagents__jsmark-worker-164 (22 of 32) started: id=r43x21  fake effort medium
+*** 24ms  finish=tool_calls  tool_calls=1  1 tok  40.1 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 25 running (23 model, 1 waiting, 1 s…
+*** Subagent t49.23 subagents__jsmark-worker-165 (23 of 32) started: id=r43x22  fake effort medium
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  173.9 tok/s  ttft 6ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t49.24 subagents__jsmark-worker-166 (24 of 32) started: id=r43x23  fake effort medium
+*** 15ms  finish=tool_calls  tool_calls=1  1 tok  65.2 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 26 running (25 model, 1 waiting), 8…
+● jsmark-done
+*** 22ms  finish=stop  tool_calls=0  2 tok  90.6 tok/s  ttft 14ms
+*** Subagent t49.25 subagents__jsmark-worker-167 (25 of 32) started: id=r43x24  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 21ms  finish=tool_calls  tool_calls=1  1 tok  46.4 tok/s
+*** Subagent t49.26 subagents__jsmark-worker-168 (26 of 32) started: id=r43x25  fake effort medium
+▌ ✓  task  list  2 tasks, 34 subagents: 28 running (27 model, 1 waiting), 6…
+● jsmark-done
+*** 17ms  finish=stop  tool_calls=0  2 tok  114.8 tok/s  ttft 9ms
+*** Subagent t49.27 subagents__jsmark-worker-169 (27 of 32) started: id=r43x26  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 21ms  finish=tool_calls  tool_calls=1  1 tok  46.8 tok/s
+▌ ✓  task  list  2 tasks, 34 subagents: 30 running (28 model, 1 waiting, 1 s…
+*** Subagent t49.28 subagents__jsmark-worker-170 (28 of 32) started: id=r43x27  fake effort medium
+● jsmark-done
+*** 17ms  finish=stop  tool_calls=0  2 tok  112.8 tok/s  ttft 8ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t49.29 subagents__jsmark-worker-171 (29 of 32) started: id=r43x28  fake effort medium
+*** 18ms  finish=tool_calls  tool_calls=1  1 tok  54.3 tok/s
+▌ ✓  task  poll t49.1  subagents__jsmark-worker-143 [model] id=r43x0 ·
+▌   fake/medium…
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  187.6 tok/s  ttft 6ms
+*** Subagent t49.30 subagents__jsmark-worker-172 (30 of 32) started: id=r43x29  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 27ms  finish=tool_calls  tool_calls=1  1 tok  36.3 tok/s
+▌ ✓  task  poll t49.1  subagents__jsmark-worker-143 [model] id=r43x0 ·
+▌   fake/medium…
+*** Subagent t49.31 subagents__jsmark-worker-173 (31 of 32) started: id=r43x30  fake effort medium
+● jsmark-done
+*** 35ms  finish=stop  tool_calls=0  2 tok  56.2 tok/s  ttft 16ms
+*** Subagent t49.32 subagents__jsmark-worker-174 (32 of 32) started: id=r43x31  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 36ms  finish=tool_calls  tool_calls=1  1 tok  27.1 tok/s
+▌ ✓  task  poll t49.1  subagents__jsmark-worker-143 [model] id=r43x0 ·
+▌   fake/medium…
+● jsmark-done
+*** 16ms  finish=stop  tool_calls=0  2 tok  119.5 tok/s  ttft 10ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 26ms  finish=tool_calls  tool_calls=1  1 tok  37.9 tok/s
+▌ ✓  task  poll t49.1  subagents__jsmark-worker-143 [tool] id=r43x0 ·
+▌   fake/medium…
+● jsmark-done
+*** 34ms  finish=stop  tool_calls=0  2 tok  57.4 tok/s  ttft 29ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 26ms  finish=tool_calls  tool_calls=1  1 tok  37.5 tok/s
+▌ ✓  task  poll t49.1  subagents__jsmark-worker-143 [tool] id=r43x0 ·
+▌   fake/medium…
+● jsmark-done
+*** 34ms  finish=stop  tool_calls=0  2 tok  58.5 tok/s  ttft 21ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 53ms  finish=tool_calls  tool_calls=1  1 tok  18.7 tok/s
+▌ ✓  task  poll t49  still running after 2s (0 of 32 done)
+● jsmark-done
+*** 54ms  finish=stop  tool_calls=0  2 tok  36.7 tok/s  ttft 11ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 60ms  finish=tool_calls  tool_calls=1  1 tok  16.5 tok/s
+▌ ✓  task  poll t49  still running after 3s (0 of 32 done)
+● jsmark-done
+*** 11ms  finish=stop  tool_calls=0  2 tok  167.8 tok/s  ttft 9ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  75.1 tok/s
+▌ ✓  task  poll t49  still running after 3s (0 of 32 done)
+● jsmark-done
+*** 20ms  finish=stop  tool_calls=0  2 tok  95.8 tok/s  ttft 14ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 25ms  finish=tool_calls  tool_calls=1  1 tok  39.0 tok/s
+▌ ✓  task  poll t49  still running after 3s (0 of 32 done)
+● jsmark-done
+*** 39ms  finish=stop  tool_calls=0  2 tok  51.0 tok/s  ttft 25ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 15ms  finish=tool_calls  tool_calls=1  1 tok  65.6 tok/s
+▌ ✓  task  poll t49  still running after 3s (0 of 32 done)
+● jsmark-done
+*** 31ms  finish=stop  tool_calls=0  2 tok  63.8 tok/s  ttft 26ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 24ms  finish=tool_calls  tool_calls=1  1 tok  40.2 tok/s
+▌ ✓  task  poll t50.1  subagents__jsmark-nester-07 [waiting] id=p44x0 ·
+▌   fake/mediu…
+● jsmark-done
+*** 29ms  finish=stop  tool_calls=0  2 tok  68.6 tok/s  ttft 20ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 31ms  finish=tool_calls  tool_calls=1  1 tok  32.0 tok/s
+▌ ✓  task  poll t50.1  subagents__jsmark-nester-07 [waiting] id=p44x0 ·
+▌   fake/mediu…
+● jsmark-done
+*** 12ms  finish=stop  tool_calls=0  2 tok  156.6 tok/s  ttft 10ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  77.9 tok/s
+▌ ✓  task  poll t50.1  subagents__jsmark-nester-07 [waiting] id=p44x0 ·
+▌   fake/mediu…
+● jsmark-done
+*** 16ms  finish=stop  tool_calls=0  2 tok  124.0 tok/s  ttft 11ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 15ms  finish=tool_calls  tool_calls=1  1 tok  65.3 tok/s
+▌ ✓  task  poll t50.1  subagents__jsmark-nester-07 [waiting] id=p44x0 ·
+▌   fake/mediu…
+● jsmark-done
+*** 16ms  finish=stop  tool_calls=0  2 tok  122.6 tok/s  ttft 12ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 21ms  finish=tool_calls  tool_calls=1  1 tok  47.2 tok/s
+▌ ✓  task  poll t50.1  subagents__jsmark-nester-07 [waiting] id=p44x0 ·
+▌   fake/mediu…
+● jsmark-done
+*** 28ms  finish=stop  tool_calls=0  2 tok  69.9 tok/s  ttft 24ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 30ms  finish=tool_calls  tool_calls=1  1 tok  32.4 tok/s
+▌ ✓  task  poll t999  no task status available for t999
+● jsmark-done
+*** 22ms  finish=stop  tool_calls=0  2 tok  87.1 tok/s  ttft 15ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 16ms  finish=tool_calls  tool_calls=1  1 tok  61.2 tok/s
+▌ ✓  task  poll t999  no task status available for t999
+● jsmark-done
+*** 22ms  finish=stop  tool_calls=0  2 tok  88.0 tok/s  ttft 20ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 24ms  finish=tool_calls  tool_calls=1  1 tok  41.5 tok/s
+▌ ✓  task  poll t999  no task status available for t999
+● jsmark-done
+*** 16ms  finish=stop  tool_calls=0  2 tok  124.1 tok/s  ttft 13ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 67ms  finish=tool_calls  tool_calls=1  1 tok  14.8 tok/s
+▌ ✓  task  poll t999  no task status available for t999
+● jsmark-done
+*** 13ms  finish=stop  tool_calls=0  2 tok  143.5 tok/s  ttft 11ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 26ms  finish=tool_calls  tool_calls=1  1 tok  37.6 tok/s
+▌ ✓  task  poll t999  no task status available for t999
+● jsmark-done
+*** 34ms  finish=stop  tool_calls=0  2 tok  57.4 tok/s  ttft 30ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 45ms  finish=tool_calls  tool_calls=1  1 tok  22.2 tok/s
+▌ ✓  task  send t49.1  sent to t49.1
+● jsmark-done
+*** 29ms  finish=stop  tool_calls=0  2 tok  67.4 tok/s  ttft 19ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 20ms  finish=tool_calls  tool_calls=1  1 tok  48.2 tok/s
+▌ ✓  task  send t49.1  sent to t49.1
+● jsmark-done
+*** 16ms  finish=stop  tool_calls=0  2 tok  121.6 tok/s  ttft 11ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 24ms  finish=tool_calls  tool_calls=1  1 tok  40.2 tok/s
+▌ ✓  task  send t49.1  sent to t49.1
+● jsmark-done
+*** 32ms  finish=stop  tool_calls=0  2 tok  61.8 tok/s  ttft 27ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 39ms  finish=tool_calls  tool_calls=1  1 tok  25.3 tok/s
+▌ ✓  task  send t49.1  sent to t49.1
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  133.6 tok/s  ttft 12ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 27ms  finish=tool_calls  tool_calls=1  1 tok  36.0 tok/s
+▌ ✓  task  send t49.1  sent to t49.1
+● jsmark-done
+*** 19ms  finish=stop  tool_calls=0  2 tok  103.5 tok/s  ttft 14ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 37ms  finish=tool_calls  tool_calls=1  1 tok  26.6 tok/s
+▌ ✓  task  send t49  sent to 32 subagents of task t49 (t49.1, t49.2, t49.3,
+▌   t49.…
+● jsmark-done
+*** 18ms  finish=stop  tool_calls=0  2 tok  107.9 tok/s  ttft 12ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 25ms  finish=tool_calls  tool_calls=1  1 tok  40.0 tok/s
+▌ ✓  task  send t49  sent to 32 subagents of task t49 (t49.1, t49.2, t49.3,
+▌   t49.…
+● jsmark-done
+*** 20ms  finish=stop  tool_calls=0  2 tok  99.3 tok/s  ttft 15ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 22ms  finish=tool_calls  tool_calls=1  1 tok  44.2 tok/s
+▌ ✓  task  send t49  sent to 32 subagents of task t49 (t49.1, t49.2, t49.3,
+▌   t49.…
+● jsmark-done
+*** 38ms  finish=stop  tool_calls=0  2 tok  52.6 tok/s  ttft 30ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 32ms  finish=tool_calls  tool_calls=1  1 tok  31.2 tok/s
+▌ ✓  task  send t49  sent to 32 subagents of task t49 (t49.1, t49.2, t49.3,
+▌   t49.…
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  135.8 tok/s  ttft 11ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 21ms  finish=tool_calls  tool_calls=1  1 tok  46.9 tok/s
+▌ ✓  task  send t49  sent to 32 subagents of task t49 (t49.1, t49.2, t49.3,
+▌   t49.…
+● jsmark-done
+*** 18ms  finish=stop  tool_calls=0  2 tok  110.2 tok/s  ttft 11ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  97.4 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=f45x0 "],
+▌   labels=["id=f45x0"])
+▌ ✓  task  run t52  1 × subagents/jsmark-worker: t52.1
+*** Subagent t52.1 subagents__jsmark-worker-175 started: id=f45x0  fake effort medium
+● jsmark-done
+*** 26ms  finish=stop  tool_calls=0  2 tok  75.4 tok/s  ttft 16ms
+*** Subagent t52.1 subagents__jsmark-worker-175 ok: id=f45x0  0s  2,000 tok in  11 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  125.6 tok/s
+▌ ✓  task  send t52.1  started t53: 1 × subagents/jsmark-worker: t53.1
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  138.6 tok/s  ttft 6ms
+*** Subagent t53.1 subagents__jsmark-worker-175 started: jsmark again  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t53.1 subagents__jsmark-worker-175 ok: jsmark again  0s  1,000 tok in  6 tok out
+*** 31ms  finish=tool_calls  tool_calls=1  1 tok  31.7 tok/s
+▌ ✓  task  send t52.1  started t54: 1 × subagents/jsmark-worker: t54.1
+● jsmark-done
+*** 18ms  finish=stop  tool_calls=0  2 tok  109.1 tok/s  ttft 7ms
+*** Subagent t54.1 subagents__jsmark-worker-175 started: jsmark again  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t54.1 subagents__jsmark-worker-175 ok: jsmark again  0s  1,000 tok in  6 tok out
+*** 36ms  finish=tool_calls  tool_calls=1  1 tok  27.4 tok/s
+▌ ✓  task  send t52.1  started t55: 1 × subagents/jsmark-worker: t55.1
+*** Subagent t55.1 subagents__jsmark-worker-175 started: jsmark again  fake effort medium
+● jsmark-done
+*** 29ms  finish=stop  tool_calls=0  2 tok  67.9 tok/s  ttft 16ms
+*** Subagent t55.1 subagents__jsmark-worker-175 cancelled: jsmark again  0s
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 34ms  finish=tool_calls  tool_calls=1  1 tok  28.7 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 20ms  finish=stop  tool_calls=0  2 tok  96.3 tok/s  ttft 15ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 25ms  finish=tool_calls  tool_calls=1  1 tok  38.7 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 38ms  finish=stop  tool_calls=0  2 tok  52.5 tok/s  ttft 27ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 33ms  finish=tool_calls  tool_calls=1  1 tok  29.7 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 33ms  finish=stop  tool_calls=0  2 tok  60.0 tok/s  ttft 30ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 39ms  finish=tool_calls  tool_calls=1  1 tok  25.4 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 24ms  finish=stop  tool_calls=0  2 tok  82.4 tok/s  ttft 16ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 41ms  finish=tool_calls  tool_calls=1  1 tok  24.1 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 15ms  finish=stop  tool_calls=0  2 tok  127.4 tok/s  ttft 12ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 31ms  finish=tool_calls  tool_calls=1  1 tok  32.1 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 27ms  finish=stop  tool_calls=0  2 tok  73.4 tok/s  ttft 20ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 29ms  finish=tool_calls  tool_calls=1  1 tok  34.4 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 18ms  finish=stop  tool_calls=0  2 tok  106.5 tok/s  ttft 15ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 42ms  finish=tool_calls  tool_calls=1  1 tok  23.5 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 45ms  finish=stop  tool_calls=0  2 tok  43.8 tok/s  ttft 38ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 28ms  finish=tool_calls  tool_calls=1  1 tok  35.4 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 35ms  finish=stop  tool_calls=0  2 tok  56.5 tok/s  ttft 32ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 74ms  finish=tool_calls  tool_calls=1  1 tok  13.5 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 28ms  finish=stop  tool_calls=0  2 tok  69.2 tok/s  ttft 26ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 29ms  finish=tool_calls  tool_calls=1  1 tok  33.4 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 197ms  finish=stop  tool_calls=0  2 tok  10.1 tok/s  ttft 194ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 23ms  finish=tool_calls  tool_calls=1  1 tok  43.0 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 25ms  finish=stop  tool_calls=0  2 tok  77.8 tok/s  ttft 21ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 44ms  finish=tool_calls  tool_calls=1  1 tok  22.7 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 48ms  finish=stop  tool_calls=0  2 tok  41.5 tok/s  ttft 23ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 61ms  finish=tool_calls  tool_calls=1  1 tok  16.3 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 33ms  finish=stop  tool_calls=0  2 tok  59.4 tok/s  ttft 23ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 34ms  finish=tool_calls  tool_calls=1  1 tok  28.8 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 39ms  finish=stop  tool_calls=0  2 tok  50.1 tok/s  ttft 31ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 46ms  finish=tool_calls  tool_calls=1  1 tok  21.6 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 19ms  finish=stop  tool_calls=0  2 tok  100.4 tok/s  ttft 16ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 47ms  finish=tool_calls  tool_calls=1  1 tok  21.0 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 23ms  finish=stop  tool_calls=0  2 tok  84.1 tok/s  ttft 20ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 38ms  finish=tool_calls  tool_calls=1  1 tok  26.0 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 78ms  finish=stop  tool_calls=0  2 tok  25.6 tok/s  ttft 54ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 46ms  finish=tool_calls  tool_calls=1  1 tok  21.7 tok/s
+▌ ✓  task  pause t49.1  pausing t49.1: 1 subagent (t49.1)
+● jsmark-done
+*** 37ms  finish=stop  tool_calls=0  2 tok  52.9 tok/s  ttft 31ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 69ms  finish=tool_calls  tool_calls=1  1 tok  14.4 tok/s
+▌ ✓  task  resume t49.1  resumed t49.1: 1 subagent (t49.1) carry on
+● jsmark-done
+*** 34ms  finish=stop  tool_calls=0  2 tok  57.2 tok/s  ttft 25ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 71ms  finish=tool_calls  tool_calls=1  1 tok  13.9 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 55ms  finish=stop  tool_calls=0  2 tok  36.2 tok/s  ttft 50ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 27ms  finish=tool_calls  tool_calls=1  1 tok  36.0 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 21ms  finish=stop  tool_calls=0  2 tok  92.2 tok/s  ttft 18ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 30ms  finish=tool_calls  tool_calls=1  1 tok  32.9 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 41ms  finish=stop  tool_calls=0  2 tok  48.1 tok/s  ttft 38ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 68ms  finish=tool_calls  tool_calls=1  1 tok  14.6 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 47ms  finish=stop  tool_calls=0  2 tok  42.2 tok/s  ttft 42ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 42ms  finish=tool_calls  tool_calls=1  1 tok  23.7 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 33ms  finish=stop  tool_calls=0  2 tok  59.4 tok/s  ttft 26ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 35ms  finish=tool_calls  tool_calls=1  1 tok  27.9 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 53ms  finish=stop  tool_calls=0  2 tok  37.2 tok/s  ttft 45ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 30ms  finish=tool_calls  tool_calls=1  1 tok  32.9 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 33ms  finish=stop  tool_calls=0  2 tok  60.0 tok/s  ttft 26ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 30ms  finish=tool_calls  tool_calls=1  1 tok  32.4 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 78ms  finish=stop  tool_calls=0  2 tok  25.6 tok/s  ttft 50ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 42ms  finish=tool_calls  tool_calls=1  1 tok  23.3 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 31ms  finish=stop  tool_calls=0  2 tok  63.9 tok/s  ttft 28ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 59ms  finish=tool_calls  tool_calls=1  1 tok  16.7 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 86ms  finish=stop  tool_calls=0  2 tok  23.1 tok/s  ttft 63ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 49ms  finish=tool_calls  tool_calls=1  1 tok  20.0 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 54ms  finish=stop  tool_calls=0  2 tok  37.0 tok/s  ttft 42ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 32ms  finish=tool_calls  tool_calls=1  1 tok  30.8 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 45ms  finish=stop  tool_calls=0  2 tok  43.7 tok/s  ttft 29ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 29ms  finish=tool_calls  tool_calls=1  1 tok  33.5 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 32ms  finish=stop  tool_calls=0  2 tok  62.4 tok/s  ttft 27ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 57ms  finish=tool_calls  tool_calls=1  1 tok  17.3 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 29ms  finish=stop  tool_calls=0  2 tok  67.1 tok/s  ttft 24ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 68ms  finish=tool_calls  tool_calls=1  1 tok  14.5 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 51ms  finish=stop  tool_calls=0  2 tok  38.7 tok/s  ttft 39ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 67ms  finish=tool_calls  tool_calls=1  1 tok  14.8 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 42ms  finish=stop  tool_calls=0  2 tok  47.0 tok/s  ttft 35ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 69ms  finish=tool_calls  tool_calls=1  1 tok  14.3 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 40ms  finish=stop  tool_calls=0  2 tok  49.3 tok/s  ttft 33ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 66ms  finish=tool_calls  tool_calls=1  1 tok  15.1 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 35ms  finish=stop  tool_calls=0  2 tok  55.8 tok/s  ttft 25ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 58ms  finish=tool_calls  tool_calls=1  1 tok  17.2 tok/s
+▌ ✓  task  pause t50.1  pausing t50.1: 2 subagents (t50.1, t51.1)
+● jsmark-done
+*** 28ms  finish=stop  tool_calls=0  2 tok  70.1 tok/s  ttft 25ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 66ms  finish=tool_calls  tool_calls=1  1 tok  15.1 tok/s
+▌ ✓  task  resume t50.1  resumed t50.1: 2 subagents (t50.1, t51.1) carry on
+● jsmark-done
+*** 37ms  finish=stop  tool_calls=0  2 tok  52.8 tok/s  ttft 31ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 9ms  finish=tool_calls  tool_calls=1  1 tok  107.6 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=k46x0 sleep=60", "js…,
+▌   labels=["id=k46x0", "id=k46x1"])
+▌ ✓  task  run t56  2 × subagents/jsmark-worker: t56.1, t56.2
+*** Subagent t56.1 subagents__jsmark-worker-176 (1 of 2) started: id=k46x0  fake effort medium
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  134.8 tok/s  ttft 7ms
+*** Subagent t56.2 subagents__jsmark-worker-177 (2 of 2) started: id=k46x1  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 25ms  finish=tool_calls  tool_calls=1  1 tok  38.9 tok/s
+*** Subagent t56.1 subagents__jsmark-worker-176 (1 of 2) cancelled: id=k46x0  0s  1,000 tok in  5 tok out
+▌ ✓  task  kill t56.1  killed t56.1: 1 subagent was running
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  186.9 tok/s  ttft 6ms
+*** Subagent t56.2 subagents__jsmark-worker-177 (2 of 2) cancelled: id=k46x1  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 18ms  finish=tool_calls  tool_calls=1  1 tok  53.8 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=k47x0 sleep=60", "js…,
+▌   labels=["id=k47x0", "id=k47x1"])
+▌ ✓  task  run t57  2 × subagents/jsmark-worker: t57.1, t57.2
+● jsmark-done
+*** 22ms  finish=stop  tool_calls=0  2 tok  89.8 tok/s  ttft 4ms
+*** Subagent t57.1 subagents__jsmark-worker-178 (1 of 2) started: id=k47x0  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 23ms  finish=tool_calls  tool_calls=1  1 tok  42.7 tok/s
+*** Subagent t57.2 subagents__jsmark-worker-179 (2 of 2) started: id=k47x1  fake effort medium
+*** Subagent t57.1 subagents__jsmark-worker-178 (1 of 2) cancelled: id=k47x0  0s
+▌ ✓  task  kill t57.1  killed t57.1: 1 subagent was running
+● jsmark-done
+*** 9ms  finish=stop  tool_calls=0  2 tok  212.3 tok/s  ttft 5ms
+*** Subagent t57.2 subagents__jsmark-worker-179 (2 of 2) cancelled: id=k47x1  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 14ms  finish=tool_calls  tool_calls=1  1 tok  71.2 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=k48x0 sleep=60", "js…,
+▌   labels=["id=k48x0", "id=k48x1"])
+▌ ✓  task  run t58  2 × subagents/jsmark-worker: t58.1, t58.2
+● jsmark-done
+*** 13ms  finish=stop  tool_calls=0  2 tok  143.1 tok/s  ttft 2ms
+*** Subagent t58.1 subagents__jsmark-worker-180 (1 of 2) started: id=k48x0  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t58.2 subagents__jsmark-worker-181 (2 of 2) started: id=k48x1  fake effort medium
+*** 33ms  finish=tool_calls  tool_calls=1  1 tok  29.6 tok/s
+*** Subagent t58.1 subagents__jsmark-worker-180 (1 of 2) cancelled: id=k48x0  0s
+▌ ✓  task  kill t58.1  killed t58.1: 1 subagent was running
+● jsmark-done
+*** 12ms  finish=stop  tool_calls=0  2 tok  156.6 tok/s  ttft 4ms
+*** Subagent t58.2 subagents__jsmark-worker-181 (2 of 2) cancelled: id=k48x1  0s  1,000 tok in  5 tok out
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 11ms  finish=tool_calls  tool_calls=1  1 tok  88.2 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=k49x0 sleep=60", "js…,
+▌   labels=["id=k49x0", "id=k49x1", "id=k49x2", "i…)
+▌ ✓  task  run t59  4 × subagents/jsmark-worker: t59.1, t59.2, t59.3, t59.4
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  276.0 tok/s  ttft 3ms
+*** Subagent t59.1 subagents__jsmark-worker-182 (1 of 4) started: id=k49x0  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t59.2 subagents__jsmark-worker-183 (2 of 4) started: id=k49x1  fake effort medium
+*** 8ms  finish=tool_calls  tool_calls=1  1 tok  111.3 tok/s
+*** Subagent t59.1 subagents__jsmark-worker-182 (1 of 4) cancelled: id=k49x0  0s
+*** Subagent t59.2 subagents__jsmark-worker-183 (2 of 4) cancelled: id=k49x1  0s
+▌ ✓  task  kill t59  killed task t59 after 0s: 4 subagents were running
+● jsmark-done
+*** 10ms  finish=stop  tool_calls=0  2 tok  186.0 tok/s  ttft 6ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 12ms  finish=tool_calls  tool_calls=1  1 tok  79.6 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=k50x0 sleep=60", "js…,
+▌   labels=["id=k50x0", "id=k50x1", "id=k50x2", "i…)
+▌ ✓  task  run t60  4 × subagents/jsmark-worker: t60.1, t60.2, t60.3, t60.4
+● jsmark-done
+*** 15ms  finish=stop  tool_calls=0  2 tok  128.0 tok/s  ttft 6ms
+*** Subagent t60.1 subagents__jsmark-worker-184 (1 of 4) started: id=k50x0  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** Subagent t60.2 subagents__jsmark-worker-185 (2 of 4) started: id=k50x1  fake effort medium
+*** 25ms  finish=tool_calls  tool_calls=1  1 tok  38.9 tok/s
+*** Subagent t60.1 subagents__jsmark-worker-184 (1 of 4) cancelled: id=k50x0  0s
+*** Subagent t60.2 subagents__jsmark-worker-185 (2 of 4) cancelled: id=k50x1  0s
+▌ ✓  task  kill t60  killed task t60 after 0s: 4 subagents were running
+● jsmark-done
+*** 20ms  finish=stop  tool_calls=0  2 tok  96.5 tok/s  ttft 8ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 13ms  finish=tool_calls  tool_calls=1  1 tok  73.9 tok/s
+▌ …  task  jsmark-worker  (tasks=["jsmark:worker id=k51x0 sleep=60", "js…,
+▌   labels=["id=k51x0", "id=k51x1", "id=k51x2", "i…)
+▌ ✓  task  run t61  4 × subagents/jsmark-worker: t61.1, t61.2, t61.3, t61.4
+● jsmark-done
+*** Subagent t61.1 subagents__jsmark-worker-186 (1 of 4) started: id=k51x0  fake effort medium
+*** 11ms  finish=stop  tool_calls=0  2 tok  180.3 tok/s  ttft 2ms
+*** Subagent t61.2 subagents__jsmark-worker-187 (2 of 4) started: id=k51x1  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 16ms  finish=tool_calls  tool_calls=1  1 tok  58.9 tok/s
+*** Subagent t61.3 subagents__jsmark-worker-188 (3 of 4) started: id=k51x2  fake effort medium
+*** Subagent t61.1 subagents__jsmark-worker-186 (1 of 4) cancelled: id=k51x0  0s
+*** Subagent t61.2 subagents__jsmark-worker-187 (2 of 4) cancelled: id=k51x1  0s
+*** Subagent t61.3 subagents__jsmark-worker-188 (3 of 4) cancelled: id=k51x2  0s
+▌ ✓  task  kill t61  killed task t61 after 0s: 4 subagents were running
+● jsmark-done
+*** 5ms  finish=stop  tool_calls=0  2 tok  368.5 tok/s  ttft 2ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 6ms  finish=tool_calls  tool_calls=1  1 tok  153.1 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=k52x0 sleep=60 nest=…,
+▌   labels=["id=k52x0"])
+▌ ✓  task  run t62  1 × subagents/jsmark-nester: t62.1
+● jsmark-done
+*** 7ms  finish=stop  tool_calls=0  2 tok  262.0 tok/s  ttft 2ms
+*** Subagent t62.1 subagents__jsmark-nester-08 started: id=k52x0  fake effort medium
+*** Subagent t63.1 subagents__jsmark-nester-08/subagents__jsmark-nester-01 started: k52x0 child  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 24ms  finish=tool_calls  tool_calls=1  1 tok  40.4 tok/s
+*** Subagent t63.1 subagents__jsmark-nester-08/subagents__jsmark-nester-01 cancelled: k52x0 child  0s  1,000 tok in  5 tok out
+*** Subagent t62.1 subagents__jsmark-nester-08 cancelled: id=k52x0  0s  1,000 tok in  1 tok out
+▌ ✓  task  kill t62.1  killed t62.1: 2 subagents were running
+● jsmark-done
+*** 14ms  finish=stop  tool_calls=0  2 tok  139.8 tok/s  ttft 9ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 10ms  finish=tool_calls  tool_calls=1  1 tok  91.9 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=k53x0 sleep=60 nest=…,
+▌   labels=["id=k53x0"])
+▌ ✓  task  run t64  1 × subagents/jsmark-nester: t64.1
+● jsmark-done
+*** Subagent t64.1 subagents__jsmark-nester-09 started: id=k53x0  fake effort medium
+*** 32ms  finish=stop  tool_calls=0  2 tok  61.4 tok/s  ttft 16ms
+*** Subagent t65.1 subagents__jsmark-nester-09/subagents__jsmark-nester-01 started: k53x0 child  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 7ms  finish=tool_calls  tool_calls=1  1 tok  142.7 tok/s
+*** Subagent t65.1 subagents__jsmark-nester-09/subagents__jsmark-nester-01 cancelled: k53x0 child  0s  1,000 tok in  5 tok out
+*** Subagent t64.1 subagents__jsmark-nester-09 cancelled: id=k53x0  0s  1,000 tok in  1 tok out
+▌ ✓  task  kill t64.1  killed t64.1: 2 subagents were running
+● jsmark-done
+*** 22ms  finish=stop  tool_calls=0  2 tok  90.2 tok/s  ttft 12ms
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 17ms  finish=tool_calls  tool_calls=1  1 tok  56.7 tok/s
+▌ …  task  jsmark-nester  (tasks=["jsmark:worker id=k54x0 sleep=60 nest=…,
+▌   labels=["id=k54x0"])
+▌ ✓  task  run t66  1 × subagents/jsmark-nester: t66.1
+● jsmark-done
+*** 29ms  finish=stop  tool_calls=0  2 tok  68.8 tok/s  ttft 15ms
+*** Subagent t66.1 subagents__jsmark-nester-10 started: id=k54x0  fake effort medium
+*** Subagent t67.1 subagents__jsmark-nester-10/subagents__jsmark-nester-01 started: k54x0 child  fake effort medium
+*** run  host=yoda  model=fake  key=set  wire=openai
+         provider=openai-compatible  base=http://127.0.0.1:44623/v1
+         ctx=1000000  max_out=provider-default  effort=medium
+         connect_timeout=15s  first_byte_timeout=off  vision=off  tools=8
+*** 19ms  finish=tool_calls  tool_calls=1  1 tok  51.8 tok/s
+*** Subagent t67.1 subagents__jsmark-nester-10/subagents__jsmark-nester-01 cancelled: k54x0 child  0s  1,000 tok in  5 tok out
+*** Subagent t66.1 subagents__jsmark-nester-10 cancelled: id=k54x0  0s  1,000 tok in  1 tok out
+▌ ✓  task  kill t66.1  killed t66.1: 2 subagents were running
+● jsmark-done
+*** 4ms  finish=stop  tool_calls=0  2 tok  418.0 tok/s  ttft 2ms
+*** Subagent t49.1 subagents__jsmark-worker-143 (1 of 32) cancelled: id=r43x0  16s  1,000 tok in  5 tok out
+*** Subagent t49.2 subagents__jsmark-worker-144 (2 of 32) cancelled: id=r43x1  16s  1,000 tok in  5 tok out
+*** Subagent t49.3 subagents__jsmark-worker-145 (3 of 32) cancelled: id=r43x2  16s  1,000 tok in  5 tok out
+*** Subagent t49.4 subagents__jsmark-worker-146 (4 of 32) cancelled: id=r43x3  16s  1,000 tok in  5 tok out
+*** Subagent t49.5 subagents__jsmark-worker-147 (5 of 32) cancelled: id=r43x4  16s  1,000 tok in  5 tok out
+*** Subagent t49.6 subagents__jsmark-worker-148 (6 of 32) cancelled: id=r43x5  16s  1,000 tok in  5 tok out
+*** Subagent t49.7 subagents__jsmark-worker-149 (7 of 32) cancelled: id=r43x6  16s  1,000 tok in  5 tok out
+*** Subagent t49.8 subagents__jsmark-worker-150 (8 of 32) cancelled: id=r43x7  15s  1,000 tok in  5 tok out
+*** Subagent t49.9 subagents__jsmark-worker-151 (9 of 32) cancelled: id=r43x8  15s  1,000 tok in  5 tok out
+*** Subagent t49.10 subagents__jsmark-worker-152 (10 of 32) cancelled: id=r43x9  15s  1,000 tok in  5 tok out
+*** Subagent t49.11 subagents__jsmark-worker-153 (11 of 32) cancelled: id=r43x10  15s  1,000 tok in  5 tok out
+*** Subagent t49.12 subagents__jsmark-worker-154 (12 of 32) cancelled: id=r43x11  15s  1,000 tok in  5 tok out
+*** Subagent t49.13 subagents__jsmark-worker-155 (13 of 32) cancelled: id=r43x12  15s  1,000 tok in  5 tok out
+*** Subagent t49.14 subagents__jsmark-worker-156 (14 of 32) cancelled: id=r43x13  15s  1,000 tok in  5 tok out
+*** Subagent t49.15 subagents__jsmark-worker-157 (15 of 32) cancelled: id=r43x14  15s  1,000 tok in  5 tok out
+*** Subagent t49.16 subagents__jsmark-worker-158 (16 of 32) cancelled: id=r43x15  15s  1,000 tok in  5 tok out
+*** Subagent t49.17 subagents__jsmark-worker-159 (17 of 32) cancelled: id=r43x16  15s  1,000 tok in  5 tok out
+*** Subagent t49.18 subagents__jsmark-worker-160 (18 of 32) cancelled: id=r43x17  15s  1,000 tok in  5 tok out
+*** Subagent t49.19 subagents__jsmark-worker-161 (19 of 32) cancelled: id=r43x18  15s  1,000 tok in  5 tok out
+*** Subagent t49.20 subagents__jsmark-worker-162 (20 of 32) cancelled: id=r43x19  15s  1,000 tok in  5 tok out
+*** Subagent t49.21 subagents__jsmark-worker-163 (21 of 32) cancelled: id=r43x20  15s  1,000 tok in  5 tok out
+*** Subagent t49.22 subagents__jsmark-worker-164 (22 of 32) cancelled: id=r43x21  15s  1,000 tok in  5 tok out
+*** Subagent t49.23 subagents__jsmark-worker-165 (23 of 32) cancelled: id=r43x22  15s  1,000 tok in  5 tok out
+*** Subagent t49.24 subagents__jsmark-worker-166 (24 of 32) cancelled: id=r43x23  15s  1,000 tok in  5 tok out
+*** Subagent t49.25 subagents__jsmark-worker-167 (25 of 32) cancelled: id=r43x24  14s  1,000 tok in  5 tok out
+*** Subagent t49.26 subagents__jsmark-worker-168 (26 of 32) cancelled: id=r43x25  14s  1,000 tok in  5 tok out
+*** Subagent t49.27 subagents__jsmark-worker-169 (27 of 32) cancelled: id=r43x26  14s  1,000 tok in  5 tok out
+*** Subagent t49.28 subagents__jsmark-worker-170 (28 of 32) cancelled: id=r43x27  14s  1,000 tok in  5 tok out
+*** Subagent t49.29 subagents__jsmark-worker-171 (29 of 32) cancelled: id=r43x28  14s  1,000 tok in  5 tok out
+*** Subagent t49.30 subagents__jsmark-worker-172 (30 of 32) cancelled: id=r43x29  14s  1,000 tok in  5 tok out
+*** Subagent t49.31 subagents__jsmark-worker-173 (31 of 32) cancelled: id=r43x30  14s  1,000 tok in  5 tok out
+*** Subagent t49.32 subagents__jsmark-worker-174 (32 of 32) cancelled: id=r43x31  14s  1,000 tok in  5 tok out
+*** Subagent t51.1 subagents__jsmark-nester-07/subagents__jsmark-nester-01 cancelled: p44x0 child  15s  1,000 tok in  5 tok out
+*** Subagent t50.1 subagents__jsmark-nester-07 cancelled: id=p44x0  16s  1,000 tok in  1 tok out
+
+py-spy> Stopped sampling because process exited
+py-spy> Wrote raw flamegraph data to '/home/ronald_rump/.js/home/agent-mark-bisect/prof/da0e09d4.raw'. Samples: 8746 Errors: 0
+py-spy> You can use the flamegraph.pl script from https://github.com/brendangregg/flamegraph to generate a SVG
