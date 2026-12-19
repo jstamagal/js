@@ -162,7 +162,8 @@ There is no `close` op. The op is `kill`. Window ops run on the loop through
 
 ### The agents pane (`js/agents_view.py`, `/agents`, Ctrl-W a)
 
-A pane above the status bar, half the screen at most, that stays up while you
+A pane above the status bar, half the screen at most (all but four rows while
+the `?` help or the selected row opened needs more), that stays up while you
 type: every subagent the main agent's tasks started, at every depth, one row
 each, from the same tree the `task` tool reports (`task_jobs`,
 `task_tree.activity`). It reads as a window: a `── agents ──` title rule across
@@ -170,9 +171,11 @@ its top, every row of it on `COLOR_PANE_BG`, and no keys row inside it. Rows
 are grouped by the state of the main agent's own subagents (needs you,
 running, finished), each one's subagents nested under it; a row has its state
 mark, label, last text, and on the right its name (handle and run path),
-model, tokens and age. An opened row lists, one a line under it, each after
+model, tokens and age; where that leaves the label under `LABEL_CELLS` (24),
+the right side drops its tokens, then its model. An opened row lists, one a line under it, each after
 its label: task, tools, latest (its last text drawn as Markdown, wrapped, four
-rows at most), below, inbox, session (from the js home) and window. `window:
+rows at most), below, inbox, board (its latest lines there), session (from
+the js home) and window. `window:
 N` shows only while the window is open, so o can show it; a finished
 agent's window closes by itself (`WINDOW_CLOSE`), and then the row and o both
 say `/window reopen HANDLE` opens it again.
@@ -186,8 +189,10 @@ them (`screen._agents_pane`, `screen.pane_keys`); the normal bar comes back
 when the focus leaves. Another focusable pane gets the same by adding a
 `screen.KeysPane` to `build_app`'s ``panes``. k/j move too, m puts `/agents
 send HANDLE ` on the input line, p pauses or resumes it and what is beneath
-it, x twice stops them, n puts `/agents new ` on the input line, ? shows the
-long keys list in the pane. Every action is also an `/agents` command, by
+it, x twice stops them (any other key between the two calls the stop off; x
+on an agent that has ended says so), n puts `/agents new ` on the input line,
+? shows the long keys list in the pane (`agents_view.help_lines`, wrapped under
+its text column, never cut). Every action is also an `/agents` command, by
 handle.
 
 A window is the original conversation, a subagent chat or a demo. Each chat

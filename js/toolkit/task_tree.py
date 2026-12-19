@@ -327,7 +327,7 @@ def kill_text(kill: Any, grace: float) -> str:
     if ended:
         lines.append(f"stopped: {_named(ended)}")
     if left:
-        lines.append(f"still ending after {grace:.0f}s: {_named(left)}")
+        lines.append(f"still ending after {grace:.0f}s: {_named(left)}" if grace else f"still ending: {_named(left)}")
     if kill.finished:
         lines.append(f"already finished: {_named(kill.finished, with_state=True)}")
     if not is_job:
@@ -342,6 +342,11 @@ def pause_text(target: TaskJob | Worker, changed: list[Worker], paused: bool) ->
     if not changed:
         return f"{name}: nothing running to {'pause' if paused else 'resume'}"
     if paused:
-        return (f"pausing {name}: {len(changed)} subagent{'s' if len(changed) != 1 else ''} ({_named(changed)}); "
+        if len(changed) == 1:
+            return (f"pausing {name}: 1 subagent ({_named(changed)}); "
+                    "it holds at its next tool boundary, giving up its slot, until resumed")
+        return (f"pausing {name}: {len(changed)} subagents ({_named(changed)}); "
                 "they hold at their next tool boundary, giving up their slots, until resumed")
-    return f"resumed {name}: {len(changed)} subagent{'s' if len(changed) != 1 else ''} ({_named(changed)}) carry on"
+    if len(changed) == 1:
+        return f"resumed {name}: 1 subagent ({_named(changed)}) carries on"
+    return f"resumed {name}: {len(changed)} subagents ({_named(changed)}) carry on"

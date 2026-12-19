@@ -703,7 +703,7 @@ def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monk
         latest = [line for line in drawn if line.strip().startswith(msgs.AGENTS_FIELD_LATEST.words() + ":")]
         assert latest and "**" not in "\n".join(drawn) and "Worktree:" in latest[0]
         assert all(text_layout.cells(line) <= 60 for line in drawn)
-        assert any(msgs.AGENTS_LATEST_MORE.words(n=0).split()[0] in line for line in drawn)
+        assert any(msgs.AGENTS_LATEST_MORE.words(lines="").split()[0] in line for line in drawn)
         # What o does is said once, on the window's own line.
         assert "\n".join(drawn).count("o shows") == 1
         # Its session is named from the js home, not by its whole path.

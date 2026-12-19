@@ -25,6 +25,7 @@ starts a new task from the input line. Every action is also a command
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -72,6 +73,12 @@ _COUNTED = (("running", msgs.AGENTS_COUNT_RUNNING), ("queued", msgs.AGENTS_COUNT
             ("done", msgs.AGENTS_COUNT_DONE), ("stopped", msgs.AGENTS_COUNT_STOPPED))
 
 
+# The fewest cells of its mark and label a row keeps before its right side
+# drops fields; the runs of spaces a dropped field leaves there.
+LABEL_CELLS = 24
+_ROW_GAPS = re.compile(r" {3,}")
+
+
 def section_of(state: str) -> str:
     return _SECTION_OF.get(state, RUNNING)
 
@@ -100,6 +107,29 @@ def _cut(text: str, room: int) -> str:
 
 def _one_line(text: str) -> str:
     return " ".join(str(text).split())
+
+
+def _lines_in_one(text: str) -> str:
+    """Each line of ``text`` on one line, a semicolon between them."""
+    return "; ".join(_one_line(line) for line in str(text).splitlines() if line.strip())
+
+
+def help_lines(width: int) -> list[str]:
+    """The pane's keys and what each does (`AGENTS_HELP`), in rows of
+    ``width`` cells: the keys in a column, what they do after it, wrapping
+    in its own column so none of it is cut."""
+    pairs = []
+    for line in msgs.AGENTS_HELP.words().splitlines():
+        keys, _gap, does = line.partition("  ")
+        pairs.append((keys.strip(), does.strip()))
+    column = max(text_layout.cells(keys) for keys, _does in pairs) + 2
+    room = max(10, width - column)
+    rows = []
+    for keys, does in pairs:
+        for n, piece in enumerate(text_layout.wrap_words(does, room).split("\n")):
+            lead = keys + " " * (column - text_layout.cells(keys)) if n == 0 else " " * column
+            rows.append(lead + piece)
+    return rows
 
 
 async def tick(view: AgentsView) -> None:
@@ -187,15 +217,17 @@ class AgentsView:
         names = [call.get("function", {}).get("name") or call.get("name") or "?" for call in worker.tool_calls()]
         if names:
             fields.append((msgs.AGENTS_FIELD_TOOLS.words(),
-                           msgs.AGENTS_TOOLS.words(n=len(names), names=", ".join(names[-5:])), False))
+                           msgs.AGENTS_TOOLS.words(calls=msgs.plural(len(names), "call"), names=", ".join(names[-5:])), False))
         text = worker.latest_text()
         if text:
             fields.append((msgs.AGENTS_FIELD_LATEST.words(), text, True))
         below = len(worker.descendants())
         if below:
-            fields.append((msgs.AGENTS_FIELD_BELOW.words(), msgs.AGENTS_BELOW.words(n=below), False))
+            fields.append((msgs.AGENTS_FIELD_BELOW.words(),
+                           msgs.AGENTS_BELOW.words(subagents=msgs.plural(below, "subagent")), False))
         if waiting := worker.waiting():
-            fields.append((msgs.AGENTS_FIELD_INBOX.words(), msgs.AGENTS_INBOX.words(n=waiting), False))
+            fields.append((msgs.AGENTS_FIELD_INBOX.words(),
+                           msgs.AGENTS_INBOX.words(messages=msgs.plural(waiting, "message")), False))
         posted = self._board.of(worker.seat)[-BOARD_ROWS:]
         if posted:
             fields.append((msgs.AGENTS_FIELD_BOARD.words(), "\n".join(board_line(m) for m in posted), False))
@@ -222,7 +254,7 @@ class AgentsView:
             more = len(rows) - LATEST_ROWS
             shown = [_fragments(row) for row in rows[:LATEST_ROWS]]
             if more > 0:
-                shown.append([("", _cut(msgs.AGENTS_LATEST_MORE.words(n=more), width))])
+                shown.append([("", _cut(msgs.AGENTS_LATEST_MORE.words(lines=msgs.plural(more, "line")), width))])
             if len(self._drawn) > 64:
                 self._drawn.clear()
             self._drawn[key] = shown
@@ -297,30 +329,39 @@ class AgentsView:
                          else worker.latest_text() or worker.prompt)
         folded = msgs.AGENTS_FOLDED.words(n=row.folded) if row.folded else ""
         usage = worker.usage()
-        right = msgs.AGENTS_ROW_RIGHT.words(
-            name=worker.name, model=worker.model or worker.agent,
-            tokens=task_tree.tokens(usage) if usage.calls else "",
-            age=task_tree.age(worker.age())).strip()
+        model = worker.model or worker.agent
+        tokens = task_tree.tokens(usage) if usage.calls else ""
         left = "  " * row.depth + f"{mark} {worker.label}"
-        room = width - text_layout.cells(right) - 2
+        # The right side gives up its tokens, then its model, before the
+        # label is cut below `LABEL_CELLS`: a row must say what it is.
+        want = min(text_layout.cells(left), LABEL_CELLS)
+        for shown_model, shown_tokens in ((model, tokens), (model, ""), ("", "")):
+            right = _ROW_GAPS.sub("  ", msgs.AGENTS_ROW_RIGHT.words(
+                name=worker.name, model=shown_model, tokens=shown_tokens,
+                age=task_tree.age(worker.age())).strip())
+            room = width - text_layout.cells(right) - 2
+            if room >= want:
+                break
         left = _cut(left, room)
         rest = room - text_layout.cells(left)
         middle = _cut(f"  {folded}{'  ' if folded else ''}{last}", rest) if rest > 4 else ""
         pad = max(1, width - text_layout.cells(left) - text_layout.cells(middle) - text_layout.cells(right))
         return f"{left}{middle}{' ' * pad}{right}"
 
-    def fragments(self, width: int, height: int | None = None) -> list[tuple[str, str]]:
+    def fragments(self, width: int, height: int | None = None, most: int | None = None) -> list[tuple[str, str]]:
         """The pane as prompt_toolkit (style, text) fragments, ``height`` rows
-        at most, the selected row in view."""
-        key = (width, height, self._touched, self.selected, self.help, self.armed, self.note)
+        at most, the selected row in view. Given ``most``, it takes up to
+        that many rows when the keys' help or the selected row opened needs
+        them, so either shows whole where the screen has the room."""
+        key = (width, height, most, self._touched, self.selected, self.help, self.armed, self.note)
         now = time.monotonic()
         if self._cache is not None and self._cache[1] == key and now - self._cache[0] < RENDER_REUSE_S:
             return self._cache[2]
-        fragments = self._render(width, height, now)
+        fragments = self._render(width, height, most, now)
         self._cache = (now, key, fragments)
         return fragments
 
-    def _render(self, width: int, height: int | None, now: float) -> list[tuple[str, str]]:
+    def _render(self, width: int, height: int | None, most: int | None, now: float) -> list[tuple[str, str]]:
         # The header, then a note and the keys when there are any, then the
         # rows; the keys line itself is on the status bar while the pane has
         # the focus (`screen._agents_pane`), so nothing sits at its bottom.
@@ -329,9 +370,9 @@ class AgentsView:
         if self.note:
             head.append([("", _cut(self.note, width))])
         if self.help:
-            head.extend([("", _cut(line, width))] for line in msgs.AGENTS_HELP.words().splitlines())
+            head.extend([("", line)] for line in help_lines(width))
         body: list[list[tuple[str, str]]] = []
-        selected_at = 0
+        selected_at = selected_end = 0
         sections = self.sections(now)
         current = self.current([row for _name, rows in sections for row in rows])
         if not sections:
@@ -344,10 +385,23 @@ class AgentsView:
                     selected_at = len(body)
                 body.append([("reverse" if chosen else "", self._row_text(row, width))])
                 body.extend(self._detail_lines(row, width))
+                if chosen:
+                    selected_end = len(body)
         if height is not None:
+            block = selected_end - selected_at
+            if most is not None:
+                # The help, and a section title and row under it; the
+                # selected row's opened block, and its section title.
+                want = len(head) + (2 if self.help else 0)
+                if current is not None and current.detail:
+                    want = max(want, len(head) + 1 + block)
+                height = max(height, min(most, want))
             room = max(1, height - len(head))
             if len(body) > room:
-                start = min(max(0, selected_at - room // 2), len(body) - room)
+                # The selected row and as much of its opened block as fits,
+                # centred when the whole of it does.
+                start = selected_at if block >= room else selected_at - (room - block) // 2
+                start = min(max(0, start), len(body) - room)
                 body = body[start:start + room]
         lines = head + body
         out: list[tuple[str, str]] = []
@@ -386,13 +440,18 @@ class AgentsView:
         if row is None:
             return ""
         worker = row.worker
-        if self.armed != worker.handle:
+        if not any(each.running() for each in (worker, *worker.descendants())):
+            self.armed = None
+            self.note = msgs.AGENTS_NOTHING_TO_STOP.words(handle=worker.handle, state=worker.state)
+        elif self.armed != worker.handle:
             self.armed = worker.handle
-            self.note = msgs.AGENTS_STOP_ARMED.words(handle=worker.handle, below=len(worker.descendants()))
+            below = len(worker.descendants())
+            self.note = (msgs.AGENTS_STOP_ARMED_TREE.words(handle=worker.handle, subagents=msgs.plural(below, "subagent"))
+                         if below else msgs.AGENTS_STOP_ARMED.words(handle=worker.handle))
         else:
             self.armed = None
             kill = task_jobs.kill_tree(worker)
-            self.note = _one_line(task_tree.kill_text(kill, 0))
+            self.note = _lines_in_one(task_tree.kill_text(kill, 0))
         self._touch()
         return self.note
 
@@ -403,7 +462,7 @@ class AgentsView:
             return ""
         worker = row.worker
         paused = not worker.paused
-        self.note = _one_line(task_tree.pause_text(worker, task_jobs.pause_tree(worker, paused), paused))
+        self.note = _lines_in_one(task_tree.pause_text(worker, task_jobs.pause_tree(worker, paused), paused))
         self._touch()
         return self.note
 
@@ -427,6 +486,14 @@ class AgentsView:
         """The input line that sends the selected row a message."""
         row = self.current()
         return f"/agents send {row.worker.handle} " if row is not None else ""
+
+    def disarm(self) -> None:
+        """Forget a stop asked for once: any key but x between the two
+        presses calls it off, so a stale first press never stops a row."""
+        if self.armed is not None:
+            self.armed = None
+            self.note = ""
+            self._touch()
 
     def toggle_help(self) -> None:
         self.help = not self.help

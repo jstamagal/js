@@ -41,9 +41,9 @@ def _status_row(frame: list[str]) -> int:
 
 
 def _drive(keys: list[str], view: agents_view.AgentsView, frames: list[list[str]] | None = None,
-           buffers: list[str] | None = None, columns: int = 80) -> tuple[list[str], list[bool]]:
+           buffers: list[str] | None = None, columns: int = 80, rows: int = 40) -> tuple[list[str], list[bool]]:
     """Type each of ``keys`` into the screen, with ``view`` its agents pane,
-    on a terminal ``columns`` wide; each frame painted after one goes on
+    on a terminal ``columns`` wide and ``rows`` high; each frame painted after one goes on
     ``frames``, and the input line's text, None while the pane has the
     focus, on ``buffers``."""
     lines: list[str] = []
@@ -53,7 +53,7 @@ def _drive(keys: list[str], view: agents_view.AgentsView, frames: list[list[str]
         lines.append(line)
 
     async def main() -> None:
-        with create_pipe_input() as pipe, create_app_session(input=pipe, output=screen.FixedOutput(columns, 40)):
+        with create_pipe_input() as pipe, create_app_session(input=pipe, output=screen.FixedOutput(columns, rows)):
             app, _scrollback = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=None,
                 on_line=on_line, on_interrupt=lambda: None, on_eof=lambda: None, agents=view,
@@ -301,3 +301,74 @@ def test_every_row_of_the_pane_is_on_its_own_background_across_the_screen(monkey
                 assert runs and all(code in run or "7m" in run for run in runs), row
         fset.set_entry("COLOR_PANE_BG", "#334455")
         assert status_bar.pane_background() == "#334455"
+
+
+def test_the_keys_help_reads_whole_on_an_80_by_24_terminal():
+    job = _job()
+    view = agents_view.AgentsView(lambda: [job])
+    frames: list[list[str]] = []
+
+    _drive(["\x17a", "?"], view, frames, columns=80, rows=24)
+
+    frame = frames[-1]
+    shown = agents_view.help_lines(80)
+    # Every word of the help is in its rows, none of them cut, and each of
+    # its rows is on the screen, with the selected agent still under it.
+    assert " ".join(shown).split() == msgs.AGENTS_HELP.words().split()
+    assert not any(row.endswith("…") for row in shown)
+    assert all(row.rstrip() in frame for row in shown)
+    assert any(job.workers[0].handle in row for row in frame[frame.index(shown[-1].rstrip()):])
+
+
+def test_a_row_keeps_its_label_when_its_right_side_is_wide():
+    job = _job()
+    for worker in job.workers:
+        worker.label = f"dig through the logs of {worker.prompt}"
+        worker.model = "provider/a-model-name-long-enough-to-crowd-the-row"
+    view = agents_view.AgentsView(lambda: [job])
+
+    rows = "".join(text for _style, text in view.fragments(80)).splitlines()
+
+    for worker in job.workers:
+        row = next(row for row in rows if worker.handle in row)
+        assert worker.label[:agents_view.LABEL_CELLS - 3] in row and len(row) <= 80
+
+
+def test_an_opened_row_takes_the_rows_it_needs_up_to_what_the_screen_spares():
+    job = _job()
+    first = job.workers[0]
+    first.prompt = "a task long enough to wrap " * 4
+    first.session_file = Path("/nonexistent/session.jsonl")
+    view = agents_view.AgentsView(lambda: [job])
+    view.toggle()
+    fields = [label for label, _value, _md in view.current().detail]
+
+    def lines(most):
+        return "".join(text for _style, text in view.fragments(80, 4, most)).splitlines()
+
+    # Half the screen cuts it; with room to spare it shows whole.
+    assert not all(any(f"{label}:" in line for line in lines(None)) for label in fields)
+    assert all(any(f"{label}:" in line for line in lines(20)) for label in fields)
+    assert len(lines(20)) <= 20
+
+
+def test_a_key_between_two_x_presses_calls_the_stop_off():
+    job = _job()
+    view = agents_view.AgentsView(lambda: [job])
+
+    _drive(["\x17a", "x", "?", "?", "x"], view)
+
+    # The last x only asks again: nothing was stopped.
+    assert all(worker.running() for worker in job.workers)
+    assert view.armed == job.workers[0].handle
+
+
+def test_x_on_an_agent_that_has_ended_says_so_and_asks_nothing():
+    job = _job()
+    job.workers[0].state = "done"
+    view = agents_view.AgentsView(lambda: [job])
+    view.selected = job.workers[0].handle
+
+    note = view.stop()
+
+    assert view.armed is None and job.workers[0].handle in note

@@ -535,15 +535,15 @@ AGENTS_FIELD_INBOX = Message("inbox", banner=False)
 AGENTS_FIELD_BOARD = Message("board", banner=False)
 AGENTS_FIELD_SESSION = Message("session", banner=False)
 AGENTS_FIELD_WINDOW = Message("window", banner=False)
-AGENTS_TOOLS = Message("{n} calls, latest {names}", banner=False)
-AGENTS_BELOW = Message("{n} subagents of its own", banner=False)
-AGENTS_INBOX = Message("{n} messages waiting for its next model call", banner=False)
-AGENTS_LATEST_MORE = Message("… {n} more lines", banner=False)
+AGENTS_TOOLS = Message("{calls}, latest {names}", banner=False)
+AGENTS_BELOW = Message("{subagents} of its own", banner=False)
+AGENTS_INBOX = Message("{messages} waiting for its next model call", banner=False)
+AGENTS_LATEST_MORE = Message("… {lines} more", banner=False)
 AGENTS_WINDOW_OPEN = Message("{number}; o shows it", banner=False)
 AGENTS_WINDOW_CLOSED = Message("closed; /window reopen {handle} opens it again", banner=False)
 AGENTS_HELP = Message(
     "↑ ↓ k j  move between agents\n"
-    "enter     open the agent: its task, tools, latest text, session and window; again folds it and what is beneath it\n"
+    "enter     open the agent: its task, tools, latest text, board, session and window; again folds it and what is beneath it\n"
     "o         show the agent's window while it is open\n"
     "m         write a message to the agent on the input line; it reads it at its next tool call\n"
     "p         pause the agent and everything beneath it at their next tool call, or resume them\n"
@@ -552,7 +552,9 @@ AGENTS_HELP = Message(
     "esc       back to the input line; the view stays up and keeps updating\n"
     "q         close the view; /agents or Ctrl-W a brings it back\n"
     "?         these keys", banner=False)
-AGENTS_STOP_ARMED = Message("Press x again to stop {handle} and the {below} beneath it.", banner=False)
+AGENTS_STOP_ARMED = Message("Press x again to stop {handle}.", banner=False)
+AGENTS_NOTHING_TO_STOP = Message("{handle} is not running ({state}); nothing to stop.", banner=False)
+AGENTS_STOP_ARMED_TREE = Message("Press x again to stop {handle} and the {subagents} beneath it.", banner=False)
 AGENTS_NO_WINDOW = Message("{handle} has no window: none was free when it started.", banner=False)
 AGENTS_WINDOW_SHUT = Message("{handle}'s window is closed; /window reopen {handle} opens it again.", banner=False)
 AGENTS_WINDOW_GONE = Message("{handle}'s window was closed and is no longer kept; /agents list shows its session.", banner=False)

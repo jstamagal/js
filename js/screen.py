@@ -1277,7 +1277,8 @@ def _cut_cells(text: str, columns: int) -> str:
 def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
                  style: Callable[[], str]) -> ConditionalContainer:
     """The agents pane: a title rule over ``agents`` rendered to fit, half
-    the screen at most, every row of it on ``style`` (COLOR_PANE_BG), with
+    the screen at most, or all but a few rows of it while its keys' help or
+    an opened row needs them, every row of it on ``style`` (COLOR_PANE_BG), with
     the keys it takes while it has the focus; the status bar names those
     keys meanwhile. Adds the agents key's handler to ``handlers`` and the
     pane to ``panes``."""
@@ -1289,10 +1290,15 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         except Exception:  # noqa: BLE001 - output not attached yet
             return 80, 24
 
+    def _most(rows: int) -> int:
+        # What the screen spares it: its title, the status bar, the input
+        # line and a row of the window above it stay on screen.
+        return max(3, rows - 4)
+
     def _text():
         columns, rows = _size()
         try:
-            return agents.fragments(columns, max(3, rows // 2 - 1))
+            return agents.fragments(columns, max(3, rows // 2 - 1), _most(rows))
         except Exception:  # noqa: BLE001 - the pane must never take the screen down
             return [("", " ")]
 
@@ -1304,7 +1310,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
 
     kb = KeyBindings()
     control = FormattedTextControl(_text, focusable=True, key_bindings=kb, show_cursor=False)
-    pane = Window(control, height=lambda: Dimension(min=1, max=max(3, _size()[1] // 2 - 1)),
+    pane = Window(control, height=lambda: Dimension(min=1, max=_most(_size()[1])),
                   dont_extend_height=True, wrap_lines=False)
     title = Window(FormattedTextControl(_title), height=1)
 
@@ -1328,6 +1334,12 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         agents.shown = False
         focus_input()
 
+    def _press(act: Callable[[], object]) -> None:
+        # Any key but x calls off a stop x asked for once.
+        if act != agents.stop:
+            agents.disarm()
+        act()
+
     agents.focus_pane, agents.focus_input = focus_pane, focus_input
     # Each key the pane takes, under the label the status bar gives it.
     table = (
@@ -1346,7 +1358,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
     for _label, bindings in table:
         for keys_of, act in bindings:
             for sequence in keys_of:
-                kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: act())
+                kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: _press(act))
     keys_pane = KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown)
     panes.append(keys_pane)
 
