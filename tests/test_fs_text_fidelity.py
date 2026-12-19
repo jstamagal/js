@@ -237,3 +237,15 @@ def test_registered_setting_can_disable_fuzzy_edits(tmp_path):
     fs.fs_read(str(target), context=context)
     patch.patch(str(target), old_string='say "before"', new_string='say "after"', context=context)
     assert target.read_text() == original
+
+
+def test_a_new_file_is_written_with_the_bytes_the_model_sent(tmp_path):
+    """A new file has no line endings to preserve, so its content goes out
+    byte-exact: a .bat or a fixture needing CR or CRLF keeps them."""
+    target = tmp_path / "run.bat"
+    context = ToolContext(cwd=tmp_path)
+
+    result = fs.write(str(target), "progress 10%\rprogress 100%\nend\n", context=context)
+
+    assert result.startswith("wrote ")
+    assert target.read_bytes() == b"progress 10%\rprogress 100%\nend\n"

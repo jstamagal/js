@@ -275,15 +275,17 @@ def format_numbered_lines(lines: list[str], start_line: int) -> str:
 
 
 def _encode_preserving_existing_newlines(path: Path, content: str) -> bytes:
-    line_ending = "\n"
-    if path.exists():
-        try:
-            existing = path.read_bytes().decode("utf-8")
-            line_ending = file_bytes.detect_line_ending(existing)
-        except UnicodeDecodeError:
-            line_ending = "\n"
-    normalized = file_bytes.normalize_line_endings(content, line_ending)
-    return normalized.encode("utf-8")
+    """The bytes a write puts on disk. An existing file keeps its own line
+    endings; a new file gets exactly the content the model sent, so a .bat
+    or a fixture that needs CR or CRLF bytes is not quietly turned into LF."""
+    if not path.exists():
+        return content.encode("utf-8")
+    try:
+        existing = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return content.encode("utf-8")
+    line_ending = file_bytes.detect_line_ending(existing)
+    return file_bytes.normalize_line_endings(content, line_ending).encode("utf-8")
 
 
 def _utf8_char_start(buf: bytes, index: int) -> int:
