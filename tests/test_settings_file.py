@@ -185,3 +185,35 @@ def test_the_watch_leaves_the_live_banner_and_fset_entries(tmp_path):
     _bump(path)
     watch.check()
     assert fset.theme_name() == "paper" and msgs.BANNER == banner
+
+
+def test_the_settings_poll_never_waits_for_a_command_holding_the_live_state_lock():
+    """The poll runs on the REPL's event loop. A command holds the lock on its
+    executor thread while it waits for that loop (the /session picker): a poll
+    that waited for the lock stopped the loop for good, and the REPL with it."""
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from js import repl, repl_state
+
+    checked = []
+    state = SimpleNamespace(settings_watch=SimpleNamespace(check=lambda: checked.append(True)))
+    held, release = threading.Event(), threading.Event()
+
+    def command():
+        with repl_state.LIVE_STATE_LOCK:
+            held.set()
+            release.wait(10)
+
+    thread = threading.Thread(target=command)
+    thread.start()
+    try:
+        assert held.wait(5)
+        started = time.monotonic()
+        assert repl._reload_changed_settings(state, None) is False
+        assert time.monotonic() - started < 0.5 and checked == []
+    finally:
+        release.set()
+        thread.join(5)
+    assert repl._reload_changed_settings(state, None) is True and checked == [True]

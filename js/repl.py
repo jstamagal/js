@@ -541,6 +541,25 @@ def _requeue_notes(state: ReplState, notes) -> None:
         state.pending_notes = [*notes, *state.pending_notes]
 
 
+def _reload_changed_settings(state: ReplState, cfg: Config) -> bool:
+    """Apply an edit of a settings file to the session (one poll of the
+    watcher); False when it did not look. It runs on the event loop, so it
+    never waits for LIVE_STATE_LOCK: a command holds that lock on its
+    executor thread while it waits for the loop (a picker: /session,
+    /skills, /pick-model), and waiting for it here would stop the loop for
+    good. A held lock is left for the next poll."""
+    watch = state.settings_watch
+    if watch is None or not repl_state.LIVE_STATE_LOCK.acquire(blocking=False):
+        return False
+    try:
+        reload = watch.check()
+        if reload is not None:
+            repl_settings_commands.apply_reload(reload, state, cfg)
+    finally:
+        repl_state.LIVE_STATE_LOCK.release()
+    return True
+
+
 def _live_cfg_snapshot(cfg: Config, state: ReplState) -> Config:
     """The turn cfg from live state, never from a half-applied command."""
     with repl_state.LIVE_STATE_LOCK:
@@ -1159,13 +1178,7 @@ class Repl:
             # An edit of a settings file reaches the session as a /set of what it changed.
             while True:
                 await asyncio.sleep(settings_watch.POLL_S)
-                watch = state.settings_watch
-                if watch is None:
-                    continue
-                with repl_state.LIVE_STATE_LOCK:
-                    reload = watch.check()
-                    if reload is not None:
-                        repl_settings_commands.apply_reload(reload, state, cfg)
+                _reload_changed_settings(state, cfg)
 
         async def board_wakes() -> None:
             while True:
