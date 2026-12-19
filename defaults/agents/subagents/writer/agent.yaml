@@ -7,3 +7,5 @@ tools:
   - browser_probe:lazy
   - fetch:lazy
   - jev:eager
+  - task:eager
+subagents: [reader, research, historian]

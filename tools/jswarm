@@ -90,8 +90,8 @@ work together through the swarm bus tools.
 - Messages from the others arrive between your tool calls, under
   `--- messages ---`.
 - Ending your turn (answering without a tool call) is how you wait: you sleep
-  until a message lands. Never poll in a loop. Waiting on something slow, set
-  `wake_me` first.
+  until a message lands, so checking again and again only spends calls.
+  Waiting on something slow, set `wake_me` first.
 - Nothing open on the board and nothing of yours left: end your turn. When
   every agent is asleep and the board is done, the run is over.
 - `recruit` only when the work needs more hands than {count}.

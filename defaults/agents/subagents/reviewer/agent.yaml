@@ -8,3 +8,5 @@ tools:
   - shell:eager
   - jev:eager
   - docs_search:lazy
+  - task:eager
+subagents: [reader, research, historian]

@@ -15,3 +15,5 @@ tools:
   - grok_search:lazy
   - terminal_session:lazy
   - jev:eager
+  - task:eager
+subagents: [reader, research, historian]
