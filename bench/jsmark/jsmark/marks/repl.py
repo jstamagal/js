@@ -201,7 +201,8 @@ class Session:
         before = Snapshot(self.screen)
         if holds is not None:
             stale(holds, before, self.screen)
-        sent = self.term.send(data, label)
+        # not drained again: output read after the baseline is judged by its stamp in the wait
+        sent = self.term.send(data, label, drain=holds is None)
         if holds is None:
             if self.term.renders:      # the eval terminal: to the first frame committed after the key
                 frame = self.term.frame
@@ -209,7 +210,17 @@ class Session:
             else:
                 return self.burst(sent)
         seen = self.waited(holds, before, sent, timeout)
-        return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
+        return None if seen.effect is None else self._timed(sent, seen)
+
+    def _timed(self, sent: int, seen) -> float:
+        """ms from ``sent`` to ``seen``'s effect, less the model's time. A
+        result of no time is written to the timeline with how it came."""
+        start = self.term.key_time(sent)
+        ms = self.js_ms(start, seen.effect)
+        if ms <= 0:
+            self.term.timeline.record("zero_sample", sent=start, effect=seen.effect,
+                                      model_ns=self.model_ns(start, seen.effect), **seen.extra)
+        return ms
 
     def waited(self, holds, before: Snapshot, sent: int, timeout: float):
         """The wait for ``holds`` after what was sent at ``sent``. Output js
@@ -298,9 +309,9 @@ class Session:
         self.term.drain()
         before = Snapshot(self.screen)
         stale(holds, before, self.screen)
-        sent = self.term.send("\r", "submit")
+        sent = self.term.send("\r", "submit", drain=False)
         seen = self.waited(holds, before, sent, timeout)
-        return None if seen.effect is None else self.js_ms(self.term.key_time(sent), seen.effect)
+        return None if seen.effect is None else self._timed(sent, seen)
 
     def no_turn_on_screen(self, timeout: float = 60) -> None:
         """Before a sample (untimed): no turn running in the window on screen.
@@ -785,10 +796,13 @@ def command_cases(sf: dict) -> list[ReplCase]:
     for key in sf["fset"]:
         out.append(L("fset-and-themes", f"entry-{slug(key)}", f"/fset {key}", c, samples=HELP_SAMPLES,
                      covers={"fset": [key]}))
+    # THEME and CODE_STYLE are /fset entries, not settings: set, js says `NAME: value`
     for theme in sf["themes"]:
-        out.append(L("fset-and-themes", f"theme-{slug(theme)}", f"/set THEME {theme}", c, covers={"theme": [theme]}))
+        out.append(L("fset-and-themes", f"theme-{slug(theme)}", f"/fset THEME {theme}", shows(f"THEME: {theme}"),
+                     covers={"theme": [theme]}))
     for style in sf["code_styles"]:
-        out.append(L("fset-and-themes", f"code-style-{slug(style)}", f"/set CODE_STYLE {style}", c))
+        out.append(L("fset-and-themes", f"code-style-{slug(style)}", f"/fset CODE_STYLE {style}",
+                     shows(f"CODE_STYLE: {style}")))
     out += [
         L("session-commands", "session", "/session", c, covers={"command": ["session"]},
           reset=_escape),

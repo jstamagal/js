@@ -197,8 +197,13 @@ class PtyTerminal:
         return self.proc is not None and self.proc.poll() is None
 
     # input
-    def send(self, data: bytes | str, label: str = "") -> int:
-        self.drain()
+    def send(self, data: bytes | str, label: str = "", *, drain: bool = True) -> int:
+        """Write ``data`` to js; when it was written. ``drain`` first reads
+        what js has written; a caller that has taken its baseline passes
+        False, since output read here would change the screen after it
+        without the timestamp `wait` judges output by."""
+        if drain:
+            self.drain()
         data = data.encode() if isinstance(data, str) else data
         t = time.monotonic_ns()
         os.write(self.master, data)
@@ -253,6 +258,7 @@ class PtyTerminal:
         deadline = time.monotonic() + timeout
         if predicate(self.screen):
             seen.effect = since
+            seen.extra["held"] = "at the start"
             return seen
         while True:
             chunk = self._next(deadline)
@@ -265,9 +271,12 @@ class PtyTerminal:
                 rebase()
                 if not predicate(self.screen):
                     continue
+                seen.extra["held"] = "on output stamped before since, after a rebase"
             if predicate(self.screen):
                 # output read before ``since`` that makes it hold was there before the key: no time at all
                 seen.effect = max(chunk[0], since)
+                seen.extra.setdefault("held", "on output")
+                seen.extra["chunk"] = chunk[0]
                 self.timeline.dump(self.screen, self.cell_dir)
                 return seen
 
@@ -503,7 +512,7 @@ class EvalTerminal(PtyTerminal):
         screen.screen.cursor.y, screen.screen.cursor.x = row, col
         self.screen = screen
 
-    def send(self, data, label=""):  # noqa: D102
+    def send(self, data, label="", *, drain=True):  # noqa: D102
         """Each key through foot's keyboard; a run of text typed; a
         bracketed paste put on the clipboard and pasted with foot's own
         binding (Control+Shift+v), so it arrives as a terminal paste does.
