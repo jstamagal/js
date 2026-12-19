@@ -43,8 +43,14 @@ def test_prompt_stats_write_failure_does_not_replace_existing_file(tmp_path, mon
     target = tmp_path / "stats.json"
     target.write_text("original")
 
-    def fail(*args):
-        raise PermissionError("injected output failure")
+    replace = stats.os.replace
+
+    def fail(source, destination):
+        # Only the stats file's publication fails: the run's own files
+        # (its board, the model catalog) are written as ever.
+        if str(destination) == str(target):
+            raise PermissionError("injected output failure")
+        replace(source, destination)
 
     monkeypatch.setattr(stats.os, "replace", fail)
     assert js(monkeypatch, "--no-save", "--stats-json", str(target), "-p", "question") == 1

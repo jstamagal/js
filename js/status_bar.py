@@ -11,7 +11,7 @@ from pathlib import Path
 from prompt_toolkit.application import Application
 from prompt_toolkit.styles import Style
 
-from . import fset, messages as msgs, session_store, text_layout
+from . import fset, messages as msgs, session_store, terminal_background, text_layout
 from .toolkit.tool_suites import display_name
 
 TICK_BUSY_S = 0.1
@@ -36,13 +36,14 @@ def screen_style() -> str:
     return f"bg:{bg}" if bg else ""
 
 
-# COLOR_PANE_BG when it is empty and the screen is on the terminal's own
-# background: a solid band close to black, or close to white under a light
-# theme (one whose PALETTE_00, the text slot, is dark).
+# The background of a band of the screen (the agents pane, the board panel)
+# whose own colour is empty, on a screen on a background js does not know:
+# a solid band close to black, or close to white under a light theme (one
+# whose PALETTE_00, the text slot, is dark).
 PANE_BG_DARK = "#1c1c24"
 PANE_BG_LIGHT = "#ebebef"
-# How far an empty COLOR_PANE_BG moves from COLOR_BACKGROUND: toward white
-# on a dark background, toward black on a light one.
+# How far such a band moves from the screen's background: toward white on a
+# dark background, toward black on a light one.
 PANE_BG_SHIFT = 0.06
 
 
@@ -60,17 +61,19 @@ def _toward(colour: str, target: int, amount: float) -> str:
                          for i in (1, 3, 5))
 
 
-def pane_background() -> str | None:
-    """The background of a pane that takes the keys (the agents pane):
-    COLOR_PANE_BG, else a hair off COLOR_BACKGROUND, lighter on a dark one
-    and darker on a light one, else `PANE_BG_DARK` (`PANE_BG_LIGHT` under
-    a light theme). None with colour off."""
+def band_background(own: str) -> str | None:
+    """The background of a band of the screen whose colour entry is
+    ``own``: that colour, else a hair off the screen's background, lighter
+    on a dark one and darker on a light one. The screen's background is
+    COLOR_BACKGROUND, else the terminal's own as it reported it
+    (`js.terminal_background`); with neither, `PANE_BG_DARK`
+    (`PANE_BG_LIGHT` under a light theme). None with colour off."""
     if not fset.colour_on():
         return None
-    own = fset.hex_for("COLOR_PANE_BG")
-    if own:
-        return own
-    base = fset.hex_for("COLOR_BACKGROUND")
+    colour = fset.hex_for(own)
+    if colour:
+        return colour
+    base = fset.hex_for("COLOR_BACKGROUND") or terminal_background.colour()
     if base:
         dark = _luminance(base) < 0.18
         return _toward(base, 255 if dark else 0, PANE_BG_SHIFT)
@@ -78,11 +81,25 @@ def pane_background() -> str | None:
     return PANE_BG_LIGHT if text and _luminance(text) < 0.18 else PANE_BG_DARK
 
 
+def pane_background() -> str | None:
+    """The background of a pane that takes the keys (the agents pane):
+    `band_background` of COLOR_PANE_BG."""
+    return band_background("COLOR_PANE_BG")
+
+
 def pane_style() -> str:
     """A key-taking pane's prompt_toolkit style: the terminal's own text on
     `pane_background`."""
     bg = pane_background()
     return f"bg:{bg}" if bg else ""
+
+
+def board_style() -> str:
+    """The board panel's prompt_toolkit style: COLOR_BOARD_TEXT (empty is
+    the terminal's own) on `band_background` of COLOR_BOARD_BACKGROUND."""
+    bg = band_background("COLOR_BOARD_BACKGROUND")
+    fg = fset.hex_for("COLOR_BOARD_TEXT") if fset.colour_on() else None
+    return " ".join(filter(None, (fg, f"bg:{bg}" if bg else "")))
 
 
 def accent_clock(line: str) -> str:

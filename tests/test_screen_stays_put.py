@@ -114,7 +114,8 @@ def test_a_board_wake_and_a_task_result_leave_a_view_at_the_tail_where_it_is(mon
         seen["lines"] = screen.scrollback.line_count
         seen["text"] = screen.scrollback.text
 
-    run_on_screen(monkeypatch, _config(tmp_path), script)
+    # The board panel's own rows are `test_board_panel`'s: here the window has the screen.
+    run_on_screen(monkeypatch, _config(tmp_path, BOARD_LINES_MAX=0), script)
 
     # Nothing on screen moved: the same lines on the same rows, but for the
     # open line under the last, empty before, where the new output starts.
@@ -164,7 +165,7 @@ def test_a_scrolled_up_view_stays_put_across_a_wake_a_task_result_and_a_turn(mon
         seen["lines"] = screen.scrollback.line_count
         seen["status at the end"] = screen.status()
 
-    run_on_screen(monkeypatch, _config(tmp_path), script)
+    run_on_screen(monkeypatch, _config(tmp_path, BOARD_LINES_MAX=0), script)
 
     assert seen["after wake"] == seen["before"]
     assert seen["after task"] == seen["before"]

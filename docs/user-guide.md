@@ -368,6 +368,20 @@ in truecolor on every terminal, including the Linux console. With more than
 one window open the bar shows the window on screen after the clock, `[2]`,
 and `[Act: 3,5]` names the windows with output you have not seen.
 
+What came for the main agent on the board is pinned at the top of the
+screen, in the board panel: one row a message, newest at the bottom, its
+sender's handle, its kind and its first line, cut to the width. That is
+its subagents' posts (`post`), questions (`ask`), observer flags
+(`observer`), the line js posts when one of them ends (`result: finished
+after 4m12s: …`), and what `js say` sends (`owner say`). The panel shows
+the latest `BOARD_LINES_MAX` (default 4, at most a quarter of the screen)
+and is hidden until the first message comes; `/set BOARD_LINES_MAX 0` hides
+it. It reads the board's log, so the agent still gets every message as
+before. Its colours are `/fset COLOR_BOARD_TEXT` (empty: the terminal's own
+text) and `/fset COLOR_BOARD_BACKGROUND` (empty: a hair lighter than the
+screen's background, the one the terminal reports when `COLOR_BACKGROUND`
+is empty); `/fset BOARD_PANEL_LINE` is the row's format.
+
 Each turn ends with a line across the scrollback, drawn when the turn is done,
 cancelled or failed, so turns read apart: `/fset TURN_RULE tight` (the
 default) is a thin `─` line, `dotted` draws it with `┄`, `spaced` puts one

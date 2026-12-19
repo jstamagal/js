@@ -511,6 +511,10 @@ AGENTS_MARK_STOPPED = Message("■", banner=False)
 AGENTS_ROW_RIGHT = Message("{name}  {model}  {tokens}  {age}", banner=False)
 AGENTS_FOLDED = Message("+{n} below", banner=False)
 AGENTS_EMPTY = Message("No subagents yet. The tasks the agent starts show here; n starts one.", banner=False)
+# One line of the board panel at the top of the REPL screen: who sent a
+# message to the main agent's seat, its kind, and its body's first line
+# (`js.board_panel`).
+BOARD_PANEL_LINE = Message("{seat} {kind}: {text}", banner=False)
 # The pane's title rule, and what the status bar says while the pane has the
 # focus: the pane's name, then each key and what it does (`screen._agents_pane`).
 AGENTS_TITLE = Message("agents", banner=False)

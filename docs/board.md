@@ -49,6 +49,8 @@ model and effort it runs on (`start`). Then:
   (`js/board_watch.py`).
 - `tool`: each tool it loaded through tool discovery, which it did not start
   with (`board.Pickups`).
+- `result`: when its run ends, how it ended (finished, failed, stopped),
+  after how long, and the first line of its result.
 - `observer`, `observer-clean`: once it has ended, what the observer found
   reading its chat (below).
 
@@ -61,7 +63,7 @@ reports to and wake it when it is idle. The main agent gets them as
 background task results come (`<js-reminder>` at its next tool call, or a
 turn of its own with `SUBAGENT_WAKE` on; `repl._finished_task_notes`,
 `prompt_run._background_turns`); a subagent gets them at its next tool
-boundary. Telemetry: `brief`, `start`, `tool`, every other `git` line
+boundary. Telemetry: `brief`, `start`, `tool`, `result`, every other `git` line
 (commits, branches, resets, rebases), a `changed` in its own places, and
 `observer-clean`. These are logged for the board log, `js board` and the
 agents pane, and never reach the parent's context.
@@ -151,6 +153,20 @@ posted at all.
 Every room echoes its messages, as text, to `var/log/board.log` (`Room.set_echo`):
 
     06:29:41 repl-2026-12-18-06-29-573611 t1.1 -> main changed: outside its folder: wrote ~/.config/app/settings.txt
+
+The REPL pins what the main agent's seat received at the top of its screen,
+in the board panel (`js/board_panel.py`): one row a message, newest at the
+bottom, its sender's handle, kind and first line, the latest
+`BOARD_LINES_MAX` of them (default 4; 0 hides it), hidden until the first
+one comes. A message counts when it was delivered to `main` (the log line
+of one logged for the board alone carries `"delivered": false`), and so
+does a worker's `result` line: when a worker's run ends js posts how it
+ended, after how long, and its result's first line (`finished after 4m12s:
+…`, `failed`, `stopped`), as telemetry, since the result itself reaches its
+parent with its task's (`board.ended`). The panel reads the room's log
+(`board.Received`), never the inbox, so the agent gets every message as
+before. Its colours are the /fset entries `COLOR_BOARD_TEXT` and
+`COLOR_BOARD_BACKGROUND`, its row the format `BOARD_PANEL_LINE`.
 
 `js board` prints the latest entries and follows the log; `js board WHICH`
 follows one room (the start of its name) or one seat. A `-d` run prints the

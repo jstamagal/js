@@ -200,7 +200,8 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
   - tools and code: `COLOR_TOOL`, `COLOR_TOOL_OUTPUT`, `COLOR_PANEL`, `COLOR_ADDED`, `COLOR_REMOVED`, `COLOR_CODE`;
   - status bar: `COLOR_STATUS_BACKGROUND`, `COLOR_STATUS_TEXT`, `COLOR_STATUS_ACCENT`;
   - between turns: `COLOR_TURN_RULE`;
-  - panes that take the keys (the agents pane): `COLOR_PANE_BG`, empty by default: a hair off `COLOR_BACKGROUND`, else `#1c1c24` (`#ebebef` under a light theme, one whose `PALETTE_00` is dark), `status_bar.pane_background`;
+  - panes that take the keys (the agents pane): `COLOR_PANE_BG`, empty by default: a hair off `COLOR_BACKGROUND`, else off the background the terminal reports (`js/terminal_background.py`), else `#1c1c24` (`#ebebef` under a light theme, one whose `PALETTE_00` is dark), `status_bar.pane_background`;
+  - the board panel at the top of the screen: `COLOR_BOARD_TEXT` (empty: the terminal's own) on `COLOR_BOARD_BACKGROUND` (empty: as an empty `COLOR_PANE_BG`), `status_bar.board_style`; its row is the format `BOARD_PANEL_LINE`;
   - the session summary (the box `/stats` and the REPL's exit print, the `-:-` lines a `js -p -d` run ends with on stderr; `js/session_summary.py`): `COLOR_SUMMARY_FRAME`, `COLOR_SUMMARY_TITLE`, `COLOR_SUMMARY_LABEL`, `COLOR_SUMMARY_VALUE`, `COLOR_SUMMARY_QUIET`, `COLOR_SUMMARY_MONEY`, `COLOR_SUMMARY_GOOD`, `COLOR_SUMMARY_BAD`, `COLOR_SUMMARY_BAR`. Their defaults are `#rrggbb` values, not palette slots, so a theme does not repaint them; `/fset` does.
 
   `defaults/help/fset.txt` says what each one paints.

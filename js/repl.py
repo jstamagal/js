@@ -34,6 +34,7 @@ from . import (
     agents_view,
     attach,
     board,
+    board_panel,
     cache_keepalive,
     cli_options,
     clipimage,
@@ -92,6 +93,7 @@ from . import (
     subagent_windows,
     supervisor,
     swarm,
+    terminal_background,
     tool_display,
     transcript as transcript_mod,
     turn_dispatch,
@@ -1177,6 +1179,9 @@ class Repl:
         # The main agent's seat on the board: its workers' posts and `js say`
         # reach it there, at its next tool call or as a wake when it is idle.
         main_seat = board.open_main(runtime.T.STOCK_CONTEXT, cfg)
+        # What that seat receives, on the screen's board panel: read from the
+        # board's log, so the agent's inbox is left as it is.
+        panel = board_panel.BoardPanel(main_seat)
 
         async def settings_changes() -> None:
             # An edit of a settings file reaches the session as a /set of what it changed.
@@ -1399,6 +1404,10 @@ class Repl:
             if cap is not None:
                 cap.disarm()
 
+        if build_screen is None and sys.stdin.isatty() and sys.stdout.isatty():
+            # A band of the screen is drawn a hair off the terminal's own
+            # background: ask it for that once, before the screen reads the keys.
+            terminal_background.query()
         try:
             app, scrollback = (build_screen or screen.build_app)(
                 prompt=display_mod.prompt,
@@ -1418,6 +1427,7 @@ class Repl:
                 keymap=state.keymap,
                 windows=windows,
                 agents=agents,
+                board=panel,
             )
         except BaseException:
             # No screen, so no session: the finally below never runs.
@@ -1433,6 +1443,10 @@ class Repl:
         asked.release = scrollback.release
         child_windows.attach(app)
         agents.invalidate = app.invalidate
+        panel.invalidate = app.invalidate
+        if typed := terminal_background.typed():
+            # Keys typed while the terminal answered: the screen reads them first.
+            app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
         previous_reasoning_factory = telemetry.reasoning_factory
         previous_display_factory = telemetry.display_factory
         previous_exchange_factory = telemetry.exchange_factory
@@ -1443,6 +1457,7 @@ class Repl:
         ticker = loop.create_task(status_bar.tick(app, lambda: _bar_turning(sup, child_windows)))
         pane_ticker = loop.create_task(agents_view.tick(agents))
         board_ticker = loop.create_task(board_wakes())
+        panel_ticker = loop.create_task(board_panel.tick(panel))
         settings_ticker = loop.create_task(settings_changes())
         try:
             # The original chat's screen.log follows its own scrollback.
@@ -1490,6 +1505,7 @@ class Repl:
             ticker.cancel()
             pane_ticker.cancel()
             board_ticker.cancel()
+            panel_ticker.cancel()
             settings_ticker.cancel()
             board.close(main_seat)
             telemetry.reasoning_factory = previous_reasoning_factory

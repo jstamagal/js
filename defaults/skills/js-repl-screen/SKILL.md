@@ -2,7 +2,7 @@
 name: js-repl-screen
 description: js terminal REPL: slash commands (`/set`, `/model`, `/fset`, `/window`), key bindings, steering and ^C, paste and input, subagent windows, scrollback and folding, the status bar, themes, how tool output and reasoning render, and REPL tests with tests/repl_driver.py. Load when anything looks wrong on screen or a slash command or key misbehaves.
 paths:
-  - js/{repl*,screen*,status_bar,display,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,kernel_display,curses_menu,picker,exline,subagent_windows,fset,motd}.py
+  - js/{repl*,screen*,status_bar,board_panel,terminal_background,display,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,kernel_display,curses_menu,picker,exline,subagent_windows,fset,motd}.py
   - defaults/themes
   - defaults/fset
   - tests/repl_driver.py
@@ -45,7 +45,8 @@ start_repl (js/repl.py)                    once per process
 ```
 
 The screen has these regions, top to bottom (`screen.build_app`):
-scrollback windows (one or more `Windows` panes) → status bar (1 row) →
+the board panel (what the main agent's seat received on the board, only
+once something came; `js/board_panel.py`) → scrollback windows (one or more `Windows` panes) → status bar (1 row) →
 input buffer (wraps, grows to half the screen) → exit-armed hint (only while
 armed) → `:` ex line (vi, only while focused) → search toolbar. A
 `MultiColumnCompletionsMenu` floats at the cursor. `full_screen=True`,
@@ -77,6 +78,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Per-tool display declaration, result parsing | `js/toolkit/presentation.py`, `js/toolkit/tool_screen.py` | `Presentation`, `call_kind`, `tool_output` |
 | Reasoning in `-p` (stderr) | `js/reasoning_display.py` | `StderrReasoning`, `grey` |
 | Status-bar cost text | `js/usage_display.py` | `status_text` |
+| Board panel at the top of the screen | `js/board_panel.py`, `js/board.py` | `BoardPanel`, `board.Received`, `screen._board_panel` |
 | Kernel panel, network lines | `js/kernel_display.py`, `js/network_display.py` | |
 | Formats, palette, colour roles, themes | `js/fset.py` + `defaults/fset` + `defaults/themes/*` | `lookup`, `runs`, `hex_for`, `theme_path` |
 | Every printed string (format source) | `js/messages.py` | `Message`, `STATUS_*`, `CALL_STATS`, `FOLD_HINT_EXPAND` |

@@ -406,9 +406,16 @@ class Worker:
 
     async def run(self, coro_factory: Callable[[int, Any], Coroutine[Any, Any, str | WorkerFailure]],
                   idx: int, item: Any) -> str:
-        """Run the coroutine made by ``coro_factory`` and return its result. A stop of
-        this one alone returns a STOPPED result; any other cancellation is
-        raised, as is a snippet failure."""
+        """Run the coroutine made by ``coro_factory`` and return its result,
+        and say on its board how it ended (`board.ended`). A stop of this one
+        alone returns a STOPPED result; any other cancellation is raised, as
+        is a snippet failure."""
+        result = await self._run(coro_factory, idx, item)
+        board.ended(self.seat, self.state, self.elapsed(), result)
+        return result
+
+    async def _run(self, coro_factory: Callable[[int, Any], Coroutine[Any, Any, str | WorkerFailure]],
+                   idx: int, item: Any) -> str:
         stopped = f"STOPPED {self.handle} was stopped before it finished"
         with self._run_lock:
             if not self.running():

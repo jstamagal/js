@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths, swarm
+from .messages import duration
 
 MAIN = "main"
 OWNER = "owner"
@@ -68,6 +69,9 @@ TOOL = "tool"
 # delivered, `flag: none` is telemetry.
 OBSERVER = "observer"
 OBSERVER_CLEAN = "observer-clean"
+# How a worker's run ended, with the first line of its result: for the board
+# alone, as the result itself reaches its parent with the task's (`ended`).
+RESULT = "result"
 
 
 def boards_dir() -> Path:
@@ -185,6 +189,25 @@ def opening(seat: swarm.Agent, brief: str, model: str, effort: str) -> None:
     runs on: both for the board alone."""
     post(seat, brief, BRIEF, deliver=False)
     post(seat, f"runs on {model}" + (f", effort {effort}" if effort else ""), START, deliver=False)
+
+
+# How `ended` names each way a worker's run can end (`Worker.state`).
+ENDINGS = {"done": "finished", "error": "failed", "stopped": "stopped"}
+# Characters of a result's first line its `RESULT` line keeps.
+RESULT_CHARACTERS_MAX = 300
+
+
+def ended(seat: swarm.Agent | None, state: str, seconds: float, result: str) -> None:
+    """How a worker's run ended, after how long, and the first line of its
+    result, on its board: telemetry, as its parent gets the result itself
+    with its task's."""
+    if seat is None:
+        return
+    first = next((line.strip() for line in result.splitlines() if line.strip()), "")
+    if len(first) > RESULT_CHARACTERS_MAX:
+        first = first[:RESULT_CHARACTERS_MAX - 1] + "…"
+    said = f"{ENDINGS.get(state, state)} after {duration(seconds)}"
+    post(seat, f"{said}: {first}" if first else said, RESULT, deliver=False)
 
 
 def wake_due(seat: swarm.Agent | None) -> bool:
@@ -434,6 +457,50 @@ class Recent:
                 kept = self.by_seat.setdefault((root, name), [])
                 kept.append(msg)
                 del kept[:-self.KEEP]
+
+
+class Received:
+    """What one seat received, oldest first, read as its room's log grows:
+    what the REPL's board panel shows of the main agent's seat. A message
+    counts when it was dropped in the seat's inbox, or when it is a worker's
+    `RESULT` line, whose result reaches the seat's agent with its task's.
+    Reading the log takes nothing from the inbox."""
+
+    KEEP = 100
+
+    def __init__(self, seat: swarm.Agent) -> None:
+        self.seat = seat
+        self.at = 0
+        self.messages: list[swarm.Msg] = []
+
+    def counts(self, msg: swarm.Msg) -> bool:
+        name = self.seat.name
+        if msg.sender == name or msg.to not in (name, swarm.BROADCAST) or msg.kind in swarm.RUNNER_KINDS:
+            return False
+        return msg.delivered or msg.kind == RESULT
+
+    def read(self) -> bool:
+        """Take in what the log gained since the last read; whether the seat
+        received anything in it."""
+        try:
+            with open(self.seat.room.log, "rb") as f:
+                f.seek(self.at)
+                chunk = f.read()
+        except OSError:
+            return False
+        end = chunk.rfind(b"\n") + 1
+        self.at += end
+        came = False
+        for raw in chunk[:end].splitlines():
+            try:
+                msg = swarm.Msg.loads(raw.decode("utf-8", "replace"))
+            except (ValueError, KeyError):
+                continue
+            if self.counts(msg):
+                self.messages.append(msg)
+                came = True
+        del self.messages[:-self.KEEP]
+        return came
 
 
 def live_rooms() -> list[tuple[Path, dict]]:

@@ -170,6 +170,21 @@ def no_unsaved_surface():
 
 
 @pytest.fixture(autouse=True)
+def stock_context_as_it_was():
+    """Each test ends with the main agent's stock context as it found it: a
+    turn run with no context of its own (`runtime.run_turn_async`) leaves its
+    config, tool surface and counts on it, which the next test's REPL, on the
+    same context, would take as its own."""
+    from js import toolkit
+
+    context = toolkit.STOCK_CONTEXT
+    saved = dict(vars(context))
+    yield
+    vars(context).clear()
+    vars(context).update(saved)
+
+
+@pytest.fixture(autouse=True)
 def fresh_fset(monkeypatch):
     """Each test starts with no /fset entry set, no live settings and no
     operator's store bound, colour on whatever NO_COLOR the invoking shell

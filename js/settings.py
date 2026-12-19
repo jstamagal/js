@@ -164,6 +164,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SCREEN_REDRAWS_MAX", "int"),
     SettingSpec("WINDOW_MAX", "int"),
     SettingSpec("WINDOW_CLOSE", "str"),
+    SettingSpec("BOARD_LINES_MAX", "int"),
     SettingSpec("MARKDOWN_HARD_BREAKS", "bool"),
     SettingSpec("MARKDOWN_INLINE_PADDING", "str"),
     SettingSpec("EXCHANGE_ARGUMENT_STYLE", "str"),

@@ -17,6 +17,7 @@ Tests swap parts through the hooks `layout_factory`, `application_factory`,
 
 The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
 
+0. The board panel (`screen._board_panel`, `js/board_panel.py`), only while it has a row to show: see "The board panel" below.
 1. `windows.container(...)`: one pane per visible window. Each pane is a `ScrollbackControl` over that window's `Scrollback`, with `wrap_lines=True`: it hands prompt_toolkit only the rows the window asks for, each row's ANSI escapes parsed once and kept by its text, and reuses the frame while the scrollback's `generation` and cursor row are unchanged. Each view keeps its own prompt_toolkit `Window`.
 2. The status bar: one row, style `class:status`.
 3. The input buffer:
@@ -159,6 +160,22 @@ There is no `close` op. The op is `kill`. Window ops run on the loop through
 - **Closing.** A window closes by itself once its agent has finished, failed or been cancelled, as `WINDOW_CLOSE` says: `ended` (default) at once when off screen, or when you leave it; `seen` once its output has been on screen too; `never` only by `kill` or `kill_finished`. A named window stays. A closed window that had a conversation is kept for `/window closed` and `reopen`.
 - **No free window.** When `WINDOW_MAX` windows are open and none can be reclaimed, the subagent runs with no window; only the first of a fan-out to find none says so.
 - **A window that runs no agent.** `screen.View.owner` may be another kind of owner: the `/demo` window (`js.demo.DemoWindow`). It names itself on the list (`who`, `state`), counts as no agent, and `/window agent` refuses it.
+
+### The board panel (`js/board_panel.py`)
+
+Pinned at the top of the screen, over every window: what the main agent's
+seat received on the board, one row a message, newest at the bottom, each
+`BOARD_PANEL_LINE` (sender handle, kind, first line of the body), cut to the
+width with `…`. A message counts when it was delivered to `main` (posts,
+asks, observer flags, `js say`) or is a worker's `result` line (`board.ended`,
+telemetry posted when a worker's run ends). `board.Received` reads the
+room's `log.jsonl` as it grows (a line logged undelivered carries
+`"delivered": false`), never the inbox, so the model gets every message as
+before. `board_panel.tick` polls every `swarm.POLL_S` and invalidates when
+one came.
+
+- Rows: `BOARD_LINES_MAX` (`/set`, default 4, 0 hides it), at most a quarter of the screen; no rows until the first message.
+- Colours: `COLOR_BOARD_TEXT` on `COLOR_BOARD_BACKGROUND` (`status_bar.board_style`, read each frame). An empty background is `status_bar.band_background`: a hair off `COLOR_BACKGROUND`, else off the background the terminal reported (`js/terminal_background.py`, OSC 11 asked once before the screen starts, a real terminal only), else `#1c1c24` / `#ebebef`. The agents pane's empty `COLOR_PANE_BG` takes the same path.
 
 ### The agents pane (`js/agents_view.py`, `/agents`, Ctrl-W a)
 

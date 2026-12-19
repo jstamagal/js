@@ -32,7 +32,8 @@ from prompt_toolkit.filters import (
     vi_navigation_mode,
 )
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
-from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, merge_key_bindings
+from prompt_toolkit.input.vt100_parser import Vt100Parser
+from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, KeyPress, merge_key_bindings
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.layout import (
     ConditionalContainer,
@@ -589,10 +590,11 @@ class Windows:
         content = window.content.create_content(width, info.window_height)
         return lambda line: content.get_height_for_line(line, width, window.get_line_prefix)
 
-    def _show_from(self, view: View, top: int) -> None:
-        """Show a page from ``top``, with the cursor on its last full line."""
+    def _show_from(self, view: View, top: int, height: int | None = None) -> None:
+        """Show a page from ``top``, with the cursor on its last full line;
+        ``height`` is the window's rows when the next frame gives it others."""
         window = view.window
-        height = window.render_info.window_height
+        height = window.render_info.window_height if height is None else height
         rows = self._line_height(window)
         window.vertical_scroll, window.vertical_scroll_2 = top, 0
         line, used, last = top, 0, view.scrollback.line_count - 1
@@ -600,6 +602,33 @@ class Windows:
             used += rows(line)
             line += 1
         view.scrollback.hold(max(top, line - 1))
+
+    def keep_bottom(self, rows: int) -> None:
+        """``rows`` rows are taken from the top of the scrollback region (given
+        back when negative), as the board panel above it grows: the window on
+        screen keeps each line on its screen row, the top ones going under the
+        panel. A window that follows the tail keeps its bottom anyway; with
+        more than one window on screen, which one gives up the rows is the
+        layout's, and nothing is moved."""
+        views = [self._views[n] for n in self.visible if n in self._views] or [self.main]
+        if len(views) != 1 or not rows:
+            return
+        view = views[0]
+        window = view.window
+        info = window.render_info if window is not None else None
+        if info is None or not info.displayed_lines or view.scrollback.following():
+            return
+        line_rows = self._line_height(window)
+        top, moved, last = info.displayed_lines[0], 0, view.scrollback.line_count - 1
+        if rows > 0:
+            while moved < rows and top < last:
+                moved += line_rows(top)
+                top += 1
+        else:
+            while moved < -rows and top > 0:
+                top -= 1
+                moved += line_rows(top)
+        self._show_from(view, top, max(1, info.window_height - rows))
 
     def container(self, make: Callable[[screen_scrollback.Scrollback], Window]) -> DynamicContainer:
         """The scrollback region: the windows on screen stacked top to bottom,
@@ -864,6 +893,7 @@ def build_app(
     handler_factory: Callable[[dict[str, Handler]], dict[str, Handler]] | None = None,
     windows: Windows | None = None,
     agents=None,
+    board=None,
 ) -> tuple[Application, screen_scrollback.Scrollback]:
     """`status(width)` renders the bar; `status_colours()` is its style, read on
     every repaint so a changed setting shows on the next invalidate. In vi mode
@@ -893,7 +923,9 @@ def build_app(
     above the status bar, shown while ``agents.shown``; the agents key brings
     it up and moves the focus between it and the input line. While a pane
     (`KeysPane`) has the focus the status bar shows its keys instead, and a
-    pane a sent line's handler gave the focus keeps it once the line is done."""
+    pane a sent line's handler gave the focus keeps it once the line is done.
+    ``board`` (`js.board_panel.BoardPanel`) is the board panel pinned at the
+    top of the screen, shown while it has a message to show."""
     scrollback = screen_scrollback.Scrollback()
     windows = Windows() if windows is None else windows
     windows.set_main(scrollback)
@@ -1127,6 +1159,7 @@ def build_app(
         frame["sheet"] = status_bar.status_style_sheet(colours)
         frame["screen"] = status_bar.screen_style()
         frame["pane"] = status_bar.pane_style()
+        frame["board"] = status_bar.board_style()
 
     _resolve_colours()
 
@@ -1143,6 +1176,7 @@ def build_app(
     layout = Layout(
         FloatContainer(
             HSplit([
+                *([_board_panel(board, lambda: frame["board"])] if board is not None else []),
                 windows.container(lambda shown: Window(screen_scrollback.ScrollbackControl(shown), wrap_lines=True)),
                 *([agents_pane] if agents_pane is not None else []),
                 Window(FormattedTextControl(_status_text), height=1, style="class:status"),
@@ -1183,6 +1217,15 @@ def build_app(
         app.editing_mode = _editing_mode()
         app.min_redraw_interval = _redraw_interval()
         _resolve_colours()
+        if board is not None:
+            # The board panel grew or shrank: what the window shows stays on its rows.
+            try:
+                rows = board.rows(app.output.get_size().rows)
+            except Exception:  # noqa: BLE001 - the panel must never take the screen down
+                rows = 0
+            moved, frame["board_rows"] = rows - frame.get("board_rows", 0), rows
+            if moved:
+                windows.keep_bottom(moved)
         erased[0] = app.renderer._last_screen is None
 
     def _after_render(app: Application) -> None:
@@ -1272,6 +1315,36 @@ def _cut_cells(text: str, columns: int) -> str:
     if text_layout.cells(text) <= columns:
         return text
     return text[:text_layout.cut_points(text, max(columns - 1, 0), words=False)[0]] + "…"
+
+
+def _board_panel(board, style: Callable[[], str]) -> ConditionalContainer:
+    """The board panel at the top of the screen: ``board``'s rows on
+    ``style`` (COLOR_BOARD_TEXT on COLOR_BOARD_BACKGROUND), the full width,
+    one row a message; hidden while it has none to show."""
+
+    def _size() -> tuple[int, int]:
+        try:
+            size = get_app().output.get_size()
+            return size.columns, size.rows
+        except Exception:  # noqa: BLE001 - output not attached yet
+            return 80, 24
+
+    def _rows() -> int:
+        try:
+            return board.rows(_size()[1])
+        except Exception:  # noqa: BLE001 - the panel must never take the screen down
+            return 0
+
+    def _text():
+        columns, rows = _size()
+        try:
+            return ANSI("\n".join(board.lines(columns, rows)))
+        except Exception:  # noqa: BLE001
+            return [("", " ")]
+
+    panel = Window(FormattedTextControl(_text), height=lambda: Dimension.exact(max(1, _rows())),
+                   dont_extend_height=True, wrap_lines=False, style=style)
+    return ConditionalContainer(panel, filter=Condition(lambda: _rows() > 0))
 
 
 def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
@@ -1370,6 +1443,15 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
 
     handlers["agents"] = Handler(_toggle)
     return ConditionalContainer(HSplit([title, pane], style=style), filter=Condition(lambda: agents.shown))
+
+
+def type_keys(app: Application, text: str) -> None:
+    """``text``, as a terminal sends keys, read by ``app`` as if typed."""
+    keys: list[KeyPress] = []
+    parser = Vt100Parser(keys.append)
+    parser.feed_and_flush(text)
+    app.key_processor.feed_multiple(keys)
+    app.key_processor.process_keys()
 
 
 class FixedOutput(DummyOutput):

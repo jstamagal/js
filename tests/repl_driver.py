@@ -395,6 +395,12 @@ class ReplScreen:
         top, bottom = self.shown()
         return [fset.plain(self.scrollback.line(n)) for n in range(top, bottom + 1)]
 
+    def screen_rows(self) -> list[str]:
+        """The text of every row of the terminal at the last paint, plain."""
+        data = self.app.renderer.last_rendered_screen.data_buffer
+        size = self.app.output.get_size()
+        return ["".join(data[y][x].char for x in range(size.columns)).rstrip() for y in range(size.rows)]
+
     def status(self) -> str:
         """The status bar as it reads now."""
         return fset.plain(self.session.status(self.app.output.get_size().columns))

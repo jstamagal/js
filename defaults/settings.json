@@ -314,7 +314,9 @@
       "_WINDOW_MAX": "Windows open at once on the REPL screen, including the original chat. With this many open, the window whose agent ended longest ago, off screen and not named, closes for a new one; a subagent launched when none can runs without one. As many closed windows are kept to reopen.",
       "WINDOW_MAX": 100,
       "_WINDOW_CLOSE": "When a subagent's window closes by itself, once its agent has finished, failed or been cancelled and the window is off screen. ended: at once, or when you leave it if it is on screen. seen: once its output has also been on screen. never: only with /window kill or kill_finished, or for a new window. A named window stays in every mode. /window closed lists the closed windows and /window reopen N brings one back, its output and its conversation with it.",
-      "WINDOW_CLOSE": "ended"
+      "WINDOW_CLOSE": "ended",
+      "_BOARD_LINES_MAX": "Rows of the board panel at the top of the REPL screen: what the main agent's seat received on the board, that is its subagents' posts, questions, results and observer flags, and what js say sends. One message a row, newest at the bottom: its sender's handle, its kind and its first line. It shows the latest messages, at most a quarter of the screen, and is hidden until a message comes. 0 hides it. Reading the board takes nothing from the agent, which still gets every message. Its colours are the /fset entries COLOR_BOARD_TEXT and COLOR_BOARD_BACKGROUND, its line the format BOARD_PANEL_LINE.",
+      "BOARD_LINES_MAX": 4
     },
     "colours": {
       "_comment": "COLOR_* /fset entries: what each part of the screen is drawn in, a palette slot, #rrggbb or $NAME of another colour."

@@ -31,9 +31,15 @@ fset COLOR_STATUS_TEXT 00
 fset COLOR_STATUS_ACCENT $HOST_COLOR|08
 fset COLOR_TURN_RULE $HOST_COLOR|$COLOR_SEPARATOR
 # A pane that takes the keys (the agents pane), behind every row of it.
-# Empty is a hair off COLOR_BACKGROUND, else #1c1c24 (#ebebef under a light
-# theme): see `/help fset`.
+# Empty is a hair off COLOR_BACKGROUND, else off the background the terminal
+# reports, else #1c1c24 (#ebebef under a light theme): see `/help fset`.
 fset COLOR_PANE_BG ""
+# The board panel at the top of the screen (what came for the main agent on
+# the board): its text, and its background. Empty text is the terminal's
+# own; an empty background is a hair lighter than the screen's, as
+# COLOR_PANE_BG's is: see `/help fset`.
+fset COLOR_BOARD_TEXT ""
+fset COLOR_BOARD_BACKGROUND ""
 # The session summary's box and -p -d lines (js/session_summary.py).
 fset COLOR_SUMMARY_FRAME #3c6edc
 fset COLOR_SUMMARY_TITLE #8cebf5
@@ -53,6 +59,10 @@ fset MARK_GAP 1
 
 # The line the REPL draws after each turn: tight, dotted, spaced or none.
 fset TURN_RULE tight
+
+# A board panel line: the sender's handle in bold, the kind dimmed, then the
+# first line of the message.
+fset BOARD_PANEL_LINE "%{*COLOR_BOARD_TEXT}$0%C %{COLOR_DIM}$1:%C $2-"
 
 # The mIRC 99-colour palette, each slot sent as 24-bit colour.
 fset PALETTE_00 #FFFFFF

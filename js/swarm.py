@@ -108,16 +108,22 @@ class Msg:
     to: str
     kind: str
     body: str
+    # Dropped in the recipients' inboxes; False for a line logged for the
+    # board alone (`Room.send`'s ``deliver``).
+    delivered: bool = True
 
     def dumps(self) -> str:
-        return json.dumps({"seq": self.seq, "ts": self.ts, "from": self.sender, "to": self.to,
-                           "kind": self.kind, "body": self.body}, ensure_ascii=False)
+        d = {"seq": self.seq, "ts": self.ts, "from": self.sender, "to": self.to, "kind": self.kind,
+             "body": self.body}
+        if not self.delivered:
+            d["delivered"] = False
+        return json.dumps(d, ensure_ascii=False)
 
     @classmethod
     def loads(cls, text: str) -> Msg:
         d = json.loads(text)
         return cls(int(d["seq"]), float(d["ts"]), str(d["from"]), str(d["to"]),
-                   str(d.get("kind") or "say"), str(d.get("body") or ""))
+                   str(d.get("kind") or "say"), str(d.get("body") or ""), d.get("delivered") is not False)
 
 
 @dataclass(frozen=True)
@@ -260,7 +266,7 @@ class Room:
             check_name(to)
         kind = check_kind(kind)
         with self._locked():
-            msg = Msg(self._next_seq(), time.time(), sender, to, kind, body)
+            msg = Msg(self._next_seq(), time.time(), sender, to, kind, body, deliver)
             with open(self.log, "a", encoding="utf-8") as f:
                 f.write(msg.dumps() + "\n")
             self._echo(msg)
