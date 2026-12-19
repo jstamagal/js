@@ -1438,6 +1438,9 @@ def fold_cases(sf: dict) -> list[ReplCase]:
             other = last if tag == first else first
             return lambda sc: _fold_mark(sc, tag) and not _fold_mark(sc, other)
 
+        # The answer can arrive a frame before its heading takes the mark.
+        if s.term.wait(marked(last), since=0, timeout=WAIT_S).effect is None:
+            raise WrongResult("the last reasoning block never took the mark")
         if down and s.key(previous, marked(first)) is None:
             raise WrongResult("the mark did not move to the first reasoning block")
         return s.key(following if down else previous, marked(last if down else first))
@@ -1490,7 +1493,10 @@ def demo_cases(sf: dict) -> list[ReplCase]:
         ms = s.key("\r", drawn, label="open demo", timeout=60)
         if not chat_prompt(s.screen):
             s.clear()
+            # The first demo frame is timed, but the examples are still being drawn.
+            # Let the view settle before submitting q to close the window.
             s.type("q")
+            s.settle_view(timeout=60)
             if s.key("\r", chat_prompt, label="close demo", timeout=60) is None:
                 raise WrongResult("closing the demo did not return to the original window")
         return ms
