@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 import pytest
 
@@ -44,7 +45,8 @@ def test_real_json_values_load_wherever_a_setting_sits_and_comments_are_ignored(
 
 
 @pytest.mark.parametrize("text, wanted", [
-    ('{"a": {"MCP_TIMEOUT": 3,}}', "settings.json:1:24: not JSON: "),
+    # The column is json's: 3.13 names the trailing comma (24), 3.12 the brace after it (25).
+    ('{"a": {"MCP_TIMEOUT": 3,}}', re.compile(r"settings\.json:1:2[45]: not JSON: ")),
     ('{"tools": {"files": {"READ_LINES_MAX": "many"}}}', "settings.json:1: READ_LINES_MAX: expected a whole number, not \"many\""),
     ('{"x": {"READ_LINES_MAX": 1}, "y": {"READ_LINES_MAX": 2}}', "settings.json:1: READ_LINES_MAX is set twice"),
     ('{"x": {"READ_LINE_MAX": 1}}', "settings.json:1: READ_LINE_MAX is no setting and no /fset entry"),
@@ -58,7 +60,8 @@ def test_a_file_js_cannot_use_is_one_line_naming_where_and_none_of_it_is_used(tm
     _write(path, text)
     with pytest.raises(settings_file.SettingsFileError) as refused:
         settings_file.read(path)
-    assert wanted in str(refused.value) and "\n" not in str(refused.value)
+    found = wanted.search(str(refused.value)) if isinstance(wanted, re.Pattern) else wanted in str(refused.value)
+    assert found and "\n" not in str(refused.value)
     store = settings.seed_defaults()
     warnings = setting_layers.load_config_files([path], store)
     assert store == settings.seed_defaults()
