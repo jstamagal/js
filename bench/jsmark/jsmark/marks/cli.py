@@ -618,11 +618,11 @@ def prepare(bench, root: Path) -> Setup:
     project = root / "project"
     (project / "sub").mkdir(parents=True, exist_ok=True)
     if not (project / ".git").exists():
-        subprocess.run(["git", "init", "-q", str(project)], check=True, env={**os.environ, "HOME": str(user)})
+        subprocess.run(["git", "init", "-q", str(project)], check=True, env={**os.environ, "HOME": str(user), "XDG_CONFIG_HOME": str(user / ".config")})
     repo = root / "repo"
     if not (repo / ".git").exists():
         repo.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "init", "-q", str(repo)], check=True, env={**os.environ, "HOME": str(user)})
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, env={**os.environ, "HOME": str(user), "XDG_CONFIG_HOME": str(user / ".config")})
     stubs = root / "stubs"
     stubs.mkdir(exist_ok=True)
     for name, body in (("systemctl", "exit 0"), ("crontab", '[ "$1" = "-l" ] && exit 1; cat >/dev/null; exit 0')):

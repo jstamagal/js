@@ -312,11 +312,14 @@ under test. `--against` measures
 the other commit in a process of its own (`run.py --commit A --json`) for the
 same reason.
 
-Every js process gets a home the benchmark builds, a private `HOME` with a git
+Every js process gets a home the benchmark builds, a private `HOME` and a git
 identity, and none of the caller's `JS_*` variables. js runs in a work directory
 outside any repository (`~/.cache/jsmark/work/<run>`, or `JSMARK_WORK`), linked
 from the run's results directory, so it never takes the bench checkout as its
-project and reads no `AGENTS.md` or `.js/` from it. Nothing reads or writes the
+project and reads no `AGENTS.md` or `.js/` from it. The run's `HOME` is that
+work directory, with its dotfiles (`XDG_*`) below it, so js's search for a
+project `.js/`, which stops at `$HOME`, never reaches the operator's home and
+takes the operator's `~/.js` for a project layer. Nothing reads or writes the
 operator's own js home.
 
 ### Time

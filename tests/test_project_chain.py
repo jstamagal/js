@@ -59,6 +59,25 @@ def test_outside_a_repository_a_directory_with_no_js_above_it_has_no_layer(tmp_p
     assert paths.project_chain(work) == () and paths.project_dirs(work) == ()
 
 
+def test_the_accounts_own_js_is_no_project_layer_under_a_moved_home(tmp_path, monkeypatch):
+    # A benchmark's child runs with HOME moved into its work tree, which is
+    # under the account's own home: that home's `.js/` is the operator's
+    # profile, never a project layer of a run below it.
+    account = tmp_path / "account"
+    _write(account / ".js" / "settings.json", '{"mcp": {"servers": {}}}\n')
+    monkeypatch.setattr(paths, "account_home", lambda: account)
+    work = account / ".cache" / "bench" / "run"
+    user = work / "user"
+    user.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(user))
+    case = work / "agent" / "0"
+    case.mkdir(parents=True)
+    assert paths.project_chain(case) == () and paths.project_dirs(case) == ()
+    assert account / ".js" not in paths.layers(case)
+    (work / "agent" / ".js").mkdir()
+    assert paths.project_dirs(case) == (work / "agent" / ".js",)
+
+
 def test_outside_a_repository_an_isolate_marker_is_still_a_border(tmp_path):
     outer = tmp_path / "outer"
     inner = outer / "inner"

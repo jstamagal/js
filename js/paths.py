@@ -69,6 +69,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 
 from . import agent_files
@@ -271,8 +272,24 @@ class Isolation:
         return self.directory / ".js"
 
 
+@cache
+def account_home() -> Path | None:
+    """The account's own home directory, as the password database has it:
+    the same when $HOME names another directory, as a benchmark's or a
+    test's run does. None when the database has no entry for this user."""
+    try:
+        import pwd
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        return None
+
+
 def _home_layers() -> set[Path]:
-    return {home().resolve(strict=False), default_home().resolve(strict=False)}
+    """The profiles a `.js/` may be: the home, `$HOME/.js`, and the account's
+    own `~/.js`, which stays the operator's profile when $HOME is moved."""
+    account = account_home()
+    accounts = (account / ".js",) if account is not None else ()
+    return {path.resolve(strict=False) for path in (home(), default_home(), *accounts)}
 
 
 def _tracked(marker: Path) -> bool:
@@ -368,8 +385,8 @@ def project_chain(cwd: Path | None = None) -> tuple[Path, ...]:
 
 def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
     """Each project `.js/` from the root down to ``cwd``, lowest first, that
-    exists. A `.js/` that is the home (or, under another profile, the
-    operator's `~/.js`) is the global layer, never a project one."""
+    exists. A `.js/` that is the home (or, under another profile or another
+    $HOME, the operator's `~/.js`) is the global layer, never a project one."""
     skip = _home_layers()
     found = []
     for directory in project_chain(cwd):
