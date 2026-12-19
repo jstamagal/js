@@ -112,12 +112,13 @@ class Script:
         self.events = open(events, "a", encoding="utf-8") if events else None  # noqa: SIM115
         self.count = 0
 
-    def sent(self, text: str) -> None:
+    def sent(self, text: str, t: int) -> None:
+        """Log that the chunk ``text`` was sent at ``t`` (monotonic ns)."""
         if self.events is None:
             return
         found = TAG.search(text[:60])
         if found is not None:
-            self.events.write(json.dumps({"tag": found[0], "t": time.monotonic_ns()}) + "\n")
+            self.events.write(json.dumps({"tag": found[0], "t": t}) + "\n")
             self.events.flush()
 
     def note(self, t0: int, agent: str, verb: str) -> None:
@@ -234,10 +235,12 @@ async def _stream(writer: asyncio.StreamWriter, script: Script, body: dict, t0: 
             calls = step[1]
             continue
         kind, text = step
+        # stamped before it is written: js can read and draw it before a stamp taken after
+        sent_at = time.monotonic_ns()
         writer.write(chunk({"reasoning_content": text} if kind == "reasoning" else {"content": text}))
         if script.events is not None:
             await writer.drain()
-            script.sent(text)
+            script.sent(text, sent_at)
         tokens += 1
     for index, (name, arguments) in enumerate(calls):
         writer.write(chunk({"tool_calls": [{"index": index, "id": f"call_{script.count}_{index}", "type": "function",

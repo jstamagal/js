@@ -1046,6 +1046,8 @@ def _windows(s: Session, count: int) -> None:
             break                  # WINDOW_MAX: js made no window
     s.windows_open = max(have, count)
     s.line("/window 1", None)
+    # hammered, the status bar names window 1 late: a key timed before it does reads the old one
+    s.term.wait(lambda sc: current_window(sc) == 1, since=0, timeout=WAIT_S)
 
 
 OPEN_WINDOWS = re.compile(r"(\d+) windows? open of WINDOW_MAX")
@@ -1462,11 +1464,13 @@ def demo_cases(sf: dict) -> list[ReplCase]:
                 return sc.contains("━━ colors ━━") or sc.contains("── palette slots")
             return any(line.startswith(("━━ ", "── ")) for line in transcript(sc.lines))
 
-        ms = s.key("\r", drawn, label="open demo")
+        # the demo draws one of everything, and closing it redraws the chat: hammered or on the
+        # deep chat each takes longer than a key's usual wait
+        ms = s.key("\r", drawn, label="open demo", timeout=60)
         if not chat_prompt(s.screen):
             s.clear()
             s.type("q")
-            if s.key("\r", chat_prompt, label="close demo") is None:
+            if s.key("\r", chat_prompt, label="close demo", timeout=60) is None:
                 raise WrongResult("closing the demo did not return to the original window")
         return ms
 
