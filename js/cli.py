@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import (
     agent_lock,
+    attach,
     command_line,
     commands,
     compaction,
@@ -402,9 +403,18 @@ def _main(argv: list[str] | None = None) -> int:
         return login_cli.main(["models-edit"] + dispatch_argv[1:])
 
     parser = command_line.parser()
-    _refuse_glued_short_options(parser, dispatch_argv)
-    _validate_output_argv(parser, dispatch_argv)
-    args = parser.parse_args(dispatch_argv)
+    try:
+        parse_argv, pieces = command_line.take_pieces(dispatch_argv)
+    except ValueError as exc:
+        parser.error(str(exc))
+    _refuse_glued_short_options(parser, parse_argv)
+    _validate_output_argv(parser, parse_argv)
+    args = parser.parse_args(parse_argv)
+    args.pieces = pieces
+    if pieces and (args.prompt is not None or args.files or args.last_prompt is not None):
+        parser.error(msgs.PIECES_MIXED.text())
+    if sum(piece.value == "-" for piece in pieces) > 1:
+        parser.error(msgs.STDIN_TWICE.text())
     _validate_output_flags(parser, args)
     _paths.configure_isolate(True if args.isolate else False if args.no_isolate else None)
     if args.last_prompt is not None:
@@ -755,7 +765,7 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
     if len(selected_modes) > 1:
         msgs.warn(msgs.MODES_EXCLUSIVE)
         return 2
-    if args.files and selected_modes:
+    if (args.files or getattr(args, "pieces", None)) and selected_modes:
         msgs.warn(msgs.FILE_NEEDS_PROMPT_MODE)
         return 2
     return replace(setup, agent=cli_agent)
@@ -810,9 +820,10 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         return _commit(args, setup)
     if (code := _agent_bench(args, setup)) is not None:
         return code
-    exchanges_only = (args.prompt is None and not args.files and sys.stdin.isatty()
+    pieces = getattr(args, "pieces", None)
+    exchanges_only = (args.prompt is None and not args.files and not pieces and sys.stdin.isatty()
                       and _exchanges_are_the_prompt(args, setup.agent, setup.sources))
-    if args.prompt is not None or args.files or not sys.stdin.isatty() or exchanges_only:
+    if args.prompt is not None or args.files or pieces or not sys.stdin.isatty() or exchanges_only:
         return _run_headless(args, setup, exchanges_only=exchanges_only)
     if args.json or args.json_stream:
         msgs.warn(msgs.FAILED, error="--json/--json-stream requires -p, -f, a pipe, an agent run, or --bench")
@@ -828,7 +839,23 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
     exchanges when they are the prompt: no -p and nothing piped."""
     os.environ["JS_MODE"] = "headless"
     stdin_attachment = None
-    if "-" in args.files:
+    files: list = args.files
+    if pieces := getattr(args, "pieces", None):
+        files, prompt = [], ""
+        for piece in pieces:
+            if piece.kind == "p":
+                files.append(attach.Text(_read_stdin_if_piped() if piece.value == "-" else piece.value))
+                continue
+            if piece.value == "-":
+                if sys.stdin.isatty():
+                    msgs.warn(msgs.STDIN_ATTACHMENT_NOT_PIPED)
+                    return 2
+                stdin_attachment = _read_stdin_attachment_if_piped()
+            files.append(piece.value)
+        # Piped text no piece took goes last, as it follows a -p TEXT.
+        if all(piece.value != "-" for piece in pieces) and (stdin_text := _read_stdin_if_piped()).strip():
+            files.append(attach.Text(stdin_text.strip()))
+    elif "-" in args.files:
         if args.prompt in {None, "-"}:
             msgs.warn(msgs.STDIN_TWICE)
             return 2
@@ -850,14 +877,14 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
     else:
         stdin_text = _read_stdin_if_piped()
         prompt = args.prompt if not stdin_text.strip() else f"{args.prompt.rstrip()}\n\n{stdin_text.strip()}"
-    session_catalog.session_leases.start["mode"] = "-p" if args.prompt is not None or exchanges_only else "pipe"
+    session_catalog.session_leases.start["mode"] = "-p" if args.prompt is not None or pieces or exchanges_only else "pipe"
     result = prompt_run.run(prompt, model=args.model, debug=args.debug, debug_file=args.debug_file,
                             agent=args.agent, session=args.session, save=not args.no_save,
                             caller_key=args.session_key,
                             reasoning=args.reasoning, maxout=args.max_out,
                             show_continue=not args.quiet,
                             sources=setup.sources,
-                            files=args.files,
+                            files=files,
                             stdin_attachment=stdin_attachment,
                             stats_json=args.stats_json, stats_csv=args.stats_csv,
                             events=headless.active, plain=True)

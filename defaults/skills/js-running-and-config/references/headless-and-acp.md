@@ -43,6 +43,7 @@ piped they get `Prompt is empty.` and exit 2.
 | `js -f a.py -f b.png` | the files, attached (text in a fenced block, images as media) |
 | `cat x \| js -f - -p "look"` | `look` + stdin attached as `<stdin>` bytes |
 | `js -p "see @notes.md"` | the text as given: `-p` never reads `@`; use `-f notes.md` |
+| `js -f0 a.md -p1 "sum up" -f2 b.md` | numbered: each piece by its number, lowest first, ties in typed order; `-p` repeats; `-pN -` is stdin's text, `-fN -` its bytes; piped text no piece takes goes last; numbered and plain `-p`/`-f` do not mix |
 
 - `-p TEXT` with a stdin pipe **reads stdin to EOF**. A parent that holds
   stdin open (`Popen(stdin=PIPE)` and never closes it) hangs js. Give

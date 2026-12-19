@@ -548,7 +548,8 @@ def _turns(prepared: _PreparedRun, chat: Conversation, transcript, turn_kwargs: 
         if echo_user is not None:
             echo_user(prepared.prompt)
 
-    repl_state.emit_repl_event(prepared.state, telemetry, "input", text=prepared.prompt, attachments=prepared.attachments)
+    repl_state.emit_repl_event(prepared.state, telemetry, "input", text=prepared.prompt,
+                               attachments=[each for each in prepared.attachments if isinstance(each, str)])
     owning_loop.run_owning_loop(chat.turn(
         prepared.user_message, started=started, trace_override=trace_override, **turn_kwargs))
     _background_turns(prepared, chat, transcript, echo_user, trace_override, turn_kwargs)

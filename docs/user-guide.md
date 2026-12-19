@@ -1103,7 +1103,18 @@ cat img.png | js -p "describe this" -f -
 ```
 
 `-f`/`--file` is repeatable; `-f -` reads bytes from stdin. A `-p` prompt is
-sent as given: an `@word` in it attaches nothing. In the REPL, attach with an
+sent as given: an `@word` in it attaches nothing.
+
+The text goes first, then the files. To put them in another order, number
+them: each `-pN TEXT` and `-fN FILE` goes in the message by its number, lowest
+first, and the same number keeps the order you typed. `-p` repeats when it is
+numbered. `-pN -` puts stdin's text in its place, `-fN -` its bytes as a file;
+piped text no piece takes goes last. Number every `-p` and `-f`, or none.
+
+```sh
+js -f0 report.md -p1 "Summarize the report above." -f2 notes.md -p3 "Then the notes."
+cat log.txt | js -p0 - -p1 "What failed in the log above?"
+``` In the REPL, attach with an
 `@path` token in your line (quote spaces: `@"my file.png"`); an `@word` that
 names no existing file stays in your text.
 Tab also completes paths at the start of the line, so you can mention a path

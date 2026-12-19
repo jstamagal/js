@@ -32,6 +32,14 @@ class AttachmentError(ValueError):
     """Raised when a requested attachment cannot be prepared."""
 
 
+@dataclass(frozen=True)
+class Text:
+    """Words that go in the message where they stand among its attachments
+    (a numbered `-pN`), whole."""
+
+    text: str
+
+
 def with_note(message: dict, note: str) -> dict:
     """``message`` with ``note`` appended to its text."""
     previous = message.get("content") or ""
@@ -191,7 +199,7 @@ def _path_shaped(raw: str) -> bool:
 
 def build_user_message(
     prompt: str,
-    attachments: Iterable[str] | None,
+    attachments: Iterable[str | Text] | None,
     cfg: Config,
     *,
     cwd: Path | None = None,
@@ -208,7 +216,7 @@ def build_user_message(
     an error. The message fills at most ``room``, by default the room
     `context_window.attachment_room` gives a fresh context: a text file that
     fits goes whole, one past the room left is cut there and the operator is
-    told.
+    told. A `Text` among the attachments goes in where it stands, whole.
     """
 
     paths = list(attachments or [])
@@ -221,6 +229,12 @@ def build_user_message(
         text_blocks.append(prompt)
 
     for raw_path in paths:
+        if isinstance(raw_path, Text):
+            if raw_path.text:
+                text_blocks.append(raw_path.text)
+                left -= context_budget.estimate_text_tokens(
+                    raw_path.text, chars_per_token=room.chars_per_token) + 1
+            continue
         prepared = _prepare_attachment(
             raw_path,
             cfg,

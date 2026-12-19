@@ -1121,8 +1121,10 @@ OPT_HELP = Message("Show the short usage guide and exit.")
 OPT_HELP_FULL = Message("Show the complete option reference and exit.")
 OPT_LOGIN = Message("Interactive provider login. Without PROVIDER it lists the providers.")
 OPT_LOGOUT = Message("Remove a saved provider login.")
-OPT_PROMPT = Message("Run one prompt and print the final answer. Reads stdin when the value is omitted or '-'.")
-OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the files are the prompt. Repeatable. '-' reads stdin bytes.")
+OPT_PROMPT = Message("Run one prompt and print the final answer. Reads stdin when the value is omitted or '-'. "
+                     "Numbered, -p1 TEXT, it repeats: each -pN and -fN goes in the message by its number, lowest first.")
+OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the files are the prompt. Repeatable. '-' reads stdin bytes. "
+                   "Numbered, -f0 FILE, it goes in the message by its number beside the -pN text.")
 OPT_AGENT = Message(
     "Select an agent by name. Use '/' between nested directory names, e.g. -a meta/workflow-creator. "
     "Chats live in ~/.js/var/sessions/<project>/<chat>, definitions in ~/.js/etc/agents.")
@@ -1218,6 +1220,8 @@ OPT_MIGRATE_CONFIG = Message("One-shot: move the settings lines of each jsrc rea
 OPT_LAST = Message("Resume the most recently used session for this agent.")
 OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used session for this agent.")
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
+PIECE_NEEDS_FILE = Message("{option} needs a file after it")
+PIECES_MIXED = Message("number every -p and -f (-p1 TEXT, -f0 FILE), or none of them")
 OPT_ACP = Message("Serve Agent Client Protocol over stdio.")
 ACP_UNSUPPORTED = Message("--acp cannot be combined with {option}.")
 ACP_HELP_UNSUPPORTED = Message("Run help separately from --acp.")

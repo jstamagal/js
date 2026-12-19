@@ -202,6 +202,74 @@ def test_a_prompt_runs_at_words_are_text_and_attach_nothing(monkeypatch, tmp_pat
     assert "review these commits" not in seen[0]
 
 
+def _sent(monkeypatch, tmp_path, argv: list[str], stdin: bytes | None = None) -> tuple[int, list[str]]:
+    """What a `js` run of ``argv`` exits with and the user text the model got."""
+    cfg = _cfg(tmp_path)
+    seen: list[str] = []
+
+    def stream_model_stub(**kwargs):
+        seen.append(kwargs["messages"][-1].parts[0].text)
+        return _fake_stream_result("OK")
+
+    class PipedStdin:
+        buffer = io.BytesIO(stdin or b"")
+        encoding, errors = "utf-8", "strict"
+
+        def isatty(self):
+            return stdin is None
+
+    monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
+    monkeypatch.setattr(cli.sys, "stdin", PipedStdin())
+    return cli.main(argv), seen
+
+
+def test_numbered_prompts_and_files_go_in_by_number(monkeypatch, tmp_path):
+    one, two = tmp_path / "file.txt", tmp_path / "file2.txt"
+    one.write_text("FIRST FILE\n")
+    two.write_text("SECOND FILE\n")
+    code, seen = _sent(monkeypatch, tmp_path, [
+        "-p1", "Read this.", "-f0", str(one), "-p1", "Write a short summary", "-f2", str(two),
+        "-p3", "summarize this as well"])
+    assert code == 0
+    text = seen[0]
+    marks = ["FIRST FILE", "Read this.", "Write a short summary", "SECOND FILE", "summarize this as well"]
+    assert [text.index(mark) for mark in marks] == sorted(text.index(mark) for mark in marks)
+    assert text.startswith(f"Attached file: {one}")
+
+
+def test_a_numbered_prompt_of_dash_is_stdin_in_its_place(monkeypatch, tmp_path):
+    code, seen = _sent(monkeypatch, tmp_path, ["-p1", "Read the above. Summarize", "-p0", "-"],
+                       stdin=b"piped words\n")
+    assert code == 0
+    assert seen[0].index("piped words") < seen[0].index("Read the above. Summarize")
+
+
+def test_piped_text_no_numbered_piece_takes_goes_last(monkeypatch, tmp_path):
+    code, seen = _sent(monkeypatch, tmp_path, ["-p0", "Summarize the text below"], stdin=b"the body\n")
+    assert code == 0
+    assert seen[0] == "Summarize the text below\n\nthe body"
+
+
+def test_numbered_and_plain_prompt_flags_do_not_mix(monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        _sent(monkeypatch, tmp_path, ["-p1", "a", "-p", "b"])
+    assert exit_info.value.code == 2
+    assert "number every -p and -f" in capsys.readouterr().err
+
+
+def test_a_numbered_file_flag_needs_a_file(monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        _sent(monkeypatch, tmp_path, ["-p0", "a", "-f1"])
+    assert "-f1 needs a file after it" in capsys.readouterr().err
+
+
+def test_a_number_with_more_glued_on_is_still_refused(monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        _sent(monkeypatch, tmp_path, ["-p1foo"])
+    assert "unknown option -p1foo" in capsys.readouterr().err
+
+
 def test_prompt_dash_file_reads_stdin_bytes_as_attachment(monkeypatch):
     calls: list[dict] = []
 

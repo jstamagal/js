@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import re
 import sys
 from dataclasses import dataclass, fields
 from typing import Any
@@ -29,6 +30,50 @@ class _JoinedWordsAction(argparse.Action):
 
 class _HelpFormatter(msgs._HelpFormatter, argparse.RawDescriptionHelpFormatter):
     """The js help, its closing list of commands laid out as written."""
+
+
+# A numbered -p or -f (`-p1 TEXT`, `-f0 FILE`): the number is where the piece
+# goes in the message, lowest first; the same number keeps the order given.
+PIECE = re.compile(r"-([pf])(\d+)")
+
+
+@dataclass(frozen=True)
+class Piece:
+    """One numbered -p (``kind`` "p": text, "-" for stdin) or -f (``kind``
+    "f": a file, "-" for stdin's bytes)."""
+
+    kind: str
+    order: int
+    value: str
+
+
+def take_pieces(argv: list[str]) -> tuple[list[str], list[Piece]]:
+    """``argv`` without its numbered -p and -f words and their values, and
+    those pieces sorted by number. Raises ValueError for a -fN with no file."""
+    rest: list[str] = []
+    pieces: list[Piece] = []
+    index = 0
+    while index < len(argv):
+        word = argv[index]
+        if word == "--":
+            rest += argv[index:]
+            break
+        found = PIECE.fullmatch(word)
+        if found is None:
+            rest.append(word)
+            index += 1
+            continue
+        kind, order = found.group(1), int(found.group(2))
+        following = argv[index + 1] if index + 1 < len(argv) else None
+        if following is not None and (following == "-" or not following.startswith("-")):
+            value, index = following, index + 2
+        elif kind == "p":
+            # Like -p alone: the text is stdin.
+            value, index = "-", index + 1
+        else:
+            raise ValueError(msgs.PIECE_NEEDS_FILE.text(option=word))
+        pieces.append(Piece(kind, order, value))
+    return rest, sorted(pieces, key=lambda piece: piece.order)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -222,6 +267,8 @@ def _option(js: argparse.ArgumentParser, word: str) -> tuple[argparse.Action | N
         return None
     if word in actions:
         return actions[word], word, None, None
+    if PIECE.fullmatch(word):
+        return actions[word[:2]], word, None, None
     if len(word) == 1:
         return None
     head, sep, tail = word.partition("=")
