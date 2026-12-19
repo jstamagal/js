@@ -686,9 +686,7 @@
       "_COMPACTION_REATTACH_TOKENS_MAX": "Estimated tokens all re-attached files may use together.",
       "COMPACTION_REATTACH_TOKENS_MAX": 50000,
       "_COMPACTION_REATTACH_FILE_TOKENS_MAX": "A recently read file larger than this many estimated tokens is named after a compaction but not re-attached.",
-      "COMPACTION_REATTACH_FILE_TOKENS_MAX": 5000,
-      "_ATTACHMENT_INLINE_MAX": "Bytes per disk text file. Larger files are referenced by path and size so the model can read the parts it needs. 0 references any nonempty disk text file. A file within it goes whole when it fits in what the request has left: the context window less the reply reserve, the headroom and the chat. One that does not fit is cut there, and js says so with the numbers. An attachment never sets off a compaction.",
-      "ATTACHMENT_INLINE_MAX": 65536
+      "COMPACTION_REATTACH_FILE_TOKENS_MAX": 5000
     },
     "summary": {
       "_comment": "The summary request.",

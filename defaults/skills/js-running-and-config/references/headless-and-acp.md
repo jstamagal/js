@@ -42,13 +42,13 @@ piped they get `Prompt is empty.` and exit 2.
 | `echo BODY \| js` | `BODY` (chat kind `pipe-`) |
 | `js -f a.py -f b.png` | the files, attached (text in a fenced block, images as media) |
 | `cat x \| js -f - -p "look"` | `look` + stdin attached as `<stdin>` bytes |
-| `js -p "see @notes.md"` | `@path` words are cut out and attached, as in the REPL |
+| `js -p "see @notes.md"` | the text as given: `-p` never reads `@`; use `-f notes.md` |
 
 - `-p TEXT` with a stdin pipe **reads stdin to EOF**. A parent that holds
   stdin open (`Popen(stdin=PIPE)` and never closes it) hangs js. Give
   `</dev/null`, or pass the prompt on stdin and close it.
-- `@word` in a prompt is an attachment when it names a file or looks like a
-  path (contains `/`, `.` or `~`). `@nick` stays text.
+- A `-p` prompt is sent as given: `@word` attaches nothing (js cannot tell a
+  typed prompt from `"$(cat x)"` or a pipe), and directives do not run.
 - `-f -` needs a `-p TEXT`; with `-p -` it is `stdin cannot be both the
   prompt and an attachment.` (exit 2).
 - `-f` is refused only with `--commit`/`--compact` (`-f/--file works only

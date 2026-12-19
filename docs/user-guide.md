@@ -1102,8 +1102,10 @@ js -p "summarize" -f notes.md -f appendix.txt
 cat img.png | js -p "describe this" -f -
 ```
 
-`-f`/`--file` is repeatable; `-f -` reads bytes from stdin. In the REPL, attach
-with an `@path` token in your line (quote spaces: `@"my file.png"`).
+`-f`/`--file` is repeatable; `-f -` reads bytes from stdin. A `-p` prompt is
+sent as given: an `@word` in it attaches nothing. In the REPL, attach with an
+`@path` token in your line (quote spaces: `@"my file.png"`); an `@word` that
+names no existing file stays in your text.
 Tab also completes paths at the start of the line, so you can mention a path
 in the prompt without attaching it.
 
@@ -1120,9 +1122,7 @@ on the Linux console, the key prints one line and the input line stays as it
 was. Placeholders count up for the whole run, so a line recalled from history
 still carries its image.
 
-- Disk text files larger than `ATTACHMENT_INLINE_MAX` (65536 bytes by default)
-  become references: the model gets the path and size so it can read relevant
-  portions or ask for an excerpt. A file within it goes whole when it fits in
+- A text file goes whole when it fits in
   what the request has left: the context window less the reply reserve, the
   headroom and the chat. The files of one message share that room; one that
   does not fit is cut there, and a line on stderr says how much was kept and

@@ -261,8 +261,8 @@ error.
 `%%PROMPT%%` in a user file is the run's `-p` text; `-p -` reads it from
 stdin. When a user exchange uses it as message text and goes ahead, the run
 sends the prompt in that exchange. The last exchange's answer is the run's
-answer. A run that attaches files (`-f`,
-`@path`) still sends its prompt turn, because the attachments ride on it.
+answer. A run that attaches files (`-f`)
+still sends its prompt turn, because the attachments ride on it.
 `\%%PROMPT%%` and `` `%%PROMPT%%` `` stay literal and do not take the prompt.
 The value is substituted into inline code bodies too, unquoted: a script that
 must not see raw prompt text reads it from `%%CURRENT_SESSION_FULLPATH%%`.

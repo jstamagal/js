@@ -234,7 +234,7 @@ def test_steer_now_without_a_boundary_left_arrives_after_the_turn(monkeypatch, t
     assert [m["role"] for m in h.session()] == ["user", "assistant", "user", "assistant"]
 
 
-def test_steer_now_references_oversized_file_at_tool_boundary(monkeypatch, tmp_path):
+def test_steer_now_cuts_an_oversized_file_to_the_room_at_tool_boundary(monkeypatch, tmp_path):
     h = _Harness(monkeypatch, tmp_path)
     monkeypatch.setenv("JS_CONTEXT_SIZE", "10000")
     large = tmp_path / "large.txt"
@@ -250,9 +250,10 @@ def test_steer_now_references_oversized_file_at_tool_boundary(monkeypatch, tmp_p
 
     assert len(h.calls) == 2
     text = _user_texts(h.calls[1])[-1]
-    assert str(large) in text
-    assert str(large.stat().st_size) in text
-    assert "synthetic payload" not in text
+    # The file goes in from its start, cut to what the request has left.
+    assert str(large) in text and str(large.stat().st_size) in text
+    assert "synthetic payload" in text and "[cut to its first" in text
+    assert text.count("synthetic payload") < 10000
     assert h.session()[3]["steered"] is True
 
 

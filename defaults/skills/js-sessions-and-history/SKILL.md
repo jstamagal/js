@@ -170,11 +170,10 @@ Details, all settings, cache keys, keepalive: `reference/compaction-and-context.
 
 ## What js puts into user messages
 
-- `@path` in a prompt inlines a file as `Attached file: /abs (N bytes)` + a
-  fence; a directory becomes `[User referred to directory /abs]`; an image
-  becomes `VISUAL_FILE … mime=… size=…` + media. No globs. `\@x` and `'@x'` are
-  still attached; `(@x)`, `a@x`, or `@@word` (word without `/ . ~`, naming no
-  file) stay text.
+- `@path` in a REPL line inlines a file that exists as `Attached file: /abs
+  (N bytes)` + a fence; a directory becomes `[User referred to directory /abs]`;
+  an image becomes `VISUAL_FILE … mime=… size=…` + media. No globs. An `@word`
+  that names no existing file stays text. A `-p` prompt is never read for `@`.
 - `-f PATH` (repeatable) attaches to `-p`/piped runs; with no `-p` the files are
   the prompt. In the REPL use `@path`.
 - Pastes collapse to `[paste #N +X lines]` / `[paste #N X chars]` and are expanded

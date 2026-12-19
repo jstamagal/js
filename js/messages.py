@@ -1437,7 +1437,7 @@ STDIN_ATTACHMENT_NOT_PIPED = Message("-f - requires piped stdin bytes.")
 # Raised as exception text and shown through FAILED.
 ATTACHMENT_NOT_FOUND = Message("Attachment not found: {path}")
 ATTACHMENT_TRUNCATED = Message("Attachment {path} cut to {kept} of {size} bytes: the whole file needs about {need} tokens, and {left} are left for it in a request whose chat already takes {used} of {limit}.")
-ATTACHMENT_REFERENCED = Message("Attachment {path} referenced by path ({size} bytes exceeds the {cap}-byte inline budget).")
+ATTACHMENT_LEFT_AS_TEXT = Message("{word} names no file: it stays in the text, nothing attached.")
 ATTACHMENT_NOT_A_FILE = Message("Attachment is not a regular file: {path}")
 ATTACHMENT_UNREADABLE = Message("Attachment {path} not read: {error}")
 # The paste-image key (js.clipimage): one line, and the input line is unchanged.

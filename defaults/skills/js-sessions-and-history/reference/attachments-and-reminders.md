@@ -16,15 +16,18 @@ Code: `js/attach.py` (`@path`, `-f`, message building), `js/pastes.py`,
 
 ## `@path` in a user message
 
-Runs on every REPL line (and steered line) and on a `-p` prompt, before any jail
-(`attach.split_repl_attachments`).
+Runs on every REPL line and steered line (`attach.split_repl_attachments`). A
+`-p` prompt is never read for `@`, typed, piped or `"$(cat x)"`: js cannot tell
+those apart, so `-f` is how a `-p` run attaches.
 
 - Tokenized as shell words: `@"my file.png"` and `@my\ file.png` work. With an
   unbalanced quote in the line (an apostrophe), only `@` tokens get quote
   handling.
-- A token is an attachment when it **starts** with `@`, has more after it, and
-  the rest contains `/`, `.` or `~`, is `-`, or exists relative to the cwd.
-  Otherwise it stays text (`@all`, `@nick`).
+- A token is an attachment when it **starts** with `@` and the rest names a
+  file or directory that exists, relative to the cwd. Prose punctuation after
+  the name (`@notes.md,`) stays in the text. Anything else stays text as typed
+  (`@all`, `@pytest.mark.parametrize(`, a mistyped path); one with a path's
+  shape gets an `ATTACHMENT_LEFT_AS_TEXT` warning.
 - The token is cut out of the prompt; duplicates collapse. **No globbing**:
   `@*.py` is a literal path, not found.
 
@@ -33,11 +36,10 @@ What each target becomes (blocks joined with `\n\n`, prompt first):
 | target | becomes |
 |---|---|
 | text file | `Attached file: /abs/path (N bytes)[ [truncated to K bytes]]` + a fence lengthened until it does not occur in the text |
-| disk text over `ATTACHMENT_INLINE_MAX`, or oversized non-image REPL file | path and size, with guidance to read relevant portions through file tools or ask for an excerpt |
 | directory | `[User referred to directory /abs/path]`; nothing inlined |
 | image (by magic bytes) | `VISUAL_FILE /abs/path mime=<m> size=<n> bytes` + the bytes as `media` (vision on), or `… (vision disabled; image bytes not sent)` |
 | binary | `ATTACHED_BINARY_FILE <path> type=<mime> size=<n> bytes (content not inlined)` |
-| missing | REPL: warning + `[Attachment X not found: nothing was attached.]` in the text. `-p`: exit 2 |
+| missing | `-f`: exit 2. REPL `@word`: stays in the text; a warning when it had a path's shape |
 | fifo etc. | error `ATTACHMENT_NOT_A_FILE` |
 
 All text attachments of one message share the attachment room (see
@@ -46,14 +48,12 @@ that fits goes whole; one that does not is cut to the room at a UTF-8 boundary
 with an `ATTACHMENT_TRUNCATED` warning that gives the file's size, what was
 kept, the tokens it needed and the tokens left. That holds in every mode: `-f`,
 stdin, REPL `@path`, steered lines, an ACP steer. Images use the vision path and
-take their tokens from the room, uncut. Disk text larger than
-`ATTACHMENT_INLINE_MAX` (65536 bytes by default) becomes a reference.
+take their tokens from the room, uncut.
 
-**There is no reliable escape for a literal `@`.** `\@x` and `'@x'` are still
-attached (the shell-word parse removes the quoting). Keep `@` from starting the
-word (`(@x)`, `me@x.com`), or write `@@word` where `word` has no `/ . ~` and
-names no file. Mentioning a directory with `@dir` is harmless: it becomes the one
-`[User referred to directory …]` line.
+**There is no reliable escape for a literal `@`.** `\@x` and `'@x'` still
+attach a file `x` that exists (the shell-word parse removes the quoting). Keep
+`@` from starting the word (`(@x)`, `me@x.com`). Mentioning a directory with
+`@dir` is harmless: it becomes the one `[User referred to directory …]` line.
 
 Text pasted into the REPL is expanded before the attachment split, so a pasted
 `@some/path` token is treated as an attachment too.
@@ -64,7 +64,7 @@ Text pasted into the REPL is expanded before the attachment split, so a pasted
   combine with `-p -` or with no `-p`).
 - Any `-f` makes the run headless. With no `-p`, the files **are** the prompt
   (plus piped stdin text, if any).
-- `-f` files come first, then the prompt's `@path`s, all in one user message.
+- The `-p` text comes first, then the `-f` files in order, all in one user message.
 - Refused with `--commit`/`--compact`: `-f/--file works only with a prompt or a
   pipe. Use @path in the REPL.` In the REPL use `@path`.
 

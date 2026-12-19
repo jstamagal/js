@@ -209,17 +209,13 @@ def _prompt_run(inputs: PromptInputs, opened: dict) -> int:
 
 
 def _asked(inputs: PromptInputs) -> tuple[str | None, list[str], str | None] | int:
-    """The prompt with its @path words taken out, the files it attaches, and
-    the --reasoning effort checked. An exit code when there is nothing to
-    send or the effort is not one."""
-    # @path in the prompt attaches like it does in the REPL, read here before
-    # any jail, so `-p "@/tmp/prompt.txt"` needs no JAIL_BIND.
+    """The prompt, the files it attaches, and the --reasoning effort checked.
+    An exit code when there is nothing to send or the effort is not one."""
+    # A -p prompt is text as given, @ words and all, piped or not: -f
+    # attaches, read here before any jail.
     prompt, attachments = inputs.prompt, []
     if prompt is not None:
-        named = []
-        if inputs.client is None:
-            prompt, named = attach.split_repl_attachments(prompt)
-        attachments = [*(inputs.files or []), *named]
+        attachments = list(inputs.files or [])
         if not prompt.strip() and not attachments:
             msgs.warn(msgs.PROMPT_EMPTY)
             return 2

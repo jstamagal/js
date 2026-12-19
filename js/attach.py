@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import re
 import shlex
 import stat
 from collections.abc import Iterable
@@ -122,7 +123,9 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
     position-aware — everything else (quotes, repeated spaces, punctuation)
     survives byte-for-byte.
 
-    A bare word that names no file (``@all``, ``@nick``) stays in the text.
+    A word that names no existing file (``@all``, a nick, a decorator like
+    ``@pytest.mark.parametrize(``, a mistyped path) stays in the text as it
+    was typed; the operator is told when it had a path's shape.
 
     Each pasted-image placeholder (`[image #N]`, see `js.clipimage`) in the line
     is an attachment too, after the @path ones; the placeholder stays in the
@@ -145,10 +148,22 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
     attachments: list[str] = []
     spans: list[tuple[int, int]] = []
     for text, start, end in tokens:
-        if text.startswith(prefix) and text.strip(prefix) and _names_file(text[len(prefix):]):
-            if text[len(prefix):] not in attachments:
-                attachments.append(text[len(prefix):])
-            spans.append((start, end))
+        if not (text.startswith(prefix) and text.strip(prefix)):
+            continue
+        name = text[len(prefix):]
+        if not _names_file(name):
+            # Prose punctuation after the name (`see @notes.md, then`) stays in the text.
+            bare = name.rstrip(_TRAILING)
+            cut = len(name) - len(bare)
+            if bare and cut and line[end - cut:end] == name[-cut:] and _names_file(bare):
+                name, end = bare, end - cut
+            else:
+                if _path_shaped(bare or name):
+                    msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word=prefix + (bare or name))
+                continue
+        if name not in attachments:
+            attachments.append(name)
+        spans.append((start, end))
 
     prompt = line
     for start, end in sorted(spans, reverse=True):
@@ -157,10 +172,21 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
 
 
 def _names_file(raw: str) -> bool:
-    """Whether ``raw`` after the prefix is a file to attach: one that exists,
-    or a path by its shape. A bare word that names no file (``@all``, a nick)
-    is part of the text."""
-    return any(c in raw for c in "/.~") or raw == "-" or _resolve_path(raw, Path.cwd()).exists()
+    """Whether ``raw`` after the prefix names a file or directory that exists."""
+    try:
+        return _resolve_path(raw, Path.cwd()).exists()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+# What prose puts after a word: never the end of a name someone attaches.
+_TRAILING = ",.;:!?)]}'\""
+
+
+def _path_shaped(raw: str) -> bool:
+    """Whether ``raw`` reads as a path someone meant to attach: path characters
+    only, with a directory or a file suffix."""
+    return bool(re.fullmatch(r"[\w~./ +-]+", raw)) and ("/" in raw or bool(re.search(r"\.\w{1,5}$", raw)))
 
 
 def build_user_message(
@@ -182,7 +208,7 @@ def build_user_message(
     an error. The message fills at most ``room``, by default the room
     `context_window.attachment_room` gives a fresh context: a text file that
     fits goes whole, one past the room left is cut there and the operator is
-    told. Text files above ``ATTACHMENT_INLINE_MAX`` become path references.
+    told.
     """
 
     paths = list(attachments or [])
@@ -227,6 +253,12 @@ class _Room:
 
     def cost(self, text: str) -> int:
         return context_budget.estimate_text_tokens(text, chars_per_token=self.whole.chars_per_token)
+
+    def most_bytes(self) -> int:
+        """More bytes than ``left`` tokens of text can hold: a token is counted
+        at least every ``chars_per_token`` characters, a character is at most
+        four bytes."""
+        return int(self.left * self.whole.chars_per_token * 4) + 4
 
 
 @dataclass(frozen=True)
@@ -280,29 +312,15 @@ def _prepare_attachment(
             if mime := _image_mime(header):
                 data = header + fh.read()
                 return _prepare_image(str(path), mime, len(data), data, cfg, room)
-            inline_max = cfg.attachment_inline_max
-            if opened.st_size > inline_max:
-                header += fh.read(_TEXT_SNIFF_BYTES - len(header))
-                if _looks_text(header):
-                    return _reference_attachment(path, opened.st_size, inline_max, room)
-            # One byte beyond the inline cap catches growth since open; a
-            # binary file is only sniffed, never inlined.
-            data = header + fh.read(max(0, inline_max + 1 - len(header)))
-            if len(data) > inline_max and _looks_text(data[:_TEXT_SNIFF_BYTES]):
-                return _reference_attachment(path, max(len(data), os.fstat(fh.fileno()).st_size), inline_max, room)
+            # A binary file is only sniffed, never read whole.
+            data = header + fh.read(_TEXT_SNIFF_BYTES - len(header))
+            if _looks_text(data):
+                # As much as the room could hold, and a byte more to tell a cut.
+                data += fh.read(max(0, room.most_bytes() + 1 - len(data)))
+            size = max(opened.st_size, len(data))
     except OSError as exc:
         raise AttachmentError(msgs.ATTACHMENT_UNREADABLE.said(path=path, error=exc)) from exc
-    return _prepare_bytes(str(path), path, data, cfg, total_size=opened.st_size, room=room)
-
-
-def _reference_attachment(path: Path, size: int, cap: int, room: _Room) -> _PreparedAttachment:
-    msgs.warn(msgs.ATTACHMENT_REFERENCED, path=path, size=size, cap=cap)
-    return _note(
-        f"Referenced file: {path} ({size} bytes). Its contents exceed the inline attachment budget. "
-        "Use available file tools to read the relevant portions, or ask the user for an excerpt "
-        "if you cannot access the file.",
-        room,
-    )
+    return _prepare_bytes(str(path), path, data, cfg, total_size=size, room=room)
 
 
 def _prepare_bytes(
@@ -322,8 +340,10 @@ def _prepare_bytes(
     if _looks_text(data):
         whole = _format_text_attachment(display_path, data.decode("utf-8", errors="replace"), size, None)
         need = room.cost(whole)
-        if need <= room.left:
+        if need <= room.left and len(data) >= size:
             return _PreparedAttachment(whole, tokens=need)
+        # A file read only in part needs about its whole size.
+        need = max(need, room.left + 1, int(size / room.whole.chars_per_token))
         kept = _longest_fitting(display_path, data, size, room)
         text = _format_text_attachment(display_path, kept.decode("utf-8", errors="replace"), size, len(kept))
         msgs.warn(msgs.ATTACHMENT_TRUNCATED, path=display_path, kept=len(kept), size=size, need=need,
@@ -351,7 +371,7 @@ def _longest_fitting(display_path: str, data: bytes, size: int, room: _Room) -> 
         text = _format_text_attachment(display_path, kept.decode("utf-8", errors="replace"), size, len(kept))
         return room.cost(text) <= room.left
 
-    low, high = 0, min(len(data), int(room.left * room.whole.chars_per_token * 4) + 4)
+    low, high = 0, min(len(data), room.most_bytes())
     while low < high:
         middle = (low + high + 1) // 2
         if fits(middle):

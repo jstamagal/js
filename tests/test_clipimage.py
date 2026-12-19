@@ -124,7 +124,9 @@ def test_no_clipboard_prints_one_line_and_leaves_the_line_alone(no_display, caps
 
 # --- submit ------------------------------------------------------------------
 
-def test_placeholders_become_attachments_and_stay_in_the_text():
+def test_placeholders_become_attachments_and_stay_in_the_text(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.png").write_bytes(_PNG)
     token = clipimage.keep(_PNG)
 
     prompt, attachments = attach.split_repl_attachments(f"compare {token} with @a.png")
@@ -135,7 +137,8 @@ def test_placeholders_become_attachments_and_stay_in_the_text():
 
 
 @pytest.mark.parametrize("vision", [True, False])
-def test_pasted_image_reaches_the_model_as_an_at_path_image_does(tmp_path, vision):
+def test_pasted_image_reaches_the_model_as_an_at_path_image_does(tmp_path, monkeypatch, vision):
+    monkeypatch.chdir(tmp_path)
     cfg = _cfg(tmp_path, vision=vision)
     (tmp_path / "shot.png").write_bytes(_PNG)
     token = clipimage.keep(_PNG)

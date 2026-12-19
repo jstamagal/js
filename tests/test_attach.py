@@ -7,7 +7,6 @@ import json
 import queue
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import ai
 import pytest
@@ -20,7 +19,7 @@ from turn_driver import js
 from js import (
     attach,
     cli,
-    compaction_summary,
+    context_budget,
     context_window,
     history_record,
     media,
@@ -184,7 +183,7 @@ def test_first_repl_attachment_is_cut_to_the_model_window(monkeypatch, tmp_path)
     assert "UNIQUE SUFFIX" not in content
 
 
-def test_prompt_at_path_attaches_the_file(monkeypatch, tmp_path, capsys):
+def test_a_prompt_runs_at_words_are_text_and_attach_nothing(monkeypatch, tmp_path, capsys):
     note = tmp_path / "prompt.txt"
     note.write_text("review these commits\n", encoding="utf-8")
     cfg = _cfg(tmp_path)
@@ -197,8 +196,10 @@ def test_prompt_at_path_attaches_the_file(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_model_stub)
 
-    assert js(monkeypatch, "-p", f"@{note}") == 0
-    assert "review these commits" in seen[0]
+    text = f"look at @{note} and @pytest.mark.parametrize(command, [1])"
+    assert js(monkeypatch, "-p", text) == 0
+    assert seen[0] == text
+    assert "review these commits" not in seen[0]
 
 
 def test_prompt_dash_file_reads_stdin_bytes_as_attachment(monkeypatch):
@@ -341,42 +342,29 @@ def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
     assert load_messages(cfg.session_file)[0] == {"role": "user", "content": seen[0]}
 
 
-def test_repl_repeated_large_file_mentions_stay_small_across_compaction(monkeypatch, tmp_path, capsys):
+def test_repl_a_file_bigger_than_the_room_goes_in_cut_to_it(monkeypatch, tmp_path, capsys):
     large = tmp_path / "large.txt"
     marker = "synthetic attachment contents"
     large.write_text(f"{marker}\n" + "synthetic text\n" * 733_334)
     small = tmp_path / "small.txt"
     small.write_text("small attachment contents")
-    cfg = replace(_cfg(tmp_path), settings={
-        "CONTEXT_SIZE": 1_000_000,
-        "COMPACTION_AUTO": False,
-        "COMPACTION_KEEP_RECENT_TOKENS": 1,
-    })
-    summarize = AsyncMock(return_value="synthetic summary")
-    monkeypatch.setattr(compaction_summary, "summarize", summarize)
+    cfg = replace(_cfg(tmp_path), settings={"CONTEXT_SIZE": 100_000, "COMPACTION_AUTO": False})
     seen = []
 
     def run_turn_stub(_cfg, _system, messages, _telemetry, **kwargs):
-        assert not kwargs["tool_registry"].openai_specs()
-        seen.append([message["content"] for message in messages])
-        messages.append({"role": "assistant", "content": "synthetic reply " * 100})
+        seen.append(messages[-1])
+        messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
-    mention = f"inspect @{large} @{small}"
-    run_async(monkeypatch, cfg, [mention, "another turn", "/compact", mention, mention, "exit"], wait=True)
+    run_async(monkeypatch, cfg, [f"inspect @{small} @{large}", "exit"], wait=True)
 
-    summarize.assert_awaited_once()
-    assert len(seen) == 4
-    assert any("synthetic summary" in content for content in seen[2])
-    for index in (0, 2, 3):
-        request = "\n".join(seen[index])
-        assert len(request) < 10_000
-        assert marker not in request
-        assert str(large) in seen[index][-1]
-        assert str(large.stat().st_size) in seen[index][-1]
-        assert "small attachment contents" in seen[index][-1]
+    [message] = seen
+    content = message["content"]
+    # Both go in: the small file whole, the big one from its start, cut to what the request holds.
+    assert "small attachment contents" in content and marker in content
+    assert "[cut to its first" in content and str(large.stat().st_size) in content
+    assert context_budget.estimate_message_tokens(message) <= context_window.attachment_room(cfg).tokens
     assert str(large) in capsys.readouterr().out
-
 
 def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, capsys):
     binary = tmp_path / "blob.bin"
@@ -421,6 +409,7 @@ def test_split_repl_attachments_apostrophe_does_not_drop_attachment(tmp_path):
     raise ValueError, and the old handler bailed out returning (line, []) —
     silently sending no file at all. The attachment must survive."""
     note = tmp_path / "notes.txt"
+    note.write_text("x")
     prompt, attachments = attach.split_repl_attachments(f"summarize @{note} isn't it great")
 
     assert attachments == [str(note)]
@@ -429,15 +418,19 @@ def test_split_repl_attachments_apostrophe_does_not_drop_attachment(tmp_path):
     assert "summarize" in prompt
 
 
-def test_split_repl_attachments_uses_supplied_prefix():
+def test_split_repl_attachments_uses_supplied_prefix(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'a b.png').write_text("x")
     assert attach.split_repl_attachments('isn\'t %"a b.png" @prose', prefix="%") == (
         "isn't  @prose", ["a b.png"],
     )
 
 
-def test_split_repl_attachments_preserves_prose_byte_for_byte():
+def test_split_repl_attachments_preserves_prose_byte_for_byte(tmp_path, monkeypatch):
     """Presence of an @attachment must not reflow the rest of the line — quotes
     and internal whitespace outside the removed @token span survive untouched."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'a.py').write_text("x")
     line = 'fix @a.py keep "exact   spacing" now'
     prompt, attachments = attach.split_repl_attachments(line)
 
@@ -448,9 +441,11 @@ def test_split_repl_attachments_preserves_prose_byte_for_byte():
     assert "now" in prompt and "keep" in prompt
 
 
-def test_split_repl_attachments_quoted_path_with_spaces_still_works():
+def test_split_repl_attachments_quoted_path_with_spaces_still_works(tmp_path, monkeypatch):
     """@"path with spaces.png" is documented (docs/user-guide.md) as the way to
     attach a file whose name contains spaces; the rewrite must keep parsing it."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'my file.png').write_text("x")
     prompt, attachments = attach.split_repl_attachments('look at @"my file.png" please')
 
     assert attachments == ["my file.png"]
@@ -486,28 +481,37 @@ def test_split_repl_attachments_bare_at_signs_are_prose():
     assert attach.split_repl_attachments(line) == (line, [])
 
 
-def test_split_repl_attachments_backslash_escaped_space():
+def test_split_repl_attachments_backslash_escaped_space(tmp_path, monkeypatch):
     r"""`@a\ b.png` (tab-completed / drag-dropped) names `a b.png`, like shlex."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'a b.png').write_text("x")
     prompt, attachments = attach.split_repl_attachments(r"look @a\ b.png now")
     assert attachments == ["a b.png"]
     assert prompt == "look  now"
 
 
-def test_split_repl_attachments_quoted_path_beside_prose_apostrophe():
+def test_split_repl_attachments_quoted_path_beside_prose_apostrophe(tmp_path, monkeypatch):
     """A prose apostrophe must not mangle a quoted @path elsewhere on the line."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'a b.png').write_text("x")
     prompt, attachments = attach.split_repl_attachments('isn\'t @"a b.png" great')
     assert attachments == ["a b.png"]
     assert prompt == "isn't  great"
 
 
-def test_split_repl_attachments_apostrophe_keeps_escaped_and_plain_paths():
+def test_split_repl_attachments_apostrophe_keeps_escaped_and_plain_paths(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'x y.txt').write_text("x")
+    (tmp_path / 'z.md').write_text("x")
     prompt, attachments = attach.split_repl_attachments(r"don't @x\ y.txt or @z.md")
     assert attachments == ["x y.txt", "z.md"]
     assert prompt == "don't  or "
 
 
-def test_split_repl_attachments_open_quote_in_at_token_is_literal():
+def test_split_repl_attachments_open_quote_in_at_token_is_literal(tmp_path, monkeypatch):
     """An @token whose own quote never closes stays literal text, not a run to EOL."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "it's.txt").write_text("x")
     prompt, attachments = attach.split_repl_attachments("see @it's.txt here")
     assert attachments == ["it's.txt"]
     assert prompt == "see  here"
@@ -518,7 +522,9 @@ def test_looks_text_rejects_nul_past_first_4k(tmp_path):
     assert _inlined(tmp_path, b"a" * 5000 + b"\x00", 65536, "aaaa") is False
 
 
-def test_split_repl_attachments_same_path_twice_attaches_once():
+def test_split_repl_attachments_same_path_twice_attaches_once(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'a.png').write_text("x")
     prompt, attachments = attach.split_repl_attachments("diff @a.png and @a.png")
     assert attachments == ["a.png"]
     assert "@a.png" not in prompt
@@ -569,18 +575,23 @@ def test_oversized_image_is_sent_fitted_and_says_so(tmp_path):
 def test_truncated_text_attachment_does_not_end_in_a_replacement_char(tmp_path):
     note = tmp_path / "long.txt"
     note.write_bytes(b"x" + ("é" * 50000).encode("utf-8"))  # odd offset: the cap lands mid-character
-    cfg = replace(_cfg(tmp_path), attachment_inline_max=1_000_000)
-    text = attach.build_user_message("read", [str(note)], cfg, room=_room(16384))["content"]
+    text = attach.build_user_message("read", [str(note)], _cfg(tmp_path), room=_room(16384))["content"]
     assert "[cut to its first" in text
     assert "\ufffd" not in text
 
 
-def test_split_repl_attachments_keeps_bare_mention_as_text(tmp_path, monkeypatch):
+def test_split_repl_attachments_keeps_bare_mention_as_text(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "notes").write_text("x")
-    prompt, attachments = attach.split_repl_attachments("tell @all hi, see @notes and @a.png")
-    assert "@all" in prompt
-    assert attachments == ["notes", "a.png"]
+    line = "tell @all hi, see @notes, @a.png, and @pytest.mark.parametrize(command, [1])"
+    prompt, attachments = attach.split_repl_attachments(line)
+    # Only the file that exists is taken out, its comma left; every other @ word stays as typed.
+    assert attachments == ["notes"]
+    assert prompt == line.replace("@notes", "")
+    # A missing word that reads as a path is said on stderr; prose and code are not.
+    captured = capsys.readouterr()
+    said = captured.out + captured.err
+    assert "@a.png names no file" in said and "@all" not in said and "pytest" not in said
 
 
 def test_repl_missing_attachment_becomes_note(tmp_path):
@@ -704,21 +715,16 @@ def test_the_files_of_one_message_share_its_room(tmp_path):
     assert context_budget.estimate_message_tokens(message) <= 1500
 
 
-def test_inline_size_limit_references_larger_text(tmp_path):
-    cfg = replace(_cfg(tmp_path), attachment_inline_max=100)
+def test_a_text_file_far_past_64k_goes_whole_when_it_fits(tmp_path):
     big = tmp_path / "big.log"
-    big.write_bytes(b"A" * 101)
-    (tmp_path / "small.txt").write_bytes(b"B" * 100)
-    content = attach.build_user_message("read", ["big.log", "small.txt"], cfg, cwd=tmp_path, room=_room(200))["content"]
-    assert str(big) in content and "101 bytes" in content
-    assert "A" * 50 not in content
-    assert "B" * 100 in content
+    big.write_bytes(b"A" * 300_000)
+    content = attach.build_user_message("read", ["big.log"], _cfg(tmp_path), cwd=tmp_path, room=_room(200_000))["content"]
+    assert "A" * 300_000 in content and "[cut to its first" not in content
 
 
-def test_inline_size_limit_keeps_binary_metadata(tmp_path):
-    cfg = replace(_cfg(tmp_path), attachment_inline_max=100)
-    (tmp_path / "blob.bin").write_bytes(b"\x00" * 120)
-    content = attach.build_user_message("read", ["blob.bin"], cfg, cwd=tmp_path, room=_room(200))["content"]
+def test_a_big_binary_file_is_a_descriptor_and_not_read(tmp_path):
+    (tmp_path / "blob.bin").write_bytes(b"\x00" * 5_000_000)
+    content = attach.build_user_message("read", ["blob.bin"], _cfg(tmp_path), cwd=tmp_path, room=_room(200))["content"]
     assert "application/octet-stream" in content
 
 
