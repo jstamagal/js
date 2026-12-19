@@ -76,7 +76,7 @@ SKIP = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".cach
 # Files at the top of the home that shells and programs write for themselves.
 _NOISE = (".bash_history", ".zsh_history", ".python_history", ".lesshst", ".viminfo", ".wget-hsts",
           ".node_repl_history", ".sqlite_history", ".Xauthority", ".ICEauthority")
-_SYSTEM = (Path("/dev"), Path("/proc"), Path("/sys"), Path("/run"), Path("/tmp"), Path("/var/tmp"))
+_SYSTEM = ("/dev", "/proc", "/sys", "/run", "/tmp", "/var/tmp")
 
 
 @dataclass
@@ -86,8 +86,9 @@ class _Watched:
     # Where the folders it makes are kept for a later run of its chat; None for a chat not saved.
     kept: Path | None = None
     at: int = 0
-    # (op, path, when the line was read), not yet posted.
-    pending: list[tuple[str, Path, float]] = field(default_factory=list)
+    # Keep mkdir and ownership separate from the last file operation on the same path.
+    pending: dict[tuple[str, str], str] = field(default_factory=dict)
+    oldest: float = 0.0
     quiet_since: float = 0.0
 
 
@@ -124,16 +125,21 @@ def own_folders(context: Any) -> list[Path]:
     return list(dict.fromkeys(own))
 
 
-def _may_own(path: Path) -> bool:
+def _may_own(path: str, js_home: str, work: str) -> bool:
     """Whether a folder a worker makes or adds becomes its own: anywhere but
     js's own configuration (its agents, jsrc, settings), where what it does
     stays the owner's business."""
-    js_home = paths.home()
-    return not path.is_relative_to(js_home) or path.is_relative_to(paths.work_dir())
+    return not _within(path, (js_home,)) or _within(path, (work,))
 
 
-def _within(path: Path, folders: list[Path]) -> bool:
-    return any(path == folder or path.is_relative_to(folder) for folder in folders)
+def _within(path: str, folders: list[str] | tuple[str, ...]) -> bool:
+    for folder in folders:
+        if folder in ("/", "//"):
+            if path.startswith(folder) and not path.startswith(folder + "/"):
+                return True
+        elif path == folder or path.startswith(folder + "/"):
+            return True
+    return False
 
 
 def kept_in(context: Any) -> Path | None:
@@ -198,7 +204,7 @@ def _read_logs() -> None:
                 if _take(each, now):
                     each.quiet_since = now
                 elif each.pending and (now - each.quiet_since >= SETTLE_S
-                                       or now - each.pending[0][2] >= BURST_MAX_S):
+                                       or now - each.oldest >= BURST_MAX_S):
                     post_changes(each)
 
 
@@ -215,68 +221,81 @@ def _take(watched: _Watched, now: float) -> bool:
     for line in chunk[:end].decode("utf-8", "replace").splitlines():
         op, _, path = line.partition("\t")
         if path:
-            watched.pending.append((op, Path(os.path.normpath(path)), now))
+            if not watched.pending:
+                watched.oldest = now
+            kind = op if op in (OWN, "mkdir") else "file"
+            watched.pending[kind, os.path.normpath(path)] = op
     return end > 0
 
 
-def _skipped(path: Path) -> bool:
-    home = paths.user_home()
-    if not path.is_relative_to(home) and any(path == top or path.is_relative_to(top) for top in _SYSTEM):
+def _skipped(path: str, home: str, private: tuple[str, str]) -> bool:
+    if not _within(path, (home,)) and _within(path, _SYSTEM):
         return True
-    if path.is_relative_to(paths.var_dir()) or path.is_relative_to(paths.tmp_root()):
+    if _within(path, private) or not SKIP.isdisjoint(path.split("/")):
         return True
-    if any(part in SKIP for part in path.parts) or path.suffix == ".pyc":
+    parent, _, name = path.rpartition("/")
+    if name.endswith(".pyc") and name != ".pyc":
         return True
-    return path.parent == home and path.name.startswith(_NOISE)
+    return (parent or "/") == home and name.startswith(_NOISE)
 
 
-def _shown(path: Path) -> str:
-    home = str(paths.user_home())
-    text = str(path)
-    return "~" + text[len(home):] if text == home or text.startswith(home + "/") else text
+def _shown(path: str, home: str) -> str:
+    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
 def post_changes(watched: _Watched) -> None:
     """Post what ``watched``'s log gathered: the changes outside its own
     places as one line handed to the agent it reports to, the changes in them
     as one line for the board alone."""
-    batch, watched.pending = watched.pending, []
+    batch, watched.pending = watched.pending, {}
+    if not batch:
+        return
+    fresh = time.time() - (time.monotonic() - watched.oldest) - FRESH_S
+    home = str(paths.user_home())
+    js_home, work = str(paths.home()), str(paths.work_dir())
+    private = (str(paths.var_dir()), str(paths.tmp_root()))
+    own = [str(p) for p in watched.own]
     # A git worktree or clone it added (`js.board_hook`) is its own from the start of the burst.
-    added = [path for op, path, _at in batch if op == OWN and _may_own(path) and not _within(path, watched.own)]
-    # The directories it made, first made first: (path, whether it is its own).
-    made: list[tuple[Path, bool]] = []
-    final: dict[Path, str] = {}
-    oldest = min((at for _op, _path, at in batch), default=time.monotonic())
-    fresh = time.time() - (time.monotonic() - oldest) - FRESH_S
-    for op, path, _at in batch:
-        if op == OWN or _skipped(path):
+    added = [path for kind, path in batch
+             if kind == OWN and not _within(path, own) and _may_own(path, js_home, work)]
+    own.extend(added)
+    # The directories it made, first made first.
+    made: list[str] = []
+    gained: list[str] = []
+    mine_lines, foreign_lines = [], []
+    final: list[tuple[str, str]] = []
+    for (kind, path), op in batch.items():
+        if kind == OWN or _skipped(path, home, private):
             continue
-        if op == "mkdir":
-            if path.is_dir() and not _within(path, [p for p, _mine in made]):
-                made.append((path, _within(path, watched.own + added) or _may_own(path)))
+        if kind == "mkdir":
+            if not _within(path, made) and os.path.isdir(path):
+                made.append(path)
+                mine = _within(path, own)
+                if not mine and _may_own(path, js_home, work):
+                    gained.append(path)
+                    mine = True
+                (mine_lines if mine else foreign_lines).append(f"made {_shown(path, home)}/")
             continue
-        final[path] = op
-    gained = [p for p, mine in made if mine and not _within(p, watched.own + added)] + added
-    own = watched.own + gained
-    mine_lines = [f"made {_shown(p)}/" for p, mine in made if mine]
-    foreign_lines = [f"made {_shown(p)}/" for p, mine in made if not mine]
-    for path, op in final.items():
-        if _within(path, [p for p, _mine in made]):
+        final.append((path, op))
+    own.extend(gained)
+    gained.extend(added)
+    for path, op in final:
+        if _within(path, made):
             continue
         try:
-            changed = path.lstat().st_mtime >= fresh
+            changed = os.lstat(path).st_mtime >= fresh
             exists = True
         except OSError:
             changed = exists = False
         if op == "remove" and not exists:
-            line = f"removed {_shown(path)}"
+            line = f"removed {_shown(path, home)}"
         elif op == "write" and exists and changed:
-            line = f"wrote {_shown(path)}"
+            line = f"wrote {_shown(path, home)}"
         else:
             continue
         (mine_lines if _within(path, own) else foreign_lines).append(line)
     # What it made or added is its own from now on, in this run and every later run of its chat.
-    watched.own.extend(gained)
+    watched.own.extend(map(Path, gained))
     if gained and watched.kept is not None and watched.kept.parent.is_dir():
         with contextlib.suppress(OSError), open(watched.kept, "a", encoding="utf-8") as f:
             f.writelines(f"{p}\n" for p in gained)

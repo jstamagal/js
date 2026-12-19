@@ -162,6 +162,29 @@ def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_pa
     assert main.inbox.drain() == []
 
 
+def test_a_burst_of_20000_writes_posts_only_the_final_changes_quickly(tmp_path):
+    main, worker = _tree(tmp_path, live=True)
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / "mine").touch()
+    (tmp_path / "outside").touch()
+    watched = board_watch._Watched(worker, [own])
+    lines = [f"remove\t{tmp_path}/outside\n"]
+    for i in range(5000):
+        repeated = "target/cache" if i % 10 else "mine"
+        lines.extend([f"write\t{own}/target/{i}\n", f"write\t/tmp/build/{i}\n",
+                      f"write\t{own}/{repeated}\n", f"write\t{tmp_path}/outside\n"])
+    board_watch.log_of(worker).write_text("".join(lines))
+
+    start = time.monotonic()
+    assert board_watch._take(watched, start)
+    board_watch.post_changes(watched)
+    elapsed = time.monotonic() - start
+    assert [msg.body for msg in _logged(main, worker, board.CHANGED)] == [
+        "outside its folder: wrote ~/outside", "in its own places: wrote ~/own/mine"]
+    assert elapsed < 0.2
+
+
 def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
     main, worker = _tree(tmp_path, live=True)
     context = ToolContext(cwd=tmp_path / "own")
