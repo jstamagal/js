@@ -94,9 +94,9 @@ The owner's profile `/tmp/ape-lag.txt` is a py-spy collapsed stack file with onl
   - *Each worker spawning its own children*: the tree view, the caps and kill would all need relaying up the chain.
 
 ### 2.2 Channel: one Unix socket per REPL, JSON lines
-- **Path**: `var/boards/<room>/hub.sock` in a 0700 directory. If the path exceeds `sun_path` (107 bytes), fall back to `$XDG_RUNTIME_DIR/js-hub-<pid>.sock`.
+- **Path**: `var/boards/<room>/hub.sock`, the socket file itself 0600 (the hub makes the directory 0700 when it has to make it; the room's directory is the board's). If the path exceeds `sun_path` (107 bytes), fall back to `$XDG_RUNTIME_DIR/js-hub-<pid>.sock` (`-<n>` for a later hub in the same process), or to a fresh 0700 `mkdtemp` directory when there is no usable `$XDG_RUNTIME_DIR`.
 - **Payload**: one JSON object on the child's stdin, then EOF (the repl_benchmark pattern). It carries the socket path and a per-worker token. It is never put in env or argv, because tools inherit env and `ps` shows argv.
-- **Framing**: newline-delimited JSON `{"t": type, "id": n?}` with a protocol version in `hello`. Unknown types are ignored, so changes stay additive.
+- **Framing**: newline-delimited JSON `{"t": type, "id": n?}` with a protocol version in `hello` (`worker_wire.PROTO`; the hub takes `PROTO_MIN..PROTO`). A message with an `id` is a request, answered by `{"t": "reply", "id": n, ...}` or `{..., "error": why}`; each side numbers its own requests. Unknown types are ignored, so changes stay additive; an unknown *request* gets an error reply, so its sender does not wait forever. Messages without an id are handled in order (screen ops stay ordered); each request runs as a task of its own. A line is capped at `LINE_MAX` (16 MiB): `Channel.send` refuses a longer one with WireError, and a reader drops it whole without buffering past the cap and goes on at the next line.
 
 Why a socket and not the alternatives:
 
@@ -131,10 +131,10 @@ Why a socket and not the alternatives:
 | req `hook` | parent's `tool_call` vet, only when `hooks` is true |
 | req `task` | nested tool calls |
 | `ended` | `subagent_end` fields |
-| `result` | text, failure or snippet error; held until acked |
+| req `result` | {text} or {failure}; held until acked: the hub's reply is the ack |
 | `observing` / `observed` | |
 
-**Hub → worker**: `welcome` {columns, shown}, `size`, `shown`, `line` (a line typed in its window), `pause` {on}, `cancel`, `charge` {call} (usage forwarded to the session this process owns), `invalidate_search`, `notice` {a subagent_start/end of its own child, drawn in its own stream}, `set_route` (`/model` in its window), `display` (fset changes), `reply`, `reload`.
+**Hub → worker**: `welcome` {proto, columns, shown} or `refused` {why} then close (the answer to `hello`), `size`, `shown`, `line` (a line typed in its window), `pause` {on}, `cancel`, `charge` {call} (usage forwarded to the session this process owns), `invalidate_search`, `notice` {a subagent_start/end of its own child, drawn in its own stream}, `set_route` (`/model` in its window), `display` (fset changes), `reply`, `reload`.
 
 ### 2.4 Splitting `_run_one_task_async`
 - **Hub half `plan_child(...) -> ChildPlan`** (412–479): spec load, model choice, route, `_agent_cfg` (reserves the chat, so `Worker.session_file` and the log path are known before the spawn), effort layering. Errors such as "could not load agent" stay synchronous and cheap.
@@ -171,7 +171,7 @@ Why a socket and not the alternatives:
 | wait | Unchanged hub-side. Foreground `wait` from a worker is an RPC that runs under that worker's `Slot` (lent as today). | Blocks on the reply. |
 | send to a running worker | `Worker.send` writes the board file, as today; `reading` stays correct because the last read runs in the hub. | Reads it at its next `boundary`. |
 | send to a finished worker | `_Resume` → a new job → a new process on its session. | |
-| kill | `kill_tree` → `Worker.stop` cancels the hub coroutine, which sends `cancel`. It waits up to `KILL_GRACE_S` (5 s) for `ended`/`result`, then SIGTERMs the process group, then SIGKILLs the group and its descendants (repl_benchmark `_stop` pattern, `capped_process.descendants`). | Cancels its turn task: the partial reply is kept, the session saved, tools closed (today's cancel path). |
+| kill | `kill_tree` → `Worker.stop` cancels the hub coroutine, which sends `cancel`. It waits up to `KILL_GRACE_S` (5 s) for the process to exit, then SIGTERMs the process group, and after `TERM_WAIT_S` (1 s) SIGKILLs the group and its descendants; a worker that has not said `hello` yet is not told `cancel` and goes straight to SIGTERM (repl_benchmark `_stop` pattern, `capped_process.descendants`). | Cancels its turn task: the partial reply is kept, the session saved, tools closed (today's cancel path). |
 | pause, resume | `pause_tree` sets `Worker.paused`, and a setter sends `pause`. When `status.held` arrives, the hub lends the worker's slot until resumed. | Holds at its next boundary and reports `held`. |
 | resume of interrupted workers | `task_records.adopt` and `_restart` unchanged; they read chat records written by the worker (`record_session_start` with `job_id`). | |
 | Esc/^C in a window, `/window kill` | `SubagentWindow.cancel` cancels the hub task, which follows the kill path. | |
@@ -233,9 +233,15 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
 - Tests:
   - `tests/test_worker_wire.py`: partial lines, oversized line refused, unknown type ignored.
   - `tests/test_worker_hub.py`: a wrong token is refused; `cancel` makes a worker exit within grace; a worker that ignores cancel is SIGKILLed together with a grandchild `sleep`; the socket path falls back when it is too long.
+- As built:
+  - **Payload**: `{**child_run.payload(...), "mode", "cfg": config_wire.encode(cfg), "hub": {socket, token}, ...}`; `Hub.spawn` adds `hub`, the caller the rest. `cfg` sits beside the mode's own fields rather than inside `plan`, because every mode (`task`, `turn`, `compact`) runs on one. The worker does not re-layer it with `Child.layered`: that re-projects the turn settings from `settings` and would undo a task call's effort. It only binds `fset` to `cfg.settings` and enters the jail (`Child.enter_jail`, adopting under `share_tmp`).
+  - **Modes**: `worker_main.MODES` is empty here; S4 adds `task`, S5 `turn` and `compact`. A payload naming a mode the worker lacks gets the failure `ERROR the worker process has no mode 'task' (it has: none yet)`. The fake entry adds a test-only `model` mode, one scripted model call, so the hub tests run real processes.
+  - **Results**: `Hub.run(payload, cwd=, log=)` returns the text or a `WorkerFailure`, the same as `_run_one_task_async`. A worker that exits without a result gives `ERROR worker process <pid> exited with code N before its result; see <worker.log>`. A worker that cannot take its payload up still connects and sends its failure (`ERROR the worker process could not start: …`). A cancelled `Hub.run` stops its worker before it re-raises.
+  - **Hub loss**: until S7 adds `SUBAGENT_RECONNECT_WAIT`, a worker whose hub goes away cancels its mode at once and exits 3.
+  - **Stale socket**: a hub killed with SIGKILL leaves its socket file; the next hub on that path unlinks it before it binds.
 
 **S4. Process-backed depth-1 workers, no windows yet.** Needs S1 and S3.
-- Files: `worker_main.RemoteParent`; hub handlers (`started`, `status`, `record`, `usage` with the single-writer charge rule, `boundary`, `last_read`, `waited_on`/`unread`/`notes`, `lend`/`take_back`, `hook`, `ended`, `result`, `observing`/`observed`); `task_jobs.Worker`: a `paused` setter that notifies, `RemoteContext`; `js/repl.py`: install `SubagentAssembly(worker=hub.run_worker)` on `STOCK_CONTEXT` when the new `SUBAGENT_PROCESS` is on (register it in `js/settings.py` and `defaults/settings.json`, default off); `observer.py`: hub-side count API. Until S6, a process worker's registry drops fan-out (`_without_fan_out`).
+- Files: `worker_main.RemoteParent`; hub handlers (`started`, `status`, `record`, `usage` with the single-writer charge rule, `boundary`, `last_read`, `waited_on`/`unread`/`notes`, `lend`/`take_back`, `hook`, `ended`, `observing`/`observed`; `result` is S3's); `task_jobs.Worker`: a `paused` setter that notifies, `RemoteContext`; `js/repl.py`: install `SubagentAssembly(worker=hub.run_worker)` on `STOCK_CONTEXT` when the new `SUBAGENT_PROCESS` is on (register it in `js/settings.py` and `defaults/settings.json`, default off); `observer.py`: hub-side count API. Until S6, a process worker's registry drops fan-out (`_without_fan_out`).
 - Tests: new `tests/test_worker_process.py`, REPL driver plus fake entry:
   - a background run delivers its result note and, with SUBAGENT_WAKE, a wake turn;
   - list and poll texts equal the in-process run of the same script;
