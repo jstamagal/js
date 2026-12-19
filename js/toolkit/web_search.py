@@ -738,6 +738,10 @@ def browse(
     try:
         if shot_path is not None:
             context.snapshot(shot_path)
+            # Drop any file already at the path: the snapshot keeps its
+            # bytes for undo, and success is then `shot_path.exists()`,
+            # which a stale file would otherwise answer for obscura.
+            shot_path.unlink(missing_ok=True)
         result = run_capped(
             argv,
             timeout=process_timeout,
