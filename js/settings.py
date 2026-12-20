@@ -192,6 +192,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SUBAGENT_RESULT_SHARE", "bool"),
     SettingSpec("SUBAGENT_WAKE", "bool"),
     SettingSpec("SUBAGENT_BOARD_LIVE", "bool"),
+    SettingSpec("HERDR_REPORT", "bool"),
     SettingSpec("BROWSER_FALLBACK_FILE", "str"),
     SettingSpec("TERMINAL_ENVIRONMENT_INHERIT", "bool"),
     SettingSpec("TERMINAL_SHELL_PROGRAM", "str"),

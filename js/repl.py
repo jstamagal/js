@@ -47,6 +47,7 @@ from . import (
     events,
     exline,
     fset,
+    herdr,
     jsrc_line,
     keys as keys_mod,
     login_defaults,
@@ -139,6 +140,18 @@ def resume_command(cfg: Config, state: ReplState, *, explicit_endpoint: bool = F
                                  *command_line.isolate_argv(),
                                  ("--session", session_store.session_hint_arg(cfg)))]
     return shlex.join(["js", *resume])
+
+
+def herdr_tokens(cfg: Config, state: ReplState) -> dict[str, str | None]:
+    """What a Herdr agent row can show of this run as `$model` and `$agent`."""
+    return {"model": state.model if isinstance(state.model, str) else None, "agent": cfg.agent_id}
+
+
+def herdr_chat(cfg: Config) -> tuple[str, str] | None:
+    """This run's chat as Herdr records an agent session: (name, session file)."""
+    if cfg.session_file == Path(os.devnull):
+        return None
+    return cfg.session_file.parent.name, str(cfg.session_file)
 
 
 def print_exit_summary(cfg: Config, state: ReplState, *, explicit_endpoint: bool = False) -> None:
@@ -1477,6 +1490,9 @@ class Repl:
                     if self.banner:
                         print(self.banner)
                     model_client.load_sdk_in_background(cfg.provider_id, cfg.provider_base_url)
+                    herdr.attach(state.events, tokens=lambda: herdr_tokens(cfg, state),
+                                 chat=lambda: herdr_chat(cfg),
+                                 resume=lambda: resume_command(cfg, state, explicit_endpoint=state.explicit_endpoint))
                     repl_state.emit_session_event(state, telemetry, cfg, "session_start")
                     _show_resume(state, telemetry, screen.ScreenLive(loop, scrollback, app).width())
                     asked.started()

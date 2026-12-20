@@ -30,6 +30,7 @@ from . import (
     display as display_mod,
     events,
     headless,
+    herdr,
     jail,
     login_defaults,
     loop_controller,
@@ -457,6 +458,8 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     previous_sigterm = None
     with contextlib.suppress(ValueError):  # not the main thread: no signal hook
         previous_sigterm = signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
+    # A one-shot holds its Herdr pane while it runs; it has no chat to reopen there.
+    herdr.attach(state.events, tokens=lambda: {"model": cfg.model, "agent": cfg.agent_id})
     repl_state.emit_session_event(state, telemetry, cfg, "session_start")
     opened["end"] = lambda: repl_state.emit_session_event(state, telemetry, cfg, "session_end")
     # A --cap that runs out stops the turns as ^C does; once they end it stops nothing.

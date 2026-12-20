@@ -130,7 +130,9 @@ class EventHooks:
     Handlers are raw command text. A caller can install a dispatcher to interpret
     that text; emit catches dispatcher failures and records them on the returned
     emission so handler errors never abort the runtime event source. ``admit``
-    returns why a hook may not join the table, or None when it may.
+    returns why a hook may not join the table, or None when it may. Observers
+    (`observe`) are js's own listeners: each sees every event emitted, with or
+    without hooks, before the hooks run.
     """
 
     def __init__(self, dispatcher: EventHandlerDispatcher | None = None,
@@ -139,6 +141,18 @@ class EventHooks:
         self._dispatcher = dispatcher
         self._admit = admit
         self._dispatch_depth: ContextVar[int] = ContextVar("js_event_dispatch_depth", default=0)
+        self._observers: list[Callable[[str, dict], None]] = []
+
+    def observe(self, observer: Callable[[str, dict], None]) -> Callable[[], None]:
+        """Call ``observer(event, payload)`` on every emit until the returned
+        callable is called. An observer that raises is ignored."""
+        self._observers.append(observer)
+
+        def stop() -> None:
+            if observer in self._observers:
+                self._observers.remove(observer)
+
+        return stop
 
     def set_dispatcher(self, dispatcher: EventHandlerDispatcher | None) -> None:
         self._dispatcher = dispatcher
@@ -168,6 +182,11 @@ class EventHooks:
         name = normalize_event_name(event)
         if name is None:
             raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
+        for observer in tuple(self._observers):
+            try:
+                observer(name, payload)
+            except Exception:  # noqa: BLE001 - an observer never stops the event source
+                pass
         hooks = self.handlers_for(name)
         emission = EventEmission(event=name, payload=dict(payload), hooks=hooks)
         if self._dispatcher is None or not hooks:

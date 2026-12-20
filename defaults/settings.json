@@ -873,6 +873,11 @@
       "_DOTENV_WALK_UP": "on: .env files are read from the start directory and every parent; off: the start directory only.",
       "DOTENV_WALK_UP": true
     },
+    "herdr": {
+      "_comment": "The terminal workspace js runs in.",
+      "_HERDR_REPORT": "on: in a Herdr pane (HERDR_ENV=1), the REPL and js -p report to Herdr: the agent js, working while the main agent's turn runs and idle between turns, the command that reopens the chat (so a Herdr restart brings the chat back in its pane), $model and $agent tokens for its sidebar rows, and the pane released when js exits. A js started from inside a reporting js stays silent. off: nothing is sent to Herdr.",
+      "HERDR_REPORT": true
+    },
     "jobs": {
       "_comment": "`js bump-deps` and `js --bench`.",
       "_BUMP_DEPS_THREADS_FILE": "The file `js bump-deps`, the monthly job of `js schedule bump-deps`, appends one dated line to when a dependency bump fails: what failed and the package it fails with. ~ is the home directory.",

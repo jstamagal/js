@@ -1,0 +1,18 @@
+id = "js.launcher"
+name = "js"
+version = "0.1.0"
+min_herdr_version = "0.9.2"
+description = "Open js, the terminal LLM harness, in a new Herdr pane beside the focused one"
+platforms = ["linux", "macos"]
+
+[[actions]]
+id = "new"
+title = "js: new chat beside this pane"
+contexts = ["pane", "workspace"]
+command = ["python3", "launch.py", "new"]
+
+[[actions]]
+id = "pick"
+title = "js: pick a chat to resume beside this pane"
+contexts = ["pane", "workspace"]
+command = ["python3", "launch.py", "pick"]
