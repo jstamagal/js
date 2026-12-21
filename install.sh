@@ -80,10 +80,10 @@ libc=gnu
 if ls /lib/ld-musl-* >/dev/null 2>&1 || { have ldd && ldd --version 2>&1 | grep -qi musl; }; then libc=musl; fi
 say "linux/$arch, $libc libc; js in $JS_DIR"
 
-fetch() { # fetch URL FILE
-    if have curl; then curl -fsSL --retry 3 -o "$2" "$1"
-    elif have wget; then wget -q -O "$2" "$1"
-    else die "need curl or wget to download $1"; fi
+fetch() { # fetch URL FILE: curl, else wget (a box's curl can be broken)
+    have curl || have wget || die "need curl or wget to download $1"
+    if have curl && curl -fsSL --retry 3 -o "$2" "$1" 2>/dev/null; then return 0; fi
+    have wget && wget -q -O "$2" "$1"
 }
 
 # ── 1. the package manager: git, cc, bash, tar ──────────────────────────────

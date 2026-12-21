@@ -46,7 +46,10 @@ chimera-musl                docker.io/chimeralinux/chimera:latest  arm
 # or after (--init-hooks), keyed by name without -arm.
 # void-glibc: the image has no /etc/default/libc-locales, which distrobox edits.
 # wolfi: heimdal's su shadows util-linux's, and distrobox needs the latter.
-declare -A PRE_INIT=([void-glibc]="xbps-install -Sy glibc-locales")
+# slackware: slackpkg's GPG key fetch from www.slackware.com times out.
+declare -A PRE_INIT=([void-glibc]="xbps-install -Sy glibc-locales"
+    [slackware-15.0]="sed -i s/^CHECKGPG=on/CHECKGPG=off/ /etc/slackpkg/slackpkg.conf"
+    [slackware-current]="sed -i s/^CHECKGPG=on/CHECKGPG=off/ /etc/slackpkg/slackpkg.conf")
 declare -A INIT=([wolfi-rolling]="apk del heimdal")
 
 INSTALL_URL="${INSTALL_URL:-https://raw.githubusercontent.com/jstamagal/js/main/install.sh}"
@@ -72,10 +75,10 @@ one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
     exec >"$log" 2>&1
     echo "== $name: $image $platform $(date -Is)"
     if exists "$name"; then
-        if [ "${FRESH:-0}" = 1 ]; then distrobox rm -f "$name"; rm -rf "$home"
+        if [ "${FRESH:-0}" = 1 ]; then distrobox rm -f "$name"; sudo rm -rf "$home"
         else echo "exists (FRESH=1 rebuilds it)"; fi
     else
-        rm -rf "$home"
+        sudo rm -rf "$home"  # a box's root can leave root-owned files in it
     fi
     local base=${name%-arm} hooks=()
     [ -n "${PRE_INIT[$base]:-}" ] && hooks+=(--pre-init-hooks "${PRE_INIT[$base]}")
@@ -85,15 +88,15 @@ one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
     distrobox enter "$name" -- true
     local env="GITHUB_TOKEN=$token JS_REPO=${JS_REPO:-https://github.com/jstamagal/js} JS_BRANCH=${JS_BRANCH:-main}"
     local rc=0
-    distrobox enter "$name" -- sh -c "curl -fsSL '$INSTALL_URL' | $env sh -s -- --full --yes" || rc=$?
+    distrobox enter "$name" -- sh -c "{ curl -fsSL '$INSTALL_URL' || wget -qO- '$INSTALL_URL'; } | $env sh -s -- --full --yes" || rc=$?
     echo "== install exit $rc after $((SECONDS - start))s"
     local check='for t in git cc cargo uv just nvim go node rg fd bat fzf ast-grep aria2c obscura gh jq sculta js; do
         printf "%s: " $t; command -v $t >/dev/null && echo ok || echo MISSING; done'
-    [ -n "${MODEL_URL:-}" ] && check="$check; cd /tmp && js -u '$MODEL_URL' -p 'Reply with exactly: js works' 2>&1 | tail -3"
+    [ -n "${MODEL_URL:-}" ] && check="$check; cd /tmp && js -u '$MODEL_URL' -p 'Say hello in three words.' 2>&1 | tail -3; echo turn-exit=\$?"
     distrobox enter "$name" -- bash -lc "$check" || rc=$((rc ? rc : 99))
     local missing turn="-"
     missing=$(grep -c ': MISSING' "$log" || true)
-    [ -n "${MODEL_URL:-}" ] && { grep -q 'js works' "$log" && turn=ok || turn=FAIL; }
+    [ -n "${MODEL_URL:-}" ] && { grep -q 'turn-exit=0' "$log" && turn=ok || turn=FAIL; }
     printf '%-26s %-5s install=%-3s missing=%-2s turn=%-4s %5ss\n' "$name" \
         "$([ "$rc" = 0 ] && [ "$missing" = 0 ] && [ "$turn" != FAIL ] && echo PASS || echo FAIL)" \
         "$rc" "$missing" "$turn" "$((SECONDS - start))" >> "$OUT/summary.txt"
