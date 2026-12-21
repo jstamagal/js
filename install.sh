@@ -89,11 +89,15 @@ fetch() { # fetch URL FILE: curl, else wget (a box's curl can be broken)
 # ── 1. the package manager: git, cc, bash, tar, headers ─────────────────────
 # sbin is where root's tools live (slackpkg, xbps-install on some images).
 PATH="$PATH:/usr/sbin:/sbin"
-have_cc() { have cc || have gcc || have clang; }
+# A compiler or ar that is there but cannot run (a missing library) counts as
+# missing. The Zig stand-ins this script made earlier do not count.
+works() { "$@" >/dev/null 2>&1; }
+sys_path="$(printf %s "$PATH" | tr ':' '\n' | grep -vx "$BIN" | paste -sd: -)"
+have_cc() { PATH="$sys_path" sh -c 'cc --version || gcc --version || clang --version' >/dev/null 2>&1; }
 need=""
 have git || need="$need git"
 have_cc || need="$need cc"
-have ar || need="$need ar"
+PATH="$sys_path" works ar --version || need="$need ar"
 have bash || need="$need bash"
 have tar || need="$need tar"
 # js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
@@ -125,7 +129,7 @@ pkgs() { # the packages that give what $need names, for $pm
             cc:apt) out="$out clang libc6-dev" ;;
             cc:dnf | cc:zypper) out="$out clang glibc-devel" ;;
             cc:xbps) out="$out clang $([ "$libc" = musl ] && echo musl-devel || echo glibc-devel)" ;;
-            cc:apk) out="$out $(if [ "$chimera" = 1 ]; then echo base-devel; elif [ "$libc" = gnu ]; then echo clang glibc-dev; else echo clang musl-dev; fi)" ;;
+            cc:apk) out="$out $(if [ "$chimera" = 1 ]; then echo base-devel cmd:cc; elif [ "$libc" = gnu ]; then echo clang glibc-dev; else echo clang musl-dev; fi)" ;;
             # slackpkg resolves no dependencies: gcc's own, named.
             cc:slackpkg) out="$out gcc gcc-g++ binutils flex libmpc mpfr gmp isl zstd" ;;
             ar:emerge) out="$out sys-devel/binutils" ;;
@@ -359,7 +363,12 @@ fi
 # cc: the system's, else Zig's clang. cargo wants one program named cc, and Rust
 # passes --target=x86_64-unknown-linux-gnu where Zig wants x86_64-linux-gnu, so
 # each wrapper rewrites the triple.
-if ! have_cc; then
+if have_cc; then
+    # A system compiler now: the Zig stand-ins from an earlier rootless run go.
+    for t in cc c++ ar ranlib; do
+        if grep -qs "js install.sh: Zig's" "$BIN/$t"; then rm -f "$BIN/$t"; fi
+    done
+else
     say "cc: Zig's clang through uv (no root)"
     UV_TOOL_BIN_DIR="$BIN" uv tool install --quiet ziglang >/dev/null
     for t in cc c++ ar ranlib; do
