@@ -532,7 +532,7 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
         if key is None:
             # The openai wire still sends some token; a local endpoint ignores it.
             key = config.run_settings()["LOCAL_API_KEY_PLACEHOLDER"]
-            out.say(msgs.LOGIN_PLACEHOLDER_KEY, key=key)
+            out.warn(msgs.LOGIN_PLACEHOLDER_KEY, key=key)
 
     headers = _headers(args.headers, existing.provider_headers if existing is not None else {})
     login = logins.Login(
