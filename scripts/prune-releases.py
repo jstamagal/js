@@ -1,7 +1,7 @@
 """Retire old releases after switching current, under the install lock."""
 
 import os
-import subprocess
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,4 +19,4 @@ for proc in Path('/proc').glob('[0-9]*'):
             continue
         unused = {path for path in unused if os.fsencode(path) not in data}
 for path in unused:
-    subprocess.run(['trash-put', path], check=True)
+    shutil.rmtree(path)

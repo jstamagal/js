@@ -112,8 +112,7 @@ def setting_help() -> dict[str, str]:
 
 # Every setting. `/set` lists them in the order of `defaults/settings.json` (`in_layout_order`).
 REGISTRY: tuple[SettingSpec, ...] = (
-    SettingSpec("REMOVE_TRASH", "bool"),
-    SettingSpec("TRASH_BYTES_MAX", "int"),
+    SettingSpec("UNDO_SNAPSHOT_BYTES_MAX", "int"),
     SettingSpec("TOOL_ARGUMENT_STRICT", "bool"),
     SettingSpec("JAIL_CLEAN_PRIVATE_DIRS", "bool"),
     SettingSpec("JAIL_HIDE_NETWORK_FILESYSTEMS", "bool"),

@@ -46,7 +46,7 @@ def test_turn_persists_undo_in_the_chat_directory(tmp_path, monkeypatch):
     original = b"keep this in undo\n"
     target.write_bytes(original)
     replies = iter([
-        _result(("remove-note", "remove", '{"path":"note.txt","permanent":true}')),
+        _result(("remove-note", "remove", '{"path":"note.txt"}')),
         _result(text="done"),
     ])
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: next(replies))
@@ -81,7 +81,7 @@ def test_removed_tree_preserves_links_and_modes(tmp_path, restart):
     for name, destination in links.items():
         (tree / name).symlink_to(destination)
     context = _persistent_context(tmp_path, "metadata")
-    assert fs.remove(str(tree), permanent=True, context=context).startswith("removed")
+    assert fs.remove(str(tree), context=context).startswith("removed")
     if restart:
         context = _persistent_context(tmp_path, "metadata")
     assert fs.undo(str(tree), context=context).startswith("restored directory")
@@ -100,7 +100,7 @@ def test_removed_file_preserves_mode(tmp_path, restart, mode):
     target.write_bytes(b"private")
     target.chmod(mode)
     context = _persistent_context(tmp_path, "mode")
-    assert fs.remove(str(target), permanent=True, context=context).startswith("removed")
+    assert fs.remove(str(target), context=context).startswith("removed")
     if restart:
         context = _persistent_context(tmp_path, "mode")
     assert fs.undo(str(target), context=context).startswith("restored")
@@ -117,7 +117,7 @@ def test_mode_restore_failure_retains_persisted_snapshot(tmp_path, monkeypatch, 
     secret.write_bytes(b"private")
     secret.chmod(0o600)
     context = _persistent_context(tmp_path, "chmod-retry")
-    fs.remove(str(target), permanent=True, context=context)
+    fs.remove(str(target), context=context)
 
     def fail(*args, **kwargs):
         raise PermissionError("injected chmod failure")
@@ -203,7 +203,7 @@ def test_failed_undo_retains_snapshot_for_retry(tmp_path, monkeypatch, restart, 
     if kind == "missing":
         assert fs.write(file_path=str(target), content="changed", context=context).startswith("wrote")
     else:
-        assert fs.remove(str(target), permanent=True, context=context).startswith("removed")
+        assert fs.remove(str(target), context=context).startswith("removed")
         if kind == "directory":
             target.mkdir()
             (target / "child").write_text("changed")

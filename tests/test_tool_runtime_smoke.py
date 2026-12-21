@@ -427,7 +427,7 @@ def test_remove_directory_snapshot_can_be_restored_by_undo(tmp_path):
     (root / "top.txt").write_text("top\n", encoding="utf-8")
     (nested / "child.txt").write_text("child\n", encoding="utf-8")
 
-    remove_result = fs.remove("tree", permanent=True, context=context)
+    remove_result = fs.remove("tree", context=context)
     undo_result = fs.undo("tree", context=context)
 
     assert remove_result == f"removed {root}"
@@ -436,43 +436,34 @@ def test_remove_directory_snapshot_can_be_restored_by_undo(tmp_path):
     assert (nested / "child.txt").read_text(encoding="utf-8") == "child\n"
 
 
-def test_remove_small_file_uses_trash_by_default(tmp_path, monkeypatch):
+def test_remove_small_file_deletes_it_and_keeps_a_snapshot(tmp_path):
     context = ToolContext(cwd=tmp_path)
     target = tmp_path / "small.txt"
     target.write_text("small\n", encoding="utf-8")
-    calls = []
-
-    def fake_run(command, context, timeout):
-        calls.append(command)
-        target.unlink()
-        return 0, "", ""
-
-    monkeypatch.setattr(fs, "_trash_command", lambda: "/usr/bin/trash")
-    monkeypatch.setattr(fs, "run", fake_run)
 
     result = fs.remove("small.txt", context=context)
 
-    assert result == f"trashed {target}"
-    assert calls == [["/usr/bin/trash", str(target)]]
+    assert result == f"removed {target}"
     assert not target.exists()
+    assert context.undo.count(target) == 1
+    assert fs.undo("small.txt", context=context).startswith("restored")
+    assert target.read_text(encoding="utf-8") == "small\n"
 
 
-def test_remove_chonker_requires_confirmed_permanent_delete(tmp_path, monkeypatch):
+def test_remove_chonker_deletes_without_a_snapshot(tmp_path, monkeypatch):
     context = ToolContext(cwd=tmp_path)
     target = tmp_path / "big.log"
     target.write_text("not actually big\n", encoding="utf-8")
 
-    maximum = settings.default_value("TRASH_BYTES_MAX")
+    maximum = settings.default_value("UNDO_SNAPSHOT_BYTES_MAX")
     monkeypatch.setattr(fs, "_path_size_no_follow", lambda path, *, cap: maximum + 1)
 
     result = fs.remove("big.log", context=context)
 
-    assert result == (
-        f"ERROR: target is over the 512 MiB trash limit ({maximum + 1} bytes); "
-        "confirm with the operator and pass permanent=true to delete directly."
-    )
-    assert target.exists()
-    assert not context.undo.count(target)
+    assert result == f"removed {target} (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)"
+    assert not target.exists()
+    assert fs.undo("big.log", context=context).startswith("ERROR: discarded unusable snapshot")
+    assert not target.exists()
 
 
 def test_remove_symlink_does_not_follow_target_and_undo_restores_link(tmp_path):
@@ -484,7 +475,7 @@ def test_remove_symlink_does_not_follow_target_and_undo_restores_link(tmp_path):
     link = tmp_path / "link"
     link.symlink_to(outside, target_is_directory=True)
 
-    remove_result = fs.remove("link", permanent=True, context=context)
+    remove_result = fs.remove("link", context=context)
     undo_result = fs.undo("link", context=context)
 
     assert remove_result == f"removed {link}"
@@ -1276,7 +1267,7 @@ def test_undo_restores_removed_file_through_symlinked_parent(tmp_path):
     (tmp_path / "lnk").symlink_to(real)
     context = ToolContext(cwd=tmp_path)
 
-    remove_result = fs.remove("lnk/f.txt", permanent=True, context=context)
+    remove_result = fs.remove("lnk/f.txt", context=context)
     assert remove_result.startswith("removed")
     assert not (real / "f.txt").exists()
 
@@ -1453,19 +1444,24 @@ def test_tool_error_tracker_uses_registered_limit():
     assert tracker.steer_due() == [("read", 1)]
 
 
-def test_remove_uses_the_configured_trash_size_limit(tmp_path, monkeypatch):
+def test_remove_uses_the_configured_undo_snapshot_cap(tmp_path):
     from js import turn_settings
     from js.config import InvocationSources, from_env
 
-    cfg = from_env(sources=InvocationSources(extras=("TRASH_BYTES_MAX=4",)))
+    cfg = from_env(sources=InvocationSources(extras=("UNDO_SNAPSHOT_BYTES_MAX=4",)))
     context = ToolContext(cwd=tmp_path)
     turn_settings.install(context, cfg)
-    target = tmp_path / "small.txt"
-    target.write_bytes(b"too large")
-    monkeypatch.setattr(fs, "_trash_target", lambda target, context: target.unlink())
+    small = tmp_path / "small.txt"
+    small.write_bytes(b"1234")
+    large = tmp_path / "large.txt"
+    large.write_bytes(b"too large")
 
-    result = fs.remove("small.txt", context=context)
+    assert fs.remove("small.txt", context=context) == f"removed {small}"
+    assert fs.remove("large.txt", context=context) == (
+        f"removed {large} (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)")
+    assert not small.exists() and not large.exists()
 
-    assert result.startswith("ERROR")
-    assert target.read_bytes() == b"too large"
-    assert not context.undo.count(target)
+    assert fs.undo("small.txt", context=context).startswith("restored")
+    assert small.read_bytes() == b"1234"
+    assert fs.undo("large.txt", context=context).startswith("ERROR")
+    assert not large.exists()
