@@ -91,13 +91,15 @@ fetch() { # fetch URL FILE: curl, else wget (a box's curl can be broken)
 PATH="$PATH:/usr/sbin:/sbin"
 # A compiler or ar that is there but cannot run (a missing library) counts as
 # missing. The Zig stand-ins this script made earlier do not count.
-works() { "$@" >/dev/null 2>&1; }
+# (Each check runs in its own sh: `PATH=x some_function` would keep PATH=x
+# after the call in bash's sh mode.)
 sys_path="$(printf %s "$PATH" | tr ':' '\n' | grep -vx "$BIN" | paste -sd: -)"
-have_cc() { PATH="$sys_path" sh -c 'cc --version || gcc --version || clang --version' >/dev/null 2>&1; }
+sys_works() { PATH="$sys_path" sh -c "$1" >/dev/null 2>&1; }
+have_cc() { sys_works 'cc --version || gcc --version || clang --version'; }
 need=""
 have git || need="$need git"
 have_cc || need="$need cc"
-PATH="$sys_path" works ar --version || need="$need ar"
+sys_works 'ar --version' || need="$need ar"
 have bash || need="$need bash"
 have tar || need="$need tar"
 # js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
@@ -376,7 +378,11 @@ else
 #!/bin/sh
 # js install.sh: Zig's $t, with Rust target triples rewritten for Zig.
 for a; do shift
-    case "\$a" in --target=*-unknown-linux-*) a="--target=\$(printf %s "\${a#--target=}" | sed 's/-unknown-/-/')" ;; esac
+    case "\$a" in
+        --target=*-unknown-linux-*) a="--target=\$(printf %s "\${a#--target=}" | sed 's/-unknown-/-/')" ;;
+        # Rust's aarch64 erratum flag, which Zig's linker does not take.
+        -Wl,--fix-cortex-a53-843419) continue ;;
+    esac
     set -- "\$@" "\$a"
 done
 exec python-zig $t "\$@"
