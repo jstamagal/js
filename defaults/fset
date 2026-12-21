@@ -259,7 +259,6 @@ fset LOGIN_NOT_SAVED %C04%G%C Login not saved: $0-
 fset LOGIN_NO_CACHED_MODELS %C04%G%C No cached models for $0-
 fset LOGOUT_FAILED %C04%G%C Logout failed: $0-
 fset NOT_LOGGED_IN %C04%G%C Not logged in to $0-
-fset TOOL_INSTALL_FAILED %C04%G%C Tool install failed: $0-
 fset EX_UNKNOWN %C04%G%C Not an editor command, js command or program: $0-
 fset EX_FAILED %C04%G%C :$0: $1-
 fset TOOLSTATS_NO_SESSION %C04%G%C toolstats: no session found.

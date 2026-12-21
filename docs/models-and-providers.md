@@ -606,10 +606,10 @@ The `shell` tool runs commands with the `SHELL_PROGRAM` setting (default
 
 Current behavior:
 
-- `fs_search` invokes the pinned `tools/bin/rg` installed by `just install`,
-  falling back to PATH only when the managed binary is absent.
-- `browse` likewise prefers the verified manual `tools/bin/obscura` copy.
-- Byte transfers from `fetch` and the pinned tool installer resolve the system
-  `aria2c` through the same managed-path-then-PATH resolver. Ordinary API calls
+- `fs_search` invokes `tools/bin/rg`, which `install.sh` installs, falling
+  back to PATH only when that binary is absent.
+- `browse` likewise prefers `tools/bin/obscura`.
+- Byte transfers from `fetch` resolve `aria2c` through the same
+  managed-path-then-PATH resolver. Ordinary API calls
   and rendered browsing do not spawn it.
 - `shell` can run `rg`, `fzf`, `bat`, or anything else on PATH when installed.

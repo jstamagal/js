@@ -504,18 +504,16 @@
       "INLINE_CODE_TIMEOUT": 300
     },
     "binaries": {
-      "_comment": "The programs js installs for its tools.",
-      "_TOOL_BINARY_PATH_FALLBACK": "on: a tool binary js has not installed is looked for on PATH.",
+      "_comment": "The programs js's tools run, which install.sh puts in tools/bin, and the aria2 downloads fetch makes.",
+      "_TOOL_BINARY_PATH_FALLBACK": "on: a tool binary missing from tools/bin is looked for on PATH.",
       "TOOL_BINARY_PATH_FALLBACK": true,
-      "_TOOL_INSTALLER_USER_AGENT": "User-Agent of tool installer requests.",
-      "TOOL_INSTALLER_USER_AGENT": "js-tool-installer/0.1",
-      "_DOWNLOAD_RETRY_WAIT": "aria2 --retry-wait for tool downloads, in seconds.",
+      "_DOWNLOAD_RETRY_WAIT": "aria2 --retry-wait for fetch downloads, in seconds.",
       "DOWNLOAD_RETRY_WAIT": 1,
-      "_DOWNLOAD_RETRIES_MAX": "aria2 --max-tries for tool downloads.",
+      "_DOWNLOAD_RETRIES_MAX": "aria2 --max-tries for fetch downloads.",
       "DOWNLOAD_RETRIES_MAX": 5,
-      "_DOWNLOAD_CONNECTIONS_MAX": "aria2 --max-connection-per-server for tool downloads.",
+      "_DOWNLOAD_CONNECTIONS_MAX": "aria2 --max-connection-per-server for fetch downloads.",
       "DOWNLOAD_CONNECTIONS_MAX": 8,
-      "_DOWNLOAD_SPLITS_MAX": "aria2 --split for tool downloads.",
+      "_DOWNLOAD_SPLITS_MAX": "aria2 --split for fetch downloads.",
       "DOWNLOAD_SPLITS_MAX": 8
     }
   },

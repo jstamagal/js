@@ -11,9 +11,10 @@ From the checkout:
 just install
 ```
 
-It puts `js`, `wiki` and `jswarm` on PATH in `~/.local/bin`, fetches js's pinned CLI
-binaries into `tools/bin` and the Chromium build `browser_probe` drives, and
-then asks for what is missing: each key js uses that is set neither in the
+It puts `js`, `wiki` and `jswarm` on PATH in `~/.local/bin`, makes sure `tools/bin` holds
+js's CLI tools (`install.sh` installs their latest releases through eget;
+`install.sh --update` refreshes them), downloads the Chromium build
+`browser_probe` drives, and then asks for what is missing: each key js uses that is set neither in the
 environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
 `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to
 `~/.js/etc/auth/.env` at mode 600, Enter skips), and a default model when the configured
@@ -1695,7 +1696,7 @@ there (ROCm, nix, pnpm), with js's managed `tools/bin` still first.
 given. A pipeline exits with its last stage, as in a terminal.
 
 The Python harness does not itself require `fzf` or `bat`. `fs_search` invokes the
-pinned `tools/bin/rg` installed by `just install`, falling back to `rg` on PATH
+`tools/bin/rg` installed by `install.sh`, falling back to `rg` on PATH
 when that binary is missing and `TOOL_BINARY_PATH_FALLBACK` is on (the default),
 and reports a plain ERROR when neither is present. Agents can still call `rg`, `fzf`, or `bat` through `shell` when those
 programs are installed and useful.

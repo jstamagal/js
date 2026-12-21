@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-import hashlib
-import io
-import random
 import re
-import tarfile
 import threading
 import time
 from collections.abc import Iterator
@@ -111,14 +107,12 @@ class _TransferHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _payload(self) -> bytes:
-        if self.path in self.state.payloads:
-            return self.state.payloads[self.path]
         return _TEXT_PAYLOAD if self.path == "/text" else _PAYLOAD
 
 
 @pytest.fixture(scope="module")
 def transfer_server() -> Iterator[tuple[str, SimpleNamespace]]:
-    state = SimpleNamespace(requests=[], headers=[], bytes_sent=0, slow=True, lock=threading.Lock(), payloads={})
+    state = SimpleNamespace(requests=[], headers=[], bytes_sent=0, slow=True, lock=threading.Lock())
     server = _TransferServer(("127.0.0.1", 0), _TransferHandler)
     server.state = state  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -209,33 +203,6 @@ def test_unsaved_large_text_uses_aria2_and_keeps_spill_contract(
     assert pointer is not None
     assert Path(pointer.group(1)).read_bytes() == _TEXT_PAYLOAD
     assert len(_ranges(state, "/text")) >= 2
-
-
-def test_tool_installer_download_uses_segmented_aria2_transfer(
-    transfer_server, tmp_path: Path
-) -> None:
-    base_url, state = transfer_server
-    _clear_server_state(state)
-    # Random bytes do not compress, so the release asset is as large as the
-    # segmented transfer needs.
-    executable = random.Random(0).randbytes(12 * 1024 * 1024)
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode="w:gz") as bundle:
-        member = tarfile.TarInfo("release/tool")
-        member.size = len(executable)
-        bundle.addfile(member, io.BytesIO(executable))
-    state.payloads["/release-asset.tar.gz"] = archive.getvalue()
-    spec = tool_binaries.DownloadTool(
-        name="tool", executable="tool", version="1", asset="release-asset.tar.gz",
-        url=f"{base_url}/release-asset.tar.gz",
-        asset_sha256=hashlib.sha256(archive.getvalue()).hexdigest(),
-        archive_member="release/tool", executable_sha256=hashlib.sha256(executable).hexdigest(),
-    )
-
-    assert tool_binaries.install_download(spec, tools_dir=tmp_path / "tools") == "installed"
-
-    assert (tmp_path / "tools" / "tool").read_bytes() == executable
-    assert len(_ranges(state, "/release-asset.tar.gz")) >= 2
 
 
 def test_interrupted_transfer_resumes_hidden_partial(
@@ -475,10 +442,6 @@ def test_aria2c_is_stopped_when_the_caller_gives_up(
     with pytest.raises(KeyboardInterrupt):
         tool_binaries.download_with_aria2(aria2c, f"{base_url}/slow", tmp_path / "x.bin", timeout_s=30)
     assert started and started[0].poll() is not None
-
-
-def test_aria2c_is_a_known_system_tool() -> None:
-    assert tool_binaries.SYSTEM_TOOLS[tool_binaries.ARIA2_EXECUTABLE] == "1.37.0"
 
 
 def test_missing_aria2_fallback_is_visible_and_preserves_binary_result(

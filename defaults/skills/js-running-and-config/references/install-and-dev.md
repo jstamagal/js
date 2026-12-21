@@ -18,10 +18,12 @@ on PATH. It needs `uv` on PATH (`js launcher: uv not found on PATH`).
 `just install`, in order: refuse a linked worktree; `uv sync --no-dev
 --inexact` with the platform's extras (`kernel vision browser`; musl drops
 browser, Termux drops all); remove an old `uv tool` js; write the launcher;
-link `~/.local/bin/wiki` → `tools/wiki`; fetch pinned binaries into
-`tools/bin` (rg, fd, bat, fzf, obscura, aria2c); install Playwright Chromium;
-add a marked PATH block (`tools/bin`, `~/.local/bin`, `COLORTERM`) to
-`~/.zshrc`/`~/.bashrc`; check `command -v js` is the launcher; then
+link `~/.local/bin/wiki` → `tools/wiki`; run `install.sh --tools` when
+`tools/bin` has no eget yet, which installs the latest releases through eget
+into `~/js/tools/bin` (rg, fd, bat, fzf, ast-grep, aria2c, obscura, uv, just,
+nvim; go and node from `eget sdk`; config in `~/js/tools/eget/eget.toml`) and
+adds one marked line sourcing `~/js/tools/env.sh` to the shell rc files;
+install Playwright Chromium; check `command -v js` is the launcher; then
 `python -m js.install` asks (TTY only) for missing `TYPESAFE_API_KEY`,
 `TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`
 (saved to `<home>/etc/auth/.env`, mode 600) and, when the default `MODEL`
@@ -67,5 +69,5 @@ state; `just test --force` reruns), `test-file FILE`,
 `test-live` (needs provider creds), focused suites `test-cli`,
 `test-runtime`, `test-tools`, `test-subagents`, `test-wiki`,
 `test-memory`, `test-vision`; `install`, `uninstall`, `upgrade`, `lock`,
-`deps-outdated`, `tools-outdated`, `tools-upgrade`, `install-browser`,
-`install-tool-binaries`; benches `swarmbench`, `toolbench*`.
+`deps-outdated`, `tools`, `tools-update` (`install.sh --update`),
+`tools-outdated`, `install-browser`; benches `swarmbench`, `toolbench*`.

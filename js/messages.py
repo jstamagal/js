@@ -1665,12 +1665,6 @@ INSTALL_ASK_PROVIDER = Message("a adds a provider, Enter skips")
 
 # --- Tool binaries -----------------------------------------------------------
 
-TOOL_DIR = Message("Tool directory: {path}")
-TOOL_PRESENT_BREW = Message("Present: {name} from Homebrew at {path}")
-TOOL_PRESENT = Message("Present: {name} {version} at {path}, sha256 {sha}")
-TOOL_DOWNLOAD = Message("Download: {name} {version}, {asset}\n  {url}")
-TOOL_INSTALLED = Message("{state}: {path} (asset sha256 {asset_sha}, executable sha256 {sha})")
-TOOL_INSTALL_FAILED = Message("Tool install failed: {error}")
 URLLIB_FALLBACK = Message(
     "aria2c unavailable. {purpose} falls back to urllib: no segmented transfer, no resume across attempts.")
 
@@ -2738,29 +2732,6 @@ ENDPOINT_ENV_KEY_DIFFERS = "the key in the URL differs from JS_API_KEY"
 ENDPOINT_ENV_PROVIDER_DIFFERS = "wire {wire}+ in the URL is provider {provider!r}, JS_PROVIDER is {env!r}"
 
 ENDPOINT_ENV_NO_MODEL = "no model in the URL and JS_MODEL is unset; write scheme://model@host/path"
-
-TOOL_RELEASE_ARIA_NO_VERIFIED_RELEASE_ASSET_FOR = "aria2: no verified release asset for {system} {machine}"
-
-TOOL_RELEASE_TERMUX_PKG_UNAVAILABLE_RESTORE_PKG_ON_PATH = "Termux: pkg unavailable; restore pkg on PATH and rerun `just install-tool-binaries`"
-
-TOOL_RELEASE_TERMUX_PKG_INSTALL_FAILED_NO_DESKTOP_FALLBACK = "Termux: pkg install failed: {exc}; no desktop fallback"
-
-TOOL_RELEASE_TERMUX_PKG_DID_NOT_PROVIDE_EXECUTABLE_NO = "Termux: pkg did not provide executable {candidate}; no desktop fallback"
-
-TOOL_RELEASE_TERMUX_PACKAGE_EXECUTABLE_RESOLVES_TO_MANAGED_TOOLS = "Termux: package executable {candidate} resolves to managed tools"
-
-
-TOOL_TERMUX_OBSCURA_MISSING = "obscura/obscura-worker: no verified Termux release; install native builds separately"
-
-TOOL_VERIFIED_RELEASE_MISSING = "{name}: no verified release asset for {system} {machine}"
-
-TOOL_RELEASE_GLIBC_REQUIRED = "{name}: {value} requires glibc >= {minimum}; found {value2} {version}; no verified musl asset"
-
-TOOL_OBSCURA_RELEASE_MISSING = "obscura: no verified compatible release for {system} {machine} {libc} {version}; pinned x86_64 Linux asset requires glibc >= 2.35; ARM64 Linux/macOS archives await content verification"
-
-TOOL_ARIA2_HOMEBREW_FAILED = "aria2: Homebrew unavailable or `brew install aria2` failed; install Homebrew (https://brew.sh) and rerun `just install`"
-
-TOOLKIT_INCOMPLETE_PREFIX = "toolkit incomplete:\n"
 
 AGENT_MANIFEST_DUPLICATE_FILE_FOR_EXCHANGE = "duplicate {role} file for exchange {number}: {path}"
 
