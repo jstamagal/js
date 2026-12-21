@@ -246,10 +246,18 @@ if [ -s "$state/sdks" ]; then
     while read -r sdk dir exes; do
         first="${exes%% *}"
         if [ "$update" = 1 ] || ! [ -x "$BIN/$first" ]; then
-            eget sdk install "$sdk@latest" </dev/null >/dev/null 2>&1 || { warn "$sdk: eget sdk install failed"; continue; }
+            # "already exists" is eget saying the newest is the one installed.
+            if ! eget sdk install "$sdk@latest" </dev/null >"$state/sdk.log" 2>&1 &&
+                ! grep -q 'already exists' "$state/sdk.log"; then
+                cat "$state/sdk.log" >&2; warn "$sdk: eget sdk install failed"; continue
+            fi
         fi
         newest="$(ls -dt "$TOOLS/share/sdk/$dir"/*/ 2>/dev/null | head -1)"
+        newest="${newest%/}"
+        [ -n "$newest" ] || continue
         for exe in $exes; do [ -e "$newest/bin/$exe" ] && ln -sfn "$newest/bin/$exe" "$BIN/$exe"; done
+        # Only the linked version is kept.
+        for old in "$TOOLS/share/sdk/$dir"/*; do [ "$old" = "$newest" ] || rm -rf "$old"; done
     done < "$state/sdks"
 fi
 
