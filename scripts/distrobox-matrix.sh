@@ -82,11 +82,13 @@ one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
     else
         sudo rm -rf "$home"  # a box's root can leave root-owned files in it
     fi
-    local base=${name%-arm} hooks=()
+    local base=${name%-arm} hooks=() limits=""
+    # qemu turns one Rust build into every core and ~8 GB: cap it.
+    [ "$platform" = linux/arm64 ] && limits="--cpus 8 --memory 12g"
     [ -n "${PRE_INIT[$base]:-}" ] && hooks+=(--pre-init-hooks "${PRE_INIT[$base]}")
     [ -n "${INIT[$base]:-}" ] && hooks+=(--init-hooks "${INIT[$base]}")
     exists "$name" || distrobox create --yes --unshare-all --private-home "${hooks[@]}" \
-        --image "$image" --name "$name" --additional-flags "--platform $platform"
+        --image "$image" --name "$name" --additional-flags "--platform $platform $limits"
     distrobox enter "$name" -- true
     # The token rides in a mode-600 file in the box's home, never on a command
     # line where ps shows it; the install reads it and it is deleted after.
