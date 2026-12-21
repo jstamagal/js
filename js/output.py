@@ -59,7 +59,7 @@ to draw the exchange whole when it finishes. Every call still reaches the sink.
                    or path, start_byte, end_byte, total_bytes, text for a byte range
     patch          path, before, after, edits, replacements
     write          path, before (None for a new file), after, bytes
-    remove         path, trashed
+    remove         path
     shell          command, handle, running, exit_code, stdout, stderr
 """
 

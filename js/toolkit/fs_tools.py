@@ -98,7 +98,7 @@ def tools(*, result_wrapper=_offering_path_skills) -> tuple[Tool, ...]:
             read_only=True,
             presentation=Presentation(key=("pattern",), fold_noun="search"),
         ),
-        Tool("remove", load_description("remove"), remove, {"path": {"type": "string", "description": load_parameter_description('remove', 'path')}, "permanent": {"type": "boolean", "default": False, "description": load_parameter_description('remove', 'permanent')}}, required=("path",)),
+        Tool("remove", load_description("remove"), remove, {"path": {"type": "string", "description": load_parameter_description('remove', 'path')}}, required=("path",)),
         Tool(
             "patch",
             load_description("patch"),

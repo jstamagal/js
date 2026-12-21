@@ -138,7 +138,7 @@ def test_removing_a_parent_preserves_a_read_only_bind(tmp_path, monkeypatch):
     context = ToolContext(cwd=root)
     context.jail_bind = (str(protected),)
 
-    result = tool("remove", context, path=str(protected.parent), permanent=True)
+    result = tool("remove", context, path=str(protected.parent))
 
     assert key.exists()
     assert key.read_text() == "keep"
@@ -574,10 +574,10 @@ def test_file_tool_results_name_the_jail_tmp_not_the_host_dir(jailed):
         tool("fs_search", jailed, pattern="gamma", path="/tmp", output_mode="content"),
         tool("write", jailed, path=js_tmp_file, content="delta\n"),
         tool("read", jailed, path=js_tmp_file),
-        tool("remove", jailed, path=tmp_file, permanent=True),
+        tool("remove", jailed, path=tmp_file),
         tool("undo", jailed, path=tmp_file),
-        tool("remove", jailed, path=js_tmp_file, permanent=True),
-        tool("remove", jailed, path=js_tmp_file, permanent=True),
+        tool("remove", jailed, path=js_tmp_file),
+        tool("remove", jailed, path=js_tmp_file),
     ]
 
     for result in results:

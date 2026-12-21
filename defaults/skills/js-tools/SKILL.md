@@ -38,7 +38,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 
 | Suite (`Tool.source`) | Tools | Module | Purpose |
 |---|---|---|---|
-| fs | `read` `write` `patch` `remove` `undo` `fs_search` | `toolkit/fs_tools.py`, `fs.py`, `patch.py`, `file_search.py`, `undo.py` | Files: read text/PDF/image/notebook, gated writes, exact-string edits, trash, per-chat undo, ripgrep search |
+| fs | `read` `write` `patch` `remove` `undo` `fs_search` | `toolkit/fs_tools.py`, `fs.py`, `patch.py`, `file_search.py`, `undo.py` | Files: read text/PDF/image/notebook, gated writes, exact-string edits, delete, per-chat undo, ripgrep search |
 | shell | `shell` `fetch` | `toolkit/shell.py`, `toolkit/fetch.py` | Commands with wait-then-handle; HTTP and `file://` with HTML-to-text and streamed `save` |
 | search | `exa_search` `tavily_search` `serper_search` `grok_search` `docs_search` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
 | browser | `browser_probe` | `toolkit/browser.py` | Chromium screenshots, metrics and clicks (Playwright) |

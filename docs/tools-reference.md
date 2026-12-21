@@ -162,22 +162,15 @@ writes once and snapshots once, so one `undo` reverts the whole call.
 
 ### `remove`
 
-Trashes or removes a file or directory.
+Deletes a file, a directory tree, or a symlink (as a symlink, not its target).
 
 Parameters:
 
 - `path`
-- `permanent`: delete directly instead of trashing (default `false`)
 
-By default, sends targets up to the configured `TRASH_BYTES_MAX` to
-`trash`/`trash-put`. Confirm with the operator before setting `permanent=true`
-for a larger target, since that deletion cannot be undone. Permanent deletion
-works without a trash command or trash directory. Removal snapshots targets
-at or below the configured limit for `undo`. Symlinks are removed as symlinks.
-
-With `REMOVE_TRASH off`, every removal is direct, even with `permanent=false`.
-Targets above `TRASH_BYTES_MAX` are deleted without a restorable snapshot.
-Confirm with the operator before removing a target above that limit.
+Before deleting, it snapshots targets at or below `UNDO_SNAPSHOT_BYTES_MAX`
+for `undo`. A larger target is deleted with no snapshot, and the result says
+`undo` cannot restore it.
 
 ### `undo`
 

@@ -104,7 +104,7 @@ install:
         exit 0
     fi
     if [ ! -f "$release/.complete" ]; then
-        if [ -d "$release" ]; then trash-put "$release"; fi
+        if [ -d "$release" ]; then rm -rf -- "$release"; fi
         mkdir "$release"
         git archive "$commit" | tar -x -C "$release"
         (

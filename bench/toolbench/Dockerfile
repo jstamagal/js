@@ -6,7 +6,7 @@ FROM debian:bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git build-essential pkg-config \
-        ripgrep fd-find bat fzf trash-cli jq xz-utils procps less \
+        ripgrep fd-find bat fzf jq xz-utils procps less \
     && apt-get clean \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/bin/batcat /usr/local/bin/bat
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import held, imagefit, jail, settings as _settings, tool_args as _tool_args
 from ..media import IMAGE_RESULT_PREFIX
-from . import file_bytes, notebook, policy
+from . import file_bytes, notebook
 from .core import Output, ToolContext, view as _view
 from .path_hints import no_such_file
 from .reads import require_read
@@ -49,9 +49,7 @@ def _resolve_path_no_follow(context: ToolContext, raw: str | os.PathLike[str], *
     return context.resolve_path(raw, write=write, follow=False)
 
 
-def _path_size_no_follow(path: Path, *, cap: int | None = None) -> int:
-    if cap is None:
-        cap = int(_settings.default_value("TRASH_BYTES_MAX")) + 1
+def _path_size_no_follow(path: Path, *, cap: int) -> int:
     try:
         if path.is_symlink() or path.is_file():
             return path.lstat().st_size
@@ -70,14 +68,6 @@ def _path_size_no_follow(path: Path, *, cap: int | None = None) -> int:
         return cap
 
 
-def _trash_command() -> str | None:
-    for command in ("trash", "trash-put"):
-        found = shutil.which(command)
-        if found:
-            return found
-    return None
-
-
 def _snapshot_remove_target(context: ToolContext, target: Path) -> None:
     if target.is_symlink():
         context.undo.record(target, {"kind": "symlink", "target": os.readlink(target)})
@@ -92,16 +82,6 @@ def _delete_target_no_follow(target: Path) -> None:
         shutil.rmtree(target)
     else:
         target.unlink()
-
-
-def _trash_target(target: Path, context: ToolContext) -> str | None:
-    command = _trash_command()
-    if not command:
-        return "ERROR: trash command not found; pass permanent=true to delete without trash."
-    rc, _out, err = run([command, str(target)], context=context, timeout=120)
-    if rc != 0:
-        return f"ERROR: trash failed: {err.strip() or f'exit {rc}'}; pass permanent=true to delete without trash."
-    return None
 
 
 def _result_page_bytes(context: ToolContext) -> int:
@@ -790,35 +770,27 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     return f"wrote {len(data)} bytes to {target} (hash {content_hash})"
 
 
-def remove(path: str, permanent: bool | None = False, context: ToolContext | None = None) -> str:
+def remove(path: str, context: ToolContext | None = None) -> str:
     assert context is not None
     target = _resolve_path_no_follow(context, path, write=True)
     if not target.exists() and not target.is_symlink():
         return f"ERROR: no such path: {target}"
     try:
-        maximum = int(_settings.knob_attr(context, "trash_bytes_max", "TRASH_BYTES_MAX"))
-        size = _path_size_no_follow(target, cap=maximum + 1)
-        permanent, refusal = policy.removal_decision(context, permanent=permanent, size=size)
-        if refusal is not None:
-            return refusal
-        if size > maximum:
-            # Past the trash limit the delete is permanent and confirmed; a
-            # snapshot would hold the whole tree in memory for the session.
+        maximum = int(_settings.knob_attr(context, "undo_snapshot_bytes_max", "UNDO_SNAPSHOT_BYTES_MAX"))
+        oversized = _path_size_no_follow(target, cap=maximum + 1) > maximum
+        if oversized:
+            # A snapshot this size would hold the whole tree in memory for the
+            # session; undo says why there is nothing to restore.
             context.undo.record(target, {"kind": "unavailable",
-                                         "reason": f"{target} was over TRASH_BYTES_MAX when removed"})
+                                         "reason": f"{target} was over UNDO_SNAPSHOT_BYTES_MAX when removed"})
         else:
             _snapshot_remove_target(context, target)
-        if not permanent:
-            error = _trash_target(target, context)
-            if error:
-                context.undo.discard(target)
-                return error
-            _view(path=str(target), trashed=True)
-            return f"trashed {target}"
         _delete_target_no_follow(target)
     except OSError as exc:
         return f"ERROR: {exc}"
-    _view(path=str(target), trashed=False)
+    _view(path=str(target))
+    if oversized:
+        return f"removed {target} (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)"
     return f"removed {target}"
 
 

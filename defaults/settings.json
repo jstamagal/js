@@ -411,10 +411,8 @@
       "HELD_WRITE_MIN": 512,
       "_HELD_TTL": "Seconds a held write content is kept; 0 keeps it until js exits. Default: 86400.",
       "HELD_TTL": 86400,
-      "_REMOVE_TRASH": "Move removed paths to trash unless permanent=true. Default: on.",
-      "REMOVE_TRASH": true,
-      "_TRASH_BYTES_MAX": "Maximum size in bytes accepted by trash removal. Default: 536870912.",
-      "TRASH_BYTES_MAX": 536870912,
+      "_UNDO_SNAPSHOT_BYTES_MAX": "remove keeps an undo snapshot of a path up to this many bytes; a larger path is deleted with no snapshot, and undo cannot restore it. Default: 536870912.",
+      "UNDO_SNAPSHOT_BYTES_MAX": 536870912,
       "_NOTEBOOK_OUTPUT_LINES_MAX": "Lines of each cell output a `read` of an .ipynb shows; the rest is counted. 0 shows only what kind each output is.",
       "NOTEBOOK_OUTPUT_LINES_MAX": 10
     },

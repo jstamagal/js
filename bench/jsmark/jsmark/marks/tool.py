@@ -367,11 +367,9 @@ def file_cases(env: Env) -> list[ToolCase]:
                  prepare=lambda e, ctx: shutil.copyfile(e.ws / "text-10m.txt", e.ws / "scratch" / "big.txt"),
                  samples_max=5),
         # remove
-        ToolCase("remove", "to-trash", lambda e: [("remove", {"path": _p(e, "scratch/doomed.txt")})],
+        ToolCase("remove", "delete", lambda e: [("remove", {"path": _p(e, "scratch/doomed.txt")})],
                  prepare=lambda e, ctx: _write(e.ws / "scratch" / "doomed.txt", "gone\n")),
-        ToolCase("remove", "permanent", lambda e: [("remove", {"path": _p(e, "scratch/doomed.txt"), "permanent": True})],
-                 prepare=lambda e, ctx: _write(e.ws / "scratch" / "doomed.txt", "gone\n")),
-        ToolCase("remove", "directory", lambda e: [("remove", {"path": _p(e, "scratch/doomed-dir"), "permanent": True})],
+        ToolCase("remove", "directory", lambda e: [("remove", {"path": _p(e, "scratch/doomed-dir")})],
                  prepare=lambda e, ctx: [_write(e.ws / "scratch" / "doomed-dir" / f"f{n}.txt", "x\n")
                                          for n in range(50)]),
         ToolCase("remove", "missing", lambda e: [("remove", {"path": _p(e, "scratch/never-there.txt")})], expect="error"),
@@ -382,7 +380,7 @@ def file_cases(env: Env) -> list[ToolCase]:
                                                    "new_string": "# undo me\n"}, ctx))),
         ToolCase("undo", "after-remove", lambda e: [("undo", {"path": _p(e, "scratch/undone.txt")})],
                  prepare=lambda e, ctx: (_write(e.ws / "scratch" / "undone.txt", "back\n"), e.js.call_tool(
-                     e.registry.resolve("remove"), {"path": _p(e, "scratch/undone.txt"), "permanent": True}, ctx))),
+                     e.registry.resolve("remove"), {"path": _p(e, "scratch/undone.txt")}, ctx))),
         ToolCase("undo", "nothing-to-undo", lambda e: [("undo", {"path": _p(e, "text-1k.txt")})], expect="error"),
     ]
     return out

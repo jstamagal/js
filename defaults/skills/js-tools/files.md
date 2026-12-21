@@ -19,7 +19,7 @@ Code: `js/toolkit/fs.py` (read/write/remove/undo handlers), `fs_tools.py` (schem
 | `EDIT_FUZZY` | on | quote/dash/whitespace-tolerant patch matching |
 | `READ_DEDUPLICATE` / `SEARCH_DEDUPLICATE` | on | repeat-read stub / repeat-search marker |
 | `HELD_WRITE_MIN` / `HELD_TTL` | 512 / 86400 | hold failed writes this big / for this long |
-| `REMOVE_TRASH` / `TRASH_BYTES_MAX` | on / 512 MiB | remove trashes by default |
+| `UNDO_SNAPSHOT_BYTES_MAX` | 512 MiB | remove snapshots paths up to this size for undo |
 
 All of these are on `ToolContext`, so subagents inherit them. Change one for a session with `/set NAME value`, or in `settings.json` (the `tools` tab's `files` section).
 
@@ -140,11 +140,9 @@ Parameters: `file_path`, `old_string`, `new_string` and `replace_all`, or `edits
 
 ## remove and undo
 
-**remove** takes `path` and `permanent` (default false).
-- By default it trashes the path with `trash`, or `trash-put` if that is what is installed. A symlink is removed as a symlink.
-- Above `TRASH_BYTES_MAX` it refuses unless `permanent=true`; confirm with the operator before passing that.
-- If no trash command exists: `ERROR: trash command not found; pass permanent=true to delete without trash.`
-- Results: `trashed X`, `removed X`.
+**remove** takes `path` and deletes it: a file, a directory tree (`shutil.rmtree`), or a symlink as a symlink.
+- It snapshots the path for undo first, unless the path is over `UNDO_SNAPSHOT_BYTES_MAX`; then it deletes with no snapshot.
+- Results: `removed X`, or `removed X (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)`.
 
 **undo** takes `path` and restores the newest snapshot of it.
 - write, patch, remove, pi_write and pi_edit each take a snapshot before they change anything.
