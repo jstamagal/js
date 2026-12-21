@@ -496,8 +496,6 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
         shape = existing.shape_provider_id
         provider = providers.provider_for_login(shape or target.name)
         sdk = existing.sdk_provider_id or provider.effective_sdk_provider_id
-    keep = existing if existing is not None and (target.provider is None or _same_shape(existing, shape, sdk)) else None
-
     base_url = args.base_url.strip() if args.base_url else None
     if base_url is not None and not re.match(r"https?://\S+$", base_url):
         raise _Usage(msgs.AUTH_BAD_URL.said(url=base_url))
@@ -536,7 +534,7 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
             key = config.run_settings()["LOCAL_API_KEY_PLACEHOLDER"]
             out.say(msgs.LOGIN_PLACEHOLDER_KEY, key=key)
 
-    headers = _headers(args.headers, keep.provider_headers if keep is not None else {})
+    headers = _headers(args.headers, existing.provider_headers if existing is not None else {})
     login = logins.Login(
         provider_id=target.name,
         sdk_provider_id=sdk,
@@ -546,10 +544,6 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
         provider_headers=headers,
     )
     return login, provider
-
-
-def _same_shape(existing: Any, shape: str | None, sdk: str | None) -> bool:
-    return (existing.shape_provider_id or None) == shape and (existing.sdk_provider_id or sdk) == sdk
 
 
 def is_chat_model(model_id: str) -> bool:
