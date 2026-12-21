@@ -6,7 +6,9 @@ for in the terminal; an answer is appended to ~/.js/etc/auth/.env, which is kept
 600, and Enter skips the key. When the `MODEL` js starts with has no
 provider to run on, the operator can add a provider through the login flow.
 A rerun asks only about what is still missing. Without a terminal nothing is
-asked: the missing keys and an unrouted model are named instead.
+asked: the missing keys and an unrouted model are named instead. JS_INSTALL_YES
+(install.sh --yes) also asks nothing, and saves each key set in the environment
+to ~/.js/etc/auth/.env.
 
     uv run python -m js.install
 """
@@ -189,7 +191,13 @@ def main(argv: list[str] | None = None, environ: MutableMapping[str, str] | None
     env = os.environ if environ is None else environ
     paths.ensure_home()
     env_file = paths.global_env_file()
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+    yes = bool(env.get("JS_INSTALL_YES"))
+    if yes or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        # install.sh --yes: a key handed in through the environment is saved,
+        # so `TYPESAFE_API_KEY=... install.sh --yes` keeps it for later runs.
+        for name, _use in missing_keys({}, env_file) if yes else ():
+            if env.get(name, "").strip():
+                save_key(env_file, name, env[name].strip())
         missing = missing_keys(env, env_file)
         if missing:
             msgs.say(msgs.INSTALL_KEYS_MISSING, names=", ".join(name for name, _use in missing), path=env_file)

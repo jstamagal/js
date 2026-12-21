@@ -19,7 +19,12 @@ node_modules/
 .claude/
 banks/
 /handoff/
-/tools/bin/
+/tools/bin
+/tools/lib/
+/tools/share/
+/tools/eget/
+/tools/cache/
+/tools/env.sh
 /js/tools/
 
 # Byte-compiled / optimized / DLL files

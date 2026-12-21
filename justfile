@@ -45,13 +45,13 @@ commit:
 # ── env / deps ───────────────────────────────────────────────────────────────
 
 # sync the project env from uv.lock, including the test extra. Also fetches the
-# Chromium build and js's CLI binaries, since a synced env whose tools cannot
-# run is not actually synced.
+# Chromium build and js's CLI tools, since a synced env whose tools cannot run
+# is not actually synced.
 # rebuild the env from uv.lock — the real fix for a broken venv.
 sync:
     uv sync --inexact --extra test {{ extras }}
     just install-browser
-    just install-tool-binaries
+    just tools
 
 # drop into a shell with the project env active (uv owns the venv).
 shell:
@@ -89,6 +89,12 @@ install:
             *) echo "!! $wiki is not this checkout's wiki symlink — remove it and rerun" >&2; exit 1 ;;
         esac
     fi
+    # No eget yet: this checkout was cloned by hand. install.sh fetches the
+    # tools (cc, cargo, rg, ...) and the shell line, without asking or sudo.
+    if [ ! -x "$repo/tools/bin/eget" ]; then
+        sh "$repo/install.sh" --tools --yes --no-sudo
+    fi
+    . "$repo/tools/env.sh"
     mkdir -p "$root/releases" "$bin"
     exec 9<"$root/releases"
     flock 9
@@ -104,7 +110,7 @@ install:
         exit 0
     fi
     if [ ! -f "$release/.complete" ]; then
-        if [ -d "$release" ]; then trash-put "$release"; fi
+        if [ -d "$release" ]; then rm -rf -- "$release"; fi
         mkdir "$release"
         git archive "$commit" | tar -x -C "$release"
         (
@@ -120,14 +126,10 @@ install:
             else
                 just rust-build
             fi
-            # Reuse cached downloads; the installer verifies their pinned hashes.
-            if [ -d "$repo/tools/bin/.archives" ]; then
-                mkdir -p tools/bin
-                cp -R "$repo/tools/bin/.archives" tools/bin/
-            fi
-            if ! just install-tool-binaries; then
-                [ "{{ termux }}" = true ] || exit 1
-            fi
+            # The CLI tools live once, in the checkout's tools/bin, put there
+            # by install.sh through eget; every release points at them.
+            mkdir -p tools
+            ln -sfn "$repo/tools/bin" tools/bin
             just install-browser
             .venv/bin/js --help >/dev/null
             .venv/bin/python -m js.install
@@ -159,40 +161,10 @@ install:
         "$launcher" --help >/dev/null
         exit 0
     fi
-    # put the managed binaries on the operator's PATH too. js itself resolves
-    # them by absolute path, but fd/bat/fzf are downloaded for a human and for
-    # other agents to call by name, and hunting for them is the whole problem.
-    # One marked block per rc file, appended once; ~/.local/bin joins it when
-    # it is not on PATH already.
     case ":$PATH:" in
         *":$bin:"*) bin_line="" ;;
-        *) bin_line="export PATH=\"$bin:\$PATH\"" ;;
+        *) bin_line=x ;;
     esac
-    for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
-        [ -f "$rc" ] || continue
-        if grep -q '# js tools PATH block begin' "$rc"; then
-            sed -i "/# js tools PATH block begin/,/# js tools PATH block end/s|$repo/tools/bin|$root/current/tools/bin|" "$rc"
-            if ! grep -q 'COLORTERM=truecolor' "$rc"; then
-                sed -i '/# js tools PATH block end/i export COLORTERM=truecolor' "$rc"
-                echo "added COLORTERM=truecolor to the js block in $rc"
-            fi
-            if [ -n "$bin_line" ] && ! grep -qF "$bin_line" "$rc"; then
-                sed -i "/# js tools PATH block end/i $bin_line" "$rc"
-                echo "added $bin to the js block in $rc"
-            fi
-            echo "ok: $rc has the js tools PATH block"
-            continue
-        fi
-        {
-            echo ''
-            echo '# js tools PATH block begin'
-            echo "export PATH=\"$root/current/tools/bin:\$PATH\""
-            [ -z "$bin_line" ] || echo "$bin_line"
-            echo 'export COLORTERM=truecolor'
-            echo '# js tools PATH block end'
-        } >> "$rc"
-        echo "added the js tools PATH block to $rc"
-    done
     # verify the install took: the launcher starts this tree's js, and it is
     # the js PATH resolves.
     "$launcher" --help > /dev/null
@@ -200,26 +172,30 @@ install:
         echo "ok: $launcher runs $release/.venv/bin/js; open a new shell to put $bin on PATH"
     else
         shim="$(command -v js || true)"
-        if [ "$shim" != "$launcher" ]; then
+        if [ "$(realpath "$shim" 2>/dev/null)" != "$(realpath "$launcher")" ]; then
             echo "!! js on PATH is $shim, not $launcher — remove it or put $bin first on PATH" >&2
             exit 1
         fi
         echo "ok: $launcher runs $release/.venv/bin/js"
     fi
 
-# Install CLI binaries into tools/bin: native pkg tools on Termux, otherwise
-# pinned, checksummed downloads bootstrapped by managed aria2c.
-install-tool-binaries:
-    #!/usr/bin/env sh
+# A linked worktree borrows the main checkout's tools instead of downloading
+# them again. The tools: rg fd bat fzf ast-grep aria2c obscura uv just nvim go
+# node, and cc when the box has none.
+# put js's CLI tools in tools/bin through install.sh and eget.
+tools:
+    #!/bin/sh
     set -eu
-    if [ "{{ android }}" = true ] && [ "{{ termux }}" = false ]; then
-        echo "Android: using CLI tools from PATH"
+    main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+    if [ "$main" != "$(pwd -P)" ] && [ -x "$main/tools/bin/eget" ]; then
+        [ -L tools/bin ] || { [ ! -e tools/bin ] || rm -rf tools/bin; ln -s "$main/tools/bin" tools/bin; }
         exit 0
     fi
-    uv run {{ extras }} python -m js.tool_binaries
+    [ -x tools/bin/eget ] || sh install.sh --tools --yes --no-sudo
 
-# Provision managed binaries, using Termux packages on Android.
-ensure-tools: install-tool-binaries
+# update every tool in tools/bin to its latest release.
+tools-update:
+    sh install.sh --tools --update --yes --no-sudo
 
 # The `browser` extra installs the playwright PYTHON package; the browser
 # itself is a separate ~114MB download into ~/.cache/ms-playwright. Without it
@@ -436,15 +412,9 @@ upgrade:
 deps-outdated:
     uv lock --upgrade --dry-run
 
-# report pinned managed binaries that trail their project's latest release.
-# exits non-zero when any is stale, so it reads like deps-fresh does.
+# list the tools in tools/bin that trail their project's latest release.
 tools-outdated:
-    uv run python scripts/refresh_tool_releases.py --check
-
-# re-pin every managed binary to its latest release: downloads each platform's
-# asset, hashes it and the executable inside, and rewrites the pins. Needs gh.
-tools-upgrade:
-    uv run python scripts/refresh_tool_releases.py
+    EGET_CONFIG_DIR="$PWD/tools/eget" tools/bin/eget update --check
 
 # remove all generated/local build state (all of it is gitignored).
 clean:

@@ -180,6 +180,21 @@ def test_without_a_terminal_it_names_what_is_missing_and_asks_nothing(monkeypatc
     assert not paths.global_env_file().exists()
 
 
+def test_install_yes_saves_keys_from_the_environment_and_asks_nothing(monkeypatch):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setattr(install, "getpass", pytest.fail)
+    monkeypatch.setattr(install, "input", pytest.fail, raising=False)
+
+    assert install.main([], environ={"JS_INSTALL_YES": "1", "TAVILY_API_KEY": "tv-1"}) == 0
+    assert install.main([], environ={"JS_INSTALL_YES": "1", "TAVILY_API_KEY": "tv-1"}) == 0
+
+    saved = paths.global_env_file().read_text(encoding="utf-8")
+    assert dotenv.parse(saved) == {"TAVILY_API_KEY": "tv-1"}
+    assert saved.count("TAVILY_API_KEY") == 1
+    assert stat.S_IMODE(paths.global_env_file().stat().st_mode) == 0o600
+
+
 def test_installer_accepts_key_catalogue_and_notice_sink(tmp_path, capsys):
     notices = []
     env_file = tmp_path / "environment"
