@@ -1876,7 +1876,21 @@ LOGIN_FIELD_ROLE_NAME = Message("Role name", banner=False)
 LOGIN_ROLE_DEFAULT_HELP = Message(
     "js's main model and how hard it thinks: the MODEL and EFFORT settings, what a chat runs on when you pass no -m.",
     banner=False)
-LOGIN_ROLE_HELP = Message("For {use}.", banner=False)
+LOGIN_ROLE_ABOUT_SMOL = Message(
+    "Small, cheap jobs beside your chat. Naming untitled chats (Name Chats Automatically) is the job that uses it "
+    "today; a fast, inexpensive model fits.", banner=False)
+LOGIN_ROLE_ABOUT_VISION = Message(
+    "Looks at pictures when the main model cannot see them. Pick a model that reads images.", banner=False)
+LOGIN_ROLE_ABOUT_FAST = Message(
+    "Quick answers where speed matters more than depth. smol and task-fast fall back to it.", banner=False)
+LOGIN_ROLE_ABOUT_SLOW = Message(
+    "The hardest thinking, when time and cost are no object. task-high falls back to it.", banner=False)
+LOGIN_ROLE_ABOUT_TASK_FAST = Message("Subagent work that wants speed more than depth.", banner=False)
+LOGIN_ROLE_ABOUT_TASK_MEDIUM = Message("Everyday subagent work.", banner=False)
+LOGIN_ROLE_ABOUT_TASK_HIGH = Message("Subagent work that needs the best model you have.", banner=False)
+LOGIN_ROLE_ABOUT_VISUAL_DESIGN = Message(
+    "UI, layout, CSS and image-aware design work. It falls back to vision, so it can see screenshots.",
+    banner=False)
 LOGIN_ROLE_CUSTOM_HELP = Message("{role} is a role of your own; d removes it.", banner=False)
 LOGIN_ROLE_FALLS_BACK = Message("With no model of its own it runs on: {chain}", banner=False)
 LOGIN_ROLE_NOT_WIRED = Message("Nothing in js asks for this role yet: setting it is ready for when something does.",
@@ -1962,6 +1976,7 @@ LOGIN_WHEN_NEW_AGENTS = Message("a running js takes it from its next turn; runni
                                 banner=False)
 LOGIN_WHEN_RESTART = Message("read as js starts: restart a running js, or /set it there", banner=False)
 LOGIN_WHEN_NEXT_COMMAND = Message("used the next time that command runs", banner=False)
+LOGIN_SETTING_IS_A_KEY = Message("Keys live in the Keys tab: ⏎ opens it on ${variable}.", banner=False)
 LOGIN_SETTING_SAVED = Message("{setting}: {value}", banner=False)
 LOGIN_SETTING_RESET = Message("{setting} is back to stock: {value}", banner=False)
 LOGIN_SETTING_SHADOWED = Message("Saved, but {path} sets {setting} too and wins here: {value}", banner=False)

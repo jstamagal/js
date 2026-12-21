@@ -56,6 +56,7 @@ from .login_tui_kit import (
     pad,
     page_keys,
     search_line,
+    typeahead_matches,
     wrap,
 )
 
@@ -321,6 +322,21 @@ def key_variable(entry: Entry) -> str:
 # ---------------------------------------------------------------------------
 # A list of rows and their editors
 # ---------------------------------------------------------------------------
+
+def _phrase(text: str, query: str) -> bool:
+    """Whether the words of ``query`` run on from the start of a word of
+    ``text``, its `-`, `_` and `/` read as spaces."""
+    for mark in "-_/":
+        text = text.replace(mark, " ")
+    return typeahead_matches(text, query)
+
+
+def search_rank(entry: Entry, query: str) -> int:
+    """How well ``entry`` answers a search, 0 best."""
+    tests = (lambda: _phrase(entry.label, query), lambda: _phrase(entry.name, query),
+             lambda: matches(entry.label, query), lambda: matches(entry.name, query))
+    return next((rank for rank, test in enumerate(tests) if test()), len(tests))
+
 
 class RowsView(View):
     """Rows of settings, each with its value; what they are and where a
@@ -661,13 +677,13 @@ class SettingsView(RowsView):
             query = self.search.text.strip()
             if not query:
                 return []
-            # The sections whose labels match come first, then those whose
-            # names do, then the rest; each keeps its own order.
+            # Best first: the words run on in the label, then in the /set
+            # name, then they are anywhere in the label, the name, the
+            # description. A section ranks as its best row.
             groups: dict[tuple[str, str], list[tuple[int, Entry]]] = {}
             for entry in entries():
                 if matches(entry.search, query):
-                    rank = 0 if matches(entry.label, query) else 1 if matches(entry.name, query) else 2
-                    groups.setdefault((entry.tab, entry.section), []).append((rank, entry))
+                    groups.setdefault((entry.tab, entry.section), []).append((search_rank(entry, query), entry))
             out: list[Entry | str] = []
             for (tab, section), found in sorted(groups.items(), key=lambda item: min(r for r, _e in item[1])):
                 out.append(f"{tab_label(tab)} › {section_label(tab, section)}")
@@ -727,6 +743,9 @@ class SettingsView(RowsView):
         if when is not None:
             parts.append(when.text())
         out: list[Line] = []
+        if editor(entry) == "key":
+            out += [[("label", line)] for line in wrap(msgs.LOGIN_SETTING_IS_A_KEY.text(variable=key_variable(entry)),
+                                                       room)]
         if self.editing is None:
             found = (setting_choices.fset_listing(entry.name) if entry.fset
                      else setting_choices.setting_listing(entry.name)) if editor(entry) not in ("bool", "model") else []

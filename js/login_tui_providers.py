@@ -17,6 +17,7 @@ test request) are `js.login_cli`'s.
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from collections.abc import Callable
@@ -138,7 +139,7 @@ class ProvidersView(View):
                 count = len(self.app.cache.get(pid, []))
                 status = provider_status(login, count)
                 url = login.provider_base_url or self._default_url(pid) or msgs.BUILTIN_VALUE.text()
-                lines.append([(status, (ON if status != "money" else ON) + " "), ("value", pad(pid, id_w)), ("", "  "),
+                lines.append([(status, ON + " "), ("value", pad(pid, id_w)), ("", "  "),
                               ("plain", pad(names[pid], name_w)), ("", "  "),
                               ("money" if not count else "quiet", rpad(msgs.plural(count, "model"), count_w)),
                               ("", "  "), ("quiet", url)])
@@ -152,10 +153,8 @@ class ProvidersView(View):
         clicks[add_at] = lambda _x: self._click(len(ids))
         clicks[add_at + 1] = lambda _x: self._click(len(ids) + 1)
         at = self.cursor if self.cursor < len(ids) else add_at + self.cursor - len(ids)
-        # Clicks are keyed by line; the cursor is a row.
-        line_clicks = {line: handler for line, handler in clicks.items()}
         title, foot = self._describe(room)
-        return Body(lines=lines, cursor=at, clicks=line_clicks, foot=foot, foot_title=title)
+        return Body(lines=lines, cursor=at, clicks=clicks, foot=foot, foot_title=title)
 
     def _name(self, pid: str) -> str:
         provider = providers.get_provider(pid)
@@ -532,7 +531,7 @@ class ProviderForm(View):
         self.draft = draft
         provider = draft.provider()
         existing = draft.existing
-        environ = __import__("os").environ
+        environ = os.environ
         self.env_url = providers.first_env(provider.base_url_env, environ) if draft.mode != "custom" else None
         self.env_model = providers.first_env(provider.model_env, environ) if draft.mode != "custom" else None
         url = (existing.provider_base_url if existing else None) or self.env_url or provider.default_base_url or ""

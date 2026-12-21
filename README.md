@@ -251,45 +251,60 @@ See [ACP sessions and launch options](docs/user-guide.md#agent-client-protocol).
 
 ## Provider Management
 
-`js --login` opens one full-screen view with three tabs: Providers, Keys and
-Roles. Tab / Shift-Tab, Alt+←/→ or 1/2/3 switch tabs; Esc or q leaves.
+`js --login` opens one full-screen app with four tabs: Providers, Keys, Roles
+and Settings. Tab / Shift-Tab or 1-4 switch tabs; Esc or q leaves. Everything
+happens on the screen, in the theme's colours: forms, pickers, checklists and
+the wait while a server answers. A hint bar names the keys of the view you
+are in, and the mouse wheel scrolls and a click selects.
 
-Providers lists each saved login (● green when it has a key and cached models)
-with its cached model count and base URL. Enter opens one: its base URL, masked
-key, headers and defaults, and Update (URL/key/headers), Models, Defaults,
-Rename and Remove. `r` renames and `d` removes from the list; removing asks
-first. Update, Models, Defaults and the two rows under the list,
-`+ Add provider…` (the registry login flow) and `+ Custom endpoint…`, run their
-prompts in the terminal and return to the screen. Updates save locally without
-fetching models or running a generation test. Enter keeps an existing field;
-`-` clears it. Header input replaces the header map (`Name=value,Other=value`)
-and is hidden like keys.
+Providers lists each saved login with a dot (green: a key and kept models;
+gold: no models kept yet; red: no key where one is needed), its model count
+and URL. Enter opens one: its address, masked key, API shape, headers and
+defaults, and Update connection (`u`), Models (`m`), Defaults (`D`), Test
+(`t`, sends `1+1=` and shows the answer), Rename (`r`) and Remove (`d`, asks
+first). `a` (`+ Add provider…`) opens a type-to-filter list of every provider
+js knows, saved logins and those your environment sets up first; `c`
+(`+ Custom endpoint…`) adds a server under a name of your own with an API
+shape (openai-completions, openai-responses, anthropic-custom, cliproxyapi).
+Either opens a form for the base URL, the API key (it offers a key the
+environment holds, never takes one unasked) and headers (`Name=value, …`);
+Fetch models lists the server's models, then a checklist keeps the ones you
+want: space keeps or drops one, `a` all or none of those shown, `/` filters,
+`e` sets a model's own defaults, `+` adds an id the server did not list, `t`
+tests one, `r` re-fetches, Enter saves. A server that is down can be saved
+without models. Update is the same form, filled in: Save keeps the models,
+Save and fetch models lists them again.
 
-Keys lists the tool API keys js asks for (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
-`EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`) and every other name in
-`~/.js/etc/auth/.env`: whether each is in that file, only in the environment, or
-missing, and its value masked as PARANOID_MODE masks keys. Enter edits a key in
-place in the file (kept at mode 600), `d` clears it after asking, and
-`+ Add key…` adds any NAME=value.
+Keys lists the keys js asks for at install (`TYPESAFE_API_KEY`,
+`TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`) and
+every other name in `~/.js/etc/auth/.env`: whether js gets each from that
+file, from the environment it started in (which wins), or nowhere, with its
+value masked as PARANOID_MODE masks keys. Enter edits a key in place (the file
+stays mode 600), `a` adds one, `d` clears one after asking.
 
-Roles gives each model role (`MODEL_ROLES`; `default` is `MODEL`) a model: a
-role without one shows `auto →` the model it falls back to. Enter opens a
-picker of every cached `provider/model`; typing filters it, and a typed id
-that is not cached can be used as typed. An effort row follows (inherit, off,
-minimal … max). `d` takes a role back to auto, and `+ New role…` adds one.
+Roles gives each model role (`js.model_roles`) a model and an effort. DEFAULT
+is js's main model and effort, the `MODEL` and `EFFORT` settings, shown as
+`provider/model · effort`; a role without a model of its own shows `auto →`
+the model it falls back to. Enter opens a model picker of every kept
+`provider/model` with its context window and price where the model catalog
+knows them (type to search, Tab to pick a provider, a typed id no login lists
+can be used as typed), then the effort list. `e` changes only the effort, `n`
+adds a role, `d` takes a stock role back to auto or removes one of your own.
 Roles are written to `~/.js/settings.json`.
 
-In the registry provider and model menus, `/` starts a case-insensitive
-filter; Enter finishes typing, then arrows and Enter select a result. Escape
-while typing clears the filter. In model checklists, Space toggles a model and
-`a` / `n` select / deselect the matching rows while preserving hidden selections.
-Enter saves the selection to the cache used by `--list-models` and `/model`.
-The Models menu also adds ids to an empty cache or re-fetches the live list;
-failed or cancelled fetches preserve the existing cache. Removed model ids can
-be added again or recovered by re-fetching.
+Settings holds every setting `/set` changes, in the tabs and sections of
+`defaults/settings.json`, each with a plain-English description, an example,
+its stock value, where its value comes from (stock, home, jsrc, project or
+environment) and when a running js takes a change. ←/→ switch tabs, Enter or
+space changes the row (a toggle, a choice, a value typed in place, a JSON
+editor, the model picker), `r` takes it back to stock, `/` searches every
+setting by its label, name and description. Changes are saved to
+`~/.js/settings.json` at once; the labels and descriptions live in
+`defaults/settings_ui.json`. Keys stay in the Keys tab.
 
-One-shot forms remain available: `js --login <id>`, `js --logout <id>`, and
-`js --models-edit <id>` (offline cached-model curation).
+`js --login <id>` opens that login's details, or the form that adds it when it
+is not saved; `js --models-edit <id>` opens its model checklist without
+contacting the server; `js --logout <id>` removes it without a screen.
 
 ## Compaction
 

@@ -2,7 +2,7 @@
 name: js-repl-screen
 description: js terminal REPL: slash commands (`/set`, `/model`, `/fset`, `/window`), key bindings, steering and ^C, paste and input, subagent windows, scrollback and folding, the status bar, themes, how tool output and reasoning render, and REPL tests with tests/repl_driver.py. Load when anything looks wrong on screen or a slash command or key misbehaves.
 paths:
-  - js/{repl*,screen*,status_bar,board_panel,terminal_background,display,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,kernel_display,curses_menu,picker,exline,subagent_windows,fset,motd}.py
+  - js/{repl*,screen*,status_bar,board_panel,terminal_background,display,console,keys,replcomplete,control_sequences,text_layout,tool_display,reasoning_display,usage_display,network_display,kernel_display,login_tui*,picker,exline,subagent_windows,fset,motd}.py
   - defaults/themes
   - defaults/fset
   - tests/repl_driver.py
@@ -84,7 +84,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Every printed string (format source) | `js/messages.py` | `Message`, `STATUS_*`, `CALL_STATS`, `FOLD_HINT_EXPAND` |
 | Output sanitiser (NOT key parsing) | `js/control_sequences.py` | `StreamCleaner`, `clean` |
 | Cell widths, wrapping | `js/text_layout.py` | `cells`, `wrap_words`, `block_width` |
-| Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/curses_menu.py` (login screens only) | |
+| Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/login_tui*.py` (the `js --login` app) | |
 | MOTD, resume replay | `js/motd.py`, `js/resume_view.py` | |
 | Transcript / `screen.log` | `js/transcript.py` | `TranscriptLogSink`, `TranscriptSink` |
 
@@ -315,7 +315,7 @@ js/fset.py                 formats, palette, colours, themes
 js/messages.py             every printed message (the fset formats)
 js/control_sequences.py    output sanitiser
 js/text_layout.py          cells, wrapping, width
-js/picker.py js/session_picker.py js/skill_picker.py js/curses_menu.py   pickers
+js/picker.py js/session_picker.py js/skill_picker.py js/login_tui*.py   pickers, js --login
 js/motd.py js/resume_view.py js/transcript.py   MOTD, resume replay, screen.log
 defaults/fset              stock fset entries
 defaults/themes/           bitchx claude crush github paper splash3

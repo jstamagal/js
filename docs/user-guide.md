@@ -159,8 +159,8 @@ current terminal session.
 Provider login:
 
 ```bash
-js --login                 # providers, keys and model roles on one screen
-js --login deepseek        # use DEEPSEEK_API_KEY if present, otherwise prompt
+js --login                 # providers, keys, model roles and settings on one screen
+js --login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
 js --login openrouter      # offers OPENROUTER_API_KEY if set
 js --login ollama          # local Ollama defaults
 js --login llama.cpp       # local llama.cpp defaults

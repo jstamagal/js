@@ -98,6 +98,13 @@ TABS = ("providers", "keys", "roles", "settings")
 _TAB_NAMES = (msgs.LOGIN_TAB_PROVIDERS, msgs.LOGIN_TAB_KEYS, msgs.LOGIN_TAB_ROLES, msgs.LOGIN_TAB_SETTINGS)
 _KEY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+# What each stock role is for, as its description says it.
+_ROLE_ABOUT = {
+    "smol": msgs.LOGIN_ROLE_ABOUT_SMOL, "vision": msgs.LOGIN_ROLE_ABOUT_VISION, "fast": msgs.LOGIN_ROLE_ABOUT_FAST,
+    "slow": msgs.LOGIN_ROLE_ABOUT_SLOW, "task-fast": msgs.LOGIN_ROLE_ABOUT_TASK_FAST,
+    "task-medium": msgs.LOGIN_ROLE_ABOUT_TASK_MEDIUM, "task-high": msgs.LOGIN_ROLE_ABOUT_TASK_HIGH,
+    "visual-design": msgs.LOGIN_ROLE_ABOUT_VISUAL_DESIGN,
+}
 _KEY_NAMES = {"c-m": "enter", "c-j": "enter", "c-i": "tab", "c-h": "backspace", "c-?": "backspace"}
 
 
@@ -383,7 +390,7 @@ class RolesView(View):
         if row.name == model_roles.DEFAULT:
             text = msgs.LOGIN_ROLE_DEFAULT_HELP.text()
         elif known is not None:
-            text = msgs.LOGIN_ROLE_HELP.text(use=known.use)
+            text = _ROLE_ABOUT[row.name].text() if row.name in _ROLE_ABOUT else known.use
         else:
             text = msgs.LOGIN_ROLE_CUSTOM_HELP.text(role=row.name)
         extra: list[Line] = []
