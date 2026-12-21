@@ -11,8 +11,20 @@ aliases kept around just to make old prompts happy.
 
 ## Quick Start
 
+On a bare box (Linux, x86_64 or aarch64, glibc or musl) with curl or wget:
+
 ```bash
-just install    # js on PATH; asks for missing keys and a default model
+curl -fsSL https://raw.githubusercontent.com/jstamagal/js/main/install.sh | sh
+```
+
+That asks sudo for git and a C compiler only when they are missing; `^C` in the
+second it waits, then rerun with `sh -s -- --no-sudo`, keeps everything
+rootless. `sh -s -- --yes` asks nothing (keys come from the environment:
+`TYPESAFE_API_KEY=... sh -s -- --yes`). `--full` adds the tools agents reach
+for. In a checkout, `just install` runs the same script; `just install --update`
+moves everything to its latest release.
+
+```bash
 
 js
 js -p "summarize this repo"
@@ -45,16 +57,26 @@ posts the next step; its prompt is `defaults/swarm/watcher.md`, replaced by
 
 ## What `just install` Sets Up
 
-`just install` puts `js`, `wiki` and `jswarm` on PATH and installs everything js's tools
-need: the kernel, vision and browser packages, js's pinned CLI binaries in
-`tools/bin` (`rg`, `fd`, `bat`, `fzf`, `obscura`, `aria2c`) and the
-Chromium build `browser_probe` drives. `just sync` does the same for the
-development env and adds the test packages.
+`install.sh` (behind `just install`) gets git, a C compiler and bash from the
+package manager when they are missing, or, rootless, git from conda-forge
+through pixi and Zig's clang as `cc`. Then eget, and through it the latest
+release of every tool in [defaults/tools](defaults/tools/README.md) into
+`~/js/tools/bin`: `uv`, `just`, `rg`, `fd`, `bat`, `fzf`, `ast-grep`, `aria2c`,
+`obscura`, `nvim`, `go`, `node`; `--full` adds `gh`, `jq`, `yq`, `delta`,
+`shellcheck`, `shfmt`, `ruff`, `hyperfine`, `sd`, `xh`, `watchexec`, `difft`,
+`dust`, `btop`, `lazygit`, `duckdb`, `cmake`, `ninja`, `bun`, `pnpm`, `direnv`,
+`hf` and `sculta` (with its MCP server and skill). rustup brings cargo. Then js
+itself: `js`, `wiki` and `jswarm` on PATH, the kernel, vision and browser
+packages, the Chromium build `browser_probe` drives. One line at the top of
+`~/.bashrc`, `~/.zshrc` and `~/.profile` sources `~/js/tools/env.sh`.
 
-Two systems get less. Playwright publishes no musllinux wheels, so a musl
-system goes without the `browser` extra and Chromium. A Termux install carries
-the base packages and the CLI binaries `pkg` provides; `obscura` has no
-verified Termux release, so the install names it and carries on.
+Adding a tool is one file in `defaults/tools/` (or `~/.js/etc/tools/`); see
+its README. `scripts/distrobox-matrix.sh` installs js into a distrobox per
+distro (and arm64) and checks each one.
+
+A musl box goes without what has no musl build: Playwright (so the `browser`
+extra and Chromium), obscura, cmake and ninja; nvim comes from its package
+manager there.
 
 An agent has `kernel` and `toolbox` when its agent.yaml lists them, like any
 other tool. The `jev` tool needs `TYPESAFE_API_KEY`.

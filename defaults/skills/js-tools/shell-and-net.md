@@ -181,7 +181,7 @@ Asks TypeSafe's judgment model (`JEV_MODEL`, default `jev-latest`, through `type
 
 **What and where.** `install.sh` installs the latest releases through eget into `~/js/tools/bin` (gitignored): `rg`, `fd`, `bat`, `fzf`, `ast-grep`, `aria2c`, `obscura` (+ `obscura-worker`), `uv`, `just`, `nvim`; `go` and `node` come from `eget sdk`. eget's config is `~/js/tools/eget/eget.toml`, written by install.sh.
 
-**Updating.** `install.sh --update` refreshes every tool to its latest release.
+**Updating.** `just install --update` (or `just tools-update`) refreshes every tool to its latest release. The list is `defaults/tools/`; its README says how to add one.
 
 **Resolving.** `resolve_binary(name)` tries `tools/bin` first, then PATH (while `TOOL_BINARY_PATH_FALLBACK` is on).
 

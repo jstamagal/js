@@ -1,11 +1,13 @@
 # Managed toolkit
 
 js's command-line tools live in the checkout's `tools/bin`. `install.sh`
-installs the latest release of each through eget: rg, fd, bat, fzf, ast-grep,
-aria2c, obscura (with the obscura-worker it spawns), uv, just and nvim; go and
-node come from `eget sdk`. eget's config is `~/js/tools/eget/eget.toml`, which
-install.sh writes. `install.sh --update` refreshes them all to their latest
-releases.
+(`just install`) installs the latest release of each through eget, from the
+list in `defaults/tools/base` (and `full`, with `--full`), one file per tool;
+`defaults/tools/README.md` is how to add one. eget's config,
+`~/js/tools/eget/eget.toml`, is written from that list on every run.
+`just install --update` (or `just tools-update`) moves them all to their latest
+releases; `just tools-outdated` lists what trails. A release `tools/bin` is a
+link to the checkout's, so every release sees the same tools.
 
 `resolve_binary` in `js/tool_binaries.py` finds a tool: `tools/bin/<name>`
 first, then PATH while `TOOL_BINARY_PATH_FALLBACK` is on (the default). `shell`

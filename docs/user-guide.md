@@ -5,15 +5,22 @@ Vercel AI Python SDK (`ai-python`), the model can call local tools, and the
 runtime loops until the model returns a final answer or hits a stop condition.
 ## Install
 
-From the checkout:
+On a bare box, or from the checkout:
 
 ```bash
-just install
+curl -fsSL https://raw.githubusercontent.com/jstamagal/js/main/install.sh | sh
+just install          # the same script, in a checkout
 ```
 
-It puts `js`, `wiki` and `jswarm` on PATH in `~/.local/bin`, makes sure `tools/bin` holds
-js's CLI tools (`install.sh` installs their latest releases through eget;
-`install.sh --update` refreshes them), downloads the Chromium build
+Flags: `--full` (the tools agents reach for too), `--update` (everything to its
+latest release), `--no-sudo` (never the package manager), `--yes` (ask
+nothing; keys from the environment are saved). After a piped install, pass
+them as `sh -s -- --full`.
+
+It gets git and a C compiler when they are missing, puts js's CLI tools in
+`~/js/tools/bin` (the latest releases through eget, listed in
+`defaults/tools/`), puts `js`, `wiki` and `jswarm` on PATH in `~/.local/bin`,
+downloads the Chromium build
 `browser_probe` drives, and then asks for what is missing: each key js uses that is set neither in the
 environment nor in `~/.js/etc/auth/.env` (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
 `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`; an answer is saved to

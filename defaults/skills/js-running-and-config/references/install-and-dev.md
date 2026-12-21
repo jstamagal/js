@@ -2,32 +2,36 @@
 
 ## What `js` on PATH is
 
-`just install` (run in the main checkout, `~/js`) writes `~/.local/bin/js`,
-a small sh launcher marked `# js launcher written by just install`:
+`~/.local/bin/js` is a small sh launcher marked `# js launcher written by just
+install`. It execs `<release>/.venv/bin/js`, where `<release>` is
+`~/.local/share/js/current` (`JS_RELEASE_ROOT`), a link to
+`releases/<commit>`: a frozen copy of the checkout (`git archive`) with its own
+venv. So editing `~/js` changes nothing on PATH until the next `just install`.
 
-```sh
-uv sync --quiet --no-dev --inexact --project ~/js <extras>   # warns and goes on if it fails
-exec ~/js/.venv/bin/js "$@"
-```
+## `just install`
 
-The project is an **editable** install in `~/js/.venv`, so the PATH `js`
-runs whatever `~/js` has checked out, the moment it is checked out. The launcher execs `.venv/bin/js` (not `uv run`)
-so the model's shell commands do not inherit `VIRTUAL_ENV` and `.venv/bin`
-on PATH. It needs `uv` on PATH (`js launcher: uv not found on PATH`).
+`just install [--full] [--update] [--no-sudo] [--yes]` runs `install.sh`, which
+is also the curl one-liner for a bare box. In order: git, cc, ar, bash, tar,
+kernel headers and working https from the package manager when missing (sudo,
+after a one-second `^C` window; `--no-sudo` never), else rootless (git through
+pixi, `cc` as Zig's clang through `uv tool`); eget (a static build when the
+release cannot run on this libc); the checkout (cloned when piped); every tool
+in `defaults/tools/base` (+`full`) through eget into `~/js/tools/bin`, go and
+node through `eget sdk`; rustup; `~/js/tools/env.sh` and one line sourcing it
+at the top of `~/.bashrc`, `~/.zshrc`, `~/.profile`; then `just release`; then
+each tool's install hook (`defaults/tools/*/NAME.sh`).
 
-`just install`, in order: refuse a linked worktree; `uv sync --no-dev
---inexact` with the platform's extras (`kernel vision browser`; musl drops
-browser, Termux drops all); remove an old `uv tool` js; write the launcher;
-link `~/.local/bin/wiki` → `tools/wiki`; run `install.sh --tools` when
-`tools/bin` has no eget yet, which installs the latest releases through eget
-into `~/js/tools/bin` (rg, fd, bat, fzf, ast-grep, aria2c, obscura, uv, just,
-nvim; go and node from `eget sdk`; config in `~/js/tools/eget/eget.toml`) and
-adds one marked line sourcing `~/js/tools/env.sh` to the shell rc files;
-install Playwright Chromium; check `command -v js` is the launcher; then
+`just release`: refuse a linked worktree; build `releases/<commit>` once
+(`uv sync --no-dev --inexact` on uv's own Python with the platform's extras,
+`kernel vision browser`, musl drops browser; the Rust binaries; `tools/bin`
+linked to the checkout's; Chromium, optional); write the launcher; link
+`wiki` and `jswarm`; check `command -v js` is the launcher; then
 `python -m js.install` asks (TTY only) for missing `TYPESAFE_API_KEY`,
-`TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`
-(saved to `<home>/etc/auth/.env`, mode 600) and, when the default `MODEL`
-does not route, offers to add a provider through the login flow.
+`TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY` (saved to
+`<home>/etc/auth/.env`, mode 600) and, when the default `MODEL` does not route,
+offers to add a provider through the login flow. With `JS_INSTALL_YES`
+(`install.sh --yes`) it asks nothing and saves the keys set in the
+environment.
 `just uninstall` removes the launcher, any uv-tool js and the wiki link.
 
 ## Running js from a checkout
