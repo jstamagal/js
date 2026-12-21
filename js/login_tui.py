@@ -85,7 +85,13 @@ from .login_tui_kit import (
     wrap,
 )
 from .login_tui_models import EffortPicker, ModelFacts, ModelPicker
-from .login_tui_providers import Draft, FetchView, ProviderDetail, ProviderForm, ProvidersView, open_models
+from .login_tui_providers import (
+    Draft,
+    ProviderDetail,
+    ProviderForm,
+    ProvidersView,
+    open_models,
+)
 from .login_tui_settings import Collected, SettingsView, collect, entries, short
 
 TABS = ("providers", "keys", "roles", "settings")
@@ -165,9 +171,11 @@ class KeysView(View):
         rows = self.rows()
         self.cursor = max(0, min(self.cursor, len(rows)))
         name_w = min(28, max((len(row.name) for row in rows), default=8))
-        use_w = min(30, max((get_cwidth(row.use) for row in rows), default=0))
         source_w = max(get_cwidth(m.text()) for m in (msgs.LOGIN_KEY_IN_FILE, msgs.LOGIN_KEY_IN_ENVIRONMENT,
                                                        msgs.LOGIN_KEY_MISSING))
+        # What a key is for gives way to its value on a narrow screen.
+        use_w = max(8, min(30, max((get_cwidth(row.use) for row in rows), default=0),
+                           room - 2 - name_w - source_w - 6 - 22))
         lines: list[Line] = []
         clicks: dict[int, Callable[[int], None]] = {}
         for index, row in enumerate(rows):
@@ -345,7 +353,8 @@ class RolesView(View):
         rows = self.rows()
         self.cursor = max(0, min(self.cursor, len(rows)))
         name_w = min(16, max(len(row.name) for row in rows)) + 1
-        model_w = max(20, min(56, room - name_w - 4 - 24))
+        widths = [sum(get_cwidth(text) for _n, text in role_cell(row)) for row in rows]
+        model_w = max(16, min(max(widths) + 2, room - name_w - 4 - 20))
         head = [[("quiet", "  " + pad(msgs.LOGIN_ROLES_COL_ROLE.text(), name_w)), ("", "  "),
                  ("quiet", pad(msgs.LOGIN_ROLES_COL_MODEL.text(), model_w)), ("", "  "),
                  ("quiet", msgs.LOGIN_ROLES_COL_USE.text())]]
@@ -545,7 +554,7 @@ class LoginScreen:
         # the environment" once the file loses it.
         in_file = _read_env(self.env_file)
         self.environ = {name: value for name, value in os.environ.items() if in_file.get(name) != value}
-        self.facts = ModelFacts()
+        self.facts = ModelFacts(lambda: self.call_soon(lambda: None))
         self.status: tuple[str, str] | None = None
         self.question: tuple[str, Callable[[], None]] | None = None
         self.done = False
@@ -565,7 +574,9 @@ class LoginScreen:
     def reload_settings(self) -> None:
         """Read every settings layer again (a theme change recolours the screen)."""
         self.collected: Collected = collect()
-        self.hidden = paranoid.masks(paranoid.mode(self.collected.settings))
+        # As a run started here would: every layer, the environment and the
+        # command line's --extra.
+        self.hidden = paranoid.masks(paranoid.mode())
         self.pal = palette()
 
     def refresh(self) -> None:
@@ -585,13 +596,11 @@ class LoginScreen:
 
     def push(self, view: View) -> None:
         self.stacks[self.tab].append(view)
-        view.shown()
 
     def pop(self) -> None:
         stack = self.stacks[self.tab]
         if len(stack) > 1:
             stack.pop()
-            stack[-1].shown()
 
     def back_to_root(self) -> None:
         del self.stacks[self.tab][1:]
@@ -886,7 +895,10 @@ class LoginScreen:
         def handle(event: KeyPressEvent) -> None:
             press = event.key_sequence[0]
             name = key_name(press)
-            self.key(name, press.data if name == "paste" else "")
+            try:
+                self.key(name, press.data if name == "paste" else "")
+            except Exception as exc:  # noqa: BLE001 - a fault in one view must not take the screen down
+                self.say(msgs.LOGIN_FAULT.text(error=f"{type(exc).__name__}: {exc}"), "bad")
             if self.done:
                 event.app.exit()
 

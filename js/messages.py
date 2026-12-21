@@ -1604,6 +1604,7 @@ LOGIN_TAB_PROVIDERS = Message("Providers", banner=False)
 LOGIN_TAB_KEYS = Message("Keys", banner=False)
 LOGIN_TAB_ROLES = Message("Roles", banner=False)
 LOGIN_TAB_SETTINGS = Message("Settings", banner=False)
+LOGIN_FAULT = Message("Something went wrong here: {error}", banner=False)
 LOGIN_WORKING = Message("working…", banner=False)
 LOGIN_HINT_TABS = Message("⇥ next tab · esc quit", banner=False)
 LOGIN_HINT_CONFIRM = Message("y yes · n no", banner=False)
@@ -1795,8 +1796,9 @@ LOGIN_MODEL_IS_NEW = Message("New since the models were last kept.", banner=Fals
 LOGIN_MODEL_IS_GONE = Message("Kept before, but the server no longer lists it.", banner=False)
 LOGIN_MODEL_DIALECT = Message("models.dev says this model speaks {dialect} on this gateway.", banner=False)
 LOGIN_MODEL_DEFAULTS = Message("its own defaults: {defaults} (e to edit)", banner=False)
-LOGIN_HINT_MODELS = Message("space keep · a all/none · / filter · e defaults · t test · + add id · r re-fetch · "
-                            "⏎ save · esc back", banner=False)
+LOGIN_HINT_MODELS = Message("⏎ save · space keep · a all/none · / filter · e defaults · t test · + add id · "
+                            "r re-fetch · esc back", banner=False)
+LOGIN_CONFIRM_DROP_MODELS = Message("Leave without saving the models you picked?", banner=False)
 LOGIN_HINT_MODELS_FILTER = Message("type to filter · space keep · ⏎ done · esc clear", banner=False)
 
 # Test
@@ -1900,7 +1902,7 @@ LOGIN_PICK_OPEN = Message("Known values; type any other to use it", banner=False
 LOGIN_HINT_MODEL_PICK = Message("type to search · ⇥ provider · ↑↓ move · ⏎ choose · esc back", banner=False)
 LOGIN_HINT_MODEL_PICK_LOCKED = Message("type to search · ↑↓ move · ⏎ choose · esc back", banner=False)
 LOGIN_FRAME_EFFORT = Message("effort for {role}", banner=False)
-LOGIN_HINT_EFFORT = Message("←→ effort · ⏎ save · esc back", banner=False)
+LOGIN_HINT_EFFORT = Message("↑↓ effort · ⏎ save · esc back", banner=False)
 LOGIN_EFFORT_AUTO = Message("auto", banner=False)
 LOGIN_EFFORT_STOCK = Message("stock", banner=False)
 LOGIN_EFFORT_STOCK_HELP = Message(
@@ -1916,6 +1918,7 @@ LOGIN_EFFORT_MEANS_HIGH = Message("More careful: slower and pricier, better at h
 LOGIN_EFFORT_MEANS_XHIGH = Message("Very careful: for the hardest work, when time and cost matter less.",
                                    banner=False)
 LOGIN_EFFORT_MEANS_MAX = Message("As hard as the model can think. The slowest and most expensive.", banner=False)
+LOGIN_EFFORT_TAKES = Message("This model takes: {efforts}", banner=False)
 LOGIN_EFFORT_CUSTOM = Message("Set now to {effort}, a word of your own.", banner=False)
 LOGIN_EFFORT_NEAREST = Message("This model has no {effort}: js sends its nearest, {nearest}.", banner=False)
 LOGIN_ROLE_SET = Message("{role} → {model}", banner=False)

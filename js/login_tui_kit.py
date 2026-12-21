@@ -446,9 +446,6 @@ class View:
         """The mouse wheel turned ``step`` rows."""
         self.key("down" if step > 0 else "up")
 
-    def shown(self) -> None:
-        """The view is on top again (pushed, or the one above it popped)."""
-
 
 class Cursor:
     """A cursor over ``count`` rows, some of which it skips."""
@@ -488,6 +485,16 @@ def matches(text: str, query: str) -> bool:
     squeezed = "".join(words)
     parts = lowered.replace("/", " ").replace("-", " ").replace("_", " ").split()
     return any("".join(parts[start:]).startswith(squeezed) for start in range(len(parts)))
+
+
+def typeahead_matches(text: str, query: str) -> bool:
+    """Whether ``query``, spaces and case ignored, begins at a word of ``text``
+    and runs on through the words after it: `open r` finds OpenRouter,
+    `router` does not. The provider list is long; this keeps what a few
+    letters find short."""
+    prefix = "".join(query.casefold().split())
+    words = text.casefold().split()
+    return not prefix or any("".join(words[start:]).startswith(prefix) for start in range(len(words)))
 
 
 def search_line(edit: LineEdit, room: int, *, shown: int, total: int, focused: bool = True,
@@ -577,9 +584,11 @@ class ListPicker(View):
     typing = True
 
     def __init__(self, app: Any, title: str, items: Sequence[PickItem], on_pick: Callable[[Any], None], *,
-                 current: Any = None, placeholder: str = "", foot_title: str = "") -> None:
+                 current: Any = None, placeholder: str = "", foot_title: str = "",
+                 match: Callable[[str, str], bool] = matches) -> None:
         super().__init__(app)
         self._title = title
+        self.match = match
         self.items = list(items)
         self.on_pick = on_pick
         self.edit = LineEdit()
@@ -598,7 +607,7 @@ class ListPicker(View):
         for item in self.items:
             if item.heading:
                 heading = item
-            elif matches(item.search or "".join(text for _n, text in item.parts), query):
+            elif self.match(item.search or "".join(text for _n, text in item.parts), query):
                 if heading is not None:
                     out.append(heading)
                     heading = None

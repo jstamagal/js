@@ -17,7 +17,16 @@ def _no_provider_env(monkeypatch, provider_id):
         monkeypatch.delenv(name, raising=False)
 
 
+def _at_a_terminal(monkeypatch) -> None:
+    import sys
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+
+
 def test_login_test_request_carries_extra_headers_and_the_scrub_header(monkeypatch, tmp_path: Path):
+    from login_screen import DRAW, ESC, drive
+
     from js import cli
 
     monkeypatch.chdir(tmp_path)
@@ -30,37 +39,35 @@ def test_login_test_request_carries_extra_headers_and_the_scrub_header(monkeypat
         sent.update(kwargs)
         return SimpleNamespace(text="2")
 
-    # A saved login's headers carry over when it logs in again; opencode-go's
-    # model listing does not prove the key, so a model number tests it.
+    # js --login opencode-go opens the saved login's details; t sends the
+    # test request to its model.
     logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk",
                                    provider_headers={"X-Saved": "1"}))
-    monkeypatch.setattr(login_cli, "_input", lambda _prompt, *, default=None, secret=False: default or "")
-    monkeypatch.setattr(login_cli, "test_login_with_metadata", lambda login: (["m"], {}))
-    monkeypatch.setattr("builtins.input", lambda _prompt="": "1")
+    logins.cache_models("opencode-go", ["m"])
     monkeypatch.setattr(login_cli.model_client, "stream_model", fake_stream_model)
+    _at_a_terminal(monkeypatch)
+    drive(monkeypatch, "t" + DRAW + DRAW + ESC + DRAW + ESC + DRAW + "q")
     assert cli.main(["--login", "opencode-go"]) == 0
     assert sent["model_id"] == "m"
     assert sent["provider_headers"] == {"X-Saved": "1", "X-Pool": "fofa", "X-JS-Scrub": "on"}
 
 
 def _login_key_as_shown(monkeypatch, *argv: str) -> str:
-    """The key in OPENAI_API_KEY as `js ARGV` shows it when it offers that
-    key during the openai login; the login is cancelled there."""
+    """The key in OPENAI_API_KEY as `js ARGV` shows it where the openai
+    login's form offers that key; the form is left there."""
+    import re
+
+    from login_screen import DRAW, ESC, drive
+
     from js import cli, messages as msgs
 
     _no_provider_env(monkeypatch, "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-1234567890abcd")
-    before, after = msgs.LOGIN_ASK_ENV_KEY.text(name="OPENAI_API_KEY", key="\0").split("\0")
-    shown = []
-
-    def scripted_input(prompt, *, default=None, secret=False):
-        if prompt.startswith(before) and prompt.endswith(after):
-            shown.append(prompt[len(before):len(prompt) - len(after)])
-            return None
-        return default
-
-    monkeypatch.setattr(login_cli, "_input", scripted_input)
+    before = msgs.LOGIN_FIELD_ENV_KEY.text(name="OPENAI_API_KEY", key="\0").split("\0")[0]
+    _at_a_terminal(monkeypatch)
+    frames = drive(monkeypatch, DRAW + ESC + DRAW + "q")
     assert cli.main(list(argv)) == 0
+    shown = {match.group(1) for frame in frames for match in re.finditer(re.escape(before) + r"(\S+)", frame)}
     [key] = shown
     return key
 

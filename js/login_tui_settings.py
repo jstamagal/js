@@ -37,15 +37,15 @@ from . import (
     paths,
     setting_choices,
     setting_layers,
-    settings as _s,
     setting_values,
+    settings as _s,
     settings_file,
 )
 from .login_tui_kit import (
     Body,
     Cursor,
-    LineEdit,
     Line,
+    LineEdit,
     ListPicker,
     PickItem,
     TextEdit,
@@ -250,7 +250,7 @@ def shown_value(entry: Entry, value: Any, hidden: bool) -> tuple[str, bool]:
         return (value, False) if value else (msgs.LOGIN_VALUE_NONE.text(), True)
     if value is None:
         return _EMPTY.get(spec.empty, msgs.LOGIN_VALUE_NONE).text(), True
-    if spec.secret and hidden:
+    if spec.secret and hidden and value not in ("", {}, []):
         return msgs.LOGIN_VALUE_HIDDEN.text(), False
     if isinstance(value, bool):
         return ("on" if value else "off"), False
@@ -344,7 +344,7 @@ class RowsView(View):
     def stock_text(self, entry: Entry) -> str:
         return shown_value(entry, stock(entry), self.app.hidden)[0]
 
-    def shown(self, entry: Entry) -> tuple[str, bool]:
+    def display(self, entry: Entry) -> tuple[str, bool]:
         """The row's value as it shows, and whether it is empty."""
         return shown_value(entry, self.value(entry), self.app.hidden)
 
@@ -401,7 +401,7 @@ class RowsView(View):
             if self.editing is not None and index == self.cursor:
                 cell = self.editing.render(value_w, focused=True, hide=self.app.hidden and bool(row.spec and row.spec.secret))
             else:
-                text, empty = self.shown(row)
+                text, empty = self.display(row)
                 kind = editor(row)
                 if kind == "bool" and not empty:
                     on = text == "on"
@@ -516,13 +516,14 @@ class RowsView(View):
             from .login_tui_models import EFFORT_MEANINGS
 
             meanings.update({effort: text for effort, text in EFFORT_MEANINGS.items() if effort})
+        value_w = max((get_cwidth(value) for _heading, values in groups for value in values), default=0) + 2
         for heading, values in groups:
             if heading is not None:
                 items.append(PickItem(None, [("heading", heading.words())], heading=True))
             for value in values:
                 meaning = meanings.get(value)
-                items.append(PickItem(value, [("value", value),
-                                              ("quiet", "  " + meaning.words() if meaning is not None else "")],
+                items.append(PickItem(value, [("value", pad(value, value_w) if meaning is not None else value),
+                                              ("quiet", meaning.words() if meaning is not None else "")],
                                       value, meaning.words() if meaning is not None else entry.help))
 
         def picked(value: str) -> None:
@@ -658,17 +659,19 @@ class SettingsView(RowsView):
     def rows(self) -> list[Entry | str]:
         if self.search is not None:
             query = self.search.text.strip()
-            out: list[Entry | str] = []
-            place = None
+            if not query:
+                return []
+            # The sections whose labels match come first, then those whose
+            # names do, then the rest; each keeps its own order.
+            groups: dict[tuple[str, str], list[tuple[int, Entry]]] = {}
             for entry in entries():
-                if query and not matches(entry.search, query):
-                    continue
-                if not query:
-                    continue
-                if (entry.tab, entry.section) != place:
-                    place = (entry.tab, entry.section)
-                    out.append(f"{tab_label(entry.tab)} › {section_label(entry.tab, entry.section)}")
-                out.append(entry)
+                if matches(entry.search, query):
+                    rank = 0 if matches(entry.label, query) else 1 if matches(entry.name, query) else 2
+                    groups.setdefault((entry.tab, entry.section), []).append((rank, entry))
+            out: list[Entry | str] = []
+            for (tab, section), found in sorted(groups.items(), key=lambda item: min(r for r, _e in item[1])):
+                out.append(f"{tab_label(tab)} › {section_label(tab, section)}")
+                out.extend(entry for _rank, entry in sorted(found, key=lambda pair: pair[0]))
             return out
         tab = self.tabs[self.tab]
         out = []
@@ -896,7 +899,7 @@ class DefaultsView(RowsView):
     def stock_text(self, entry: Entry) -> str:
         return msgs.LOGIN_VALUE_FALLS_BACK.text()
 
-    def shown(self, entry: Entry) -> tuple[str, bool]:
+    def display(self, entry: Entry) -> tuple[str, bool]:
         value = self.value(entry)
         return (msgs.LOGIN_VALUE_FALLS_BACK.text(), True) if value is None else shown_value(entry, value, self.app.hidden)
 

@@ -43,8 +43,8 @@ from .login_tui_kit import (
     UNCHECKED,
     Body,
     Cursor,
-    LineEdit,
     Line,
+    LineEdit,
     ListPicker,
     PickItem,
     PromptView,
@@ -59,6 +59,7 @@ from .login_tui_kit import (
     page_keys,
     rpad,
     search_line,
+    typeahead_matches,
     wrap,
 )
 from .login_tui_settings import DefaultsView
@@ -457,7 +458,7 @@ def open_add_picker(app: Any) -> None:
             app.push(ProviderForm(app, Draft.new(pid)))
 
     app.push(ListPicker(app, msgs.LOGIN_FRAME_ADD.text(), items, picked,
-                        placeholder=msgs.LOGIN_PICK_PROVIDER_PLACEHOLDER.text()))
+                        placeholder=msgs.LOGIN_PICK_PROVIDER_PLACEHOLDER.text(), match=typeahead_matches))
 
 
 @dataclass
@@ -483,13 +484,28 @@ class Draft:
 
     @classmethod
     def update(cls, login: logins.Login, *, refetch: bool = False) -> Draft:
-        return cls("update", login.provider_id, existing=login, refetch=refetch,
-                   model_defaults=dict(login.model_defaults or {}))
+        return cls("update", login.provider_id, shape=login.shape_provider_id or "openai-completions",
+                   existing=login, refetch=refetch, model_defaults=dict(login.model_defaults or {}))
+
+    def known(self) -> bool:
+        """Whether js knows this provider itself, not only as a saved login."""
+        return self.mode != "custom" and any(p.id == self.provider_id for p in providers.login_providers())
+
+    def custom_shape(self) -> bool:
+        """Whether the login speaks an API shape of its own choosing: a
+        custom endpoint, new or saved."""
+        if self.mode == "custom":
+            return True
+        return self.mode == "update" and not self.known() and self.existing is not None \
+            and self.existing.shape_provider_id in API_SHAPE_IDS
 
     def provider(self) -> providers.ProviderDef:
-        if self.mode == "custom":
+        """The provider js knows this login as; for a custom endpoint, saved
+        or not, the API shape it speaks."""
+        if self.mode == "custom" or self.custom_shape():
             return providers.provider_for_login(self.shape)
-        return providers.provider_for_login(self.provider_id)
+        known = next((p for p in providers.login_providers() if p.id == self.provider_id), None)
+        return known or providers.provider_for_login(self.provider_id)
 
 
 @dataclass
@@ -527,6 +543,7 @@ class ProviderForm(View):
         if draft.mode == "custom":
             self.fields.append(FormField("name", "text", msgs.LOGIN_FIELD_NAME.text(), LineEdit(),
                                          msgs.LOGIN_FIELD_NAME_HELP.text()))
+        if draft.custom_shape():
             self.fields.append(FormField("shape", "choice", msgs.LOGIN_FIELD_SHAPE.text(),
                                          help=msgs.LOGIN_FIELD_SHAPE_HELP.text()))
         self.fields.append(FormField("url", "text", msgs.LOGIN_FIELD_URL.text(), LineEdit(url), self._url_help()))
@@ -568,7 +585,7 @@ class ProviderForm(View):
         if self.env_url:
             names = ", ".join(provider.base_url_env)
             parts.append(msgs.LOGIN_FIELD_URL_FROM_ENV.text(names=names))
-        elif provider.default_base_url and self.draft.mode != "custom":
+        elif provider.default_base_url and self.draft.known():
             parts.append(msgs.LOGIN_FIELD_URL_DEFAULT.text(url=provider.default_base_url))
         if provider.local:
             parts.append(msgs.LOGIN_FIELD_URL_LOCAL.text())
@@ -638,7 +655,7 @@ class ProviderForm(View):
                         placeholder = msgs.LOGIN_FIELD_HEADERS_NONE.text()
                     if f.key == "url" and not f.edit.text:
                         placeholder = (msgs.LOGIN_FIELD_URL_NONE if self.draft.provider().default_base_url
-                                       and self.draft.mode != "custom" else msgs.LOGIN_FIELD_URL_NEEDED).text()
+                                       and self.draft.known() else msgs.LOGIN_FIELD_URL_NEEDED).text()
                     if f.key == "key" and not focused and f.edit.text:
                         cell = fit([("value", mask(f.edit.text) if self.app.hidden else f.edit.text)], value_w)
                     else:
@@ -777,7 +794,7 @@ class ProviderForm(View):
             self.cursor = next(i for i, f in enumerate(self.fields) if f.error)
             return None
         existing = draft.existing
-        if draft.mode == "custom":
+        if draft.custom_shape():
             shape = next(s for s in API_SHAPES if s.id == draft.shape)
             sdk, shape_id = shape.sdk, shape.id
         else:
@@ -788,8 +805,8 @@ class ProviderForm(View):
         login = logins.Login(provider_id=_canonical(pid), sdk_provider_id=sdk, shape_provider_id=shape_id,
                              provider_base_url=url or None, provider_api_key=key or None, provider_headers=headers)
         if existing is not None:
-            login = replace(existing, provider_base_url=url or None, provider_api_key=key or None,
-                            provider_headers=headers)
+            login = replace(existing, sdk_provider_id=sdk, shape_provider_id=shape_id, provider_base_url=url or None,
+                            provider_api_key=key or None, provider_headers=headers)
         return login
 
     def submit(self, action: str) -> None:
@@ -968,6 +985,7 @@ class ModelChecklist(View):
         self.new = set(fetched) - set(cached) if cached and models is not None else set()
         self.gone = set(cached) - self.fetched if models is not None else set()
         self.added: set[str] = set()
+        self.kept_at_start = set(self.kept)
         self.filter: LineEdit | None = None
         self.query = ""
         self.cursor = 0
@@ -1027,7 +1045,7 @@ class ModelChecklist(View):
             meta = self.metadata.get(model)
             context = getattr(meta, "context_window", None) if meta is not None else None
             if context is None:
-                context = self.app.facts.of(f"{self.pid}/{model}")[0] if abs(index - self.cursor) <= height else None
+                context = self.app.facts.peek(f"{self.pid}/{model}")[0] if abs(index - self.cursor) <= height else None
             defaults = login_defaults.render(self.draft.model_defaults.get(model))
             lines.append([(box[1], box[0] + " "), ("value" if model in self.kept else "plain", pad(model, name_w)),
                           ("", " "), ("quiet", rpad(humanize_tokens(context), ctx_w)), ("", "  "),
@@ -1090,7 +1108,7 @@ class ModelChecklist(View):
         if self.filter is not None:
             if key == "escape":
                 self.filter = None
-                self.query = ""
+                self._requery("", rows)
                 return True
             if key == "enter":
                 self.filter = None
@@ -1108,9 +1126,11 @@ class ModelChecklist(View):
             return True
         if key == "escape":
             if self.query:
-                self.query = ""
-                return True
-            self.app.pop()
+                self._requery("", rows)
+            elif self.kept != self.kept_at_start or self.added:
+                self.app.confirm(msgs.LOGIN_CONFIRM_DROP_MODELS.text(), self.app.pop)
+            else:
+                self.app.pop()
             return True
         if key == "/":
             self.filter = LineEdit(self.query)
@@ -1146,6 +1166,13 @@ class ModelChecklist(View):
             return True
         return False
 
+    def _requery(self, query: str, rows: list[str]) -> None:
+        """A new filter, the cursor kept on the model it was on."""
+        model = rows[self.cursor] if self.cursor < len(rows) else None
+        self.query = query
+        fresh = self.rows()
+        self.cursor = fresh.index(model) if model in fresh else 0
+
     def _toggle(self, rows: list[str]) -> None:
         if self.cursor < len(rows):
             model = rows[self.cursor]
@@ -1161,7 +1188,8 @@ class ModelChecklist(View):
                     self.added.add(model)
                 self.kept.add(model)
             if ids:
-                self.cursor = self.options.index(ids[-1])
+                self.query = ""
+                self.cursor = self.rows().index(ids[-1])
             return None
 
         self.app.push(PromptView(self.app, msgs.LOGIN_FRAME_ADD_MODEL.text(provider=self.pid),

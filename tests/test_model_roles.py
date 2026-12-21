@@ -57,6 +57,7 @@ def test_the_default_role_is_model(tmp_path):
 
     model_roles.set_role(path, "default", "cpa/main", "high")
     assert settings.knob(_file(path), "MODEL") == "cpa/main"
+    assert settings.knob(_file(path), "EFFORT") == "high"
     assert _roles(path) is None
 
     model_roles.set_role(path, "default", None)

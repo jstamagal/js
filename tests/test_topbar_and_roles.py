@@ -60,8 +60,11 @@ def test_home_short():
 # --- roles --------------------------------------------------------------------
 
 def test_role_falls_back_along_its_chain_to_model():
-    store = {"MODEL": "cpa/opus", "MODEL_ROLES": {"fast": "local/qwen"}}
-    assert model_roles.resolve("default", store) == model_roles.Assignment("cpa/opus", None, "default")
+    store = {"MODEL": "cpa/opus", "EFFORT": "high", "MODEL_ROLES": {"fast": "local/qwen"}}
+    # Default is MODEL and EFFORT; a role that falls back to it borrows the
+    # model, not the main chat's effort.
+    assert model_roles.resolve("default", store) == model_roles.Assignment("cpa/opus", "high", "default")
+    assert model_roles.resolve("task-high", store) == model_roles.Assignment("cpa/opus", None, "default")
     assert model_roles.resolve("smol", store) == model_roles.Assignment("local/qwen", None, "fast")
     assert model_roles.resolve("task-high", store).source == "default"
     assert model_roles.resolve("smol", store, fallback=False) is None
@@ -80,13 +83,13 @@ def test_set_role_writes_model_roles_and_default_writes_model(tmp_path):
     path = tmp_path / "settings.json"
     model_roles.set_role(path, "vision", "anthropic/claude-sonnet-5-5")
     model_roles.set_role(path, "slow", "cpa/opus", "high")
-    model_roles.set_role(path, "default", "cpa/claude-opus-5-5")
+    model_roles.set_role(path, "default", "cpa/claude-opus-5-5", "xhigh")
     layer = settings_file.read(path).settings
     # A file with no MODEL_ROLES starts from the stock roles, so smol stays.
     assert model_roles.table(layer) == {"smol": "anthropic/claude-haiku-5-5",
                                         "vision": "anthropic/claude-sonnet-5-5",
                                         "slow": {"model": "cpa/opus", "effort": "high"}}
-    assert model_roles.own("default", layer) == ("cpa/claude-opus-5-5", None)
+    assert model_roles.own("default", layer) == ("cpa/claude-opus-5-5", "xhigh")
     model_roles.set_role(path, "vision", None)
     assert "vision" not in model_roles.table(settings_file.read(path).settings)
 

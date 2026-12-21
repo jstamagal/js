@@ -9,6 +9,8 @@ of efforts a role's model runs at, from none of its own to max.
 
 from __future__ import annotations
 
+import queue
+import threading
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -18,8 +20,8 @@ from . import messages as msgs, model_metadata, reasoning
 from .login_tui_kit import (
     Body,
     Cursor,
-    LineEdit,
     Line,
+    LineEdit,
     View,
     cut,
     described,
@@ -27,8 +29,8 @@ from .login_tui_kit import (
     humanize_tokens,
     matches,
     money,
-    page_keys,
     pad,
+    page_keys,
     rpad,
     search_line,
 )
@@ -45,10 +47,36 @@ EFFORT_MEANINGS: dict[str | None, msgs.Message] = {
 
 
 class ModelFacts:
-    """What the catalog knows of each `provider/model`, looked up once."""
+    """What the catalog knows of each `provider/model`, looked up once. A
+    long list asks with `peek`, which never waits: what is not known yet is
+    looked up in a thread, and ``ready`` is called when it is."""
 
-    def __init__(self) -> None:
+    def __init__(self, ready: Callable[[], None] = lambda: None) -> None:
         self._found: dict[str, tuple[int | None, int | None, tuple[float, float] | None, bool | None]] = {}
+        self._queue: queue.Queue[str] = queue.Queue()
+        self._asked: set[str] = set()
+        self._worker: threading.Thread | None = None
+        self.ready = ready
+
+    def peek(self, choice: str) -> tuple[int | None, int | None, tuple[float, float] | None, bool | None]:
+        """`of` when it is known; else (None, None, None, None) now and the
+        lookup in the background."""
+        if choice in self._found:
+            return self._found[choice]
+        if choice not in self._asked:
+            self._asked.add(choice)
+            self._queue.put(choice)
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._work, daemon=True)
+                self._worker.start()
+        return (None, None, None, None)
+
+    def _work(self) -> None:
+        while True:
+            choice = self._queue.get()
+            self.of(choice)
+            if self._queue.empty():
+                self.ready()
 
     def of(self, choice: str) -> tuple[int | None, int | None, tuple[float, float] | None, bool | None]:
         """(context window, output limit, (input, output) price per million
@@ -150,7 +178,7 @@ class ModelPicker(View):
                 lines.append([("label", "+ "), ("label", cut(msgs.LOGIN_PICK_TYPED.text(model=choice), room - 2))])
                 continue
             provider_id, _slash, model = choice.partition("/")
-            context, _out, price, _images = self.facts.of(choice) if index in near else (None, None, None, None)
+            context, _out, price, _images = self.facts.peek(choice) if index in near else (None, None, None, None)
             name = cut(provider_id + "/" + model, name_w)
             head_len = min(len(provider_id) + 1, len(name))
             lines.append([("quiet", name[:head_len]), ("value", name[head_len:]),
@@ -243,52 +271,38 @@ class EffortPicker(View):
     def _word(self, effort: str | None) -> str:
         return self.inherit if effort is None else effort
 
+    def _meaning(self, effort: str | None) -> str:
+        return self.inherit_help if effort is None else EFFORT_MEANINGS[effort].text()
+
     def body(self, room: int, height: int) -> Body:
-        lines: list[Line] = [[("label", self.role.upper()), ("quiet", "  →  "), ("value", self.model)], []]
-        row: Line = []
+        head: list[Line] = [[("label", self.role.upper()), ("quiet", "  →  "), ("value", self.model)]]
+        if self.allowed is not None:
+            ladder = [stop for stop in EFFORTS[1:] if stop in self.allowed]
+            head.append([("quiet", cut(msgs.LOGIN_EFFORT_TAKES.text(efforts=", ".join(ladder)), room))])
+        head.append([])
+        word_w = max(get_cwidth(self._word(effort)) for effort in EFFORTS) + 3
+        lines: list[Line] = []
         clicks: dict[int, Callable[[int], None]] = {}
-        spans: list[tuple[int, int, int]] = []
-        used = 0
-        rows: list[Line] = []
         for index, effort in enumerate(EFFORTS):
-            word = f" {self._word(effort)} "
-            cells = get_cwidth(word) + 1
-            if used + cells > room and row:
-                rows.append(row)
-                row, used = [], 0
-            off_ladder = (effort not in (None, "off") and self.allowed is not None and effort not in self.allowed)
-            style = "pill" if index == self.cursor else ("quiet" if off_ladder else "label")
-            spans.append((len(rows), used, index))
-            row += [(style, word), ("", " ")]
-            used += cells
-        rows.append(row)
-        start = len(lines)
-        for offset, line in enumerate(rows):
-            lines.append(line)
-            hits = [(x, i) for r, x, i in spans if r == offset]
-            clicks[start + offset] = lambda x, hits=hits: self._click(hits, x)
+            off_ladder = effort not in (None, "off") and self.allowed is not None and effort not in self.allowed
+            lines.append([("quiet" if off_ladder else "value", pad(self._word(effort), word_w)),
+                          ("quiet", cut(self._meaning(effort), room - word_w))])
+            clicks[index] = lambda _x, index=index: self._click(index)
         effort = EFFORTS[self.cursor]
-        meaning = self.inherit_help if effort is None else EFFORT_MEANINGS[effort].text()
         extra: list[Line] = []
         if self.custom:
             extra.append([("quiet", msgs.LOGIN_EFFORT_CUSTOM.text(effort=self.custom))])
         if self.allowed is not None and effort not in (None, "off") and effort not in self.allowed:
             nearest = reasoning.snap_effort(effort, self.allowed) or ""
             extra.append([("money", cut(msgs.LOGIN_EFFORT_NEAREST.text(effort=effort, nearest=nearest), room))])
-        return Body(lines=lines, foot=described(meaning, room, extra),
-                    foot_title=[("value", self._word(effort))], clicks=clicks)
+        return Body(lines=lines, cursor=self.cursor, head=head, clicks=clicks,
+                    foot=described(self._meaning(effort), room, extra), foot_title=[("value", self._word(effort))])
 
-    def _click(self, hits: list[tuple[int, int]], x: int) -> None:
-        chosen = None
-        for start, index in hits:
-            if x >= start:
-                chosen = index
-        if chosen is None:
-            return
-        if chosen == self.cursor:
+    def _click(self, index: int) -> None:
+        if index == self.cursor:
             self.key("enter")
         else:
-            self.cursor = chosen
+            self.cursor = index
 
     def hints(self) -> str:
         return msgs.LOGIN_HINT_EFFORT.text()
