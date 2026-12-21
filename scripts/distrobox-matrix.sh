@@ -5,13 +5,15 @@
 # the tools run and js answers a model. Not a test the suite runs: it takes the
 # GPUs' worth of CPU and an hour. Run it by hand after changing install.sh.
 #
-#   scripts/distrobox-matrix.sh                    every box, 6 at a time
+#   scripts/distrobox-matrix.sh                    every box, one at a time
 #   scripts/distrobox-matrix.sh debian-13 alpine-3.23-arm
-#   JOBS=12 FRESH=1 scripts/distrobox-matrix.sh    rebuild boxes that exist
+#   JOBS=3 FRESH=1 scripts/distrobox-matrix.sh     rebuild boxes that exist
 #
 # Environment:
 #   FRESH=1        remove an existing box (and its private home) first
-#   JOBS=N         boxes at once (default 6)
+#   JOBS=N         boxes at once (default 1). Each builds js's Rust: an -arm
+#                  box under qemu takes 5-9 GB and every core it can get, so
+#                  never run -arm boxes side by side on a box someone uses.
 #   INSTALL_URL    where install.sh comes from (default: GitHub main)
 #   JS_REPO JS_BRANCH   passed to install.sh (test a branch: a git daemon URL)
 #   MODEL_URL      the js -u spec for the check turn (default: none, no turn)
@@ -54,7 +56,7 @@ declare -A INIT=([wolfi-rolling]="apk del heimdal")
 
 INSTALL_URL="${INSTALL_URL:-https://raw.githubusercontent.com/jstamagal/js/main/install.sh}"
 OUT="${OUT:-$HOME/.local/state/js-distrobox-matrix}"
-JOBS="${JOBS:-6}"
+JOBS="${JOBS:-1}"
 mkdir -p "$OUT"
 token="${GITHUB_TOKEN:-$(gh auth token 2>/dev/null || true)}"
 
@@ -86,9 +88,14 @@ one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
     exists "$name" || distrobox create --yes --unshare-all --private-home "${hooks[@]}" \
         --image "$image" --name "$name" --additional-flags "--platform $platform"
     distrobox enter "$name" -- true
-    local env="GITHUB_TOKEN=$token JS_REPO=${JS_REPO:-https://github.com/jstamagal/js} JS_BRANCH=${JS_BRANCH:-main}"
+    # The token rides in a mode-600 file in the box's home, never on a command
+    # line where ps shows it; the install reads it and it is deleted after.
+    local tokfile="$home/.js-matrix-token"
+    if [ -n "$token" ]; then (umask 077; printf %s "$token" > "$tokfile"); fi
+    local env='GITHUB_TOKEN=$(cat ~/.js-matrix-token 2>/dev/null)'" JS_REPO=${JS_REPO:-https://github.com/jstamagal/js} JS_BRANCH=${JS_BRANCH:-main}"
     local rc=0
     distrobox enter "$name" -- sh -c "{ curl -fsSL '$INSTALL_URL' || wget -qO- '$INSTALL_URL'; } | $env sh -s -- --full --yes" || rc=$?
+    rm -f "$tokfile"
     echo "== install exit $rc after $((SECONDS - start))s"
     # install.sh exits non-zero when a tool it should have installed is
     # missing; this checks the four everything else stands on.
