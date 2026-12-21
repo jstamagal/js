@@ -181,7 +181,8 @@ write_eget_config() {
   file = "fzf"
 [packages.ast-grep]
   repo = "ast-grep/ast-grep"
-  asset_filters = ["musl", "SUF:.zip"]
+  # its musl build is dynamic (needs ld-musl), so match this box's libc
+  asset_filters = ["linux-$libc", "SUF:.zip"]
   file = "ast-grep"
 [packages.aria2c]
   repo = "abcfy2/aria2-static-build"
