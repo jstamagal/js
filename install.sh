@@ -102,6 +102,8 @@ have_cc || need="$need cc"
 sys_works 'ar --version' || need="$need ar"
 have bash || need="$need bash"
 have tar || need="$need tar"
+# Zig, which js-term's build fetches, ships as .tar.xz.
+have xz || need="$need xz"
 # js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
 [ -e /usr/include/linux/futex.h ] || need="$need kheaders"
 # rustup's musl toolchain links libgcc_s, which Chimera does not ship.
@@ -155,6 +157,8 @@ pkgs() { # the packages that give what $need names, for $pm
             tls:*) out="$out ca-certificates curl" ;;
             libgcc:*) out="$out libgcc" ;;
             git:emerge) out="$out dev-vcs/git" ;;
+            xz:apt) out="$out xz-utils" ;;
+            xz:emerge) out="$out app-arch/xz-utils" ;;
             *) out="$out $n" ;;
         esac
     done

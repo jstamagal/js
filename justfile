@@ -256,16 +256,17 @@ rust-build:
         echo "!! cargo not found: install Rust (curl https://sh.rustup.rs -sSf | sh), then rerun" >&2
         exit 1
     fi
-    PATH="$(scripts/ghostty-zig.sh):$PATH" cargo build --release --locked --manifest-path rust/Cargo.toml
+    zig="$(scripts/ghostty-zig.sh)"
+    PATH="$zig:$PATH" cargo build --release --locked --manifest-path rust/Cargo.toml
 
 # the Rust tests.
 rust-test:
-    PATH="$(scripts/ghostty-zig.sh):$PATH" cargo test --release --locked --manifest-path rust/Cargo.toml
+    zig="$(scripts/ghostty-zig.sh)" && PATH="$zig:$PATH" cargo test --release --locked --manifest-path rust/Cargo.toml
 
 # cargo fmt --check, and clippy with warnings as errors.
 rust-lint:
     cargo fmt --manifest-path rust/Cargo.toml --all --check
-    PATH="$(scripts/ghostty-zig.sh):$PATH" cargo clippy --release --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+    zig="$(scripts/ghostty-zig.sh)" && PATH="$zig:$PATH" cargo clippy --release --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 
 # ── testing ─────────────────────────────────────────────────────────────────
 
