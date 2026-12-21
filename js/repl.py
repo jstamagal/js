@@ -954,7 +954,8 @@ def _bar_turning(sup: supervisor.Supervisor, windows: subagent_windows.SubagentW
 
 
 def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: int,
-                     keepalive_at: float | None = None) -> str:
+                     keepalive_at: float | None = None, *, fmt: str | None = None,
+                     top: bool = False) -> str:
     """The REPL status bar from live state: what is running, on what, how full.
     In a subagent's window it is that subagent's: its model, agent, session
     and turn."""
@@ -1026,7 +1027,29 @@ def _status_bar_line(cfg: Config, state: ReplState, turn_active: bool, width: in
         below=below,
         effort=effort,
         editing=settings.knob(state.settings, "EDITING_MODE"),
+        fmt=fmt,
+        title=_chat_title(session_file) if top and session_file is not None else None,
+        directory=status_bar.home_short(Path.cwd()) if top else None,
     )
+
+
+_TITLE_CACHE: dict[Path, tuple[tuple[int, int], str | None]] = {}
+
+
+def _chat_title(session_file: Path) -> str | None:
+    """The chat's /name title, read again only when its file changed: the
+    top bar asks for it on every repaint."""
+    try:
+        info = session_file.stat()
+    except OSError:
+        return None
+    key = (info.st_mtime_ns, info.st_size)
+    cached = _TITLE_CACHE.get(session_file)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    title = session_catalog.session_title(session_file)
+    _TITLE_CACHE[session_file] = (key, title)
+    return title
 
 
 def _show_resume(state: ReplState, telemetry: runtime.Telemetry, width: int) -> None:
@@ -1120,6 +1143,15 @@ class Repl:
         turn_active = self._sup is not None and self._sup.turn_active()
         keepalive_at = self._keepalive.next_at if self._keepalive is not None else None
         return _status_bar_line(self.cfg, self.state, turn_active, width, keepalive_at)
+
+    def topbar(self, width: int) -> str | None:
+        """The top bar, `width` columns wide; None when TOPBAR_FORMAT is none."""
+        fmt = status_bar.topbar_format()
+        if fmt is None:
+            return None
+        turn_active = self._sup is not None and self._sup.turn_active()
+        keepalive_at = self._keepalive.next_at if self._keepalive is not None else None
+        return _status_bar_line(self.cfg, self.state, turn_active, width, keepalive_at, fmt=fmt, top=True)
 
     async def idle(self) -> None:
         """Return once every line the running session has taken has had its
@@ -1437,6 +1469,7 @@ class Repl:
                 on_eof=on_eof,
                 turn_active=lambda: _bar_turning(sup, child_windows),
                 status=self.status,
+                topbar=self.topbar,
                 editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
                 echo=lambda line: _echoes(line, state),
                 on_ex=on_ex,
