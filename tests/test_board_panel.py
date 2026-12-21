@@ -191,6 +191,10 @@ def test_the_panel_arriving_moves_nothing_on_screen_under_it(monkeypatch, tmp_pa
 
     run_on_screen(monkeypatch, _config(tmp_path), script)
 
+    # The top bar holds the screen's first row; the panel opens under it.
+    top = 1 if status_bar.topbar_format() is not None else 0
+    assert not top or seen["before"][0].startswith("js —")
+    seen = {name: rows[top:] for name, rows in seen.items()}
     before = seen["before"]
     assert any("Point number" in row for row in before)
     for rows, under in ((seen["one"], 1), (seen["two"], 2)):
