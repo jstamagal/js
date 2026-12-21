@@ -98,7 +98,13 @@ have tar || need="$need tar"
 # js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
 [ -e /usr/include/linux/futex.h ] || need="$need kheaders"
 # rustup's musl toolchain links libgcc_s, which Chimera does not ship.
-if [ "$libc" = musl ] && ! ls /lib/libgcc_s.so.1 /usr/lib/libgcc_s.so.1 >/dev/null 2>&1; then need="$need libgcc"; fi
+if [ "$libc" = musl ] && ! ls /lib/libgcc_s.so /usr/lib/libgcc_s.so >/dev/null 2>&1; then need="$need libgcc"; fi
+# Downloads need a working TLS: a minimal image can lack CA certificates, or
+# ship a curl missing its libraries (Slackware's container).
+tls_ok() {
+    curl -fsS -o /dev/null https://github.com 2>/dev/null || wget -q -O /dev/null https://github.com 2>/dev/null
+}
+tls_ok || need="$need tls"
 
 pm_id() {
     for pm in apt-get:apt dnf:dnf yum:dnf zypper:zypper pacman:pacman xbps-install:xbps apk:apk emerge:emerge slackpkg:slackpkg; do
@@ -127,7 +133,10 @@ pkgs() { # the packages that give what $need names, for $pm
             kheaders:apk) out="$out linux-headers" ;;
             kheaders:emerge) out="$out sys-kernel/linux-headers" ;;
             kheaders:slackpkg) out="$out kernel-headers" ;;
-            libgcc:apk) out="$out $([ "$chimera" = 1 ] && echo libgcc-chimera || echo libgcc)" ;;
+            libgcc:apk) out="$out $([ "$chimera" = 1 ] && echo libgcc-chimera libgcc-chimera-devel || echo libgcc)" ;;
+            tls:slackpkg) out="$out perl ca-certificates curl brotli cyrus-sasl nghttp2 nghttp3 ngtcp2 libssh2 libpsl" ;;
+            tls:emerge) out="$out app-misc/ca-certificates net-misc/curl" ;;
+            tls:*) out="$out ca-certificates curl" ;;
             libgcc:*) out="$out libgcc" ;;
             git:emerge) out="$out dev-vcs/git" ;;
             *) out="$out $n" ;;
@@ -171,8 +180,10 @@ if [ -n "$need" ]; then
     elif pm_ok "$(pkgs)"; then
         # shellcheck disable=SC2046
         pm_run $(pkgs) || warn "the package manager failed; carrying on rootless"
+        if have update-ca-certificates; then $pm_s update-ca-certificates >/dev/null 2>&1 || true; fi
     fi
 fi
+tls_ok || die "https does not work here (no CA certificates, or a broken curl and wget): fix that and rerun"
 
 # ── 2. eget, git, the checkout ──────────────────────────────────────────────
 have tar || die "no tar, and nothing to unpack downloads without it: install tar and rerun"
