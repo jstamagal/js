@@ -86,32 +86,46 @@ fetch() { # fetch URL FILE
     else die "need curl or wget to download $1"; fi
 }
 
-# ── 1. the package manager: git, cc, bash ───────────────────────────────────
+# ── 1. the package manager: git, cc, bash, tar ──────────────────────────────
 have_cc() { have cc || have gcc || have clang; }
 need=""
 have git || need="$need git"
 have_cc || need="$need cc"
 have bash || need="$need bash"
+have tar || need="$need tar"
 
+pkgs() { # pkgs PM: the packages that give what $need names
+    out=""
+    for n in $need; do
+        case "$n:$1" in
+            cc:apt) out="$out clang libc6-dev" ;;
+            cc:dnf | cc:zypper) out="$out clang glibc-devel" ;;
+            cc:xbps) out="$out clang $([ "$libc" = musl ] && echo musl-devel || echo glibc-devel)" ;;
+            cc:apk) out="$out clang $(grep -qi chimera /etc/os-release 2>/dev/null || echo musl-dev)" ;;
+            cc:slackpkg) out="$out llvm" ;;
+            cc:emerge) ;; # a stage3 has gcc
+            cc:*) out="$out clang" ;;
+            git:emerge) out="$out dev-vcs/git" ;;
+            *) out="$out $n" ;;
+        esac
+    done
+    echo "$out"
+}
 pm_install() { # pm_install SUDO
     s="$1"
     if have apt-get; then
         $s apt-get update -qq
-        DEBIAN_FRONTEND=noninteractive $s apt-get install -y -qq git clang libc6-dev bash ca-certificates xz-utils
-    elif have dnf; then $s dnf install -y -q git clang glibc-devel bash xz
-    elif have yum; then $s yum install -y -q git clang glibc-devel bash xz
-    elif have zypper; then $s zypper --non-interactive install git clang glibc-devel bash xz
-    elif have pacman; then $s pacman -Sy --noconfirm --needed git clang bash xz
-    elif have xbps-install; then
-        if [ "$libc" = musl ]; then $s xbps-install -Sy git clang musl-devel bash xz
-        else $s xbps-install -Sy git clang glibc-devel bash xz; fi
-    elif have apk; then
-        if grep -qi chimera /etc/os-release 2>/dev/null; then $s apk add git clang bash xz
-        else $s apk add git clang musl-dev bash xz; fi
-    elif have emerge; then $s emerge --quiet --noreplace dev-vcs/git app-shells/bash
-    elif have slackpkg; then $s slackpkg -batch=on -default_answer=y install git llvm bash
-    elif have pkg && [ -n "${TERMUX_VERSION:-}" ]; then pkg install -y git clang bash
-    else warn "no package manager I know; carrying on rootless"; return 1
+        DEBIAN_FRONTEND=noninteractive $s apt-get install -y -qq $(pkgs apt)
+    elif have dnf; then $s dnf install -y -q $(pkgs dnf)
+    elif have yum; then $s yum install -y -q $(pkgs dnf)
+    elif have zypper; then $s zypper --non-interactive install $(pkgs zypper)
+    elif have pacman; then $s pacman -Sy --noconfirm --needed $(pkgs pacman)
+    elif have xbps-install; then $s xbps-install -Sy $(pkgs xbps)
+    elif have apk; then $s apk add $(pkgs apk)
+    elif have emerge; then $s emerge --quiet --noreplace $(pkgs emerge)
+    elif have slackpkg; then $s slackpkg -batch=on -default_answer=y install $(pkgs slackpkg)
+    elif have pkg && [ -n "${TERMUX_VERSION:-}" ]; then pkg install -y $(pkgs pkg)
+    else warn "no package manager I know"; return 1
     fi
 }
 
@@ -136,13 +150,29 @@ if [ -n "$need" ]; then
 fi
 
 # ── 2. eget, git, the checkout ──────────────────────────────────────────────
-if [ ! -x "$BIN/eget" ]; then
+have tar || die "no tar, and nothing to unpack downloads without it: install tar and rerun"
+eget_works() { "$BIN/eget" --version >/dev/null 2>&1; }
+if ! eget_works; then
     say "eget -> $BIN"
     tmp="$(mktemp -d)"
-    fetch "https://github.com/inherelab/eget/releases/latest/download/eget-linux-$arch.tar.gz" "$tmp/eget.tgz"
-    tar -xzf "$tmp/eget.tgz" -C "$tmp"
-    mv "$tmp/eget-linux-$arch" "$BIN/eget"
-    chmod 755 "$BIN/eget"
+    # The fork's release first: static builds. Upstream's link glibc >= 2.34.
+    for repo in jstamagal/eget inherelab/eget; do
+        if fetch "https://github.com/$repo/releases/latest/download/eget-linux-$arch.tar.gz" "$tmp/eget.tgz" 2>/dev/null &&
+            tar -xzf "$tmp/eget.tgz" -C "$tmp" && mv "$tmp/eget-linux-$arch" "$BIN/eget" && chmod 755 "$BIN/eget" &&
+            eget_works; then break; fi
+        rm -f "$BIN/eget"
+    done
+    if ! eget_works; then
+        # Neither runs here (musl, old glibc): build it static with a Go that
+        # lives only as long as this step.
+        say "eget: no release runs on this $libc; building it with Go (a minute)"
+        gover="$(fetch "https://go.dev/VERSION?m=text" /dev/stdout | head -1)"
+        fetch "https://go.dev/dl/$gover.linux-$arch.tar.gz" "$tmp/go.tgz"
+        tar -xzf "$tmp/go.tgz" -C "$tmp"
+        CGO_ENABLED=0 GOBIN="$BIN" GOPATH="$tmp/gopath" GOCACHE="$tmp/cache" GOFLAGS=-modcacherw \
+            "$tmp/go/bin/go" install github.com/inherelab/eget/cmd/eget@latest
+        eget_works || die "could not build eget"
+    fi
     rm -rf "$tmp"
 elif [ "$update" = 1 ]; then
     eget update --self >/dev/null 2>&1 </dev/null || warn "eget could not update itself"
@@ -226,7 +256,7 @@ for tier in $tiers; do
             sed -n 's/^#js: link //p' "$state/$name.toml" | tr ' ' '\n' | sed '/^$/d' >> "$state/links"
             sed -n 's/^#js: sdk //p' "$state/$name.toml" >> "$state/sdks"
         fi
-        [ -n "$hook" ] && echo "$name $hook" >> "$state/hooks"
+        if [ -n "$hook" ]; then echo "$name $hook" >> "$state/hooks"; fi
         echo "$name" >> "$state/names"
     done
 done
@@ -239,7 +269,7 @@ fi
 eget install --all --batch 0 --quiet </dev/null >"$state/eget.log" 2>&1 || { grep -i 'error' "$state/eget.log" >&2; warn "eget reported failures (above)"; }
 
 while read -r rel; do
-    [ -e "$TOOLS/$rel" ] && ln -sfn "$TOOLS/$rel" "$BIN/$(basename "$rel")"
+    if [ -e "$TOOLS/$rel" ]; then ln -sfn "$TOOLS/$rel" "$BIN/$(basename "$rel")"; fi
 done < "$state/links"
 if [ -s "$state/sdks" ]; then
     eget sdk index refresh --all </dev/null >/dev/null 2>&1 || warn "eget could not refresh the SDK indexes"
@@ -255,7 +285,9 @@ if [ -s "$state/sdks" ]; then
         newest="$(ls -dt "$TOOLS/share/sdk/$dir"/*/ 2>/dev/null | head -1)"
         newest="${newest%/}"
         [ -n "$newest" ] || continue
-        for exe in $exes; do [ -e "$newest/bin/$exe" ] && ln -sfn "$newest/bin/$exe" "$BIN/$exe"; done
+        for exe in $exes; do
+            if [ -e "$newest/bin/$exe" ]; then ln -sfn "$newest/bin/$exe" "$BIN/$exe"; fi
+        done
         # Only the linked version is kept.
         for old in "$TOOLS/share/sdk/$dir"/*; do [ "$old" = "$newest" ] || rm -rf "$old"; done
     done < "$state/sdks"

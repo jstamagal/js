@@ -42,6 +42,13 @@ gentoo-stage3               docker.io/gentoo/stage3:latest         arm
 chimera-musl                docker.io/chimeralinux/chimera:latest  arm
 "
 
+# What a box needs before distrobox's own setup runs in it (--pre-init-hooks)
+# or after (--init-hooks), keyed by name without -arm.
+# void-glibc: the image has no /etc/default/libc-locales, which distrobox edits.
+# wolfi: heimdal's su shadows util-linux's, and distrobox needs the latter.
+declare -A PRE_INIT=([void-glibc]="xbps-install -Sy glibc-locales")
+declare -A INIT=([wolfi-rolling]="apk del heimdal")
+
 INSTALL_URL="${INSTALL_URL:-https://raw.githubusercontent.com/jstamagal/js/main/install.sh}"
 OUT="${OUT:-$HOME/.local/state/js-distrobox-matrix}"
 JOBS="${JOBS:-6}"
@@ -60,6 +67,7 @@ exists() { distrobox list 2>/dev/null | awk -F'|' 'NR > 1 { gsub(/ /, "", $2); p
 
 one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
     local name=$1 image=$2 platform=$3 log="$OUT/$1.log" start=$SECONDS
+    eval "$PRE_INIT_DECL"; eval "$INIT_DECL"
     local home="$HOME/.local/share/distrobox/homes/$name"
     exec >"$log" 2>&1
     echo "== $name: $image $platform $(date -Is)"
@@ -69,7 +77,10 @@ one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
     else
         rm -rf "$home"
     fi
-    exists "$name" || distrobox create --yes --unshare-all --private-home \
+    local base=${name%-arm} hooks=()
+    [ -n "${PRE_INIT[$base]:-}" ] && hooks+=(--pre-init-hooks "${PRE_INIT[$base]}")
+    [ -n "${INIT[$base]:-}" ] && hooks+=(--init-hooks "${INIT[$base]}")
+    exists "$name" || distrobox create --yes --unshare-all --private-home "${hooks[@]}" \
         --image "$image" --name "$name" --additional-flags "--platform $platform"
     distrobox enter "$name" -- true
     local env="GITHUB_TOKEN=$token JS_REPO=${JS_REPO:-https://github.com/jstamagal/js} JS_BRANCH=${JS_BRANCH:-main}"
@@ -88,6 +99,7 @@ one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
         "$rc" "$missing" "$turn" "$((SECONDS - start))" >> "$OUT/summary.txt"
 }
 export -f one exists
+export PRE_INIT_DECL="$(declare -p PRE_INIT)" INIT_DECL="$(declare -p INIT)"
 export OUT INSTALL_URL token JS_REPO JS_BRANCH MODEL_URL FRESH
 
 if [ $# -gt 0 ]; then
