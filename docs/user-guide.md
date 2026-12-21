@@ -90,7 +90,7 @@ js -p "summarize this repo"
 Local Ollama shortcut:
 
 ```bash
-js --login ollama
+js auth login --provider ollama --base-url http://127.0.0.1:11434/v1 --all-models
 export JS_MODEL="gemma4:e4b"
 js -p "describe this image"
 ```
@@ -160,14 +160,18 @@ Provider login:
 
 ```bash
 js --login                 # providers, keys and model roles on one screen
-js --login deepseek        # use DEEPSEEK_API_KEY if present, otherwise prompt
-js --login openrouter      # offers OPENROUTER_API_KEY if set
-js --login ollama          # local Ollama defaults
-js --login llama.cpp       # local llama.cpp defaults
-js --login mimo            # Xiaomi MiMo API
-js --login mimo-token-plan # Xiaomi MiMo Token Plan
+js --login deepseek        # the same screen, on deepseek
+js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test   # no screen
+js auth login --provider ollama --base-url http://127.0.0.1:11434/v1 --all-models
+js auth login --provider openai-completions --name mybox \
+  --base-url http://box:8080/v1 --api-key-env BOX_KEY --non-interactive
+js auth list               # saved logins
 js --logout deepseek       # remove saved login and cached models
 ```
+
+`js auth login` with flags logs in with no screen, the way an agent does;
+`js auth login --help` lists every flag. `js --login`, `js --logout` and
+`js --models-edit` are `js auth login`, `logout` and `models` under short names.
 
 REPL commands:
 

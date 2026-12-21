@@ -15,7 +15,8 @@
 | `js/sampling.py` | `SAMPLING_FIELDS`, the typed `Sampling`, `parse_template_kwargs` |
 | `js/login_defaults.py` | per-server and per-model login defaults (`KEYS`), the layer order (`LAYERS`), `login_for`, `resolve`, `for_turn` |
 | `js/logins.py` | the `Login` dataclass, the `etc/auth/logins.toml` store (lock, atomic write, quarantine), the model cache, `test_login_with_metadata` |
-| `js/login_cli.py` | `js --login` / `--logout` / `--models-edit`: menus, API shapes (`_API_SHAPES`), key prompts, model keep-list |
+| `js/auth_cli.py` | `js auth login/logout/models/list` and their short names `js --login` / `--logout` / `--models-edit`: login from flags with no screen, API shapes (`SHAPES`), the default-model pick, `--test`; opens the login screen with no flags |
+| `js/login_cli.py` | The login screen's interactive steps: menus, key prompts, model keep-list |
 | `js/listings.py` | `--list-providers`, `--list-logins`, `--list-models`, `--list-sessions` printers |
 | `js/model_metadata.py` | the models.dev catalog mirror and refresh, `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
 | `js/model_matching.py` | `match_routed`: name normalization, maker-first, window vote, `-latest` family matching |

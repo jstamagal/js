@@ -2,7 +2,7 @@
 name: js-models-and-providers
 description: js model routing and providers: the model string, `-m` `-u` `-r`, `--login` and saved logins, endpoint URLs for llama-server, vLLM or OpenRouter, API keys, reasoning effort, sampling, max tokens, context window, retries and provider errors (401, 404, 429, empty answer), and `js generate` for images, audio and video. Load when a model will not answer, routes to the wrong place, or must be pointed at an endpoint.
 paths:
-  - js/{providers,routing,model_client,model_matching,model_metadata,model_profiles,logins,login_cli,login_defaults,reasoning,sampling,request_params,retry,provider_errors,served_limits,endpoint_uri,stream_transport,stream_protocols,media}.py
+  - js/{providers,routing,model_client,model_matching,model_metadata,model_profiles,logins,login_cli,auth_cli,login_defaults,reasoning,sampling,request_params,retry,provider_errors,served_limits,endpoint_uri,stream_transport,stream_protocols,media}.py
   - js/generate*.py
   - js/toolkit/generate.py
 ---
@@ -63,7 +63,8 @@ js -u anthropic+http://claude-sonnet-5:sk-xxxx@localhost:8317 -p "hi"
 js -u responses+https://gpt-6:sk-proj-xxxx@api.openai.com/v1 -p "hi"
 
 # 2. Saved login (prefix routing, cached model list, per-server defaults).
-js --login                      # menu -> <add custom provider> -> id, API shape, base URL, key
+js auth login --provider openai-completions --name mybox --base-url http://gpubox:8080/v1 \
+  --api-key-env BOX_KEY --all-models --non-interactive   # no screen; js --login alone opens one
 js -m mybox/qwen3.8-27b -p "hi"
 
 # 3. Pin a builtin provider through settings or env.
@@ -82,14 +83,20 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
 
 - Store: `$JS_HOME/etc/auth/logins.toml` (TOML, one table per id, mode 600,
   key in plain text). Model list cache: `$JS_HOME/var/cache/models-cache.json`.
-- `js --login [id]` and `js --logout <id>` work only on an interactive TTY. `js --models-edit <id>` must be the first word.
+- `js auth login [id] FLAGS` logs in with no screen and no TTY: `--provider`, `--name`, `--base-url`,
+  `--api-key`/`--api-key-env VAR`/`--api-key -`, `--header K=V`, `--all-models`, `--add-model ID`,
+  `--remove-model ID`, `--default-model ID`, `--no-fetch`, `--test`, `--strict`, `--non-interactive`,
+  `--json`. Exit 0 ok, 1 something asked for failed (the login may still be saved), 2 usage.
+  `js auth login --help` is the full manual. `js auth logout <id>`, `js auth list [--json]`.
+- `js --login`, `js --logout`, `js --models-edit` are the same commands under short names and take the
+  same flags; with no flags `js --login [id]` opens the login screen, which needs a TTY.
 - Custom API shapes: `openai-completions`, `openai-responses`, `anthropic-custom`, `cliproxyapi`.
 - **There is no OAuth login of any kind.** `openai-codex`, `xai-oauth`,
   `codex_provider.py`, `codex_auth.py`, `xai_auth.py` and `oauth_loopback.py`
   were removed on 2026-11-16 (commit 74d43ddd). Plain `xai` with `XAI_API_KEY` remains.
 - **`js rotate` does not rotate keys.** It archives old chats and logs into
-  `var/archive/`. To change a key, run `js --login <id>` and pick "Update URL / API key / headers".
-- REPL `/logout` clears only this session's provider, URL and key. Deleting a saved login takes `js --logout <id>`.
+  `var/archive/`. To change a key: `js auth login <id> --api-key-env VAR --no-fetch`.
+- REPL `/logout` clears only this session's provider, URL and key. Deleting a saved login takes `js auth logout <id>`.
 
 ## Listing
 
@@ -160,11 +167,11 @@ appended after the `--extra` entries. Settings in general:
 
 | Wrong | Right |
 | --- | --- |
-| Expecting `ANTHROPIC_API_KEY` in env to make `anthropic/claude-...` work | `js --login anthropic`, or `JS_PROVIDER=anthropic` with a bare id |
+| Expecting `ANTHROPIC_API_KEY` in env to make `anthropic/claude-...` work | `js auth login anthropic --api-key-env ANTHROPIC_API_KEY`, or `JS_PROVIDER=anthropic` with a bare id |
 | `-u http://model@box:8080` for llama-server | `-u http://model@box:8080/v1`, or `openai+http://...` |
 | `-u http://model:x@box/v1` expecting key `x` | `x` is not a secret, so it stays in the model (`model:x`). Use a real-looking key, or `JS_API_KEY=x` |
 | Looking for `codex_provider.py` / OAuth refresh | Removed. Codex-style models come through CLIProxyAPI (`cpa` login, `cliproxyapi` shape) |
-| `js rotate` to rotate a key | `js --login <id>` → Update URL / API key / headers |
+| `js rotate` to rotate a key | `js auth login <id> --api-key-env VAR` |
 | `js --list-logins` / `--list-providers` without `--json` | Both require `--json` |
 | Setting `parallel_tool_calls` somewhere in js | js never sends it. Add `EXTRA_PARAMS {"parallel_tool_calls": false}`. `PARALLEL_TOOLS_MAX` (8) is how many js *runs* at once |
 | `MAX_OUTPUT_TOKENS` | The setting is `OUTPUT_TOKENS_MAX` (`--max-out`, env `JS_OUTPUT_TOKENS_MAX` or `JS_MAX_OUTPUT_TOKENS`) |
@@ -175,7 +182,7 @@ appended after the `--extra` entries. Settings in general:
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `Provider 'x' is not logged in` | Known prefix with no login and no pin | `js --login x`, or pin `PROVIDER x` |
+| `Provider 'x' is not logged in` | Known prefix with no login and no pin | `js auth login x --api-key-env VAR`, or pin `PROVIDER x` |
 | `Model '...' has no provider and no login` | Bare or unknown-prefix id with no `PROVIDER` and no `BASE_URL` | Prefix a logged-in provider, use `-u`, or set `PROVIDER` |
 | 404 on `/v1/messages` from an OpenAI server | `-u` path lacked `/v1` → Anthropic wire | Add `/v1` or `openai+` |
 | `The model returned no answer.` (exit 1) | Last assistant text empty: reasoning ate the cap, content filter, an empty `stop`, or the retry limit | Read `ERRORS.md` § No answer; raise `--max-out` or lower `-r` |

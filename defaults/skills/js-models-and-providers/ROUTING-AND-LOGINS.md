@@ -167,10 +167,11 @@ EOF
 ```
 
 A set key is used only once the provider is routed (by login, pin, or for
-`openrouter` the key itself). At `js --login`, js offers an env key
-(`Found ENV:<NAME> ... Use it? [y/N]`) and never takes it on its own.
+`openrouter` the key itself). `js auth login` takes an env key only when
+`--api-key-env NAME` names it; when a key it needs is missing it names the
+variable that is set.
 
-## 5. Logins (`js/logins.py`, `js/login_cli.py`, `js/login_defaults.py`)
+## 5. Logins (`js/logins.py`, `js/auth_cli.py`, `js/login_cli.py`, `js/login_defaults.py`)
 
 ### On disk
 
@@ -214,10 +215,12 @@ the opencode-go headers. opencode-go also counts by host: any request to
 
 | Command | Effect |
 | --- | --- |
-| `js --login` / `js login` | "Manage providers" menu: `<add custom provider>`, saved rows (`r` rename, `d` delete, Enter → Update URL / API key / headers · Models · Defaults · Remove), `<add registry provider>` |
-| `js --login <id>` | Log in to that id directly (registry id or a new custom id) |
-| `js --logout <id>` | Delete the login **and** its model cache |
-| `js --models-edit <id>` | Curses keep-list over cached models. Must be the first argv word |
+| `js --login` / `js login` / `js auth login` | The login screen (providers, keys, roles); needs a TTY |
+| `js --login <id>` / `js auth login <id>` | The login screen on that login |
+| `js auth login [id] FLAGS` / `js --login [id] FLAGS` | Log in with no screen and no TTY (`js/auth_cli.py`); see below |
+| `js auth logout <id>` / `js --logout <id>` | Delete the login **and** its model cache |
+| `js auth models <id>` / `js --models-edit <id>` | The screen on its models; with flags, `js auth login <id>` for a saved login |
+| `js auth list [--json]` | Saved logins: shape, base URL, key ends, cached model count, which holds the default model |
 | `js --list-models [TERM...]` | Cached list, else live fetch. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
 | `js --refresh-model-catalog` | Download the models.dev catalog now |
 | REPL `/login <name>` | Activate a saved login for this session |
@@ -227,21 +230,38 @@ the opencode-go headers. opencode-go also counts by host: any request to
 | REPL `/model [name]`, `/pick-model`, `/models [limit]` | Switch model (a logged-in prefix also switches provider, URL, key and headers); picker; live list |
 | REPL `/save server` | Write this session's `KEYS` values into the login's `model_defaults[<model>]` |
 
-`--login`, `--logout`, `--models-edit` run before argparse, need an
-interactive TTY (`Login failed: needs an interactive terminal`, exit 2), and
-refuse `--json`.
+First on the line, `--login`, `--logout`, `--models-edit` run before argparse
+and need no valid agent or config; after js options (`--extra ...`) they run
+after setup, so those options apply. Every word after one is `js auth`'s.
 
-### The `--login` flow for a custom provider
+### `js auth login` with flags
 
-1. `Custom provider id` (`[A-Za-z0-9_.-]+`, kept as typed; rename refuses a case-only collision).
-2. `Select API shape`: openai-completions · openai-responses · anthropic-custom · cliproxyapi.
-3. `Base URL [default]`, from env, then the saved login, then the provider default.
-4. The env key offer (`[y/N]`, default no), then `Enter API key. Enter for none`. An empty key on a keyless-allowed provider stores `LOCAL_API_KEY_PLACEHOLDER` (`x`).
-5. For cliproxyapi only: `Headers k=v,k=v, optional`.
-6. `Fetching models.`, which calls `list_models()`. **If that fails, the login is still saved** with 0 cached models ("Saving the login anyway"). Fix it later with Models → Re-fetch.
-7. A keep-list of the models (`e` edits per-model defaults), then `Model ids the list missed, comma-separated`.
+```bash
+js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
+  --name cpa-openai --all-models --default-model deepseek-v4.1-1214 --test --json
+```
 
-The key prompt echoes unless `PARANOID_MODE` is not `off`, in which case it uses `getpass` and masks keys.
+1. Which login: `NAME`/`--name` (`[A-Za-z0-9_.-]+`) and `--provider` (a known provider, or a shape:
+   openai-completions · openai-responses · anthropic-custom · cliproxyapi). A saved login named
+   alone is updated; its URL, key and headers stay unless a flag changes them.
+2. Base URL: `--base-url`, else the saved login's, else the provider's own (never for a `local`
+   provider, whose default only seeds the prompt). A shape or local provider without one is an error.
+3. Key: `--api-key`, `--api-key -` (stdin), `--api-key-env VAR`, else the saved key, else the
+   provider's default key. A keyless-allowed provider stores `LOCAL_API_KEY_PLACEHOLDER` (`x`).
+4. `--header K=V` merges into the saved headers; `K=` removes one.
+5. Unless `--no-fetch`: `list_models()` and the served limits. **If that fails the login is still
+   saved and the exit is 1**; `--strict` saves nothing.
+6. Models cached: `--all-models` every listed one; `--add-model` alone only those; neither: a new
+   login caches all, a saved one keeps its list. `--remove-model` drops; unlisted ids are cached
+   with a warning.
+7. `--default-model ID` writes `MODEL` (bare id → `NAME/ID`; a known `provider/` prefix as written).
+   `--non-interactive` without it picks: the current default if on this login, the provider's
+   `default_model`, then the first cached chat model (`auth_cli.is_chat_model`).
+8. `--test` sends `1+1=` to the default model if on this login, else the picked one.
+
+On a terminal without `--non-interactive`/`--json`, missing pieces are asked in plain prompts (the
+key through `getpass` when `PARANOID_MODE` masks keys); elsewhere they are an error naming the flag,
+exit 2.
 
 ### Per-server and per-model defaults
 

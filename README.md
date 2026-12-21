@@ -288,8 +288,21 @@ The Models menu also adds ids to an empty cache or re-fetches the live list;
 failed or cancelled fetches preserve the existing cache. Removed model ids can
 be added again or recovered by re-fetching.
 
-One-shot forms remain available: `js --login <id>`, `js --logout <id>`, and
-`js --models-edit <id>` (offline cached-model curation).
+`js auth login` logs in from flags alone, with no screen, so an agent can do
+it: it saves the login where the screen does, caches the models asked for, can
+set the default model and can prove the key with one request. `js --login`,
+`js --logout` and `js --models-edit` are `js auth login`, `js auth logout` and
+`js auth models` under their short names, with the same flags; with no flags
+`js --login [NAME]` opens the screen. `js auth list` shows the saved logins.
+
+```bash
+js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY \
+  --provider openai-completions --name cpa-openai --all-models --non-interactive
+js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test --json
+js auth logout cpa-openai
+```
+
+`js auth login --help` documents every flag, the exit codes and what is saved.
 
 ## Compaction
 

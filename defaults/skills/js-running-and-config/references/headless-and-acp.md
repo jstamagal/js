@@ -11,14 +11,15 @@ OpenAI-compatible endpoint given with `-u`.
 1. `--home` stripped and the home selected.
 2. `--acp` (first word not a command) → ACP server.
 3. Startup: home skeleton made, old-layout warnings, `tmp/` sweep.
-4. First word a command (`generate init rotate cleanup schedule`) → that module.
-5. First word `login`/`logout`/`models-edit` → login code.
+4. First word a command (`auth generate init rotate cleanup schedule ...`) → that module.
+5. First word `--login`/`--logout`/`--models-edit` (or `login`/`logout`/`models-edit`) → `js auth`
+   with the rest of the line.
 6. argparse and the refusals (glued short options, JSON combinations).
 7. `--loop` → loop controller (re-runs js as children).
 8. `_setup`: `-u` desugared, setting flags → `--extra`, bare `-s` → picker,
    `.env` loaded, `-C DIR` jail entered.
 9. `--verify`, `--list-sessions`, `--last`/`--session-key`, `--login`/
-   `--logout`, `--list-agents|providers|logins|models`,
+   `--logout`/`--models-edit` after js options (→ `js auth`), `--list-agents|providers|logins|models`,
    `--refresh-model-catalog`.
 10. `--bench`, `--compact`, `--migrate-config`, `--commit`.
 11. **Agent auto-bench**: the agent has `NN-benchmark.md` files → bench.
