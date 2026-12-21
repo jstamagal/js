@@ -427,7 +427,7 @@ class RowsView(View):
                     cell = fit([("quiet" if empty else ("value" if changed else "plain"), text.replace("\n", " "))],
                                value_w)
             word, style = self.tag(row)
-            lines.append([("label" if not changed else "title", pad(row.label, label_w)), *cell, ("", " "),
+            lines.append([("label" if not changed else "title", pad(row.label, label_w - 2)), ("", "  "), *cell, ("", " "),
                           (style, pad(word, tag_w))])
         return lines, clicks
 
@@ -799,7 +799,7 @@ class SettingsView(RowsView):
             return Body(lines=lines, head=head, head_clicks=head_clicks)
         title, foot = self.describe(entry, room)
         return Body(lines=lines, cursor=self.cursor, head=head, head_clicks=head_clicks, foot=foot,
-                    foot_title=title, clicks=clicks, foot_max=max(3, height - 10))
+                    foot_title=title, clicks=clicks, foot_max=max(4, (height - 4) // 2))
 
     def _click_tab(self, spans: list[tuple[int, int, int]], x: int) -> None:
         for start, end, index in spans:
@@ -950,7 +950,7 @@ class DefaultsView(RowsView):
         entry = self.current()
         title, foot = self.describe(entry, room) if entry is not None else ([], [])
         return Body(lines=lines, cursor=self.cursor, foot=foot, foot_title=title, clicks=clicks,
-                    foot_max=max(3, height - 10))
+                    foot_max=max(4, (height - 4) // 2))
 
     def hints(self) -> str:
         return (msgs.LOGIN_HINT_SETTING_EDIT if self.editing is not None else msgs.LOGIN_HINT_DEFAULTS).text()
