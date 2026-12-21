@@ -141,6 +141,23 @@ work:
 /models 50
 ```
 
+## Model Roles
+
+`MODEL_ROLES` maps a role name to a model, so a job can ask for "the small
+model" or "the vision model" instead of naming one. `js/model_roles.py` lists the
+roles js knows: `default` is `MODEL`; `smol` handles chat titles, summaries and
+commit messages; then `vision`, `fast`, `slow`, `task-fast`, `task-medium`,
+`task-high` and `visual-design`. Any other name in the map is a role too. A
+value is `provider/model`, or `{"model": "provider/model", "effort": "high"}`.
+A role with no entry falls back along its chain: `smol` to `fast` to `default`,
+`task-high` to `slow`, `visual-design` to `vision`, everything else to
+`default`. `js --login`'s Roles tab edits the map in `~/.js/settings.json`.
+
+In code: `model_roles.resolve(role, settings)` gives the model, effort and the
+role that supplied it. `await model_roles.ask(role, prompt, cfg)` makes one plain
+text request on the role's model and charges it to the chat. Only `smol` is used
+so far: `js/chat_title.py` names untitled chats with it (`AUTO_TITLE`).
+
 ## Model Override
 
 CLI:
