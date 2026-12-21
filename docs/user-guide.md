@@ -159,8 +159,13 @@ current terminal session.
 Provider login:
 
 ```bash
-js --login                 # providers, keys and model roles on one screen
-js --login deepseek        # the same screen, on deepseek
+js --login                 # providers, keys, model roles and settings on one screen
+js --login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
+js --login openrouter      # offers OPENROUTER_API_KEY if set
+js --login ollama          # local Ollama defaults
+js --login llama.cpp       # local llama.cpp defaults
+js --login mimo            # Xiaomi MiMo API
+js --login mimo-token-plan # Xiaomi MiMo Token Plan
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test   # no screen
 js auth login --provider ollama --base-url http://127.0.0.1:11434/v1 --all-models
 js auth login --provider openai-completions --name mybox \

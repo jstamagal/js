@@ -17,7 +17,6 @@ routes them here with the rest of the command line.
 from __future__ import annotations
 
 import argparse
-import inspect
 import json
 import os
 import re
@@ -271,14 +270,7 @@ def open_screen(provider: str | None = None, *, models: bool = False) -> int:
         return 2
     from . import login_tui
 
-    if "provider" in inspect.signature(login_tui.run).parameters:
-        return login_tui.run(tab="providers", provider=provider, models=models)
-    # Today's screen opens on its first tab, takes no provider and is entered
-    # through login_cli; this goes when the redesigned screen's
-    # run(tab=, provider=, models=) lands.
-    from . import login_cli
-
-    return login_cli.main([])
+    return login_tui.run(tab="providers", provider=provider, models=models)
 
 
 # ---------------------------------------------------------------------------

@@ -255,12 +255,9 @@ fset NET_TIMEOUT %C04Timeout%C
 fset NET_CONNECT_FAILED %C04Connection failed%C
 fset FLIGHT_LOG_FAILED %C04%G%C Compaction flight log not written; the compaction goes on without it: $0-
 fset COMPACTION_FAILED %C04%G%C Compaction failed: $0-
-fset LOGIN_NO_KEY %C04%G%C Login aborted. No API key given.
 fset LOGIN_TEST_FAILED %C04%G%C Test call to $0 failed: $1-
-fset LOGIN_PROVIDER_NOT_CHANGED %C04%G%C Provider not changed: $0-
 fset LOGIN_FAILED %C04%G%C Login failed: $0-
 fset LOGIN_NOT_SAVED %C04%G%C Login not saved: $0-
-fset LOGIN_NO_CACHED_MODELS %C04%G%C No cached models for $0-
 fset LOGOUT_FAILED %C04%G%C Logout failed: $0-
 fset NOT_LOGGED_IN %C04%G%C Not logged in to $0-
 fset EX_UNKNOWN %C04%G%C Not an editor command, js command or program: $0-
@@ -323,9 +320,6 @@ fset RESPONSE_INCOMPLETE %C07%G%C Response incomplete: $0-
 fset SIGNED_REASONING_DROPPED %C07%G%C The provider refused replayed reasoning; dropped it from $0- messages and sending again.
 fset THINKING_TURN_RESTARTED %C07%G%C The provider refused this turn's thinking; restarted the turn from $0- messages and sending again.
 fset MAX_OUTPUT_RESUMING %C07%G%C Reply hit its output cap; asking the model to resume, $0 of $1-.
-fset LOGIN_BAD_HEADERS %C07%G%C Headers must use k=v,k=v. Nothing saved yet.
-fset LOGIN_MODELS_UNREACHABLE %C07%G%C Could not list models: $0-. Saving the login anyway; Models > Re-fetch lists them once the server answers.
-fset LOGIN_BAD_DEFAULTS %C07%G%C $0-. Nothing saved yet.
 fset INSTALL_KEYS_MISSING %C07%G%C Not set: $0. Run just install in a terminal to save them to $1-
 fset INSTALL_MODEL_UNROUTED %C07%G%C Default model $0- has no provider to run on
 fset INSTALL_MODEL_UNSET %C07%G%C No default model is set

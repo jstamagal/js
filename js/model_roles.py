@@ -10,7 +10,9 @@ model. The MODEL_ROLES setting maps role names to models, each written as
     }
 
 `js --login`'s Roles tab edits it. A role with no model of its own falls back
-along `Role.fallback` (smol -> fast -> default), and `default` is MODEL. Any
+along `Role.fallback` (smol -> fast -> default). `default` is js's main model
+and effort, the MODEL and EFFORT settings; a role that falls back to it runs
+its model at the model's own effort, since EFFORT is the main chat's. Any
 other name in MODEL_ROLES is a role too, with no fallback but default.
 
 Using one from code is one call:
@@ -89,12 +91,13 @@ def entry(value: Any) -> tuple[str, str | None] | None:
 
 
 def own(role: str, settings: dict | None) -> tuple[str, str | None] | None:
-    """The model a role has of its own, without fallback; default's is MODEL."""
-    found = entry(table(settings).get(role))
-    if found is None and role == DEFAULT:
+    """The model and effort a role has of its own, without fallback;
+    default's are MODEL and EFFORT."""
+    if role == DEFAULT:
         model = str(_settings.knob(settings or {}, "MODEL") or "").strip()
-        return (model, None) if model else None
-    return found
+        effort = str(_settings.knob(settings or {}, "EFFORT") or "").strip() or None
+        return (model, effort) if model else None
+    return entry(table(settings).get(role))
 
 
 def names(settings: dict | None) -> list[str]:
@@ -125,14 +128,19 @@ def resolve(role: str, settings: dict | None, *, fallback: bool = True) -> Assig
     for name in chain(role) if fallback else (role,):
         found = own(name, settings)
         if found is not None:
-            return Assignment(found[0], found[1], name)
+            # EFFORT is how hard the main chat thinks, not a role that
+            # borrows its model.
+            effort = None if name == DEFAULT and role != DEFAULT else found[1]
+            return Assignment(found[0], effort, name)
     return None
 
 
 def set_role(settings_path, role: str, model: str | None, effort: str | None = None) -> None:
-    """Write ``role``'s model (None clears it) into the MODEL_ROLES of the
-    settings file at ``settings_path``, keeping every other role. `default`
-    writes MODEL instead, and clearing it takes MODEL out of the file. A
+    """Write ``role``'s model (None clears it) and effort (None: none of its
+    own) into the MODEL_ROLES of the settings file at ``settings_path``,
+    keeping every other role. `default` writes MODEL and EFFORT instead:
+    clearing it, or giving it no effort, takes them out of the file, so the
+    stock ones apply again. A
     file's MODEL_ROLES replaces the stock one whole, so a file without one
     starts from the stock roles: setting one role keeps the stock others, and
     clearing a stock role takes it away."""
@@ -141,7 +149,10 @@ def set_role(settings_path, role: str, model: str | None, effort: str | None = N
     if role == DEFAULT:
         # Cleared, MODEL leaves the file and the stock one applies again; a
         # null would leave js with no model at all.
-        settings_file.update(settings_path, {"MODEL": model or settings_file.REMOVE})
+        if not model:
+            settings_file.update(settings_path, {"MODEL": settings_file.REMOVE, "EFFORT": settings_file.REMOVE})
+            return
+        settings_file.update(settings_path, {"MODEL": model, "EFFORT": effort or settings_file.REMOVE})
         return
     from pathlib import Path
 

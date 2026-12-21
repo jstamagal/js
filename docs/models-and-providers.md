@@ -94,13 +94,18 @@ providers and do not need to be copied into `provider.*` config.
 
 ### Login store and REPL model picker
 
-`js --login` with no provider opens a full-screen view with three tabs:
-Providers (saved logins; add, update, rename, remove, curate models), Keys (the
-tool API keys in `~/.js/etc/auth/.env`) and Roles (a model and effort per model
-role, written to `MODEL_ROLES` in `~/.js/settings.json`). Its `+ Add provider…`
-row opens the registry picker of saved, env-configured and known providers.
-`js --login <provider>` with no other flag opens the same screen on that
-provider; `js --models-edit <provider>` opens it on the provider's models.
+`js --login` with no provider opens a full-screen app with four tabs:
+Providers (saved logins; add, update, test, rename, remove, curate models and
+their defaults), Keys (the tool API keys in `~/.js/etc/auth/.env`), Roles (a
+model and effort per model role; DEFAULT is `MODEL` and `EFFORT`) and
+Settings (every `/set` setting, described, saved to `~/.js/settings.json`).
+Its `+ Add provider…` row opens a type-to-filter picker of saved,
+env-configured and known providers. `js --login <provider>` opens that
+provider's form filled in with its established defaults: a key its env var
+holds is offered, never taken unasked; Fetch models lists the models (which
+validates the credential for most providers), and `t` in the checklist sends
+a one-turn test before saving. It needs a terminal; `js auth login` logs in
+with flags and no screen.
 
 #### Logging in from the command line: `js auth`
 
@@ -113,6 +118,15 @@ read from the endpoint), so an agent with no terminal can log in. `js --login`,
 before them (`--extra`, `--preset`) still apply.
 
 ```bash
+js --login                 # providers, keys, model roles and settings on one screen
+js --login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
+js --login openrouter      # offers OPENROUTER_API_KEY if set
+js --login ollama          # local Ollama defaults (http://127.0.0.1:11434/v1, key "ollama")
+js --login llama.cpp       # local llama.cpp defaults (http://127.0.0.1:8080/v1)
+js --login mimo            # Xiaomi MiMo API endpoint
+js --login mimo-token-plan # Xiaomi MiMo Token Plan endpoint (SGP)
+js --models-edit deepseek      # curate only DeepSeek's already-cached model list
+js --logout deepseek           # remove saved DeepSeek login and cached models
 js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
   --name cpa-openai --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-5
 js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
@@ -155,13 +169,17 @@ js auth logout cpa-openai                                      # the login and i
 
 Successful logins are saved in `~/.js/etc/auth/logins.toml`, and the fetched
 model ids are cached in `~/.js/var/cache/models-cache.json`. Multiple providers
-can be logged in at the same time. `js auth logout <provider>` (or
-`js --logout`) removes that provider and its cache.
+can be logged in at the same time. `--models-edit <provider>` opens the
+cached model checklist with every current entry kept and allows adding model
+ids without logging in, fetching, or making a model call (`r` there
+re-fetches when you ask). `--logout <provider>`
+removes that provider and its cache; `js auth logout <provider>` is the same.
 
-`+ Custom endpoint…` on that screen, or `<add custom provider>` in the
-registry picker, lets you save arbitrary provider
-names backed by an API shape (`openai-completions`, `openai-responses`, or
-`anthropic`) plus a base URL and API key.
+`+ Custom endpoint…` on that screen, or its row at the top of the provider
+picker, lets you save arbitrary provider names backed by an API shape
+(`openai-completions`, `openai-responses`, `anthropic-custom` or
+`cliproxyapi`) plus a base URL, API key and headers; a saved one's Update form
+can change its shape.
 
 Inside the REPL, `/pick-model` opens the model picker for the focused chat.
 Bare `/model` in main also opens it. The picker shows only saved provider logins
@@ -185,13 +203,15 @@ work:
 
 `MODEL_ROLES` maps a role name to a model, so a job can ask for "the small
 model" or "the vision model" instead of naming one. `js/model_roles.py` lists the
-roles js knows: `default` is `MODEL`; `smol` handles chat titles, summaries and
+roles js knows: `default` is `MODEL` with `EFFORT` as its effort; `smol` handles chat titles, summaries and
 commit messages; then `vision`, `fast`, `slow`, `task-fast`, `task-medium`,
 `task-high` and `visual-design`. Any other name in the map is a role too. A
 value is `provider/model`, or `{"model": "provider/model", "effort": "high"}`.
 A role with no entry falls back along its chain: `smol` to `fast` to `default`,
 `task-high` to `slow`, `visual-design` to `vision`, everything else to
-`default`. `js --login`'s Roles tab edits the map in `~/.js/settings.json`.
+`default`. A role that falls back to `default` runs its model at the model's
+own effort: `EFFORT` is the main chat's. `js --login`'s Roles tab edits the
+map, and `MODEL` and `EFFORT` for `default`, in `~/.js/settings.json`.
 
 In code: `model_roles.resolve(role, settings)` gives the model, effort and the
 role that supplied it. `await model_roles.ask(role, prompt, cfg)` makes one plain

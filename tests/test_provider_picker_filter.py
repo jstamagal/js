@@ -2,68 +2,75 @@
 
 import pytest
 
-from js import curses_menu, login_cli, logins
+from js import login_cli, login_tui, login_tui_kit, login_tui_providers, logins
+from js.login_tui_kit import PickItem
 
 
-class Screen:
-    def __init__(self, query):
-        self.keys = [*map(ord, query), 10, 27]
+class App:
+    """What a picker needs of the screen: a stack it closes itself off."""
 
-    def keypad(self, flag):
-        pass
+    hidden = False
 
-    def clear(self):
-        pass
+    def __init__(self):
+        self.stack = []
 
-    def getmaxyx(self):
-        return 24, 100
+    def push(self, view):
+        self.stack.append(view)
 
-    def addstr(self, *args):
-        pass
-
-    def refresh(self):
-        pass
-
-    def getch(self):
-        return self.keys.pop(0)
+    def pop(self):
+        self.stack.pop()
 
 
 @pytest.fixture(autouse=True)
-def headless_picker(monkeypatch, tmp_path):
-    monkeypatch.setattr(curses_menu, "_use_terminal_colors", lambda: None)
-    monkeypatch.setattr(curses_menu.curses, "curs_set", lambda value: None)
+def own_store(monkeypatch, tmp_path):
     monkeypatch.setattr(logins, "_CONFIG_DIR_OVERRIDE", tmp_path / "logins")
 
 
-def _pick(query, rows):
-    return curses_menu._curses_picker(Screen(query), rows, "Provider", typeahead=True)
+def _pick(query, names):
+    """The row Enter picks after ``query`` is typed into the provider
+    picker's filter, or None when nothing matches."""
+    picked = []
+    app = App()
+    picker = login_tui_kit.ListPicker(app, "Provider", [PickItem(name, [("value", name)], name) for name in names],
+                                      picked.append, match=login_tui_kit.typeahead_matches)
+    app.push(picker)
+    for char in query:
+        picker.key(char)
+    picker.key("enter")
+    return picked[0] if picked else None
 
 
 @pytest.mark.parametrize("query,expected", [
-    ("open r", [0]), (" Open   Router ", [0]), ("OPENROUTER", [0]),
-    ("router", None), ("open ai", None), ("   ", [0]), ("", [0]),
+    ("open r", "OpenRouter"), (" Open   Router ", "OpenRouter"), ("OPENROUTER", "OpenRouter"),
+    ("router", None), ("open ai", None), ("   ", "OpenRouter"), ("", "OpenRouter"),
 ])
 def test_single_word_name_accepts_a_spaced_prefix(query, expected):
-    assert _pick(query, [("OpenRouter", "registry")]) == expected
+    assert _pick(query, ["OpenRouter"]) == expected
 
 
 @pytest.mark.parametrize("query,expected", [
-    ("google vertex", [0]), (" google   v ", [0]), ("VERTEX AI", [0]),
+    ("google vertex", "Google Vertex AI"), (" google   v ", "Google Vertex AI"), ("VERTEX AI", "Google Vertex AI"),
     ("google ai", None), ("oogle", None),
 ])
 def test_multiword_name_matches_only_from_a_word_boundary_on(query, expected):
-    assert _pick(query, [("Google Vertex AI", "registry")]) == expected
+    assert _pick(query, ["Google Vertex AI"]) == expected
 
 
 @pytest.mark.parametrize("query,provider", [("open ai a", "openai"), ("  ollama   loc  ", "ollama"),
                                             ("LLAMA.CPP", "llama.cpp")])
 def test_real_provider_selection_picks_the_typed_provider(monkeypatch, query, provider):
-    monkeypatch.setattr(login_cli, "_menu", lambda fn, *args, **kwargs: fn(Screen(query), *args, **kwargs))
-    assert login_cli._select_provider() == provider
+    screen = login_tui.LoginScreen()
+    login_tui_providers.open_add_picker(screen)
+    for char in query:
+        screen.key(char)
+    screen.key("enter")
+    form = screen.top()
+    assert isinstance(form, login_tui_providers.ProviderForm)
+    assert form.draft.provider_id == provider
 
 
 @pytest.mark.parametrize("query", ["", " ", "\t  \n"])
 def test_blank_filter_keeps_every_provider_row(query):
-    rows = login_cli._login_provider_rows()
+    rows = login_cli.provider_choices()
     assert rows
-    assert all(curses_menu._typeahead_matches(" ".join(row), query) for row in rows)
+    assert all(login_tui_kit.typeahead_matches(f"{row.id} {row.name}", query) for row in rows)
