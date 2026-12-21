@@ -121,7 +121,7 @@ pkgs() { # the packages that give what $need names, for $pm
             cc:apt) out="$out clang libc6-dev" ;;
             cc:dnf | cc:zypper) out="$out clang glibc-devel" ;;
             cc:xbps) out="$out clang $([ "$libc" = musl ] && echo musl-devel || echo glibc-devel)" ;;
-            cc:apk) out="$out clang $([ "$libc" = gnu ] && echo glibc-dev || { [ "$chimera" = 1 ] || echo musl-dev; })" ;;
+            cc:apk) out="$out $(if [ "$chimera" = 1 ]; then echo base-devel; elif [ "$libc" = gnu ]; then echo clang glibc-dev; else echo clang musl-dev; fi)" ;;
             cc:slackpkg) out="$out llvm" ;;
             cc:emerge) ;; # a stage3 has gcc
             cc:*) out="$out clang" ;;
@@ -180,7 +180,8 @@ if [ -n "$need" ]; then
     elif pm_ok "$(pkgs)"; then
         # shellcheck disable=SC2046
         pm_run $(pkgs) || warn "the package manager failed; carrying on rootless"
-        if have update-ca-certificates; then $pm_s update-ca-certificates >/dev/null 2>&1 || true; fi
+        # --fresh: a CA package set up before perl (Slackware) left the store empty.
+        if have update-ca-certificates; then $pm_s update-ca-certificates --fresh >/dev/null 2>&1 || true; fi
     fi
 fi
 tls_ok || die "https does not work here (no CA certificates, or a broken curl and wget): fix that and rerun"
