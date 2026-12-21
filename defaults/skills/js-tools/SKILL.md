@@ -166,7 +166,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 | `js/toolkit/shell.py`, `js/capped_process.py` | shell jobs and handles; capped head/tail capture, spill logs, process-session kill, `kill.log` |
 | `js/toolkit/terminal.py`, `pi_bash.py`, `pi_files.py` | PTY sessions; Pi tools |
 | `js/toolkit/fetch.py`, `web_search.py`, `browser.py`, `jev.py` | network, browser, judgment tools |
-| `js/tool_binaries.py`, `js/tool_releases.json`, `scripts/refresh_tool_releases.py` | managed binaries in `tools/bin/` |
+| `js/tool_binaries.py` | finds the binaries `install.sh` puts in `tools/bin/`; aria2 downloads |
 | `js/toolkit/python_kernel.py`, `python_kernel_bridge.py`, `python_kernel_client.py`, `js/kernel_display.py` | kernel process, `tools` bridge, in-kernel client, screen render |
 | `js/toolkit/toolbox.py`, `toolbox_examples/` | toolbox layers, revisions, save probe, load |
 | `js/skills.py`, `js/toolkit/skill.py`, `js/skill_picker.py` | skill discovery and indexing, `skill` tool, `/skills` picker |

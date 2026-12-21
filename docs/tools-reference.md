@@ -414,9 +414,9 @@ Parameters:
   dump.
 
 Private and localhost IP literals are allowed automatically. This tool cannot
-render WebGL. `just install` downloads the pinned `obscura`
-release asset into `tools/bin` — the stealth build, which carries TLS
-impersonation alongside the browser fingerprint — together with the
+render WebGL. `install.sh` installs the latest `obscura`
+release into `tools/bin` on glibc Linux: the stealth build, which carries TLS
+impersonation alongside the browser fingerprint, together with the
 `obscura-worker` binary it spawns. Before that install, the tool falls back to
 PATH.
 

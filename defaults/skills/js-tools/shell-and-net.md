@@ -177,25 +177,15 @@ Asks TypeSafe's judgment model (`JEV_MODEL`, default `jev-latest`, through `type
 
 **Key.** It needs `TYPESAFE_API_KEY`, from the environment or `settings.json`. The tool stays on the surface without the key and answers `ERROR: TYPESAFE_API_KEY is not set`.
 
-## Managed binaries (`js/tool_binaries.py`, `js/tool_releases.json`)
+## Managed binaries (`js/tool_binaries.py`)
 
-**What is pinned**
-- From `tool_releases.json`: `rg`, `fd`, `bat` and `fzf`, static musl builds for Linux x86_64/aarch64 and Darwin arm64.
-- Hard-coded in `tool_binaries.py`: `aria2c` and `obscura` (+ `obscura-worker`, x86_64 glibc ≥ 2.35).
-- Each binary has an archive SHA-256 and an executable SHA-256, and a mismatch refuses the install.
+**What and where.** `install.sh` installs the latest releases through eget into `~/js/tools/bin` (gitignored): `rg`, `fd`, `bat`, `fzf`, `ast-grep`, `aria2c`, `obscura` (+ `obscura-worker`), `uv`, `just`, `nvim`; `go` and `node` come from `eget sdk`. eget's config is `~/js/tools/eget/eget.toml`, written by install.sh.
 
-**Where they go.** `<checkout>/tools/bin/`, which is gitignored (`/tools/bin/`). The archive cache is `tools/bin/.archives`.
-
-**Installing**
-- `just install` provisions them through `install-tool-binaries` (`python -m js.tool_binaries`) and writes a `# js tools PATH block` into `~/.bashrc`/`~/.zshrc`.
-- `just sync` provisions them too.
-- `just install-browser` installs Chromium for browser_probe.
+**Updating.** `install.sh --update` refreshes every tool to its latest release.
 
 **Resolving.** `resolve_binary(name)` tries `tools/bin` first, then PATH (while `TOOL_BINARY_PATH_FALLBACK` is on).
 
-**Worktrees.** `TOOLS_DIR` is relative to the running checkout, so a worktree has an empty `tools/bin`. Tools are then found through the `~/js/tools/bin` entry already on PATH.
-
-**Updating pins.** `just tools-outdated` checks them and `just tools-upgrade` re-pins them (`scripts/refresh_tool_releases.py`). These cover rg, fd, bat and fzf; aria2c and obscura are pinned by hand in `tool_binaries.py`.
+**Worktrees.** `TOOLS_DIR` is relative to the running checkout, so a worktree without its own `tools/bin` finds the tools through the `~/js/tools/bin` entry on PATH.
 
 ## Hooks on tool calls (`js/hookexec.py`, `js/events.py`, `js/repl_hook_commands.py`)
 

@@ -128,7 +128,7 @@ Declared in `pyproject.toml`:
 
 `just check` runs `lint` and the dependency-freshness gate: it fails once
 `uv.lock` has gone 14 days without changing, with a prompt to run `just upgrade`
-and `just tools-upgrade`, rerun the suites, and bump the version in
+and `install.sh --update`, rerun the suites, and bump the version in
 `pyproject.toml`. Raise the limit for a one-off run with
 `just --set deps-stale-days 30 check`.
 
