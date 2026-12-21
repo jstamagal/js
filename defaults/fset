@@ -63,6 +63,10 @@ fset TURN_RULE tight
 # The status bar, in its %-codes: `/help fset STATUS_FORMAT` lists them.
 fset STATUS_FORMAT "%c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t"
 
+# The top bar above the scrollback, in the same %-codes and the status bar's
+# colours: `/help fset TOPBAR_FORMAT`. none hides it.
+fset TOPBAR_FORMAT "%{*COLOR_STATUS_ACCENT}js%C — %T%|%D"
+
 # A board panel line: the sender's handle in bold, the kind dimmed, then the
 # first line of the message.
 fset BOARD_PANEL_LINE "%{*COLOR_BOARD_TEXT}$0%C %{COLOR_DIM}$1:%C $2-"

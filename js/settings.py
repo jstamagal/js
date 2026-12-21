@@ -242,6 +242,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("TTS_MODEL", "str"),
     SettingSpec("STT_MODEL", "str"),
     SettingSpec("MODEL", "str", aliases=("model",)),
+    SettingSpec("MODEL_ROLES", "map", empty=EMPTY_NONE),
+    SettingSpec("AUTO_TITLE", "bool"),
     SettingSpec("OUTPUT_TOKENS_MAX", "int",
                 env="JS_MAX_OUTPUT_TOKENS", empty=EMPTY_NONE),
     SettingSpec("CONTEXT_SIZE", "int",

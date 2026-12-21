@@ -32,7 +32,6 @@ from .logins import (
     load_logins,
     load_model_cache,
     remove_login,
-    rename_login,
     save_login,
     test_login_with_metadata,
     update_login,
@@ -572,55 +571,6 @@ def _edit_saved_provider(login: Login) -> None:
     update_login(login.provider_id, lambda current: replace(current, **changes))
 
 
-def _rename_saved_provider(provider_id: str) -> str:
-    name = _input(msgs.LOGIN_RENAME.text(), default=provider_id)
-    login = load_logins().get(provider_id)
-    if name and rename_login(provider_id, name):
-        if login is not None:
-            _warn_unless_cliproxyapi(name, login.provider_base_url)
-        return providers.normalize_provider_id(name) or name
-    return provider_id
-
-
-def _manage_providers() -> int:
-    while True:
-        saved = load_logins()
-        cached = load_model_cache()
-        ids = sorted(saved)
-        items = [msgs.LOGIN_ADD_CUSTOM.text()]
-        items.extend(_provider_details(saved[pid], len(cached.get(pid, [])))[0] for pid in ids)
-        items.append(msgs.LOGIN_ADD_REGISTRY.text())
-        details = [[], *[_provider_details(saved[pid], len(cached.get(pid, []))) for pid in ids], []]
-        requested = []
-
-        def action(key, index):
-            if 1 <= index <= len(ids):
-                requested.append(key)
-                return True
-            return False
-
-        choice = _menu(curses_menu.menu, items, msgs.LOGIN_MANAGE_PROVIDERS.text(), details=details,
-                       on_action=action)
-        if choice is None:
-            return 0
-        if choice == 0 or choice == len(items) - 1:
-            provider_id = "__custom__" if choice == 0 else _select_provider()
-            if provider_id is not None:
-                _run_login(provider_id)
-            continue
-        provider_id = ids[choice - 1]
-        try:
-            if requested == ["r"]:
-                _rename_saved_provider(provider_id)
-            elif requested == ["d"]:
-                _run_logout(provider_id)
-            else:
-                _manage_saved_provider(provider_id)
-        except (LoginsCorruptError, ValueError) as exc:
-            msgs.warn(msgs.LOGIN_PROVIDER_NOT_CHANGED, error=exc)
-            return 1
-
-
 def _manage_models(login: Login) -> None:
     status = ""
     while True:
@@ -657,41 +607,13 @@ def _manage_models(login: Login) -> None:
                 cache_models(login.provider_id, curated, metadata=metadata)
 
 
-def _manage_saved_provider(provider_id: str) -> None:
-    while (login := load_logins().get(provider_id)) is not None:
-        details = _provider_details(login, len(load_model_cache().get(provider_id, [])))
-        actions = [msgs.LOGIN_UPDATE.text(), msgs.LOGIN_MODELS.text(), msgs.LOGIN_DEFAULTS.text(),
-                   msgs.LOGIN_BACK.text(), msgs.LOGIN_REMOVE.text()]
-        requested = []
-
-        def action(key, _index):
-            requested.append(key)
-            return True
-
-        choice = _menu(curses_menu.menu, actions, msgs.LOGIN_MANAGE_ONE.text(provider=provider_id),
-                       details=[details] * len(actions), on_action=action)
-        if requested == ["r"]:
-            provider_id = _rename_saved_provider(provider_id)
-            continue
-        if requested == ["d"]:
-            _run_logout(provider_id)
-            return
-        if choice is None or choice == 3:
-            return
-        if choice == 0:
-            _edit_saved_provider(login)
-        elif choice == 1:
-            _manage_models(login)
-        elif choice == 2:
-            _edit_defaults(login)
-        elif choice == 4:
-            _run_logout(provider_id)
-            return
-
-
 def _run_login(provider_id: str | None = None) -> int:
     if provider_id is None:
-        return _manage_providers()
+        if not _interactive():
+            raise NoTerminalError(msgs.LOGIN_PICKER_NEEDS_AN_INTERACTIVE_TERMINAL_STDIN_AND_STDOUT.format())
+        from . import login_tui
+
+        return login_tui.run()
     provider_id = providers.normalize_provider_id(provider_id) or provider_id
 
     if provider_id == "__custom__":

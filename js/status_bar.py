@@ -188,12 +188,16 @@ CODES: dict[str, str] = {
     "c": "clock", "n": "window", "r": "route", "p": "provider", "m": "model", "x": "context",
     "b": "spinner", "d": "phase", "o": "output", "v": "below", "a": "activity", "w": "who",
     "g": "agent", "s": "session", "u": "keepalive", "h": "cache", "$": "cost", "t": "cap", "e": "effort",
-    "k": "editing",
+    "k": "editing", "T": "title", "D": "directory",
 }
 # The codes that start the centred group and the right-aligned one.
 CENTRE, RIGHT = "=", "|"
 # The bar js draws when STATUS_FORMAT is not set: the bar as it was before it.
 DEFAULT_FORMAT = "%c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t"
+# The top bar js draws when TOPBAR_FORMAT is not set: the chat's title on the
+# left, the working directory on the right. TOPBAR_FORMAT none hides it.
+TOPBAR_DEFAULT_FORMAT = "%{*COLOR_STATUS_ACCENT}js%C — %T%|%D"
+TOPBAR_OFF = "none"
 
 _FORMAT_TOKEN = re.compile(r"%%|%C(\d\d)?|%G|%\{(\*?)([A-Za-z0-9_]*)\}|%(.)|%$", re.DOTALL)
 
@@ -301,6 +305,26 @@ def status_format() -> str:
     return fset.lookup("STATUS_FORMAT") or DEFAULT_FORMAT
 
 
+def topbar_format() -> str | None:
+    """The format the top bar is drawn in: TOPBAR_FORMAT, else
+    `TOPBAR_DEFAULT_FORMAT`; None when TOPBAR_FORMAT is `none`."""
+    fmt = fset.lookup("TOPBAR_FORMAT")
+    if fmt is None or fmt == "":
+        return TOPBAR_DEFAULT_FORMAT
+    return None if fmt.strip().lower() == TOPBAR_OFF else fmt
+
+
+def home_short(path: str | os.PathLike | None) -> str:
+    """``path`` with the home directory written `~`."""
+    if not path:
+        return ""
+    text = str(path)
+    home = os.path.expanduser("~")
+    if text == home:
+        return "~"
+    return "~" + text[len(home):] if text.startswith(home + os.sep) else text
+
+
 def status_line(
     width: int,
     *,
@@ -323,6 +347,8 @@ def status_line(
     effort: str | None = None,
     editing: str | None = None,
     fmt: str | None = None,
+    title: str | None = None,
+    directory: str | None = None,
 ) -> str:
     """The status bar as a string of exactly `width` cells, drawn in ``fmt``
     (`status_format` when None, STATUS_FORMAT): its %-codes (`CODES`) in a
@@ -338,10 +364,11 @@ def status_line(
     under a view that does not follow the tail (`STATUS_BELOW`), which gives
     way to nothing, as does ``cap``, what is left of the run's --cap;
     ``effort`` the reasoning effort the next turn asks for;
-    ``editing`` the input's editing mode. Each code's text is drawn through
+    ``editing`` the input's editing mode; ``title`` the chat's title (%T)
+    and ``directory`` the working directory (%D), which the top bar draws. Each code's text is drawn through
     its /fset format, STATUS_CLOCK and the rest; the screen draws the clock
     in COLOR_STATUS_ACCENT (`accent_clock`). Fields that do not fit give way in a fixed order:
-    the keepalive, then the activity list past its first
+    the directory, then the keepalive, then the activity list past its first
     `ACTIVITY_RUNS_SHORT` runs, then cache, then the model's head, then the
     provider, then the centre count, then the cost, then the agent id. The
     session name stays, elided with an ellipsis when it still does not fit.
@@ -353,7 +380,7 @@ def status_line(
     session_text = session_short or ""
     show = {"keepalive": bool(keepalive), "cache": cache_pct is not None, "provider": bool(provider),
             "count": output_tokens is not None, "agent": bool(agent_id), "cost": bool(cost),
-            "activity": True}
+            "activity": True, "directory": True}
 
     clock_field = _field(msgs.STATUS_CLOCK, clock=clock)
     clock_text = clock_field
@@ -393,6 +420,8 @@ def status_line(
             "t": lambda: _field(msgs.STATUS_CAP, left=cap) if cap else "",
             "e": lambda: _field(msgs.STATUS_EFFORT, effort=effort) if effort else "",
             "k": lambda: _field(msgs.STATUS_EDITING, mode=editing) if editing else "",
+            "T": lambda: title or "",
+            "D": lambda: (directory or "") if show["directory"] else "",
         }
         # Only the codes the format names are drawn.
         return {code: pieces[code]() for code in used}
@@ -412,6 +441,7 @@ def status_line(
             model_text = "…" + model_text[-12:]
 
     steps = (
+        lambda: show.update(directory=False),
         lambda: show.update(keepalive=False),
         lambda: show.update(activity=False),
         lambda: show.update(cache=False),

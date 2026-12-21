@@ -75,6 +75,19 @@ Three adapters queue onto the loop in the same order as plain writes:
 - **Output nobody asked for holds the view.** `Scrollback.unasked` (window 1: `repl._Asked.unasked`) is true while what lands is not the owner's doing: a board wake's turn, a background task's result turn, idle compaction, a subagent's line while he is idle. Output then arriving under a view at the tail holds it on the last full line (`_arriving`, as a fold's `hold` does), so nothing on screen moves. A sent line, or the start of a turn for a line he typed (`release`), follows the tail again; PageDown to the end does too. `below` says output landed under the view; `Windows.below` puts `STATUS_BELOW` (`▼ new output below · PgDn`) on the status bar while the last line is off screen.
 - **Notices wait for a reply.** `notice(text)` appends at once, or, while a reply streams into this scrollback (`reply_open` / `reply_close`, from `screen.reply_display`), holds it until the reply ends, so a subagent line never splits an answer.
 
+## Top bar (`status_bar.topbar_format`, `Repl.topbar`)
+
+One row above the scrollback, drawn by `screen.build_app(topbar=...)` in the
+status bar's style (`class:status`, so a theme recolours both). Its format is the
+/fset entry `TOPBAR_FORMAT`, the same %-codes as the status bar plus `%T` (the
+chat's `/name` title, read by `repl._chat_title`, cached on the file's mtime and
+size) and `%D` (the working directory, `~`-shortened, the first field to give
+way). Stock: `%{*COLOR_STATUS_ACCENT}js%C — %T%|%D`. `TOPBAR_FORMAT none` hides
+the row. The title usually comes from `js/chat_title.py`: after a saved turn the
+REPL calls `chat_title.after_turn`, which asks the `smol` model role
+(`js/model_roles.py`, setting `MODEL_ROLES`) for a title with T3 Code's prompts
+when `AUTO_TITLE` is on and the chat has none; `/name auto` reruns it.
+
 ## Status bar (`js/status_bar.py`, data from `repl._status_bar_line`)
 
 The bar is drawn in the /fset entry `STATUS_FORMAT` (`status_bar.status_format`,

@@ -879,6 +879,7 @@ def build_app(
     on_eof: Callable[[], Awaitable | None],
     turn_active: Callable[[], bool] = lambda: False,
     status: Callable[[int], str] = lambda width: "",
+    topbar: Callable[[int], str | None] | None = None,
     status_colours: Callable[[], str] = status_bar.status_style,
     editing_mode: Callable[[], str] = lambda: "emacs",
     on_ex: Callable[[str, InputEditor], Coroutine] | None = None,
@@ -895,7 +896,9 @@ def build_app(
     agents=None,
     board=None,
 ) -> tuple[Application, screen_scrollback.Scrollback]:
-    """`status(width)` renders the bar; `status_colours()` is its style, read on
+    """`status(width)` renders the bar; `topbar(width)`, when given, renders
+    the bar across the top in the same style (None from it hides that bar);
+    `status_colours()` is their style, read on
     every repaint so a changed setting shows on the next invalidate. In vi mode
     the input is a multi-line buffer: Enter is a newline and `:` in normal mode
     opens the ex line, whose text goes to ``on_ex``. ``keymap`` names the keys
@@ -1146,6 +1149,20 @@ def build_app(
         except Exception:  # noqa: BLE001 — the bar must never take the screen down
             return " "
 
+    def _topbar_text():
+        try:
+            columns = get_app().output.get_size().columns
+            line = topbar(columns) if topbar is not None else None
+            return ANSI(status_bar.accent_clock(line)) if line else " "
+        except Exception:  # noqa: BLE001 — the bar must never take the screen down
+            return " "
+
+    def _topbar_shown() -> bool:
+        try:
+            return topbar is not None and status_bar.topbar_format() is not None
+        except Exception:  # noqa: BLE001
+            return False
+
     # The bar's style sheet and the screen's own style, resolved from the
     # colour settings once a frame (`_before_render`); prompt_toolkit asks
     # for them two or three times while it draws one.
@@ -1176,6 +1193,10 @@ def build_app(
     layout = Layout(
         FloatContainer(
             HSplit([
+                ConditionalContainer(
+                    Window(FormattedTextControl(_topbar_text), height=1, style="class:status"),
+                    filter=Condition(_topbar_shown),
+                ),
                 *([_board_panel(board, lambda: frame["board"])] if board is not None else []),
                 windows.container(lambda shown: Window(screen_scrollback.ScrollbackControl(shown), wrap_lines=True)),
                 *([agents_pane] if agents_pane is not None else []),

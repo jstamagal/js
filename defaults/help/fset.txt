@@ -95,7 +95,18 @@ STATUS_FORMAT
     keepalive, the activity list's tail, the cache, the model's head, the
     provider, the output count, the cost and the agent. The default,
     %c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t, is the bar js draws when nothing
-    sets one; /fset -STATUS_FORMAT goes back to it.
+    sets one; /fset -STATUS_FORMAT goes back to it. %T (the chat's title,
+    from /name or the summarizer) and %D (the working directory) are there
+    for the top bar but work here too.
+
+TOPBAR_FORMAT
+    The bar across the top of the screen, drawn in the status bar's colours
+    (COLOR_STATUS_TEXT on COLOR_STATUS_BACKGROUND, so a theme recolours
+    both) and written in the same %-codes as STATUS_FORMAT, plus %T the
+    chat's title and %D the working directory. The default,
+    %{*COLOR_STATUS_ACCENT}js%C — %T%|%D, names the chat at the left and
+    the directory at the right. /fset TOPBAR_FORMAT none hides the bar;
+    /fset -TOPBAR_FORMAT goes back to the default.
 
 COLOR_BACKGROUND
     The screen's background in the async REPL. Empty, the default, leaves

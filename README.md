@@ -251,14 +251,35 @@ See [ACP sessions and launch options](docs/user-guide.md#agent-client-protocol).
 
 ## Provider Management
 
-`js --login` opens saved providers with their name, source, base URL, masked key,
-headers, and cached model count. Select a provider to update its URL/key/headers,
-manage models, or remove it. Updates save locally without fetching models or
-running a generation test. Enter keeps an existing field; `-` clears it. Header
-input replaces the header map (`Name=value,Other=value`) and is hidden like keys.
+`js --login` opens one full-screen view with three tabs: Providers, Keys and
+Roles. Tab / Shift-Tab, Alt+←/→ or 1/2/3 switch tabs; Esc or q leaves.
 
-`<add custom provider>` is the first row; `<add registry provider>` opens the
-registry login flow. In provider and model menus, `/` starts a case-insensitive
+Providers lists each saved login (● green when it has a key and cached models)
+with its cached model count and base URL. Enter opens one: its base URL, masked
+key, headers and defaults, and Update (URL/key/headers), Models, Defaults,
+Rename and Remove. `r` renames and `d` removes from the list; removing asks
+first. Update, Models, Defaults and the two rows under the list,
+`+ Add provider…` (the registry login flow) and `+ Custom endpoint…`, run their
+prompts in the terminal and return to the screen. Updates save locally without
+fetching models or running a generation test. Enter keeps an existing field;
+`-` clears it. Header input replaces the header map (`Name=value,Other=value`)
+and is hidden like keys.
+
+Keys lists the tool API keys js asks for (`TYPESAFE_API_KEY`, `TAVILY_API_KEY`,
+`EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`) and every other name in
+`~/.js/etc/auth/.env`: whether each is in that file, only in the environment, or
+missing, and its value masked as PARANOID_MODE masks keys. Enter edits a key in
+place in the file (kept at mode 600), `d` clears it after asking, and
+`+ Add key…` adds any NAME=value.
+
+Roles gives each model role (`MODEL_ROLES`; `default` is `MODEL`) a model: a
+role without one shows `auto →` the model it falls back to. Enter opens a
+picker of every cached `provider/model`; typing filters it, and a typed id
+that is not cached can be used as typed. An effort row follows (inherit, off,
+minimal … max). `d` takes a role back to auto, and `+ New role…` adds one.
+Roles are written to `~/.js/settings.json`.
+
+In the registry provider and model menus, `/` starts a case-insensitive
 filter; Enter finishes typing, then arrows and Enter select a result. Escape
 while typing clears the filter. In model checklists, Space toggles a model and
 `a` / `n` select / deselect the matching rows while preserving hidden selections.
