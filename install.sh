@@ -127,8 +127,10 @@ pkgs() { # the packages that give what $need names, for $pm
             cc:xbps) out="$out clang $([ "$libc" = musl ] && echo musl-devel || echo glibc-devel)" ;;
             cc:apk) out="$out $(if [ "$chimera" = 1 ]; then echo base-devel; elif [ "$libc" = gnu ]; then echo clang glibc-dev; else echo clang musl-dev; fi)" ;;
             # slackpkg resolves no dependencies: gcc's own, named.
-            cc:slackpkg) out="$out gcc gcc-g++ binutils libmpc mpfr gmp isl zstd" ;;
+            cc:slackpkg) out="$out gcc gcc-g++ binutils flex libmpc mpfr gmp isl zstd" ;;
             ar:emerge) out="$out sys-devel/binutils" ;;
+            ar:apk) [ "$chimera" = 1 ] || out="$out binutils" ;; # Chimera's ar is LLVM's, in base-devel
+            ar:slackpkg) out="$out binutils flex" ;;
             ar:*) out="$out binutils" ;;
             cargo:*) out="$out rust cargo" ;;
             cc:emerge) ;; # a stage3 has gcc
