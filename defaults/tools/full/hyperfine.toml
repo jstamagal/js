@@ -1,0 +1,4 @@
+[packages.hyperfine]
+  repo = "sharkdp/hyperfine"
+  asset_filters = ["linux-@LIBC@", "SUF:.tar.gz"]
+  file = "hyperfine"

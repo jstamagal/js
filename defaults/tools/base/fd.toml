@@ -1,0 +1,4 @@
+[packages.fd]
+  repo = "sharkdp/fd"
+  asset_filters = ["musl", "SUF:.tar.gz"]
+  file = "fd"

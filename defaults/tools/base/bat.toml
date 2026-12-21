@@ -1,0 +1,4 @@
+[packages.bat]
+  repo = "sharkdp/bat"
+  asset_filters = ["musl", "SUF:.tar.gz"]
+  file = "bat"

@@ -1,0 +1,4 @@
+[packages.fzf]
+  repo = "junegunn/fzf"
+  asset_filters = ["SUF:.tar.gz"]
+  file = "fzf"

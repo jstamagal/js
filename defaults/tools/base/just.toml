@@ -1,0 +1,5 @@
+# js's task runner.
+[packages.just]
+  repo = "casey/just"
+  asset_filters = ["musl", "SUF:.tar.gz"]
+  file = "just"

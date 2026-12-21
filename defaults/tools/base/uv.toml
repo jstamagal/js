@@ -1,0 +1,5 @@
+# Python, venvs and Python tools. Static musl build: runs on any libc.
+[packages.uv]
+  repo = "astral-sh/uv"
+  asset_filters = ["musl", "SUF:.tar.gz"]
+  file = "uv,uvx"

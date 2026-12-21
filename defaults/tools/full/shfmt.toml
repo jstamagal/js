@@ -1,0 +1,3 @@
+[packages.shfmt]
+  repo = "mvdan/sh"
+  name = "shfmt"

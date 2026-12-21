@@ -1,0 +1,4 @@
+[packages.watchexec]
+  repo = "watchexec/watchexec"
+  asset_filters = ["linux-@LIBC@", "SUF:.tar.xz"]
+  file = "watchexec"

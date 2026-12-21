@@ -1,0 +1,3 @@
+[packages.jq]
+  repo = "jqlang/jq"
+  asset_filters = ["PRE:jq-linux-"]

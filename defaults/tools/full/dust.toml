@@ -1,0 +1,4 @@
+[packages.dust]
+  repo = "bootandy/dust"
+  asset_filters = ["linux-@LIBC@", "SUF:.tar.gz"]
+  file = "dust"

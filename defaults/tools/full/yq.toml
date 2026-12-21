@@ -1,0 +1,4 @@
+[packages.yq]
+  repo = "mikefarah/yq"
+  asset_filters = ["^SUF:.tar.gz"]
+  name = "yq"

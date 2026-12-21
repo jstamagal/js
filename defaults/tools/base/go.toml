@@ -1,0 +1,11 @@
+# Go from go.dev, newest stable, through eget's SDK store.
+#js: sdk go go go gofmt
+[sdk.go]
+  index_url = "https://go.dev/dl/?mode=json"
+  index_format = "json"
+  index_parser = "go-json"
+  url_template = "https://go.dev/dl/go{version}.{os}-{arch}.{ext}"
+  filename_pattern = "go{version}.{os}-{arch}.{ext}"
+  target = "go/{version}"
+  strip_components = 1
+  ext_map = { linux = "tar.gz" }

@@ -1,0 +1,4 @@
+[packages.sd]
+  repo = "chmln/sd"
+  asset_filters = ["musl", "SUF:.tar.gz"]
+  file = "sd"

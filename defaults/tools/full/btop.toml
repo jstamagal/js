@@ -1,0 +1,4 @@
+[packages.btop]
+  repo = "aristocratos/btop"
+  asset_filters = ["musl", "SUF:.tar.gz"]
+  file = "btop"

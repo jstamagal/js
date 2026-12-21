@@ -1,0 +1,4 @@
+[packages.shellcheck]
+  repo = "koalaman/shellcheck"
+  asset_filters = ["SUF:.tar.xz"]
+  file = "shellcheck"

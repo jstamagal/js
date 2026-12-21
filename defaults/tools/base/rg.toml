@@ -1,0 +1,5 @@
+# fs_search runs on it.
+[packages.rg]
+  repo = "BurntSushi/ripgrep"
+  asset_filters = ["musl", "SUF:.tar.gz"]
+  file = "rg"

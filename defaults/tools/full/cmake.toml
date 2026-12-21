@@ -1,0 +1,8 @@
+#js: needs gnu
+#js: link share/cmake/bin/cmake share/cmake/bin/ctest share/cmake/bin/cpack
+[packages.cmake]
+  repo = "Kitware/CMake"
+  asset_filters = ["SUF:.tar.gz"]
+  target = "@TOOLS@/share/cmake"
+  extract_all = true
+  strip_components = 1

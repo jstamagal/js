@@ -1,0 +1,5 @@
+#js: needs gnu
+[packages.ninja]
+  repo = "ninja-build/ninja"
+#@amd64  asset_filters = ["^aarch64"]
+#@arm64  asset_filters = ["aarch64"]

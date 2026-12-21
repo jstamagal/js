@@ -1,0 +1,8 @@
+#js: needs gnu
+#js: link share/nvim/bin/nvim
+[packages.nvim]
+  repo = "neovim/neovim"
+  asset_filters = ["SUF:.tar.gz"]
+  target = "@TOOLS@/share/nvim"
+  extract_all = true
+  strip_components = 1

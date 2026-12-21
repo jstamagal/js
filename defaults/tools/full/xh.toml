@@ -1,0 +1,4 @@
+[packages.xh]
+  repo = "ducaale/xh"
+  asset_filters = ["musl", "SUF:.tar.gz"]
+  file = "xh"

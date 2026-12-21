@@ -1,0 +1,5 @@
+[packages.duckdb]
+  repo = "duckdb/duckdb"
+#@gnu  asset_filters = ["PRE:duckdb-cli-", "^musl"]
+#@musl  asset_filters = ["PRE:duckdb-cli-", "musl"]
+  file = "duckdb"

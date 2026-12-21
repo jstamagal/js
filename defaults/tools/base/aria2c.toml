@@ -1,0 +1,5 @@
+# fetch downloads through it.
+[packages.aria2c]
+  repo = "abcfy2/aria2-static-build"
+  asset_filters = ["musl_static", "SUF:.zip"]
+  file = "aria2c"

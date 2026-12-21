@@ -1,0 +1,4 @@
+[packages.lazygit]
+  repo = "jesseduffield/lazygit"
+  asset_filters = ["SUF:.tar.gz"]
+  file = "lazygit"

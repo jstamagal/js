@@ -1,0 +1,6 @@
+# Its musl build is dynamic (needs ld-musl), so each libc gets its own.
+[packages.ast-grep]
+  repo = "ast-grep/ast-grep"
+#@gnu  asset_filters = ["linux-gnu", "SUF:.zip"]
+#@musl  asset_filters = ["linux-musl", "SUF:.zip"]
+  file = "ast-grep"

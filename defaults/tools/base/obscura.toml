@@ -1,0 +1,6 @@
+# browse's headless browser; the stealth build carries TLS impersonation.
+#js: needs gnu
+[packages.obscura]
+  repo = "h4ckf0r0day/obscura"
+  asset_filters = ["SUF:linux-stealth.tar.gz", "^no-render"]
+  file = "obscura,obscura-worker"

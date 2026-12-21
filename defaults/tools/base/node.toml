@@ -1,0 +1,22 @@
+# Node from nodejs.org, newest release; musl boxes get the unofficial musl build.
+#js: sdk node-@LIBC@ node node npm npx corepack
+[sdk.node-gnu]
+  index_url = "https://nodejs.org/dist/index.json"
+  index_format = "json"
+  index_parser = "node-json"
+  url_template = "https://nodejs.org/dist/v{version}/node-v{version}-{os}-{arch}.{ext}"
+  filename_pattern = "node-v{version}-{os}-{arch}.{ext}"
+  target = "node/{version}"
+  strip_components = 1
+  arch_map = { amd64 = "x64", arm64 = "arm64" }
+  ext_map = { linux = "tar.xz" }
+[sdk.node-musl]
+  index_url = "https://unofficial-builds.nodejs.org/download/release/index.json"
+  index_format = "json"
+  index_parser = "node-json"
+  url_template = "https://unofficial-builds.nodejs.org/download/release/v{version}/node-v{version}-{os}-{arch}.{ext}"
+  filename_pattern = "node-v{version}-{os}-{arch}.{ext}"
+  target = "node/{version}"
+  strip_components = 1
+  arch_map = { amd64 = "x64-musl", arm64 = "arm64-musl" }
+  ext_map = { linux = "tar.xz" }

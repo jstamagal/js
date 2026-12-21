@@ -1,0 +1,5 @@
+# 3D modelling, CAD and rendering; the hook adds its MCP server and skill.
+[packages.sculta]
+  repo = "wrong-nebula/sculta"
+  asset_filters = ["PRE:sculta-linux", "SUF:-musl.tar.gz"]
+  file = "sculta,sculta-mcp"

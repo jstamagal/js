@@ -1,0 +1,5 @@
+[packages.bun]
+  repo = "oven-sh/bun"
+#@gnu  asset_filters = ["^musl", "^android", "^profile", "^baseline"]
+#@musl  asset_filters = ["musl", "^android", "^profile", "^baseline"]
+  file = "bun"

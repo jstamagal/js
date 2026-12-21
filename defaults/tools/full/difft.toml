@@ -1,0 +1,6 @@
+#js: needs gnu musl/amd64
+[packages.difft]
+  repo = "Wilfred/difftastic"
+#@gnu  asset_filters = ["linux-gnu", "SUF:.tar.gz"]
+#@musl  asset_filters = ["linux-musl", "SUF:.tar.gz"]
+  file = "difft"

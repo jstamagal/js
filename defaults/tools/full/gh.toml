@@ -1,0 +1,4 @@
+[packages.gh]
+  repo = "cli/cli"
+  asset_filters = ["SUF:.tar.gz"]
+  file = "gh"

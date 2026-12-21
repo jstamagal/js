@@ -1,0 +1,3 @@
+[packages.direnv]
+  repo = "direnv/direnv"
+  name = "direnv"

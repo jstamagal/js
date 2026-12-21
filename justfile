@@ -57,11 +57,19 @@ sync:
 shell:
     uv run {{ extras }} bash
 
-# Freeze HEAD before publishing it. Venv scripts embed their absolute path,
-# so build in place and only move the current symlink.
+# Set js up on this box, from nothing: install.sh does the tools (defaults/tools),
+# then `release`, then each tool's install hook. Flags: --full (the agent
+# nice-to-haves too), --update (everything to its latest), --no-sudo, --yes.
 #   just install   then   js -p "hi"   from anywhere
-# set js up on this box: launcher, binaries, missing keys and default model.
-install:
+# set js and its tools up on this box (install.sh; --full --update --no-sudo --yes).
+[positional-arguments]
+install *args:
+    sh install.sh "$@"
+
+# Freeze HEAD before publishing it. Venv scripts embed their absolute path,
+# so build in place and only move the current symlink. install.sh runs this.
+# build this checkout into a release and point the js launcher at it.
+release:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
@@ -89,10 +97,9 @@ install:
             *) echo "!! $wiki is not this checkout's wiki symlink — remove it and rerun" >&2; exit 1 ;;
         esac
     fi
-    # No eget yet: this checkout was cloned by hand. install.sh fetches the
-    # tools (cc, cargo, rg, ...) and the shell line, without asking or sudo.
-    if [ ! -x "$repo/tools/bin/eget" ]; then
-        sh "$repo/install.sh" --tools --yes --no-sudo
+    if [ ! -f "$repo/tools/env.sh" ]; then
+        echo "!! no tools yet: run 'just install', which runs this" >&2
+        exit 1
     fi
     . "$repo/tools/env.sh"
     mkdir -p "$root/releases" "$bin"

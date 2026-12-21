@@ -1,0 +1,4 @@
+[packages.ruff]
+  repo = "astral-sh/ruff"
+  asset_filters = ["linux-@LIBC@", "SUF:.tar.gz"]
+  file = "ruff"
