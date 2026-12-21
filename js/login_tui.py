@@ -38,7 +38,6 @@ from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.widgets import TextArea
 
 from . import (
-    config,
     dotenv,
     fset,
     install,
@@ -50,6 +49,7 @@ from . import (
     paths,
     providers,
     reasoning,
+    setting_layers,
 )
 
 TABS = ("providers", "keys", "roles")
@@ -397,7 +397,9 @@ class LoginScreen:
 
     def refresh(self) -> None:
         """Read the logins, the model cache, the .env and the settings again."""
-        self.settings = config.run_settings()
+        # The home's own layers, the file the Roles tab writes, so an edit
+        # shows even when a project here sets its own MODEL_ROLES.
+        self.settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(os.environ))
         self.hidden = paranoid.masks(paranoid.mode(self.settings))
         self.saved = logins.load_logins()
         self.cache = logins.load_model_cache()

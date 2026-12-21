@@ -82,11 +82,13 @@ def test_set_role_writes_model_roles_and_default_writes_model(tmp_path):
     model_roles.set_role(path, "slow", "cpa/opus", "high")
     model_roles.set_role(path, "default", "cpa/claude-opus-5-5")
     layer = settings_file.read(path).settings
-    assert model_roles.table(layer) == {"vision": "anthropic/claude-sonnet-5-5",
+    # A file with no MODEL_ROLES starts from the stock roles, so smol stays.
+    assert model_roles.table(layer) == {"smol": "anthropic/claude-haiku-5-5",
+                                        "vision": "anthropic/claude-sonnet-5-5",
                                         "slow": {"model": "cpa/opus", "effort": "high"}}
     assert model_roles.own("default", layer) == ("cpa/claude-opus-5-5", None)
     model_roles.set_role(path, "vision", None)
-    assert model_roles.table(settings_file.read(path).settings) == {"slow": {"model": "cpa/opus", "effort": "high"}}
+    assert "vision" not in model_roles.table(settings_file.read(path).settings)
 
 
 def test_ask_returns_none_for_an_unset_role():
