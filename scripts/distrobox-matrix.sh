@@ -92,7 +92,7 @@ one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
     echo "== install exit $rc after $((SECONDS - start))s"
     local check='for t in git cc cargo uv just nvim go node rg fd bat fzf ast-grep aria2c obscura gh jq sculta js; do
         printf "%s: " $t; command -v $t >/dev/null && echo ok || echo MISSING; done'
-    [ -n "${MODEL_URL:-}" ] && check="$check; cd /tmp && js -u '$MODEL_URL' -p 'Say hello in three words.' 2>&1 | tail -3; echo turn-exit=\$?"
+    [ -n "${MODEL_URL:-}" ] && check="$check; set -o pipefail; cd /tmp && js -u '$MODEL_URL' -p 'Say hello in three words.' 2>&1 | tail -3; echo turn-exit=\$?"
     distrobox enter "$name" -- bash -lc "$check" || rc=$((rc ? rc : 99))
     local missing turn="-"
     missing=$(grep -c ': MISSING' "$log" || true)
