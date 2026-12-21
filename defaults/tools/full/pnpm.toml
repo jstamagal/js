@@ -1,0 +1,8 @@
+# pnpm's standalone build: the binary needs the dist/ beside it.
+#js: link share/pnpm/pnpm
+[packages.pnpm]
+  repo = "pnpm/pnpm"
+#@gnu  asset_filters = ["^musl", "SUF:.tar.gz"]
+#@musl  asset_filters = ["musl", "SUF:.tar.gz"]
+  target = "@TOOLS@/share/pnpm"
+  extract_all = true

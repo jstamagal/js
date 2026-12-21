@@ -1,4 +1,8 @@
+# Its tarball is a btop/ tree with bin/btop inside, so it unpacks to share/.
+#js: link share/btop/bin/btop
 [packages.btop]
   repo = "aristocratos/btop"
   asset_filters = ["musl", "SUF:.tar.gz"]
-  file = "btop"
+  target = "@TOOLS@/share/btop"
+  extract_all = true
+  strip_components = 1

@@ -293,9 +293,12 @@ cat > "$TOOLS/env.sh" <<EOF
 # shell rc files so every shell gets it, interactive or not.
 case ":\$PATH:" in *":$BIN:"*) ;; *) PATH="$BIN:\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH" ;; esac
 case ":\${LD_LIBRARY_PATH:-}:" in *":$TOOLS/lib:"*) ;; *) LD_LIBRARY_PATH="$TOOLS/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" ;; esac
+case ":\$PATH:" in *":$TOOLS/share/npm/bin:"*) ;; *) PATH="\$PATH:$TOOLS/share/npm/bin" ;; esac
 EGET_CONFIG_DIR="$EGET_CONFIG_DIR"
+# npm -g lands here, on PATH, and outlives a node update.
+NPM_CONFIG_PREFIX="$TOOLS/share/npm"
 COLORTERM="\${COLORTERM:-truecolor}"
-export PATH LD_LIBRARY_PATH EGET_CONFIG_DIR COLORTERM
+export PATH LD_LIBRARY_PATH EGET_CONFIG_DIR NPM_CONFIG_PREFIX COLORTERM
 EOF
 line="[ -f \"$TOOLS/env.sh\" ] && . \"$TOOLS/env.sh\" # js tools"
 for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
