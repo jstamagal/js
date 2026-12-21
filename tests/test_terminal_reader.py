@@ -20,10 +20,12 @@ def _command(script):
 def _alive(pid):
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+        # A process going away between the kill and the read: /proc answers
+        # ESRCH or has no entry, and either way it is not alive.
+        with open(f"/proc/{pid}/stat") as stat:
+            return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (ProcessLookupError, FileNotFoundError):
         return False
-    with open(f"/proc/{pid}/stat") as stat:
-        return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
 
 
 def _gone(pid, within=5.0):
