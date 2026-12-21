@@ -4,6 +4,7 @@ import re
 import sys
 
 import pytest
+from login_screen import CLEAR_LINE, DOWN, DRAW, END, ENTER, drive
 
 from js import cli, curses_menu, listings, login_cli, logins
 
@@ -60,18 +61,23 @@ def screens(monkeypatch, *keys) -> list[str]:
     return titles
 
 
-def js_login(monkeypatch) -> int:
-    """`js --login` with no provider, at a terminal: the provider manager."""
+def js_login(monkeypatch, *runs: str) -> int:
+    """`js --login` with no provider, at a terminal: its screen, each run of
+    it typed the next of ``runs``."""
     at_a_terminal(monkeypatch)
+    drive(monkeypatch, *runs)
     return cli.main(["--login"])
 
 
-# The manager's keys that open its only saved provider, the row after
-# <add custom provider>; the saved provider's keys for Update and Models;
-# the models screen's keys for Select, Add and Re-fetch; q leaves a screen.
-OPEN_SAVED = [curses.KEY_DOWN, 10]
-UPDATE = [10]
-MODELS = [curses.KEY_DOWN, 10]
+# The screen's keys: with one saved provider, open it and choose Update or
+# Models; with none, the first row adds a registry provider and the second
+# a custom endpoint; q leaves what is open, then the screen.
+UPDATE = ENTER + ENTER
+MODELS = ENTER + DOWN + ENTER
+ADD_PROVIDER = ENTER
+ADD_ENDPOINT = DOWN + ENTER
+LEAVE = "qq"
+# The models screen's keys for Select, Add and Re-fetch; q leaves a screen.
 SELECT = [10]
 ADD = [curses.KEY_DOWN, 10]
 REFETCH = [curses.KEY_DOWN, curses.KEY_DOWN, 10]
@@ -79,13 +85,13 @@ QUIT = [ord("q")]
 
 
 def test_registry_picker_accepts_direct_typeahead(monkeypatch):
-    # The manager's last row opens the registry picker; typing "de" picks deepseek.
+    # The screen's add-provider row opens the registry picker; typing "de" picks deepseek.
     fetched = []
     monkeypatch.setattr(login_cli, "_input", lambda prompt, *, default=None, secret=False: default or "sk")
     monkeypatch.setattr(login_cli, "test_login_with_metadata",
                         lambda login: fetched.append(login.provider_id) or ([], {}))
-    screens(monkeypatch, [curses.KEY_END, 10], map(ord, "de\n"), QUIT)
-    assert js_login(monkeypatch) == 0
+    screens(monkeypatch, map(ord, "de\n"))
+    assert js_login(monkeypatch, ADD_PROVIDER, "q") == 0
     assert fetched == ["deepseek"]
 
 
@@ -119,8 +125,8 @@ def test_invalid_custom_provider_name_stops_before_shape_selection(monkeypatch):
     from js import messages as msgs
 
     monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: "'cpa")
-    opened = screens(monkeypatch, [10], QUIT)
-    assert js_login(monkeypatch) == 0
+    opened = screens(monkeypatch)
+    assert js_login(monkeypatch, ADD_ENDPOINT, "q") == 0
     assert msgs.LOGIN_PICK_SHAPE.text() not in opened, "invalid name reached API shape selection"
     assert logins.load_logins() == {}
 
@@ -194,11 +200,8 @@ def test_rename_refuses_unreadable_cache_without_changing_login(tmp_path):
 def test_manager_rename_and_delete_shortcuts(monkeypatch):
     logins.save_login(logins.Login("mine", sdk_provider_id="openai"))
     logins.cache_models("mine", ["model"])
-    screens = iter([Screen([curses.KEY_DOWN, ord("r")]),
-                    Screen([curses.KEY_DOWN, ord("d")]), Screen([ord("q")])])
-    monkeypatch.setattr(curses, "wrapper", lambda fn, *a, **kw: fn(next(screens), *a, **kw))
-    monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: "renamed")
-    assert js_login(monkeypatch) == 0
+    # r renames on the screen; d asks first and y removes.
+    assert js_login(monkeypatch, "r" + CLEAR_LINE + "renamed" + ENTER + "dyq") == 0
     assert logins.load_logins() == {}
     assert logins.load_model_cache() == {}
 
@@ -223,28 +226,30 @@ def test_search_no_matches_does_not_select_wrong_provider():
 def test_add_custom_is_first_and_selectable(monkeypatch):
     from js import messages as msgs
 
-    # The manager's last row opens the registry picker; Enter on its first row
-    # adds a custom provider, which asks for its id first.
+    # The screen's add-provider row opens the registry picker; Enter on its
+    # first row adds a custom provider, which asks for its id first.
     asked = []
     monkeypatch.setattr(login_cli, "_input", lambda prompt, **kw: asked.append(prompt))
-    screens(monkeypatch, [curses.KEY_END, 10], [10], QUIT)
-    assert js_login(monkeypatch) == 0
+    screens(monkeypatch, [10])
+    assert js_login(monkeypatch, ADD_PROVIDER, "q") == 0
     assert asked == [msgs.LOGIN_ASK_CUSTOM_ID.text()]
 
 
 def test_manager_displays_saved_details_with_masked_credentials(monkeypatch):
+    from js import messages as msgs
+
     monkeypatch.setenv("JS_PARANOID_MODE", "on")
     logins.save_login(logins.Login("mine", provider_base_url="http://localhost:8000/v1", provider_api_key="private"))
     logins.cache_models("mine", [f"model-{i}" for i in range(37)])
-    screen = Screen([curses.KEY_DOWN, ord("q")])
-    monkeypatch.setattr(curses, "wrapper", lambda fn, *a, **kw: fn(screen, *a, **kw))
-    assert js_login(monkeypatch) == 0
-    output = "\n".join(screen.rendered)
+    at_a_terminal(monkeypatch)
+    frames = drive(monkeypatch, ENTER + DRAW + LEAVE)
+    assert cli.main(["--login"]) == 0
+    output = "\n".join(frames)
     assert "http://localhost:8000/v1" in output
     assert "private" not in output
     assert re.search(r"\b37\b", output)  # displayed cache count, independent of wording
     assert "saved" in output
-    assert "<add custom provider>" in output
+    assert msgs.LOGIN_ADD_ENDPOINT.text() in output
 
 
 def test_saved_update_is_offline(monkeypatch):
@@ -253,8 +258,7 @@ def test_saved_update_is_offline(monkeypatch):
     monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: next(answers))
     monkeypatch.setattr(login_cli, "test_login_with_metadata", lambda *_: pytest.fail("unexpected fetch"))
     monkeypatch.setattr(login_cli.model_client, "stream_model", lambda **_: pytest.fail("unexpected test"))
-    screens(monkeypatch, OPEN_SAVED, UPDATE, QUIT, QUIT)
-    assert js_login(monkeypatch) == 0
+    assert js_login(monkeypatch, UPDATE, LEAVE) == 0
     saved = logins.load_logins()["mine"]
     assert saved.provider_base_url == "http://localhost:9000/v1"
     assert saved.provider_api_key == "new"
@@ -266,26 +270,24 @@ def test_cancel_update_leaves_store_untouched(monkeypatch, tmp_path):
     before = (tmp_path / "logins.toml").read_bytes()
     answers = iter(["http://changed", None])
     monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: next(answers))
-    screens(monkeypatch, OPEN_SAVED, UPDATE, QUIT, QUIT)
-    assert js_login(monkeypatch) == 0
+    assert js_login(monkeypatch, UPDATE, LEAVE) == 0
     assert (tmp_path / "logins.toml").read_bytes() == before
 
 
 def test_manager_removes_provider_and_cache(monkeypatch):
     logins.save_login(logins.Login("mine"))
     logins.cache_models("mine", ["model"])
-    screens = iter([Screen([curses.KEY_DOWN, 10]), Screen([curses.KEY_END, 10]), Screen([ord("q")])])
-    monkeypatch.setattr(curses, "wrapper", lambda fn, *a, **kw: fn(next(screens), *a, **kw))
-    assert js_login(monkeypatch) == 0
+    # Remove is the saved provider's last action; it asks first and y removes.
+    assert js_login(monkeypatch, ENTER + END + ENTER + "yq") == 0
     assert logins.load_logins() == {}
     assert logins.load_model_cache() == {}
 
 
 def test_models_add_works_with_empty_cache_and_deduplicates(monkeypatch):
     logins.save_login(logins.Login("mine"))
-    screens(monkeypatch, OPEN_SAVED, MODELS, ADD, QUIT, QUIT, QUIT)
+    screens(monkeypatch, ADD, QUIT)
     monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: " first, first, second, ")
-    assert js_login(monkeypatch) == 0
+    assert js_login(monkeypatch, MODELS, LEAVE) == 0
     assert logins.load_model_cache()["mine"] == ["first", "second"]
 
 
@@ -297,8 +299,8 @@ def test_models_refetch_curates_live_list_and_preserves_metadata(monkeypatch):
     monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: "")
     # The keep-list shows new, other (both kept) and old: drop other.
     keep_new = [curses.KEY_DOWN, ord(" "), 10]
-    screens(monkeypatch, OPEN_SAVED, MODELS, REFETCH, keep_new, QUIT, QUIT, QUIT)
-    assert js_login(monkeypatch) == 0
+    screens(monkeypatch, REFETCH, keep_new, QUIT)
+    assert js_login(monkeypatch, MODELS, LEAVE) == 0
     assert logins.load_model_cache()["mine"] == ["new"]
     assert logins.load_model_cache_metadata()["mine"] == metadata
 
@@ -309,8 +311,8 @@ def test_models_refetch_failure_leaves_cache_unchanged(monkeypatch):
     def fail(_):
         raise RuntimeError("offline")
     monkeypatch.setattr(login_cli, "test_login_with_metadata", fail)
-    screens(monkeypatch, OPEN_SAVED, MODELS, REFETCH, QUIT, QUIT, QUIT)
-    assert js_login(monkeypatch) == 0
+    screens(monkeypatch, REFETCH, QUIT)
+    assert js_login(monkeypatch, MODELS, LEAVE) == 0
     assert logins.load_model_cache()["mine"] == ["old"]
 
 
@@ -318,8 +320,8 @@ def test_manager_model_edit_search_persists_choices(monkeypatch):
     logins.save_login(logins.Login("mine"))
     logins.cache_models("mine", ["alpha", "beta", "gamma"])
     monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: "")
-    screens(monkeypatch, OPEN_SAVED, MODELS, SELECT, map(ord, "/beta\n \n"), QUIT, QUIT, QUIT)
-    assert js_login(monkeypatch) == 0
+    screens(monkeypatch, SELECT, map(ord, "/beta\n \n"), QUIT)
+    assert js_login(monkeypatch, MODELS, LEAVE) == 0
     assert logins.load_model_cache()["mine"] == ["alpha", "gamma"]
 
 
@@ -332,13 +334,11 @@ def test_update_enter_keeps_secrets_and_dash_clears(monkeypatch):
     logins.save_login(logins.Login("mine", provider_api_key="old", provider_headers={"Secret": "token"}))
     answers = iter(["", "", "", "-", "-", "-"])
     monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: next(answers))
-    screens(monkeypatch, OPEN_SAVED, UPDATE, QUIT, QUIT)
-    assert js_login(monkeypatch) == 0
+    assert js_login(monkeypatch, UPDATE, LEAVE) == 0
     saved = logins.load_logins()["mine"]
     assert saved.provider_api_key == "old"
     assert saved.provider_headers == {"Secret": "token"}
-    screens(monkeypatch, OPEN_SAVED, UPDATE, QUIT, QUIT)
-    assert js_login(monkeypatch) == 0
+    assert js_login(monkeypatch, UPDATE, LEAVE) == 0
     saved = logins.load_logins()["mine"]
     assert saved.provider_base_url is None
     assert saved.provider_api_key is None
@@ -350,8 +350,8 @@ def test_model_refetch_cancel_preserves_cache_bytes(monkeypatch, tmp_path):
     logins.cache_models("mine", ["old"])
     before = (tmp_path / "models-cache.json").read_bytes()
     monkeypatch.setattr(login_cli, "test_login_with_metadata", lambda _: (["new"], {}))
-    screens(monkeypatch, OPEN_SAVED, MODELS, REFETCH, QUIT, QUIT, QUIT, QUIT)
-    assert js_login(monkeypatch) == 0
+    screens(monkeypatch, REFETCH, QUIT, QUIT)
+    assert js_login(monkeypatch, MODELS, LEAVE) == 0
     assert (tmp_path / "models-cache.json").read_bytes() == before
 
 

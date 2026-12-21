@@ -5,12 +5,14 @@ import sys
 from pathlib import Path
 
 import pytest
+from login_screen import DOWN, ENTER, drive
 
 from js import (
     cli,
     curses_menu,
     listings,
     login_cli,
+    login_tui,
     logins,
     messages as msgs,
     model_metadata,
@@ -164,8 +166,10 @@ def test_login_provider_rows_show_saved_env_and_registry(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
     for provider_id in ("deepseek", "alibaba"):
         _no_provider_env(monkeypatch, provider_id)
-    # The manager's last row adds a registry provider; its picker closes, then the manager.
-    shown = _menus(monkeypatch, lambda items: len(items) - 1, None, None)
+    # The screen's add-provider row, under the saved one, opens the registry
+    # picker; it closes, then the screen.
+    shown = _menus(monkeypatch, None)
+    drive(monkeypatch, DOWN + ENTER, "q")
 
     assert cli.main(["--login"]) == 0
 
@@ -173,7 +177,7 @@ def test_login_provider_rows_show_saved_env_and_registry(monkeypatch):
         name = providers.get_provider(provider_id).display_name
         return msgs.LOGIN_PROVIDER_ROW.format(pid=provider_id, name=name, source=source)
 
-    provider_picker = shown[1]
+    provider_picker = shown[0]
     assert row("deepseek", "saved") in provider_picker
     assert row("openai", "env") in provider_picker
     assert row("alibaba", "registry") in provider_picker
@@ -825,8 +829,10 @@ def test_readd_with_new_shape_uses_the_new_sdk(monkeypatch):
     def shape(items):
         return next(i for i, item in enumerate(items) if item.startswith("anthropic-custom"))
 
-    # The manager's first row adds a custom provider; then its shape; then the manager closes.
-    _menus(monkeypatch, 0, shape, None)
+    # The screen's custom-endpoint row, under the saved provider and the
+    # add-provider row, adds a custom provider; then its shape; then the screen closes.
+    _menus(monkeypatch, shape)
+    drive(monkeypatch, DOWN + DOWN + ENTER, "q")
     monkeypatch.setattr(login_cli, "_input", _answers(custom_id="mybox"))
     fetched = _fetch(monkeypatch)
     assert cli.main(["--login"]) == 0
@@ -875,15 +881,18 @@ def test_a_picker_after_the_terminal_went_away_refuses(monkeypatch, capsys, pick
     """The registry provider picker and the API shape picker refuse once
     stdin is no longer a terminal, as the manager does."""
 
-    def leave_terminal(choice):
-        def choose(items):
-            monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-            return choice(items)
-        return choose
+    run_step = login_tui._run_step
 
-    # The manager's last row opens the registry picker; its first adds a
-    # custom provider, which asks for an API shape.
-    _menus(monkeypatch, leave_terminal((lambda items: len(items) - 1) if picker == "provider" else (lambda items: 0)))
+    def leave_terminal(step):
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+        return run_step(step)
+
+    # The screen's first row opens the registry picker; its second adds a
+    # custom provider, which asks for an API shape. The terminal goes away
+    # as the screen closes for either.
+    _menus(monkeypatch)
+    monkeypatch.setattr(login_tui, "_run_step", leave_terminal)
+    drive(monkeypatch, ENTER if picker == "provider" else DOWN + ENTER)
     monkeypatch.setattr(login_cli, "_input", _answers(custom_id="mybox"))
     assert cli.main(["--login"]) == 2
     err = capsys.readouterr().err

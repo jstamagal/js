@@ -12,8 +12,10 @@ names that are unset, so `TAVILY_API_KEY=x js ...` still beats the file.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 from . import config, paranoid, paths as _paths, settings as _settings
@@ -82,23 +84,99 @@ def _unquote(value: str) -> str:
     return re.split(r"\s+#", value, maxsplit=1)[0].strip()
 
 
+def _assignment(raw: str) -> tuple[str, str] | None:
+    """One `.env` line as (name, the text after `=`); None for a blank line,
+    a comment or a line that assigns nothing."""
+    line = raw.strip()
+    if not line or line.startswith("#"):
+        return None
+    line = re.sub(r"^export[ \t]+", "", line, count=1)
+    name, sep, value = line.partition("=")
+    name = name.strip()
+    if not sep or not name:
+        return None
+    return name, value
+
+
 def parse(text: str) -> dict[str, str]:
     """Parse `.env` text into a mapping. Malformed lines are skipped."""
     out: dict[str, str] = {}
     for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
+        found = _assignment(raw)
+        if found is None:
             continue
-        line = re.sub(r"^export[ \t]+", "", line, count=1)
-        name, sep, value = line.partition("=")
-        name = name.strip()
-        if not sep or not name:
-            continue
+        name, value = found
         try:
             out[name] = _unquote(value)
         except ValueError:
             continue
     return out
+
+
+def quoted(value: str) -> str:
+    """``value`` as `parse` reads it back: bare when it can be, else a JSON
+    string, which keeps spaces, `#` and quotes."""
+    if value and not any(ch.isspace() or ch in "#'\"" for ch in value):
+        return value
+    return json.dumps(value, ensure_ascii=True)
+
+
+def _rewrite(path: Path, name: str, value: str | None) -> bool:
+    """Set ``name`` to ``value`` in the `.env` at ``path`` (None takes it
+    out): its first assignment line is rewritten where it stands, any later
+    one is dropped, and with none the line is appended. Every other line
+    stays as it was. The file is replaced whole and left mode 600. Whether
+    it changed."""
+    target = path.resolve(strict=False)
+    try:
+        text = target.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if value is None:
+            return False
+        text = ""
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    placed = False
+    for raw in lines:
+        found = _assignment(raw)
+        if found is None or found[0] != name:
+            out.append(raw)
+            continue
+        if value is not None and not placed:
+            lead = "export " if raw.lstrip().startswith("export") else ""
+            out.append(f"{lead}{name}={quoted(value)}\n")
+            placed = True
+    if value is not None and not placed:
+        if out and not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        out.append(f"{name}={quoted(value)}\n")
+    after = "".join(out)
+    if after == text and target.exists():
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(after)
+        os.replace(temp, target)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+    return True
+
+
+def set_value(path: Path, name: str, value: str) -> bool:
+    """Write `name=value` into the `.env` at ``path``, in place of the line
+    that sets ``name`` now, else at the end; the file is made when there is
+    none. Whether it changed."""
+    return _rewrite(path, name, value)
+
+
+def unset(path: Path, name: str) -> bool:
+    """Take every line that sets ``name`` out of the `.env` at ``path``.
+    Whether there was one."""
+    return _rewrite(path, name, None)
 
 
 def candidate_files(cwd: Path | None = None, *, settings: dict | None = None) -> list[Path]:
