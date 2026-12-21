@@ -256,9 +256,10 @@ async def make_title(cfg: Any, messages: list[dict], *, regenerate: bool = False
     prompt = build_prompt(messages, previous, project_name(), regenerate=regenerate)
     if prompt is None:
         return None, False
-    # A title needs no thinking: a thinking model left to its own effort
-    # spends the whole output cap on it and answers nothing.
-    answer = await model_roles.ask(ROLE, prompt, cfg, max_output_tokens=1024, effort="none")
+    # No output cap and no effort forced: the model thinks as it would, and
+    # MODEL_ROLES sets an effort for smol when the owner wants one. A small
+    # cap once starved a thinking model, whose thinking counts against it.
+    answer = await model_roles.ask(ROLE, prompt, cfg)
     if answer is None:
         return None, False
     return parse_answer(answer)
