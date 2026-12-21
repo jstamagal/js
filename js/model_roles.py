@@ -174,9 +174,10 @@ def route(role: str, cfg: Any):
 
 
 async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
-              max_output_tokens: int | None = 1024) -> str | None:
+              max_output_tokens: int | None = 1024, effort: str | None = None) -> str | None:
     """One plain text request on ``role``'s model: ``prompt`` as the user
-    message, ``system`` as the system prompt. Returns the answer's text, or
+    message, ``system`` as the system prompt, at the role's effort, else
+    ``effort`` (None: the model's own; "none" turns thinking off). Returns the answer's text, or
     None when the role names no model. Its usage is charged to
     ``cfg.session_file``. Provider errors raise."""
     import ai
@@ -198,7 +199,7 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
         messages=messages,
         tools=None,
         max_output_tokens=max_output_tokens,
-        reasoning_effort=found.effort,
+        reasoning_effort=found.effort or effort,
         on_text=lambda _text: None,
         stream_limits=retry.StreamLimits.from_settings(settings),
         settings=settings,

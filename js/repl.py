@@ -36,6 +36,7 @@ from . import (
     board,
     board_panel,
     cache_keepalive,
+    chat_title,
     cli_options,
     clipimage,
     command_line,
@@ -630,6 +631,7 @@ async def _do_turn(cfg, state, telemetry, prompt_spec, user_message, turn_cfg, l
             repl_state.sync_tool_registry_from_live_settings(cfg, state)
         _sync_telemetry_from_live_settings(cfg, state, telemetry)
         _persist_turn_messages(turn_cfg, state.messages)
+        chat_title.after_turn(turn_cfg, state.messages)
         await conversation.maybe_auto_compact_async(turn_cfg, state)
     except asyncio.CancelledError:
         repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")

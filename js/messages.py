@@ -814,7 +814,8 @@ RUN_MODELS_ONE = Message("{count} model", banner=False)
 RUN_MODELS_MANY = Message("{count} models", banner=False)
 SESSION_TITLED = Message("Session titled: {title}")
 SESSION_TITLE = Message("{title}")
-SESSION_UNTITLED = Message("This session has no title. /name <text> gives it one.")
+SESSION_UNTITLED = Message("This session has no title. /name <text> gives it one; /name auto has the smol role write one.")
+SESSION_AUTO_TITLE_NONE = Message("No title written: the smol role names no model (MODEL_ROLES), or the chat has nothing to name yet.")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
@@ -920,7 +921,7 @@ CMD_COPY = Message("Copy the last answer, or the one N back, to the clipboard as
 CMD_VIEW = Message("Open the last answer, or the one N back, in the editor without sending anything.")
 CMD_SESSION = Message("Open the session picker; words after it start a search. Picking another session "
                       "restarts js in it, in that session's directory.")
-CMD_NAME = Message("Pin a title on this session, or print the one it has.")
+CMD_NAME = Message("Pin a title on this session, or print the one it has. /name auto has the smol role write one from the whole chat.")
 CMD_JOBS = Message("List the running jobs (turns, subagents and the rest) with the ids /cancel takes, then "
                    "how the subagents stand.")
 CMD_AGENTS = Message("Bare, focus the agents pane, or list the subagents where there is none. list prints the "
