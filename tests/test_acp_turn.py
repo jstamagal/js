@@ -226,16 +226,21 @@ time.sleep(60)
             turn.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await turn
-            assert not Path(f"/proc/{pids['worker']}").exists()
-            while (stat := Path(f"/proc/{pids['child']}/stat")).exists():
-                try:
-                    if stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
-                        break
-                except (FileNotFoundError, ProcessLookupError):
-                    break
+            assert _process_state(pids["worker"]) is None
+            while _process_state(pids["child"]) not in (None, "Z"):
                 await asyncio.sleep(0.01)
 
     asyncio.run(run())
+
+
+def _process_state(pid):
+    """The state letter /proc gives ``pid`` (Z for a zombie), or None when it is
+    gone. A process can vanish between the lookup and the read; /proc then says
+    ESRCH, which is gone too."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return None
 
 
 def _replace_worker(monkeypatch, script):
