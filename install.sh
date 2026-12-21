@@ -133,7 +133,7 @@ pkgs() { # the packages that give what $need names, for $pm
             # slackpkg resolves no dependencies: gcc's own, named.
             cc:slackpkg) out="$out gcc gcc-g++ binutils flex libmpc mpfr gmp isl zstd" ;;
             ar:emerge) out="$out sys-devel/binutils" ;;
-            ar:apk) [ "$chimera" = 1 ] || out="$out binutils" ;; # Chimera's ar is LLVM's, in base-devel
+            ar:apk) out="$out $([ "$chimera" = 1 ] && echo cmd:ar || echo binutils)" ;;
             ar:slackpkg) out="$out binutils flex" ;;
             ar:*) out="$out binutils" ;;
             cargo:*) out="$out rust cargo" ;;
