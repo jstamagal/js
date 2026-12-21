@@ -123,7 +123,9 @@ release:
         (
             cd "$release"
             unset UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR
-            UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}" uv sync --no-dev --inexact {{ extras }}
+            # uv's own Python, never the system's: a distro Python can be
+            # built against libraries too old for it (Rocky 8's expat).
+            UV_PYTHON_PREFERENCE=only-managed UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}" uv sync --no-dev --inexact {{ extras }}
             rust=rust/target/release
             if [ -x "$repo/$rust/js-term" ] && [ -x "$repo/$rust/js-sessions" ] &&
                 git -C "$repo" diff --quiet "$commit" -- rust &&
@@ -137,7 +139,9 @@ release:
             # by install.sh through eget; every release points at them.
             mkdir -p tools
             ln -sfn "$repo/tools/bin" tools/bin
-            just install-browser
+            # Chromium is browser_probe's alone; a box it cannot run on
+            # (no libatomic, no nss) still gets js.
+            just install-browser || echo "!! Chromium did not install: browser_probe will not run here" >&2
             .venv/bin/js --help >/dev/null
             .venv/bin/python -m js.install
             touch .complete

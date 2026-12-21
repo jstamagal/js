@@ -41,6 +41,9 @@ libc), `amd64` or `arm64`:
     #js: link share/nvim/bin/nvim    link these (paths under ~/js/tools) into bin
     #js: sdk go go go gofmt          eget sdk install go@latest; link go and gofmt
                                      from the newest share/sdk/go/<version>/bin
+    #js: pkg neovim                  where `needs` rules the release out: the
+                                     distro package instead, when the package
+                                     manager may be used (not under --no-sudo)
 
 `sdk` takes the SDK's name, its directory under `share/sdk` (the `target` of its
 `[sdk.NAME]` section), then the programs to link.

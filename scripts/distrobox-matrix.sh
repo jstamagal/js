@@ -90,16 +90,20 @@ one() { # one NAME IMAGE PLATFORM: build the box, install js, check it
     local rc=0
     distrobox enter "$name" -- sh -c "{ curl -fsSL '$INSTALL_URL' || wget -qO- '$INSTALL_URL'; } | $env sh -s -- --full --yes" || rc=$?
     echo "== install exit $rc after $((SECONDS - start))s"
-    local check='for t in git cc cargo uv just nvim go node rg fd bat fzf ast-grep aria2c obscura gh jq sculta js; do
+    # install.sh exits non-zero when a tool it should have installed is
+    # missing; this checks the four everything else stands on.
+    local check='for t in git cc cargo js; do
         printf "%s: " $t; command -v $t >/dev/null && echo ok || echo MISSING; done'
     [ -n "${MODEL_URL:-}" ] && check="$check; set -o pipefail; cd /tmp && js -u '$MODEL_URL' -p 'Say hello in three words.' 2>&1 | tail -3; echo turn-exit=\$?"
     distrobox enter "$name" -- bash -lc "$check" || rc=$((rc ? rc : 99))
     local missing turn="-"
     missing=$(grep -c ': MISSING' "$log" || true)
     [ -n "${MODEL_URL:-}" ] && { grep -q 'turn-exit=0' "$log" && turn=ok || turn=FAIL; }
-    printf '%-26s %-5s install=%-3s missing=%-2s turn=%-4s %5ss\n' "$name" \
+    local skipped
+    skipped=$(sed -n 's/.*no build for [^:]*: //p' "$log" | tail -1)
+    printf '%-26s %-5s install=%-3s missing=%-2s turn=%-4s %5ss  %s\n' "$name" \
         "$([ "$rc" = 0 ] && [ "$missing" = 0 ] && [ "$turn" != FAIL ] && echo PASS || echo FAIL)" \
-        "$rc" "$missing" "$turn" "$((SECONDS - start))" >> "$OUT/summary.txt"
+        "$rc" "$missing" "$turn" "$((SECONDS - start))" "${skipped:+no build: $skipped}" >> "$OUT/summary.txt"
 }
 export -f one exists
 export PRE_INIT_DECL="$(declare -p PRE_INIT)" INIT_DECL="$(declare -p INIT)"

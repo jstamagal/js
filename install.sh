@@ -86,66 +86,91 @@ fetch() { # fetch URL FILE: curl, else wget (a box's curl can be broken)
     have wget && wget -q -O "$2" "$1"
 }
 
-# ── 1. the package manager: git, cc, bash, tar ──────────────────────────────
+# ── 1. the package manager: git, cc, bash, tar, headers ─────────────────────
+# sbin is where root's tools live (slackpkg, xbps-install on some images).
+PATH="$PATH:/usr/sbin:/sbin"
 have_cc() { have cc || have gcc || have clang; }
 need=""
 have git || need="$need git"
 have_cc || need="$need cc"
 have bash || need="$need bash"
 have tar || need="$need tar"
+# js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
+[ -e /usr/include/linux/futex.h ] || need="$need kheaders"
+# rustup's musl toolchain links libgcc_s, which Chimera does not ship.
+if [ "$libc" = musl ] && ! ls /lib/libgcc_s.so.1 /usr/lib/libgcc_s.so.1 >/dev/null 2>&1; then need="$need libgcc"; fi
 
-pkgs() { # pkgs PM: the packages that give what $need names
+pm_id() {
+    for pm in apt-get:apt dnf:dnf yum:dnf zypper:zypper pacman:pacman xbps-install:xbps apk:apk emerge:emerge slackpkg:slackpkg; do
+        if have "${pm%%:*}"; then echo "${pm#*:}"; return; fi
+    done
+    if have pkg && [ -n "${TERMUX_VERSION:-}" ]; then echo pkg; fi
+}
+pm="$(pm_id)"
+chimera=0; grep -qi chimera /etc/os-release 2>/dev/null && chimera=1
+pkgs() { # the packages that give what $need names, for $pm
     out=""
     for n in $need; do
-        case "$n:$1" in
+        case "$n:$pm" in
             cc:apt) out="$out clang libc6-dev" ;;
             cc:dnf | cc:zypper) out="$out clang glibc-devel" ;;
             cc:xbps) out="$out clang $([ "$libc" = musl ] && echo musl-devel || echo glibc-devel)" ;;
-            cc:apk) out="$out clang $(grep -qi chimera /etc/os-release 2>/dev/null || echo musl-dev)" ;;
+            cc:apk) out="$out clang $([ "$libc" = gnu ] && echo glibc-dev || { [ "$chimera" = 1 ] || echo musl-dev; })" ;;
             cc:slackpkg) out="$out llvm" ;;
             cc:emerge) ;; # a stage3 has gcc
             cc:*) out="$out clang" ;;
+            kheaders:apt) out="$out linux-libc-dev" ;;
+            kheaders:dnf) out="$out kernel-headers" ;;
+            kheaders:zypper) out="$out linux-glibc-devel" ;;
+            kheaders:pacman) out="$out linux-api-headers" ;;
+            kheaders:xbps) out="$out kernel-libc-headers" ;;
+            kheaders:apk) out="$out linux-headers" ;;
+            kheaders:emerge) out="$out sys-kernel/linux-headers" ;;
+            kheaders:slackpkg) out="$out kernel-headers" ;;
+            libgcc:apk) out="$out $([ "$chimera" = 1 ] && echo libgcc-chimera || echo libgcc)" ;;
+            libgcc:*) out="$out libgcc" ;;
             git:emerge) out="$out dev-vcs/git" ;;
             *) out="$out $n" ;;
         esac
     done
     echo "$out"
 }
-pm_install() { # pm_install SUDO
-    s="$1"
-    if have apt-get; then
-        $s apt-get update -qq
-        DEBIAN_FRONTEND=noninteractive $s apt-get install -y -qq $(pkgs apt)
-    elif have dnf; then $s dnf install -y -q $(pkgs dnf)
-    elif have yum; then $s yum install -y -q $(pkgs dnf)
-    elif have zypper; then $s zypper --non-interactive install $(pkgs zypper)
-    elif have pacman; then $s pacman -Sy --noconfirm --needed $(pkgs pacman)
-    elif have xbps-install; then $s xbps-install -Sy $(pkgs xbps)
-    elif have apk; then $s apk add $(pkgs apk)
-    elif have emerge; then $s emerge --quiet --noreplace $(pkgs emerge)
-    elif have slackpkg; then $s slackpkg -batch=on -default_answer=y install $(pkgs slackpkg)
-    elif have pkg && [ -n "${TERMUX_VERSION:-}" ]; then pkg install -y $(pkgs pkg)
-    else warn "no package manager I know"; return 1
-    fi
+pm_run() { # pm_run PACKAGE...: install them with $pm through $pm_s
+    s="$pm_s"
+    case "$pm" in
+        apt) $s apt-get update -qq && DEBIAN_FRONTEND=noninteractive $s apt-get install -y -qq "$@" ;;
+        dnf) if have dnf; then $s dnf install -y -q "$@"; else $s yum install -y -q "$@"; fi ;;
+        zypper) $s zypper --non-interactive install "$@" ;;
+        pacman) $s pacman -Sy --noconfirm --needed "$@" ;;
+        xbps) $s xbps-install -Sy "$@" ;;
+        apk) $s apk add "$@" ;;
+        emerge) $s emerge --quiet --noreplace "$@" ;;
+        slackpkg) $s slackpkg -batch=on -default_answer=y update && $s slackpkg -batch=on -default_answer=y install "$@" ;;
+        pkg) pkg install -y "$@" ;;
+        *) return 1 ;;
+    esac
+}
+pm_s=unset
+pm_ok() { # whether the package manager may be used; asks for sudo once
+    [ "$pm_s" = unset ] || { [ "$pm_s" != none ]; return; }
+    pm_s=none
+    if [ "$use_sudo" = 0 ] || [ -z "$pm" ]; then return 1; fi
+    if [ "$(id -u)" = 0 ] || [ "$pm" = pkg ]; then pm_s=""; return 0; fi
+    if ! have sudo; then warn "no sudo here; carrying on rootless"; return 1; fi
+    say "using sudo for the package manager ($pm): $*"
+    say "rootless instead? ^C now and run:  $ONELINER --no-sudo"
+    sleep 1
+    if sudo -n true 2>/dev/null || [ "$ask" = 1 ]; then pm_s=sudo; return 0; fi
+    warn "sudo wants a password and nothing can type it; carrying on rootless"
+    return 1
 }
 
 if [ -n "$need" ]; then
     if [ "$use_sudo" = 0 ]; then
         say "rootless (--no-sudo): not using the package manager for:$need"
-    elif [ "$(id -u)" = 0 ]; then
-        say "root: installing$need from the package manager"
-        pm_install "" || true
-    elif have sudo; then
-        say "using sudo for:$need (package manager)"
-        say "rootless instead? ^C now and run:  $ONELINER --no-sudo"
-        sleep 1
-        if sudo -n true 2>/dev/null || [ "$ask" = 1 ]; then
-            pm_install sudo || warn "the package manager failed; carrying on rootless"
-        else
-            warn "sudo wants a password and nothing can type it; carrying on rootless"
-        fi
-    else
-        warn "no sudo here; carrying on rootless"
+    elif pm_ok "$(pkgs)"; then
+        # shellcheck disable=SC2046
+        pm_run $(pkgs) || warn "the package manager failed; carrying on rootless"
     fi
 fi
 
@@ -229,7 +254,7 @@ fits() { # fits RENDERED: its `#js: needs` (if any) names this platform
 
 state="$TOOLS/eget/.run"
 rm -rf "$state"; mkdir -p "$state"
-: > "$state/links"; : > "$state/sdks"; : > "$state/hooks"; : > "$state/names"; : > "$state/skipped"
+: > "$state/links"; : > "$state/sdks"; : > "$state/hooks"; : > "$state/names"; : > "$state/skipped"; : > "$state/pkgs"
 cat > "$EGET_CONFIG_DIR/eget.toml" <<EOF
 # Written by js's install.sh from defaults/tools on every run; edits here are
 # lost. Add a tool there or in $JS_HOME/etc/tools (see defaults/tools/README.md).
@@ -251,7 +276,12 @@ for tier in $tiers; do
         toml="$(pick "$tier" "$name" toml)" hook="$(pick "$tier" "$name" sh)"
         for f in $toml $hook; do render "$f" > "$state/$name.$(basename "$f" | sed 's/.*\.//')"; done
         if [ -n "$toml" ]; then
-            fits "$state/$name.toml" || { echo "$name" >> "$state/skipped"; continue; }
+            if ! fits "$state/$name.toml"; then
+                # No release for this platform: its distro package, if it names one.
+                pk="$(sed -n 's/^#js: pkg //p' "$state/$name.toml")"
+                if [ -n "$pk" ]; then echo "$name $pk" >> "$state/pkgs"; else echo "$name" >> "$state/skipped"; fi
+                continue
+            fi
             { cat "$state/$name.toml"; echo; } >> "$EGET_CONFIG_DIR/eget.toml"
             sed -n 's/^#js: link //p' "$state/$name.toml" | tr ' ' '\n' | sed '/^$/d' >> "$state/links"
             sed -n 's/^#js: sdk //p' "$state/$name.toml" >> "$state/sdks"
@@ -260,6 +290,16 @@ for tier in $tiers; do
         echo "$name" >> "$state/names"
     done
 done
+
+if [ -s "$state/pkgs" ]; then
+    if pm_ok "$(cut -d' ' -f2- "$state/pkgs" | tr '\n' ' ')"; then
+        # shellcheck disable=SC2046
+        pm_run $(cut -d' ' -f2- "$state/pkgs") || warn "the package manager failed for: $(cut -d' ' -f2- "$state/pkgs" | tr '\n' ' ')"
+        cut -d' ' -f1 "$state/pkgs" >> "$state/names"
+    else
+        cut -d' ' -f1 "$state/pkgs" >> "$state/skipped"
+    fi
+fi
 
 say "eget: $(if [ "$update" = 1 ]; then echo updating; else echo installing; fi) the latest $(grep -c '^\[packages\.' "$EGET_CONFIG_DIR/eget.toml") tools ($tiers)"
 if [ "$update" = 1 ]; then
@@ -370,7 +410,7 @@ for t in git cc cargo $(cat "$state/names") eget js; do
     have "$t" || missing="$missing $t"
 done
 say "$(wc -l < "$state/names" | tr -d ' ') tools in $BIN ($tiers)"
-[ -s "$state/skipped" ] && say "nothing upstream for linux/$arch $libc: $(tr '\n' ' ' < "$state/skipped")"
+[ -s "$state/skipped" ] && say "no build for linux/$arch $libc (upstream or here): $(tr '\n' ' ' < "$state/skipped")"
 [ -z "$missing" ] || warn "not installed:$missing (see $state/eget.log)"
 say "new shells have it all on PATH; this one:  . $TOOLS/env.sh"
 say "update everything later:  just install --update   (or: $ONELINER --update)"
