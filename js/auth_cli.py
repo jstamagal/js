@@ -145,6 +145,12 @@ def auth_parser() -> argparse.ArgumentParser:
     return p
 
 
+def parser() -> argparse.ArgumentParser:
+    """The options `js auth` takes, for tools that list every command's
+    options (jsmark): its login's, the command with the most."""
+    return login_parser()
+
+
 # ---------------------------------------------------------------------------
 # Entry points
 # ---------------------------------------------------------------------------
