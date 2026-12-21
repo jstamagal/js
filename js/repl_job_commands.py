@@ -1,5 +1,6 @@
-"""The REPL's job commands: /jobs, /cancel and /flush over the supervisor's
-jobs, and /agents over the main agent's subagent tree."""
+"""The REPL's job commands: /jobs and /cancel over the supervisor's jobs and
+the prompts queued behind the turn, and /agents over the main agent's
+subagent tree."""
 
 from __future__ import annotations
 
@@ -34,9 +35,13 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> str | None:
         msgs.say(msgs.REPL_ONLY, command="/cancel")
         return None
     if arg == "queued":
-        # The REPL's input line drops its queue before a line reaches the
-        # table (`ReplAssembly.flush_lines`); here nothing queues.
-        msgs.say(msgs.NO_QUEUED_PROMPTS)
+        # The running turn goes on. The queue is the loop's: typed, the command
+        # runs on an executor thread; as an `on` handler, on the loop itself.
+        dropped = _on_loop(state.drop_pending) if state.drop_pending is not None else 0
+        if dropped:
+            msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(dropped, "queued prompt"))
+        else:
+            msgs.say(msgs.NO_QUEUED_PROMPTS)
         return None
     if arg:
         if not arg.isdigit():
@@ -147,8 +152,4 @@ COMMANDS: dict[str, Command] = {
     "jobs": Command(_cmd_jobs, "jobs", msgs.CMD_JOBS),
     "agents": Command(_cmd_agents, "agents [op [handle [text]]]", msgs.CMD_AGENTS),
     "cancel": Command(_cmd_cancel, "cancel [id | queued]", msgs.CMD_CANCEL),
-    # The async REPL drains its loop-owned queue before a line reaches the
-    # table; this entry runs everywhere else, where nothing queues.
-    "flush": Command(lambda arg, state, cfg: msgs.say(msgs.NO_QUEUED_PROMPTS),
-                     "flush", msgs.CMD_FLUSH, stands_alone=True),
 }

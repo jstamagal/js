@@ -928,7 +928,8 @@ CMD_AGENTS = Message("Bare, focus the agents pane, or list the subagents where t
                      "tree; stop, pause, resume or open HANDLE acts on one; send HANDLE text messages it; "
                      "restart [HANDLE] reruns interrupted ones; new AGENT task starts one in the background.")
 CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lists them). /cancel queued "
-                     "drops the queued prompts, as /flush does.")
+                     "drops the prompts queued behind the active turn and the lines typed to steer it; "
+                     "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME starts a new conversation with that agent in this "
                     "window, or runs its benchmark suite; in the main window the main chat moves to a new "
                     "window first. A busy window refuses.")
@@ -938,8 +939,6 @@ CMD_WINDOW = Message("ircII's /window: ops run in order on the current window. A
                      "op, /window keys every key.")
 CMD_DEMO = Message("Open a window drawing one of everything js shows, in the theme in force. Name groups to "
                    "draw only those: conversation, tools, notices, chrome, colors.")
-CMD_FLUSH = Message("Drop the prompts queued behind the active turn and the lines typed to steer it; the turn "
-                    "goes on.")
 CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold them all when none is folded; "
                    "open unfolds them all, close folds them all.")
 CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the recent ones; it must be idle, "

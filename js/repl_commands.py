@@ -221,7 +221,7 @@ HELP_GROUPS: tuple[tuple[msgs.Message, tuple[str, ...]], ...] = (
     (msgs.HELP_GROUP_CHAT, ("compact", "compact-auto", "copy", "cost", "name", "quit", "reset", "session",
                             "stats", "turns", "view", "wipe")),
     (msgs.HELP_GROUP_AGENT, ("agent", "persona", "skill", "skills", "tools")),
-    (msgs.HELP_GROUP_JOBS, ("agents", "cancel", "demo", "flush", "fold", "jobs", "window")),
+    (msgs.HELP_GROUP_JOBS, ("agents", "cancel", "demo", "fold", "jobs", "window")),
     (msgs.HELP_GROUP_FILES, ("add", "cd", "drop", "exec")),
 )
 

@@ -1304,6 +1304,8 @@ class Repl:
             steer_inbox.clear()
             return dropped
 
+        state.drop_pending = drop_pending
+
         async def _on_line(line: str) -> None:
             if not line:
                 return
@@ -1332,13 +1334,6 @@ class Repl:
                         await close()
                     return
                 shown.send(line)
-                return
-            if line in repl_state.repl_assembly(state).flush_lines:
-                # Drop pending input without touching the active turn. Handled
-                # here (not in repl_commands.handle_command) because the queue is loop-owned
-                # and repl_commands.handle_command runs on an executor thread.
-                flushed = drop_pending()
-                msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(flushed, "queued prompt"))
                 return
             if _is_turn_state_command(line, state) and sup.turn_active():
                 msgs.say(repl_state.repl_hint(msgs.TURN_RUNNING, state), command=line.split()[0])

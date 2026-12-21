@@ -296,7 +296,7 @@ the host, outside the jail, with js's own environment.
 files they `load`) too, on the same events in the same order: `session_start`,
 `input`, the turn's events, `pre_compact`/`post_compact`, `session_end`. They
 replay nothing else of the jsrc, so only a handler whose command stands alone
-runs there: `exec`, `name`, `cost`, `flush` and `refresh-model-catalog`
+runs there: `exec`, `name`, `cost` and `refresh-model-catalog`
 (`stands_alone` on the command's row in `COMMANDS`). A handler whose command
 needs the REPL (`set`, `model`, `fset`, `alias`, `cd`, an alias name, ...) is
 reported once on stderr when it registers and never runs. A handler's output
@@ -724,8 +724,10 @@ list, fenced code) is highlighted once and stays put; only the block still
 being written is redrawn. `/set MARKDOWN off` writes the text as it arrives.
 Output that is not a terminal, such as `js -p ... | less`, is plain text.
 
-Ctrl-C cancels the active turn and drops queued and steering lines; `/flush`
-drops them without touching the turn. `exit` or Ctrl-D during a turn does what
+Ctrl-C cancels the active turn and drops queued and steering lines;
+`/cancel queued` drops them without touching the turn, typed or run by an alias
+or an `on` handler (`on error cancel queued` stops the prompts queued behind a
+turn that failed). `exit` or Ctrl-D during a turn does what
 Ctrl-C does, keeping the partial answer and marking the turn interrupted, and
 the screen closes once the turn has ended.
 

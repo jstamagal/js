@@ -130,7 +130,7 @@ the three, and the scorecard shows the three beside it.
 | Compaction | /compact in each form, and automatic compaction arriving |
 | Model commands | /model, /models, /provider, /baseurl, /apikey, /login, /logout |
 | Agent commands | /agent, /persona, /tools, /skill, /skills |
-| Job commands | /jobs, /cancel, /flush |
+| Job commands | /jobs, /cancel |
 | Shell commands | /cd, /add, /drop, /exec, /alias, /on |
 | Demo | /demo opened on each group, redrawn by a setting change, closed |
 | Window open and close | new, kill, kill_others, kill_finished, reopen |

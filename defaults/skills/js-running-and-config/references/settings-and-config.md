@@ -318,7 +318,7 @@ Events (case-insensitive, `-` = `_`): `input`, `prompt`, `stream`,
   `exec: CMD exited N` line, nothing queued, the tool call still runs.
 
 Outside the REPL (`-p`, pipe, `--commit`, swarm agents) only `on` lines
-whose command stands alone are registered: `exec`, `cost`, `name`, `flush`,
+whose command stands alone are registered: `exec`, `cost`, `name`,
 `refresh-model-catalog`; output goes to stderr and queued reminders are
 dropped. Subagents answer only `tool_call` handlers.
 

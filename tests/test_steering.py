@@ -3,7 +3,7 @@
 now: the line reaches the model at the running turn's next tool boundary, as a
 user message after the tool results; a turn with no boundary left gets it as
 one message after it ends. batch: lines typed during a turn go in as ONE
-message after it. /flush drops pending lines without touching the turn.
+message after it. /cancel queued drops pending lines without touching the turn.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import threading
 
 import ai
 import ai.types.usage
+import pytest
 from ai.providers import history_utils
 from repl_driver import run_async, thread_event, within
 from turn_driver import one_turn
@@ -131,7 +132,8 @@ class _Harness:
     """Drives the async REPL headless: a script of on_line calls, a model stub,
     and a `hold` tool that blocks until the script releases it."""
 
-    def __init__(self, monkeypatch, tmp_path, *, first_call_uses_tool: bool = True):
+    def __init__(self, monkeypatch, tmp_path, *, first_call_uses_tool: bool = True,
+                 first_call_error: Exception | None = None, hooks: bool = False):
         self.tmp_path = tmp_path
         self.calls: list[list] = []
         self.hold_started = threading.Event()
@@ -150,7 +152,8 @@ class _Harness:
 
         async def run_turn_async_with_hold(cfg, system, messages, telemetry, **kwargs):
             kwargs["tool_registry"] = registry
-            kwargs["event_hooks"] = None
+            if not hooks:
+                kwargs["event_hooks"] = None
             kwargs["mcp_host"] = None
             await real_run_turn_async(cfg, system, messages, telemetry, **kwargs)
 
@@ -163,6 +166,8 @@ class _Harness:
                     return _call("hold", "call_hold")
                 self.text_gate_entered.set()
                 await self.text_gate.wait()
+                if first_call_error is not None:
+                    raise first_call_error
             return _text(f"reply {len(self.calls)}")
 
         monkeypatch.setenv("HOME", str(tmp_path))
@@ -255,14 +260,14 @@ def test_steer_now_references_oversized_file_at_tool_boundary(monkeypatch, tmp_p
     assert "synthetic payload" not in text
     assert h.session()[3]["steered"] is True
 
-def test_flush_drops_lines_waiting_to_steer(monkeypatch, tmp_path):
+def test_cancel_queued_drops_lines_waiting_to_steer(monkeypatch, tmp_path):
     h = _Harness(monkeypatch, tmp_path)
 
     async def script(on_line, h):
         await on_line("first")
         await h.wait_hold()
         await on_line("never mind this")
-        await on_line("/flush")
+        await on_line("/cancel queued")
         h.hold_release.set()
 
     h.run(script)
@@ -270,6 +275,28 @@ def test_flush_drops_lines_waiting_to_steer(monkeypatch, tmp_path):
     assert len(h.calls) == 2
     assert all("never mind" not in text for call in h.calls for text in _user_texts(call))
     assert [m["role"] for m in h.session()] == ["user", "assistant", "tool", "assistant"]
+
+
+@pytest.mark.parametrize("setup, model_calls", [((), 2), (("/on error cancel queued",), 1)],
+                         ids=["no handler", "on error cancel queued"])
+def test_an_error_handler_drops_the_line_typed_behind_the_failed_turn(monkeypatch, tmp_path, setup, model_calls):
+    """A line typed during a turn that then fails runs as the next turn. An
+    `on error cancel queued` handler drops it as the turn fails."""
+    h = _Harness(monkeypatch, tmp_path, first_call_uses_tool=False,
+                 first_call_error=ValueError("provider down"), hooks=True)
+
+    async def script(on_line, h):
+        for line in setup:
+            await on_line(line)
+        await on_line("first")
+        await within(h.text_gate_entered.wait(), "the turn's first model call")
+        await on_line("then do this")
+        h.text_gate.set()
+
+    h.run(script)
+
+    assert len(h.calls) == model_calls
+    assert any("then do this" in text for call in h.calls[1:] for text in _user_texts(call)) == (model_calls == 2)
 
 
 def test_steered_line_goes_through_the_input_event(monkeypatch, tmp_path):

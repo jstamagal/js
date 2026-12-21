@@ -55,8 +55,7 @@
 | `/skill` | `skill [name [request]]` | bare lists skills; with a name, typed at the prompt, it becomes a turn | `repl_agent_commands._cmd_skill` |
 | `/skills` | `skills` | skill picker; Enter sets `SKILLS_DISABLED` | `repl_agent_commands._cmd_skills` |
 | `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
-| `/cancel` | `cancel [id]` | cancel job `id`; bare cancels the active turn's jobs | `repl_job_commands._cmd_cancel` |
-| `/flush` | `flush` | drop queued lines. The real work is in `repl._on_line`; the row only prints "No queued prompts." | `repl_job_commands` + `repl.py` |
+| `/cancel` | `cancel [id \| queued]` | cancel job `id`; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`ReplState.drop_pending`, run on the loop) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
 | `/agent` | `agent [NAME]` | bare: the agent of the window you are in; NAME: that window goes on in a new conversation with NAME (window 1: a new chat, js started again with the run's options) | `repl_window_commands._cmd_agent` |
 | `/agents` | `agents [op [handle [text]]]` | the agents pane, or an action on a subagent by handle | `repl_job_commands._cmd_agents` |
@@ -68,12 +67,11 @@
 
 Flags on the rows:
 - `turn_state`: reset, wipe, session, compact, cd, drop.
-- `stands_alone`: exec, flush, cost, name, refresh-model-catalog.
+- `stands_alone`: exec, cost, name, refresh-model-catalog.
 - `/jobs`, `/cancel` and `/window` print "… is unavailable outside the REPL." when there is no screen.
 
 Lines handled outside the table:
 - bare `exit`, `quit`, `:q`;
-- `/flush` and `/cancel queued` typed in window 1;
 - `/skill <name> …`;
 - markdown commands.
 

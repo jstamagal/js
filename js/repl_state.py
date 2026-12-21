@@ -99,6 +99,10 @@ class ReplState:
     agents_view: AgentsView | None = None
     # Runs a coroutine on the screen's loop, while the screen is up.
     schedule_on_screen: Callable[[Coroutine], None] | None = None
+    # Drops the prompts queued behind the running turn and the lines typed to
+    # steer it, and returns how many. Set while the REPL runs; the queue is the
+    # loop's, so this is called on the loop thread.
+    drop_pending: Callable[[], int] | None = None
     running: bool = True
     # The session `/session` chose to continue in.
     switch_session: SessionTarget | None = None
@@ -200,7 +204,6 @@ class ReplAssembly:
     compact_force_focus: str = "up to here"
     skill_command: str = "/skill"
     skill_pattern: re.Pattern | None = None
-    flush_lines: tuple[str, ...] = ("/flush", "/cancel queued")
     interrupt: Callable | None = None
     banner: Callable | None = None
     hint_renderer: Callable[[msgs.Message, ReplState], msgs.Message] | None = None

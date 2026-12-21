@@ -61,7 +61,7 @@ persists each completed turn.
 | `js/repl_commands.py` | the REPL's slash commands: the command table (`COMMANDS`) assembled from the `repl_*_commands` rows, dispatch, `/help`, `/load`, aliases and the startup run of the config files |
 | `js/repl_agent_commands.py` | `/persona`, `/tools`, `/skill`, `/skills`: the system prompt, tools and skills a turn carries |
 | `js/repl_hook_commands.py` | `/on` and `/exec`: a command run on an event, and the shell command whose stdout is queued for the next user message |
-| `js/repl_job_commands.py` | `/jobs`, `/cancel`, `/flush`: the supervisor's jobs; `/agents`: the subagent tree |
+| `js/repl_job_commands.py` | `/jobs`, `/cancel`: the supervisor's jobs and the queued prompts; `/agents`: the subagent tree |
 | `js/agents_view.py` | The agents pane: the subagent tree as rows, its keys |
 | `js/toolkit/task_tree.py` | The subagent tree as the `task` tool's text: live state, tokens, kill reports |
 | `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/demo`, the demo's window |

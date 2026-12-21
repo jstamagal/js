@@ -94,14 +94,14 @@ def test_a_handler_that_needs_the_repl_is_reported_once_and_not_run(project, tmp
 @pytest.mark.parametrize("flags", [(), ("--json",), ("--json-stream",)])
 def test_a_broken_handler_says_so_on_stderr_and_the_run_goes_on(project, tmp_path, monkeypatch, capsys, flags):
     _jsrc(project, "on turn_end exec sh -c 'echo partial; echo broken >&2; exit 3'",
-          "on session_end flush")
+          "on session_end name")
     script(tmp_path, monkeypatch, [])
 
     assert js(monkeypatch, *flags, "-n", "-p", "hi") == 0
 
     captured = capsys.readouterr()
     # What a handler's command prints is not the answer.
-    said = msgs.NO_QUEUED_PROMPTS.text()
+    said = msgs.SESSION_NOT_SAVED_TITLE.text()
     assert "broken" in captured.err and said in captured.err
     assert said not in captured.out
     if not flags:

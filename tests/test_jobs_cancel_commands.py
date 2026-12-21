@@ -5,6 +5,7 @@ say they need the REPL."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 from repl_driver import output_of, settled, type_into_js
 
@@ -135,8 +136,8 @@ def test_cancel_unknown_id_is_noop(monkeypatch, tmp_path, capsys):
 
 
 def test_drain_queue_drops_all_pending_and_balances_task_done(monkeypatch, tmp_path, capsys):
-    """/flush and ^C drain drop every queued prompt and balance task_done() so a
-    later queue.join() still completes (no orphaned unfinished tasks)."""
+    """/cancel queued and ^C drain drop every queued prompt and balance task_done()
+    so a later queue.join() still completes (no orphaned unfinished tasks)."""
     monkeypatch.chdir(tmp_path)
     started, release = asyncio.Event(), asyncio.Event()
     turns: list[str] = []
@@ -153,9 +154,9 @@ def test_drain_queue_drops_all_pending_and_balances_task_done(monkeypatch, tmp_p
         await asyncio.wait_for(started.wait(), timeout=10)
         for line in ("one", "two", "three"):
             await enter(line)
-        flushed.append(await output_of(enter, capsys, "/flush"))
+        flushed.append(await output_of(enter, capsys, "/cancel queued"))
         # Draining an empty queue is a clean no-op.
-        flushed.append(await output_of(enter, capsys, "/flush"))
+        flushed.append(await output_of(enter, capsys, "/cancel queued"))
         release.set()
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", run_turn_async)
@@ -164,12 +165,84 @@ def test_drain_queue_drops_all_pending_and_balances_task_done(monkeypatch, tmp_p
 
     # Every item gone and counted; no queued prompt ran.
     assert msgs.plural(3, "queued prompt") in flushed[0]
-    assert msgs.plural(0, "queued prompt") in flushed[1]
+    assert msgs.NO_QUEUED_PROMPTS.words() in flushed[1]
     assert turns == ["first"]
 
-def test_cancel_queued_off_the_input_line_cancels_nothing(monkeypatch, capsys):
-    """`/cancel queued` from a file or an alias is /flush there: nothing
-    queues, so it says so and is no usage error."""
+
+def test_cancel_queued_through_an_alias_drops_the_queue(monkeypatch, tmp_path, capsys):
+    """An alias reaches `cancel queued` through the command table, not the
+    input line, and it drops the queued prompts all the same."""
+    monkeypatch.chdir(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    turns: list[str] = []
+    dropped: list[str] = []
+
+    async def run_turn_async(cfg, system, messages, *args, **kwargs):
+        turns.append(messages[-1]["content"])
+        started.set()
+        await release.wait()
+
+    async def typing(enter):
+        await enter("/set STEER_MODE batch")
+        await enter("/alias dq cancel queued")
+        await enter("first")
+        await asyncio.wait_for(started.wait(), timeout=10)
+        for line in ("one", "two"):
+            await enter(line)
+        dropped.append(await output_of(enter, capsys, "/dq"))
+        release.set()
+
+    monkeypatch.setattr(cli.runtime, "run_turn_async", run_turn_async)
+    assert type_into_js(monkeypatch, typing) == 0
+
+    assert msgs.plural(2, "queued prompt") in dropped[0]
+    assert turns == ["first"]
+
+
+def test_a_handler_drops_the_queue_when_the_turn_is_cancelled(monkeypatch, tmp_path):
+    """`/cancel` alone leaves the prompts queued behind the turn to run.
+    `on cancel cancel queued` drops them as the turn is cancelled."""
+
+    def turns_run(*setup: str) -> list[str]:
+        started, ran_next, ended = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        turns: list[str] = []
+
+        async def run_turn_async(cfg, system, messages, *args, **kwargs):
+            turns.append(messages[-1]["content"])
+            if len(turns) > 1:
+                ran_next.set()
+                return
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.set()
+
+        async def typing(enter):
+            await enter("/set STEER_MODE batch")
+            for line in setup:
+                await enter(line)
+            await enter("first")
+            await asyncio.wait_for(started.wait(), timeout=10)
+            for line in ("one", "two"):
+                await enter(line)
+            await enter("/cancel")
+            await asyncio.wait_for(ended.wait(), timeout=10)
+            # A queued prompt, if one is left, starts once the cancelled turn has ended.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(ran_next.wait(), timeout=1)
+
+        monkeypatch.setattr(cli.runtime, "run_turn_async", run_turn_async)
+        assert type_into_js(monkeypatch, typing) == 0
+        return turns
+
+    monkeypatch.chdir(tmp_path)
+    assert turns_run() == ["first", "one\ntwo"]
+    assert turns_run("/on cancel cancel queued") == ["first"]
+
+def test_cancel_queued_with_no_queue_cancels_nothing(monkeypatch, capsys):
+    """`/cancel queued` with no REPL queue behind it has nothing to drop: it
+    says so and is no usage error."""
     _set_sup(monkeypatch, object())
     handled, error = repl_commands.run_command("cancel queued", ReplState(), None)
     assert (handled, error) == (True, None)

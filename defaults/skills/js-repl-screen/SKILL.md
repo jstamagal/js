@@ -105,22 +105,21 @@ only REPL screen is `js/screen.py`. `js/colors.py` is gone; colour is `js/fset.p
    (`screen.writing_to`). Anything else goes to that subagent with
    `SubagentWindow.send` (queued while it runs, otherwise a new turn on its
    session).
-2. **`/flush` or `/cancel queued`** (`ReplAssembly.flush_lines`): drops the
-   queue and the steer inbox. The running turn is not touched. This only works
-   typed in window 1. Through an alias or `/load`, the table row only prints
-   "No queued prompts.".
-3. **A turn-state command while a turn runs** (`Command.turn_state`: `reset`,
+2. **A turn-state command while a turn runs** (`Command.turn_state`: `reset`,
    `wipe`, `session`, `compact`, `cd`, `drop`): refused with `TURN_RUNNING`.
-4. **`repl_commands.handle_command`** runs on an executor thread, under
+3. **`repl_commands.handle_command`** runs on an executor thread, under
    `LIVE_STATE_LOCK`. If it handled the line, that is the end of it. Quit words
    (`exit`, `quit`, `:q`) are handled here. An unknown `/word` is refused with
    "Invalid command" and is NOT sent to the model; `/usr/bin/x …` and `//x` are
-   prose and are sent.
-5. **A turn is running and `STEER_MODE` is `now`** (the default): the line is
+   prose and are sent. `/cancel queued` is a table command like the rest: it
+   drops the queue and the steer inbox on the loop (`ReplState.drop_pending`)
+   and leaves the running turn alone, typed, through an alias or `/load`, or
+   as an `on` handler.
+4. **A turn is running and `STEER_MODE` is `now`** (the default): the line is
    appended to `steer_inbox`. The runtime takes it at the turn's next tool
    boundary (`take_steer`) as a `{"steered": True}` user message. A line it
    never reached runs as one message right after the turn.
-6. **Otherwise** the line goes on `asyncio.Queue`, and `QUEUED` prints if
+5. **Otherwise** the line goes on `asyncio.Queue`, and `QUEUED` prints if
    something is ahead of it.
 
 `STEER_MODE` takes the values `now | batch | one` (`setting_values.STEER_MODES`):

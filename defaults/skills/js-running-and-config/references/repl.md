@@ -8,15 +8,14 @@ blocked (the old `--blocking` REPL is gone).
 ## How a line is handled
 
 1. Empty → ignored. A subagent window on screen takes non-command lines.
-2. `/flush` or `/cancel queued` → drop queued and steering lines.
-3. A turn-state command (`reset wipe session compact cd drop`) during a turn
+2. A turn-state command (`reset wipe session compact cd drop`) during a turn
    → `Turn running. … ^C to cancel, or wait.`
-4. `exit`, `quit`, `:q` (no slash) quit.
-5. `/verb …` → the command table: exact verb, case-insensitive, no prefix
+3. `exit`, `quit`, `:q` (no slash) quit.
+4. `/verb …` → the command table: exact verb, case-insensitive, no prefix
    matching (Tab completion does prefixes). Built-in > alias > markdown
    command. An unknown `/word` → `Invalid command`; `/usr/bin/x …`,
    `/README.md`, `//text` go to the model as prose.
-6. Prose during a turn with `STEER_MODE now` (stock) → steer inbox: it
+5. Prose during a turn with `STEER_MODE now` (stock) → steer inbox: it
    reaches the model at the next tool boundary. `batch` joins everything
    queued into one message after the turn; `one` runs each line as its own
    turn.
@@ -51,7 +50,7 @@ blocked (the old `--blocking` REPL is gone).
 | `/persona` | First 2048 chars of the system prompt. |
 | `/tools [verb [NAME...]]` | Bare: the verbs and the model's tools now (and each MCP server, eager or lazy). `session ENTRY...` changes this chat's tools with agent.yaml's entries, matched as the agent's tool policy matches them (name, aliases, or the name the model sees); `show NAME` prints what the model is sent; `edit NAME` edits a description; `reset` goes back to the agent's own; `rules` prints the policy table. |
 | `/skill [name [request]]`, `/skills` | List / run a skill as a turn; skill picker (`SKILLS_DISABLED`). |
-| `/jobs`, `/cancel [id]`, `/flush` | Background jobs and task handles; cancel the turn or a job; drop queued lines. |
+| `/jobs`, `/cancel [id \| queued]` | Background jobs and task handles; cancel the turn or a job; `queued` drops the queued and steering lines and leaves the turn running, also from an alias or an `on` handler. |
 | `/window …` | ircII window ops (`list new agent kill kill_finished closed reopen hide show swap goto next previous back up name size keys help …`, prefix-matched). |
 | `/agents` | The agents pane (Ctrl-W a): the subagent tree, live; `/agents send\|pause\|stop\|new …` by handle. |
 | `/demo [group]...` | A window drawing one of everything js shows, in the theme in force; `/set` and `/fset` redraw it, `q` closes it. |
@@ -59,7 +58,7 @@ blocked (the old `--blocking` REPL is gone).
 | `/quit [note]` | Quit; the note joins the last user message. |
 
 Commands that run without the REPL (so they work as `on` handlers in `-p`,
-pipes and swarm agents): `exec`, `cost`, `name`, `flush`,
+pipes and swarm agents): `exec`, `cost`, `name`,
 `refresh-model-catalog`.
 
 ## Markdown commands

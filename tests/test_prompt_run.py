@@ -73,13 +73,13 @@ def test_an_attachment_that_is_not_there_exits_2_before_any_request(tmp_path, mo
 def test_session_end_runs_then_the_continue_line_prints_however_the_run_ends(tmp_path, monkeypatch, capsys,
                                                                               turn, code):
     _agent(tmp_path, monkeypatch, {})
-    (tmp_path / ".js" / "jsrc").write_text("on session_end flush\n", encoding="utf-8")
+    (tmp_path / ".js" / "jsrc").write_text("on session_end cost\n", encoding="utf-8")
     monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
 
     assert js(monkeypatch, "--session", "kept", "-p", "look") == code
 
     err = capsys.readouterr().err
-    ended = err.index(msgs.NO_QUEUED_PROMPTS.text())
+    ended = err.index(msgs.COST_NONE.text())
     assert ended < err.index(CONTINUE)
     assert err.count(CONTINUE) == 1
 
