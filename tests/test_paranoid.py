@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import login_cli, logins, providers, setting_layers
+from js import logins, providers, setting_layers
 
 
 def _no_provider_env(monkeypatch, provider_id):
@@ -18,7 +18,7 @@ def _no_provider_env(monkeypatch, provider_id):
 
 
 def test_login_test_request_carries_extra_headers_and_the_scrub_header(monkeypatch, tmp_path: Path):
-    from js import cli
+    from js import cli, model_client
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("JS_EXTRA_HEADERS", "X-Pool: fofa")
@@ -30,49 +30,37 @@ def test_login_test_request_carries_extra_headers_and_the_scrub_header(monkeypat
         sent.update(kwargs)
         return SimpleNamespace(text="2")
 
-    # A saved login's headers carry over when it logs in again; opencode-go's
-    # model listing does not prove the key, so a model number tests it.
+    # A saved login's headers carry over when it logs in again; --test sends
+    # its one request to the model the login picks.
     logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk",
                                    provider_headers={"X-Saved": "1"}))
-    monkeypatch.setattr(login_cli, "_input", lambda _prompt, *, default=None, secret=False: default or "")
-    monkeypatch.setattr(login_cli, "test_login_with_metadata", lambda login: (["m"], {}))
-    monkeypatch.setattr("builtins.input", lambda _prompt="": "1")
-    monkeypatch.setattr(login_cli.model_client, "stream_model", fake_stream_model)
-    assert cli.main(["--login", "opencode-go"]) == 0
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: (["m"], {}))
+    monkeypatch.setattr(model_client, "stream_model", fake_stream_model)
+    assert cli.main(["--login", "opencode-go", "--test", "--non-interactive"]) == 0
     assert sent["model_id"] == "m"
     assert sent["provider_headers"] == {"X-Saved": "1", "X-Pool": "fofa", "X-JS-Scrub": "on"}
 
 
-def _login_key_as_shown(monkeypatch, *argv: str) -> str:
-    """The key in OPENAI_API_KEY as `js ARGV` shows it when it offers that
-    key during the openai login; the login is cancelled there."""
-    from js import cli, messages as msgs
+def _login_key_as_shown(monkeypatch, capsys, *argv: str) -> str:
+    """The key in OPENAI_API_KEY as `js ARGV` shows it when the openai login
+    takes it with --api-key-env."""
+    from js import cli
 
     _no_provider_env(monkeypatch, "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-1234567890abcd")
-    before, after = msgs.LOGIN_ASK_ENV_KEY.text(name="OPENAI_API_KEY", key="\0").split("\0")
-    shown = []
-
-    def scripted_input(prompt, *, default=None, secret=False):
-        if prompt.startswith(before) and prompt.endswith(after):
-            shown.append(prompt[len(before):len(prompt) - len(after)])
-            return None
-        return default
-
-    monkeypatch.setattr(login_cli, "_input", scripted_input)
-    assert cli.main(list(argv)) == 0
-    [key] = shown
-    return key
+    capsys.readouterr()
+    assert cli.main([*argv, "--api-key-env", "OPENAI_API_KEY", "--no-fetch", "--json"]) == 0
+    return json.loads(capsys.readouterr().out.strip().splitlines()[-1])["api_key"]
 
 
-def test_project_jsrc_paranoid_mode_masks_login_keys(monkeypatch, tmp_path: Path):
+def test_project_jsrc_paranoid_mode_masks_login_keys(monkeypatch, capsys, tmp_path: Path):
     monkeypatch.delenv("JS_PARANOID_MODE", raising=False)
     project = tmp_path / "project"
     (project / ".js").mkdir(parents=True)
     (project / ".git").mkdir()
     (project / ".js" / "jsrc").write_text("set PARANOID_MODE on\n")
     monkeypatch.chdir(project)
-    assert _login_key_as_shown(monkeypatch, "--login", "openai") != "sk-1234567890abcd"
+    assert _login_key_as_shown(monkeypatch, capsys, "--login", "openai") != "sk-1234567890abcd"
 
 
 SENTINEL = "SENTINEL-SECRET-4417"
@@ -119,13 +107,13 @@ def test_every_secret_setting_is_masked_everywhere_settings_are_shown(tmp_path):
         assert SENTINEL not in flight.path.read_text(), key
 
 
-def test_an_extra_on_the_login_command_line_masks_the_login_screens(monkeypatch, tmp_path: Path):
+def test_an_extra_on_the_login_command_line_masks_the_login_screens(monkeypatch, capsys, tmp_path: Path):
     from js import config
 
     monkeypatch.delenv("JS_PARANOID_MODE", raising=False)
     monkeypatch.chdir(tmp_path)
     try:
-        shown = _login_key_as_shown(monkeypatch, "--extra", "PARANOID_MODE=on", "--login=openai")
+        shown = _login_key_as_shown(monkeypatch, capsys, "--extra", "PARANOID_MODE=on", "--login=openai")
     finally:
         config.set_invocation(config.InvocationSources())
     assert shown != "sk-1234567890abcd"

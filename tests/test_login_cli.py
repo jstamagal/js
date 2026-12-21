@@ -8,6 +8,7 @@ import pytest
 from login_screen import DOWN, ENTER, drive
 
 from js import (
+    auth_cli,
     cli,
     curses_menu,
     listings,
@@ -80,6 +81,7 @@ def _fetch(monkeypatch, models=(), metadata=None) -> list[logins.Login]:
         return list(models), dict(metadata or {})
 
     monkeypatch.setattr(login_cli, "test_login_with_metadata", fetch)
+    monkeypatch.setattr(logins, "test_login_with_metadata", fetch)
     return fetched
 
 
@@ -128,12 +130,11 @@ def _menus(monkeypatch, *choices) -> list[list[str]]:
     return shown
 
 
-def test_login_cli_main_accepts_provider_argument(monkeypatch):
+def test_login_flags_log_in_to_the_named_provider(monkeypatch):
     _no_provider_env(monkeypatch, "deepseek")
-    monkeypatch.setattr(login_cli, "_input", _answers())
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--login", "deepseek"]) == 0
-    assert [login.provider_id for login in fetched] == ["deepseek"]
+    assert cli.main(["--login", "deepseek", "--api-key", "sk-typed", "--non-interactive"]) == 0
+    assert [(login.provider_id, login.provider_api_key) for login in fetched] == [("deepseek", "sk-typed")]
 
 
 def test_login_cli_main_accepts_login_subcommand(monkeypatch):
@@ -217,7 +218,7 @@ def test_collect_api_login_offers_env_key_and_accepting_uses_it(monkeypatch):
 
     monkeypatch.setattr(login_cli, "_input", scripted_input)
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--login", "deepseek"]) == 0
+    assert login_cli.main(["--login", "deepseek"]) == 0
     [login] = fetched
     assert login.provider_api_key == "sk-env-deepseek"
     assert login.provider_base_url == "https://api.deepseek.com"
@@ -240,7 +241,7 @@ def test_collect_api_login_declining_env_key_prompts_for_one(monkeypatch):
 
     monkeypatch.setattr(login_cli, "_input", scripted_input)
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--login", "deepseek"]) == 0
+    assert login_cli.main(["--login", "deepseek"]) == 0
     [login] = fetched
     assert login.provider_api_key == "sk-typed-real"
 
@@ -261,7 +262,7 @@ def test_cancelled_api_key_prompt_cancels_login(monkeypatch, provider_id):
     monkeypatch.setattr("builtins.input", reply)
     fetched = _fetch(monkeypatch)
 
-    assert cli.main(["--login", provider_id]) == 0
+    assert login_cli.main(["--login", provider_id]) == 0
     assert fetched == []
 
 
@@ -279,8 +280,8 @@ def test_empty_api_key_reply_answers_instead_of_cancelling(monkeypatch):
     monkeypatch.setattr("builtins.input", enter)
     monkeypatch.setattr(login_cli, "getpass", enter)
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--login", "deepseek"]) == 0
-    assert cli.main(["--login", "vllm"]) == 0
+    assert login_cli.main(["--login", "deepseek"]) == 0
+    assert login_cli.main(["--login", "vllm"]) == 0
     kept, keyless = fetched
     assert kept.provider_api_key == "saved-key"
     assert keyless.provider_id == "vllm"
@@ -301,7 +302,7 @@ def test_collect_api_login_enter_keeps_empty_base_url_for_official_provider(monk
 
     monkeypatch.setattr(login_cli, "_input", fake_input)
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--login", "openai"]) == 0
+    assert login_cli.main(["--login", "openai"]) == 0
     [login] = fetched
     assert prompted[BASE_URL_PROMPT] == ""
     assert login.provider_base_url is None
@@ -322,7 +323,7 @@ def test_collect_api_login_variable_provider_prompts_with_default_and_keeps_ente
 
     monkeypatch.setattr(login_cli, "_input", fake_input)
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--login", "vllm"]) == 0
+    assert login_cli.main(["--login", "vllm"]) == 0
     [login] = fetched
     assert prompted[BASE_URL_PROMPT] == "http://127.0.0.1:8000/v1"
     assert login.provider_base_url == "http://127.0.0.1:8000/v1"
@@ -343,7 +344,7 @@ def test_collect_api_login_variable_provider_prompts_even_with_env_base(monkeypa
 
     monkeypatch.setattr(login_cli, "_input", fake_input)
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--login", "vllm"]) == 0
+    assert login_cli.main(["--login", "vllm"]) == 0
     [login] = fetched
     assert prompted[BASE_URL_PROMPT] == "http://gpu-box.test/v1"
     assert login.provider_base_url == "http://gpu-box.test/v1"
@@ -382,14 +383,6 @@ def test_fetch_models_passes_through_live_list_without_allowlist(monkeypatch):
 
 def test_run_login_caches_server_model_metadata(monkeypatch):
     _no_provider_env(monkeypatch, "vllm")
-
-    def fake_input(prompt, *, default=None, secret=False):
-        if prompt == BASE_URL_PROMPT:
-            return default
-        if prompt in KEY_PROMPTS:
-            return ""
-        raise AssertionError(f"unexpected prompt: {prompt}")
-
     metadata = {
         "served-model": logins.ModelCacheMetadata(
             context_window=32768,
@@ -397,10 +390,9 @@ def test_run_login_caches_server_model_metadata(monkeypatch):
             training_context_window=262144,
         )
     }
-    monkeypatch.setattr(login_cli, "_input", fake_input)
     _fetch(monkeypatch, ["served-model"], metadata)
 
-    assert cli.main(["--login", "vllm"]) == 0
+    assert cli.main(["--login", "vllm", "--base-url", "http://127.0.0.1:8000/v1", "--non-interactive"]) == 0
     assert logins.load_model_cache()["vllm"] == ["served-model"]
     cached = logins.load_model_cache_metadata()["vllm"]["served-model"]
     assert cached.context_window == 32768
@@ -465,11 +457,9 @@ def test_multiselect_cancel_returns_none(monkeypatch):
 def test_select_models_non_tty_keeps_all(monkeypatch):
     _no_provider_env(monkeypatch, "opencode-go")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-    monkeypatch.setattr(login_cli, "_input", _answers())
-    _replies(monkeypatch, "")
     models = ["glm-5.2", "glm-5.1", "kimi-k2.7-code"]
     _fetch(monkeypatch, models)
-    assert cli.main(["--login", "opencode-go"]) == 0
+    assert cli.main(["--login", "opencode-go", "--api-key", "sk"]) == 0
     assert logins.load_model_cache()["opencode-go"] == models
 
 
@@ -505,7 +495,7 @@ def test_models_edit_removes_and_adds_models_without_login_fetch_or_catalog_refr
     monkeypatch.setattr(login_cli.model_client, "stream_model", forbidden)
     monkeypatch.setattr(model_metadata, "ensure_fresh_catalog", lambda *a, **k: refreshes.append(a))
 
-    assert cli.main(["--models-edit", "ollama-local"]) == 0
+    assert login_cli.main(["models-edit", "ollama-local"]) == 0
     assert pickers == [(["keep", "remove"], {0, 1})]
     assert refreshes == []
     assert logins.load_model_cache()["ollama"] == ["keep", "added"]
@@ -520,11 +510,11 @@ def test_models_edit_missing_or_empty_cache_leaves_file_unchanged(monkeypatch, t
     _terminal(monkeypatch)
     monkeypatch.setattr(curses, "wrapper", lambda *_args, **_kwargs: pytest.fail("picker should not open"))
 
-    assert cli.main(["--models-edit", "deepseek"]) == 1
+    assert login_cli.main(["models-edit", "deepseek"]) == 1
     assert cache_path.read_bytes() == before
 
     cache_path.unlink()
-    assert cli.main(["--models-edit", "not-saved"]) == 1
+    assert login_cli.main(["models-edit", "not-saved"]) == 1
     assert not cache_path.exists()
 
 
@@ -536,7 +526,7 @@ def test_models_edit_picker_cancel_leaves_cache_unchanged(monkeypatch, tmp_path:
     before = cache_path.read_bytes()
     _terminal(monkeypatch, _FakeStdscr([ord("q")]))
 
-    assert cli.main(["--models-edit", "deepseek"]) == 0
+    assert login_cli.main(["models-edit", "deepseek"]) == 0
     assert cache_path.read_bytes() == before
 
 
@@ -546,7 +536,7 @@ def test_select_models_interactive_plain_enter_keeps_single_fetched_model(monkey
     _terminal(monkeypatch, _FakeStdscr(keys))
     monkeypatch.setattr(login_cli, "_input", _answers(key=""))
     _fetch(monkeypatch, ["owner-model"])
-    assert cli.main(["--login", "vllm"]) == 0
+    assert login_cli.main(["--login", "vllm"]) == 0
     assert logins.load_model_cache()["vllm"] == ["owner-model"]
 
 
@@ -574,7 +564,7 @@ def test_relogin_plain_enter_drops_cached_models_not_refetched(monkeypatch):
     monkeypatch.setattr(login_cli, "_input", _answers(key="sk"))
     _fetch(monkeypatch, ["new-model"])
 
-    assert cli.main(["--login", "openai"]) == 0
+    assert login_cli.main(["--login", "openai"]) == 0
     assert logins.load_model_cache()["openai"] == ["new-model"]
     assert (captured["rows"], captured["preselected"]) == (["new-model", "old-model"], {0})
 
@@ -587,7 +577,7 @@ def test_select_models_interactive_with_custom_add(monkeypatch):
     monkeypatch.setattr(login_cli, "_input", _answers(extras="extra-model, glm-5.2"))
     _replies(monkeypatch, "")
     _fetch(monkeypatch, ["glm-5.2", "glm-5", "kimi-k2.7-code"])
-    assert cli.main(["--login", "opencode-go"]) == 0
+    assert login_cli.main(["--login", "opencode-go"]) == 0
     # row1 selected; typed ids are explicit additions, even if one appeared in the fetched list.
     assert logins.load_model_cache()["opencode-go"] == ["glm-5", "extra-model", "glm-5.2"]
 
@@ -597,18 +587,16 @@ def test_select_models_typed_extras_dedupe_against_selected_fetched(monkeypatch)
     _terminal(monkeypatch, _FakeStdscr([ord("\n")]))
     monkeypatch.setattr(login_cli, "_input", _answers(extras="gpt-5.5,gpt-5.4,gpt-5.4-mini"))
     _fetch(monkeypatch, ["gpt-5.5"])
-    assert cli.main(["--login", "openai"]) == 0
+    assert login_cli.main(["--login", "openai"]) == 0
     assert logins.load_model_cache()["openai"] == ["gpt-5.5", "gpt-5.4", "gpt-5.4-mini"]
 
 
 def test_login_typed_extras_survive_cache_and_list_models(monkeypatch, capsys):
     _no_provider_env(monkeypatch, "openai")
-    _terminal(monkeypatch, _FakeStdscr([ord("\n")]))
-    typed = "gpt-5.4,gpt-5.3-codex-spark,gpt-5.4-mini"
-    monkeypatch.setattr(login_cli, "_input", _answers(extras=typed))
     _fetch(monkeypatch, ["gpt-5.5", "gpt-5.3-codex-spark"])
 
-    assert cli.main(["--login", "openai"]) == 0
+    typed = ["--add-model", "gpt-5.4", "--add-model", "gpt-5.3-codex-spark", "--add-model", "gpt-5.4-mini"]
+    assert cli.main(["--login", "openai", "--api-key", "sk", "--all-models", *typed]) == 0
     assert logins.load_model_cache()["openai"] == [
         "gpt-5.5", "gpt-5.3-codex-spark", "gpt-5.4", "gpt-5.4-mini",
     ]
@@ -633,7 +621,7 @@ def test_dialect_map_tags_anthropic_models(monkeypatch):
     monkeypatch.setattr(login_cli, "_input", _answers())
     _replies(monkeypatch, "")
     _fetch(monkeypatch, ["claude-opus-4-8", "glm-5.2"])
-    assert cli.main(["--login", "opencode-go"]) == 0
+    assert login_cli.main(["--login", "opencode-go"]) == 0
     assert captured["annotations"]["claude-opus-4-8"] == "anthropic"
     assert captured["annotations"]["glm-5.2"] == "openai"
 
@@ -654,7 +642,7 @@ def _env_key_as_shown(monkeypatch, key: str) -> str:
         return None
 
     monkeypatch.setattr(login_cli, "_input", scripted_input)
-    assert cli.main(["--login", "deepseek"]) == 0
+    assert login_cli.main(["--login", "deepseek"]) == 0
     [displayed] = shown
     return displayed
 
@@ -678,7 +666,7 @@ def test_post_fetch_confirmation_skips_prompt_when_listing_validates_auth(monkey
     monkeypatch.setattr(login_cli, "_input", _answers())
     asked = _replies(monkeypatch)
     _fetch(monkeypatch, ["deepseek-chat"])
-    assert cli.main(["--login", "deepseek"]) == 0
+    assert login_cli.main(["--login", "deepseek"]) == 0
     assert asked == []
     assert logins.load_model_cache()["deepseek"] == ["deepseek-chat"]
 
@@ -689,7 +677,7 @@ def test_post_fetch_confirmation_still_offers_test_when_listing_does_not_validat
     monkeypatch.setattr(login_cli, "_input", _answers())
     asked = _replies(monkeypatch, "")
     _fetch(monkeypatch, ["glm-5.2"])
-    assert cli.main(["--login", "opencode-go"]) == 0
+    assert login_cli.main(["--login", "opencode-go"]) == 0
     assert asked == [msgs.LOGIN_ASK_TEST.text()]
     assert msgs.LOGIN_LISTING_NOT_PROOF.text() in capsys.readouterr().out
     assert logins.load_model_cache()["opencode-go"] == ["glm-5.2"]
@@ -707,7 +695,7 @@ def test_run_secondary_test_adds_on_success_without_a_further_confirm(monkeypatc
 
     monkeypatch.setattr(login_cli.model_client, "stream_model", lambda **kwargs: _Result())
     _fetch(monkeypatch, ["glm-5.2"])
-    assert cli.main(["--login", "opencode-go"]) == 0
+    assert login_cli.main(["--login", "opencode-go"]) == 0
     assert len(asked) == 1
     assert logins.load_model_cache()["opencode-go"] == ["glm-5.2"]
 
@@ -721,7 +709,7 @@ def test_run_secondary_test_returns_false_on_failure_without_prompting(monkeypat
     asked = _replies(monkeypatch, "1")
     monkeypatch.setattr(login_cli.model_client, "stream_model", boom)
     _fetch(monkeypatch, ["glm-5.2"])
-    assert cli.main(["--login", "opencode-go"]) == 1
+    assert login_cli.main(["--login", "opencode-go"]) == 1
     assert len(asked) == 1
     assert "opencode-go" not in logins.load_logins()
 
@@ -734,7 +722,7 @@ def test_secondary_test_enter_adds_without_testing(monkeypatch):
     monkeypatch.setattr(login_cli.model_client, "stream_model",
                         lambda **kwargs: pytest.fail("Enter ran the test"))
     _fetch(monkeypatch, ["first", "second"])
-    assert cli.main(["--login", "opencode-go"]) == 0
+    assert login_cli.main(["--login", "opencode-go"]) == 0
     assert logins.load_model_cache()["opencode-go"] == ["first", "second"]
 
 
@@ -754,7 +742,7 @@ def test_secondary_test_number_picks_that_model(monkeypatch):
 
     monkeypatch.setattr(login_cli.model_client, "stream_model", stream_model)
     _fetch(monkeypatch, ["first", "second"])
-    assert cli.main(["--login", "opencode-go"]) == 0
+    assert login_cli.main(["--login", "opencode-go"]) == 0
     assert tested == ["second"]
 
 
@@ -762,7 +750,7 @@ def test_run_logout_reports_corrupt_logins_file_cleanly_instead_of_raising(monke
     def boom(_provider_id):
         raise logins.LoginsCorruptError("logins.toml is broken")
 
-    monkeypatch.setattr(login_cli, "remove_login", boom)
+    monkeypatch.setattr(logins, "remove_login", boom)
     assert cli.main(["--logout", "deepseek"]) == 1
     assert "logins.toml is broken" in capsys.readouterr().err
 
@@ -780,42 +768,39 @@ def test_login_cli_logout_dispatch():
 def test_top_level_cli_dispatches_login(monkeypatch):
     captured = {}
 
-    def fake_login_main(args):
-        captured["args"] = args
+    def fake_short_name(command, argv):
+        captured["args"] = (command, argv)
         return 0
 
-    monkeypatch.setattr(login_cli, "main", fake_login_main)
-    monkeypatch.setattr(cli, "login_cli", login_cli, raising=False)
+    monkeypatch.setattr(auth_cli, "short_name", fake_short_name)
     assert cli.main(["--login", "deepseek"]) == 0
-    assert captured == {"args": ["deepseek"]}
+    assert captured == {"args": ("login", ["deepseek"])}
 
 
 def test_top_level_cli_dispatches_models_edit(monkeypatch):
     captured = {}
 
-    def fake_login_main(args):
-        captured["args"] = args
+    def fake_short_name(command, argv):
+        captured["args"] = (command, argv)
         return 0
 
-    monkeypatch.setattr(login_cli, "main", fake_login_main)
-    monkeypatch.setattr(cli, "login_cli", login_cli, raising=False)
+    monkeypatch.setattr(auth_cli, "short_name", fake_short_name)
     assert cli.main(["--models-edit", "deepseek"]) == 0
-    assert captured == {"args": ["models-edit", "deepseek"]}
+    assert captured == {"args": ("models-edit", ["deepseek"])}
 
 
 def test_top_level_cli_dispatches_models_edit_from_console_argv(monkeypatch):
     captured = {}
 
-    def fake_login_main(args):
-        captured["args"] = args
+    def fake_short_name(command, argv):
+        captured["args"] = (command, argv)
         return 0
 
-    monkeypatch.setattr(login_cli, "main", fake_login_main)
-    monkeypatch.setattr(cli, "login_cli", login_cli, raising=False)
+    monkeypatch.setattr(auth_cli, "short_name", fake_short_name)
     monkeypatch.setattr(sys, "argv", ["js", "--models-edit", "deepseek"])
 
     assert cli.main() == 0
-    assert captured == {"args": ["models-edit", "deepseek"]}
+    assert captured == {"args": ("models-edit", ["deepseek"])}
 
 
 def test_readd_with_new_shape_uses_the_new_sdk(monkeypatch):
@@ -870,9 +855,8 @@ def test_login_without_a_terminal_fails_with_one_clear_error(monkeypatch, capsys
 def test_login_without_a_terminal_keeps_every_fetched_model(monkeypatch):
     _no_provider_env(monkeypatch, "deepseek")
     monkeypatch.setattr(curses, "wrapper", lambda *a, **k: pytest.fail("curses ran"))
-    monkeypatch.setattr(login_cli, "_input", _answers())
     _fetch(monkeypatch, ["m1", "m2"])
-    assert cli.main(["--login", "deepseek"]) == 0
+    assert cli.main(["--login", "deepseek", "--api-key", "sk"]) == 0
     assert logins.load_model_cache()["deepseek"] == ["m1", "m2"]
 
 
@@ -902,20 +886,13 @@ def test_a_picker_after_the_terminal_went_away_refuses(monkeypatch, capsys, pick
 def test_run_login_saves_a_server_whose_model_list_cannot_be_fetched(monkeypatch):
     _no_provider_env(monkeypatch, "vllm")
 
-    def fake_input(prompt, *, default=None, secret=False):
-        if prompt == BASE_URL_PROMPT:
-            return "http://down.example:8000/v1"
-        if prompt in KEY_PROMPTS:
-            return ""
-        raise AssertionError(f"unexpected prompt: {prompt}")
-
     def unreachable(_login):
         raise ConnectionError("connection refused")
 
-    monkeypatch.setattr(login_cli, "_input", fake_input)
-    monkeypatch.setattr(login_cli, "test_login_with_metadata", unreachable)
+    monkeypatch.setattr(logins, "test_login_with_metadata", unreachable)
 
-    assert cli.main(["--login", "vllm"]) == 0
+    # Saved anyway; the exit says the listing failed.
+    assert cli.main(["--login", "vllm", "--base-url", "http://down.example:8000/v1", "--non-interactive"]) == 1
     assert logins.load_logins()["vllm"].provider_base_url == "http://down.example:8000/v1"
 
 
@@ -950,7 +927,7 @@ def test_e_on_a_kept_model_saves_its_defaults(monkeypatch):
     _terminal(monkeypatch, _Screen(keys))
     monkeypatch.setattr(login_cli, "_input", _answers())
 
-    assert cli.main(["--models-edit", "vllm"]) == 0
+    assert login_cli.main(["models-edit", "vllm"]) == 0
     assert logins.load_model_cache()["vllm"] == ["model-a", "model-b"]
     assert logins.load_logins_fresh()["vllm"].model_defaults == {"model-b": {"TEMPERATURE": 0.6}}
 
@@ -961,17 +938,11 @@ def test_logging_in_again_keeps_the_saved_defaults(monkeypatch):
                                    defaults={"CONTEXT_SIZE": 4096},
                                    model_defaults={"m": {"TEMPERATURE": 0.5}}))
 
-    def fake_input(prompt, *, default=None, secret=False):
-        if prompt == BASE_URL_PROMPT or prompt in KEY_PROMPTS:
-            return default
-        raise AssertionError(f"unexpected prompt: {prompt}")
-
     def unreachable(_login):
         raise ConnectionError("down")
 
-    monkeypatch.setattr(login_cli, "_input", fake_input)
-    monkeypatch.setattr(login_cli, "test_login_with_metadata", unreachable)
-    assert cli.main(["--login", "vllm"]) == 0
+    monkeypatch.setattr(logins, "test_login_with_metadata", unreachable)
+    assert cli.main(["--login", "vllm", "--non-interactive"]) == 1
     login = logins.load_logins_fresh()["vllm"]
     assert login.defaults == {"CONTEXT_SIZE": 4096}
     assert login.model_defaults == {"m": {"TEMPERATURE": 0.5}}
@@ -986,8 +957,8 @@ def test_effort_off_survives_a_save_and_load():
 
 def test_registered_local_placeholder_is_used_for_keyless_login(monkeypatch):
     _no_provider_env(monkeypatch, "vllm")
-    monkeypatch.setattr(login_cli, "_input", lambda _prompt, default=None, **kw: default or "")
     fetched = _fetch(monkeypatch)
-    assert cli.main(["--extra", "LOCAL_API_KEY_PLACEHOLDER=local-token", "--login", "vllm"]) == 0
+    assert cli.main(["--extra", "LOCAL_API_KEY_PLACEHOLDER=local-token", "--login", "vllm",
+                     "--base-url", "http://127.0.0.1:8000/v1", "--non-interactive"]) == 0
     [login] = fetched
     assert login.provider_api_key == "local-token"

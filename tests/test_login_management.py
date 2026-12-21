@@ -362,7 +362,7 @@ def test_deselect_all_keeps_list_models_empty_without_network(monkeypatch, capsy
     monkeypatch.setattr(login_cli, "_input", lambda *a, **kw: "")
     monkeypatch.setattr(curses, "wrapper", lambda fn, *a, **kw: fn(Screen(map(ord, "n\n")), *a, **kw))
     at_a_terminal(monkeypatch)
-    assert cli.main(["--models-edit", "mine"]) == 0
+    assert login_cli.main(["models-edit", "mine"]) == 0
     capsys.readouterr()
     monkeypatch.setattr(logins, "test_login", lambda *_: pytest.fail("empty curated cache must not fetch"))
     assert listings.print_model_list(None, None) == 0

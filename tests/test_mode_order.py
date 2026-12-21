@@ -8,11 +8,11 @@ import pytest
 
 from js import (
     agent_lock,
+    auth_cli,
     bench,
     cli,
     commit_cli,
     listings,
-    login_cli,
     messages as msgs,
     migrate_config,
     model_metadata,
@@ -34,7 +34,7 @@ def ran(monkeypatch, tmp_path):
 
     monkeypatch.setattr(verify, "verify", lambda agent: calls.append("verify") or [])
     monkeypatch.setattr(listings, "print_session_list", record("list-sessions"))
-    monkeypatch.setattr(login_cli, "main", lambda argv: calls.append(("login", *argv)) or 0)
+    monkeypatch.setattr(auth_cli, "short_name", lambda command, argv: calls.append((command, *argv)) or 0)
     monkeypatch.setattr(listings, "run_list_agents", lambda *args: calls.append("list-agents") or 0)
     monkeypatch.setattr(listings, "providers_json", lambda: calls.append("list-providers") or [])
     monkeypatch.setattr(listings, "logins_json", lambda: calls.append("list-logins") or [])
@@ -58,7 +58,7 @@ def ran(monkeypatch, tmp_path):
     (["--last", "--list-agents"], msgs.NO_PREVIOUS_SESSION, 2),
     (["--list-agents", "--login", "deepseek"], ("login", "deepseek"), 0),
     (["--list-agents", "--login"], ("login",), 0),
-    (["--list-agents", "--logout", "deepseek"], ("login", "logout", "deepseek"), 0),
+    (["--list-agents", "--logout", "deepseek"], ("logout", "deepseek"), 0),
     (["--list-agents", "--list-providers", "--json"], "list-agents", 0),
     (["--list-providers", "--list-logins", "--json"], "list-providers", 0),
     (["--list-logins", "--list-models", "--json"], "list-logins", 0),

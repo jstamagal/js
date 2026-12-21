@@ -323,7 +323,7 @@ def test_list_models_words_stop_at_the_next_option(searchable, capsys):
     (["--json", "--json-stream", "-p", "hello"], "--json-stream"),
     *[([flag], "--json") for flag in ("--list-sessions", "--list-providers", "--list-logins")],
     *[([flag, "--json-stream"], flag) for flag in ("--list-models", "--list-agents", "--list-sessions", "--list-providers", "--list-logins", "--verify")],
-    *[([flag, "--json"], flag) for flag in ("--commit", "--compact", "--login", "--migrate-config", "--refresh-model-catalog") if flag != "--compact"],
+    *[([flag, "--json"], flag) for flag in ("--commit", "--compact", "--migrate-config", "--refresh-model-catalog") if flag != "--compact"],
     (["--compact", "session", "--json"], "--compact"),
     *[([flag, mode], flag) for flag in ("--help", "--help-full", "-h") for mode in ("--json", "--json-stream")],
 ])

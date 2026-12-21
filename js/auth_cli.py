@@ -273,9 +273,12 @@ def open_screen(provider: str | None = None, *, models: bool = False) -> int:
 
     if "provider" in inspect.signature(login_tui.run).parameters:
         return login_tui.run(tab="providers", provider=provider, models=models)
-    # Today's screen opens on its first tab and takes no provider; this goes
-    # when the redesigned screen's run(tab=, provider=, models=) lands.
-    return login_tui.run()
+    # Today's screen opens on its first tab, takes no provider and is entered
+    # through login_cli; this goes when the redesigned screen's
+    # run(tab=, provider=, models=) lands.
+    from . import login_cli
+
+    return login_cli.main([])
 
 
 # ---------------------------------------------------------------------------
