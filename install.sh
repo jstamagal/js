@@ -168,9 +168,11 @@ if [ ! -d "$JS_DIR/.git" ]; then
     git -C "$JS_DIR" fetch -q origin "$JS_BRANCH"
     git -C "$JS_DIR" checkout -q -B "$JS_BRANCH" FETCH_HEAD
     git -C "$JS_DIR" branch -q --set-upstream-to="origin/$JS_BRANCH" 2>/dev/null || true
-elif [ "$update" = 1 ] && [ "$do_js" = 1 ]; then
+elif [ "$update" = 1 ] || [ ! -d "$JS_DIR/defaults/tools" ]; then
+    # --update, or a checkout from before the tool list: bring it up to date.
     git -C "$JS_DIR" pull -q --ff-only || warn "js: git pull did not fast-forward; installing what is checked out"
 fi
+[ -d "$JS_DIR/defaults/tools/base" ] || die "$JS_DIR has no defaults/tools/base: not a js checkout this installer knows"
 
 # ── 3. the tool list → eget ─────────────────────────────────────────────────
 [ "$full" = 1 ] && : > "$TOOLS/eget/full"
