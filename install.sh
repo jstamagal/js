@@ -93,6 +93,7 @@ have_cc() { have cc || have gcc || have clang; }
 need=""
 have git || need="$need git"
 have_cc || need="$need cc"
+have ar || need="$need ar"
 have bash || need="$need bash"
 have tar || need="$need tar"
 # js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
@@ -105,6 +106,9 @@ tls_ok() {
     curl -fsS -o /dev/null https://github.com 2>/dev/null || wget -q -O /dev/null https://github.com 2>/dev/null
 }
 tls_ok || need="$need tls"
+# Chimera: rustup's musl toolchain brings its own crt, which collides with
+# Chimera's (duplicate _start_c); its own rust is built for its toolchain.
+if grep -qi chimera /etc/os-release 2>/dev/null && ! have cargo; then need="$need cargo"; fi
 
 pm_id() {
     for pm in apt-get:apt dnf:dnf yum:dnf zypper:zypper pacman:pacman xbps-install:xbps apk:apk emerge:emerge slackpkg:slackpkg; do
@@ -122,7 +126,11 @@ pkgs() { # the packages that give what $need names, for $pm
             cc:dnf | cc:zypper) out="$out clang glibc-devel" ;;
             cc:xbps) out="$out clang $([ "$libc" = musl ] && echo musl-devel || echo glibc-devel)" ;;
             cc:apk) out="$out $(if [ "$chimera" = 1 ]; then echo base-devel; elif [ "$libc" = gnu ]; then echo clang glibc-dev; else echo clang musl-dev; fi)" ;;
-            cc:slackpkg) out="$out llvm" ;;
+            # slackpkg resolves no dependencies: gcc's own, named.
+            cc:slackpkg) out="$out gcc gcc-g++ binutils libmpc mpfr gmp isl zstd" ;;
+            ar:emerge) out="$out sys-devel/binutils" ;;
+            ar:*) out="$out binutils" ;;
+            cargo:*) out="$out rust cargo" ;;
             cc:emerge) ;; # a stage3 has gcc
             cc:*) out="$out clang" ;;
             kheaders:apt) out="$out linux-libc-dev" ;;
