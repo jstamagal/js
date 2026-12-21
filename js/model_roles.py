@@ -132,18 +132,26 @@ def resolve(role: str, settings: dict | None, *, fallback: bool = True) -> Assig
 def set_role(settings_path, role: str, model: str | None, effort: str | None = None) -> None:
     """Write ``role``'s model (None clears it) into the MODEL_ROLES of the
     settings file at ``settings_path``, keeping every other role. `default`
-    writes MODEL instead."""
+    writes MODEL instead, and clearing it takes MODEL out of the file. A
+    file's MODEL_ROLES replaces the stock one whole, so a file without one
+    starts from the stock roles: setting one role keeps the stock others, and
+    clearing a stock role takes it away."""
     from . import settings_file
 
     if role == DEFAULT:
-        settings_file.update(settings_path, {"MODEL": model or None})
+        # Cleared, MODEL leaves the file and the stock one applies again; a
+        # null would leave js with no model at all.
+        settings_file.update(settings_path, {"MODEL": model or settings_file.REMOVE})
         return
     from pathlib import Path
 
+    spec = _settings.spec_for(SETTING)
     current = None
     if Path(settings_path).exists():
         layer = settings_file.read(Path(settings_path))
-        current = _settings.get_dotted(layer.settings, _settings.spec_for(SETTING).path, None)
+        current = _settings.get_dotted(layer.settings, spec.path, None)
+    if not isinstance(current, dict):
+        current = spec.default
     roles = dict(current) if isinstance(current, dict) else {}
     if model:
         roles[role] = {"model": model, "effort": effort} if effort else model

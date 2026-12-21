@@ -94,14 +94,17 @@ providers and do not need to be copied into `provider.*` config.
 
 ### Login store and REPL model picker
 
-`js --login` is a terminal provider login flow: the bare command opens a
-black-and-white registry picker of saved, env-configured, and known providers.
-`js --login <provider>` then uses the provider's established defaults: if an
+`js --login` with no provider opens a full-screen view with three tabs:
+Providers (saved logins; add, update, rename, remove, curate models), Keys (the
+tool API keys in `~/.js/etc/auth/.env`) and Roles (a model and effort per model
+role, written to `MODEL_ROLES` in `~/.js/settings.json`). Its `+ Add provider…`
+row opens the registry picker of saved, env-configured and known providers.
+`js --login <provider>` uses the provider's established defaults: if an
 API key env var already exists it uses that, lists models to validate the
 credential, and offers an optional one-turn secondary model test before saving.
 
 ```bash
-js --login                 # arrow-key provider registry (saved/env/known)
+js --login                 # providers, keys and model roles on one screen
 js --login deepseek        # use DEEPSEEK_API_KEY if present, otherwise prompt
 js --login openrouter      # offers OPENROUTER_API_KEY if set
 js --login ollama          # local Ollama defaults (http://127.0.0.1:11434/v1, key "ollama")
@@ -119,7 +122,8 @@ model checklist with every current entry selected and allows adding model ids
 without logging in, fetching, or making a model call. `--logout <provider>`
 removes that provider and its cache.
 
-`<add custom provider>` in the login picker lets you save arbitrary provider
+`+ Custom endpoint…` on that screen, or `<add custom provider>` in the
+registry picker, lets you save arbitrary provider
 names backed by an API shape (`openai-completions`, `openai-responses`, or
 `anthropic`) plus a base URL and API key.
 
