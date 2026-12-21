@@ -95,6 +95,7 @@ def parser() -> argparse.ArgumentParser:
     groups['RUNNING'].add_argument("--help-full", action="help", help=msgs.OPT_HELP_FULL.words())
     groups['MODELS & LOGINS'].add_argument("--login", metavar="PROVIDER", nargs="?", const="", help=msgs.OPT_LOGIN.words())
     groups['MODELS & LOGINS'].add_argument("--logout", metavar="PROVIDER", help=msgs.OPT_LOGOUT.words())
+    groups['MODELS & LOGINS'].add_argument("--models-edit", metavar="PROVIDER", help=msgs.OPT_MODELS_EDIT.words())
     groups['PROMPT'].add_argument("-p", "--prompt", nargs="?", const="-", help=msgs.OPT_PROMPT.words())
     groups['PROMPT'].add_argument("-lp", dest="last_prompt", nargs="?", const="-", metavar="PROMPT",
                                   help=msgs.OPT_LAST_PROMPT.words())

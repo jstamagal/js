@@ -24,8 +24,8 @@ from pathlib import Path
 from typing import Any
 
 from . import (
+    auth_cli,
     dotenv,
-    login_cli,
     logins,
     messages as msgs,
     paranoid,
@@ -184,7 +184,7 @@ def _asker(read: Callable[[str], str]) -> Ask:
 
 
 def _add_provider() -> None:
-    login_cli.main([])
+    auth_cli.open_screen()
 
 
 def main(argv: list[str] | None = None, environ: MutableMapping[str, str] | None = None) -> int:

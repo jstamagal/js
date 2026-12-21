@@ -385,26 +385,22 @@ def _main(argv: list[str] | None = None) -> int:
         if not _home.previous_layout():
             dotenv.load()
         return commands.entry(command)(dispatch_argv[1:])
-    # Handle login/logout before argparse so they don't require a valid agent/config.
-    # None of them take -C, so the cwd is already final and .env can load here;
-    # otherwise `js --login x` and `js --login=x` (argparse path) would disagree.
-    if dispatch_argv and dispatch_argv[0] in (
-        "--login", "login", "--logout", "logout", "--models-edit", "models-edit"
-    ):
+    # --login, --logout and --models-edit are `js auth login/logout/models`
+    # (`auth_cli`); the words after one are that command's own. First on the
+    # line they run before argparse, so they need no valid agent or config;
+    # none of them takes -C, so the cwd is already final and .env loads here.
+    auth = _auth_short_name(dispatch_argv)
+    if auth is not None and auth[0] == 0:
         dotenv.load()
-    if dispatch_argv and dispatch_argv[0] in ("--login", "login") and not any(
-        flag in dispatch_argv for flag in ("--json", "--json-stream")
-    ):
-        from . import login_cli
-        return login_cli.main(dispatch_argv[1:])
-    if dispatch_argv and dispatch_argv[0] in ("--logout", "logout") and not any(
-        flag in dispatch_argv for flag in ("--json", "--json-stream")
-    ):
-        from . import login_cli
-        return login_cli.main(["logout"] + dispatch_argv[1:])
-    if dispatch_argv and dispatch_argv[0] in ("--models-edit", "models-edit"):
-        from . import login_cli
-        return login_cli.main(["models-edit"] + dispatch_argv[1:])
+        from . import auth_cli
+        return auth_cli.short_name(auth[1], auth[2])
+    if auth is not None:
+        # js options before it (--extra, --preset, ...) go through argparse
+        # and setup; the command gets its own words, and a --json among the
+        # options before it.
+        prefix = dispatch_argv[:auth[0]]
+        auth_argv = auth[2] + (["--json"] if "--json" in prefix else [])
+        dispatch_argv = [word for word in prefix if word != "--json"] + [_AUTH_FLAGS[auth[1]] + "="]
 
     parser = command_line.parser()
     try:
@@ -415,6 +411,7 @@ def _main(argv: list[str] | None = None) -> int:
     _validate_output_argv(parser, parse_argv)
     args = parser.parse_args(parse_argv)
     args.pieces = pieces
+    args.auth_argv = [] if auth is None else auth_argv
     if pieces and (args.prompt is not None or args.files or args.last_prompt is not None):
         parser.error(msgs.PIECES_MIXED.text())
     if sum(piece.value == "-" for piece in pieces) > 1:
@@ -480,6 +477,32 @@ def _start_cap(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Non
         if getattr(args, name) not in (None, False):
             parser.error(msgs.CAP_MODE.text(option=command_line.flag(name)))
     run_cap.start(caps)
+
+
+# The short names of `js auth`'s commands, by the command each one is.
+_AUTH_FLAGS = {"login": "--login", "logout": "--logout", "models-edit": "--models-edit"}
+_AUTH_DESTS = {"login": "login", "logout": "logout", "models_edit": "models-edit"}
+
+
+def _auth_short_name(argv: list[str]) -> tuple[int, str, list[str]] | None:
+    """Where `argv` names --login, --logout or --models-edit (or, first on
+    the line, login, logout or models-edit): (the index of its first word,
+    the command, the words that are that command's own), else None."""
+    if argv and argv[0] in ("login", "logout", "models-edit"):
+        return 0, argv[0], argv[1:]
+    try:
+        read = command_line.read(argv)
+    except ValueError:
+        return None
+    at = 0
+    for arg in read:
+        if arg.option is None and arg.value == "--":
+            return None
+        if arg.dest in _AUTH_DESTS:
+            own = [arg.value] if arg.value is not None else []
+            return at, _AUTH_DESTS[arg.dest], own + argv[at + len(arg.words):]
+        at += len(arg.words)
+    return None
 
 
 def _startup(command: str | None = None) -> int | None:
@@ -804,12 +827,10 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         return listings.run_list_sessions(args)
     if (code := _settle_session(args, setup)) is not None:
         return code
-    if args.login is not None:
-        from . import login_cli
-        return login_cli.main([args.login] if args.login else [])
-    if args.logout:
-        from . import login_cli
-        return login_cli.main(["logout", args.logout])
+    for dest, command in (("login", "login"), ("logout", "logout"), ("models_edit", "models-edit")):
+        if getattr(args, dest) is not None:
+            from . import auth_cli
+            return auth_cli.short_name(command, getattr(args, "auth_argv", []))
     if args.list_agents is not None:
         return listings.run_list_agents(args, lambda: run_assembly.from_env(
             args.session, save_session=False, sources=setup.sources, agent_id=args.agent))

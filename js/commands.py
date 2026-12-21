@@ -14,6 +14,7 @@ from . import messages as msgs
 
 # name: (module under js, its line in `js --help`)
 COMMANDS: dict[str, tuple[str, msgs.Message]] = {
+    "auth": ("auth_cli", msgs.COMMAND_AUTH),
     "generate": ("generate_cli", msgs.COMMAND_GENERATE),
     "init": ("init_cli", msgs.COMMAND_INIT),
     "rotate": ("rotate_cli", msgs.COMMAND_ROTATE),
