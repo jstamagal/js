@@ -567,10 +567,23 @@ def expand_line(line: str, settings: dict | None = None) -> str:
     return expand_names(line, settings)
 
 
-def config_owns(verb: str) -> bool:
+# `model list` and `model refresh` are /model's own words, not a model id.
+MODEL_SUBCOMMANDS = ("list", "refresh")
+
+
+def model_subcommand(verb: str, arg: str) -> bool:
+    """Whether a jsrc line is `/model list ...` or `/model refresh`, which
+    run as the command, not as `set MODEL list`."""
+    return verb == "model" and jsrc_line.first_word(arg)[0] in MODEL_SUBCOMMANDS
+
+
+def config_owns(verb: str, arg: str = "") -> bool:
     """Verbs the settings layer applies while config loads: `set`, `fset`,
-    and a setting's short name (`model X` is `set model X`). Every other verb
-    in a jsrc runs through the command table when the REPL starts."""
+    and a setting's short name (`model X` is `set model X`), but not
+    `model list` or `model refresh`. Every other line in a jsrc runs through
+    the command table when the REPL starts."""
+    if model_subcommand(verb, arg):
+        return False
     return verb in ("set", "fset") or _s.alias_spec(verb) is not None
 
 
@@ -585,7 +598,7 @@ def apply_config_line(settings: dict, line: str, baseline: dict | None = None) -
     if parsed is None:
         return CommandResult(handled=True)
     verb, arg = parsed
-    if not config_owns(verb):
+    if not config_owns(verb, arg):
         return CommandResult(handled=False)
     if verb == "fset":
         if not jsrc_line.first_word(arg)[1] and not arg.startswith("-"):

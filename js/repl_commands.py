@@ -275,10 +275,12 @@ def _run_script_line(line: str, state: ReplState, cfg: Config) -> str | None:
     """One line from a file of commands, its $NAMEs expanded once: an
     unknown verb is an error. In the startup run of the jsrc files a
     setting's short name is that setting, as config load read it: `model X`
-    is `set MODEL X`, not the /model command."""
+    is `set MODEL X`, not the /model command, except `model list` and
+    `model refresh`, which are."""
     line = setcmd.expand_line(line, state.settings)
     parsed = jsrc_line.split_command(line)
-    if state.rc_replay and parsed is not None and settings.alias_spec(parsed[0]) is not None:
+    if (state.rc_replay and parsed is not None and settings.alias_spec(parsed[0]) is not None
+            and not setcmd.model_subcommand(*parsed)):
         line = f"set {parsed[0]} {parsed[1]}"
     handled, error = run_command(line, state, cfg)
     if not handled:

@@ -18,7 +18,17 @@ from repl_driver import (
     type_into_js,
 )
 
-from js import cli, fset, messages as msgs, paths, repl, repl_commands, setting_layers, settings
+from js import (
+    cli,
+    fset,
+    messages as msgs,
+    model_metadata,
+    paths,
+    repl,
+    repl_commands,
+    setting_layers,
+    settings,
+)
 from js.config import config_files, from_env
 from js.memory import append_message
 from js.repl_state import Command, ReplAssembly
@@ -107,6 +117,22 @@ def test_jsrc_model_and_provider_lines_take_effect(monkeypatch, tmp_path):
     turn_cfg = state.config_for_turn(cfg)
 
     assert (turn_cfg.model, turn_cfg.provider_id) == ("deepseek-chat", "deepseek")
+
+
+def test_jsrc_model_refresh_runs_the_command_and_sets_no_model(monkeypatch, tmp_path):
+    """`model X` in a jsrc is `set MODEL X`; `model refresh` is /model refresh."""
+    monkeypatch.chdir(tmp_path)
+    refreshed: list[bool] = []
+    monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: refreshed.append(True) or True)
+    jsrc = paths.global_config_file()
+    jsrc.parent.mkdir(parents=True, exist_ok=True)
+    jsrc.write_text("model refresh\nmodel deepseek-chat\n", encoding="utf-8")
+
+    cfg, state, errors = _launch(tmp_path)
+
+    assert errors == []
+    assert refreshed == [True]
+    assert state.config_for_turn(cfg).model == "deepseek-chat"
 
 
 def test_rc_replay_leaves_set_lines_to_the_settings_layer(monkeypatch, tmp_path):

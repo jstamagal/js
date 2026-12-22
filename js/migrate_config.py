@@ -103,7 +103,7 @@ def is_settings_line(raw: str) -> bool:
     """Whether a jsrc line is one the settings layer applies: `set`, `fset`
     or a setting's short verb."""
     parsed = jsrc_line.split_command(raw)
-    return parsed is not None and setcmd.config_owns(parsed[0])
+    return parsed is not None and setcmd.config_owns(*parsed)
 
 
 def setting_lines(path: Path) -> int:
@@ -131,7 +131,7 @@ def split(lines: list[str]) -> Split:
             parsed = jsrc_line.split_command(expanded)
             if parsed is not None and parsed[0] in setcmd.LOAD_VERBS:
                 result.loads.append((index + 1, raw.strip()))
-            if parsed is None or not setcmd.config_owns(parsed[0]):
+            if parsed is None or not setcmd.config_owns(*parsed):
                 found = _commented_setting(raw)
                 if found is not None:
                     drop.add(index)

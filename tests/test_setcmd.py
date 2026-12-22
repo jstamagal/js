@@ -160,7 +160,8 @@ def test_map_sub_key_updates_parent_map_and_shows_parent():
     assert shown.lines[0] == _is("EXTRA_PARAMS", "organization=/p")
 
 
-@pytest.mark.parametrize("line", ["show MODEL", "on input set COMPACTION_AUTO off", "run something"])
+@pytest.mark.parametrize("line", ["show MODEL", "on input set COMPACTION_AUTO off", "run something",
+                                  "model refresh", "model list", "model list 3"])
 def test_apply_config_line_leaves_other_commands_to_the_command_table(line: str):
     before = settings.seed_defaults()
     store = settings.seed_defaults()
