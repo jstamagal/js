@@ -7,7 +7,7 @@ one js knows (`AddPicker`), fill in its connection (`ProviderForm`), fetch
 its models while the screen shows it working (`FetchView`), keep the ones
 you want (`ModelChecklist`), save. A saved login opens to its details
 (`ProviderDetail`): Update (the same form, filled in), Models (the
-checklist, with re-fetch), Defaults (`js.login_tui_settings.DefaultsView`),
+checklist, with re-fetch), Parameters (`js.login_tui_settings.DefaultsView`),
 Test (`1+1=` and the answer), Rename and Remove.
 
 The logins and model lists are read and written by `js.logins`; the pieces

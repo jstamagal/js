@@ -890,11 +890,11 @@ class SettingsView(RowsView):
 
 
 # ---------------------------------------------------------------------------
-# A login's defaults
+# A login's parameters
 # ---------------------------------------------------------------------------
 
 def default_entries() -> list[Entry | str]:
-    """The rows of the defaults editor: `login_defaults.KEYS`, the model's
+    """The rows of the parameters editor: `login_defaults.KEYS`, the model's
     own settings and then sampling."""
     by_name = {entry.name: entry for entry in entries()}
     model = [by_name[key] for key in login_defaults.KEYS if by_name[key].section != "sampling"]
