@@ -108,11 +108,11 @@ js --list-models ^cpa sub        # only lines containing every word, case-insens
 js --list-models flash '<1.00'   # and blended price (3 x input + output) / 4 per M tokens under $1; < <= > >=
 js --list-providers --json       # [{"id","name","source": login|env|registry|custom}]  (--json required)
 js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provider_id, provider_base_url,
-                                 #   provider_api_key, provider_headers, defaults, model_defaults, has_api_key}]
+                                 #   provider_api_key, provider_api_key_link, provider_headers, defaults, model_defaults, has_api_key}]
 ```
 
 `--list-logins --json` prints **raw API keys** unless `PARANOID_MODE` is not
-`off` (the default is `off`). Never paste that output into a file or chat.
+`off` (the default is `off`); a login with a key link shows the link instead. Never paste that output into a file or chat.
 
 ## Effort (`-r`)
 
