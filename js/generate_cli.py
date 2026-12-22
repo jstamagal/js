@@ -47,7 +47,7 @@ def parser():
     prompt = p.add_mutually_exclusive_group()
     prompt.add_argument("-p", "--prompt", help=msgs.GENERATE_PROMPT.words())
     prompt.add_argument("--prompt-file", type=Path)
-    p.add_argument("-o", "--output", help=msgs.GENERATE_OUTPUT.words())
+    p.add_argument("-o", "--output", metavar="PATH", help=msgs.GENERATE_OUTPUT.words())
     p.add_argument("--format", help=msgs.GENERATE_FORMAT.words())
     p.add_argument("--dry-run", action="store_true", help=msgs.GENERATE_DRY_RUN.words())
     writer = p.add_argument_group("optional prompt writer")
@@ -60,19 +60,19 @@ def parser():
         item = group.add_argument(*flags, **kwargs)
         allowed[item.dest] = ops
     img = p.add_argument_group("images and frames")
-    option(img, {"i2i"}, "--image", help=msgs.GENERATE_IMAGE.words())
-    option(img, {"i2i", "r2v", "i2v"}, "--ref", action="append", help=msgs.GENERATE_REF.words())
-    option(img, {"i2i"}, "--mask")
-    option(img, {"i2i"}, "--markup")
+    option(img, {"i2i"}, "--image", metavar="PATH", help=msgs.GENERATE_IMAGE.words())
+    option(img, {"i2i", "r2v", "i2v"}, "--ref", action="append", metavar="PATH", help=msgs.GENERATE_REF.words())
+    option(img, {"i2i"}, "--mask", metavar="PATH")
+    option(img, {"i2i"}, "--markup", metavar="PATH")
     option(img, IMAGES, "-n", "--count", type=int)
     for flag in ["--size", "--quality", "--background"]:
         option(img, IMAGES, flag)
     for flag in ["--aspect-ratio", "--resolution"]:
         option(img, IMAGES | VIDEO, flag)
     vid = p.add_argument_group("video jobs")
-    option(vid, {"v2v", "extend-video"}, "--video")
+    option(vid, {"v2v", "extend-video"}, "--video", metavar="PATH")
     for flag in ["--first-frame", "--last-frame"]:
-        option(vid, {"i2v", "r2v"}, flag)
+        option(vid, {"i2v", "r2v"}, flag, metavar="PATH")
     option(vid, {"i2v", "r2v"}, "--keyframe", action="append", metavar="SEC=FILE")
     option(vid, VIDEO, "--audio", action=argparse.BooleanOptionalAction, default=None)
     option(vid, VIDEO | {"music", "sfx"}, "--duration", type=float, metavar="SEC")
@@ -92,7 +92,7 @@ def parser():
            help=msgs.GENERATE_LORA.words())
     snd = p.add_argument_group("speech, music and effects")
     for flag in ["--audio-file", "--timestamps", "--diarize"]:
-        option(snd, {"stt"}, flag, **({} if flag == "--audio-file" else {"action": "store_true"}))
+        option(snd, {"stt"}, flag, **({"metavar": "PATH"} if flag == "--audio-file" else {"action": "store_true"}))
     option(snd, {"tts"}, "--list-voices", action="store_true")
     option(snd, {"tts"}, "--voice")
     option(snd, {"tts"}, "--instructions")
