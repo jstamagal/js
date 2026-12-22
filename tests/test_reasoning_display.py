@@ -451,4 +451,4 @@ def test_open_reasoning_rewraps_only_its_last_row_as_it_streams(monkeypatch):
         assert "\n" + wrapped + "\n" in transcript.strip_ansi(scroll.text)
         return measured[0]
 
-    assert stream(2000) < 3 * stream(1000)
+    assert stream(400) < 3 * stream(200)

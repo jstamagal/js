@@ -418,7 +418,7 @@ These are the ones that will actually happen:
 
 ## Testing
 
-`just test` is the offline suite, so the fake server must be local: a
+`just test-all` is the offline suite, so the fake server must be local: a
 `tests/fake_mcp_server.py` launched as a real subprocess over stdio, which
 exercises the actual framing rather than a mock. Give it a tool that succeeds,
 one that returns `isError: true`, one that returns `structuredContent`, one that

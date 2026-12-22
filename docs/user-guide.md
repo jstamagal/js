@@ -955,7 +955,7 @@ with nobody starting it: on the 1st of every month at 03:00 it runs
 a bump is done. In a fresh worktree of main under `~/.js/home/` it runs
 `uv lock --upgrade`, raises each declared `>=` floor of a package the lock
 moved to the locked version, puts js's patch version up by one and relocks,
-then runs `just lint` and the offline suite (`just test --force`). When all of
+then runs `just lint` and the offline suite (`just test-all --force`). When all of
 it passes it commits, fast-forwards main, pushes it and runs `just install`
 (only when the `js` launcher runs that checkout), then removes the worktree and
 its branch. When the lock does not move it says so and stops. When anything

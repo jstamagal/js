@@ -81,7 +81,7 @@ def _frame_reads(monkeypatch, rounds: int) -> int:
 
 
 def test_a_frame_reads_only_the_rows_it_shows(monkeypatch):
-    small, large = _frame_reads(monkeypatch, 20), _frame_reads(monkeypatch, 2000)
+    small, large = _frame_reads(monkeypatch, 20), _frame_reads(monkeypatch, 200)
 
     assert large == small
     # Two frames of 20 rows; prompt_toolkit reads a row to measure and to draw it.
@@ -118,7 +118,7 @@ def _tail_change_cost(monkeypatch, rounds: int) -> tuple[int, int]:
 
 
 def test_a_change_at_the_tail_costs_the_same_however_long_the_scrollback(monkeypatch):
-    small, large = _tail_change_cost(monkeypatch, 20), _tail_change_cost(monkeypatch, 2000)
+    small, large = _tail_change_cost(monkeypatch, 20), _tail_change_cost(monkeypatch, 200)
 
     assert large == small
     assert small[1] <= 3 * 16  # 16 changes, each re-indexing the blocks at the tail

@@ -28,7 +28,11 @@ Reports and proof
 • Ask before changing anything outside the repo you were given, such as the owner's config or another project.
 
 Tests and privacy
+• just test runs the tests your change touches; just test FILE runs the ones you name. Use those while you work.
+• just test-all is the whole suite. Whoever lands a change runs it, once, after the merge. A subagent runs it only when its brief says "just test-all".
 • Tests assert correctness, not presentation.
+• There are too many tests already. Add one only for a bug that was real or a break nobody would see (lost data, a wrong result), and extend the test that is there before writing another. A change adds one or two, not a file of them. Seeing the change work in the real program is the proof.
+• A test that only pins wording, layout or how the old code did it goes, with the change that trips on it. Say in the commit which and why.
 • Commit settled technical conclusions only; personal chat and scratch notes stay uncommitted.
 • Keep the owner's opinions out of anything that gets pushed.
 

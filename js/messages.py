@@ -2192,7 +2192,7 @@ SCHEDULE_NO_CHECKOUT = Message("Not scheduled: {error}")
 BUMP_DESCRIPTION = Message(
     "Bump the dependencies of the js checkout js runs from, in a fresh worktree of its main: uv lock "
     "--upgrade, declared floors follow the lock, js's patch version up one, uv lock, then just lint "
-    "and just test. All green: commit, fast-forward main, push, just install, remove the worktree. "
+    "and just test-all. All green: commit, fast-forward main, push, just install, remove the worktree. "
     "Anything failing lands nothing and appends one dated line saying what failed to "
     "BUMP_DEPS_THREADS_FILE. A second run while one is going does nothing.")
 BUMP_OPT_REPO = Message("The checkout to bump; the one this js runs from by default.")
@@ -2229,7 +2229,7 @@ BUMP_COMMIT_BODY = Message("uv lock --upgrade, by js bump-deps: {changes}. {floo
                            "just lint and the offline suite pass.", banner=False)
 BUMP_COMMIT_FLOORS = Message("Declared floors follow the lock: {floors}.", banner=False)
 BUMP_COMMIT_NO_FLOORS = Message("No declared floor moved.", banner=False)
-BUMP_DRY_PASSED = Message("Dry run: {commit} (version {version}) passes just lint and just test; main is left as it is.")
+BUMP_DRY_PASSED = Message("Dry run: {commit} (version {version}) passes just lint and just test-all; main is left as it is.")
 BUMP_LANDED = Message("Landed {commit} on main and pushed it: version {version}.")
 BUMP_INSTALL_SKIPPED = Message("Not running just install: the js launcher does not run {repo}.")
 BUMP_INSTALL_FAILED = Message("landed {commit} on main and pushed it, but just install failed: {error}", banner=False)

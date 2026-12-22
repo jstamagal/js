@@ -59,7 +59,7 @@ checkout or box gets it.
    Every start writes the home skeleton into the selected home.
    A model-free endpoint for checks: any OpenAI chat-completions SSE server,
    reached with `-u openai+http://fake@127.0.0.1:PORT/v1` (no key needed).
-3. `just lint` (ruff) before calling it clean; `just test-file tests/…`.
+3. `just lint` (ruff) before calling it clean; `just test` (the tests your change touches).
 
 Note: `-C` into a worktree under `~/.js` is refused by the stock
 `JAIL_HIDE` (`~/.js` is hidden). Jail a js run elsewhere, or override
@@ -68,8 +68,9 @@ Note: `-C` into a worktree under `~/.js` is refused by the stock
 ## Recipes worth knowing
 
 `just --list` shows them all. The daily ones: `run`, `sync`, `lint`,
-`check` (lint + dependency freshness), `test` (offline suite, cached per tree
-state; `just test --force` reruns), `test-file FILE`,
+`check` (lint + dependency freshness), `test` (the tests your change touches, or the
+ones you name), `test-all` (the whole offline suite, once before landing; cached
+per tree state, `--force` reruns), `test-file FILE`,
 `test-live` (needs provider creds), focused suites `test-cli`,
 `test-runtime`, `test-tools`, `test-subagents`, `test-wiki`,
 `test-memory`, `test-vision`; `install`, `uninstall`, `upgrade`, `lock`,

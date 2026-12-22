@@ -2,7 +2,7 @@
 # Run the offline suite once per command and tree state. The key is HEAD plus
 # hashes of the command and working-tree diff (tracked and untracked), so a matching run replays
 # the last run — its output, its exit code, who ran it and when — instead of
-# spending 40 seconds re-learning the same answer. `just test --force` reruns.
+# spending minutes re-learning the same answer. `just test-all --force` reruns.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 cache_dir="$(git rev-parse --absolute-git-dir)/js-test-cache"
@@ -31,7 +31,7 @@ hit="$cache_dir/$key"
 if [ $force -eq 0 ] && [ -f "$hit.out" ] && [ -f "$hit.meta" ]; then
     cat "$hit.out"
     echo
-    echo "== cached run, tree unchanged: $(cat "$hit.meta")  (just test --force reruns)"
+    echo "== cached run, tree unchanged: $(cat "$hit.meta")  (just test-all --force reruns)"
     code=$(cat "$hit.code")
     if [ "$code" != 0 ]; then
         red_note

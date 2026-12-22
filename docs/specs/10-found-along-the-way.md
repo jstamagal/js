@@ -4,7 +4,6 @@ Things agents turned up on 2026-11-29 that are not part of any spec above. None 
 
 ## js
 
-- **One test uses every core.** `pyproject.toml` adds `-n logical` to every pytest run, so a single test starts 32 workers. Pass `-n0` for focused runs.
 - **`--list-logins --json` prints raw API keys** under the default `PARANOID_MODE off`.
 - **`send` to a finished subagent was observed to fail** with
   `Not a session name: 'session.jsonl'`. The current worker-handle path

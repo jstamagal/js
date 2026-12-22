@@ -9,7 +9,7 @@ One run works in a fresh worktree of the checkout's main, under ~/.js/home:
 1. `uv lock --upgrade`. When the lock does not change, it says so and stops.
 2. Each declared `>=` floor of a package the lock moved follows the lock,
    js's patch version goes up by one, and `uv lock` relocks.
-3. `just lint` and `just test --force`, the offline suite.
+3. `just lint` and `just test-all --force`, the offline suite.
 4. All green: commit, fast-forward main, push it, `just install` in the
    checkout (only when the js launcher runs that checkout), then the worktree
    and its branch go.
@@ -268,7 +268,7 @@ def diagnose(tree: Path, moved: list, lint: tuple[int, str], tests: tuple[int, s
     if tests[0] != 0:
         failed = failing_tests(tests[1])
         if not failed:
-            said.append(msgs.BUMP_STEP_FAILED.text(step="just test", error=error_of(tests[1])))
+            said.append(msgs.BUMP_STEP_FAILED.text(step="just test-all", error=error_of(tests[1])))
         else:
             def tests_fail() -> bool:
                 argv = ["uv", "run", "--extra", "test", "pytest", "-q", "-p", "no:cacheprovider", "-n0",
@@ -435,7 +435,7 @@ def attempt(repo: Path, *, dry_run: bool) -> int:
         if code != 0:
             raise BumpFailed(msgs.BUMP_STEP_FAILED.text(step="uv lock", error=error_of(output)))
         lint = run(["just", "lint"], tree)
-        tests = run(["just", "test", "--force"], tree)
+        tests = run(["just", "test-all", "--force"], tree)
         if lint[0] != 0 or tests[0] != 0:
             raise BumpFailed(diagnose(tree, moved, lint, tests))
         # a change, `rich 1.0 → 2.0`, is never split across lines

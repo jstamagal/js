@@ -68,7 +68,7 @@ state = Path(os.environ["FAKE_STATE"])
 with (state / "just.calls").open("a") as log:
     log.write(os.getcwd() + " " + " ".join(sys.argv[1:]) + "\n")
 broken = os.environ.get("FAKE_BREAKS")
-if sys.argv[1] == "test" and broken:
+if sys.argv[1] == "test-all" and broken:
     locked = {p["name"]: p["version"] for p in tomllib.loads(Path("uv.lock").read_text())["package"]}
     new = {p["name"]: p["version"] for p in tomllib.loads((state / "new.lock").read_text())["package"]}
     if locked.get(broken) == new.get(broken):
@@ -153,7 +153,7 @@ def test_a_green_bump_lands_on_main_and_is_pushed(world, capsys):
     assert "\nrich 1.0 → 2.0" in message.replace(", ", "\n") and "httpx>=0.30.1" in message and "Version 0.2.8" in message
     assert _git(repo, "show", "--name-only", "--format=", "main").splitlines() == ["pyproject.toml", "uv.lock"]
     just = (world["state"] / "just.calls").read_text()
-    assert " lint\n" in just and " test --force\n" in just and "install" not in just
+    assert " lint\n" in just and " test-all --force\n" in just and "install" not in just
     assert "the js launcher does not run" in out
     assert _left(world) == ([], [])
     assert "failed" not in world["threads"].read_text()
@@ -262,7 +262,7 @@ def test_main_moving_during_the_run_starts_it_over(world, monkeypatch):
     monkeypatch.setattr(bump_deps, "land", land)
     assert _bump(world) == 0
     assert _git(world["repo"], "rev-parse", "main~1") == moved[0]
-    assert (world["state"] / "just.calls").read_text().count(" test --force") == 2
+    assert (world["state"] / "just.calls").read_text().count(" test-all --force") == 2
 
 
 def test_a_second_run_while_one_is_going_does_nothing(world, capsys):

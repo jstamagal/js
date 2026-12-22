@@ -49,20 +49,43 @@ For example:
 uv run pytest --version
 ```
 
-## Main Offline Suite
+## Testing A Change
 
 ```bash
-uv run --extra test pytest -q -m "not ai_provider and not vision and not e2e and not live" -p no:cacheprovider -n logical --dist worksteal
+just test                              # the tests this checkout's change touches
+just test tests/test_picker.py         # the ones you name; any pytest arguments
 ```
 
-`just test` runs exactly that, through `scripts/cached-test.sh`: a run on the
+With no arguments, `scripts/affected_tests.py` compares the checkout with where
+it left main (commits, uncommitted edits, new files), finds the functions and
+names whose code differs, and picks the test files that name them. Its
+docstring has the rules. It finds the tests written for the changed code, not
+every test the change could break: the whole suite does that.
+
+## Main Offline Suite
+
+`just test-all`, once per change, by whoever lands it, after the merge.
+
+```bash
+uv run --extra test pytest -q -m "not ai_provider and not vision and not e2e and not live" -p no:cacheprovider -n auto --dist worksteal
+```
+
+`just test-all` runs exactly that, through `scripts/cached-test.sh`: a run on the
 same HEAD, working-tree diff and command replays the last run's output and
-exit code, and `just test --force` reruns. `-n logical` starts one pytest-xdist worker per
-hardware thread (pytest-xdist is in the `test` extra). `--dist worksteal` lets
+exit code, and `just test-all --force` reruns.
+
+How many processes a run starts is decided in `tests/conftest.py`, for bare
+`pytest` too. Up to eight named files run in one process. Anything more runs on
+a quarter of the CPU threads (at least two), at a lower priority, and one such
+run at a time on the machine: a second one waits for the first, whichever
+checkout it is in. `-n N` names another count.
+
+A linked worktree whose `rust/` is the main checkout's copies the Rust binaries
+built there instead of compiling its own. `--dist worksteal` lets
 an idle worker take queued tests from a busy one; without it, xdist hands each
 worker a run of neighbouring tests up front, and one worker ends up alone with
 all of `test_kernel_toolbox.py`'s real Jupyter kernels long after the others
-are done. Drop `-n` when a failure needs readable interleaved output.
+are done. Pass `-n0` when a failure needs readable interleaved output.
 
 ## Focused Suites
 

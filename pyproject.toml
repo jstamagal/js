@@ -52,10 +52,11 @@ where = ["."]
 include = ["js*", "defaults*"]
 
 [tool.pytest.ini_options]
-# Raw `pytest` runs the offline suite in parallel, as `just test` does;
-# `-m live` (or `just test-live`) opts in, `-n0` runs serial.
+# Raw `pytest` runs the offline suite; `-m live` (or `just test-live`) opts in.
+# `-n auto` is what tests/conftest.py makes of it: one process for a few
+# files, a quarter of the CPU threads for more. `-n N` names another count.
 # JS Mark's checkouts of other commits (bench/jsmark/results/trees) are not this tree's tests.
-addopts = "-m 'not ai_provider and not vision and not e2e and not live' -n logical --dist worksteal --ignore=bench/jsmark/results"
+addopts = "-m 'not ai_provider and not vision and not e2e and not live' -n auto --dist worksteal --ignore=bench/jsmark/results"
 markers = [
     "e2e: exercises a complete user-visible runtime path",
     "ai_provider: requires configured ai-python provider credentials or local OpenAI-compatible endpoint",

@@ -77,7 +77,7 @@ Ways to run it:
   - `-p conftest` loads the HOME isolation. Without it, a test outside `tests/` writes into the real `~/.js`.
   - `PYTHONPATH=tests` makes `repl_driver` importable.
 
-`just test` runs bare `pytest` over the whole repository. Do not leave a
+`just test-all` runs bare `pytest` over the whole repository. Do not leave a
 `test_*.py` file outside `tests/`.
 
 ### Patterns from the suite
