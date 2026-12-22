@@ -68,7 +68,8 @@ release of every tool in [defaults/tools](defaults/tools/README.md) into
 `hf` and `sculta` (with its MCP server and skill). rustup brings cargo. Then js
 itself: `js`, `wiki` and `jswarm` on PATH, the kernel, vision and browser
 packages, the Chromium build `browser_probe` drives. One line at the top of
-`~/.bashrc`, `~/.zshrc` and `~/.profile` sources `~/js/tools/env.sh`.
+`~/.bashrc`, `~/.zshrc` and `~/.profile` sources `~/js/tools/env.sh`. Tab
+completes `js` commands, options and their values in bash, zsh and fish.
 
 Adding a tool is one file in `defaults/tools/` (or `~/.js/etc/tools/`); see
 its README. `scripts/distrobox-matrix.sh` installs js into a distrobox per

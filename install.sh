@@ -22,7 +22,8 @@
 #      latest release, into ~/js/tools/bin. defaults/tools/README.md says how to
 #      add one. rustup + cargo (stable) into ~/.cargo.
 #   3. js: clone to ~/js (or use this checkout), build it, put `js` on PATH,
-#      run each tool's install hook (MCP servers, skills).
+#      run each tool's install hook (MCP servers, skills), write js's Tab
+#      completion for bash, zsh and fish.
 #   4. One line at the top of ~/.bashrc, ~/.zshrc and ~/.profile sources
 #      ~/js/tools/env.sh, which puts all of it on PATH.
 #
@@ -54,7 +55,7 @@ for arg in "$@"; do
         --yes | -y) ask=0 ;;
         --update) update=1 ;;
         --tools) do_js=0 ;;
-        -h | --help) sed -n '2,33p' "${here:+$here/install.sh}" 2>/dev/null || echo "options: --full --no-sudo --yes --update --tools"; exit 0 ;;
+        -h | --help) sed -n '2,34p' "${here:+$here/install.sh}" 2>/dev/null || echo "options: --full --no-sudo --yes --update --tools"; exit 0 ;;
         *) echo "!! unknown option: $arg (try --help)" >&2; exit 2 ;;
     esac
 done
@@ -420,6 +421,10 @@ EGET_CONFIG_DIR="$EGET_CONFIG_DIR"
 NPM_CONFIG_PREFIX="$TOOLS/share/npm"
 COLORTERM="\${COLORTERM:-truecolor}"
 export PATH LD_LIBRARY_PATH EGET_CONFIG_DIR NPM_CONFIG_PREFIX COLORTERM
+# zsh finds js's Tab completion here when compinit runs, later in ~/.zshrc.
+if [ -n "\${ZSH_VERSION:-}" ]; then
+    case ":\$FPATH:" in *":\$HOME/.local/share/zsh/site-functions:"*) ;; *) FPATH="\$HOME/.local/share/zsh/site-functions:\$FPATH" ;; esac
+fi
 EOF
 line="[ -f \"$TOOLS/env.sh\" ] && . \"$TOOLS/env.sh\" # js tools"
 for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
@@ -442,6 +447,19 @@ if [ "$do_js" = 1 ]; then
         TOOL_DIR="$(dirname "$hook")/$name" LIBC="$libc" ARCH="$arch" \
             sh "$state/$name.sh" </dev/null || warn "$name: its install hook failed"
     done < "$state/hooks"
+fi
+
+# ── Tab completion ──────────────────────────────────────────────────────────
+# Written on every install, by the release just made, from its own options.
+completions() { # completions SHELL FILE
+    mkdir -p "$(dirname "$2")"
+    if "$(dirname "$JS_PY")/js" completions "$1" </dev/null > "$2.js-new"; then mv -f "$2.js-new" "$2"
+    else rm -f "$2.js-new"; warn "could not write js's Tab completion for $1 ($2)"; fi
+}
+if [ "$do_js" = 1 ]; then
+    completions bash "$HOME/.local/share/bash-completion/completions/js"
+    completions zsh "$HOME/.local/share/zsh/site-functions/_js"
+    completions fish "$HOME/.config/fish/completions/js.fish"
 fi
 
 # ── report ──────────────────────────────────────────────────────────────────

@@ -1013,6 +1013,13 @@ COMMAND_DEMO = Message("Print one of everything js draws, in the theme and setti
 COMMAND_BOARD = Message("Follow the agent board: what subagents and swarm agents post while they work.", banner=False)
 COMMAND_SAY = Message("Send a message to a running main agent, or to one of its subagents.", banner=False)
 COMMAND_AUTH = Message("Log in to a provider from flags with no screen, log out, list the logins.", banner=False)
+COMMAND_COMPLETIONS = Message("Print the script that completes js at Tab in bash, zsh or fish.", banner=False)
+
+# `js completions` (`js.shell_completion`).
+COMPLETIONS_DESCRIPTION = Message("Print the script that completes js command lines at Tab: commands, options, and "
+                                  "what an option takes (agents, models, logins, sessions, settings, files). "
+                                  "`just install` writes it where each shell looks.", banner=False)
+COMPLETIONS_OPT_SHELL = Message("bash, zsh or fish", banner=False)
 
 # `js board` and `js say` (`js.board_cli`).
 BOARD_DESCRIPTION = Message("Print the board log's latest entries and follow it as agents post: every board of "

@@ -170,6 +170,7 @@ Each has its own parser and `--help`. Modules are imported only when run.
 | `js bump-deps` | Bump js's own dependencies in a fresh worktree of the checkout's main (`js/bump_deps.py`): `uv lock --upgrade`, floors follow the lock, patch version up, `just lint` + `just test`; green lands on main, pushes and runs `just install`; a failure lands nothing and appends a line to `BUMP_DEPS_THREADS_FILE`. Runs no model. | `js bump-deps [--repo DIR] [--dry-run] [--extra K=V]`. One run at a time per checkout. |
 | `js expand` | Print a prompt file, or an agent's whole prompt, expanded as a run would send it (`js/expand_cli.py`); runs no model. | `js expand [FILE…] [-a AGENT] [-m M] [-C DIR] [-s SESSION] [-p TEXT] [--mode repl\|prompt] [--messages] [--trace] [--json]`. |
 | `js demo` | Print one of everything js draws, through the code a chat draws with, in the theme and settings in force (`js/demo.py`); `/demo` is the same in a REPL window. | `js demo [GROUP…] [-o FILE] [--width N] [--theme NAME] [--extra K=V]`; groups `conversation tools notices chrome colors`. |
+| `js completions` | Print the script that completes `js` at Tab, made from js's own parsers (`js/shell_completion.py`); `just install` writes all three. | `js completions bash\|zsh\|fish`. |
 
 Not commands (common mistakes): `js acp` (it is `js --acp`), `js --init`
 (it is `js init`), `js --rotate`, `js --blocking` (removed; the REPL is

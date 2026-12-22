@@ -348,6 +348,13 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "say-target", P("say", "--room", "jsmark", "t1.1", "jsmark message"), exits=(0, 1)),
         CliCase(T, "say-help", P("say", "--help")),
     ]
+    # js completions: the script of each shell
+    out += [
+        *(CliCase(T, f"completions-{shell}", P("completions", shell), contains="--models-edit")
+          for shell in ("bash", "zsh", "fish")),
+        CliCase(T, "completions-help", P("completions", "--help")),
+        CliCase(T, "completions-unknown-shell", P("completions", "tcsh"), exits=(2,)),
+    ]
     # js cleanup: dry runs over a scratch tree, and one real run without a model
     out += [
         CliCase(T, "cleanup-dry-run", lambda s, slot, home: ["cleanup", "--dry-run", "--no-model",

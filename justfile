@@ -223,8 +223,8 @@ install-browser:
     esac
     uv run {{ extras }} python -m playwright install chromium
 
-# remove the js launcher and the wiki symlink `just install` made, and a uv
-# tool install of js from before the launcher.
+# Also a uv tool install of js from before the launcher.
+# remove the js launcher, the links beside it and the Tab completion `just install` made.
 uninstall:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -241,6 +241,10 @@ uninstall:
         case "$(readlink "$link" || true)" in
             "$(pwd -P)/tools/$tool"|"$root/current/tools/$tool") rm -f "$link" ;;
         esac
+    done
+    for script in "$HOME/.local/share/bash-completion/completions/js" \
+        "$HOME/.local/share/zsh/site-functions/_js" "$HOME/.config/fish/completions/js.fish"; do
+        if grep -qF 'written by `js completions' "$script" 2>/dev/null; then rm -f "$script"; fi
     done
 
 # ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions and js-term) ──

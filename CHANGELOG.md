@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A line sent right after a command no longer overtakes it.** A prompt sent a moment after `/window 2` could go to the window before the switch, and lines that arrived together (a script, `tmux send-keys`) could be joined into one. Each line is now taken as its Enter is read, and lines are handled one at a time, in order: a prompt sent during `/compact` waits for it. `exit` and `/quit` do not wait behind other lines, and the lines still waiting are dropped.
 
+- **Tab completes `js` in bash, zsh and fish.** `just install` writes the scripts from js's own parsers: commands, options, choices, agents, models, logins, sessions, presets, setting keys, files and directories. `js completions bash|zsh|fish` prints one.
+
 - **The REPL has 28 slash commands instead of 45, and an old name is an unknown command.** `/persona` is `/agent prompt`; `/pick-model` is bare `/model`, in every window; `/models [N]` is `/model list [N]`; `/refresh-model-catalog` is `/model refresh`; `/skills` is bare `/skill`; `/compact-auto on|off` is `/compact auto on|off`; `/turns` and `/cost` are in `/stats`; `/wipe` and `/reset` are `/new`; `/add` and `/drop` are `/jail add` and `/jail drop`; `/source` is `/load`; `/show` is `/set`. `/apikey`, `/baseurl`, `/provider`, `/login` and `/logout` are gone: use `js auth` or `js --login`. `/window` ops are whole words (`k` is no longer kill).
 
 - **Saved logins can link to API keys.** Enter `file:PATH:VAR` or `file:PATH` in `js --login` or with `--api-key` to read the key from the file each time js loads logins.

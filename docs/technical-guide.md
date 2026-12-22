@@ -37,7 +37,7 @@ persists each completed turn.
 | Module | Responsibility |
 | --- | --- |
 | `js/cli.py` | `main`: a command when the first argument names one, else the run's setup, the mode picker, reading stdin into the prompt, `--compact` and `--commit` dispatch |
-| `js/commands.py` | the commands (`COMMANDS`): `generate`, `init`, `rotate`, `cleanup`, `schedule`, `expand`, `demo`, each a first argument naming the module whose `main(argv)` takes the rest, with its own parser and `--help`; the list `js --help` shows |
+| `js/commands.py` | the commands (`COMMANDS`): `generate`, `init`, `rotate`, `cleanup`, `schedule`, `expand`, `demo`, `completions`, each a first argument naming the module whose `main(argv)` takes the rest, with its own parser and `--help`; the list `js --help` shows |
 | `js/prompt_run.py` | the `-p` run (`run`): its steps from the prompt to the printed answer, its `on` handlers, its stats, the Continue line (`say_continue`) |
 | `js/command_line.py` | the argument parser, and argv read the way it reads it |
 | `js/cli_options.py` | invocation-local prompt and tool overrides the modes share |
@@ -47,6 +47,8 @@ persists each completed turn.
 | `js/init_home.py` | `js init [-b\|-a]` in the home: the layout directories, a settings.json holding its comment and an empty jsrc, no stock files; `-b` is a rename, `-a` adds `tar czvf` and asks before removing the moved home |
 | `js/rotate.py`, `js/rotate_cli.py` | old chats, each its whole directory, and old logs into `~/.js/var/archive` and back (`js.archive` compresses one file per original); `js rotate [AGE]`, `js rotate --restore [SESSION]`, each with `--dry-run` |
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
+| `js/shell_completion.py` | `js completions SHELL`: the bash, zsh and fish completion scripts, made by walking every command's argparse parser |
+| `js/complete_values.py` | the values those scripts ask for at Tab (agents, models, logins, sessions, presets): stdlib only, nothing else of js imported, under 20 ms |
 | `js/migrate_config.py` | `--migrate-config`: each jsrc's settings lines moved into the settings.json beside it, a copy kept in `var/lib/migrate/` and the layer checked to load the same (`migrate_jsrc`); a legacy `config.toml` into the home's settings.json |
 | `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from |
 | `js/routing.py` | the provider and model route a run resolves to, and its credentials |

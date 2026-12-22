@@ -33,8 +33,8 @@ Use `~/js` for development. The live `js` runs from a frozen release in
 `~/.local/share/js/releases/<short-hash>/`. Commit your change and run
 `just install` in the main checkout to make it live. New launches follow
 `current`; running sessions keep their original release. Reinstalling the same
-commit just switches back to it. `just uninstall` removes the launcher and
-the `wiki` and `jswarm` symlinks.
+commit just switches back to it. `just uninstall` removes the launcher, the
+`wiki` and `jswarm` symlinks and the Tab completion.
 
 The install includes the kernel, vision and browser packages. An agent has
 kernel/toolbox when its agent.yaml lists them. Playwright does not publish
@@ -42,6 +42,35 @@ musllinux wheels, so a musl system goes without the `browser` extra, and a
 Termux install carries the base packages only; all other js tools remain
 available.
 `python -m js` also runs the CLI.
+
+### Tab completion
+
+Tab completes `js` in bash, zsh and fish: the commands, every option, and what
+an option takes.
+
+| After | Tab offers |
+|---|---|
+| `-a`, `--verify` | agents: stock, the home's, the project's |
+| `-m` | `provider/model`, from the logins' cached model lists |
+| `-s`, `--compact` | this project's chats |
+| `--login`, `js auth login` | saved logins and every provider js knows |
+| `--logout`, `--models-edit`, `js auth logout`, `js auth models` | saved logins |
+| `--preset`, `--extra`, `-r` | presets, `KEY=` of every setting, effort words |
+| `-f` and any option that takes a file, `-C` and any that takes a directory | files, directories |
+
+A `--home DIR` or `-C DIR` earlier on the line is followed. Text such as `-p`
+completes nothing.
+
+`just install` writes the scripts from js's own parsers each time, so a new
+option completes after the next install:
+
+- bash: `~/.local/share/bash-completion/completions/js` (needs the
+  `bash-completion` package)
+- zsh: `~/.local/share/zsh/site-functions/_js`, which `~/js/tools/env.sh` puts
+  on `fpath`; your `~/.zshrc` has to run `compinit` (oh-my-zsh does)
+- fish: `~/.config/fish/completions/js.fish`
+
+`js completions bash|zsh|fish` prints one. Open a new shell to use it.
 
 ## Basic Configuration
 Built-in default model is `cpa/claude-opus-5-5` at effort `medium`; override it
