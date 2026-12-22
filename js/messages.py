@@ -1649,7 +1649,7 @@ AUTH_OPT_REMOVE_MODEL = Message("Drop this model from the cache. Repeatable.", b
 AUTH_OPT_DEFAULT_MODEL = Message("Make ID js's default model. A bare id means NAME/ID.", banner=False)
 AUTH_OPT_NO_FETCH = Message("Save without contacting the endpoint.", banner=False)
 AUTH_OPT_NON_INTERACTIVE = Message("Never ask; pick a default model when none is given.", banner=False)
-AUTH_OPT_TEST = Message("Send one tiny request to prove the key works.", banner=False)
+AUTH_OPT_TEST = Message("Send one request to check that the key works.", banner=False)
 AUTH_OPT_STRICT = Message("Save nothing when listing the models or --test fails.", banner=False)
 AUTH_OPT_JSON = Message("Print one JSON object, for agents. Never asks.", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("The saved login to remove.", banner=False)
@@ -1701,7 +1701,7 @@ AUTH_FETCH_FAILED = Message("Could not list the models at {url}: {error}")
 AUTH_FETCH_LATER = Message("Saved without the endpoint's model list; js auth login {name} --all-models lists it "
                            "once {url} answers.")
 AUTH_LISTING_NOT_PROOF = Message("{name}'s model list does not prove the key can generate; --test sends one "
-                                 "tiny request.")
+                                 "request.")
 AUTH_NOT_LISTED = Message("{url} does not list {models}; cached anyway.")
 AUTH_ALSO_SERVED = Message("{name} also serves {model}; --default-model {name}/{model} runs it through {name}.")
 AUTH_SAVED = Message("Saved login {name} to {path}: {shape} at {url}, key {key}.")

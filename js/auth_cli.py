@@ -5,7 +5,7 @@ the saved logins.
 describe to logins.toml the way the login screen does (`logins.save_login`,
 `logins.cache_models` with the metadata `logins.test_login_with_metadata`
 fetched), caches the models asked for, can set js's default model (MODEL in
-the home's settings.json) and can prove the key with one tiny request. A piece
+the home's settings.json) and can check the key with one request. A piece
 it still needs is asked for on the command line when stdin and stdout are a
 terminal, and is an error naming its flag everywhere else, or with
 --non-interactive or --json. With no flags it opens the login screen.
@@ -666,7 +666,7 @@ def _choose_models(args: argparse.Namespace, ask: _Asker, name: str, fetched: li
 
 
 def _run_test(login: Any, model_id: str, out: _Out) -> tuple[bool, str]:
-    """One tiny request to ``model_id`` with the login's endpoint, key and
+    """One request to ``model_id`` with the login's endpoint, key and
     headers: (answered, its answer or the failure)."""
     from . import login_cli
 
