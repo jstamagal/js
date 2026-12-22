@@ -223,8 +223,8 @@ install-browser:
     esac
     uv run {{ extras }} python -m playwright install chromium
 
-# Also a uv tool install of js from before the launcher.
-# remove the js launcher, the links beside it and the Tab completion `just install` made.
+# remove the js launcher, the links beside it and the Tab completion `just install`
+# made, and a uv tool install of js from before the launcher.
 uninstall:
     #!/usr/bin/env bash
     set -euo pipefail
