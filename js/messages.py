@@ -1596,155 +1596,73 @@ LOGIN_CACHED = Message("Kept {models} for {provider}", banner=False)
 LOGOUT_FAILED = Message("Logout failed: {error}")
 LOGGED_OUT = Message("Logged out of {provider}")
 NOT_LOGGED_IN = Message("Not logged in to {provider}")
-LOGIN_SCREEN_NEEDS_A_TERMINAL = Message(
-    "the login screen needs a terminal on stdin and stdout. To log in without one, use js auth login with flags "
-    "(js auth login --help).", banner=False)
 
 # js auth: logging in from the command line, with no screen (`js.auth_cli`).
 AUTH_USAGE = Message("js auth COMMAND [...]", banner=False)
 AUTH_DESCRIPTION = Message(
-    "Log in to model providers, log out, and see what is saved.\n"
+    "Log in to model providers, log out, list logins.\n"
     "\n"
     "commands:\n"
-    "  login [NAME] [options]   save a login from flags with no screen, or open the login screen\n"
-    "  logout NAME              remove a login and its cached models\n"
-    "  list [--json]            the saved logins: endpoint, key, models, which has the default\n"
-    "  models NAME [options]    a saved login's models: the screen, or login's model flags\n"
+    "  login [NAME]   save a login, or open the login screen\n"
+    "  logout NAME    remove a login and its cached models\n"
+    "  list           the saved logins\n"
+    "  models NAME    edit a saved login's models\n"
     "\n"
-    "js --login, js --logout and js --models-edit are login, logout and models under\n"
-    "their short names, with the same flags. js auth COMMAND --help says more.", banner=False)
+    "js --login, --logout, --models-edit = js auth login, logout, models", banner=False)
 AUTH_EPILOG = Message(
     "examples:\n"
-    "  js auth login --base-url http://vader:8099/v1 --api-key sk-your-key --provider openai-completions "
-    "--name cpa-openai --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-5\n"
-    "  js auth login --base-url http://vader:8099/v1 --api-key sk-your-key --provider openai-completions "
-    "--name cpa-openai --all-models --default-model deepseek-v4.1-1214\n"
-    "  js auth login --base-url http://vader:8099/v1 --api-key sk-your-key --provider openai-completions "
-    "--name cpa-openai --all-models --non-interactive\n"
+    "  js auth login deepseek --api-key-env DEEPSEEK_API_KEY\n"
     "  js auth list\n"
-    "  js auth logout cpa-openai", banner=False)
+    "  js auth logout deepseek", banner=False)
 AUTH_LOGIN_USAGE = Message("{prog} [NAME] [options]", banner=False)
 AUTH_LOGIN_DESCRIPTION = Message(
-    "Log in to a model provider and save the login.\n"
-    "\n"
-    "With no flags it opens the login screen, on NAME's page when you name one.\n"
-    "With any flag it never opens a screen: it saves what the flags say, asks on the\n"
-    "command line for a piece it still needs when it runs on a terminal, and prints\n"
-    "what it did. An agent with no terminal gives every piece as a flag; with\n"
-    "--non-interactive a person's terminal works the same way.\n"
-    "\n"
-    "NAME is a saved login to update, or a provider js knows: deepseek, openrouter,\n"
-    "ollama and the rest of js --list-providers --json. An endpoint of your own takes\n"
-    "--provider with its API shape and --name with what to call it. The shapes:\n"
-    "  {shapes}", banner=False)
+    "Log in to a model provider. No flags: open the login screen.", banner=False)
 AUTH_MODELS_DESCRIPTION = Message(
-    "A saved login's models.\n"
-    "\n"
-    "With no flags it opens the login screen on NAME's models. With flags it is\n"
-    "js auth login NAME with those flags, for a login that is already saved:\n"
-    "--all-models lists the endpoint again and caches every model, --add-model and\n"
-    "--remove-model edit the list, --no-fetch leaves the endpoint out of it.", banner=False)
+    "Edit a saved login's models. No flags: open the login screen.", banner=False)
 AUTH_LOGIN_EPILOG = Message(
-    "what gets saved, where the login screen saves it:\n"
-    "  the login, key and all   {logins}\n"
-    "  the models it caches     {cache}\n"
-    "  the default model        MODEL in {settings}\n"
+    "saved to:\n"
+    "  the login   {logins}\n"
+    "  its models  {cache}\n"
+    "  default     MODEL in {settings}\n"
     "\n"
-    "which models are cached:\n"
-    "  --all-models       every model the endpoint lists, and each --add-model.\n"
-    "  --add-model alone  only the models named, listed or not.\n"
-    "  neither            a new login caches every model listed; a saved one keeps\n"
-    "                     its list. A terminal asks.\n"
-    "  --no-fetch         the endpoint is not contacted; the saved list stays, with\n"
-    "                     --add-model and --remove-model applied.\n"
-    "  A model the endpoint does not list is cached anyway, and the output says so.\n"
-    "\n"
-    "the default model:\n"
-    "  --default-model sets it. A bare id means NAME/ID. An id led by a provider js\n"
-    "  knows, like opencode-go/..., is used as written, so the default can be\n"
-    "  another provider's model.\n"
-    "  --non-interactive with no --default-model picks one and says which: the\n"
-    "  current default when it is a model of this login, else the provider's own\n"
-    "  default model, else the first cached chat model, one whose id names no image,\n"
-    "  video, audio, speech or embedding kind.\n"
-    "  Otherwise the default model stays as it is; a terminal asks.\n"
-    "\n"
-    "when the endpoint does not answer:\n"
-    "  The login is saved anyway and the command exits 1. With --strict nothing is\n"
-    "  saved. A failed --test works the same way.\n"
-    "\n"
-    "exit status:\n"
-    "  0  saved, and everything asked for happened\n"
-    "  1  something asked for failed; the output says what was saved\n"
-    "  2  the command line cannot run as written: a bad flag, or a missing piece\n"
-    "     where js cannot ask for it\n"
+    "exit status: 0 done; 1 something failed, the output says what was saved; 2 bad command line\n"
     "\n"
     "examples:\n"
-    "  An OpenAI-compatible endpoint, one model cached, another provider's model as\n"
-    "  the default:\n"
-    "    js auth login --base-url http://vader:8099/v1 --api-key sk-your-key --provider openai-completions "
-    "--name cpa-openai --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-5\n"
-    "\n"
-    "  Every model it lists, one of them the default:\n"
-    "    js auth login --base-url http://vader:8099/v1 --api-key sk-your-key --provider openai-completions "
-    "--name cpa-openai --all-models --default-model deepseek-v4.1-1214\n"
-    "\n"
-    "  Every model it lists, and js picks the default:\n"
-    "    js auth login --base-url http://vader:8099/v1 --api-key sk-your-key --provider openai-completions "
-    "--name cpa-openai --all-models --non-interactive\n"
-    "\n"
-    "  The key from the environment, so it stays out of shell history, proven with\n"
-    "  one request:\n"
-    "    js auth login deepseek --api-key-env DEEPSEEK_API_KEY --non-interactive --test\n"
-    "\n"
-    "  For an agent, one JSON object out and never a prompt:\n"
-    "    js auth login --provider ollama --base-url http://box:11434/v1 --all-models --json\n"
-    "\n"
-    "  One more model for a saved login, without contacting it:\n"
-    "    js auth login cpa-openai --no-fetch --add-model gpt-6.2-sol", banner=False)
+    "  js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test\n"
+    "  js auth login --provider openai-completions --name box --base-url http://box:8080/v1 \\\n"
+    "      --api-key-env BOX_KEY --all-models\n"
+    "  js auth login box --no-fetch --add-model some-model", banner=False)
 AUTH_GROUP_WHERE = Message("what to log in to", banner=False)
 AUTH_GROUP_KEY = Message("the key", banner=False)
 AUTH_GROUP_MODELS = Message("models", banner=False)
 AUTH_GROUP_RUN = Message("how it runs", banner=False)
-AUTH_OPT_TARGET = Message("A saved login to update, or a provider js knows. Alone, with no flags, it opens "
-                          "the login screen on it.", banner=False)
-AUTH_OPT_PROVIDER = Message("A provider js knows, such as deepseek or openrouter, or the API shape of an "
-                            "endpoint of your own: {shapes}.", banner=False)
-AUTH_OPT_NAME = Message("What to call the login: the provider part of NAME/model. Default: the provider's id.",
-                        banner=False)
-AUTH_OPT_BASE_URL = Message("The endpoint, such as http://vader:8099/v1. Needed for an API shape, and for a "
-                            "provider that runs on your own machines.", banner=False)
-AUTH_OPT_HEADER = Message("A header sent with every request. Repeat it for more; NAME= removes a saved one.",
-                          banner=False)
-AUTH_OPT_API_KEY = Message("The API key; - reads it from stdin. A key typed here lands in shell history, "
-                           "one from --api-key-env does not.", banner=False)
-AUTH_OPT_API_KEY_ENV = Message("Read the key from environment variable VAR; the .env js loads can set it.",
-                               banner=False)
+AUTH_OPT_TARGET = Message("A saved login, or a provider js knows.", banner=False)
+AUTH_OPT_PROVIDER = Message("A provider js knows, or an API shape: {shapes}.", banner=False)
+AUTH_OPT_NAME = Message("What to call the login. Default: the provider's id.", banner=False)
+AUTH_OPT_BASE_URL = Message("The endpoint, such as http://box:8080/v1.", banner=False)
+AUTH_OPT_HEADER = Message("A header for every request. Repeatable; NAME= removes a saved one.", banner=False)
+AUTH_OPT_API_KEY = Message("The API key; - reads it from stdin.", banner=False)
+AUTH_OPT_API_KEY_ENV = Message("Read the key from environment variable VAR.", banner=False)
 AUTH_OPT_ALL_MODELS = Message("Cache every model the endpoint lists.", banner=False)
-AUTH_OPT_ADD_MODEL = Message("Cache this model too, listed or not. Repeatable. Without --all-models only the "
-                             "named models are cached.", banner=False)
+AUTH_OPT_ADD_MODEL = Message("Cache this model too. Repeatable.", banner=False)
 AUTH_OPT_REMOVE_MODEL = Message("Drop this model from the cache. Repeatable.", banner=False)
-AUTH_OPT_DEFAULT_MODEL = Message("Make ID js's default model, MODEL in the home's settings.json. A bare id "
-                                 "means NAME/ID.", banner=False)
+AUTH_OPT_DEFAULT_MODEL = Message("Make ID js's default model. A bare id means NAME/ID.", banner=False)
 AUTH_OPT_NO_FETCH = Message("Save without contacting the endpoint.", banner=False)
-AUTH_OPT_NON_INTERACTIVE = Message("Never ask: a missing piece is an error naming its flag. With no "
-                                   "--default-model, pick a default model and say which.", banner=False)
-AUTH_OPT_TEST = Message("Send one tiny request, 1+1=, to prove the key can generate: to the default model when "
-                        "it is on this login, else to the first cached chat model.", banner=False)
-AUTH_OPT_STRICT = Message("Save nothing when the endpoint cannot list its models or --test fails.", banner=False)
-AUTH_OPT_JSON = Message("Print one JSON object saying what was done, for agents. Never asks.", banner=False)
+AUTH_OPT_NON_INTERACTIVE = Message("Never ask; pick a default model when none is given.", banner=False)
+AUTH_OPT_TEST = Message("Send one tiny request to prove the key works.", banner=False)
+AUTH_OPT_STRICT = Message("Save nothing when listing the models or --test fails.", banner=False)
+AUTH_OPT_JSON = Message("Print one JSON object, for agents. Never asks.", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("The saved login to remove.", banner=False)
-AUTH_OPT_LIST_JSON = Message("Print the logins as one JSON array, for agents.", banner=False)
+AUTH_OPT_LIST_JSON = Message("Print the logins, keys included, as one JSON array.", banner=False)
 AUTH_LOGOUT_DESCRIPTION = Message(
-    "Remove the saved login NAME and its cached models. The keys in the .env stay.\n"
+    "Remove a saved login and its cached models.\n"
     "\n"
-    "  the login        {logins}\n"
-    "  its models       {cache}", banner=False)
+    "  the login   {logins}\n"
+    "  its models  {cache}", banner=False)
 AUTH_LIST_DESCRIPTION = Message(
-    "Every saved login: its provider or API shape, base URL, the ends of its key,\n"
-    "how many models are cached, and which login the default model is on. --json\n"
-    "shows keys as PARANOID_MODE does.\n"
-    "The logins are in {logins}.", banner=False)
+    "List the saved logins.\n"
+    "\n"
+    "  the logins  {logins}", banner=False)
 AUTH_ASK_PROVIDER = Message("Provider id, or an API shape: {shapes}", banner=False)
 AUTH_ASK_NAME = Message("Name for this login", banner=False)
 AUTH_ASK_SHAPE = Message("API shape of {name}: {shapes}", banner=False)
@@ -3234,13 +3152,6 @@ LOGIN_SHAPE_RESPONSES = "OpenAI Responses-style endpoint"
 LOGIN_SHAPE_ANTHROPIC = "Anthropic-compatible endpoint"
 
 LOGIN_SHAPE_PROXY = "CLIProxyAPI / OpenAI-compatible proxy with optional headers"
-
-LOGIN_SOURCE_SAVED = Message("saved", banner=False)
-
-LOGIN_SOURCE_ENVIRONMENT = Message("env", banner=False)
-
-LOGIN_SOURCE_REGISTRY = Message("registry", banner=False)
-
 
 PROVIDER_ENDPOINT_PROVIDER_HAS_NO_BASE_URL_CONFIGURED_REFUSING = "provider {id!r} has no base URL configured; refusing to fall back to the {sdk!r} SDK default endpoint and credentials. Run `js --login {id2}` or {hint}."
 
