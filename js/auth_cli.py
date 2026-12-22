@@ -43,9 +43,8 @@ _NOT_CHAT = frozenset({
 # How many cached ids a summary line names before "and N more".
 _SHOWN_MODELS = 5
 # The flags `js auth login` takes; any of them means no screen.
-_LOGIN_FLAGS = ("provider", "name", "base_url", "api_key", "api_key_env", "headers", "add_models",
-                "remove_models", "all_models", "default_model", "non_interactive", "no_fetch", "test",
-                "strict", "json")
+_LOGIN_FLAGS = ("provider", "api", "base_url", "api_key", "api_key_env", "headers", "add_models",
+                "remove_models", "all_models", "default_model", "non_interactive", "offline", "test", "json")
 
 
 class _Usage(Exception):
@@ -90,8 +89,8 @@ def login_parser(prog: str = "js auth login", *, models: bool = False) -> argpar
                             formatter_class=_Formatter, usage=msgs.AUTH_LOGIN_USAGE.words(prog=prog))
     p.add_argument("target", nargs="?", metavar="NAME", help=msgs.AUTH_OPT_TARGET.words())
     where = p.add_argument_group(msgs.AUTH_GROUP_WHERE.words())
-    where.add_argument("--provider", metavar="ID", help=msgs.AUTH_OPT_PROVIDER.words(**words))
-    where.add_argument("--name", metavar="NAME", help=msgs.AUTH_OPT_NAME.words())
+    where.add_argument("--provider", metavar="ID", help=msgs.AUTH_OPT_PROVIDER.words())
+    where.add_argument("--api", metavar="SHAPE", choices=SHAPES, help=msgs.AUTH_OPT_API.words(**words))
     where.add_argument("--base-url", metavar="URL", help=msgs.AUTH_OPT_BASE_URL.words())
     where.add_argument("--header", dest="headers", action="append", default=[], metavar="NAME=VALUE",
                        help=msgs.AUTH_OPT_HEADER.words())
@@ -105,11 +104,10 @@ def login_parser(prog: str = "js auth login", *, models: bool = False) -> argpar
     chosen.add_argument("--remove-model", dest="remove_models", action="append", default=[], metavar="ID",
                         help=msgs.AUTH_OPT_REMOVE_MODEL.words())
     chosen.add_argument("--default-model", metavar="ID", help=msgs.AUTH_OPT_DEFAULT_MODEL.words(**words))
-    chosen.add_argument("--no-fetch", action="store_true", help=msgs.AUTH_OPT_NO_FETCH.words())
+    chosen.add_argument("--offline", action="store_true", help=msgs.AUTH_OPT_OFFLINE.words())
     run = p.add_argument_group(msgs.AUTH_GROUP_RUN.words())
     run.add_argument("--non-interactive", action="store_true", help=msgs.AUTH_OPT_NON_INTERACTIVE.words())
     run.add_argument("--test", action="store_true", help=msgs.AUTH_OPT_TEST.words())
-    run.add_argument("--strict", action="store_true", help=msgs.AUTH_OPT_STRICT.words())
     run.add_argument("--json", action="store_true", help=msgs.AUTH_OPT_JSON.words())
     return p
 
@@ -409,29 +407,18 @@ def _known_provider(provider_id: str) -> str | None:
 
 def _target(args: argparse.Namespace, ask: _Asker, saved: dict) -> _Target:
     """Which login the command line saves, and on what provider."""
-    positional, name, provider = args.target, args.name, args.provider
-    if positional and name and provider:
-        raise _Usage(msgs.AUTH_TOO_MANY_NAMES.said())
-    if positional and name:
-        provider = positional
-    elif positional:
-        name = positional
-    if provider is not None:
-        known = _known_provider(provider)
-        if known is None:
-            raise _Usage(msgs.AUTH_UNKNOWN_PROVIDER.said(provider=provider, shapes=_shapes()))
-        provider = known
-    if name is None and provider is None:
-        provider = ask.need("--provider", msgs.AUTH_WHY_PROVIDER.said(),
-                            msgs.AUTH_ASK_PROVIDER.words(shapes=_shapes()))
-        known = _known_provider(provider)
-        if known is None:
-            raise _Usage(msgs.AUTH_UNKNOWN_PROVIDER.said(provider=provider, shapes=_shapes()))
-        provider = known
-    if name is None and provider in SHAPES and ask.enabled:
-        # A shape's id is a poor name for an endpoint of your own.
-        name = ask.ask(msgs.AUTH_ASK_NAME.words(), default=provider)
-    name = (name or provider or "").strip()
+    name, provider = args.target, args.api
+    if args.provider is not None:
+        if args.api is not None:
+            raise _Usage(msgs.AUTH_CONFLICT.said(first="--provider", second="--api"))
+        provider = _known_provider(args.provider)
+        if provider is None or provider in SHAPES:
+            raise _Usage(msgs.AUTH_UNKNOWN_PROVIDER.said(provider=args.provider, shapes=_shapes()))
+        if name is None:
+            name = provider
+    if name is None:
+        name = ask.need("NAME", msgs.AUTH_WHY_NAME.said(), msgs.AUTH_ASK_NAME.words())
+    name = name.strip()
     if not _NAME.fullmatch(name):
         raise _Usage(msgs.AUTH_BAD_NAME.said(name=name))
     name = providers.normalize_provider_id(name) or name
@@ -439,11 +426,10 @@ def _target(args: argparse.Namespace, ask: _Asker, saved: dict) -> _Target:
     if provider is None and existing is None:
         provider = _known_provider(name)
         if provider is None:
-            answer = ask.need("--provider", msgs.AUTH_WHY_NEW_NAME.said(name=name),
-                              msgs.AUTH_ASK_SHAPE.words(name=name, shapes=_shapes()), default=SHAPES[0])
-            provider = _known_provider(answer)
-            if provider is None:
-                raise _Usage(msgs.AUTH_UNKNOWN_PROVIDER.said(provider=answer, shapes=_shapes()))
+            provider = ask.need("--api", msgs.AUTH_WHY_NEW_NAME.said(name=name),
+                                msgs.AUTH_ASK_SHAPE.words(name=name, shapes=_shapes()), default=SHAPES[0])
+            if provider not in SHAPES:
+                raise _Usage(msgs.AUTH_UNKNOWN_SHAPE.said(shape=provider, shapes=_shapes()))
     return _Target(name, provider, existing)
 
 
@@ -684,12 +670,14 @@ def _run_test(login: Any, model_id: str, out: _Out) -> tuple[bool, str]:
 def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
     from . import logins
 
-    if args.all_models and args.no_fetch:
-        raise _Usage(msgs.AUTH_CONFLICT.said(first="--all-models", second="--no-fetch"))
+    if args.all_models and args.offline:
+        raise _Usage(msgs.AUTH_CONFLICT.said(first="--all-models", second="--offline"))
+    if args.test and args.offline:
+        raise _Usage(msgs.AUTH_CONFLICT.said(first="--test", second="--offline"))
     ask = _Asker(_can_ask(args))
     saved = logins.load_logins()
     if models:
-        named = args.target or args.name
+        named = args.target
         if not named:
             raise _Usage(msgs.AUTH_MISSING.said(flag="NAME", why=msgs.AUTH_WHY_MODELS_NAME.said()))
         if (providers.normalize_provider_id(named) or named) not in saved:
@@ -708,7 +696,7 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
     failures: list[msgs.Said] = []
     fetched: list[str] | None = None
     metadata: dict = {}
-    if args.no_fetch:
+    if args.offline:
         out.result["fetch"] = {"skipped": True}
     else:
         fetched, metadata, error = _fetch(login, out)
@@ -769,11 +757,6 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
         out.result["test"] = tested
         if not ok:
             failures.append(msgs.LOGIN_TEST_FAILED.said(model=model_id, error=answer))
-
-    if args.strict and failures:
-        out.warn(msgs.AUTH_STRICT_NOT_SAVED)
-        out.result["saved"] = False
-        return out.done(1, error=" ".join(str(failure) for failure in failures))
 
     try:
         logins.save_login(login)

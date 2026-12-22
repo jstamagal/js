@@ -127,23 +127,24 @@ js --login mimo            # Xiaomi MiMo API endpoint
 js --login mimo-token-plan # Xiaomi MiMo Token Plan endpoint (SGP)
 js --models-edit deepseek      # curate only DeepSeek's already-cached model list
 js --logout deepseek           # remove saved DeepSeek login and cached models
-js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
-  --name cpa-openai --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-5
-js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
-  --name cpa-openai --all-models --default-model deepseek-v4.1-1214
-js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
-  --name cpa-openai --all-models --non-interactive
+js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
+  --api-key-env CPA_KEY --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-5
+js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
+  --api-key-env CPA_KEY --all-models --default-model deepseek-v4.1-1214
+js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
+  --api-key-env CPA_KEY --all-models --non-interactive
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test   # one 1+1= request proves the key
-js auth login cpa-openai --no-fetch --add-model gpt-6.2-sol    # edit a saved login offline
+js auth login cpa-openai --offline --add-model gpt-6.2-sol    # edit a saved login offline
 js auth list                                                   # saved logins, keys by their ends
 js auth logout cpa-openai                                      # the login and its cached models
 ```
 
-- `NAME` (or `--name`) is the login's id, the provider part of `NAME/model`.
-  `--provider` is a provider js knows or an API shape: `openai-completions`,
-  `openai-responses`, `anthropic-custom`, `cliproxyapi`. A saved login named
-  alone is updated in place; its URL, key and headers stay unless a flag
-  changes them.
+- `NAME` is the login's id, the provider part of `NAME/model`. A saved login
+  keeps its API shape, URL, key and headers unless a flag changes them.
+  For a new login, use a provider's id as `NAME` or give it a different name
+  with `NAME --provider ID`. With `--provider ID` alone the name is `ID`.
+  For your own server use `NAME --api SHAPE`: `openai-completions`,
+  `openai-responses`, `anthropic-custom` or `cliproxyapi`.
 - The key comes from `--api-key KEY`, `--api-key -` (stdin) or
   `--api-key-env VAR` (the environment and the `.env` files js loads), so it
   can stay out of shell history. An environment key is never taken without
@@ -151,7 +152,8 @@ js auth logout cpa-openai                                      # the login and i
 - Models: `--all-models` caches every model the endpoint lists;
   `--add-model ID` alone caches only the named ones (listed or not);
   `--remove-model ID` drops one; with neither, a new login caches the whole
-  list and a saved one keeps its own. `--no-fetch` never contacts the endpoint.
+  list and a saved one keeps its own. `--offline` never contacts the endpoint
+  and cannot be combined with `--all-models` or `--test`.
 - `--default-model ID` writes `MODEL` to `~/.js/settings.json`: a bare id is
   `NAME/ID`, an id led by a provider js knows is used as written.
   `--non-interactive` without it picks one and prints which: the current
@@ -160,9 +162,8 @@ js auth logout cpa-openai                                      # the login and i
   embedding word in its id).
 - On a terminal, a missing piece is asked for in plain prompts; with
   `--non-interactive`, `--json` or no terminal it is an error naming the flag.
-- When the endpoint cannot list its models the login is still saved and the
-  command exits 1; `--strict` saves nothing instead, and a failed `--test`
-  works the same way. Exit 0 is success, 2 a command line that cannot run.
+- If listing models or `--test` fails, the login is still saved and the
+  command exits 1. Exit 0 is success, 2 a command line that cannot run.
 - `--json` prints one object: `ok`, `name`, `provider`, `base_url`, `api_key`
   (masked under PARANOID_MODE), `fetch`, `models` (`cached`, `count`,
   `chosen`), `default_model`, `test`, `warnings`, `exit`.

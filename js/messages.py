@@ -1600,7 +1600,7 @@ NOT_LOGGED_IN = Message("Not logged in to {provider}")
 # js auth: logging in from the command line, with no screen (`js.auth_cli`).
 AUTH_USAGE = Message("js auth COMMAND [...]", banner=False)
 AUTH_DESCRIPTION = Message(
-    "Log in to model providers, log out, list logins.\n"
+    "log in to model providers, log out, list logins\n"
     "\n"
     "commands:\n"
     "  login [NAME]   save a login, or open the login screen\n"
@@ -1616,9 +1616,9 @@ AUTH_EPILOG = Message(
     "  js auth logout deepseek", banner=False)
 AUTH_LOGIN_USAGE = Message("{prog} [NAME] [options]", banner=False)
 AUTH_LOGIN_DESCRIPTION = Message(
-    "Log in to a model provider. No flags: open the login screen.", banner=False)
+    "log in to a model provider; no options: the login screen", banner=False)
 AUTH_MODELS_DESCRIPTION = Message(
-    "Edit a saved login's models. No flags: open the login screen.", banner=False)
+    "edit a saved login's models; no options: the login screen", banner=False)
 AUTH_LOGIN_EPILOG = Message(
     "saved to:\n"
     "  the login   {logins}\n"
@@ -1629,41 +1629,38 @@ AUTH_LOGIN_EPILOG = Message(
     "\n"
     "examples:\n"
     "  js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test\n"
-    "  js auth login --provider openai-completions --name box --base-url http://box:8080/v1 \\\n"
-    "      --api-key-env BOX_KEY --all-models\n"
-    "  js auth login box --no-fetch --add-model some-model", banner=False)
+    "  js auth login box --api openai-completions --base-url http://box:8080/v1 --api-key-env BOX_KEY --all-models\n"
+    "  js auth login box --offline --add-model some-model", banner=False)
 AUTH_GROUP_WHERE = Message("what to log in to", banner=False)
 AUTH_GROUP_KEY = Message("the key", banner=False)
 AUTH_GROUP_MODELS = Message("models", banner=False)
 AUTH_GROUP_RUN = Message("how it runs", banner=False)
-AUTH_OPT_TARGET = Message("A saved login, or a provider js knows.", banner=False)
-AUTH_OPT_PROVIDER = Message("A provider js knows, or an API shape: {shapes}.", banner=False)
-AUTH_OPT_NAME = Message("What to call the login. Default: the provider's id.", banner=False)
-AUTH_OPT_BASE_URL = Message("The endpoint, such as http://box:8080/v1.", banner=False)
-AUTH_OPT_HEADER = Message("A header for every request. Repeatable; NAME= removes a saved one.", banner=False)
-AUTH_OPT_API_KEY = Message("The API key; - reads it from stdin.", banner=False)
-AUTH_OPT_API_KEY_ENV = Message("Read the key from environment variable VAR.", banner=False)
-AUTH_OPT_ALL_MODELS = Message("Cache every model the endpoint lists.", banner=False)
-AUTH_OPT_ADD_MODEL = Message("Cache this model too. Repeatable.", banner=False)
-AUTH_OPT_REMOVE_MODEL = Message("Drop this model from the cache. Repeatable.", banner=False)
-AUTH_OPT_DEFAULT_MODEL = Message("Make ID js's default model. A bare id means NAME/ID.", banner=False)
-AUTH_OPT_NO_FETCH = Message("Save without contacting the endpoint.", banner=False)
-AUTH_OPT_NON_INTERACTIVE = Message("Never ask; pick a default model when none is given.", banner=False)
-AUTH_OPT_TEST = Message("Test the key with one request.", banner=False)
-AUTH_OPT_STRICT = Message("Save nothing when listing the models or --test fails.", banner=False)
-AUTH_OPT_JSON = Message("Print one JSON object, for agents. Never asks.", banner=False)
-AUTH_OPT_LOGOUT_NAME = Message("The saved login to remove.", banner=False)
-AUTH_OPT_LIST_JSON = Message("Print the logins, keys included, as one JSON array.", banner=False)
+AUTH_OPT_TARGET = Message("the login's name: a saved login, or a new one", banner=False)
+AUTH_OPT_PROVIDER = Message("a provider js knows", banner=False)
+AUTH_OPT_API = Message("your own server's API: {shapes}", banner=False)
+AUTH_OPT_BASE_URL = Message("the server's address, e.g. http://box:8080/v1", banner=False)
+AUTH_OPT_HEADER = Message("a header for every request; repeatable; NAME= removes one", banner=False)
+AUTH_OPT_API_KEY = Message("the key; - reads stdin", banner=False)
+AUTH_OPT_API_KEY_ENV = Message("the key from environment variable VAR", banner=False)
+AUTH_OPT_ALL_MODELS = Message("keep every model the server lists", banner=False)
+AUTH_OPT_ADD_MODEL = Message("keep this model too; repeatable", banner=False)
+AUTH_OPT_REMOVE_MODEL = Message("drop this model; repeatable", banner=False)
+AUTH_OPT_DEFAULT_MODEL = Message("make it js's default model; a bare id is NAME/ID", banner=False)
+AUTH_OPT_OFFLINE = Message("save without contacting the server", banner=False)
+AUTH_OPT_NON_INTERACTIVE = Message("never ask; pick a default model if none is given", banner=False)
+AUTH_OPT_TEST = Message("send one short request", banner=False)
+AUTH_OPT_JSON = Message("print one JSON object; never asks", banner=False)
+AUTH_OPT_LOGOUT_NAME = Message("the saved login to remove", banner=False)
+AUTH_OPT_LIST_JSON = Message("print the logins, keys included, as one JSON array", banner=False)
 AUTH_LOGOUT_DESCRIPTION = Message(
-    "Remove a saved login and its cached models.\n"
+    "remove a saved login and its cached models\n"
     "\n"
     "  the login   {logins}\n"
     "  its models  {cache}", banner=False)
 AUTH_LIST_DESCRIPTION = Message(
-    "List the saved logins.\n"
+    "list the saved logins\n"
     "\n"
     "  the logins  {logins}", banner=False)
-AUTH_ASK_PROVIDER = Message("Provider id, or an API shape: {shapes}", banner=False)
 AUTH_ASK_NAME = Message("Name for this login", banner=False)
 AUTH_ASK_SHAPE = Message("API shape of {name}: {shapes}", banner=False)
 AUTH_ASK_MODELS = Message("Models to cache for {name}: {choices}, or type ids separated by commas", banner=False)
@@ -1672,17 +1669,17 @@ AUTH_ASK_MODELS_KEEP = Message("Enter keeps the {models}, all caches all {count}
 AUTH_ASK_DEFAULT = Message("Default model: Enter keeps {current}, auto takes {pick}, or type a model id",
                            banner=False)
 AUTH_MISSING = Message("{flag} is needed: {why}")
-AUTH_WHY_PROVIDER = Message("which provider or API shape to log in to.", banner=False)
+AUTH_WHY_NAME = Message("what to call this login.", banner=False)
 AUTH_WHY_MODELS_NAME = Message("which saved login's models.", banner=False)
-AUTH_WHY_NEW_NAME = Message("{name} is not a saved login or a provider js knows, so name its API shape.",
+AUTH_WHY_NEW_NAME = Message("{name} is not a saved login or a provider js knows, so give its API shape.",
                             banner=False)
 AUTH_WHY_URL = Message("{provider} has no endpoint of its own.", banner=False)
 AUTH_WHY_URL_LOCAL = Message("{provider} runs on your own machines; its usual address is {url}.", banner=False)
 AUTH_WHY_KEY = Message("{provider} takes an API key.{hint}", banner=False)
 AUTH_ENV_KEY_HINT = Message(" {name} is set; --api-key-env {name} uses it.", banner=False)
-AUTH_UNKNOWN_PROVIDER = Message("--provider {provider}: not a provider js knows. Name one from js "
-                                "--list-providers --json, or an API shape: {shapes}.")
-AUTH_TOO_MANY_NAMES = Message("NAME, --name and --provider are all given; NAME stands for one of the other two.")
+AUTH_UNKNOWN_PROVIDER = Message("--provider {provider}: not a provider js knows. For your own server use --api: "
+                                "{shapes}.")
+AUTH_UNKNOWN_SHAPE = Message("{shape}: not an API shape. Use one of: {shapes}.")
 AUTH_BAD_NAME = Message("'{name}' cannot name a login: use letters, digits, '.', '_' and '-'.")
 AUTH_BAD_HEADER = Message("--header {header}: write it NAME=VALUE; NAME= with no value removes a saved header.")
 AUTH_BAD_URL = Message("{url} is not an http:// or https:// URL.")
@@ -1722,7 +1719,6 @@ AUTH_DEFAULT_NONE = Message("No default model picked: {name} has no models cache
 AUTH_DEFAULT_NOT_SET = Message("Could not set the default model to {model}: {error}")
 AUTH_DEFAULT_OVERRIDDEN = Message("Here MODEL is still {model}: a project setting, a jsrc or JS_MODEL sets it "
                                   "over the home settings.")
-AUTH_STRICT_NOT_SAVED = Message("--strict: nothing saved.")
 AUTH_TRY = Message("Try it: {command}")
 AUTH_LOGGED_OUT = Message("Logged out of {name}: its login is gone from {path}, and its {models}.")
 AUTH_LOGOUT_DEFAULT_LEFT = Message("The default model, {model}, was on that login. Pick another with js auth "

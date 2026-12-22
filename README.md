@@ -314,8 +314,8 @@ set the default model and can prove the key with one request. `js --login`,
 `js --login [NAME]` opens the screen. `js auth list` shows the saved logins.
 
 ```bash
-js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY \
-  --provider openai-completions --name cpa-openai --all-models --non-interactive
+js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
+  --api-key-env CPA_KEY --all-models --non-interactive
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test --json
 js auth logout cpa-openai
 ```

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`js auth login` takes the login name in place of `--name`.** Use `--provider ID` for a known provider, `--api SHAPE` for your own server and `--offline` instead of `--no-fetch`. `--strict` is gone: a failed model listing or `--test` still saves the login and exits 1.
+
 - **The login screen says it short.** A setting shows only what its name does not say, such as the unit or what empty means, and an example; `?` shows the long version. The Providers, Keys and Roles tabs are one line a row too.
 
 - **`js auth --help` is short.** Each command says what it does, its flags take a line each, and the examples are three generic ones.

@@ -217,7 +217,7 @@ the opencode-go headers. opencode-go also counts by host: any request to
 | --- | --- |
 | `js --login` / `js login` / `js auth login` | The login screen (providers, keys, roles); needs a TTY |
 | `js --login <id>` / `js auth login <id>` | The login screen on that login |
-| `js auth login [id] FLAGS` / `js --login [id] FLAGS` | Log in with no screen and no TTY (`js/auth_cli.py`); see below |
+| `js auth login [NAME] FLAGS` / `js --login [NAME] FLAGS` | Log in with no screen and no TTY (`js/auth_cli.py`); see below |
 | `js auth logout <id>` / `js --logout <id>` | Delete the login **and** its model cache |
 | `js auth models <id>` / `js --models-edit <id>` | The screen on its models; with flags, `js auth login <id>` for a saved login |
 | `js auth list [--json]` | Saved logins: shape, base URL, key ends, cached model count, which holds the default model |
@@ -237,20 +237,21 @@ after setup, so those options apply. Every word after one is `js auth`'s.
 ### `js auth login` with flags
 
 ```bash
-js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
-  --name cpa-openai --all-models --default-model deepseek-v4.1-1214 --test --json
+js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
+  --api-key-env CPA_KEY --all-models --default-model deepseek-v4.1-1214 --test --json
 ```
 
-1. Which login: `NAME`/`--name` (`[A-Za-z0-9_.-]+`) and `--provider` (a known provider, or a shape:
-   openai-completions · openai-responses · anthropic-custom · cliproxyapi). A saved login named
-   alone is updated; its URL, key and headers stay unless a flag changes them.
+1. `NAME` (`[A-Za-z0-9_.-]+`) names the login. `--provider ID` selects a known provider and
+   defaults `NAME` to `ID`; `--api SHAPE` selects a custom API (openai-completions · openai-responses ·
+   anthropic-custom · cliproxyapi). With neither, a saved login keeps its shape; a new login uses the
+   provider named by `NAME`. A saved login's URL, key and headers stay unless a flag changes them.
 2. Base URL: `--base-url`, else the saved login's, else the provider's own (never for a `local`
    provider, whose default only seeds the prompt). A shape or local provider without one is an error.
 3. Key: `--api-key`, `--api-key -` (stdin), `--api-key-env VAR`, else the saved key, else the
    provider's default key. A keyless-allowed provider stores `LOCAL_API_KEY_PLACEHOLDER` (`x`).
 4. `--header K=V` merges into the saved headers; `K=` removes one.
-5. Unless `--no-fetch`: `list_models()` and the served limits. **If that fails the login is still
-   saved and the exit is 1**; `--strict` saves nothing.
+5. Unless `--offline`: `list_models()` and the served limits. **If listing or `--test` fails, the
+   login is still saved and the exit is 1.** `--offline` rules out `--all-models` and `--test`.
 6. Models cached: `--all-models` every listed one; `--add-model` alone only those; neither: a new
    login caches all, a saved one keeps its list. `--remove-model` drops; unlisted ids are cached
    with a warning.

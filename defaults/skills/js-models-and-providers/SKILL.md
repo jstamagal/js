@@ -63,7 +63,7 @@ js -u anthropic+http://claude-sonnet-5:sk-xxxx@localhost:8317 -p "hi"
 js -u responses+https://gpt-6:sk-proj-xxxx@api.openai.com/v1 -p "hi"
 
 # 2. Saved login (prefix routing, cached model list, per-server defaults).
-js auth login --provider openai-completions --name mybox --base-url http://gpubox:8080/v1 \
+js auth login mybox --api openai-completions --base-url http://gpubox:8080/v1 \
   --api-key-env BOX_KEY --all-models --non-interactive   # no screen; js --login alone opens one
 js -m mybox/qwen3.8-27b -p "hi"
 
@@ -83,9 +83,10 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
 
 - Store: `$JS_HOME/etc/auth/logins.toml` (TOML, one table per id, mode 600,
   key in plain text). Model list cache: `$JS_HOME/var/cache/models-cache.json`.
-- `js auth login [id] FLAGS` logs in with no screen and no TTY: `--provider`, `--name`, `--base-url`,
+- `js auth login [NAME] FLAGS` needs no screen or TTY. Use `--provider ID` for a known provider
+  or `NAME --api SHAPE` for your own server. Other flags: `--base-url`,
   `--api-key`/`--api-key-env VAR`/`--api-key -`, `--header K=V`, `--all-models`, `--add-model ID`,
-  `--remove-model ID`, `--default-model ID`, `--no-fetch`, `--test`, `--strict`, `--non-interactive`,
+  `--remove-model ID`, `--default-model ID`, `--offline`, `--test`, `--non-interactive`,
   `--json`. Exit 0 ok, 1 something asked for failed (the login may still be saved), 2 usage.
   `js auth login --help` is the full manual. `js auth logout <id>`, `js auth list [--json]`.
 - `js --login`, `js --logout`, `js --models-edit` are the same commands under short names and take the
@@ -95,7 +96,7 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
   `codex_provider.py`, `codex_auth.py`, `xai_auth.py` and `oauth_loopback.py`
   were removed on 2026-11-16 (commit 74d43ddd). Plain `xai` with `XAI_API_KEY` remains.
 - **`js rotate` does not rotate keys.** It archives old chats and logs into
-  `var/archive/`. To change a key: `js auth login <id> --api-key-env VAR --no-fetch`.
+  `var/archive/`. To change a key: `js auth login <id> --api-key-env VAR --offline`.
 - REPL `/logout` clears only this session's provider, URL and key. Deleting a saved login takes `js auth logout <id>`.
 
 ## Listing

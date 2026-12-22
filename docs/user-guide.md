@@ -168,7 +168,7 @@ js --login mimo            # Xiaomi MiMo API
 js --login mimo-token-plan # Xiaomi MiMo Token Plan
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test   # no screen
 js auth login --provider ollama --base-url http://127.0.0.1:11434/v1 --all-models
-js auth login --provider openai-completions --name mybox \
+js auth login mybox --api openai-completions \
   --base-url http://box:8080/v1 --api-key-env BOX_KEY --non-interactive
 js auth list               # saved logins
 js --logout deepseek       # remove saved login and cached models

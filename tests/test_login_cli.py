@@ -50,6 +50,8 @@ def _fetch(monkeypatch, models=(), metadata=None) -> list[logins.Login]:
 def _at_a_terminal(monkeypatch) -> None:
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+
+
 def test_login_flags_log_in_to_the_named_provider(monkeypatch):
     _no_provider_env(monkeypatch, "deepseek")
     fetched = _fetch(monkeypatch)
@@ -57,6 +59,45 @@ def test_login_flags_log_in_to_the_named_provider(monkeypatch):
     assert [(login.provider_id, login.provider_api_key) for login in fetched] == [("deepseek", "sk-typed")]
 
 
+@pytest.mark.parametrize("args", [
+    ["box", "--provider", "deepseek", "--api", "openai-completions"],
+    ["--api", "openai-completions"],
+    [],
+    ["nosuch"],
+    ["--provider", "openai-completions"],
+    ["--provider", "nosuch"],
+    ["deepseek", "--test"],
+    ["deepseek", "--all-models"],
+])
+def test_login_refuses_incomplete_or_conflicting_flags(args):
+    assert auth_cli.main(["login", *args, "--base-url", "http://box.test/v1", "--api-key", "k",
+                          "--add-model", "m", "--offline", "--non-interactive"]) == 2
+    assert not logins.load_logins()
+
+
+@pytest.mark.parametrize("args", [["--provider", "DeepSeek"], ["deepseek"]])
+def test_login_uses_the_provider_id_as_the_name(args):
+    assert auth_cli.main(["login", *args, "--api-key", "k", "--offline", "--non-interactive"]) == 0
+    saved = logins.load_logins()
+    assert list(saved) == ["deepseek"]
+    assert saved["deepseek"].sdk_provider_id == "deepseek"
+    assert saved["deepseek"].shape_provider_id is None
+
+
+def test_login_shape_changes_only_when_explicit(monkeypatch):
+    fetched = _fetch(monkeypatch)
+    flags = ["--offline", "--non-interactive"]
+    assert cli.main(["--login", "box", "--provider", "deepseek", "--api-key", "k", *flags]) == 0
+    assert logins.load_logins()["box"].shape_provider_id == "deepseek"
+    assert cli.main(["--login", "box", "--api", "openai-completions", "--base-url", "http://box.test/v1",
+                     *flags]) == 0
+    assert logins.load_logins()["box"].shape_provider_id == "openai-completions"
+    assert cli.main(["--models-edit", "box", "--add-model", "m", *flags]) == 0
+    assert logins.load_logins()["box"].shape_provider_id == "openai-completions"
+    assert logins.load_model_cache()["box"] == ["m"]
+    assert cli.main(["--login", "box", "--provider", "deepseek", *flags]) == 0
+    assert logins.load_logins()["box"].shape_provider_id == "deepseek"
+    assert not fetched
 
 
 def test_login_cli_provider_list_includes_first_class_shortcuts():

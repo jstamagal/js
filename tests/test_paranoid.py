@@ -208,7 +208,7 @@ def _flag_login_key_as_shown(monkeypatch, capsys, *argv: str) -> str:
     _no_provider_env(monkeypatch, "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-1234567890abcd")
     capsys.readouterr()
-    assert cli.main([*argv, "--api-key-env", "OPENAI_API_KEY", "--no-fetch", "--json"]) == 0
+    assert cli.main([*argv, "--api-key-env", "OPENAI_API_KEY", "--offline", "--json"]) == 0
     return json.loads(capsys.readouterr().out.strip().splitlines()[-1])["api_key"]
 
 
