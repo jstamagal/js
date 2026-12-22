@@ -62,7 +62,7 @@ js -u http://qwen3.8-27b@gpubox:8080/v1 -p "hi"             # path ends /v1 -> O
 js -u anthropic+http://claude-sonnet-5:sk-xxxx@localhost:8317 -p "hi"
 js -u responses+https://gpt-6:sk-proj-xxxx@api.openai.com/v1 -p "hi"
 
-# 2. Saved login (prefix routing, cached model list, per-server defaults).
+# 2. Saved login (prefix routing, cached model list, per-server parameters).
 js auth login mybox --api openai-completions --base-url http://gpubox:8080/v1 \
   --api-key-env BOX_KEY --all-models --non-interactive   # no screen; js --login alone opens one
 js -m mybox/qwen3.8-27b -p "hi"
@@ -142,7 +142,7 @@ For `EFFORT`, `OUTPUT_TOKENS_MAX`, `CONTEXT_SIZE`, `VISION`, `THINKING_BUDGET`
 and every sampling field (`login_defaults.LAYERS`):
 
 ```
-agent default (agent.yaml max_tokens) < jsrc < server (login defaults) < model (login per-model)
+agent default (agent.yaml max_tokens) < jsrc < server (login parameters) < model (per-model parameters)
   < agent (agent.yaml reasoning:/sampling:) < env (JS_*) < flag (--extra, then -r/--temperature/...) < resume < /set
 ```
 

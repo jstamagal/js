@@ -264,13 +264,15 @@ On a terminal without `--non-interactive`/`--json`, missing pieces are asked in 
 key through `getpass` when `PARANOID_MODE` masks keys); elsewhere they are an error naming the flag,
 exit 2.
 
-### Per-server and per-model defaults
+### Per-server and per-model inference parameters
 
 A login can carry `defaults` (server) and `model_defaults[model]` for
 `login_defaults.KEYS`: `CONTEXT_SIZE`, `OUTPUT_TOKENS_MAX`, `VISION`, `EFFORT`,
-`THINKING_BUDGET` and every sampling field in upper case. Set them in
-`js --login` → saved row → Defaults (`NAME=value,NAME=value`, `-` clears), or
-with `/save server`.
+`THINKING_BUDGET` and every sampling field in upper case. In `js --login`,
+open a saved provider and press `p` (Parameters) for the server, or `m`
+(Models) then `p` to override them for one model. In the editor, `r` clears
+the selected parameter.
+In the REPL, `/save server` saves parameters for the current model.
 
 `login_for(provider_id, base_url)` picks the login: the one whose base URL
 matches the route, preferring the provider's own, else the provider's own

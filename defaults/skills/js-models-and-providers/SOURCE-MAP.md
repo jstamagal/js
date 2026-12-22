@@ -13,7 +13,7 @@
 | `js/request_params.py` | `build_request_params`: effort per wire, sampling placement, output cap, DeepSeek/CPA/template extras, `prompt_cache_key` gating (`accepts_prompt_cache_key`), opencode session header |
 | `js/reasoning.py` | effort ladder, family tables (`_FAMILY_EFFORTS`), `translate_effort`, Anthropic/MiniMax thinking plans, reasoning-replay rules |
 | `js/sampling.py` | `SAMPLING_FIELDS`, the typed `Sampling`, `parse_template_kwargs` |
-| `js/login_defaults.py` | per-server and per-model login defaults (`KEYS`), the layer order (`LAYERS`), `login_for`, `resolve`, `for_turn` |
+| `js/login_defaults.py` | per-server and per-model inference parameters (`KEYS`), the layer order (`LAYERS`), `login_for`, `resolve`, `for_turn` |
 | `js/logins.py` | the `Login` dataclass, the `etc/auth/logins.toml` store (lock, atomic write, quarantine), the model cache, `test_login_with_metadata` |
 | `js/auth_cli.py` | `js auth login/logout/models/list` and their short names `js --login` / `--logout` / `--models-edit`: login from flags with no screen, API shapes (`SHAPES`), the default-model pick, `--test`; opens the login screen with no flags |
 | `js/login_cli.py` | The login screen's interactive steps: menus, key prompts, model keep-list |

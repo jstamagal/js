@@ -347,7 +347,7 @@ class ProviderDetail(View):
         names = {"update": msgs.LOGIN_ACTION_UPDATE, "models": msgs.LOGIN_ACTION_MODELS,
                  "defaults": msgs.LOGIN_ACTION_DEFAULTS, "test": msgs.LOGIN_ACTION_TEST,
                  "rename": msgs.LOGIN_ACTION_RENAME, "remove": msgs.LOGIN_ACTION_REMOVE}
-        keys = {"update": "u", "models": "m", "defaults": "D", "test": "t", "rename": "r", "remove": "d"}
+        keys = {"update": "u", "models": "m", "defaults": "p", "test": "t", "rename": "r", "remove": "d"}
         for index, action in enumerate(self.ACTIONS):
             lines.append([("bad" if action == "remove" else "value", pad(names[action].text(), 24)),
                           ("quiet", keys[action])])
@@ -380,7 +380,7 @@ class ProviderDetail(View):
         if key == "escape":
             self.app.pop()
             return True
-        shortcut = {"u": "update", "m": "models", "D": "defaults", "t": "test", "r": "rename", "d": "remove",
+        shortcut = {"u": "update", "m": "models", "p": "defaults", "t": "test", "r": "rename", "d": "remove",
                     "delete": "remove"}.get(key)
         if key == "enter":
             shortcut = self.ACTIONS[self.cursor]
@@ -957,8 +957,8 @@ def open_models(app: Any, pid: str) -> None:
 
 class ModelChecklist(View):
     """The models to keep for a login: space keeps or drops one, `a` all or
-    none of those shown, `/` filters, `e` edits a model's own defaults, `+`
-    adds an id the server did not list, `t` tests one; Enter saves.
+    none of those shown, `/` filters, `p` edits a model's inference parameters,
+    `+` adds an id the server did not list, `t` tests one; Enter saves.
 
     ``models`` is what the server just listed (None: the cached list as it
     is). For a login with a cached list the kept ones stay kept and the new
@@ -1155,7 +1155,7 @@ class ModelChecklist(View):
         if key == "+":
             self.ask_model_id()
             return True
-        if key == "e" and self.cursor < len(rows):
+        if key == "p" and self.cursor < len(rows):
             self.edit_defaults(rows[self.cursor])
             return True
         if key == "t" and self.cursor < len(rows):

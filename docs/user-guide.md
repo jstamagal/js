@@ -178,6 +178,10 @@ js --logout deepseek       # remove saved login and cached models
 `js auth login --help` lists every flag. `js --login`, `js --logout` and
 `js --models-edit` are `js auth login`, `logout` and `models` under short names.
 
+In `js --login`, open a saved provider and press `p` to set inference
+parameters for the server. For one model, press `m` to open Models, select
+that model and press `p`. Empty values use the server's parameters.
+
 REPL commands:
 
 ```text

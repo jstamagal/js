@@ -275,11 +275,11 @@ def test_models_edit_drops_and_adds_models_without_a_fetch(monkeypatch):
     assert logins.load_model_cache()["box"] == ["alpha", "gamma", "delta"]
 
 
-def test_e_on_a_kept_model_saves_its_defaults(monkeypatch):
+def test_p_on_a_kept_model_saves_its_parameters(monkeypatch):
     logins.save_login(logins.Login("box", provider_base_url="http://box/v1", provider_api_key="k"))
     logins.cache_models("box", ["alpha"])
-    # e opens alpha's defaults; Context Window Size is the first row.
-    drive(monkeypatch, "e" + DRAW + ENTER + DRAW + "32768" + ENTER + DRAW + ESC + DRAW + ESC + DRAW + ESC + DRAW + "q")
+    # p opens alpha's parameters; Context Window Size is the first row.
+    drive(monkeypatch, "p" + DRAW + ENTER + DRAW + "32768" + ENTER + DRAW + ESC + DRAW + ESC + DRAW + ESC + DRAW + "q")
 
     assert cli.main(["--models-edit", "box"]) == 0
     assert logins.load_logins()["box"].model_defaults == {"alpha": {"CONTEXT_SIZE": 32768}}

@@ -118,7 +118,7 @@ Truncated tool calls are dropped and replaced with a notice. See `ERRORS.md` § 
 
 The first of these that answers:
 
-1. **`CONTEXT_SIZE`.** Env `JS_CONTEXT_SIZE`/`JS_CONTEXT_WINDOW`, or a login default.
+1. **`CONTEXT_SIZE`.** Env `JS_CONTEXT_SIZE`/`JS_CONTEXT_WINDOW`, or a parameter on the saved login.
 2. **`CONTEXT_SIZE_PER_MODEL`.** A map keyed `provider/model`, then `model`: `set CONTEXT_SIZE_PER_MODEL {"mybox/qwen3.8-27b": 131072}`.
 3. **A local probe.** For transports `ollama`, `llama.cpp`, provider `vllm`, or any custom base URL, `model_metadata.probe_local_context_window` (`MODEL_CONTEXT_PROBE on`, 3 s cap; only successful answers are cached):
    - llama.cpp: `GET <root>/props?model=<id>`;
@@ -189,7 +189,7 @@ there is no client-side allow-list.
 
 The first of these that answers:
 
-1. **`VISION`** (setting, login default, or env `JS_VISION`): on or off.
+1. **`VISION`** (setting, saved login parameter, or env `JS_VISION`): on or off.
 2. **A refusal this run.** A model whose endpoint refused images (`mark_text_only`, after an image-rejection error) gets none for the rest of the run.
 3. **models.dev input modalities** for the matched row (`accepts_image_input`, keyed by model, not provider).
 4. **Name hints** (`_VISION_NAME_HINTS`):

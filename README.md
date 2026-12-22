@@ -259,8 +259,8 @@ are in, and the mouse wheel scrolls and a click selects.
 
 Providers lists each saved login with a dot (green: a key and kept models;
 gold: no models kept yet; red: no key where one is needed), its model count
-and URL. Enter opens one: its address, masked key, API shape, headers and
-defaults, and Update connection (`u`), Models (`m`), Defaults (`D`), Test
+and URL. Enter shows its address, masked key, API shape, headers and inference
+parameters. Choose Update connection (`u`), Models (`m`), Parameters (`p`), Test
 (`t`, sends `1+1=` and shows the answer), Rename (`r`) and Remove (`d`, asks
 first). `a` (`+ Add provider…`) opens a type-to-filter list of every provider
 js knows, saved logins and those your environment sets up first; `c`
@@ -270,7 +270,7 @@ Either opens a form for the base URL, the API key (it offers a key the
 environment holds, never takes one unasked) and headers (`Name=value, …`);
 Fetch models lists the server's models, then a checklist keeps the ones you
 want: space keeps or drops one, `a` all or none of those shown, `/` filters,
-`e` sets a model's own defaults, `+` adds an id the server did not list, `t`
+`p` sets a model's own parameters, `+` adds an id the server did not list, `t`
 tests one, `r` re-fetches, Enter saves. A server that is down can be saved
 without models. Update is the same form, filled in: Save keeps the models,
 Save and fetch models lists them again.
