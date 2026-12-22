@@ -217,7 +217,7 @@ class UnsavedKey(str):
 def session_key(session_file: Path | None, context: object | None = None) -> Path | UnsavedKey | None:
     """What a meter charges for the session running in ``context``: its file
     when it is saved; for a session that is not saved, the process-wide
-    unsaved bucket on the main turn (what `/cost` and the status bar read),
+    unsaved bucket on the main turn (what `/stats` and the status bar read),
     and a bucket of its own for each `task` worker, so sibling workers do not
     see each other's calls. A worker's parent is still charged through the
     worker's `usage_chain`."""

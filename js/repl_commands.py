@@ -200,7 +200,6 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
 _ROWS: dict[str, Command] = {
     "help": Command(_cmd_help, "help [set|fset NAME | window]", msgs.CMD_HELP),
     "load": Command(_cmd_load, "load <file>", msgs.CMD_LOAD, complete="path"),
-    "source": Command(_cmd_load, "source <file>", msgs.CMD_SOURCE, complete="path"),
     "alias": Command(_cmd_alias, "alias [name [command]]", msgs.CMD_ALIAS),
     **repl_settings_commands.COMMANDS,
     **repl_hook_commands.COMMANDS,
@@ -215,14 +214,12 @@ _ROWS: dict[str, Command] = {
 # /help lists the commands under these headings, each group in alphabetical
 # order; a command in no group is listed under "Other".
 HELP_GROUPS: tuple[tuple[msgs.Message, tuple[str, ...]], ...] = (
-    (msgs.HELP_GROUP_SETTINGS, ("alias", "fset", "help", "load", "on", "save", "set", "show", "source")),
-    (msgs.HELP_GROUP_MODEL, ("apikey", "baseurl", "login", "logout", "model", "models", "pick-model", "provider",
-                             "refresh-model-catalog")),
-    (msgs.HELP_GROUP_CHAT, ("compact", "compact-auto", "copy", "cost", "name", "quit", "reset", "session",
-                            "stats", "turns", "view", "wipe")),
-    (msgs.HELP_GROUP_AGENT, ("agent", "persona", "skill", "skills", "tools")),
+    (msgs.HELP_GROUP_SETTINGS, ("alias", "fset", "help", "load", "on", "save", "set")),
+    (msgs.HELP_GROUP_MODEL, ("model",)),
+    (msgs.HELP_GROUP_CHAT, ("compact", "copy", "name", "new", "quit", "session", "stats", "view")),
+    (msgs.HELP_GROUP_AGENT, ("agent", "skill", "tools")),
     (msgs.HELP_GROUP_JOBS, ("agents", "cancel", "demo", "fold", "jobs", "window")),
-    (msgs.HELP_GROUP_FILES, ("add", "cd", "drop", "exec")),
+    (msgs.HELP_GROUP_FILES, ("cd", "exec", "jail")),
 )
 
 COMMANDS: dict[str, Command] = {verb: _ROWS[verb] for _heading, verbs in HELP_GROUPS for verb in verbs} | _ROWS
@@ -234,6 +231,13 @@ def standalone(line: str) -> Command | None:
     parsed = jsrc_line.split_command(line)
     command = COMMANDS.get(parsed[0]) if parsed is not None else None
     return command if command is not None and command.stands_alone else None
+
+
+def waits_for_turn(command: Command, arg: str, state: ReplState | None) -> bool:
+    """Whether ``command`` with ``arg`` is refused while a turn runs: a
+    `turn_state` command, but for `/compact auto on|off`, which sets a setting."""
+    return (repl_state.repl_assembly(state).guard_turn_state and command.turn_state
+            and not (command is repl_session_commands.COMMANDS["compact"] and repl_session_commands.sets_auto(arg)))
 
 
 def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
@@ -258,13 +262,11 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         handled, error = run_command(expanded, state, cfg, depth + 1, window=window)
         return True, error if handled else msgs.ALIAS_UNKNOWN_COMMAND.said(name=verb, verb=expanded.split()[0])
     if window is not None:
-        if command is repl_session_commands.COMMANDS["compact"]:
+        if command is repl_session_commands.COMMANDS["compact"] and not repl_session_commands.sets_auto(arg):
             return True, repl_session_commands.compact_window(arg, state, window)
-        if command is repl_model_commands.COMMANDS["model"]:
-            return True, repl_window_commands.window_model(arg, state, cfg, window.view)
-        if command is repl_model_commands.COMMANDS["pick-model"]:
-            return True, repl_window_commands.window_model("", state, cfg, window.view, pick=True)
-    if repl_state.repl_assembly(state).guard_turn_state and command.turn_state and (sup := supervisor.get_current()) is not None and sup.turn_active():
+        if command is repl_model_commands.COMMANDS["model"] and not repl_model_commands.names_no_model(arg):
+            return True, repl_window_commands.window_model(arg, state, cfg, window.view, pick=not arg)
+    if waits_for_turn(command, arg, state) and (sup := supervisor.get_current()) is not None and sup.turn_active():
         return True, repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command=f"/{verb}")
     return True, command.run(arg, state, cfg)
 

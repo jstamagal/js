@@ -27,7 +27,7 @@ def payload(sources: config.InvocationSources, options: cli_options.RunOptions, 
     is ``env``. The endpoint variables are popped from ``env``, so they reach
     the child only in the payload. ``live`` goes whole, or with ``keys`` only
     those settings and, under a jail, every JAIL_ one. Under a jail the
-    child enters one of its own at the same DIR with the same `/add` binds;
+    child enters one of its own at the same DIR with the same `/jail add` binds;
     ``share_tmp`` has it adopt this process's instead (`jail.adopt`), the same
     /tmp included."""
     names = [name for key in ENDPOINT_SETTINGS for name in settings.env_names_for(settings.SPEC_BY_KEY[key])]

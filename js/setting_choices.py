@@ -7,10 +7,10 @@ the reasoning ladder. Every on/off setting takes on and off.
 `bound_for_setting(NAME)` and `bound_for_fset(NAME)` give a number's `Bound`.
 
 `set` and `fset` refuse a value that is not a choice (`Choices.refusal`,
-which names the nearest ones) or not inside the bound; `/set NAME`,
-`/fset NAME` and `/show NAME` list them (`listing`), with the current value
-marked; `/help set NAME` and `/help fset NAME` list them too; Tab completes
-them (`Choices.completions`).
+which names the nearest ones) or not inside the bound; `/set NAME` and
+`/fset NAME` list them (`listing`), with the current value marked; `/help set
+NAME` and `/help fset NAME` list them too; Tab completes them
+(`Choices.completions`).
 """
 
 from __future__ import annotations

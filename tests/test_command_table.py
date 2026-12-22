@@ -8,6 +8,7 @@ import os
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from repl_driver import (
     handled_while_a_turn_runs,
     output_of,
@@ -17,7 +18,7 @@ from repl_driver import (
     type_into_js,
 )
 
-from js import cli, paths, repl, repl_commands, setting_layers, settings
+from js import cli, fset, messages as msgs, paths, repl, repl_commands, setting_layers, settings
 from js.config import config_files, from_env
 from js.memory import append_message
 from js.repl_state import Command, ReplAssembly
@@ -36,7 +37,7 @@ def test_assembly_command_is_dispatched_and_completed(tmp_path, monkeypatch):
     cfg = _repl_cfg(tmp_path, monkeypatch)
     append_message(cfg.session_file, {"role": "user", "content": "old"})
     turns = record_turns(monkeypatch)
-    assembly = ReplAssembly(commands={"clear": Command(clear, "clear", cli.msgs.CMD_RESET)})
+    assembly = ReplAssembly(commands={"clear": Command(clear, "clear", cli.msgs.CMD_NEW)})
 
     state = run_async(monkeypatch, cfg, ["/clear", "new"], wait=True, assembly=assembly)
 
@@ -44,7 +45,7 @@ def test_assembly_command_is_dispatched_and_completed(tmp_path, monkeypatch):
     assert [message["content"] for message in turn.messages] == ["new"]
     completer = repl.Repl(cfg, state, repl_state(cfg)[1]).completer
     assert "clear" in [verb.lstrip("/") for verb in completer.candidates("/cle")[0]]
-    assert "reset" not in [verb.lstrip("/") for verb in completer.candidates("/rese")[0]]
+    assert "new" not in [verb.lstrip("/") for verb in completer.candidates("/ne")[0]]
 
 
 def _launch(cwd):
@@ -69,7 +70,7 @@ def test_save_then_restart_brings_back_handlers_and_aliases(monkeypatch, tmp_pat
     _run(monkeypatch, [
         "/on turn_start set COMPACTION_AUTO off",
         "/on ^tool_call set TRANSCRIPT_LOG on",
-        "/alias ca compact-auto $*",
+        "/alias ca compact auto $*",
         "/save",
     ])
 
@@ -80,7 +81,7 @@ def test_save_then_restart_brings_back_handlers_and_aliases(monkeypatch, tmp_pat
     assert [(h.handler, h.suppress) for h in state.events.handlers_for("tool_call")] == [
         ("set TRANSCRIPT_LOG on", True)
     ]
-    assert state.aliases == {"ca": "compact-auto $*"}
+    assert state.aliases == {"ca": "compact auto $*"}
 
 
 def test_save_keeps_the_settings_file_and_writes_only_what_changed(monkeypatch, tmp_path):
@@ -113,13 +114,13 @@ def test_rc_replay_leaves_set_lines_to_the_settings_layer(monkeypatch, tmp_path)
     monkeypatch.chdir(tmp_path)
     jsrc = paths.global_config_file()
     jsrc.parent.mkdir(parents=True, exist_ok=True)
-    jsrc.write_text("set COMPACTION_AUTO off\nalias t turns\n", encoding="utf-8")
+    jsrc.write_text("set COMPACTION_AUTO off\nalias t stats\n", encoding="utf-8")
     monkeypatch.setenv("JS_COMPACTION_AUTO", "on")
 
     _cfg, state, _errors = _launch(tmp_path)
 
     assert settings.get_dotted(state.settings, ("COMPACTION_AUTO",)) is True
-    assert state.aliases == {"t": "turns"}
+    assert state.aliases == {"t": "stats"}
 
 
 def test_jsrc_load_resolves_beside_the_jsrc_and_stays_under_env(monkeypatch, tmp_path):
@@ -127,7 +128,7 @@ def test_jsrc_load_resolves_beside_the_jsrc_and_stays_under_env(monkeypatch, tmp
     jsrc = paths.global_config_file()
     jsrc.parent.mkdir(parents=True, exist_ok=True)
     jsrc.write_text("load extra.irc\n", encoding="utf-8")
-    (jsrc.parent / "extra.irc").write_text("set COMPACTION_AUTO off\nalias t turns\n", encoding="utf-8")
+    (jsrc.parent / "extra.irc").write_text("set COMPACTION_AUTO off\nalias t stats\n", encoding="utf-8")
     monkeypatch.setenv("JS_COMPACTION_AUTO", "on")
     project = tmp_path / "project"
     project.mkdir()
@@ -135,7 +136,7 @@ def test_jsrc_load_resolves_beside_the_jsrc_and_stays_under_env(monkeypatch, tmp
     _cfg, state, errors = _launch(project)
 
     assert errors == []
-    assert state.aliases == {"t": "turns"}
+    assert state.aliases == {"t": "stats"}
     assert settings.get_dotted(state.settings, ("COMPACTION_AUTO",)) is True
 
 
@@ -155,13 +156,13 @@ def test_rc_errors_name_the_line_and_do_not_stop_startup(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     jsrc = paths.global_config_file()
     jsrc.parent.mkdir(parents=True, exist_ok=True)
-    jsrc.write_text("bogus verb\nalias t turns\n", encoding="utf-8")
+    jsrc.write_text("bogus verb\nalias t stats\n", encoding="utf-8")
 
     _cfg, state, errors = _launch(tmp_path)
 
     assert len(errors) == 1
     assert f"{jsrc}:1" in errors[0]
-    assert state.aliases == {"t": "turns"}
+    assert state.aliases == {"t": "stats"}
 
 
 def test_alias_runs_its_body_with_arguments(tmp_path, monkeypatch):
@@ -169,7 +170,7 @@ def test_alias_runs_its_body_with_arguments(tmp_path, monkeypatch):
     turns = record_turns(monkeypatch)
 
     assert type_into_js(monkeypatch, [
-        "/alias ca compact-auto $*",
+        "/alias ca compact auto $*",
         "/alias trace set TRANSCRIPT_LOG",
         "/ca off",
         "/trace off",
@@ -187,7 +188,7 @@ def test_alias_cannot_shadow_a_command_and_can_be_removed(tmp_path, monkeypatch)
     none means there is none."""
     monkeypatch.chdir(tmp_path)
 
-    _run(monkeypatch, ["/alias set turns", "/alias t turns", "/alias -t", "/save"])
+    _run(monkeypatch, ["/alias set stats", "/alias t stats", "/alias -t", "/save"])
 
     jsrc = paths.global_config_file()
     written = jsrc.read_text(encoding="utf-8").splitlines() if jsrc.exists() else []
@@ -221,7 +222,8 @@ def test_unknown_slash_word_is_not_a_command(tmp_path, monkeypatch):
 
 
 def test_skill_with_a_name_is_a_turn_and_bare_skill_is_a_command(tmp_path, monkeypatch):
-    """`/skill <name> [request]` becomes a user message; bare `/skill` lists."""
+    """`/skill <name> [request]` becomes a user message; bare `/skill` opens the
+    skill picker."""
     monkeypatch.chdir(tmp_path)
     turns = record_turns(monkeypatch)
 
@@ -236,8 +238,41 @@ def test_turn_state_commands_come_from_the_table(tmp_path, monkeypatch):
     command = Command(lambda arg, state, cfg: None, "scrub", "test entry", turn_state=True)
     monkeypatch.setitem(repl_commands.COMMANDS, "scrub", command)
 
-    assert handled_while_a_turn_runs(monkeypatch, _repl_cfg(tmp_path, monkeypatch), ["/scrub now", "/turns"]) == [
-        "/turns"]
+    assert handled_while_a_turn_runs(monkeypatch, _repl_cfg(tmp_path, monkeypatch), ["/scrub now", "/stats"]) == [
+        "/stats"]
+
+
+def test_the_table_holds_the_28_commands_in_their_help_groups():
+    assert [(heading, verbs) for heading, verbs in repl_commands.HELP_GROUPS] == [
+        (msgs.HELP_GROUP_SETTINGS, ("alias", "fset", "help", "load", "on", "save", "set")),
+        (msgs.HELP_GROUP_MODEL, ("model",)),
+        (msgs.HELP_GROUP_CHAT, ("compact", "copy", "name", "new", "quit", "session", "stats", "view")),
+        (msgs.HELP_GROUP_AGENT, ("agent", "skill", "tools")),
+        (msgs.HELP_GROUP_JOBS, ("agents", "cancel", "demo", "fold", "jobs", "window")),
+        (msgs.HELP_GROUP_FILES, ("cd", "exec", "jail")),
+    ]
+    grouped = [verb for _heading, verbs in repl_commands.HELP_GROUPS for verb in verbs]
+    assert len(grouped) == 28
+    assert sorted(grouped) == sorted(repl_commands.COMMANDS)
+
+
+@pytest.mark.parametrize("line", [
+    "/persona", "/pick-model", "/models", "/refresh-model-catalog", "/skills", "/compact-auto on", "/turns", "/cost",
+    "/wipe", "/reset", "/add /tmp", "/drop /tmp", "/source x", "/show", "/apikey k", "/baseurl http://x", "/provider x",
+    "/login x", "/logout",
+])
+def test_a_removed_command_is_an_unknown_command(tmp_path, monkeypatch, capsys, line):
+    cfg = _repl_cfg(tmp_path, monkeypatch)
+    turns = record_turns(monkeypatch)
+    printed: list[str] = []
+
+    async def typing(enter):
+        printed.append(await output_of(enter, capsys, line))
+
+    run_async(monkeypatch, cfg, typing)
+
+    assert turns == []
+    assert fset.plain(printed[0]) == msgs.UNKNOWN_SLASH_COMMAND.plain(verb=line.split()[0]) + "\n"
 
 
 def test_registering_the_same_handler_twice_keeps_one(tmp_path, monkeypatch):

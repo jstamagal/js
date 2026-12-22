@@ -1,5 +1,5 @@
-"""The REPL's agent commands: /persona, /tools, /skill and /skills, the
-system prompt, tools and skills a turn carries."""
+"""The REPL's agent commands: /tools and /skill, the tools and skills a turn
+carries."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from . import (
     runtime,
     screen,
     skill_picker,
-    skills,
     snippets,
     supervisor,
     tool_calls,
@@ -37,15 +36,6 @@ from .toolkit.registry import (
     reload_descriptions,
 )
 from .turn_surface import SurfaceJournal
-
-
-def _cmd_persona(arg: str, state: ReplState, cfg: Config) -> str | None:
-    text = state.system
-    shown = 2048
-    print(text[:shown])
-    if len(text) > shown:
-        msgs.say(msgs.PERSONA_TRUNCATED, shown=shown, size=len(text))
-    return None
 
 
 def _print_tool_chain(state: ReplState, cfg: Config) -> None:
@@ -450,31 +440,13 @@ def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> str | None:
     return msgs.TOOLS_UNKNOWN_VERB.said(verb=arg.strip())
 
 
-def _print_skill_catalog(state: ReplState) -> None:
-    """`/skill` alone lists every enabled skill; user-only ones are marked."""
-    catalog = skills.discover_skills(Path.cwd(), disabled=repl_state.disabled_skills(state))
-    if not catalog.skills:
-        msgs.say(msgs.NO_SKILLS)
-        return
-    for skill in catalog.skills:
-        entry = msgs.SKILL_ROW_USER_ONLY if not skill.model_invocable else msgs.SKILL_ROW
-        msgs.say(entry, name=skill.name, source=skill.source, description=skill.description)
-    msgs.say(msgs.SKILL_HINT)
-
-
 def _cmd_skill(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """Bare `/skill` lists the skills. `/skill <name> [request]` typed at the
+    """Bare `/skill` opens the skill picker; Enter there sets SKILLS_DISABLED
+    to the skills left switched off. `/skill <name> [request]` typed at the
     input line never reaches the table: it is a turn (see
     repl_commands.handle_command)."""
     if arg:
         return msgs.SKILL_IS_A_TURN.said(name=arg.split(maxsplit=1)[0])
-    _print_skill_catalog(state)
-    return None
-
-
-def _cmd_skills(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """Open the skill picker. Enter there sets SKILLS_DISABLED to the skills
-    left switched off."""
     current = repl_state.disabled_skills(state)
     try:
         chosen = skill_picker.pick_skills(Path.cwd(), current)
@@ -486,10 +458,8 @@ def _cmd_skills(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 COMMANDS: dict[str, Command] = {
-    "persona": Command(_cmd_persona, "persona", msgs.CMD_PERSONA),
     "tools": Command(_cmd_tools, "tools [verb [NAME...]]",
                      msgs.CMD_TOOLS),
     "skill": Command(_cmd_skill, "skill [name [request]]",
                      msgs.CMD_SKILL),
-    "skills": Command(_cmd_skills, "skills", msgs.CMD_SKILLS),
 }

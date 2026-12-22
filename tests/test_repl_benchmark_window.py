@@ -126,7 +126,7 @@ def test_benchmark_window_keeps_the_original_chat_live(tmp_path, jailed):
                 drawn.wait("offline reply")
 
                 if jailed:
-                    repl.sendline(f"/add {work}:rw")
+                    repl.sendline(f"/jail add {work}:rw")
                     drawn.wait("is visible in the jail")
                 repl.sendline(f"/cd {work}")
                 drawn.wait("Working directory:")

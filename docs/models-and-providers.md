@@ -185,22 +185,21 @@ picker, lets you save arbitrary provider names backed by an API shape
 `cliproxyapi`) plus a base URL, API key and headers; a saved one's Update form
 can change its shape.
 
-Inside the REPL, `/pick-model` opens the model picker for the focused chat.
-Bare `/model` in main also opens it. The picker shows only saved provider logins
-and the cached models from those logins. Use `/login`, `js --login` or
+Inside the REPL, bare `/model` opens the model picker for the focused chat.
+The picker shows only saved provider logins
+and the cached models from those logins. Use `js --login` or
 `js auth login` to add providers, and use the picker `f` binding to refresh the selected saved
 provider's model cache.
 
-For quick one-off REPL changes without saving a provider, these commands still
-work:
+For quick one-off REPL changes without saving a provider, set its parts for
+this session:
 
 ```text
-/provider ollama
-/provider openai
-/baseurl http://127.0.0.1:11434/v1
-/apikey ollama
+/set PROVIDER ollama
+/set BASE_URL http://127.0.0.1:11434/v1
+/set API_KEY ollama
 /model model/id
-/models 50
+/model list 50
 ```
 
 ## Model Roles
@@ -247,8 +246,7 @@ precedence and lock behavior live in [subagents.md](subagents.md).
 REPL:
 
 ```text
-/model                     # show the worker model, or open the picker in main
-/pick-model                # pick for the focused chat
+/model                     # open the picker for the focused chat
 /model model/id            # set the focused chat's model directly
 /window 2 model model/id   # select window 2 and set its model
 /window 2 model            # select window 2 and show its model
@@ -512,7 +510,7 @@ js --refresh-model-catalog
 Inside the REPL:
 
 ```text
-/refresh-model-catalog
+/model refresh
 ```
 
 ## Built-in Provider Support

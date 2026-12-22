@@ -1088,8 +1088,9 @@ _WORKSPACE_MARK = "workspace:"
 
 
 def append_workspace_mark(memory_file: Path, *, root: str | None, cwd: str, binds: list[str]) -> None:
-    """Record where the session works after a /cd, /add or /drop: the -C root
-    it ran under (None without one), its working directory, and the /add binds."""
+    """Record where the session works after a /cd, /jail add or /jail drop: the -C
+    root it ran under (None without one), its working directory, and the
+    /jail add binds."""
     payload = {"root": root, "cwd": cwd, "binds": binds}
     append_mark(memory_file, _WORKSPACE_MARK + json.dumps(payload, separators=(",", ":")))
 

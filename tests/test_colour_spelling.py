@@ -118,7 +118,7 @@ def test_help_fset_finds_either_spelling():
 # ---- Tab completion ----
 
 def _completer(setting_keys=()) -> JsCompleter:
-    return JsCompleter(commands=lambda: {"fset": "fset", "set": "set", "show": "keys"},
+    return JsCompleter(commands=lambda: {"fset": "fset", "set": "set"},
                        setting_keys=setting_keys, fset_names=fset.names())
 
 
@@ -135,7 +135,7 @@ def test_completion_continues_the_spelling_typed():
 def test_setting_completion_continues_the_spelling_typed():
     keys = ("DIFF_COLOR", "MODEL")
     assert _completer(keys).candidates("/set DIFF_COLOU")[0] == ["DIFF_COLOUR"]
-    assert _completer(keys).candidates("/show diff_col")[0] == ["diff_color"]
+    assert _completer(keys).candidates("/set diff_col")[0] == ["diff_color"]
 
 
 # ---- /set, set lines, the environment and --extra ----

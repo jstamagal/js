@@ -57,14 +57,14 @@ last line from a crashed writer is closed with `\n` before the next record.
 
 | `marker` | written when | effect on replay |
 |---|---|---|
-| `session_reset` | `/reset` | **clears** the history |
+| `session_reset` | `--bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
 | `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results) | heals tool pairs, then **keeps the first N** messages |
 | `compaction:{json}` | `/compact`, `js --compact`, auto/in-turn/idle compaction | **replaces** the history (below) |
 | `system:{"system":"…"}` | first saved launch (REPL, `-p`, a subagent) | none; the newest one is the system prompt a resume sends byte for byte |
 | `prompt_seen:<sha256[:16]>` | every saved launch (REPL, `-p`, a subagent) | none; a changed hash adds the `prompt-changed` reminder |
 | `tool_list:{"version":1,"agent_id","specs"}` | the chat's first model call (again only when a surface without `tool_discovery` changes) | none; every later call and launch sends these tool specs byte for byte |
 | `turn_mode:repl` / `turn_mode:-p` | when the turn mode changes | none; adds the `mode-switch` reminder |
-| `workspace:{"root","cwd","binds"}` | `/cd`, `/add`, `/drop` | none; newest one restored on resume |
+| `workspace:{"root","cwd","binds"}` | `/cd`, `/jail add`, `/jail drop` | none; newest one restored on resume |
 | `tool_surface:{…}` | a lazy tool registry's surface changed | none; restored on resume |
 | `session_start` | REPL launch | none |
 | `turn_interrupted` | ^C after the turn made progress (work kept) | none |
@@ -187,12 +187,11 @@ twice); js repairs those epochs (`memory._Reappends`).
 | `-p`, subagent, swarm turn (`Conversation`) | same |
 | ^C after progress | the turn's messages + `turn_interrupted` |
 | ^C before progress / failed unstarted turn | `rollback_to:<user msg index>` + `turn_aborted` or `error: …` |
-| `/reset` | `session_reset` |
-| `/wipe` | nothing in this chat; a new chat directory is claimed |
+| `/new` | nothing in this chat; a new chat directory is claimed |
 | compaction | pending messages, then the `compaction:` mark |
 | microcompact clearing | `rollback_to:k` + every message from the first cleared one on, appended again |
 | `/name`, `/model` | `title`, `model_switch` |
-| `/cd`, `/add`, `/drop` | `workspace:` mark |
+| `/cd`, `/jail add`, `/jail drop` | `workspace:` mark |
 | branch (picker `b` → Enter) | a **new** chat: the parent's lines up to that message verbatim (minus start/title/usage), images and `$JS_CHAT` files linked, a new start record with `branched_from` |
 
 ## `session.txt`

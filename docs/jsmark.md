@@ -124,14 +124,14 @@ the three, and the scorecard shows the three beside it.
 | Steering | a line typed while a turn runs, queued and delivered |
 | Interrupt | Esc and Ctrl-C on a running turn, a running tool, a streaming answer |
 | Help | /help on its own and on every command, setting and fset entry |
-| Settings | /set, /show, /save: showing one, setting, clearing, wildcard listing |
+| Settings | /set, /save: showing one, setting, clearing, wildcard listing |
 | Fset and themes | /fset on every kind of entry, switching THEME and CODE_STYLE |
-| Session commands | /session, /name, /reset, /wipe, /turns, /cost, /stats, /copy, /view |
+| Session commands | /session, /name, /new, /stats, /copy, /view |
 | Compaction | /compact in each form, and automatic compaction arriving |
-| Model commands | /model, /models, /provider, /baseurl, /apikey, /login, /logout |
-| Agent commands | /agent, /persona, /tools, /skill, /skills |
+| Model commands | /model, /model list, /model refresh |
+| Agent commands | /agent, /agent prompt, /tools, /skill |
 | Job commands | /jobs, /cancel |
-| Shell commands | /cd, /add, /drop, /exec, /alias, /on |
+| Shell commands | /cd, /jail add, /jail drop, /exec, /alias, /on |
 | Demo | /demo opened on each group, redrawn by a setting change, closed |
 | Window open and close | new, kill, kill_others, kill_finished, reopen |
 | Window switching | next, previous, back, goto, by number and by name |
@@ -460,8 +460,7 @@ each test's cases pooled over the runs.
   each group separately or a redraw after a setting change.
 - Tab completion of agent, model, session and skill names, and of `/window`
   ops: no command declares that completion (`Command.complete`), so there is
-  nothing to time. Tab on `/provider` and `/login` completes provider and
-  login names, and those are cases.
+  nothing to time.
 - `/help` on every command: `/help VERB` prints the whole command list (help
   handles `set NAME`, `fset NAME` and `window` separately), so the cases for
   ordinary verbs check that the list shows the verb.
@@ -472,8 +471,6 @@ each test's cases pooled over the runs.
   providers. The bench home has none, and a login made for the case becomes
   the session's provider, so the picker is opened and closed but not moved
   through.
-- Model names in "Completion: names": `/provider` and `/login` complete
-  provider and login names; there is no model-name completion.
 - browse's fixed settle window (`_BROWSE_SETTLE_SECONDS`, 5 s, a constant) is
   set to 0 in the child, because timed as written every browse case would
   measure that sleep.

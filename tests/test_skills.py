@@ -313,7 +313,7 @@ def test_user_invocation_ignores_other_lines_and_rejects_unknown_names(tmp_path)
     catalog = _catalog(tmp_path / "project", tmp_path / "package", tmp_path / "global")
 
     assert expand_user_invocation(catalog, "hello /skill x") is None
-    assert expand_user_invocation(catalog, "/skills") is None
+    assert expand_user_invocation(catalog, "/skillful x") is None
     with pytest.raises(SkillInvocationError):
         expand_user_invocation(catalog, "/skill nosuch")
     with pytest.raises(SkillInvocationError):

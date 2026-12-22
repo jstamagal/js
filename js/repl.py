@@ -52,7 +52,6 @@ from . import (
     jsrc_line,
     keys as keys_mod,
     login_defaults,
-    logins,
     memory as M,
     messages as msgs,
     migrate_config,
@@ -66,7 +65,6 @@ from . import (
     persona as P,
     prompt_commands,
     prompt_history,
-    providers,
     repl_agent_commands,
     repl_benchmark,
     repl_commands,
@@ -563,7 +561,7 @@ def _reload_changed_settings(state: ReplState, cfg: Config) -> bool:
     watcher); False when it did not look. It runs on the event loop, so it
     never waits for LIVE_STATE_LOCK: a command holds that lock on its
     executor thread while it waits for the loop (a picker: /session,
-    /skills, /pick-model), and waiting for it here would stop the loop for
+    /skill, /model), and waiting for it here would stop the loop for
     good. A held lock is left for the next poll."""
     watch = state.settings_watch
     if watch is None or not repl_state.LIVE_STATE_LOCK.acquire(blocking=False):
@@ -923,14 +921,14 @@ def _echoes(line: str, state: ReplState) -> bool:
 
 
 def _is_turn_state_command(line: str, state: ReplState | None = None) -> bool:
-    """Commands that clear/rotate/compact the live message list. Running one while
+    """Commands that rotate or compact the live message list. Running one while
     a turn appends to state.messages races the single-writer discipline the turn
     queue enforces (empty the list mid-turn -> IndexError, dropped output, spurious
     rollback marks) — refuse until the active turn ends."""
     parsed = jsrc_line.split_command(line) if line.startswith("/") else None
     table = repl_commands.commands(state)
-    return (repl_state.repl_assembly(state).guard_turn_state and parsed is not None
-            and parsed[0] in table and table[parsed[0]].turn_state)
+    return (parsed is not None and parsed[0] in table
+            and repl_commands.waits_for_turn(table[parsed[0]], parsed[1], state))
 
 
 def _drain_queue(queue: asyncio.Queue) -> int:
@@ -1135,7 +1133,6 @@ class Repl:
             commands=lambda: _command_completions(self.state),
             setting_keys=[spec.key for spec in settings.REGISTRY],
             fset_names=fset.names(),
-            names=lambda: sorted(set(providers.known_provider_ids()) | set(logins.load_logins())),
             spell=replcomplete.hunspell_suggest,
             bare_words=repl_state.QUIT_WORDS,
         )
@@ -1315,6 +1312,7 @@ class Repl:
                 parsed = jsrc_line.split_command(line) if line.startswith("/") else None
                 if (parsed is not None
                         and repl_commands.commands(state).get(parsed[0]) is repl_session_commands.COMMANDS["compact"]
+                        and not repl_session_commands.sets_auto(parsed[1])
                         and not repl_commands.is_skill_invocation(line, state)):
                     with screen.writing(shown.scrollback):
                         if error := repl_session_commands.compact_window(parsed[1], state, shown):

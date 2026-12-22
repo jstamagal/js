@@ -1,6 +1,5 @@
-"""The REPL's settings commands: /set, /fset, /show, /save and
-/compact-auto, the effective /set view, and live state following a changed
-setting (`apply_settings_result`)."""
+"""The REPL's settings commands: /set, /fset and /save, the effective /set
+view, and live state following a changed setting (`apply_settings_result`)."""
 
 from __future__ import annotations
 
@@ -386,10 +385,6 @@ def _cmd_fset(arg: str, state: ReplState, cfg: Config) -> str | None:
     return _replayed(result) if state.rc_replay else apply_settings_result(result, state, cfg)
 
 
-def _cmd_show(arg: str, state: ReplState, cfg: Config) -> str | None:
-    return _show_settings(state, cfg, arg.split()[0] if arg else None)
-
-
 def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Write what the operator changed this session into the settings file
     of the layer `/save` writes (`paths.save_layer`), editing it in place:
@@ -465,18 +460,9 @@ def _save_server(cfg: Config, state: ReplState) -> str | None:
     return None
 
 
-def _cmd_compact_auto(arg: str, state: ReplState, cfg: Config) -> str | None:
-    value = arg.strip().lower()
-    if value not in ("on", "off"):
-        return msgs.USAGE.said(usage="/compact-auto on|off")
-    return apply_settings_result(setcmd.apply_set(state.settings, "COMPACTION_AUTO", value), state, cfg)
-
-
 COMMANDS: dict[str, Command] = {
     "set": Command(cmd_set, "set [NAME [value] | -NAME]", msgs.CMD_SET,
                    complete="set"),
     "fset": Command(_cmd_fset, "fset [NAME [value] | -NAME]", msgs.CMD_FSET, complete="fset"),
-    "show": Command(_cmd_show, "show [NAME | group | pattern]", msgs.CMD_SHOW, complete="keys"),
     "save": Command(_cmd_save, "save [server]", msgs.CMD_SAVE),
-    "compact-auto": Command(_cmd_compact_auto, "compact-auto on|off", msgs.CMD_COMPACT_AUTO),
 }

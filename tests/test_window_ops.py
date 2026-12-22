@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from repl_driver import run_async
 from test_subagent_windows import _settle, _text, _until, _worker
 
-from js import cli, fset, messages as msgs, repl_window_commands, screen, screen_scrollback
+from js import cli, fset, messages as msgs, screen, screen_scrollback
 from js.config import from_env
 from js.toolkit import ToolContext, subagents
 
@@ -109,12 +110,22 @@ def test_window_max_caps_the_windows_open():
         fset.bind_settings(None)
 
 
-def test_op_prefixes_name_one_op_or_the_op_every_match_starts_with():
-    assert repl_window_commands.match_op("k")[0] == "kill"
-    assert repl_window_commands.match_op("kill_o")[0] == "kill_others"
-    assert repl_window_commands.match_op("prev")[0] == "previous"
-    assert repl_window_commands.match_op("ne")[0] is None
-    assert repl_window_commands.match_op("ne")[1] == ["new", "next"]
+@pytest.mark.parametrize("line, word", [("k", "k"), ("h", "h"), ("kill_o", "kill_o"), ("prev", "prev"),
+                                        ("help reop", "reop")])
+def test_an_op_is_its_whole_word(monkeypatch, tmp_path, line, word):
+    monkeypatch.chdir(tmp_path)
+
+    async def script(on_line):
+        windows = subagents.window_opener.get().__self__.windows
+        await on_line("/window new")
+        await on_line(f"/window {line}")
+        await _settle()
+        assert windows.numbers() == [1, 2]
+        assert msgs.WINDOW_UNKNOWN_OP.text(op=word) in _text(windows.view().scrollback)
+        await on_line("/window KILL")
+        assert windows.numbers() == [1]
+
+    run_async(monkeypatch, from_env(), script)
 
 
 def _repl(monkeypatch, tmp_path, script, child):

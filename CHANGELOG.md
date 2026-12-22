@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The REPL has 28 slash commands instead of 45, and an old name is an unknown command.** `/persona` is `/agent prompt`; `/pick-model` is bare `/model`, in every window; `/models [N]` is `/model list [N]`; `/refresh-model-catalog` is `/model refresh`; `/skills` is bare `/skill`; `/compact-auto on|off` is `/compact auto on|off`; `/turns` and `/cost` are in `/stats`; `/wipe` and `/reset` are `/new`; `/add` and `/drop` are `/jail add` and `/jail drop`; `/source` is `/load`; `/show` is `/set`. `/apikey`, `/baseurl`, `/provider`, `/login` and `/logout` are gone: use `js auth` or `js --login`. `/window` ops are whole words (`k` is no longer kill).
+
 - **Saved logins can link to API keys.** Enter `file:PATH:VAR` or `file:PATH` in `js --login` or with `--api-key` to read the key from the file each time js loads logins.
 
 - **`js auth login` takes the login name in place of `--name`.** Use `--provider ID` for a known provider, `--api SHAPE` for your own server and `--offline` instead of `--no-fetch`. `--strict` is gone: a failed model listing or `--test` still saves the login and exits 1.

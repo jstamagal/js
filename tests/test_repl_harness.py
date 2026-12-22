@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from js import (
     cli,
     events,
     logins,
+    messages as msgs,
     model_client,
     model_metadata,
     paths,
@@ -68,19 +70,7 @@ def _route(turn) -> tuple:
     return turn.cfg.provider_id, turn.cfg.provider_base_url, turn.cfg.provider_api_key
 
 
-def test_reset_command_is_durable_for_later_session_load(tmp_path, monkeypatch):
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    append_message(cfg.session_file, {"role": "user", "content": "old"})
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/reset", "new"], wait=True)
-
-    [turn] = turns
-    assert [message["content"] for message in turn.messages] == ["new"]
-    assert load_messages(cfg.session_file) == turn.messages
-
-
-def test_refresh_model_catalog_command_forces_refresh(tmp_path, monkeypatch, capsys):
+def test_model_refresh_forces_a_catalog_refresh(tmp_path, monkeypatch, capsys):
     cfg = repl_cfg(tmp_path, monkeypatch)
     seen: list[str] = []
 
@@ -92,22 +82,29 @@ def test_refresh_model_catalog_command_forces_refresh(tmp_path, monkeypatch, cap
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", refresh_stub)
     turns = record_turns(monkeypatch)
 
-    run_async(monkeypatch, cfg, ["/refresh-model-catalog"])
+    run_async(monkeypatch, cfg, ["/model refresh"])
 
     assert turns == []
     assert seen == ["forced"]
+
+    capsys.readouterr()
+    run_async(monkeypatch, cfg, ["/model refresh now"])
+
+    assert turns == []
+    assert seen == ["forced"]
+    assert msgs.USAGE.text(usage="/model refresh") in capsys.readouterr().out
 
 
 def _other_sessions(cfg) -> list:
     return sorted(path for path in cfg.session_file.parent.parent.glob("*/session.jsonl") if path != cfg.session_file)
 
 
-def test_wipe_leaves_the_chat_and_continues_in_a_new_one(tmp_path, monkeypatch):
+def test_new_leaves_the_chat_and_continues_in_a_new_one(tmp_path, monkeypatch):
     cfg = repl_cfg(tmp_path, monkeypatch)
     append_message(cfg.session_file, {"role": "user", "content": "old"})
     turns = record_turns(monkeypatch)
 
-    state = run_async(monkeypatch, cfg, ["/wipe", "new"])
+    state = run_async(monkeypatch, cfg, ["/new", "new"])
 
     # The REPL ends to start again in the new chat; nothing ran here after it.
     assert turns == []
@@ -115,6 +112,7 @@ def test_wipe_leaves_the_chat_and_continues_in_a_new_one(tmp_path, monkeypatch):
     [fresh] = _other_sessions(cfg)
     assert state.switch_session.path == fresh
     assert load_messages(fresh) == []
+
 
 def test_unknown_commands_that_share_prefixes_are_refused_not_swallowed(tmp_path, monkeypatch):
     cfg = repl_cfg(tmp_path, monkeypatch)
@@ -642,20 +640,8 @@ def test_repl_turn_end_hook_partial_load_sampling_change_updates_next_turn(monke
     assert temperatures == [0.2]
 
 
-def test_provider_commands_mutate_runtime_state(tmp_path, monkeypatch, capsys):
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, [
-        "/provider openai", "/baseurl http://localhost:11434/v1", "/apikey ollama", "hello",
-    ], wait=True)
-
-    [turn] = turns
-    assert _route(turn) == ("openai", "http://localhost:11434/v1", "ollama")
-
-
-def test_first_class_provider_shortcuts_use_defaults(tmp_path, capsys, monkeypatch):
-    # /provider <name> must resolve provider DEFAULTS — isolate from the operator's
+def test_set_provider_uses_the_providers_defaults(tmp_path, capsys, monkeypatch):
+    # /set PROVIDER <name> must resolve provider DEFAULTS — isolate from the operator's
     # real saved logins + provider env overrides, or a saved ollama login (e.g. a
     # URL on the LAN) leaks in and the test snaps on the real box.
     for var in (
@@ -670,7 +656,7 @@ def test_first_class_provider_shortcuts_use_defaults(tmp_path, capsys, monkeypat
     turns = record_turns(monkeypatch)
 
     run_async(monkeypatch, cfg, [
-        "/provider ollama", "one", "/provider llama.cpp", "two", "/provider mimo-token-plan", "three",
+        "/set PROVIDER ollama", "one", "/set PROVIDER llama.cpp", "two", "/set PROVIDER mimo-token-plan", "three",
     ], wait=True)
 
     ollama, llama_cpp, mimo = turns
@@ -683,48 +669,14 @@ def test_first_class_provider_shortcuts_use_defaults(tmp_path, capsys, monkeypat
     assert "mimo-token-plan" in out
 
 
-def test_login_loads_saved_provider_bundle(tmp_path, monkeypatch):
-    from js import logins
-
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    logins.set_config_dir(tmp_path / "login-store")
-    logins.save_login(
-        logins.Login(
-            provider_id="openai",
-            sdk_provider_id="openai",
-            provider_base_url="http://localhost:11434/v1",
-            provider_api_key="ollama",
-        )
-    )
-    turns = record_turns(monkeypatch)
-
-    try:
-        run_async(monkeypatch, cfg, ["/login openai", "hello"], wait=True)
-    finally:
-        logins.set_config_dir(None)
-
-    [turn] = turns
-    assert _route(turn) == ("openai", "http://localhost:11434/v1", "ollama")
-
-
-def test_logout_clears_provider_state(tmp_path, monkeypatch, capsys):
-    cfg = repl_cfg(tmp_path, monkeypatch, provider_id="openai",
-                   provider_base_url="http://localhost:11434/v1", provider_api_key="ollama")
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/logout", "hello"], wait=True)
-
-    [turn] = turns
-    assert _route(turn) == (None, None, None)
-
-
-def test_models_command_lists_provider_models(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("line, listed", [("/model list 3", 3), ("/model list", 50)])
+def test_model_list_lists_the_providers_models(monkeypatch, tmp_path, capsys, line, listed):
     cfg = repl_cfg(tmp_path, monkeypatch, provider_id="openai",
                    provider_base_url="http://localhost:11434/v1", provider_api_key="ollama")
     turns = record_turns(monkeypatch)
 
     async def fake_list_models():
-        return ["model-a", "model-b", "model-c"]
+        return [f"model-{n:02d}" for n in range(1, 61)]
 
     class FakeProvider:
         async def list_models(self):
@@ -732,34 +684,23 @@ def test_models_command_lists_provider_models(monkeypatch, tmp_path, capsys):
 
     monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: FakeProvider())
 
-    run_async(monkeypatch, cfg, ["/models 2"])
+    run_async(monkeypatch, cfg, [line])
 
     assert turns == []
     out = capsys.readouterr().out
-    assert "model-a" in out
-    assert "model-b" in out
-    assert "model-c" not in out
+    assert re.findall(r"model-\d\d", out) == [f"model-{n:02d}" for n in range(1, listed + 1)]
+    assert msgs.MORE_ROWS.text(count=60 - listed) in out
 
 
-def test_models_command_refuses_without_provider(tmp_path, monkeypatch, capsys):
+def test_model_list_refuses_without_a_provider(tmp_path, monkeypatch, capsys):
     cfg = repl_cfg(tmp_path, monkeypatch)
     monkeypatch.setattr(logins, "models_for_provider", lambda *a: pytest.fail("listed models without a provider"))
     turns = record_turns(monkeypatch)
 
-    run_async(monkeypatch, cfg, ["/models"])
+    run_async(monkeypatch, cfg, ["/model list"])
 
     assert turns == []
-    assert capsys.readouterr().out
-
-
-def test_provider_command_shows_current_value_when_bare(tmp_path, monkeypatch, capsys):
-    cfg = repl_cfg(tmp_path, monkeypatch, provider_id="openai")
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/provider"])
-
-    assert turns == []
-    assert "openai" in capsys.readouterr().out
+    assert msgs.NO_PROVIDER.text() in capsys.readouterr().out
 
 
 def test_model_command_opens_picker_and_updates_state(monkeypatch, tmp_path, capsys):
@@ -909,7 +850,7 @@ def test_model_command_unlogged_vendor_prefix_stays_bare_without_pinned_endpoint
     assert turn.cfg.model == "anthropic/claude-sonnet-4"
 
 
-def test_provider_command_uses_saved_login(tmp_path, monkeypatch):
+def test_set_provider_uses_the_saved_login(tmp_path, monkeypatch):
     from js import logins
 
     cfg = repl_cfg(tmp_path, monkeypatch)
@@ -924,7 +865,7 @@ def test_provider_command_uses_saved_login(tmp_path, monkeypatch):
     )
     turns = record_turns(monkeypatch)
     try:
-        run_async(monkeypatch, cfg, ["/provider my-proxy", "hello"], wait=True)
+        run_async(monkeypatch, cfg, ["/set PROVIDER my-proxy", "hello"], wait=True)
     finally:
         logins.set_config_dir(None)
 
@@ -932,7 +873,7 @@ def test_provider_command_uses_saved_login(tmp_path, monkeypatch):
     assert _route(turn) == ("my-proxy", "http://proxy.test/v1", "sk-proxy")
 
 
-def test_picker_open_preserves_explicit_logout_over_config(monkeypatch, tmp_path):
+def test_picker_opens_on_the_cleared_provider_not_the_configs(monkeypatch, tmp_path):
     cfg = repl_cfg(tmp_path, monkeypatch, provider_id="openai", provider_base_url="http://cfg.test/v1",
                    provider_api_key="cfg-key")
     captured = {}
@@ -943,7 +884,7 @@ def test_picker_open_preserves_explicit_logout_over_config(monkeypatch, tmp_path
 
     monkeypatch.setattr(picker, "pick_model", fake_pick_model)
 
-    run_async(monkeypatch, cfg, ["/logout", "/model"])
+    run_async(monkeypatch, cfg, ["/set PROVIDER openai", "/set -PROVIDER", "/model"])
 
     assert captured["provider_id"] is None
     assert captured["provider_base_url"] is None
@@ -1045,15 +986,3 @@ def test_repl_skill_command_sends_user_only_skill_and_rejects_unknown(monkeypatc
     assert len(turns) == 1
     assert "user-only body" in str(turns[0])
     assert "check the plan" in str(turns[0])
-
-
-def test_bare_skill_command_lists_builtin_skills_without_a_turn(tmp_path, monkeypatch, capsys):
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/skill"])
-
-    out = capsys.readouterr().out
-    assert turns == []
-    for name in ("js-tools", "js-runtime-loop", "js-repl-screen"):
-        assert name in out

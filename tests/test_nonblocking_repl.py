@@ -150,9 +150,9 @@ def test_turn_state_commands_are_refused_while_a_turn_runs(monkeypatch, tmp_path
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
-    refused = ["/reset", "/wipe", "/compact", "/compact up to here"]
+    refused = ["/new", "/compact", "/compact up to here", "/compact automatic naming"]
     # non-mutating / unrelated commands stay live
-    live = ["/compact-auto on", "/turns", "/model gpt", "hello there"]
+    live = ["/compact auto on", "/stats", "/jail add /tmp", "/model gpt", "hello there"]
 
     assert handled_while_a_turn_runs(monkeypatch, from_env(), refused + live) == live
 

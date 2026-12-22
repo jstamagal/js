@@ -159,7 +159,7 @@ or `BASE_URL`. OpenRouter also accepts `-m openrouter/<model>` with
 `OPENROUTER_API_KEY` set. A provider's own env vars
 (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`, ...) fill its key and
 base URL when nothing else sets them. Tune any setting live with
-`/set <key> <value>` (and list them with `/show`). Files of commands run
+`/set <key> <value>` (and list them with bare `/set`). Files of commands run
 with `/load <file>`; any REPL command works there without the `/`, including
 typed event hooks (`on <event> <handler>`) and aliases (`alias <name>
 <command>`). `/save` writes what you changed this session into

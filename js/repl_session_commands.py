@@ -1,5 +1,5 @@
-"""The REPL's session and conversation commands: /reset, /wipe, /turns,
-/cost, /stats, /copy, /view, /session, /name, /compact and /quit."""
+"""The REPL's session and conversation commands: /new, /stats, /copy, /view,
+/session, /name, /compact and /quit."""
 
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from . import (
     compaction,
     exline,
     jail,
+    jsrc_line,
     memory as M,
     messages as msgs,
     paths,
+    repl_settings_commands,
     repl_state,
     resume_view,
     runtime,
@@ -25,10 +27,10 @@ from . import (
     session_picker,
     session_store,
     session_summary,
+    setcmd,
     settings,
     snippets,
     stream_transport,
-    turn_surface,
     usage as usage_mod,
     usage_display,
 )
@@ -89,16 +91,6 @@ def _cmd_session(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _cmd_reset(arg: str, state: ReplState, cfg: Config) -> str | None:
-    state.messages.clear()
-    task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
-    compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
-    M.append_mark(cfg.session_file, "session_reset")
-    turn_surface.forget_unsaved()
-    msgs.say(msgs.RESET_DONE)
-    return None
-
-
 def _cost_text(tally: usage_mod.Tally) -> str:
     if not tally.priced:
         return msgs.COST_UNPRICED.said()
@@ -108,11 +100,12 @@ def _cost_text(tally: usage_mod.Tally) -> str:
     return dollars
 
 
-def _cmd_cost(arg: str, state: ReplState | None, cfg: Config) -> str | None:
+def _print_cost(cfg: Config) -> None:
+    """The whole chat's calls, tokens and cost, in total and by model."""
     live = usage_mod.totals(cfg.session_file)
     if live.calls == 0:
         msgs.say(msgs.COST_NONE)
-        return None
+        return
     msgs.say(msgs.COST_TOTAL, calls=msgs.plural(live.calls, "call"), cost=_cost_text(live))
     msgs.say(msgs.COST_TOKENS, input=f"{live.input_tokens:,}", cache_read=f"{live.cache_read_tokens:,}",
              cache_write=f"{live.cache_write_tokens:,}", output=f"{live.output_tokens:,}",
@@ -120,15 +113,21 @@ def _cmd_cost(arg: str, state: ReplState | None, cfg: Config) -> str | None:
     for model, tally in live.by_model.items():
         msgs.say(msgs.COST_MODEL, model=model, calls=msgs.plural(tally.calls, "call"),
                  tokens=f"{tally.input_tokens + tally.output_tokens:,}", cost=_cost_text(tally))
-    return None
 
 
-def _cmd_stats(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """The box the REPL prints when it ends, for this run so far."""
+def _cmd_stats(arg: str, state: ReplState | None, cfg: Config) -> str | None:
+    """The box the REPL prints when it ends, for this run so far, then the
+    whole chat's cost and the messages in context. Outside the REPL, the cost
+    alone: the box and the messages are the REPL's."""
+    if state is None:
+        _print_cost(cfg)
+        return None
     from . import repl  # repl loads this module's table
 
     session_summary.print_box(cfg.session_file, state.started,
                               resume=repl.resume_command(cfg, state, explicit_endpoint=state.explicit_endpoint))
+    _print_cost(cfg)
+    msgs.say(msgs.TURNS_COUNT, messages=msgs.plural(len(state.messages), "message"))
     return None
 
 
@@ -209,7 +208,7 @@ def _cmd_view(arg: str, state: ReplState | None, cfg: Config) -> str | None:
     return None
 
 
-def _cmd_wipe(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Start over in a new chat: the one this was is left as it is, whole,
     and js starts again in a new chat of its kind in the same project."""
     state.messages = []
@@ -252,10 +251,25 @@ def _compact_options(arg: str, state: ReplState) -> tuple[str | None, str, bool]
     return model, "" if forced else focus, forced
 
 
+def sets_auto(arg: str) -> bool:
+    """Whether /compact's ``arg`` is `auto` and what follows it: a setting,
+    not a compaction, so it runs in any window and while a turn runs."""
+    return jsrc_line.first_word(arg)[0] == "auto"
+
+
+def _compact_auto(value: str, state: ReplState, cfg: Config) -> str | None:
+    """`/compact auto on|off` sets COMPACTION_AUTO."""
+    value = value.lower()
+    if value not in ("on", "off"):
+        return msgs.USAGE.said(usage="/compact auto on|off")
+    return repl_settings_commands.apply_settings_result(
+        setcmd.apply_set(state.settings, "COMPACTION_AUTO", value), state, cfg)
+
+
 def compact_window(arg: str, state: ReplState, window) -> str | None:
     options = _compact_options(arg, state)
     if options is None:
-        return msgs.USAGE.said(usage="/compact [-m model] [focus]")
+        return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
     if not isinstance(window, SubagentWindow):
         return msgs.WINDOW_COMPACT_NO_CHAT.said()
     busy = repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/compact")
@@ -263,9 +277,11 @@ def compact_window(arg: str, state: ReplState, window) -> str | None:
 
 
 def _cmd_compact(arg: str, state: ReplState, cfg: Config) -> str | None:
+    if sets_auto(arg):
+        return _compact_auto(jsrc_line.first_word(arg)[1], state, cfg)
     options = _compact_options(arg, state)
     if options is None:
-        return msgs.USAGE.said(usage="/compact [-m model] [focus]")
+        return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
     model, focus, forced = options
     try:
         compact_cfg = state.config_for_turn(cfg)
@@ -321,17 +337,13 @@ def _cmd_quit(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 COMMANDS: dict[str, Command] = {
-    "reset": Command(_cmd_reset, "reset", msgs.CMD_RESET, turn_state=True),
-    "wipe": Command(_cmd_wipe, "wipe", msgs.CMD_WIPE, turn_state=True),
-    "turns": Command(lambda arg, state, cfg: msgs.say(msgs.TURNS_COUNT, messages=msgs.plural(len(state.messages), "message")),
-                     "turns", msgs.CMD_TURNS),
-    "cost": Command(_cmd_cost, "cost", msgs.CMD_COST, stands_alone=True),
-    "stats": Command(_cmd_stats, "stats", msgs.CMD_STATS),
+    "new": Command(_cmd_new, "new", msgs.CMD_NEW, turn_state=True),
+    "stats": Command(_cmd_stats, "stats", msgs.CMD_STATS, stands_alone=True),
     "copy": Command(_cmd_copy, "copy [N]", msgs.CMD_COPY),
     "view": Command(_cmd_view, "view [N]", msgs.CMD_VIEW),
     "session": Command(_cmd_session, "session [query]", msgs.CMD_SESSION, turn_state=True),
     "name": Command(_cmd_name, "name [title]", msgs.CMD_NAME, stands_alone=True),
-    "compact": Command(_cmd_compact, "compact [-m model] [focus]", msgs.CMD_COMPACT,
+    "compact": Command(_cmd_compact, "compact [-m model] [focus] | auto on|off", msgs.CMD_COMPACT,
                        turn_state=True),
     "quit": Command(_cmd_quit, "quit [note]", msgs.CMD_QUIT),
 }

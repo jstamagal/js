@@ -6,7 +6,7 @@ from js import memory, session_store
 
 
 @pytest.mark.parametrize("subagent", [False, True])
-def test_wipe_leaves_the_chat_whole_and_continues_in_a_new_one(monkeypatch, tmp_path, subagent):
+def test_new_leaves_the_chat_whole_and_continues_in_a_new_one(monkeypatch, tmp_path, subagent):
     session = session_store.claim(tmp_path / "sessions" / "-proj", "repl")
     old_messages = [{"role": "user", "content": "old turn"}]
     memory.persist_messages(session, old_messages)
@@ -19,7 +19,7 @@ def test_wipe_leaves_the_chat_whole_and_continues_in_a_new_one(monkeypatch, tmp_
     cfg.prompts_dir.mkdir()
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
 
-    state = run_async(monkeypatch, cfg, ["/wipe"])
+    state = run_async(monkeypatch, cfg, ["/new"])
 
     assert state.messages == []
     # Nothing of the old chat moved or was cut: every file is where it was,

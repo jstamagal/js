@@ -97,7 +97,7 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
   were removed on 2026-11-16 (commit 74d43ddd). Plain `xai` with `XAI_API_KEY` remains.
 - **`js rotate` does not rotate keys.** It archives old chats and logs into
   `var/archive/`. To change a key: `js auth login <id> --api-key-env VAR --offline`.
-- REPL `/logout` clears only this session's provider, URL and key. Deleting a saved login takes `js auth logout <id>`.
+- The REPL has no login or logout command. Deleting a saved login takes `js auth logout <id>`.
 
 ## Listing
 

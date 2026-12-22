@@ -166,9 +166,8 @@ alias gs exec git status
 ## /set, /save, /load (REPL)
 
 - `/set` · `/set KEY` · `/set GROUP` · `/set GLOB` (any of `* ? [`) ·
-  `/set KEY VALUE` · `/set MAP.subkey VALUE` · `/set -KEY`. `/show [KEY]` is
-  the same view. Tab completes keys and, for a setting with a known set of
-  values, those values; `/set KEY`, `/show KEY`, `/fset NAME` and
+  `/set KEY VALUE` · `/set MAP.subkey VALUE` · `/set -KEY`. Tab completes keys and, for a setting with a known set of
+  values, those values; `/set KEY`, `/fset NAME` and
   `/help set|fset NAME` list the choices, numbers their bounds, and a refused
   value names the nearest choices (`js/setting_choices.py`). Unknown key → `Unknown setting: KEY`. There is no
   `/unset`.
@@ -194,7 +193,7 @@ alias gs exec git status
   creating a settings.json and an empty jsrc).
 - `/save server` stores the session's model settings into the saved login's
   `model_defaults[model]` instead.
-- `/load FILE` (alias `/source`) runs a file's lines through the command
+- `/load FILE` runs a file's lines through the command
   table; the first error stops it.
 
 ## Presets
@@ -318,8 +317,7 @@ Events (case-insensitive, `-` = `_`): `input`, `prompt`, `stream`,
   `exec: CMD exited N` line, nothing queued, the tool call still runs.
 
 Outside the REPL (`-p`, pipe, `--commit`, swarm agents) only `on` lines
-whose command stands alone are registered: `exec`, `cost`, `name`,
-`refresh-model-catalog`; output goes to stderr and queued reminders are
+whose command stands alone are registered: `exec`, `name` and `stats`; output goes to stderr and queued reminders are
 dropped. Subagents answer only `tool_call` handlers.
 
 The other hook: `COMPACTION_HINT_COMMAND` — its stdout guides the summarizer

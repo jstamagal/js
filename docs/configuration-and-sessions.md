@@ -200,7 +200,7 @@ or an /fset entry can be set to is owned by `js/setting_choices.py`: the
 choices of a name that takes one of a known set (every on/off setting, the
 `*_DISPLAY` levels, `KERNEL_VERBOSITY`, `CODE_STYLE`, `THEME`, …) and the
 bound of a number. `set` and `fset` refuse a value outside them, naming the
-nearest choices; `/set NAME`, `/show NAME` and `/fset NAME` list them under
+nearest choices; `/set NAME` and `/fset NAME` list them under
 the value with the current one in brackets; `/help set NAME` and
 `/help fset NAME` list them; Tab completes them after the name. Empty-state rendering uses `off` for false booleans, `<none>` for no-value
 settings, and `<unset>` for settings that explicitly defer to provider defaults. With
@@ -435,8 +435,7 @@ first `=` only, so values may contain `=`.
 
 In the REPL, `set [key [val]]` uses the same registry: `set` lists settings,
 `set key` shows one value, `set key value` changes the live setting, and
-`set -key` puts it back to the value the session started with.
-`show [key]` lists every current value or only the requested key. Under
+`set -key` puts it back to the value the session started with. Under
 `PARANOID_MODE` `on`, secret values such as `API_KEY` render as
 `<set>` once set; under the default `off` they print in full.
 
@@ -717,9 +716,9 @@ Two notes ride on the next user message as a `<js-reminder>`:
   `<compaction-summary>` user messages that js wrote itself are passed over.
 
 "Newest reply" means the newest one in the replayed history: a reply that a
-rollback, `/reset` or compaction dropped does not count. In the REPL, a turn
+rollback, a `session_reset` mark or compaction dropped does not count. In the REPL, a turn
 that is dropped before the model made any progress puts its queued notes (the
-cut-off note, `/cd`, `/add`, `/drop`) back, and the next message carries them.
+cut-off note, `/cd`, `/jail add`, `/jail drop`) back, and the next message carries them.
 
 Generated session ids can be resumed from the `*** Continue:` hint, which a
 one-shot run prints on stderr. Driver
@@ -1018,8 +1017,8 @@ with a condition js does not know (only `utc_days.in`, `utc_hours`
 price filters use the base, off-peak price.
 
 Each call appends a `usage` record holding the call and the session's totals
-after it. The newest one is where a resumed session's totals start; `/wipe`
-starts them again at zero. `/cost` prints the totals, the tokens by kind, and
+after it. The newest one is where a resumed session's totals start; `/new`
+starts them again at zero. `/stats` prints the totals, the tokens by kind, and
 each model's share. The status bar shows the session's cost; `+` after it
 means some calls had no price, and a session with no priced call shows its
 token count instead. `js -p "task" --json` carries the same figures in its final `usage`
@@ -1028,7 +1027,7 @@ object; `--json-stream` includes them in `end` ([Headless JSON](headless-json.md
 A record of a call js timed also carries `seconds`, from request to the end
 of its reply. When the REPL ends (exit, ^D, /quit) it prints the run's
 summary box after the screen closes, so it stays in the scrollback, and
-`/stats` prints the same box mid-run (`js/session_summary.py`): the chat and
+`/stats` prints the same box mid-run, above the chat's totals (`js/session_summary.py`): the chat and
 the command that resumes it; wall time, active time and the API and tool
 shares of it; tool calls, ok, failed and the success rate, and the
 subagents' apart; one row per model, subagent models tagged `subagents` and
@@ -1043,9 +1042,9 @@ under `--json`, headless and ACP nothing is printed. Every glyph, word and
 layout is an /fset format (`SUMMARY_*`, `RUN_*`) and every colour a
 `COLOR_SUMMARY_*` role. A session that is not saved has no records to sum.
 
-## Wipe
+## New chat
 
-`/wipe` leaves the chat exactly where it is, whole, and the REPL continues
+`/new` leaves the chat exactly where it is, whole, and the REPL continues
 in a new chat of the same kind in the same project directory (`repl` for a
 named chat). Nothing is moved; the line it prints names both chats.
 

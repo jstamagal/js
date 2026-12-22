@@ -1,6 +1,6 @@
 """What keeps the owner's data from being lost or orphaned: the kernel locks
 that guard a chat, the undo copies, the images and results a chat names,
-`/wipe`, workspaces, names, old-layout homes, ACP resumes and `js cleanup`."""
+`/new`, workspaces, names, old-layout homes, ACP resumes and `js cleanup`."""
 
 from __future__ import annotations
 
@@ -237,10 +237,10 @@ def test_a_branch_holds_the_images_and_results_its_records_name(tmp_path):
     assert tool["content"] == f"spilled to {copied}"
 
 
-# --- /wipe, workspaces, names --------------------------------------------------------
+# --- /new, workspaces, names ---------------------------------------------------------
 
 
-def test_wipe_leaves_the_old_chat_whole_and_continues_in_a_new_one(tmp_path, monkeypatch):
+def test_new_leaves_the_old_chat_whole_and_continues_in_a_new_one(tmp_path, monkeypatch):
     chat = _chat()
     memory.append_message(chat, {"role": "user", "content": "old turn"})
     (chat.parent / "screen.log").write_text("shown\n")
@@ -248,7 +248,7 @@ def test_wipe_leaves_the_old_chat_whole_and_continues_in_a_new_one(tmp_path, mon
     state = SimpleNamespace(messages=[{"role": "user", "content": "old turn"}], switch_session=None, running=True)
     cfg = SimpleNamespace(session_file=chat, agent_dir=paths.agent_cache_dir("agent"), agent_id="agent")
 
-    repl_session_commands._cmd_wipe("", state, cfg)
+    repl_session_commands._cmd_new("", state, cfg)
 
     assert _files(chat.parent) == before
     fresh = Path(state.switch_session.path)
@@ -271,7 +271,7 @@ def test_a_new_chat_of_the_same_run_starts_with_the_runs_options(tmp_path, monke
     monkeypatch.setattr(session_picker, "enter_session_dir", lambda _target: None)
     monkeypatch.setattr(cli.os, "execv", lambda program, words: ran.append(words[3:]))
 
-    repl_session_commands._cmd_wipe("", state, cfg)
+    repl_session_commands._cmd_new("", state, cfg)
     repl.exec_session(state.switch_session)
     repl_session_commands.start_new_chat(state, cfg, "coder")
     repl.exec_session(state.switch_session)

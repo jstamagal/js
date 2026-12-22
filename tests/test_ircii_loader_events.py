@@ -142,14 +142,14 @@ def test_script_load_reports_read_errors_without_raising(tmp_path):
 
 
 def test_load_runs_every_command_in_the_table(tmp_path, monkeypatch):
-    """A file of commands is not limited to settings verbs: `model`, `provider`,
-    `alias` and `on` lines all dispatch through the command table."""
+    """A file of commands is not limited to settings verbs: `model`, `alias`
+    and `on` lines all dispatch through the command table."""
     monkeypatch.setenv("HOME", str(tmp_path))
     script = tmp_path / "all.irc"
     script.write_text(
-        "provider deepseek\n"
+        "set PROVIDER deepseek\n"
         "model deepseek-chat\n"
-        "alias ca compact-auto $*\n"
+        "alias ca compact auto $*\n"
         "ca off\n"
         "on turn_start set TRANSCRIPT_LOG on\n",
         encoding="utf-8",
@@ -159,7 +159,7 @@ def test_load_runs_every_command_in_the_table(tmp_path, monkeypatch):
 
     assert turn.cfg.provider_id == "deepseek"
     assert turn.cfg.model == "deepseek-chat"
-    assert state.aliases == {"ca": "compact-auto $*"}
+    assert state.aliases == {"ca": "compact auto $*"}
     assert settings.get_dotted(turn.settings, ("COMPACTION_AUTO",)) is False
     assert [hook.handler for hook in state.events.handlers_for("turn_start")] == ["set TRANSCRIPT_LOG on"]
 
@@ -193,12 +193,12 @@ def test_event_hook_dispatches_handler_through_the_command_table(tmp_path, monke
     state = _repl_made_state(monkeypatch, tmp_path)
     hooks = state.events
     hooks.add("turn_start", "set COMPACTION_AUTO off")
-    hooks.add("turn_start", "alias hi turns")
+    hooks.add("turn_start", "alias hi stats")
 
     emission = hooks.emit("turn_start", model="offline-test-model")
 
     assert settings.get_dotted(state.settings, ("COMPACTION_AUTO",)) is False
-    assert state.aliases == {"hi": "turns"}
+    assert state.aliases == {"hi": "stats"}
     assert [result.error for result in emission.results] == [None, None]
 
 

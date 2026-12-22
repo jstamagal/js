@@ -8,8 +8,8 @@ blocked (the old `--blocking` REPL is gone).
 ## How a line is handled
 
 1. Empty → ignored. A subagent window on screen takes non-command lines.
-2. A turn-state command (`reset wipe session compact cd drop`) during a turn
-   → `Turn running. … ^C to cancel, or wait.`
+2. A turn-state command (`new session compact cd`, and `jail drop`) during a turn
+   → `Turn running. … ^C to cancel, or wait.` `compact auto on|off` goes through.
 3. `exit`, `quit`, `:q` (no slash) quit.
 4. `/verb …` → the command table: exact verb, case-insensitive, no prefix
    matching (Tab completion does prefixes). Built-in > alias > markdown
@@ -26,40 +26,35 @@ blocked (the old `--blocking` REPL is gone).
 | Command | Effect |
 |---|---|
 | `/help [set NAME \| fset NAME]` | Commands, aliases, markdown commands; or one setting's / fset entry's help. |
-| `/set …`, `/show [KEY]` | Settings (settings-and-config.md). |
+| `/set …` | Settings (settings-and-config.md). |
 | `/fset [NAME [VALUE]] \| -NAME \| PAT` | Look entries. |
 | `/save [server]` | Write this session's changes to the jsrc / into the saved login. |
-| `/load FILE`, `/source FILE` | Run a file of commands. |
+| `/load FILE` | Run a file of commands. |
 | `/on [[^]EVENT COMMAND]` | List or add hooks. |
 | `/alias [name [body]] \| -name` | Aliases; `$*` takes the arguments. |
 | `/exec CMD` | Run a shell command (host, not jail); stdout reaches the model with your next message. There is no `!cmd` escape. |
-| `/model [name]`, `/pick-model` | Switch or pick for the focused chat. Bare `/model` shows the model in a worker, or opens the picker in main. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |
-| `/provider [id]`, `/baseurl [url]`, `/apikey [key]` | Session endpoint parts. |
-| `/login NAME [apikey] [baseurl] [provider]`, `/logout` | Load or save a login / clear the session's. |
-| `/models [limit]`, `/refresh-model-catalog` | List the provider's models / refresh models.dev. |
-| `/reset` | Clear in-memory messages (writes a reset mark). |
-| `/wipe` | Keep this chat, start a new one of the same kind, re-exec into it with this run's options (`-m`, `--extra`, `--preset`, ...). |
-| `/agent [NAME]` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/wipe` is). |
+| `/model [name]` | Switch the focused chat's model; bare opens the picker for it, in any window. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |
+| `/model list [N]`, `/model refresh` | List the provider's models / refresh models.dev. Logins are `js auth` / `js --login`'s; `/set PROVIDER`, `BASE_URL` and `API_KEY` change this session's endpoint. |
+| `/new` | Keep this chat, start a new one of the same kind, re-exec into it with this run's options (`-m`, `--extra`, `--preset`, ...). |
+| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/new` is). `prompt`: first 2048 chars of the system prompt. |
 | `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
 | `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |
-| `/compact-auto on\|off` | `set COMPACTION_AUTO`. |
-| `/turns`, `/cost` | Message count; calls, tokens, cost by model. |
+| `/compact auto on\|off` | `set COMPACTION_AUTO`, in any window and mid-turn. |
+| `/stats` | This run's summary box; the chat's calls, tokens and cost by model; the message count in context. |
 | `/copy [N]` | Nth-last answer to the clipboard (`COPY_COMMAND`, wl-copy, xclip). |
 | `/view [N]` | Nth-last answer opened in the editor; nothing is sent or saved. |
-| `/persona` | First 2048 chars of the system prompt. |
 | `/tools [verb [NAME...]]` | Bare: the verbs and the model's tools now (and each MCP server, eager or lazy). `session ENTRY...` changes this chat's tools with agent.yaml's entries, matched as the agent's tool policy matches them (name, aliases, or the name the model sees); `show NAME` prints what the model is sent; `edit NAME` edits a description; `reset` goes back to the agent's own; `rules` prints the policy table. |
-| `/skill [name [request]]`, `/skills` | List / run a skill as a turn; skill picker (`SKILLS_DISABLED`). |
+| `/skill [name [request]]` | Bare: the skill picker (`SKILLS_DISABLED`); with a name, run it as a turn. |
 | `/jobs`, `/cancel [id \| queued]` | Background jobs and task handles; cancel the turn or a job; `queued` drops the queued and steering lines and leaves the turn running, also from an alias or an `on` handler. |
-| `/window …` | ircII window ops (`list new agent kill kill_finished closed reopen hide show swap goto next previous back up name size keys help …`, prefix-matched). |
+| `/window …` | ircII window ops (`list new agent kill kill_finished closed reopen hide show swap goto next previous back up name size keys help …`), each its whole word. |
 | `/agents` | The agents pane (Ctrl-W a): the subagent tree, live; `/agents send\|pause\|stop\|new …` by handle. |
 | `/demo [group]...` | A window drawing one of everything js shows, in the theme in force; `/set` and `/fset` redraw it, `q` closes it. |
-| `/cd [dir]`, `/add PATH[:rw]`, `/drop PATH` | Working dir; jail binds (`-C` only). |
+| `/cd [dir]`, `/jail add PATH[:rw]`, `/jail drop PATH` | Working dir; jail binds (`-C` only). |
 | `/quit [note]` | Quit; the note joins the last user message. |
 
 Commands that run without the REPL (so they work as `on` handlers in `-p`,
-pipes and swarm agents): `exec`, `cost`, `name`,
-`refresh-model-catalog`.
+pipes and swarm agents): `exec`, `name`, `stats` (the cost alone).
 
 ## Markdown commands
 

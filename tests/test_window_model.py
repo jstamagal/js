@@ -1,16 +1,30 @@
 """A split REPL picks and uses a separate model in each chat, offline."""
 
+import asyncio
+
 import pytest
 from repl_driver import run_async, settled
 from test_runtime_offline_integration import model_text_result
 from test_subagent_windows import _text, _until, _worker
 
-from js import logins, memory, model_client, picker, session_catalog, supervisor
+from js import (
+    logins,
+    memory,
+    messages as msgs,
+    model_client,
+    model_metadata,
+    picker,
+    runtime,
+    session_catalog,
+    settings,
+    supervisor,
+)
 from js.config import from_env
+from js.toolkit import subagents
 
 
 @pytest.mark.parametrize("first", ["/model second/model-b", "/window model second/model-b",
-                                   "/window 2 model second/model-b", "/pick-model"])
+                                   "/window 2 model second/model-b", "/model"])
 def test_window_model_routes_the_first_and_subsequent_turns(monkeypatch, tmp_path, first):
     monkeypatch.chdir(tmp_path)
     for provider in ("first", "second", "third"):
@@ -73,7 +87,7 @@ def test_window_model_routes_the_first_and_subsequent_turns(monkeypatch, tmp_pat
         await settled()
         confirmation = _text(child.scrollback)
         assert "third/model-c" in confirmation and "2" in confirmation
-        await enter("/model")
+        await enter("/window model")
         await settled()
         assert _text(child.scrollback).count("third/model-c") > confirmation.count("third/model-c")
         assert "third/model-c" in status(120)
@@ -113,4 +127,51 @@ def test_window_model_routes_the_first_and_subsequent_turns(monkeypatch, tmp_pat
     assert calls == [(p, m, f"http://{p}.invalid/v1", f"key-{p}", p) for p, m in (
         ("first", "model-a"), ("second", "model-b"), ("first", "worker-default"),
         ("third", "model-c"), ("first", "model-a"), ("third", "model-c"), ("first", "main-default"))]
-    assert [selection["model"] for selection in picks] == (["worker-default"] if first == "/pick-model" else [])
+    assert [selection["model"] for selection in picks] == (["worker-default"] if first == "/model" else [])
+
+
+def test_a_worker_window_runs_the_commands_that_are_not_its_chats_as_main_does(monkeypatch, tmp_path):
+    """`/model list`, `/model refresh` and `/compact auto` in a worker window
+    do what they do in main, main's turn running or not."""
+    monkeypatch.chdir(tmp_path)
+    logins.save_login(logins.Login("first", "openai", provider_base_url="http://first.invalid/v1",
+                                   provider_api_key="key-first"))
+    monkeypatch.setenv("JS_MODEL", "first/model-a")
+    _worker(tmp_path)
+    listed, refreshed, release = [], [], asyncio.Event()
+    monkeypatch.setattr(logins, "models_for_provider",
+                        lambda *route: listed.append(route) or ["model-a", "model-b", "model-c"])
+    monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: refreshed.append(True))
+    monkeypatch.setattr(picker, "pick_model", lambda **_kw: pytest.fail("the picker opened"))
+    screen_parts = {}
+
+    async def turn(*args, **kwargs):
+        await release.wait()
+
+    async def script(enter):
+        await enter("main turn")
+        await _until(supervisor.get_current().turn_active)
+        await enter("/window new agent subagents/worker name child")
+        shown = screen_parts["windows"].view().scrollback
+        try:
+            await enter("/model list 2")
+            await settled()
+            assert listed == [("first", "http://first.invalid/v1", "key-first")]
+            assert "model-b" in _text(shown) and "model-c" not in _text(shown)
+            await enter("/model refresh")
+            assert refreshed == [True]
+            for value, stored in (("off", False), ("on", True)):
+                await enter(f"/compact auto {value}")
+                assert settings.knob(settings_of(), "COMPACTION_AUTO") is stored
+            await enter("/compact auto maybe")
+            await settled()
+            assert msgs.USAGE.text(usage="/compact auto on|off") in _text(shown)
+            assert msgs.WINDOW_COMPACT_NO_CHAT.text() not in _text(shown)
+        finally:
+            release.set()
+
+    def settings_of():
+        return subagents.window_opener.get().__self__.parent_context().config.settings
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    run_async(monkeypatch, from_env(save_session=True), script, screen_parts=screen_parts)

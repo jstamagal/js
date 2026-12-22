@@ -169,7 +169,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 | `js/tool_binaries.py` | finds the binaries `install.sh` puts in `tools/bin/`; aria2 downloads |
 | `js/toolkit/python_kernel.py`, `python_kernel_bridge.py`, `python_kernel_client.py`, `js/kernel_display.py` | kernel process, `tools` bridge, in-kernel client, screen render |
 | `js/toolkit/toolbox.py`, `toolbox_examples/` | toolbox layers, revisions, save probe, load |
-| `js/skills.py`, `js/toolkit/skill.py`, `js/skill_picker.py` | skill discovery and indexing, `skill` tool, `/skills` picker |
+| `js/skills.py`, `js/toolkit/skill.py`, `js/skill_picker.py` | skill discovery and indexing, `skill` tool, the `/skill` picker |
 | `js/mcp/` (`host.py`, `client.py`, `transports.py`, `protocol.py`, `types.py`, `redaction.py`), `js/mcp_config.py` | MCP |
 | `js/hookexec.py`, `js/events.py`, `js/repl_hook_commands.py` | `on tool_call` / `exec` hooks |
 | `js/persona.py` | agent.yaml keys and validation; tool entries resolved at load |

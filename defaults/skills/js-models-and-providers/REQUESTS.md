@@ -137,7 +137,7 @@ Compaction fires at fractions of the effective window: warn 0.5, start 0.8, forc
 **The catalog.**
 - js keeps a writable SQLite mirror under `$JS_HOME/var/cache/` (`paths.model_catalog_db_path`, plus a status file and `rows.json`). The `modelsdotdev` package's bundled DB is only the seed.
 - When the mirror is older than `MODEL_CATALOG_AGE_MAX` (28800 s = 8 h), or lacks the `model_release_dates` table, and `MODEL_CATALOG_AUTO_REFRESH on`: a detached `python -m js.catalog_refresh` refreshes it. At most one starts per 300 s (a `refresh.claim` file), and lookups use the old catalog meanwhile.
-- To force it: `js --refresh-model-catalog`, or `/refresh-model-catalog` in the REPL.
+- To force it: `js --refresh-model-catalog`, or `/model refresh` in the REPL.
 
 **`model_metadata.lookup_limits(model_id, provider_id)`** tries in order:
 1. **Exact `<provider>:<model>` catalog ids**, for the route's SDK id, then its js id. Explicit catalog providers keep their own limits.

@@ -72,7 +72,7 @@ def test_window_help_lists_every_op_once_said_once(monkeypatch, chat):
     assert _screen_log(chat).count(heading) == 1
 
 
-@pytest.mark.parametrize("word, op", [("agent", "agent"), ("reop", "reopen"), ("k", "kill"), ("help", "help")])
+@pytest.mark.parametrize("word, op", [("agent", "agent"), ("reopen", "reopen"), ("KILL", "kill"), ("help", "help")])
 def test_window_help_op_gives_its_argument_and_example(monkeypatch, chat, word, op):
     seen = {}
 

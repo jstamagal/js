@@ -13,8 +13,8 @@ paths:
 # js sessions and history
 
 A js chat is **one directory**. Everything about a conversation is in it, and
-its `session.jsonl` is append-only: nothing js does (compaction, `/reset`, undo
-of a turn, edits) rewrites or deletes a record. Every change is a new record.
+its `session.jsonl` is append-only: nothing js does (compaction, undo of a turn,
+edits) rewrites or deletes a record. Every change is a new record.
 
 Paths below are relative to the js home: `--home DIR`, else `$JS_HOME`, else
 `~/.js`.
@@ -87,7 +87,7 @@ var/sessions/<project-slug>/<chat>/
    For an old record with repeated tool-call IDs, use js’s replay reader for the live history: `js.memory.load_replay_messages(path)` on the uncompressed session file.
    Output: `you` (user text, reminders stripped; `you*` = steered in mid-turn),
    `ape` (assistant text), `->  tool(args)` per call, `<-  tool: exit N, SIZE |
-   ERROR … | ok, SIZE`, `--` lines for model changes, compactions, `/reset`,
+   ERROR … | ok, SIZE`, `--` lines for model changes, compactions, resets,
    interrupts and errors. Stdlib only; reads `.xz`/`.gz` rotated files.
 3. Detail when needed: `session.txt` for a quick skim (`#NNNN` numbers match the
    picker), the record itself for full tool output (see the jq lines in
@@ -133,7 +133,7 @@ lines: `reference/record-format.md`.
   sets another `DEFAULT_AGENT`, add `--agent defaultagent` yourself.
 - A resume continues on **the model it last ran on** (the last stamp or
   `/model` switch), its effort, its recorded system prompt byte for byte, and its
-  `/cd`/`/add` workspace. `--session NAME` does **not** restore the agent or `-C`:
+  `/cd`/`/jail add` workspace. `--session NAME` does **not** restore the agent or `-C`:
   pass `--agent` and `-C` yourself (the picker restores both). `/set` changes are
   not restored (`/save` writes them to settings.json), except `/set MODEL`, which records
   a `model_switch` like `/model`.
@@ -194,7 +194,7 @@ Details: `reference/attachments-and-reminders.md`.
   cross-session memory; Hy-Memory was removed.
 - Looking for chats in `var/sessions/<project>/<id>.jsonl` (an older layout) or
   only in `var/sessions/` on a previous-layout home.
-- Editing or truncating `session.jsonl` to "fix" history. Use `/reset`, `/wipe`,
+- Editing or truncating `session.jsonl` to "fix" history. Use `/new`,
   `/compact`, or a branch; js appends marks. An edited record breaks replay of
   every later mark index.
 - Summing `usage` across a chat and its `agents/` runs (double counts).
@@ -246,7 +246,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | `js/session_query.py` | search grammar and hidden kinds in Python (the binary's test reference) |
 | `js/session_picker.py`, `rust/sessions/` | the picker: js runs the `js-sessions` binary; it also serves `--list-sessions` |
 | `js/resume_view.py`, `js/message_times.py` | redraw on resume; message timestamps |
-| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /reset /wipe /compact /turns /cost /copy /view /quit`, `/cd /add /drop` |
+| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /new /compact /stats /copy /view /quit`, `/cd /jail` |
 | `js/run_assembly.py` | what a resume restores (model, effort, prompt, chat mode) |
 | `js/prompt_run.py`, `js/repl.py`, `js/cli.py`, `js/config.py`, `js/command_line.py` | `-p` run and Continue line; REPL resume; picker launch; `locate_session_file`; flags |
 | `js/compaction.py`, `compaction_summary.py`, `compaction_settings.py`, `compaction_flight.py`, `microcompact.py` | compaction |

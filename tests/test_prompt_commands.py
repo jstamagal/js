@@ -183,9 +183,9 @@ def test_slash_name_sends_the_filled_in_file(repl):
 
 def test_a_built_in_command_wins_over_a_file_of_the_same_name(repl, capsys):
     run, commands = repl
-    (commands / "turns.md").write_text("hijacked", encoding="utf-8")
+    (commands / "stats.md").write_text("hijacked", encoding="utf-8")
 
-    sent = run(["/turns"])
+    sent = run(["/stats"])
 
     assert sent == []
 

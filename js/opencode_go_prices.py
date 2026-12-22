@@ -14,7 +14,7 @@ MODEL_CATALOG_AUTO_REFRESH on, a detached process (`python -m
 js.opencode_go_prices AGE_MAX`) downloads a new one while the old one is used.
 With no list at all (js ships none, as it ships a models.dev seed) the same
 process fetches the first one whatever MODEL_CATALOG_AUTO_REFRESH says, and
-`js --refresh-model-catalog` (`/refresh-model-catalog`) fetches it now.
+`js --refresh-model-catalog` (`/model refresh`) fetches it now.
 Nothing is fetched unless an opencode-go login exists or a call went through
 opencode-go. Where a call's base price comes from is `model_metadata`'s
 business; this only multiplies it.

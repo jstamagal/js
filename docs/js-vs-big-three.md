@@ -37,7 +37,7 @@ Safety, sandboxing and approval flows are left out on purpose.
 | Branch / fork / rewind | branch at a message, from the session picker | yes | yes | yes |
 | Session picker with search | yes, `/session` | yes | yes | yes |
 | Structured headless output | yes, `-p --json` or `--json-stream` | stream-json | `exec --json` | json + rpc |
-| Cost accounting | yes, `/cost` and the bar (done in js-1g1.19) | yes | tokens only | yes |
+| Cost accounting | yes, `/stats` and the bar (done in js-1g1.19) | yes | tokens only | yes |
 | One config grammar (file = REPL) | yes | no | no | no |
 | Prompt-time code directives | yes | no | no | no |
 | Project memory walks up the tree | no, by design | yes | yes | yes |
@@ -151,7 +151,7 @@ pi retries once. Codex does not recover inside a normal turn.
 
 ## Entirely lacking
 
-- **Cost and cumulative token accounting** (done in js-1g1.19: `usage.py`, `/cost`, the status bar).
+- **Cost and cumulative token accounting** (done in js-1g1.19: `usage.py`, `/stats`, the status bar).
 - **Structured headless output.** `-p --json-stream` streams events and `--json` returns one final object. Clients such as T3 Code can drive a conversation over JSON-RPC with `js --acp`.
 - **Branch, fork and rewind of history.** Branch done: the session picker branches a session at a message.
 - **An in-REPL picker, titles and search.** Done: `/session` opens the picker with `/` search, and `/name` titles a session.

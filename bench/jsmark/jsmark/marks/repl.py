@@ -249,7 +249,7 @@ class Session:
         fills the screen the way the last sample's did still reads as new."""
         if holds is not None:
             if not at_prompt(self.screen):
-                # a redraw (/reset, /wipe) or a closing picker still drawing; hammered, js is slow
+                # a redraw (/new) or a closing picker still drawing; hammered, js is slow
                 self.term.wait(at_prompt, since=0, timeout=WAIT_S)
             if not at_prompt(self.screen):
                 raise WrongResult("the prompt was not on screen before the line: something the last step opened "
@@ -622,10 +622,9 @@ def _held(s: Session) -> list[float]:
 # What Tab completes after a command of each completion kind js declares
 # (`Command.complete`): the text typed before Tab.
 COMPLETE_INPUT = {"set": ["/set TOOLS_DI", "/set ", "/set TOOLS_DISPLAY "], "fset": ["/fset ", "/fset THE"],
-                  "keys": ["{verb} TOOLS_DI", "{verb} "], "path": ["{verb} {files}/tr", "{verb} {files}/"],
-                  "events": ["{verb} ", "{verb} t"], "names": ["{verb} ", "{verb} j"]}
-COMPLETION_TESTS = {"set": "completion-settings", "fset": "completion-settings", "keys": "completion-settings",
-                    "path": "completion-names", "events": "completion-names", "names": "completion-names"}
+                  "path": ["{verb} {files}/tr", "{verb} {files}/"], "events": ["{verb} ", "{verb} t"]}
+COMPLETION_TESTS = {"set": "completion-settings", "fset": "completion-settings",
+                    "path": "completion-names", "events": "completion-names"}
 # Name kinds the spec asks Tab to complete; a build that declares none of
 # them for any command has nothing to time there (reported, not a case).
 SPEC_NAME_KINDS = ("agent", "model", "session", "skill")
@@ -787,10 +786,8 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("settings", "clear-one", "/set -TOOLS_PREVIEW_LINES", c),
         L("settings", "wildcard", "/set *_FILE", shows("_FILE")),
         L("settings", "wildcard-group", "/set TOOLS_*", shows("TOOLS_")),
-        L("settings", "show", "/show", c, covers={"command": ["show"]}),
         L("settings", "save", "/save", c, covers={"command": ["save"]}),
-        L("settings", "load", f"/load {sf['files']}/script.jsrc", c, covers={"command": ["load", "source"]}),
-        L("settings", "source", f"/source {sf['files']}/script.jsrc", c),
+        L("settings", "load", f"/load {sf['files']}/script.jsrc", c, covers={"command": ["load"]}),
         L("fset-and-themes", "list", "/fset", c, covers={"command": ["fset"]}),
     ]
     for key in sf["fset"]:
@@ -807,46 +804,32 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("session-commands", "session", "/session", c, covers={"command": ["session"]},
           reset=_escape),
         L("session-commands", "name", "/name jsmark-named-chat", c, covers={"command": ["name"]}),
-        L("session-commands", "turns", "/turns", c, covers={"command": ["turns"]}),
-        L("session-commands", "cost", "/cost", c, covers={"command": ["cost"]}),
         L("session-commands", "stats", "/stats", c, covers={"command": ["stats"]}),
         L("session-commands", "copy", "/copy", c, covers={"command": ["copy"]}),
         *([ReplCase("session-commands", "view", lambda s: _viewed(s, viewed), covers={"command": ["view"]},
                     reset=lambda s: viewed.unlink(missing_ok=True))] if "view" in sf["commands"] else []),
-        L("session-commands", "reset", "/reset", c, covers={"command": ["reset"]}, conditions=("idle", "hammered")),
-        L("session-commands", "wipe", "/wipe", c, covers={"command": ["wipe"]}, conditions=("idle", "hammered")),
+        L("session-commands", "new-chat", "/new", c, covers={"command": ["new"]}, conditions=("idle", "hammered")),
         ReplCase("compaction", "compact", lambda s: (_chatted(s), s.line("/compact", c))[1],
                  covers={"command": ["compact"]}, samples=2),
         ReplCase("compaction", "compact-focus", lambda s: (_chatted(s), s.line("/compact keep the decisions", c))[1],
                  samples=2),
-        L("compaction", "compact-auto", "/compact-auto on", c, covers={"command": ["compact-auto"]}),
+        L("compaction", "compact-auto-on", "/compact auto on", c),
         L("model-commands", "model", "/model", c, covers={"command": ["model"]}, reset=_escape),
         L("model-commands", "model-set", "/model fake", c),
-        L("model-commands", "models", "/models", c, covers={"command": ["models"]}, reset=_escape),
-        L("model-commands", "pick-model", "/pick-model", c, covers={"command": ["pick-model"]},
-          reset=_escape),
-        L("model-commands", "provider", "/provider", c, covers={"command": ["provider"]}),
-        # with no argument these clear the endpoint and key: set them to what they are
-        L("model-commands", "baseurl", f"/baseurl {sf['base_url']}", c, covers={"command": ["baseurl"]}),
-        L("model-commands", "apikey", "/apikey jsmark", c, covers={"command": ["apikey"]}),
-        L("model-commands", "login", "/login", c, covers={"command": ["login"]}),
-        # /logout of a name with no login clears the session's key and base URL: put them back
-        L("model-commands", "logout", "/logout zz-none", c, covers={"command": ["logout"]},
-          reset=lambda s: (s.line(f"/baseurl {sf['base_url']}", None), s.line("/apikey jsmark", None))),
-        L("model-commands", "refresh-catalog", "/refresh-model-catalog", c, covers={"command": ["refresh-model-catalog"]}),
+        L("model-commands", "model-list", "/model list", c),
+        L("model-commands", "model-refresh", "/model refresh", c),
         L("agent-commands", "agent", "/agent", c, covers={"command": ["agent"]}),
-        L("agent-commands", "persona", "/persona", c, covers={"command": ["persona"]}),
+        L("agent-commands", "agent-prompt", "/agent prompt", c),
         L("agent-commands", "tools", "/tools", c, covers={"command": ["tools"]}),
         L("agent-commands", "skill", "/skill", c, covers={"command": ["skill"]},
           reset=_escape),
-        L("agent-commands", "skills", "/skills", c, covers={"command": ["skills"]}, reset=_escape),
         L("job-commands", "jobs", "/jobs", c, covers={"command": ["jobs"]}),
         L("job-commands", "cancel", "/cancel", c, covers={"command": ["cancel"]}),
         L("job-commands", "agents", "/agents", lambda sc, b: agents_open(sc), covers={"command": ["agents"]},
           reset=_close_agents),
         L("shell-commands", "cd", f"/cd {sf['files']}", c, covers={"command": ["cd"]}),
-        L("shell-commands", "add", f"/add {sf['files']}/text-1k.txt", c, covers={"command": ["add"]}),
-        L("shell-commands", "drop", f"/drop {sf['files']}/text-1k.txt", c, covers={"command": ["drop"]}),
+        L("shell-commands", "jail-add", f"/jail add {sf['files']}/text-1k.txt", c, covers={"command": ["jail"]}),
+        L("shell-commands", "jail-drop", f"/jail drop {sf['files']}/text-1k.txt", c),
         L("shell-commands", "exec", "/exec echo jsmark-exec", shows("jsmark-exec"), covers={"command": ["exec"]}),
         L("shell-commands", "alias", "/alias jt /set TOOLS_DISPLAY", c, covers={"command": ["alias"]}),
         L("shell-commands", "alias-run", "/jt", c),
@@ -1194,9 +1177,9 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("pickers", "session-close", lambda s: (_picker(s, "/session"),
                                                         s.key("\x1b", lambda sc, b: at_prompt(sc)))[1],
                  reset=_escape),
-        ReplCase("pickers", "model-open", lambda s: s.line("/pick-model", c), reset=_escape),
-        ReplCase("pickers", "skill-open", lambda s: s.line("/skills", c), reset=_escape),
-        ReplCase("pickers", "skill-move", lambda s: (_picker(s, "/skills"), s.key("\x1b[B", changed()))[1],
+        ReplCase("pickers", "model-open", lambda s: s.line("/model", c), reset=_escape),
+        ReplCase("pickers", "skill-open", lambda s: s.line("/skill", c), reset=_escape),
+        ReplCase("pickers", "skill-move", lambda s: (_picker(s, "/skill"), s.key("\x1b[B", changed()))[1],
                  reset=_escape),
         ReplCase("agents-view", "open", lambda s: (_close_agents(s), s.key("\x17a", lambda sc, b: agents_open(sc)))[1], covers={"action": ["agents"]},
                  reset=_close_agents),
@@ -1637,7 +1620,7 @@ def _start(session: Session, condition: str) -> None:
 
 
 # Cases that end the chat's workers (a new chat), after which the hammer is started again.
-ENDS_HAMMER = ("reset", "wipe", "kill-others")
+ENDS_HAMMER = ("new-chat", "kill-others")
 
 
 def _hammer(session: Session) -> None:
@@ -1676,7 +1659,6 @@ def run(bench, run_index: int) -> list[score.CaseRun]:
     setup = prepare(bench)
     sf = surface()
     sf["files"] = str(setup["files"])
-    sf["base_url"] = f"http://127.0.0.1:{bench.services.get('model_port', 9)}/v1"
     cases = selected(bench, sf)
     out: list[score.CaseRun] = []
     for condition in bench.conditions:
@@ -1759,7 +1741,6 @@ def _samples(session: Session, case: ReplCase) -> tuple[list[float], str]:
 def listing(bench) -> dict:
     sf = surface()
     sf["files"] = "/S/files"
-    sf["base_url"] = "http://127.0.0.1:9/v1"
     cases = all_cases(sf)
     return {"surface": {k: v for k, v in sf.items() if k != "files"},
             "cases": [{"id": c.id, "test": f"repl.{c.test}", "covers": c.covers, "conditions": list(c.conditions)}

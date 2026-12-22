@@ -83,7 +83,7 @@ Ways to run it:
 ### Patterns from the suite
 
 - **What reached the turn.** `calls = record_turns(monkeypatch)`, then `run_async(..., ["/set EFFORT high", "go"], wait=True)`, then assert on `calls[-1].cfg` / `.settings` (`tests/test_repl_harness.py`).
-- **Refused mid-turn.** `handled_while_a_turn_runs(monkeypatch, cfg, ["/reset"])` (`tests/test_nonblocking_repl.py`).
+- **Refused mid-turn.** `handled_while_a_turn_runs(monkeypatch, cfg, ["/new"])` (`tests/test_nonblocking_repl.py`).
 - **Keys and paste.** Build the real app with `create_pipe_input()` and send raw bytes, e.g. `"\x1b[200~…\x1b[201~"` for a bracketed paste (`tests/test_paste_collapse.py`, `tests/test_subagent_windows.py`).
 - **Redraw correctness.** The real `build_app`, a `Vt100_Output` and a hand-written cell model (`tests/test_screen_redraw.py`).
 - **Lifecycle through `cli.main`.** A `_Screen` stub plus a recording fake terminal (`tests/test_screen_lifecycle.py`).

@@ -4,6 +4,7 @@ lines a `js -p -d` run ends with, summed from the chat's own records."""
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -164,7 +165,7 @@ def _repl(parent: Path):
     return cfg, state
 
 
-def test_stats_prints_the_box_the_exit_prints(tmp_path, monkeypatch, capsys):
+def test_stats_prints_the_box_the_exit_prints_then_the_cost_then_the_messages(tmp_path, monkeypatch, capsys):
     parent, _child = _chat(tmp_path)
     monkeypatch.setattr(paths, "sessions_root", lambda: tmp_path / "var" / "sessions")
     cfg, state = _repl(parent)
@@ -174,10 +175,27 @@ def test_stats_prints_the_box_the_exit_prints(tmp_path, monkeypatch, capsys):
     repl.print_exit_summary(cfg, state)
     at_exit = capsys.readouterr().out
 
-    assert shown == at_exit
+    assert shown.startswith(at_exit)
+    live = usage.totals(parent)
+    assert live.calls == 3
+    after = shown.removeprefix(at_exit).splitlines()
+    assert after[0] == msgs.COST_TOTAL.plain(calls="3 calls", cost=msgs.COST_PARTLY_PRICED.text(
+        cost=usage.format_dollars(live.cost), calls="1 call"))
+    assert [line.split(":")[0].strip() for line in after[2:-1]] == ["gpt-5", "no-such-model-xyz"]
+    assert after[-1] == msgs.TURNS_COUNT.plain(messages="1 message")
     assert "chat     : repl-2026-12-17-16-01" in shown
     assert "resume   : " + repl.resume_command(cfg, state) in shown
     assert "tools    : 2 calls · 1 ok · 1 failed · 50.0%" in shown
+
+
+def test_stats_in_a_session_that_is_not_saved_says_so_and_prints_its_totals(capsys):
+    cfg, state = _repl(Path(os.devnull))
+    usage.forget(cfg.session_file)  # a new process has charged nothing
+
+    repl_session_commands.COMMANDS["stats"].run("", state, cfg)
+
+    assert capsys.readouterr().out.splitlines() == [
+        msgs.SUMMARY_NOT_SAVED.plain(), msgs.COST_NONE.plain(), msgs.TURNS_COUNT.plain(messages="1 message")]
 
 
 def test_the_exit_prints_only_the_resume_line_when_the_run_made_no_call(tmp_path, monkeypatch, capsys):

@@ -425,22 +425,11 @@ CLEARING_FLIGHT_FAILED = Message("Tool-result clearing not run: its flight log c
 # --- Model and provider ------------------------------------------------------
 
 MODEL_SET = Message("Model: {model}")
-MODELS_LIMIT_NOT_A_NUMBER = Message("/models: {value!r} is not a count; give a whole number from 1.")
-NO_PROVIDER = Message("No provider set. Use /provider <id> first.")
+MODELS_LIMIT_NOT_A_NUMBER = Message("/model list: {value!r} is not a count; give a whole number from 1.")
+NO_PROVIDER = Message("No provider set. Pick a model with /model.")
 MODELS_NOT_LISTED = Message("Models not listed: {error}")
 MODEL_ROW = Message("  {model}", banner=False)
 MORE_ROWS = Message("{count} more.", banner=False)
-PROVIDER_IS = Message("Provider: {provider}")
-PROVIDER_UNSET = Message("Provider: unset. The AI Gateway or the model prefix decides.")
-PROVIDER_SET = Message("Provider: {provider}")
-PROVIDER_CLEARED = Message("Provider credentials cleared for this session.")
-BASE_URL_SET = Message("Base URL: set")
-BASE_URL_CLEARED = Message("Base URL: cleared")
-API_KEY_SET = Message("API key: set")
-API_KEY_CLEARED = Message("API key: cleared")
-LOGIN_UNKNOWN_PROVIDER = Message(
-    "/login: {name!r} is not a known provider. Name the provider type: /login {name} <apikey> <baseurl> <provider>")
-LOGIN_SAVED = Message("Login saved and active: {provider}")
 CATALOG_REFRESH_FAILED = Message("Model catalog not refreshed: {error}")
 CATALOG_REFRESHED = Message("models.dev catalog refreshed at {stamp}: {providers} providers, {models} models. {path}")
 OPENCODE_GO_PRICES_REFRESHED = Message("opencode-go price list refreshed: {models} models. {path}")
@@ -478,7 +467,6 @@ LOAD_UNREADABLE = Message("load: {path} not read: {error}")
 LOAD_NEEDS_ONE_PATH = Message("load needs exactly one path.")
 SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
 LOADED = Message("Loaded {path}")
-RESET_DONE = Message("Context cleared; the session log keeps the conversation.")
 WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
 WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
 PERSONA_TRUNCATED = Message("System prompt cut here: {shown} of its {size} characters shown.")
@@ -631,7 +619,6 @@ WINDOW_HELP_HINT = Message("/window help OP shows one op and an example; /window
                            banner=False)
 WINDOW_HELP_USAGE = Message("/window {usage}", banner=False)
 WINDOW_HELP_DOC = Message("  {doc}", banner=False)
-WINDOW_HELP_SHORT = Message("  {short} is short for {op}.", banner=False)
 WINDOW_HELP_ARG = Message("  {placeholder} is {what}.", banner=False)
 WINDOW_HELP_ARG_OPTIONAL = Message("  {placeholder} is {what}, or nothing.", banner=False)
 WINDOW_HELP_EXAMPLE = Message("  Example: {example}", banner=False)
@@ -688,7 +675,6 @@ WINDOW_NUMBER_POSITIVE = Message("Use a positive window number.")
 WINDOW_NAME_TAKEN = Message("Window {number} is already named {name}.")
 WINDOW_NAME_DIGITS = Message("A window name cannot be all digits: {name}")
 WINDOW_UNKNOWN_OP = Message("No /window op {op}; /window help lists them.")
-WINDOW_AMBIGUOUS_OP = Message("/window {op} could be {ops}.")
 WINDOW_OP_NEEDS = Message("/window {op} takes {what}.")
 WINDOW_ARG_WINDOW = Message("a window number or name", banner=False)
 WINDOW_ARG_NUMBER = Message("a number", banner=False)
@@ -696,7 +682,7 @@ WINDOW_ARG_NAME = Message("a name, or - to clear it", banner=False)
 WINDOW_ARG_AGENT = Message("an agent name", banner=False)
 WINDOW_ARG_MODEL = Message("a model ID, optionally prefixed with its provider", banner=False)
 WINDOW_ARG_CLOSED = Message("a number from /window closed, or a name", banner=False)
-WINDOW_ARG_OP = Message("a /window op, or a prefix that names one", banner=False)
+WINDOW_ARG_OP = Message("a /window op", banner=False)
 # `/agent` and `/window agent`: the agent of the window you are in.
 AGENT_OF_WINDOW = Message("Window {number} runs agent {agent}; /agent NAME goes on with a new conversation with NAME.")
 WINDOW_AGENT_SET = Message("Window {number}: the next line starts a new conversation with {agent}.")
@@ -795,7 +781,7 @@ SUMMARY_PARTLY_PRICED = Message("{cost}+", banner=False)
 SUMMARY_TOTAL = Message("total: {cost}{unpriced}   cache saved: {saved} ({share} off {without})", banner=False)
 SUMMARY_TOTAL_NO_PRICE = Message("total: {cost}{unpriced}   cache saved: —", banner=False)
 SUMMARY_UNPRICED = Message(" ({rows} unpriced)", banner=False)
-SUMMARY_NOT_SAVED = Message("This session is not saved, so it has no records to sum; /cost has its totals.")
+SUMMARY_NOT_SAVED = Message("This session is not saved, so it has no records to sum; its totals:")
 SUMMARY_NOTHING = Message("No model calls or tool calls in this run yet.")
 RUN_PREFIX = Message("-:-", banner=False)
 RUN_DONE = Message("{prefix} done in {wall} · {calls}, {ok} ok, {failed} failed · {cost} (cache saved {saved})",
@@ -820,17 +806,17 @@ SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title."
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
 CD_NOT_A_DIR = Message("/cd: not a directory: {path}")
-CD_OUTSIDE_JAIL = Message("/cd: outside the jail, /add it first. Jail: {root} Path: {path}")
+CD_OUTSIDE_JAIL = Message("/cd: outside the jail, /jail add it first. Jail: {root} Path: {path}")
 CD_HIDDEN_IN_JAIL = Message("/cd: hidden in the jail, nothing to see there: {path}")
 NO_JAIL = Message("There is no jail; /{verb} works under js -C DIR.")
-ADD_BAD = Message("/add: {error}")
-ADD_MISSING = Message("/add: no such path: {path}")
+ADD_BAD = Message("/jail add: {error}")
+ADD_MISSING = Message("/jail add: no such path: {path}")
 ADD_DONE = Message(
     "{path} is visible in the jail, {access}, from the next tool call. A running kernel or "
     "terminal session sees it after a restart.")
-DROP_ROOT = Message("/drop: {path} is the -C root and cannot be dropped.")
-DROP_UNKNOWN = Message("/drop: {path} was not added with /add.")
-DROP_CWD = Message("/drop: the working directory is inside it, /cd out of it first: {path}")
+DROP_ROOT = Message("/jail drop: {path} is the -C root and cannot be dropped.")
+DROP_UNKNOWN = Message("/jail drop: {path} was not added with /jail add.")
+DROP_CWD = Message("/jail drop: the working directory is inside it, /cd out of it first: {path}")
 DROP_DONE = Message("{path} is no longer visible in the jail.")
 NO_QUEUED_PROMPTS = Message("No queued prompts.")
 ALIAS_TOO_DEEP = Message("alias {name}: expands more than {max} aliases deep, so one probably leads back to itself.")
@@ -870,40 +856,24 @@ CMD_SET = Message("Bare, every setting. A group (/set compaction) or a wildcard 
 CMD_FSET = Message("Bare, every entry of how js looks: formats, colours, THEME, CODE_STYLE. NAME or a wildcard "
                    "lists the entries it matches, an exact NAME with the values it takes; NAME value changes "
                    "it, refused when the value does not fit. /fset -NAME drops your value.")
-CMD_SHOW = Message("Print settings as /set does without a value: every one, a group, a wildcard's matches or "
-                   "one NAME, each with the value the next turn uses.")
 CMD_SAVE = Message("Write what you changed this session (settings, model, /fset, handlers, aliases) into the "
                    "settings.json of your home, in place; handlers and aliases into the jsrc beside it. /save server writes this model's settings into its provider's "
                    "saved login instead.")
 CMD_LOAD = Message("Run each line of a file as a command, its $NAMEs expanded; # starts a comment line. The "
                    "first failing line stops the file. A relative path starts where js started, or in a "
                    "loaded file at that file's directory.")
-CMD_SOURCE = Message("The same as /load.")
 CMD_ON = Message("Bare, list the handlers. /on EVENT command runs the command each time EVENT fires "
                  "(turn_start, tool_call, session_end and the rest; Tab completes them), its $NAMEs expanded "
                  "as it runs. Under tool_call, /exec can refuse or rewrite the call.")
 CMD_ALIAS = Message("Bare, list the aliases; /alias name shows one and /alias name command defines one. $* in "
                     "the command is what you type after the alias; without $*, that goes on the end. "
                     "/alias -name removes one. A command's own name cannot be an alias.")
-CMD_MODEL = Message("Switch the focused chat's model. Bare, the main window opens the picker and a worker "
-                    "window shows its model. provider/name changes provider too when it has a saved login "
-                    "or API_KEY is set. In main, /save keeps the change.")
-CMD_PICK_MODEL = Message("Open the interactive provider and model picker for the focused chat.")
-CMD_PROVIDER = Message("Show the provider, or switch this session to one: its saved login's URL, key and "
-                       "headers, else the provider's own. A name js does not know is taken as an "
-                       "OpenAI-compatible server.")
-CMD_BASEURL = Message("Set the provider base URL for this session. Bare clears it.")
-CMD_APIKEY = Message("Set the provider API key for this session. Bare clears it.")
-CMD_LOGIN = Message("With NAME alone, switch to that provider as /provider does. With a key too, and then a "
-                    "base URL and provider type if you give them, save login NAME and switch to it; a NAME "
-                    "that is not a known provider needs the type.")
-CMD_LOGOUT = Message("Forget this session's provider, base URL, API key and headers. The model and the saved "
-                     "logins stay; /provider or /login sets a provider again.")
-CMD_MODELS = Message("List the provider's models, fetched from it now: the first 50, or the first N.")
-CMD_RESET = Message("Clear the model's context. The session log keeps the conversation.")
-CMD_WIPE = Message("Start a new chat: js restarts in it with the same agent and options, and the current "
-                   "chat stays saved as it is. An unsaved session is only cleared.")
-CMD_PERSONA = Message("Print the system prompt, up to its first 2048 characters.")
+CMD_MODEL = Message("Switch the focused chat's model. Bare, open the picker. provider/name changes provider too "
+                    "when it has a saved login or API_KEY is set. /model list [N] lists the provider's models, "
+                    "the first 50 or N. /model refresh refreshes the models.dev catalog now, and opencode-go's "
+                    "prices with an opencode-go login. In main, /save keeps the change.")
+CMD_NEW = Message("Start a new chat: js restarts in it with the same agent and options, and the current "
+                  "chat stays saved as it is. An unsaved session is only cleared.")
 CMD_TOOLS = Message(
     "Bare, the verbs and the model's tools now. /tools session ENTRY... changes this chat's tools with "
     "agent.yaml's entries: NAME, NAME:lazy, NAME:ban, globs and tag:NAME, applied in order over the tools "
@@ -911,12 +881,11 @@ CMD_TOOLS = Message(
     "sent; edit NAME edits one tool's description, your home copy; reset goes back to the agent's own; "
     "rules shows the policy table.")
 CMD_SKILL = Message(
-    "List the enabled skills. Typed at the prompt, /skill name request sends that skill's instructions "
-    "with the request; user-only skills work too, ones switched off in /skills do not.")
-CMD_SKILLS = Message("Open the skill picker: switch each skill on or off. Enter sets SKILLS_DISABLED.")
-CMD_TURNS = Message("Count the messages in context.")
-CMD_COST = Message("Show the session's tokens and cost, in total and by model.")
-CMD_STATS = Message("Show this run's summary: tool calls, time, and tokens and dollars per model, subagents included.")
+    "Bare, open the skill picker: switch each skill on or off; Enter sets SKILLS_DISABLED. Typed at the "
+    "prompt, /skill name request sends that skill's instructions with the request; user-only skills work "
+    "too, ones switched off do not.")
+CMD_STATS = Message("Show this run's summary (tool calls, time, tokens and dollars per model, subagents included), "
+                    "then the whole chat's tokens and cost by model, then the messages in context.")
 CMD_COPY = Message("Copy the last answer, or the one N back, to the clipboard as plain text.")
 CMD_VIEW = Message("Open the last answer, or the one N back, in the editor without sending anything.")
 CMD_SESSION = Message("Open the session picker; words after it start a search. Picking another session "
@@ -932,11 +901,11 @@ CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lis
                      "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME starts a new conversation with that agent in this "
                     "window, or runs its benchmark suite; in the main window the main chat moves to a new "
-                    "window first. A busy window refuses.")
+                    "window first. A busy window refuses. /agent prompt prints the system prompt, up to its "
+                    "first 2048 characters.")
 CMD_WINDOW = Message("ircII's /window: ops run in order on the current window. A window number or name makes "
-                     "it current, so /window 3 kill kills window 3; an op may be cut to any unique start (k "
-                     "is kill, h is hide). Bare, the windows and who started each. /window help lists every "
-                     "op, /window keys every key.")
+                     "it current, so /window 3 kill kills window 3. Bare, the windows and who started each. "
+                     "/window help lists every op, /window keys every key.")
 CMD_DEMO = Message("Open a window drawing one of everything js shows, in the theme in force. Name groups to "
                    "draw only those: conversation, tools, notices, chrome, colors.")
 CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold them all when none is folded; "
@@ -944,16 +913,15 @@ CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold th
 CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the recent ones; it must be idle, "
                       "and a worker needs a saved chat. -m (or --model) picks the summary model; the other "
                       "words give the summary a focus. /compact up to here compacts even when it saves "
-                      "little. The session log keeps every message.")
-CMD_COMPACT_AUTO = Message("Turn auto-compaction on or off.")
-CMD_REFRESH_MODEL_CATALOG = Message("Force-refresh the local models.dev catalog now, and opencode-go's price list when you have an opencode-go login.")
+                      "little. The session log keeps every message. /compact auto on|off turns "
+                      "auto-compaction on or off.")
 CMD_QUIT = Message("Quit. A note after it reaches the model when this session is resumed.")
 CMD_CD = Message(
     "Print the working directory, or change it; the model is told with your next message. Under -C, only "
-    "inside the jail: the -C directory, a JAIL_BIND path or an /add path.")
-CMD_ADD = Message("Under -C, show a path in the jail: read-only, or read-write with :rw. Adding it again "
-                  "changes its access.")
-CMD_DROP = Message("Under -C, stop showing a path added with /add.")
+    "inside the jail: the -C directory, a JAIL_BIND path or a /jail add path.")
+CMD_JAIL = Message(
+    "Under -C: /jail add PATH shows a path in the jail, read-only, or read-write with :rw; adding it again "
+    "changes its access. /jail drop PATH stops showing it.")
 CMD_EXEC = Message(
     "Run a shell command; when it succeeds, its stdout goes to the model with your next message. In an "
     "/on handler it reads the event as JSON on stdin; under tool_call, exit 2 refuses the call and exit 3 "
@@ -1439,10 +1407,6 @@ BINARY_MISSING = Message("{name} not in tools/bin or PATH. {user} uses it. just 
 
 # --- The REPL ----------------------------------------------------------------
 
-NO_SKILLS = Message("No skills found.")
-SKILL_ROW = Message("{name} {source} {description}", banner=False)
-SKILL_ROW_USER_ONLY = Message("{name} user-only {source} {description}", banner=False)
-SKILL_HINT = Message("/skill <name> [request] sends one with your request.")
 DROPPED_QUEUED = Message("Dropped {prompts}.")
 QUEUED = Message("Queued. {ahead} ahead.")
 
@@ -2385,8 +2349,7 @@ UNKNOWN_PROVIDER_ID = Message("unknown provider id: {provider!r}; nearest: {near
 
 # --- What a setting or /fset entry takes (js/setting_choices.py) --------------
 
-# One line of the list `/set NAME`, `/fset NAME` and `/show NAME` print
-# under the value.
+# One line of the list `/set NAME` and `/fset NAME` print under the value.
 CHOICES_LINE = Message("  {text}", banner=False)
 # The headings of that list.
 CHOICES_ALL = Message("choices", banner=False)
@@ -2608,12 +2571,12 @@ SETTINGS_FILE_NEW_COMMENT = Message("Your js settings. Every setting, what it do
 
 # --- The model picker --------------------------------------------------------
 
-PICK_HELP = Message("tab panes • ↑↓ move • enter select • f fetch • /login adds providers • esc/q quit")
-PICK_NO_LOGINS = Message("No logged-in providers. Use /login or js --login.")
+PICK_HELP = Message("tab panes • ↑↓ move • enter select • f fetch • js --login adds providers • esc/q quit")
+PICK_NO_LOGINS = Message("No logged-in providers. Use js --login.")
 PICK_NO_MODELS = Message("No cached models. Press f to fetch.")
 PICK_NO_CACHED = Message("{provider}: no cached models. Press f to fetch.")
 PICK_PROVIDER_DETAIL = Message("{provider} [{source}]: {models}")
-PICK_NOT_LOGGED_IN = Message("{provider}: not logged in. Use /login first.")
+PICK_NOT_LOGGED_IN = Message("{provider}: not logged in. Use js --login first.")
 PICK_FETCH_FAILED = Message("Fetch failed: {error}")
 PICK_FETCHING = Message("Fetching…")
 PICK_PROVIDERS = Message("Providers")
@@ -2723,8 +2686,8 @@ DEMO_WINDOW_KEYS = Message("/window keys", banner=False)
 DEMO_WINDOW_HELP = Message("/window help, and /window help OP", banner=False)
 DEMO_AGENTS = Message("the agents pane, /agents: the subagent tree", banner=False)
 DEMO_AGENTS_HELP = Message("the agents pane with its keys, ?", banner=False)
-DEMO_PICKER_SKILLS = Message("the skill picker, /skills", banner=False)
-DEMO_PICKER_MODELS = Message("the model picker, /pick-model", banner=False)
+DEMO_PICKER_SKILLS = Message("the skill picker, /skill", banner=False)
+DEMO_PICKER_MODELS = Message("the model picker, /model", banner=False)
 DEMO_THEME = Message("THEME {theme}  CODE_STYLE {style}  HOST_COLOR {host}", banner=False)
 DEMO_ROLES = Message("COLOR_* entries", banner=False)
 DEMO_PALETTE = Message("palette slots", banner=False)

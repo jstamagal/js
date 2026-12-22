@@ -138,7 +138,7 @@ The offline suite covers:
 
 - CLI prompt mode, pipe mode, debug-file forwarding, reasoning/maxout overrides.
 - `js --commit` default cwd, target dir, stdin/operator context, invalid combos.
-- REPL reset/wipe/rollback behavior.
+- REPL `/new` and rollback behavior.
 - Config env parsing and documented bytes env names.
 - Session path confinement.
 - Runtime context cap hydration.

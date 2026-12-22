@@ -166,8 +166,7 @@ Every field is a `/fset` format (`STATUS_*` in `js/messages.py`), so its text an
 ### `/window` ops (`js/repl_window_commands.py`)
 
 `/window op [arg] op [arg] …` runs its ops in order, and the first refusal stops
-the rest. Bare `/window` is `list`. An op may be shortened to a prefix that names
-one op, or names one op that every other match starts with. A bare number or
+the rest. Bare `/window` is `list`. An op is its whole word, in any case. A bare number or
 window name means `refnum`.
 
 | Op | Arg | What it does |
@@ -268,9 +267,9 @@ not change existing workers.
 
 ## Pickers
 
-- **`/pick-model` (and bare `/model` in main):** `js/picker.py`, a prompt_toolkit picker over saved logins and their cached model lists; it applies its choice to the focused chat.
+- **Bare `/model`, in any window:** `js/picker.py`, a prompt_toolkit picker over saved logins and their cached model lists; it applies its choice to the focused chat.
 - **`/session` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_query.py` and `js/session_index.py`.
-- **`/skills`:** `js/skill_picker.py`, which toggles skills and writes `SKILLS_DISABLED`.
+- **Bare `/skill`:** `js/skill_picker.py`, which toggles skills and writes `SKILLS_DISABLED`.
 - **`js --login`** is its own full-screen prompt_toolkit app outside the REPL: `js/login_tui.py` (the screen, Keys and Roles), `js/login_tui_providers.py`, `js/login_tui_settings.py`, `js/login_tui_models.py`, drawn with `js/login_tui_kit.py`. The REPL does not use it.
 
 ## Startup banner and resume

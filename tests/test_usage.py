@@ -1,5 +1,5 @@
 """Session usage: tokens and cost per model call, totals that survive resume,
-/cost, and the status bar's session figure."""
+/stats, and the status bar's session figure."""
 
 from __future__ import annotations
 
@@ -193,7 +193,7 @@ def test_compaction_summary_calls_are_charged_to_the_session(tmp_path, monkeypat
     assert usage.totals(cfg.session_file).input_tokens == 5000
 
 
-# --- /cost and the status bar -------------------------------------------------------
+# --- /stats and the status bar ------------------------------------------------------
 
 def _repl(cfg, monkeypatch, lines, **kwargs) -> None:
     """Run the REPL on ``cfg`` over ``lines``."""
@@ -209,26 +209,26 @@ def _status_bar(cfg, monkeypatch, width: int) -> str:
     return built["status"](width)
 
 
-def test_cost_command_prints_the_totals(tmp_path, monkeypatch, capsys):
+def test_stats_prints_the_totals(tmp_path, monkeypatch, capsys):
     cfg = _priced_cfg(tmp_path)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(12_345, 678, cache_read=2_000, cache_write=0))])
     live = usage.totals(cfg.session_file)
 
     capsys.readouterr()
-    _repl(cfg, monkeypatch, ["/cost"])
+    _repl(cfg, monkeypatch, ["/stats"])
 
     out = capsys.readouterr().out
     for figure in ("12,345", "678", "2,000", usage.format_dollars(live.cost), "gpt-5"):
         assert figure in out
 
 
-def test_cost_command_shows_tokens_only_for_an_unpriced_model(tmp_path, monkeypatch, capsys):
+def test_stats_shows_tokens_only_for_an_unpriced_model(tmp_path, monkeypatch, capsys):
     cfg = replace(_cfg(tmp_path), model="no-such-model-anywhere", provider_id="openai")
     cfg.session_file.parent.mkdir(parents=True, exist_ok=True)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(4_321, 99))])
 
     capsys.readouterr()
-    _repl(cfg, monkeypatch, ["/cost"])
+    _repl(cfg, monkeypatch, ["/stats"])
 
     out = capsys.readouterr().out
     assert "4,321" in out and "99" in out
@@ -271,13 +271,13 @@ def test_status_text_before_any_call_is_empty():
     assert usage.status_text(usage.UsageTotals()) is None
 
 
-def test_wipe_starts_the_totals_again(tmp_path, monkeypatch, capsys):
+def test_new_starts_the_totals_again(tmp_path, monkeypatch, capsys):
     cfg = _priced_cfg(tmp_path)
     _run(cfg, monkeypatch, [_reply(text="hi", use=_usage(100, 10))])
 
     cfg.prompts_dir.mkdir(parents=True, exist_ok=True)
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
-    state = run_async(monkeypatch, cfg, ["/wipe"])
+    state = run_async(monkeypatch, cfg, ["/new"])
 
     # The chat it left keeps what it was charged; the new one starts at zero.
     assert usage.totals(Path(cfg.session_file)).calls == 1

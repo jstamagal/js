@@ -504,14 +504,6 @@ def test_help_window_and_window_keys_say_the_same_outside_a_screen(capsys):
     assert msgs.describe_keys(("c-w", "?")) in SGR.sub("", helped)
 
 
-def test_short_ops_keep_their_prefixes_beside_the_new_ops():
-    assert repl_window_commands.match_op("k")[0] == "kill"
-    assert repl_window_commands.match_op("r")[0] == "refnum"
-    assert repl_window_commands.match_op("ke")[0] == "keys"
-    assert repl_window_commands.match_op("reo")[0] == "reopen"
-    assert repl_window_commands.match_op("kill_f")[0] == "kill_finished"
-
-
 def _drive(keys_typed: list[str], windows: screen.Windows):
     lines: list[str] = []
     buffers: list[str] = []

@@ -9,15 +9,12 @@ reload reproduces the running configuration.
 from __future__ import annotations
 
 import asyncio
-import copy
-from dataclasses import replace
 
 import pytest
 from repl_driver import record_turns, run_async, within
 
 from js import (
     messages as msgs,
-    paths,
     repl_settings_commands,
     runtime,
     setcmd,
@@ -29,7 +26,7 @@ from js.config import Config
 from js.sampling import Sampling
 
 # ---------------------------------------------------------------------------
-# /set and /show: display forms vs mutations
+# /set: display forms vs mutations
 # ---------------------------------------------------------------------------
 
 def _repl_cfg(tmp_path) -> Config:
@@ -58,7 +55,7 @@ def test_set_display_forms_leave_the_store_alone_and_mutations_reach_live_state(
 
     run_async(monkeypatch, cfg, [
         "before",
-        "/set", "/show", "/set MODEL", "/show PROVIDER",
+        "/set", "/set MODEL", "/set PROVIDER",
         "displayed",
         "/set TEMPERATURE 0.3",
         "set",
@@ -216,19 +213,3 @@ def test_save_round_trip_reproduces_the_values_it_is_given(tmp_path):
     ):
         spec = settings.SPEC_BY_KEY[key]
         assert settings.get_dotted(reloaded, spec.path) == settings.get_dotted(store, spec.path)
-
-
-def test_save_after_logout_keeps_provider_settings_cleared(tmp_path, monkeypatch):
-    store = settings.seed_defaults()
-    store.update(PROVIDER="ollama", BASE_URL="http://offline.invalid/v1", API_KEY="old-key")
-    cfg = replace(_repl_cfg(tmp_path), settings=store, provider_id="ollama",
-                  provider_base_url=store["BASE_URL"], provider_api_key=store["API_KEY"])
-    cfg = _with_prompt(tmp_path, monkeypatch, cfg)
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/logout", "/save"], live_settings=copy.deepcopy(store))
-
-    assert turns == []
-    reloaded = setting_layers.collect_settings(config_paths=paths.home_config_files(), env={})
-
-    assert all(settings.knob(reloaded, key) is None for key in ("PROVIDER", "BASE_URL", "API_KEY"))

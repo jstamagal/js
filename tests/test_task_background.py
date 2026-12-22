@@ -8,11 +8,14 @@ import asyncio
 import contextlib
 import gc
 import json
+import os
 import re
 import threading
 import time
 import types
 import weakref
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from repl_driver import record_turns, run_async as run_repl
@@ -118,10 +121,12 @@ def _notes(ctx: ToolContext) -> list[str]:
     return task_jobs.completion_notes(ctx.task_owner)
 
 
-def _sent(monkeypatch, tmp_path, *lines: str) -> list[str]:
+def _sent(monkeypatch, tmp_path, *lines: str, saved: bool = True) -> list[str]:
     """The user message each prompt among `lines` starts its turn with, typed
-    into a REPL session."""
+    into a REPL session, or into one that is not ``saved`` (`js -n`)."""
     cfg = offline_config(tmp_path)
+    if not saved:
+        cfg = replace(cfg, session_file=Path(os.devnull))
     cfg.prompts_dir.mkdir(parents=True, exist_ok=True)
     (cfg.prompts_dir / "01-prompt.md").write_text("sys\n", encoding="utf-8")
     turns = record_turns(monkeypatch)
@@ -264,16 +269,17 @@ def test_each_context_sees_only_its_own_tasks(workers, ctx):
     assert len(notes) == 1 and handle in notes[0]
 
 
-@pytest.mark.parametrize("finished_before_reset", [False, True])
-def test_reset_drops_the_reminder_and_preserves_control(workers, ctx, monkeypatch, tmp_path, finished_before_reset):
+@pytest.mark.parametrize("finished_before_new", [False, True])
+def test_new_drops_the_reminder_and_preserves_control(workers, ctx, monkeypatch, tmp_path, finished_before_new):
+    """In a session that is not saved, /new clears the chat and the REPL goes on."""
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx))
     job = _job(handle, ctx)
-    if finished_before_reset:
+    if finished_before_new:
         workers.release.set()
         job.future.result(timeout=5)
-    [sent] = _sent(monkeypatch, tmp_path, "/reset", "next")
+    [sent] = _sent(monkeypatch, tmp_path, "/new", "next", saved=False)
     assert "<js-reminder>" not in sent
-    if not finished_before_reset:
+    if not finished_before_new:
         assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", handle=handle, context=ctx)
         workers.release.set()
         job.future.result(timeout=5)
@@ -292,10 +298,10 @@ def test_finished_subagent_tasks_do_not_pile_up(workers, ctx):
     assert len(task_jobs._JOBS) <= task_jobs.KEEP_FINISHED_JOBS + 1
 
 
-def test_reset_retains_the_latest_completion_per_owner(ctx, loop_sup, monkeypatch, tmp_path):
+def test_new_retains_the_latest_completion_per_owner(ctx, loop_sup, monkeypatch, tmp_path):
     loop, _sup = loop_sup
     monkeypatch.setattr(task_jobs, "_JOBS", {})
-    cfg = offline_config(tmp_path)
+    cfg = replace(offline_config(tmp_path), session_file=Path(os.devnull))
     registry = ToolRegistry(subagents.tools(), {})
     other = _subagent_ctx()
 
@@ -322,8 +328,8 @@ def test_reset_retains_the_latest_completion_per_owner(ctx, loop_sup, monkeypatc
             await task_jobs.wait_async(job, 5)
             newer.append(job)
 
-        state = types.SimpleNamespace(messages=[{"role": "user", "content": "before reset"}])
-        repl_session_commands._cmd_reset("", state, cfg)
+        state = types.SimpleNamespace(messages=[{"role": "user", "content": "before /new"}])
+        repl_session_commands._cmd_new("", state, cfg)
         assert state.messages == []
         assert _job(old.id, ctx).running()
         release.set()

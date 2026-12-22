@@ -9,8 +9,8 @@ itself; a rotated `session.jsonl.xz` / `.gz` is read too.
 
 Default view ("retained", like js.memory.retained_messages): every message
 record in file order, minus the ones a `rollback_to:N` mark took back out.
-Compaction and /reset take nothing out of this view (the history before them
-was really said).  --live prints instead the history js would send the model
+Compaction and a session_reset mark take nothing out of this view (the history
+before them was really said).  --live prints instead the history js would send the model
 on resume (js.memory.load_replay_messages): reset clears, compaction replaces
 the prefix with the summary (+ reattached files) and keeps the tail.
 
@@ -162,7 +162,7 @@ def replay(path: Path):
             if marker == "session_reset":
                 history = []
                 seen_calls = set()
-                events.append((len(read), record.get("ts"), "/reset"))
+                events.append((len(read), record.get("ts"), "history cleared (session_reset)"))
             elif marker.startswith("rollback_to:"):
                 try:
                     keep = max(0, int(marker.split(":", 1)[1]))
@@ -316,7 +316,7 @@ def main() -> None:
     parser.add_argument("chat", type=Path)
     parser.add_argument("--live", action="store_true", help="the history a resume sends, not everything said")
     parser.add_argument("--agents", action="store_true", help="also print each subagent run under agents/")
-    parser.add_argument("--marks", action="store_true", help="show compaction, /reset, /model, /name, interrupts, errors")
+    parser.add_argument("--marks", action="store_true", help="show compaction, history resets, /model, /name, interrupts, errors")
     parser.add_argument("--width", type=int, default=160)
     args = parser.parse_args()
     render(args.chat, live=args.live, width=args.width, marks=args.marks)

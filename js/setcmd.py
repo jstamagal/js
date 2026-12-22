@@ -1,6 +1,6 @@
 """Settings verbs for the command table in ``js.repl_commands``.
 
-`set`, `show` and `on` operate on a settings dict and an event-hook table,
+`set` and `on` operate on a settings dict and an event-hook table,
 using the registry in `js.settings`; `fset` on the entries `js.fset` holds. The REPL's command table calls these;
 config loading (jsrc, before the REPL exists) calls `apply_config_line`.
 

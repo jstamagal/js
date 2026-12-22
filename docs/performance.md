@@ -262,7 +262,7 @@ returns in a millisecond or two; `python -m js.catalog_refresh` is started
 detached, at most once in five minutes across every js process, holds a lock
 while it works, and prints nothing. Running processes drop their lookups when
 the database file changes. `--refresh-model-catalog` and
-`/refresh-model-catalog` still refresh in the foreground and report.
+`/model refresh` still refresh in the foreground and report.
 
 ## Imports
 

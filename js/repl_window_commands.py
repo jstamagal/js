@@ -4,16 +4,14 @@
 (`js.demo`).
 
 `/window` takes a chain of ops, run in order on the current window, as ircII
-does: `/window new hide`, `/window 3 kill`. An op may be shortened to any
-prefix that names one op, that names one op every other match starts with,
-or that a short op claims (`k` is kill, `h` is hide). A bare number or window
-name makes that window current. With no ops it lists the windows as the tree
-of who started whom. `/window keys` lists every window key as the keymap
-binds it and every op, from `keys.WINDOW_KEYS` and `OPS`; `/window help`
-lists every op from `OPS`, and `/window help OP` one op with its argument and
-example.
+does: `/window new hide`, `/window 3 kill`. A bare number or window name makes
+that window current. With no ops it lists the windows as the tree of who
+started whom. `/window keys` lists every window key as the keymap binds it
+and every op, from `keys.WINDOW_KEYS` and `OPS`; `/window help` lists every op
+from `OPS`, and `/window help OP` one op with its argument and example.
 
-The agent of a window is set by `/agent NAME` or the `agent` op.
+The agent of a window is set by `/agent NAME` or the `agent` op; `/agent
+prompt` prints the main chat's system prompt.
 The original conversation keeps its own view and can move to another slot.
 """
 
@@ -97,9 +95,9 @@ def _op_help(run: _Run, word: str | None):
     if word is None:
         run.lines += help_lines()
         return None
-    op, matches = match_op(word)
+    op = match_op(word)
     if op is None:
-        return _no_op(word, matches)
+        return msgs.WINDOW_UNKNOWN_OP.said(op=word)
     run.lines += help_lines(op)
     return None
 
@@ -232,15 +230,12 @@ def _op_balance(run: _Run, arg) -> None:
 class Op:
     """One /window op: the argument it takes (None for none), what it does,
     what `/window help` and `/window keys` say of it, a /window line that
-    uses it, whether a prefix it shares with other ops is its (``short``:
-    ircII's `k` for kill), and whether it may go without its argument
-    (``optional``)."""
+    uses it, and whether it may go without its argument (``optional``)."""
 
     arg: str | None
     run: Callable[[_Run, Any], Any]
     doc: msgs.Message
     example: str
-    short: bool = False
     optional: bool = False
 
 
@@ -250,16 +245,16 @@ OPS: dict[str, Op] = {
     "new": Op(None, _op_new, msgs.WINDOW_OP_NEW, "/window new agent reviewer name rv"),
     "agent": Op(AGENT, _op_agent, msgs.WINDOW_OP_AGENT, "/window 3 agent coder"),
     "model": Op(MODEL, _op_model, msgs.WINDOW_OP_MODEL, "/window 3 model provider/model", optional=True),
-    "kill": Op(None, _op_kill, msgs.WINDOW_OP_KILL, "/window 3 kill", short=True),
+    "kill": Op(None, _op_kill, msgs.WINDOW_OP_KILL, "/window 3 kill"),
     "kill_others": Op(None, _op_kill_others, msgs.WINDOW_OP_KILL_OTHERS, "/window kill_others"),
     "kill_finished": Op(None, _op_kill_finished, msgs.WINDOW_OP_KILL_FINISHED, "/window kill_finished"),
     "closed": Op(None, _op_closed, msgs.WINDOW_OP_CLOSED, "/window closed"),
     "reopen": Op(CLOSED, _op_reopen, msgs.WINDOW_OP_REOPEN, "/window reopen 1"),
-    "hide": Op(None, _op_hide, msgs.WINDOW_OP_HIDE, "/window hide", short=True),
+    "hide": Op(None, _op_hide, msgs.WINDOW_OP_HIDE, "/window hide"),
     "hide_others": Op(None, _op_hide_others, msgs.WINDOW_OP_HIDE_OTHERS, "/window hide_others"),
     "show": Op(WINDOW, _op_show, msgs.WINDOW_OP_SHOW, "/window show 3"),
     "swap": Op(WINDOW, _op_swap, msgs.WINDOW_OP_SWAP, "/window swap rv"),
-    "refnum": Op(WINDOW, _op_refnum, msgs.WINDOW_OP_REFNUM, "/window refnum 3", short=True),
+    "refnum": Op(WINDOW, _op_refnum, msgs.WINDOW_OP_REFNUM, "/window refnum 3"),
     "goto": Op(NUMBER, _op_goto, msgs.WINDOW_OP_GOTO, "/window goto 2"),
     "next": Op(None, _op_next, msgs.WINDOW_OP_NEXT, "/window next"),
     "previous": Op(None, _op_previous, msgs.WINDOW_OP_PREVIOUS, "/window previous"),
@@ -267,7 +262,7 @@ OPS: dict[str, Op] = {
     "up": Op(None, _op_up, msgs.WINDOW_OP_UP, "/window up"),
     "name": Op(NAME, _op_name, msgs.WINDOW_OP_NAME, "/window name rv"),
     "number": Op(NUMBER, _op_number, msgs.WINDOW_OP_NUMBER, "/window number 4"),
-    "move": Op(NUMBER, _op_move, msgs.WINDOW_OP_MOVE, "/window move -1", short=True),
+    "move": Op(NUMBER, _op_move, msgs.WINDOW_OP_MOVE, "/window move -1"),
     "grow": Op(NUMBER, _op_grow, msgs.WINDOW_OP_GROW, "/window grow 5"),
     "shrink": Op(NUMBER, _op_shrink, msgs.WINDOW_OP_SHRINK, "/window shrink 5"),
     "size": Op(NUMBER, _op_size, msgs.WINDOW_OP_SIZE, "/window size 12"),
@@ -280,28 +275,10 @@ OPS: dict[str, Op] = {
 _SCREENLESS = ("keys", "help")
 
 
-def match_op(word: str) -> tuple[str | None, list[str]]:
-    """The op ``word`` names, and the ops it could be: an exact name, else
-    the one short op among the prefix matches, else the one prefix match
-    that every other match starts with."""
+def match_op(word: str) -> str | None:
+    """The op ``word`` names, in any case."""
     word = word.lower()
-    if word in OPS:
-        return word, [word]
-    matches = [op for op in OPS if op.startswith(word)]
-    short = [op for op in matches if OPS[op].short]
-    if len(short) == 1:
-        return short[0], matches
-    shortest = min(matches, key=len) if matches else None
-    if shortest is not None and all(op.startswith(shortest) for op in matches):
-        return shortest, matches
-    return None, matches
-
-
-def _no_op(word: str, matches: list[str]) -> msgs.Said:
-    """Why ``word``, which `match_op` gave ``matches`` for, names no op."""
-    if matches:
-        return msgs.WINDOW_AMBIGUOUS_OP.said(op=word, ops=", ".join(matches))
-    return msgs.WINDOW_UNKNOWN_OP.said(op=word)
+    return word if word in OPS else None
 
 
 def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said | None]:
@@ -313,15 +290,13 @@ def _parse(words: list[str], screen) -> tuple[list[tuple[str, Any]], msgs.Said |
     while i < len(words):
         word = words[i]
         i += 1
-        op, matches = (word.lower(), [word]) if word.lower() in OPS else (None, [])
+        op = match_op(word)
         if op is None:
             view = screen.find(word) if screen is not None else None
             if view is not None or word.isdigit() or word in named_in_chain:
                 steps.append(("refnum", word))
                 continue
-            op, matches = match_op(word)
-        if op is None:
-            return steps, _no_op(word, matches)
+            return steps, msgs.WINDOW_UNKNOWN_OP.said(op=word)
         kind = OPS[op].arg
         if kind is None or (OPS[op].optional and i >= len(words)):
             steps.append((op, None))
@@ -525,8 +500,7 @@ def _op_rows() -> list[tuple[str, str]]:
 
 def help_lines(name: str | None = None) -> list[Line]:
     """`/window help`: every op, from the rows `/window keys`
-    lists. With op ``name``: that op, its short form, what its argument is
-    and an example."""
+    lists. With op ``name``: that op, what its argument is and an example."""
     if name is None:
         rows = _op_rows()
         width = max(text_layout.cells(usage) for usage, _doc in rows)
@@ -537,8 +511,6 @@ def help_lines(name: str | None = None) -> list[Line]:
     lines: list[Line] = [(msgs.WINDOW_HELP_USAGE, {"usage": _usage(name)})]
     lines += [(msgs.WINDOW_HELP_DOC, {"doc": text}) for text in
               text_layout.wrap_words(op.doc.words(), max(20, text_layout.block_width() - 2)).splitlines()]
-    if op.short:
-        lines.append((msgs.WINDOW_HELP_SHORT, {"short": name[0], "op": name}))
     if op.arg is not None:
         lines.append((msgs.WINDOW_HELP_ARG_OPTIONAL if op.optional else msgs.WINDOW_HELP_ARG,
                       {"placeholder": _PLACEHOLDERS[op.arg].words(), "what": _ARG_WORDS[op.arg].words()}))
@@ -596,14 +568,26 @@ def _current(state: ReplState) -> int:
     return state.windows.windows.current if state.windows is not None else 1
 
 
+def _print_system_prompt(state: ReplState) -> None:
+    text = state.system
+    shown = 2048
+    print(text[:shown])
+    if len(text) > shown:
+        msgs.say(msgs.PERSONA_TRUNCATED, shown=shown, size=len(text))
+
+
 def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
     """`/agent [NAME]`: the agent of the window you are in, or the window goes
-    on with a new conversation with NAME (`set_window_agent`)."""
+    on with a new conversation with NAME (`set_window_agent`). `/agent prompt`
+    prints the system prompt."""
     if state is None:
         msgs.say(msgs.REPL_ONLY, command="/agent")
         return None
     number = _current(state)
     agent = arg.strip()
+    if agent == "prompt":
+        _print_system_prompt(state)
+        return None
     if not agent:
         owner = _on_loop(lambda: state.windows.on_screen()) if state.windows is not None else None
         from .demo import DemoWindow
@@ -614,7 +598,7 @@ def _cmd_agent(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
         msgs.say(msgs.AGENT_OF_WINDOW, number=number, agent=shown)
         return None
     if len(agent.split()) > 1:
-        return msgs.USAGE.said(usage="/agent [NAME]")
+        return msgs.USAGE.said(usage="/agent [NAME | prompt]")
     return set_window_agent(state, cfg, number, agent)
 
 
@@ -689,7 +673,7 @@ def _cmd_demo(arg: str, state: ReplState, cfg: Config) -> msgs.Said | None:
 
 
 COMMANDS: dict[str, Command] = {
-    "agent": Command(_cmd_agent, "agent [NAME]", msgs.CMD_AGENT),
+    "agent": Command(_cmd_agent, "agent [NAME | prompt]", msgs.CMD_AGENT),
     "window": Command(_cmd_window, "window [op [arg]]...", msgs.CMD_WINDOW),
     "fold": Command(_cmd_fold, "fold [open|close]", msgs.CMD_FOLD),
     "demo": Command(_cmd_demo, "demo [group]...", msgs.CMD_DEMO, complete="demo"),

@@ -51,7 +51,7 @@ class SettingSpec:
     env: str | None = None      # another env var also read (an older name, or the vendor's own); JS_<KEY> wins over it
     empty: str = EMPTY_NONE     # how an unset value renders
     live: bool = True           # settable live in the REPL
-    secret: bool = False        # mask the value in `show`
+    secret: bool = False        # mask the value `/set` shows
     aliases: tuple[str, ...] = ()  # jsrc verbs that set ``key``: `model X` is `set MODEL X`
 
     @property

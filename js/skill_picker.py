@@ -1,4 +1,4 @@
-"""The skill picker: `/skills` in the REPL.
+"""The skill picker: `/skill` in the REPL.
 
 `SkillPicker` is the state and the keys; `application()` puts it on the
 screen with prompt_toolkit, as the session picker does. It lists every

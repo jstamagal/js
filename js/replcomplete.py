@@ -11,8 +11,6 @@ command it's an argument to — then the command's ``complete`` source decides:
   choices (`js.setting_choices`), e.g. ``EFFORT``.
 - ``fset``   -> /fset entries; the word after the name completes the
   entry's choices, e.g. ``CODE_STYLE`` and ``THEME``.
-- ``keys``   -> setting keys.
-- ``names``  -> provider ids + saved login names.
 - ``events`` -> event names.
 - ``path``   -> filesystem.
 - none       -> no completion (a command argument never reaches the
@@ -126,16 +124,15 @@ class JsCompleter(Completer):
 
     ``commands`` returns the command table as verb -> argument completion
     source (read per keystroke, so aliases defined mid-session complete);
-    ``setting_keys`` is the static setting list; ``fset_names`` the /fset entries; ``names`` returns provider ids
-    + saved login names; ``spell`` is an injected ``str -> list[str]``
-    suggester; ``bare_words`` are the slashless commands. Keeps this module dependency-free and unit-testable.
+    ``setting_keys`` is the static setting list; ``fset_names`` the /fset entries; ``spell`` is an injected
+    ``str -> list[str]`` suggester; ``bare_words`` are the slashless commands. Keeps this module dependency-free
+    and unit-testable.
     """
 
     def __init__(
         self,
         commands: Callable[[], Mapping[str, str | None]],
         setting_keys: Iterable[str] = (),
-        names: Callable[[], Iterable[str]] | None = None,
         spell: Callable[[str], list[str]] | None = None,
         bare_words: Iterable[str] = (),
         fset_names: Iterable[str] = (),
@@ -149,7 +146,6 @@ class JsCompleter(Completer):
         self._fset_names = tuple(fset_names)
         self._bare_words = tuple(bare_words)
         self._setting_keys = tuple(setting_keys)
-        self._names = names
         self._spell = spell
         self._path_completion = path_completion
         self._unknown_arguments = unknown_arguments
@@ -188,16 +184,14 @@ class JsCompleter(Completer):
             if words[1].startswith("-") or len(words) > 2:
                 return [], len(token)
             return fset_value_candidates(words[1], token), len(token)
-        if source in ("set", "keys") or source == "fset" and len(words) == 1:
+        if source in ("set", "fset"):
             # `set` and `fset` take a name in any case and spelling. Each match
             # comes in the spelling that continues the prefix (`COLOU` gives
             # `COLOUR_ERROR`), and a lowercase prefix gets it in lowercase, so
             # the part they share can be filled in.
-            pool = self._setting_keys if source in ("set", "keys") else self._fset_names
+            pool = self._setting_keys if source == "set" else self._fset_names
             found = [spelled for name in pool if (spelled := spelling.continuing(name, key_token)) is not None]
             return sorted({prefix + (name.lower() if key_token.islower() else name) for name in found}), len(token)
-        if source == "names":
-            return _prefix(list(self._names()) if self._names else [], token), len(token)
         if source == "events":
             return event_candidates(token), len(token)
         if source == "path":

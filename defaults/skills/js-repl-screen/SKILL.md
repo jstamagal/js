@@ -41,7 +41,7 @@ start_repl (js/repl.py)                    once per process
     screen.capture_stdio                   -> sys.stdout/stderr = the scrollback
     _turn_consumer task                    -> runs queued lines one at a time
     status_bar.tick task                   -> repaints 10x/s busy, 1x/s idle
-  print_resume_hint; maybe exec_session (/session, /wipe re-exec js)
+  print_resume_hint; maybe exec_session (/session, /new re-exec js)
 ```
 
 The screen has these regions, top to bottom (`screen.build_app`):
@@ -105,8 +105,9 @@ only REPL screen is `js/screen.py`. `js/colors.py` is gone; colour is `js/fset.p
    (`screen.writing_to`). Anything else goes to that subagent with
    `SubagentWindow.send` (queued while it runs, otherwise a new turn on its
    session).
-2. **A turn-state command while a turn runs** (`Command.turn_state`: `reset`,
-   `wipe`, `session`, `compact`, `cd`, `drop`): refused with `TURN_RUNNING`.
+2. **A turn-state command while a turn runs** (`Command.turn_state`: `new`,
+   `session`, `compact`, `cd`): refused with `TURN_RUNNING`. `/compact auto
+   on|off` goes through; `/jail drop` refuses itself.
 3. **`repl_commands.handle_command`** runs on an executor thread, under
    `LIVE_STATE_LOCK`. If it handled the line, that is the end of it. Quit words
    (`exit`, `quit`, `:q`) are handled here. An unknown `/word` is refused with

@@ -10,7 +10,7 @@ from js.replcomplete import JsCompleter, path_candidates, value_candidates
 
 
 def test_completer_uses_supplied_command_prefix():
-    completer = JsCompleter(commands=lambda: {"set": "keys"}, setting_keys=("MODEL",), command_prefix=":")
+    completer = JsCompleter(commands=lambda: {"set": "set"}, setting_keys=("MODEL",), command_prefix=":")
     assert completer.candidates(":se") == ([":set"], 3)
     assert completer.candidates(":set MO") == (["MODEL"], 2)
 
@@ -63,19 +63,19 @@ def test_a_new_table_entry_completes_with_no_completer_change(monkeypatch, tmp_p
 
 
 def test_aliases_complete_as_commands(monkeypatch, tmp_path):
-    completer = _repl_completer(monkeypatch, tmp_path, ["/alias ship save"])
+    completer = _repl_completer(monkeypatch, tmp_path, ["/alias sesame save"])
 
-    assert completer.candidates("/sh")[0] == ["/ship", "/show"]
+    assert completer.candidates("/se")[0] == ["/sesame", "/session", "/set"]
 
 
 def test_shared_prefix_yields_all_for_rotation(completer):
-    cands = completer.candidates("/re")[0]
-    assert {"/reset", "/refresh-model-catalog"} <= set(cands)
+    cands = completer.candidates("/s")[0]
+    assert {"/save", "/session", "/set", "/skill", "/stats"} <= set(cands)
 
 
-def test_compact_prefix_rotates_compact_and_compact_auto(completer):
-    # /compac is a prefix of both -> Tab rotates between them
-    assert set(completer.candidates("/compac")[0]) == {"/compact", "/compact-auto"}
+def test_agent_prefix_rotates_agent_and_agents(completer):
+    # /agen is a prefix of both -> Tab rotates between them
+    assert set(completer.candidates("/agen")[0]) == {"/agent", "/agents"}
 
 
 # ---- routing through JsCompleter.candidates ----
@@ -84,7 +84,6 @@ def _completer(spell=lambda w: ["the"] if w == "teh" else []):
     return JsCompleter(
         commands=_table,
         setting_keys=["COMPACTION_AUTO", "COMPACTION_EXTERNAL_MODEL", "MODEL", "EFFORT"],
-        names=lambda: ["deepseek", "openai", "myvllm"],
         spell=spell,
     )
 
@@ -93,11 +92,6 @@ def test_set_arg_completes_keys():
     cands, n = _completer().candidates("/set COMPACTION_")
     assert cands == ["COMPACTION_AUTO", "COMPACTION_EXTERNAL_MODEL"]
     assert n == len("COMPACTION_")
-
-
-def test_show_arg_completes_keys():
-    cands, _ = _completer().candidates("/show MO")
-    assert cands == ["MODEL"]
 
 
 def test_value_candidates_prefix_matches_reasoning_effort_stops():
@@ -109,19 +103,9 @@ def test_value_candidates_empty_for_unknown_key():
     assert value_candidates("MODEL", "de") == []
 
 
-def test_login_arg_completes_names():
-    cands, _ = _completer().candidates("/login dee")
-    assert cands == ["deepseek"]
-
-
 def test_on_arg_completes_event_names():
     cands, _ = _completer().candidates("/on tool_")
     assert cands == ["tool_call", "tool_result"]
-
-
-def test_provider_arg_completes_names():
-    cands, _ = _completer().candidates("/provider my")
-    assert cands == ["myvllm"]
 
 
 def test_midline_word_routes_to_spell():
@@ -130,7 +114,7 @@ def test_midline_word_routes_to_spell():
     assert n == len("teh")
 
 
-@pytest.mark.parametrize("cmd", ["/model", "/baseurl", "/apikey", "/models", "/compact"])
+@pytest.mark.parametrize("cmd", ["/model", "/name", "/skill", "/compact"])
 def test_known_command_args_never_reach_spellchecker(cmd):
     # A model id like "qwen" would otherwise get English spelling suggestions
     # ("wen", "Owen", "Gwen", ...) that silently replace it on Tab.

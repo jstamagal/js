@@ -186,21 +186,15 @@ REPL commands:
 
 ```text
 /help
-/model                         show the worker chat's model; in main, open the picker
-/pick-model                    open the model picker for the focused chat
+/model                         open the model picker for the focused chat
 /model <model>                 switch the focused chat's model
-/provider <id>                 switch provider (ollama, llama.cpp, mimo, openai, ...)
-/baseurl <url>                 set provider base URL (omit to clear)
-/apikey <key>                  set provider API key (omit to clear)
-/login <id> [key [url [type]]] switch to a provider; with a key, save it as a login too
-/logout                        clear provider/baseurl/apikey for this session
-/models [N]                    list the active provider's models (the first 50, or N)
+/model list [N]                list the provider's models (the first 50, or N)
+/model refresh                 refresh the models.dev catalog now
 /set [NAME [value] | -NAME]   list settings, show one, change one, or put one back
 /fset [NAME [value]]          list how js looks: formats, palette, colours, theme
 /demo [group]...              a window drawing one of everything js shows, in the theme in force
-/show [NAME | group | pattern] list settings and the values the next turn uses
 /save [server]                write your changes into ~/.js/settings.json (server: the saved login)
-/load <file>                  run each line of a file as a command (also /source)
+/load <file>                  run each line of a file as a command
 /on [event command]           list or register event hooks
 /alias [name [command]]       list, show or define a command alias
 /exec <command>               run a shell command; its stdout goes with the next message
@@ -210,25 +204,23 @@ REPL commands:
 /set TOOLS_DISPLAY 1         fold reads and searches, show diffs, running commands and failures
 /set COMPACTION_AUTO off
 /on turn_start set COMPACTION_AUTO off
-/turns
-/persona
+/agent prompt                  print the system prompt, up to its first 2048 characters
 /tools                         the model's tools now; /tools rules: each tool's state and the rule behind it
 /tools session *:ban, shell    this chat's tools: agent.yaml entries applied in order, a later one winning
 /session [query]               open the session picker
-/skills                        open the skill picker: switch each skill on or off (SKILLS_DISABLED)
-/cost                          the session's tokens and cost, in total and by model
-/stats                         this run's summary box, the one the REPL prints when it ends
+/skill                         open the skill picker: switch each skill on or off (SKILLS_DISABLED)
+/stats                         this run's summary box, the chat's tokens and cost by model, the messages in context
+/compact auto on|off           turn auto-compaction on or off
 /cd [dir]                      print or change the session's working directory
-/add <path>[:ro|:rw]           under -C, show a path in the jail (read-only, or :rw)
-/drop <path>                   under -C, stop showing a path added with /add
-/reset
-/wipe
+/jail add <path>[:ro|:rw]      under -C, show a path in the jail (read-only, or :rw)
+/jail drop <path>              under -C, stop showing a path added with /jail add
+/new                           leave this chat as it is and continue in a new one
 exit
 quit
 :q
 ```
 
-The `/pick-model` picker lists your saved logins, not every possible SDK provider.
+The `/model` picker lists your saved logins, not every possible SDK provider.
 `js --logout <provider>` removes that provider and its cached models from the
 picker.
 
@@ -238,7 +230,7 @@ and Tab completion read it, so a new row there is a new command everywhere. The
 leading `/` is required at the input line and optional in files of commands.
 
 `/load <file>` runs each line of the file through that table, in order, so a
-file may hold any command (`model`, `provider`, `alias`, `on`, `set`, ...).
+file may hold any command (`model`, `alias`, `on`, `set`, ...).
 Paths resolve relative to the current project directory; nested `load
 other.irc` lines resolve relative to the script that contains them. The first
 error stops the file and names the file and line.
@@ -300,7 +292,7 @@ the host, outside the jail, with js's own environment.
 files they `load`) too, on the same events in the same order: `session_start`,
 `input`, the turn's events, `pre_compact`/`post_compact`, `session_end`. They
 replay nothing else of the jsrc, so only a handler whose command stands alone
-runs there: `exec`, `name`, `cost` and `refresh-model-catalog`
+runs there: `exec`, `name` and `stats`
 (`stands_alone` on the command's row in `COMMANDS`). A handler whose command
 needs the REPL (`set`, `model`, `fset`, `alias`, `cd`, an alias name, ...) is
 reported once on stderr when it registers and never runs. A handler's output
@@ -353,21 +345,19 @@ jsrc itself goes on past an error.
 `/cd DIR` moves the session: js's working directory and the tools' move to
 `DIR`, and the next user message carries one `<js-reminder>` saying the working
 directory is now `DIR`. Under `-C`, `/cd` goes only to `DIR` or a bound path;
-anywhere else is refused with a pointer to `/add`. `/add PATH` (under `-C`
+anywhere else is refused with a pointer to `/jail add`. `/jail add PATH` (under `-C`
 only) shows `PATH` in the jail from the next tool call on, read-only, or
 read-write as `PATH:rw`; the file tools accept it at once. A kernel or terminal
-session already running sees it after a restart. `/drop PATH` takes back a path
-added with `/add`; the `-C` root cannot be dropped, and neither can the path
+session already running sees it after a restart. `/jail drop PATH` takes back a path
+added with `/jail add`; the `-C` root cannot be dropped, and neither can the path
 the working directory is in. Each of the three tells the model once, and
 writes a `workspace:` mark to the session: resuming the session puts the
-working directory back, and under the same `-C` it puts the `/add` paths back.
-`/cd` and `/drop` wait for a running turn to end.
+working directory back, and under the same `-C` it puts the `/jail add` paths back.
+`/cd` and `/jail drop` wait for a running turn to end.
 
-`/reset` clears the in-process conversation and writes a `session_reset` mark to
-the JSONL so future loads ignore older messages in that file.
-
-`/wipe` leaves the chat as it is, whole, and continues in a new chat in the
-same project; the old one resumes like any chat.
+`/new` leaves the chat as it is, whole, and continues in a new chat in the
+same project; the old one resumes like any chat. A session that is not saved
+(`js -n`) is only cleared.
 
 Reasoning streams in and folds to one line, `N tok reasoning`, when the answer
 starts: `REASONING_DISPLAY` 1, the default. `0` hides it, `2` leaves it visible,
@@ -379,7 +369,7 @@ The line above the input is the status bar: `[HH:MM] provider/model context`
 on the left, `agent/session cache N% cost` on the right, and while a turn runs a
 spinner in the middle with the output-token count, the running tool and its
 elapsed seconds, or `compacting`. The cost is the session's spend so far
-(`/cost` breaks it down); with no priced call it is a token count. On a narrow
+(`/stats` breaks it down); with no priced call it is a token count. On a narrow
 terminal it drops the cache figure first, then shortens the model name, then
 drops the provider, the token count, the cost and the agent id; the clock,
 spinner and session stay. A session started with `--session NAME` shows its
@@ -479,10 +469,8 @@ on with its agent. As many closed windows are kept as `WINDOW_MAX`.
 `/window kill_finished` clears every ended window now, on screen or not.
 
 `/window` is ircII's: a chain of ops run in order on the current window,
-`/window new agent reviewer name rv`, `/window 3 kill`. Any prefix that names
-one op works (`/window prev`), as does one where an op's name starts every
-other match, and `k`, `h` and `r` are kill, hide and refnum. A bare number
-or name makes that window current. With no ops it shows the windows as the
+`/window new agent reviewer name rv`, `/window 3 kill`. An op is its
+whole word, in any case. A bare number or name makes that window current. With no ops it shows the windows as the
 tree of who started whom, with the original conversation at the root
 and each agent under the conversation that started it. Each row has its window number, `*` the current one and
 `+` one with unseen output, the agent by its run's path
@@ -491,7 +479,7 @@ does now (its tool, or the tokens it has written) and its label, the same
 path and label its launch and end lines give; a window drawn away from the
 agent that started it, because that agent's window has closed, names that
 agent. `/window help` lists every op, and `/window help OP`
-(any prefix that names one) shows that op with its argument and an example.
+shows that op with its argument and an example.
 `/window keys`, `/help window` and Ctrl-W `?` list every window key as the
 keymap binds it and every op.
 
@@ -503,7 +491,7 @@ history and any work in progress. `/agent` alone shows the selected agent.
 Use `/window model MODEL` (or `/model MODEL`) to choose the model for the
 focused chat, before its first prompt or between turns. `/window 2 model MODEL`
 selects window 2 and changes that chat. Omit `MODEL` from the window op to see
-that chat's current selection. `/pick-model` also acts on the focused chat.
+that chat's current selection. Bare `/model` opens the picker for the focused chat.
 The confirmation identifies the window and model, and switching a worker does
 not change main or any sibling. `/set MODEL` still changes the main chat and
 the default for new chats that inherit it; it does not retarget existing workers.
@@ -1080,7 +1068,7 @@ see `<dir>`, and it puts the tools in a jail:
   jail. Each runs in a Landlock domain (Landlock ABI 9 or later; without it
   `-C` refuses to start) that refuses connecting to the sockets of docker,
   containerd, podman, libvirt, incus and lxd, to a unix socket inside a
-  `JAIL_BIND` or `/add` path made outside the jail (a bind that names a
+  `JAIL_BIND` or `/jail add` path made outside the jail (a bind that names a
   socket itself keeps it), and to an abstract unix socket made outside the
   jail, such as an X11 display. A socket in `<dir>` or the jail's `/tmp`, and
   one a jailed command makes, stays reachable; so do other system sockets
@@ -1112,7 +1100,7 @@ see `<dir>`, and it puts the tools in a jail:
 - What configures the run from inside `<dir>` is not the jailed agent's to
   change. A project `.js/` that is there when js starts (its `settings.json`, `jsrc`, `on`
   handlers, agents, `tools.yaml`) is read as ever and is read-only in the
-  jail, for commands and file tools alike; a `JAIL_BIND` or `/add` entry
+  jail, for commands and file tools alike; a `JAIL_BIND` or `/jail add` entry
   that names it (`"<dir>/.js:rw"`) opens it. `<dir>/.env` fills only the
   environment of the commands the tools start, never js's own: no setting
   (`JS_JAIL_BIND`), and nothing a program js starts on the host reads, comes
@@ -1748,7 +1736,6 @@ The memory layer is append-only JSONL plus control marks:
 - `rollback_to:N`: future loads truncate the loaded message list to `N`.
 - `compaction:{...}`: future loads rebuild context as the unchanged system
   prompt, one `<compaction-summary>` user message, and a safe recent tail.
-- `/wipe`: leaves the chat whole and continues in a new one.
 
 Use `/compact [focus]` in the REPL or `js --compact <session>` offline to append
 a compaction mark without rewriting the JSONL file. In the REPL, `/compact`

@@ -59,17 +59,17 @@ persists each completed turn.
 | `js/observer.py` | the observer: a finished worker's own request continued with an audit prompt, its flag posted to the worker's board |
 | `js/repl.py` | the interactive REPL: startup (`start_repl`), the input loop, the turn queue and steering, the status bar, the `/session` switch |
 | `js/repl_commands.py` | the REPL's slash commands: the command table (`COMMANDS`) assembled from the `repl_*_commands` rows, dispatch, `/help`, `/load`, aliases and the startup run of the config files |
-| `js/repl_agent_commands.py` | `/persona`, `/tools`, `/skill`, `/skills`: the system prompt, tools and skills a turn carries |
+| `js/repl_agent_commands.py` | `/tools`, `/skill`: the tools and skills a turn carries |
 | `js/repl_hook_commands.py` | `/on` and `/exec`: a command run on an event, and the shell command whose stdout is queued for the next user message |
 | `js/repl_job_commands.py` | `/jobs`, `/cancel`: the supervisor's jobs and the queued prompts; `/agents`: the subagent tree |
 | `js/agents_view.py` | The agents pane: the subagent tree as rows, its keys |
 | `js/toolkit/task_tree.py` | The subagent tree as the `task` tool's text: live state, tokens, kill reports |
-| `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/demo`, the demo's window |
+| `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/agent`, a window's agent and the system prompt; `/demo`, the demo's window |
 | `js/demo.py`, `js/demo_cli.py` | the demo: one of everything js draws, through the console sink, the screen's surfaces and `screen.snapshot`, into a scrollback; its walks (every message, stock tool, colour, display setting and console event) recorded in `Stage.drawn`; the `/demo` window (`DemoWindow`), redrawn by a changed setting (`apply_settings_result`); `js demo`, the same printed |
-| `js/repl_model_commands.py` | `/model`, `/pick-model`, `/provider`, `/baseurl`, `/apikey`, `/login`, `/logout`, `/models`, `/refresh-model-catalog`; the model stamp a turn would write (`live_stamp`) |
-| `js/repl_session_commands.py` | `/reset`, `/wipe`, `/turns`, `/cost`, `/stats`, `/copy`, `/view`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
-| `js/repl_settings_commands.py` | `/set`, `/fset`, `/show`, `/save`, `/compact-auto`: the effective `/set` view, what `/save` compares against (`mark_saved`), and live state following a changed setting (`apply_settings_result`) |
-| `js/repl_workspace_commands.py` | `/cd`, `/add`, `/drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
+| `js/repl_model_commands.py` | `/model`: the picker, a switch by name, `list` and `refresh`; the model stamp a turn would write (`live_stamp`) |
+| `js/repl_session_commands.py` | `/new`, `/stats`, `/copy`, `/view`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
+| `js/repl_settings_commands.py` | `/set`, `/fset`, `/save`: the effective `/set` view, what `/save` compares against (`mark_saved`), and live state following a changed setting (`apply_settings_result`) |
+| `js/repl_workspace_commands.py` | `/cd`, `/jail add`, `/jail drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, the command-table row (`Command`), and carrying live settings into the route and tool registry |
 | `js/config.py` | environment parsing, session reservation, model/provider caps, vision heuristic |
 | `js/settings.py` | the setting registry (`REGISTRY`, `SettingSpec`), the defaults/settings.json layer (`default_value`, `knob`) and its layout of tabs and sections (`SettingSpec.tab`, `.section`, `.doc`, `in_layout_order`), the live settings store (`live_value`), the operator's store display settings are drawn from (`display_value`) and how a `/set` reaches running agents (`reach`) |
@@ -534,7 +534,7 @@ response `compaction.note_response` compares its cache-read tokens with the
 previous response of the same conversation and model; a drop of more than 5%
 and at least 2000 tokens prints one cache-break line at level 2. A compaction or
 tool-result clearing resets that baseline, because the drop it causes is
-expected; so do `/reset` and `/wipe`. A response without usage keeps the
+expected; so does `/new`. A response without usage keeps the
 baseline. The channel
 prints only while the async REPL has installed a sink; elsewhere every hook is
 a no-op.
@@ -566,7 +566,7 @@ Provider request retry:
   request at once. `_open_stream` sets the OpenAI and Anthropic SDK clients'
   `max_retries` to 0, so these retries are the only ones. The turn runs them
   itself (`turn_call.ModelCaller`), between overflow and max-output recovery; every other model
-  request (compaction summaries, the `/login` test) goes through
+  request (compaction summaries, the login screen's test) goes through
   `retry.call` under the same budget.
 - Three clocks bound a request (`retry.StreamLimits`, 0 is no limit for
   each). `CONNECT_TIMEOUT` (default 15) is the TCP and TLS handshake, laid

@@ -131,7 +131,7 @@ command output as `<\/js-reminder>`.
 | turn cut off | `turn-cut-off.md` | queued onto the next user message |
 | mode switch (REPL ↔ `-p`) | `mode-switch.md` + `mode-presence-*.md` | appended to the user message |
 | model switch | `model-changed.md` | appended to the user message |
-| `/cd`, `/add`, `/drop` | `working-directory.md`, `jail-path-added.md`, `jail-path-removed.md` | queued |
+| `/cd`, `/jail add`, `/jail drop` | `working-directory.md`, `jail-path-added.md`, `jail-path-removed.md` | queued |
 | `/exec`, `on EVENT exec` output | `hookexec.reminder` | queued (REPL) |
 | background task finished / cancelled | `background-task-finished.md` | steered user message at the next tool boundary, or a wake turn (`SUBAGENT_WAKE`) |
 | skill offered when a file is touched | `skill-offer.md` | prepended to the read/write/patch **tool result**, once per skill per session |

@@ -86,7 +86,7 @@ to the same room, measured on the compacted history.
    `js --compact SESSION [-p FOCUS | -p -] [-m MODEL]` forces it on an existing
    session file. The offline command builds the config without resuming the
    session, so `same` means the configured model of `--agent`/`DEFAULT_AGENT`,
-   not the session's last model: pass `-m` (and `--agent`). `/compact-auto on|off` sets
+   not the session's last model: pass `-m` (and `--agent`). `/compact auto on|off` sets
    `COMPACTION_AUTO`.
    Between-turn compaction runs after REPL turns, after a saved `-p` run that
    printed an answer, and in `Conversation.ask()` (swarm); subagent runs do not
@@ -174,7 +174,7 @@ it holds the exact before and after.**
   Anthropic wire gets cache breakpoints instead (`ANTHROPIC_PROMPT_CACHE`).
 - Status bar `cache N%` = last call's `cache_read_tokens / input_tokens` (last
   call only, not a session total). `ctx N` = context tokens at the last budget
-  check. There is no `/context` command; `/cost` shows spend.
+  check. There is no `/context` command; `/stats` shows spend.
 - Cache-break notice: a cache read that drops > 5% and ≥ 2000 tokens against the
   previous response of the same model prints "Prompt cache break: …" (at
   `NET_DISPLAY` 2).

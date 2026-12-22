@@ -62,8 +62,8 @@ def test_tool_mark_names_a_parameter_no_case_gives(found):
 
 
 def test_repl_mark_names_a_command_with_no_case(found):
-    listing = _without(found["repl"]["listing"], lambda c: "cost" not in (c["covers"].get("command") or []))
-    assert "command /cost: no case" in jsmark_run.gaps("repl", listing)
+    listing = _without(found["repl"]["listing"], lambda c: "stats" not in (c["covers"].get("command") or []))
+    assert "command /stats: no case" in jsmark_run.gaps("repl", listing)
 
 
 def test_repl_mark_names_a_key_action_with_no_case(found):

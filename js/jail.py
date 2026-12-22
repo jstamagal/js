@@ -14,15 +14,16 @@ Under `-C`:
   network mount itself (a dead server would stall that). The jail's `/tmp` and `~/.js/tmp` are directories private
   to this js process. DIR is bound read-write at its real path. The PATH
   directories, rustup's toolchains and the kernel's interpreter under a hidden
-  tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/add` binds are bound back.
+  tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/jail add`
+  binds are bound back.
   Each `JAIL_HIDE` path (~/.js, ~/.ssh and the like) those binds would show
   is mounted empty, so a jail rooted at $HOME still shows no keys. The
   network is shared, so a TCP listener on the host is reachable.
 - no jailed command reaches a host daemon that would act for it outside the
   jail: each runs in a Landlock domain (`_SOCKET_GUARD`) that refuses to
   connect it to the `DAEMON_SOCKETS` (docker, containerd, podman, libvirt,
-  incus, lxd), to any unix socket inside a `JAIL_BIND` or `/add` bind made
-  outside the jail, and to any abstract unix socket made outside the jail
+  incus, lxd), to any unix socket inside a `JAIL_BIND` or `/jail add` bind
+  made outside the jail, and to any abstract unix socket made outside the jail
   (an X11 display, an ICE session). bwrap's no_new_privs stops sudo, pkexec
   and every setuid program.
 - the file tools resolve every path and refuse one outside DIR and the bound
@@ -32,7 +33,7 @@ Under `-C`:
   change: each setup layer js reads there (a project `.js/`, with its
   settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
-  (`Jail.guarded`), unless a `JAIL_BIND` or /add entry opens it.
+  (`Jail.guarded`), unless a `JAIL_BIND` or `/jail add` entry opens it.
 
 The stock jail is process-wide; assemblies can scope their own jail state.
 The operator's `exec` commands (js/hookexec.py) are not tools and run on the
@@ -526,7 +527,7 @@ class Jail:
     root: Path
     bwrap: str
     private: Path                       # holds the jail's /tmp and ~/.js/tmp
-    added: list[Bind] = field(default_factory=list)   # /add binds
+    added: list[Bind] = field(default_factory=list)   # /jail add binds
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
     # The setup layers inside DIR, read-only in the jail (`guard`), and the
     # working directories they were looked up for.
@@ -549,7 +550,7 @@ class Jail:
 
     def binds(self, setting: object = ()) -> list[Bind]:
         """The guarded setup layers, then the `JAIL_BIND` entries and the
-        `/add` binds, which win over them: an entry that names a guarded
+        `/jail add` binds, which win over them: an entry that names a guarded
         layer opens it. Invalid entries in ``setting`` are skipped; `/set`
         refuses them."""
         out: list[Bind] = []
@@ -749,17 +750,17 @@ class Jail:
         return real
 
     def bound(self, path: Path, setting: object = ()) -> bool:
-        """Whether ``path`` lies in DIR, a `JAIL_BIND` entry or an /add bind."""
+        """Whether ``path`` lies in DIR, a `JAIL_BIND` entry or a /jail add bind."""
         real = real_path(path)
         return any(_under(real, real_path(b.path)) for b in [Bind(self.root), *self.binds(setting)])
 
     def add(self, bind: Bind) -> None:
-        """Show ``bind`` from the next command on (/add). A path added again
-        takes the new access."""
+        """Show ``bind`` from the next command on (/jail add). A path
+        added again takes the new access."""
         self.added = [b for b in self.added if b.path != bind.path] + [bind]
 
     def drop(self, path: Path) -> bool:
-        """Stop showing an /add bind. False when ``path`` was not added."""
+        """Stop showing a /jail add bind. False when ``path`` was not added."""
         kept = [b for b in self.added if b.path != path]
         dropped = len(kept) != len(self.added)
         self.added = kept
@@ -825,7 +826,7 @@ class Jail:
             implicit += [Bind(p, False) for p in reach(Path("/etc/resolv.conf"))]
         # What a JAIL_HIDE path may not cover: js's own binds (spilled tool
         # results, this command's kernel paths), never DIR, a JAIL_BIND or
-        # /add entry, or a PATH directory.
+        # /jail add entry, or a PATH directory.
         candidates = [*_results_binds(),
                       *(Bind(p, False) for extra in extra_ro for p in reach(Path(extra))),
                       *(Bind(Path(p), True) for p in extra_rw)]
@@ -865,7 +866,7 @@ class Jail:
     def _socket_paths(self, setting: object, extra_rw: tuple[Path, ...]) -> tuple[list[str], list[str]]:
         """The paths `_SOCKET_GUARD` denies and allows a jailed command to
         connect beneath. Denied: each `DAEMON_SOCKETS` path that exists, and
-        each `JAIL_BIND` and /add bind but one that names a socket itself.
+        each `JAIL_BIND` and /jail add bind but one that names a socket itself.
         Allowed: DIR, the private /tmp and ~/.js/tmp where the jail shows
         them, and ``extra_rw`` (the kernel's own sockets). Each is named as
         the jail sees it: a rule holds an inode, so one on the private /tmp
@@ -1290,7 +1291,7 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
 
 
 def child_workspace(jail: Jail, *, share_tmp: bool = False) -> dict:
-    """``jail`` as JSON for a child js process: its DIR and `/add` binds,
+    """``jail`` as JSON for a child js process: its DIR and `/jail add` binds,
     which the child enters a jail of its own with (`enter`); with
     ``share_tmp`` also its private directory and when it was made, which the
     child adopts (`adopt`) to share this process's /tmp."""
@@ -1302,8 +1303,8 @@ def child_workspace(jail: Jail, *, share_tmp: bool = False) -> dict:
 
 def adopt(workspace: Mapping) -> Jail:
     """Put this process's tools in the jail of the js process that started
-    it, from its `child_workspace(share_tmp=True)`: the same DIR, `/add` binds and
-    private directory, so both see one /tmp and one ~/.js/tmp. The parent
+    it, from its `child_workspace(share_tmp=True)`: the same DIR, `/jail add`
+    binds and private directory, so both see one /tmp and one ~/.js/tmp. The parent
     made the jail and ran its self-test, and it removes the private directory:
     adopting makes no directory, runs no self-test and cleans nothing up,
     at exit or on `leave`. Raises JailError with one line when it cannot: no

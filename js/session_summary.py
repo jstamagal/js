@@ -463,8 +463,9 @@ def _drawn(runs: list[fset.Run], stream: Any) -> str:
 def print_box(session_file: Path | None, since: float, *, resume: str | None = None,
               only_if_used: bool = False) -> bool:
     """Print the box of the run of ``session_file`` since ``since`` to
-    stdout. A session that is not saved has no records: it says so, or
-    with ``only_if_used`` prints nothing, as it does for a run with no model
+    stdout. A session that is not saved has no records: it says so and that
+    its totals follow, which `/stats` prints next, or with ``only_if_used``
+    prints nothing, as it does for a run with no model
     call and no tool call. Whether the box was printed."""
     if session_file is None or str(session_file) in ("", os.devnull):
         if not only_if_used:

@@ -437,8 +437,7 @@ def test_a_response_without_usage_keeps_the_baseline(tmp_path):
     assert compaction.note_response(context, model_key="p/m", cache_read=100_000, now=2.0) is None
 
 
-@pytest.mark.parametrize("command", ["/reset", "/wipe"])
-def test_clearing_the_history_is_not_a_cache_break(monkeypatch, tmp_path, command):
+def test_clearing_the_history_is_not_a_cache_break(monkeypatch, tmp_path):
     from repl_driver import run_async
 
     from js.config import from_env
@@ -448,7 +447,7 @@ def test_clearing_the_history_is_not_a_cache_break(monkeypatch, tmp_path, comman
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", context)
     cfg = replace(from_env(), session_file=tmp_path / "session.jsonl")
     compaction.note_response(context, model_key="p/m", cache_read=100_000, now=0.0)
-    run_async(monkeypatch, cfg, [command])
+    run_async(monkeypatch, cfg, ["/new"])
     assert compaction.note_response(context, model_key="p/m", cache_read=0, now=1.0) is None
 
 

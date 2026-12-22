@@ -48,7 +48,7 @@ jail).
   `/proc`, bwrap's minimal `/dev`, the private `/tmp`, `/home` and
   `/run/user` as empty tmpfs, and the file `/etc/resolv.conf` points to
   (`/run/systemd/resolve/stub-resolv.conf` with systemd-resolved). DIR, PATH
-  directories, `JAIL_BIND` and `/add` binds appear at their paths, with only
+  directories, `JAIL_BIND` and `/jail add` binds appear at their paths, with only
   the directories leading to them; `/srv`, `/mnt`, `/media`, `/var`, `/root`,
   `/sys`, `/boot` and every other entry of `/` do not exist.
 - `auto`: the model's `MODEL_POLICY` `jail_root`, else `full`. Each command
@@ -64,12 +64,12 @@ jail).
 | `/tmp` | a **private** tmp for this js process, shared by its commands, deleted at exit |
 | `/home`, `/run/user`, the operator's home, every NFS/CIFS/sshfs mount | empty tmpfs (`JAIL_BASE_HIDDEN_DIRS`, `JAIL_HIDE_OPERATOR_HOME`, `JAIL_HIDE_NETWORK_FILESYSTEMS`) |
 | PATH dirs under a hidden tree, `~/.rustup`, the kernel interpreter | bound back read-only |
-| `JAIL_BIND` entries, `/add` binds | as given (`:ro` default, `:rw`) |
+| `JAIL_BIND` entries, `/jail add` binds | as given (`:ro` default, `:rw`) |
 | `JAIL_HIDE` entries | blanked even inside DIR or a bind |
 | `<home>/tmp` | the private js-tmp (not the real one) |
 | `<home>/var/sessions/<project>/<chat>/tool-results/` | read-only, so spilled results can be read |
 | `DAEMON_SOCKETS` (`/run/docker.sock`, `/run/docker`, `/run/containerd`, `/run/podman`, `/run/libvirt`, `/run/incus`, incus/lxd `unix.socket`) | visible, but connect() is refused (EACCES), whatever DIR, `JAIL_BIND` and `JAIL_HIDE` say; a socket the daemon makes again later is refused too |
-| a unix socket inside a `JAIL_BIND` or `/add` path made outside the jail (e.g. `~/.cache/cua-driver/cua-driver.sock`) | connect() refused; the bind's files stay as given; a bind naming the socket itself keeps it |
+| a unix socket inside a `JAIL_BIND` or `/jail add` path made outside the jail (e.g. `~/.cache/cua-driver/cua-driver.sock`) | connect() refused; the bind's files stay as given; a bind naming the socket itself keeps it |
 | abstract unix sockets made outside the jail (`@/tmp/.X11-unix/X0`, ICE) | connect() refused (EPERM) |
 | sockets in DIR, the jail's `/tmp`, the kernel's socket dir, ones a jailed command makes, other system sockets (system bus, nix, tailscale, journald) | reachable |
 | setuid programs (`sudo`, `pkexec`) | refused: bwrap sets `no_new_privs` |
@@ -121,8 +121,8 @@ js -C ~/bench/run1 \
   -p "…"
 ```
 
-Under `-C` in the REPL: `/add PATH[:rw]` binds a path for the session,
-`/drop PATH` removes one, `/cd DIR` only moves inside the jail.
+Under `-C` in the REPL: `/jail add PATH[:rw]` binds a path for the session,
+`/jail drop PATH` removes one, `/cd DIR` only moves inside the jail.
 
 ### Prompt variables under `-C`
 
@@ -139,7 +139,7 @@ prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.
 - **Resume re-jails only through the picker** (bare `js --session`, or a
   REPL `/session` switch). `--session NAME`, `--last` and the printed
   `Continue:` line carry no `-C`: add `-C DIR` again. `JAIL_BIND` is re-read
-  from DIR's settings; `/add` binds return only under the same jail root.
+  from DIR's settings; `/jail add` binds return only under the same jail root.
 - Sessions are filed under DIR's project: `var/sessions/<slug of DIR's root>/`.
 - The jail tests (`tests/test_jail.py`) cannot run inside a jail: nested
   bwrap is skipped.

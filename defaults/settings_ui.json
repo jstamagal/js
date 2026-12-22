@@ -455,7 +455,7 @@
     "MODEL_CATALOG_AUTO_REFRESH": {
       "label": "Catalog Auto-Refresh",
       "help": "Downloads it in the background when it gets old.",
-      "details": "When on, a stale models.dev catalog, and opencode-go's price list if you use opencode-go, is downloaded by a quiet background process while js keeps using the old copy. Off keeps what you have; js --refresh-model-catalog or /refresh-model-catalog refreshes both now. A missing opencode-go price list is fetched once either way.",
+      "details": "When on, a stale models.dev catalog, and opencode-go's price list if you use opencode-go, is downloaded by a quiet background process while js keeps using the old copy. Off keeps what you have; js --refresh-model-catalog or /model refresh refreshes both now. A missing opencode-go price list is fetched once either way.",
       "when": "new_agents"
     },
     "ANTHROPIC_REQUIRED_EFFORT": {
@@ -569,9 +569,9 @@
     },
     "SKILLS_DISABLED": {
       "label": "Turned-Off Skills",
-      "help": "/skills turns them on and off too.",
+      "help": "/skill turns them on and off too.",
       "example": "[\"herdr\"]",
-      "details": "Skills no agent may use. A skill is a packaged how-to (a folder with a SKILL.md) that an agent loads when it needs it. A skill named here is left out of the agent's catalog and refused if the agent or /skill asks for it. Names match in any case. Easier: /skills opens a picker where you switch each one on or off. An empty list leaves every skill available.",
+      "details": "Skills no agent may use. A skill is a packaged how-to (a folder with a SKILL.md) that an agent loads when it needs it. A skill named here is left out of the agent's catalog and refused if the agent or /skill asks for it. Names match in any case. Easier: /skill opens a picker where you switch each one on or off. An empty list leaves every skill available.",
       "when": "new_agents"
     },
     "SUBAGENT_INHERIT_MODEL": {

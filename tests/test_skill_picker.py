@@ -1,4 +1,4 @@
-"""The skill picker: `/skills` lists every skill and switches each on or off;
+"""The skill picker: bare `/skill` lists every skill and switches each on or off;
 the result is the SKILLS_DISABLED setting. The app is driven through a pipe
 input, as the model picker's tests do. Every test runs in the tmp HOME the
 conftest installs."""
@@ -23,12 +23,12 @@ def test_skill_picker_accepts_context_keymaps(tmp_path):
     assert state.press("enter") == ("alpha",)
 
 
-def test_skills_command_writes_the_picked_names_into_the_setting(monkeypatch, tmp_path):
+def test_bare_skill_writes_the_picked_names_into_the_setting(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(skill_picker, "pick_skills", lambda cwd, disabled: ("alpha",))
     turns = record_turns(monkeypatch)
 
-    assert type_into_js(monkeypatch, ["/skills", "hello"]) == 0
+    assert type_into_js(monkeypatch, ["/skill", "hello"]) == 0
 
     [turn] = turns
     assert settings.knob(turn.settings, "SKILLS_DISABLED") == ["alpha"]

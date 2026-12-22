@@ -223,11 +223,8 @@ the opencode-go headers. opencode-go also counts by host: any request to
 | `js auth list [--json]` | Saved logins: shape, base URL, key ends, cached model count, which holds the default model |
 | `js --list-models [TERM...]` | Cached list, else live fetch. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
 | `js --refresh-model-catalog` | Download the models.dev catalog now |
-| REPL `/login <name>` | Activate a saved login for this session |
-| REPL `/login <name> <apikey> <baseurl> <provider>` | **Save** a minimal login (no shape, no model cache) and activate it. Prefer `js --login` |
-| REPL `/logout` | Clear this session's provider, URL, key and headers. The saved login stays |
-| REPL `/provider`, `/baseurl`, `/apikey` | Session-only values; bare clears |
-| REPL `/model [name]`, `/pick-model`, `/models [limit]` | Switch model (a logged-in prefix also switches provider, URL, key and headers); picker; live list |
+| REPL `/set PROVIDER <name>`, `/set BASE_URL <url>`, `/set API_KEY <key>` | This session's endpoint; `PROVIDER` takes a saved login's URL, key and headers, else the provider's own |
+| REPL `/model [name]`, `/model list [N]` | Switch model (a logged-in prefix also switches provider, URL, key and headers), bare the picker; live list |
 | REPL `/save server` | Write this session's `KEYS` values into the login's `model_defaults[<model>]` |
 
 First on the line, `--login`, `--logout`, `--models-edit` run before argparse

@@ -1,13 +1,14 @@
-"""REPL /compact-auto toggle and the /login <name> [key] [url] [provider] builder."""
+"""REPL /compact and its `auto on|off` setting, and /model list's count."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import ai
+import pytest
 from repl_driver import record_turns, run_async
 
-from js import cli, logins, providers, repl_state, settings
+from js import cli, logins, messages as msgs, repl_state, settings
 from js.config import Config
 from js.memory import append_message
 
@@ -49,7 +50,7 @@ def _compaction_auto(turn) -> bool:
     return settings.get_dotted(turn.settings, ("COMPACTION_AUTO",))
 
 
-# ---- /compact-auto ----
+# ---- /compact auto ----
 
 def test_compact_auto_toggles_setting_and_does_not_compact(tmp_path, monkeypatch):
     cfg = repl_cfg(tmp_path, monkeypatch)
@@ -57,7 +58,7 @@ def test_compact_auto_toggles_setting_and_does_not_compact(tmp_path, monkeypatch
     monkeypatch.setattr(cli.compaction, "compact_now_sync", lambda *a, **k: compacted.append(1) or "nope")
     turns = record_turns(monkeypatch)
 
-    run_async(monkeypatch, cfg, ["/compact-auto off", "one", "/compact-auto on", "two"], wait=True,
+    run_async(monkeypatch, cfg, ["/compact auto off", "one", "/compact auto on", "two"], wait=True,
               live_settings=settings.seed_defaults())
 
     assert [_compaction_auto(turn) for turn in turns] == [False, True]
@@ -73,11 +74,12 @@ def test_compact_auto_does_not_swallow_plain_compact(tmp_path, monkeypatch):
     )
     turns = record_turns(monkeypatch)
 
-    # plain /compact still runs a compaction with a clean focus (not "-auto on")
-    run_async(monkeypatch, cfg, ["/compact please"], live_settings=settings.seed_defaults())
+    # A first word other than exactly `auto` is the summary's focus.
+    run_async(monkeypatch, cfg, ["/compact please", "/compact automatic naming", "/compact -m m auto off"],
+              live_settings=settings.seed_defaults())
 
     assert turns == []
-    assert seen_focus == ["please"]
+    assert seen_focus == ["please", "automatic naming", "auto off"]
 
 
 def test_compact_command_model_flag_picks_the_summarizer(tmp_path, monkeypatch):
@@ -174,90 +176,35 @@ def test_compact_command_applies_live_provider_extra_to_summary_model(tmp_path, 
     assert params_seen[0].extra_body == {"compact_flag": True}
 
 
-def test_compact_auto_bad_arg_usage(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("line", ["/compact auto maybe", "/compact auto", "/compact auto on now"])
+def test_compact_auto_bad_arg_usage(tmp_path, monkeypatch, capsys, line):
     cfg = repl_cfg(tmp_path, monkeypatch)
+    compacted: list[int] = []
+    monkeypatch.setattr(cli.compaction, "compact_now_sync", lambda *a, **k: compacted.append(1) or "ok")
     turns = record_turns(monkeypatch)
 
-    run_async(monkeypatch, cfg, ["/compact-auto maybe", "hello"], wait=True,
+    run_async(monkeypatch, cfg, [line, "hello"], wait=True,
               live_settings=settings.seed_defaults())  # handled, prints usage
 
-    assert capsys.readouterr().out
+    assert msgs.USAGE.text(usage="/compact auto on|off") in capsys.readouterr().out
+    assert compacted == []
     # unchanged
     [turn] = turns
     assert _compaction_auto(turn) is True
 
 
-# ---- /login <name> [key] [url] [provider] ----
+# ---- /model list [N] ----
 
-def test_login_inline_creds_builds_and_saves(tmp_path, monkeypatch):
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    saved: list = []
-    monkeypatch.setattr(logins, "save_login", lambda login: saved.append(login))
-    monkeypatch.setattr(repl_state, "apply_saved_login_to_state",
-                        lambda state, name: setattr(state, "provider_id", name) is None)
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/login fartbox xkey http://127.0.0.1:8020/v1 openai"])
-
-    assert turns == []
-    assert len(saved) == 1
-    lg = saved[0]
-    assert lg.provider_id == "fartbox"
-    assert lg.provider_api_key == "xkey"
-    assert lg.provider_base_url == "http://127.0.0.1:8020/v1"
-    assert lg.sdk_provider_id == providers.get_provider("openai").effective_sdk_provider_id
-
-
-def test_login_known_provider_infers_type(tmp_path, monkeypatch):
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    saved: list = []
-    monkeypatch.setattr(logins, "save_login", lambda login: saved.append(login))
-    monkeypatch.setattr(repl_state, "apply_saved_login_to_state", lambda state, name: True)
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/login deepseek mykey"])
-
-    assert turns == []
-    assert len(saved) == 1
-    assert saved[0].provider_api_key == "mykey"
-    assert saved[0].sdk_provider_id == providers.get_provider("deepseek").effective_sdk_provider_id
-
-
-def test_login_custom_name_without_type_errors(tmp_path, monkeypatch, capsys):
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    saved: list = []
-    monkeypatch.setattr(logins, "save_login", lambda login: saved.append(login))
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/login fartbox xkey"])  # key given, no provider type
-
-    assert turns == []
-    assert saved == []  # nothing saved
-    assert capsys.readouterr().out
-
-
-def test_login_bare_name_loads_saved(tmp_path, monkeypatch):
-    cfg = repl_cfg(tmp_path, monkeypatch)
-    loaded: list[str] = []
-    monkeypatch.setattr(repl_state, "set_provider_state", lambda state, name: loaded.append(name))
-    turns = record_turns(monkeypatch)
-
-    run_async(monkeypatch, cfg, ["/login deepseek"])
-
-    assert turns == []
-    assert loaded == ["deepseek"]  # bare /login keeps the old load-saved behavior
-
-
-# ---- /models [limit] ----
-
-def test_models_limit_below_one_is_refused(tmp_path, monkeypatch):
-    """A limit takes the first N names: 0 or -1 lists nothing and says so,
-    instead of a cut list and a wrong count."""
+def test_model_list_count_below_one_or_not_a_number_is_refused(tmp_path, monkeypatch, capsys):
+    """A count takes the first N names: 0, -1 or a word lists nothing and says
+    so, instead of a cut list and a wrong count."""
     from js import repl_model_commands
 
     monkeypatch.setattr(logins, "models_for_provider", lambda *args: ["a", "b", "c"])
     state = repl_state.ReplState(provider_id="openai")
-    for limit in ("0", "-1"):
-        error = repl_model_commands._cmd_models(limit, state, None)
-        assert error is not None and limit in str(error)
-    assert repl_model_commands._cmd_models("2", state, None) is None
+    for count in ("0", "-1", "x"):
+        error = repl_model_commands.COMMANDS["model"].run(f"list {count}", state, None)
+        assert error == msgs.MODELS_LIMIT_NOT_A_NUMBER.text(value=count)
+        assert capsys.readouterr().out == ""
+    assert repl_model_commands.COMMANDS["model"].run("list 2", state, None) is None
+    assert capsys.readouterr().out.split()[:2] == ["a", "b"]

@@ -1,6 +1,5 @@
-"""The REPL's model, provider and login commands: /model, /pick-model,
-/provider, /baseurl, /apikey, /login, /logout, /models and
-/refresh-model-catalog."""
+"""The REPL's model command, /model: the picker, a switch by name, `list` of
+the provider's models and `refresh` of the model catalog."""
 
 from __future__ import annotations
 
@@ -8,13 +7,13 @@ import os
 from pathlib import Path
 
 from . import (
+    jsrc_line,
     logins,
     memory as M,
     messages as msgs,
     model_metadata,
     picker,
     providers,
-    repl_state,
     routing,
     settings,
 )
@@ -93,7 +92,8 @@ def select_model(arg: str, state: ReplState) -> bool:
     return True
 
 
-def _cmd_models(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _list_models(arg: str, state: ReplState) -> str | None:
+    """`/model list [N]`: the provider's models, the first 50 or N."""
     max_models = 50
     if arg:
         word = arg.split()[0]
@@ -116,84 +116,26 @@ def _cmd_models(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _cmd_provider(arg: str, state: ReplState, cfg: Config) -> str | None:
-    if not arg:
-        cur = state.provider_id
-        if cur:
-            msgs.say(msgs.PROVIDER_IS, provider=cur)
-        else:
-            msgs.say(msgs.PROVIDER_UNSET)
-        return None
-    name = arg.split()[0]
-    repl_state.set_provider_state(state, name)
-    msgs.say(msgs.PROVIDER_SET, provider=providers.normalize_provider_id(name) or name)
-    return None
-
-
-def _cmd_baseurl(arg: str, state: ReplState, cfg: Config) -> str | None:
-    state.has_unscoped_api_key = False
+def _refresh_model_catalog(arg: str) -> str | None:
+    """`/model refresh`: the models.dev catalog, downloaded now."""
     if arg:
-        state.route_overrides.add("BASE_URL")
-    else:
-        state.route_overrides.discard("BASE_URL")
-    state.provider_base_url = arg.split()[0] if arg else None
-    msgs.say(msgs.BASE_URL_SET if arg else msgs.BASE_URL_CLEARED)
+        return msgs.USAGE.said(usage="/model refresh")
+    model_metadata.force_refresh_model_catalog()
     return None
 
 
-def _cmd_apikey(arg: str, state: ReplState, cfg: Config) -> str | None:
-    state.has_unscoped_api_key = False
-    state.provider_api_key = arg.split()[0] if arg else None
-    msgs.say(msgs.API_KEY_SET if arg else msgs.API_KEY_CLEARED)
-    return None
-
-
-def _cmd_login(arg: str, state: ReplState, cfg: Config) -> str | None:
-    parts = arg.split()
-    if not parts:
-        return msgs.USAGE.said(usage="/login NAME [key [url [type]]]")
-    name = parts[0]
-    key, url, ptype = (parts[1:] + [None, None, None])[:3]
-    if key is None and url is None and ptype is None:
-        # bare `/login <name>`: load a saved login (or fall back to provider defaults)
-        repl_state.set_provider_state(state, name)
-        msgs.say(msgs.PROVIDER_SET, provider=providers.normalize_provider_id(name) or name)
-        return None
-    # explicit creds: build + persist a login under <name>, then activate it.
-    # provider type = explicit 4th arg, else inferred when <name> is itself a known provider.
-    prov = providers.get_provider(ptype or name)
-    if ptype is None and prov is None:
-        return msgs.LOGIN_UNKNOWN_PROVIDER.said(name=name)
-    sdk = prov.effective_sdk_provider_id if prov is not None else ptype
-    canonical = providers.normalize_provider_id(name) or name
-    try:
-        logins.save_login(logins.Login(
-            provider_id=canonical,
-            sdk_provider_id=sdk,
-            provider_base_url=url,
-            provider_api_key=key,
-        ))
-    except (logins.LoginsCorruptError, logins.LoginStoreBusyError, OSError) as exc:
-        return msgs.LOGIN_NOT_SAVED.said(error=f"{type(exc).__name__}: {exc}")
-    repl_state.apply_saved_login_to_state(state, canonical)
-    msgs.say(msgs.LOGIN_SAVED, provider=canonical)
-    return None
-
-
-def _cmd_logout(arg: str, state: ReplState, cfg: Config) -> str | None:
-    state.route_overrides.clear()
-    state.has_unscoped_api_key = False
-    state.provider_id = None
-    state.provider_base_url = None
-    state.provider_api_key = None
-    state.provider_headers = {}
-    msgs.say(msgs.PROVIDER_CLEARED)
-    return None
+def names_no_model(arg: str) -> bool:
+    """Whether ``arg`` is `list` or `refresh` and what follows it, not a
+    model: the same command in every window."""
+    return jsrc_line.first_word(arg)[0] in ("list", "refresh")
 
 
 def _cmd_model(arg: str, state: ReplState, cfg: Config) -> str | None:
     from .repl_window_commands import window_model
 
+    if names_no_model(arg):
+        verb, rest = jsrc_line.first_word(arg)
+        return _list_models(rest, state) if verb == "list" else _refresh_model_catalog(rest)
     if state.windows is not None:
         return window_model(arg, state, cfg, state.windows.windows.main, pick=not arg)
     return main_model(arg, state, cfg)
@@ -220,22 +162,6 @@ def say_window_model(number: int, model: str) -> None:
     msgs.say(msgs.WINDOW_MODEL, number=number, selection=msgs.MODEL_SET.words(model=model))
 
 
-def _cmd_refresh_model_catalog(arg: str, state: ReplState | None, cfg: Config) -> str | None:
-    model_metadata.force_refresh_model_catalog()
-    return None
-
-
 COMMANDS: dict[str, Command] = {
-    "model": Command(_cmd_model, "model [[provider/]name]", msgs.CMD_MODEL),
-    "pick-model": Command(lambda arg, state, cfg: _cmd_model("", state, cfg), "pick-model", msgs.CMD_PICK_MODEL),
-    "provider": Command(_cmd_provider, "provider [id]", msgs.CMD_PROVIDER,
-                        complete="names"),
-    "baseurl": Command(_cmd_baseurl, "baseurl [url]", msgs.CMD_BASEURL),
-    "apikey": Command(_cmd_apikey, "apikey [key]", msgs.CMD_APIKEY),
-    "login": Command(_cmd_login, "login NAME [key [url [type]]]", msgs.CMD_LOGIN,
-                     complete="names"),
-    "logout": Command(_cmd_logout, "logout", msgs.CMD_LOGOUT),
-    "models": Command(_cmd_models, "models [N]", msgs.CMD_MODELS),
-    "refresh-model-catalog": Command(_cmd_refresh_model_catalog, "refresh-model-catalog",
-                                     msgs.CMD_REFRESH_MODEL_CATALOG, stands_alone=True),
+    "model": Command(_cmd_model, "model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL),
 }

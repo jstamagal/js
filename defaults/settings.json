@@ -139,7 +139,7 @@
     },
     "skills": {
       "_comment": "Skills switched off.",
-      "_SKILLS_DISABLED": "Skills switched off: a JSON list of skill names, matched without regard to case. A disabled skill is out of the tool_discovery catalog, the skill tool refuses it, no path-scoped reminder names it, and /skill <name> refuses it. /skills opens a picker that lists every skill with its source and switches each on or off; enter there sets this list. /save writes it to the global jsrc.",
+      "_SKILLS_DISABLED": "Skills switched off: a JSON list of skill names, matched without regard to case. A disabled skill is out of the tool_discovery catalog, the skill tool refuses it, no path-scoped reminder names it, and /skill <name> refuses it. /skill opens a picker that lists every skill with its source and switches each on or off; enter there sets this list. /save writes it to the global jsrc.",
       "SKILLS_DISABLED": []
     }
   },
@@ -615,7 +615,7 @@
     },
     "root": {
       "_comment": "What the jail shows at / and always hides.",
-      "_JAIL_ROOT": "What a command in the -C jail sees at /. full: the host's / read-only, with the hidden directories, DIR, the private /tmp and the binds on top. system: only the JAIL_SYSTEM_DIRS entries of the host's / read-only, a fresh /proc, a minimal /dev, the private /tmp, an empty /home and /run/user, the DNS resolver file /etc/resolv.conf points to, DIR, the PATH directories, JAIL_BIND entries and /add binds; nothing else of the host: no /srv, /mnt, /media, /var, /root or /sys. auto: the model's MODEL_POLICY jail_root, else full; a subagent follows its own model. Stock: system.",
+      "_JAIL_ROOT": "What a command in the -C jail sees at /. full: the host's / read-only, with the hidden directories, DIR, the private /tmp and the binds on top. system: only the JAIL_SYSTEM_DIRS entries of the host's / read-only, a fresh /proc, a minimal /dev, the private /tmp, an empty /home and /run/user, the DNS resolver file /etc/resolv.conf points to, DIR, the PATH directories, JAIL_BIND entries and /jail add binds; nothing else of the host: no /srv, /mnt, /media, /var, /root or /sys. auto: the model's MODEL_POLICY jail_root, else full; a subagent follows its own model. Stock: system.",
       "JAIL_ROOT": "system",
       "_JAIL_SYSTEM_DIRS": "Entries of / that the -C jail shows when JAIL_ROOT is system, read-only; a symlink shows as the same symlink, a missing entry is skipped.",
       "JAIL_SYSTEM_DIRS": [

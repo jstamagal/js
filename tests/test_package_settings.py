@@ -2,7 +2,7 @@
 
 Every registered knob starts at the value that file gives it, and its tab,
 section and help come from it. Changing a value there changes what runs and
-what /show reports; without the file js does not start.
+what /set reports; without the file js does not start.
 """
 
 from __future__ import annotations
@@ -98,8 +98,8 @@ def test_a_number_changed_in_package_settings_changes_behaviour_and_show(monkeyp
     assert cfg.kernel_wait_seconds == 9
     assert cfg.max_read_lines == 17
 
-    printed = _type(monkeypatch, project, capsys, ["/show PYTHON_KERNEL_WAIT"])
-    assert _show_value(printed["/show PYTHON_KERNEL_WAIT"]) == "9"
+    printed = _type(monkeypatch, project, capsys, ["/set PYTHON_KERNEL_WAIT"])
+    assert _show_value(printed["/set PYTHON_KERNEL_WAIT"]) == "9"
 
 
 def test_user_settings_and_jsrc_layer_over_package_settings(monkeypatch, tmp_path):
@@ -171,7 +171,7 @@ def _type(monkeypatch, project, capsys, lines) -> dict[str, str]:
 
 
 def _show_value(printed: str) -> str:
-    """The value a `/show KEY` line printed."""
+    """The value a `/set KEY` line printed."""
     return printed.splitlines()[0].split(": ", 1)[1].split()[0]
 
 
@@ -191,12 +191,12 @@ def test_set_dash_in_a_user_jsrc_runs_and_shows_the_package_value(monkeypatch, t
     assert cfg.max_read_lines == settings.default_value("READ_LINES_MAX")
     assert cfg.allow_inline_code is settings.default_value("INLINE_CODE")
     printed = _type(monkeypatch, project, capsys,
-                    ["/show TRANSCRIPT_LOG", "/show READ_LINES_MAX", "/show INLINE_CODE"])
-    assert _show_value(printed["/show TRANSCRIPT_LOG"]) == (
+                    ["/set TRANSCRIPT_LOG", "/set READ_LINES_MAX", "/set INLINE_CODE"])
+    assert _show_value(printed["/set TRANSCRIPT_LOG"]) == (
         "on" if cfg.transcript_log else "off"
     )
-    assert _show_value(printed["/show READ_LINES_MAX"]) == str(cfg.max_read_lines)
-    assert _show_value(printed["/show INLINE_CODE"]) == (
+    assert _show_value(printed["/set READ_LINES_MAX"]) == str(cfg.max_read_lines)
+    assert _show_value(printed["/set INLINE_CODE"]) == (
         "on" if cfg.allow_inline_code else "off"
     )
 
@@ -211,10 +211,10 @@ def test_live_set_dash_returns_to_the_session_start_value_in_show_turn_and_save(
     turns = record_turns(monkeypatch)
 
     printed = _type(monkeypatch, project, capsys, [
-        "/set READ_LINES_MAX 5", "/set -READ_LINES_MAX", "/show READ_LINES_MAX", "/save", "hello",
+        "/set READ_LINES_MAX 5", "/set -READ_LINES_MAX", "/set READ_LINES_MAX", "/save", "hello",
     ])
 
-    assert _show_value(printed["/show READ_LINES_MAX"]) == "33"
+    assert _show_value(printed["/set READ_LINES_MAX"]) == "33"
     [turn] = turns
     assert turn.cfg.max_read_lines == 33
     reloaded = from_env(save_session=False, cwd=project)

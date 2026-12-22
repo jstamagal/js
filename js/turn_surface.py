@@ -30,7 +30,7 @@ _UNSAVED_LISTS: dict[str, list[dict]] = {}
 
 
 def forget_unsaved() -> None:
-    """Drop the unsaved sessions' surfaces: a `/reset` starts unloaded."""
+    """Drop the unsaved sessions' surfaces: the state a new process starts in."""
     _UNSAVED.clear()
     _UNSAVED_LISTS.clear()
 

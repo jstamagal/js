@@ -331,8 +331,8 @@ for its worker, finished or not.
 
 Each job belongs to the context that started it (`ToolContext.task_owner`):
 the main agent and each subagent act on their own jobs and the trees beneath
-them. `/reset` and `/wipe` drop the reminder for jobs of the conversation
-they end.
+them. `/new` drops the reminder for jobs of the conversation
+it ends.
 
 Under the REPL a background job is one `subagent` job on the REPL's loop
 (`js/toolkit/task_jobs.py`), so it outlives the turn that started it, and

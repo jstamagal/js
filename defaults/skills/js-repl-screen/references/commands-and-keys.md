@@ -5,10 +5,10 @@
 - **The row type** is `repl_state.Command(run, usage, doc, complete=None, turn_state=False, stands_alone=False)`.
   - `run(arg, state, cfg)` returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`.
   - `doc` is a `msgs.Message` (`CMD_*` in `js/messages.py`).
-  - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `keys`, `names`, `events`, `path` or `None`.
-  - `turn_state=True` means the command clears, rotates or compacts `state.messages`, so it is refused while a turn runs.
+  - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `events`, `path`, `demo` or `None`.
+  - `turn_state=True` means the command clears, rotates or compacts `state.messages`, so it is refused while a turn runs (`repl_commands.waits_for_turn`; `/compact auto on|off` only sets a setting and goes through).
   - `stands_alone=True` means it can run with `state=None`, for example as an `on` handler outside the REPL (`repl_commands.standalone`).
-- **The table.** Each `js/repl_<area>_commands.py` exports `COMMANDS`. `repl_commands._ROWS` merges them with `help`, `load`/`source` and `alias`. `repl_commands.HELP_GROUPS` sorts the verbs under /help's plain headings (settings, model, this chat, agent and tools, subagents and windows, directories), each group listed alphabetically; `repl_commands.COMMANDS` is `_ROWS` in that order, and a row no group names is listed under "Other commands". A group verb with no row raises `KeyError` at import. Each verb has its own /help row, `/source` included.
+- **The table.** Each `js/repl_<area>_commands.py` exports `COMMANDS`. `repl_commands._ROWS` merges them with `help`, `load` and `alias`. `repl_commands.HELP_GROUPS` sorts the verbs under /help's plain headings (settings, model, this chat, agent and tools, subagents and windows, directories), each group listed alphabetically; `repl_commands.COMMANDS` is `_ROWS` in that order, and a row no group names is listed under "Other commands". A group verb with no row raises `KeyError` at import. Each verb has its own /help row.
 - **`repl_commands.handle_command(line, state, cfg)`**:
   1. A quit word (`exit`, `quit`, `:q`, written without a slash) sets `state.running = False`.
   2. A line that does not start with `/`, or is `/skill <name> …`, returns False, so the line becomes a turn.
@@ -25,49 +25,34 @@
 | `/help` | `help [set NAME]`, also `help fset NAME` | lists commands, aliases, markdown commands, `@path`, `exit`; `set NAME`/`fset NAME` print that entry's help | `repl_commands._cmd_help` |
 | `/set` | `set [key [value]]`, `set -KEY` | bare: every effective value; one word: a setting, group or wildcard (`*_FILE`); two: set; `-KEY`: back to the session-start value | `repl_settings_commands.cmd_set` → `setcmd.set_command` |
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
-| `/show` | `show [key]` | the bare-`/set` view, optionally narrowed | `repl_settings_commands._cmd_show` |
 | `/save` | `save`, `save server` | writes into `paths.save_settings_file()` (the home settings.json; under `.isolate`, the border layer's) only what changed this session: settings, model, fset entries; new `on`/`alias` lines into that layer's jsrc. `server` writes the model settings into the saved login | `repl_settings_commands._cmd_save` |
-| `/load`, `/source` | `load <file>`, `source <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
+| `/load` | `load <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
 | `/on` | `on [[^]event command]` | list or register event hooks (`^` suppresses) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
-| `/model` | `model [name]` | switch the focused chat through the saved-login gate; bare shows a worker's model or opens the picker in main | `repl_window_commands.window_model` |
-| `/pick-model` | `pick-model` | the model picker | `repl_model_commands` (lambda) |
-| `/provider` | `provider [id]` | show or switch the provider | `repl_model_commands._cmd_provider` |
-| `/baseurl` | `baseurl [url]` | the session base URL; bare clears it | `repl_model_commands._cmd_baseurl` |
-| `/apikey` | `apikey [key]` | the session API key; bare clears it | `repl_model_commands._cmd_apikey` |
-| `/login` | `login <name> [apikey] [baseurl] [provider]` | load a saved login, or save one and switch to it | `repl_model_commands._cmd_login` |
-| `/logout` | `logout` | clears provider id, URL, key and headers for the session | `repl_model_commands._cmd_logout` |
-| `/models` | `models [limit]` | the provider's models (default 50) | `repl_model_commands._cmd_models` |
-| `/refresh-model-catalog` | | force-refresh the models.dev catalog | `repl_model_commands._cmd_refresh_model_catalog` |
-| `/reset` | `reset` | clears messages in memory, forgets task jobs, marks `session_reset` | `repl_session_commands._cmd_reset` |
-| `/wipe` | `wipe` | claims a new chat of the same kind and re-execs js into it | `repl_session_commands._cmd_wipe` |
+| `/model` | `model [[provider/]name \| list [N] \| refresh]` | switch the focused chat through the saved-login gate; bare opens the picker in any window; `list` the provider's models (default 50); `refresh` force-refreshes the models.dev catalog; both the same in every window | `repl_window_commands.window_model`, `repl_model_commands._cmd_model` |
+| `/new` | `new` | claims a new chat of the same kind and re-execs js into it; an unsaved session is only cleared | `repl_session_commands._cmd_new` |
 | `/session` | `session [query]` | session picker; choosing one re-execs js there (`repl.exec_session`) | `repl_session_commands._cmd_session` |
 | `/name` | `name [title]` | set or print the session title | `repl_session_commands._cmd_name` |
-| `/turns` | `turns` | message count in context | `repl_session_commands` (lambda) |
-| `/cost` | `cost` | session tokens and cost, total and per model | `repl_session_commands._cmd_cost` |
+| `/stats` | `stats` | this run's summary box, then the chat's tokens and cost, total and per model, then the message count in context; outside the REPL the cost alone | `repl_session_commands._cmd_stats` |
 | `/copy` | `copy [N]` | Nth-last answer to the clipboard: `COPY_COMMAND`, else `wl-copy` (Wayland), else `xclip` (X11) | `repl_session_commands._cmd_copy` |
 | `/view` | `view [N]` | Nth-last answer in a temporary file under the home's `tmp/`, opened in the editor (`exline.editor_argv`) with the screen suspended; nothing is sent or saved, the file is removed after | `repl_session_commands._cmd_view` |
-| `/compact` | `compact [-m model] [focus]` | compact the focused idle chat (workers need a saved chat); the focus text `up to here` forces it | `repl_session_commands._cmd_compact`, `compact_window` |
-| `/compact-auto` | `compact-auto on\|off` | sets `COMPACTION_AUTO` | `repl_settings_commands._cmd_compact_auto` |
+| `/compact` | `compact [-m model] [focus] \| auto on\|off` | compact the focused idle chat (workers need a saved chat); the focus text `up to here` forces it; `auto on\|off` sets `COMPACTION_AUTO`, in any window and mid-turn | `repl_session_commands._cmd_compact`, `compact_window` |
 | `/quit` | `quit [note]` | quit; a note is appended to the last user message for the next launch | `repl_session_commands._cmd_quit` |
-| `/persona` | `persona` | the system prompt (first 2048 characters) | `repl_agent_commands._cmd_persona` |
 | `/tools` | `tools [session ENTRY... \| show NAME \| edit NAME \| reset \| rules]` | bare: the verbs and the model's tools now; `session` changes this chat's tools with agent.yaml's entries (`NAME`, `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, commas and/or spaces), applied in order over the tools now, a later entry winning (`*:ban, shell` keeps only shell), printing what was removed, added and made lazy, journaled and told to the model; `show` what the model is sent for a tool; `edit` the home copy of its description; `reset` the agent's own set; `rules` each tool's state and the rule that decided it | `repl_agent_commands._cmd_tools` |
-| `/skill` | `skill [name [request]]` | bare lists skills; with a name, typed at the prompt, it becomes a turn | `repl_agent_commands._cmd_skill` |
-| `/skills` | `skills` | skill picker; Enter sets `SKILLS_DISABLED` | `repl_agent_commands._cmd_skills` |
+| `/skill` | `skill [name [request]]` | bare opens the skill picker, where Enter sets `SKILLS_DISABLED`; with a name, typed at the prompt, it becomes a turn | `repl_agent_commands._cmd_skill` |
 | `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
 | `/cancel` | `cancel [id \| queued]` | cancel job `id`; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`ReplState.drop_pending`, run on the loop) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
-| `/agent` | `agent [NAME]` | bare: the agent of the window you are in; NAME: that window goes on in a new conversation with NAME (window 1: a new chat, js started again with the run's options) | `repl_window_commands._cmd_agent` |
+| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: that window goes on in a new conversation with NAME (window 1: a new chat, js started again with the run's options); `prompt`: the system prompt (first 2048 characters) | `repl_window_commands._cmd_agent` |
 | `/agents` | `agents [op [handle [text]]]` | the agents pane, or an action on a subagent by handle | `repl_job_commands._cmd_agents` |
 | `/demo` | `demo [group]...` | the demo window: one of everything js draws; with no screen, printed | `repl_window_commands._cmd_demo` |
 | `/cd` | `cd [dir]` | print or change the working directory (under `-C`, only to a bound directory); records a workspace mark | `repl_workspace_commands._cmd_cd` |
-| `/add` | `add <path>[:rw]` | under `-C` only: bind a path into the jail | `repl_workspace_commands._cmd_add` |
-| `/drop` | `drop <path>` | under `-C` only: remove an `/add` bind | `repl_workspace_commands._cmd_drop` |
+| `/jail` | `jail add <path>[:ro\|:rw] \| drop <path>` | under `-C` only: bind a path into the jail, or remove a `/jail add` bind | `repl_workspace_commands._cmd_jail` |
 | `/exec` | `exec <command>` | run a shell command (`EXEC_TIMEOUT`, `EXEC_OUTPUT_MAX`); its stdout is queued for the next user message. As an `on` handler it gets the event JSON on stdin; under `tool_call`, exit 2 refuses the call and exit 3 rewrites its arguments | `repl_hook_commands._cmd_exec` |
 
 Flags on the rows:
-- `turn_state`: reset, wipe, session, compact, cd, drop.
-- `stands_alone`: exec, cost, name, refresh-model-catalog.
+- `turn_state`: new, session, compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
+- `stands_alone`: exec, name, stats.
 - `/jobs`, `/cancel` and `/window` print "… is unavailable outside the REPL." when there is no screen.
 
 Lines handled outside the table:
@@ -106,9 +91,7 @@ A command that changes `state.messages` must be `turn_state=True`.
   3. **First word not a command:** the line is prose, so the token is spell-checked with `hunspell -a -d $SPELLCHECK_LANGUAGE`. That gives nothing if hunspell is missing.
   4. **Otherwise, by the command's `complete` source:**
      - `set`: setting keys and `-KEY`. The value after the key completes only for `EFFORT`.
-     - `keys`: setting keys.
      - `fset`: entry names.
-     - `names`: provider ids and saved logins.
      - `events`: `events.CANONICAL_EVENT_NAMES`.
      - `path`: the filesystem.
 - **Skill names do not complete,** because `/skill` has `complete=None`.

@@ -85,4 +85,3 @@ def test_help_lists_each_command_once_under_its_heading_in_alphabetical_order(mo
     assert all(group == sorted(group) for group in verbs)
     listed = [verb for group in verbs for verb in group]
     assert sorted(listed) == sorted(repl_commands.COMMANDS)
-    assert "source" in listed and "load" in listed

@@ -5,12 +5,13 @@ needs the REPL is reported on stderr when it is registered and never runs."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 from turn_driver import js, script
 
-from js import messages as msgs, runtime
+from js import messages as msgs, runtime, usage
 from js.toolkit import ToolContext
 
 
@@ -89,6 +90,20 @@ def test_a_handler_that_needs_the_repl_is_reported_once_and_not_run(project, tmp
     assert Path.cwd() == project
     assert captured.out == "done\n"
     assert captured.err.count(msgs.ON_HANDLER_NEEDS_REPL.text(event="prompt", command="cd")) == 1
+
+
+def test_stats_outside_the_repl_prints_the_chats_cost_alone(project, tmp_path, monkeypatch, capsys):
+    _jsrc(project, "on session_end stats")
+    script(tmp_path, monkeypatch, [])
+    usage.forget(Path(os.devnull))  # a new process has charged nothing
+
+    assert js(monkeypatch, "-n", "-p", "hi") == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == "done\n"
+    assert msgs.COST_TOTAL.text(calls="1 call", cost="").removesuffix(".") in captured.err
+    # The run's box and the messages in context are the REPL's.
+    assert msgs.SUMMARY_NOT_SAVED.text() not in captured.err and "in context." not in captured.err
 
 
 @pytest.mark.parametrize("flags", [(), ("--json",), ("--json-stream",)])

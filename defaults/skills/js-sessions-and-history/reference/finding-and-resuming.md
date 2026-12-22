@@ -57,7 +57,7 @@ A found chat that was rotated is restored from the archive first.
 
 **Named sessions for scripts work as expected**: `js --session build-42 -p "…"`
 creates `var/sessions/<project>/build-42/` on the first run and resumes it on
-later runs from any directory (step 5). `/wipe` from a named chat continues in a
+later runs from any directory (step 5). `/new` from a named chat continues in a
 generated `repl-…` chat.
 
 ### Bare `--session`: the picker
@@ -77,7 +77,7 @@ chat every time for this agent here" without inventing names.
 
 Reads `var/cache/agents/<agent>/latest.json`
 (`{"chat": <link name>, "session_name": <display name>}`). It is rewritten on
-every saved claim, every saved `--session` resolve, by `/wipe`, and by every
+every saved claim, every saved `--session` resolve, by `/new`, and by every
 subagent run of that agent, so it is the most recently **used** session of that
 agent across every project, and it can name a nested worker run
 (`…/agents/defaultagent-11/agents/defaultagent-06`). No record →
@@ -113,9 +113,9 @@ saved. Resume unavailable.`
 | **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions only |
 | reasoning effort | yes, from the stamp, unless `-r` is given |
 | system prompt | the recorded `system:` mark, byte for byte (keeps the provider's prompt cache valid). Changed prompt files on disk add one `prompt-changed` reminder and the notice `Agent prompt changed on disk. Session keeps the one it started with.` `--system-prompt*`, `--you-are`, `--append-system-prompt` and `--chat` replace it |
-| agent | **no** for `--session NAME` (it runs `--agent` or `DEFAULT_AGENT`; that is why Continue lines carry `--agent`). Yes through the picker, `/session`, `/wipe`, and for `--chat` sessions |
+| agent | **no** for `--session NAME` (it runs `--agent` or `DEFAULT_AGENT`; that is why Continue lines carry `--agent`). Yes through the picker, `/session`, `/new`, and for `--chat` sessions |
 | `-C` jail root | **no** for `--session NAME`. Yes through the picker / `/session` when the first launch used `-C` |
-| `/add` binds, `/cd` cwd | from the newest `workspace:` mark; binds only when a jail with the same root is active |
+| `/jail add` binds, `/cd` cwd | from the newest `workspace:` mark; binds only when a jail with the same root is active |
 | chat mode (`--chat`) | yes |
 | `/set` settings | **no**. Rebuilt from the config files, env and flags each launch; `/save` persists them to settings.json. Exception: `/set MODEL` writes a `model_switch`, which the last stamp follows |
 | sampling | no in the REPL; in `-p` only because the Continue line repeats them |
@@ -213,14 +213,13 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 |---|---|
 | `/session [query]` | the picker (refused while a turn runs) |
 | `/name [title]` | append a `title` record; bare prints it |
-| `/reset` | clear the live history; appends `session_reset`; the file keeps everything |
-| `/wipe` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
+| `/new` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
 | `/compact [-m model] [focus]` | compact now (see `compaction-and-context.md`) |
-| `/turns`, `/cost`, `/stats` | message count; usage totals by kind and model; this run's summary box (also printed when the REPL ends) |
+| `/stats` | this run's summary box (also printed when the REPL ends); usage totals by kind and model; message count |
 | `/copy [N]` | Nth last answer to the clipboard (`COPY_COMMAND`, `wl-copy`, `xclip`) |
 | `/view [N]` | Nth last answer opened in the editor (`EDITOR_PROGRAM`); nothing is sent or saved |
 | `/quit [note]` | the note is folded into the last user message as a `<js-reminder>`; `exit`, `quit`, `:q` also quit |
-| `/cd`, `/add`, `/drop` | change cwd / jail binds; each writes a `workspace:` mark that resume restores |
+| `/cd`, `/jail add`, `/jail drop` | change cwd / jail binds; each writes a `workspace:` mark that resume restores |
 
 ## Prompt history
 

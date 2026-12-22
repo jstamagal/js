@@ -279,7 +279,7 @@ to the js process (`PATH` directories under the host `/tmp` bound in read-only),
 the network shared, `--die-with-parent`, and a Landlock domain
 (`jail._SOCKET_GUARD`) that refuses to connect the command to the daemon
 sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
-lxd), to unix sockets inside a `JAIL_BIND` or `/add` path, or to abstract
+lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
 unix sockets (X11), made outside the jail. `kernel`,
 `terminal_session` and the wiki converters run in the same jail. The file tools
 refuse paths outside DIR and the bound paths with one `ERROR` line.
@@ -524,8 +524,8 @@ one `<js-reminder>` that names the skill, its description and the
 `tool_discovery {"load":"skill:<name>"}` call. It goes first so a result spilled
 past `TOOL_RESULT_INLINE_MAX` or clipped still shows it. Each skill
 is offered once per session: the record lives in the session's tool-surface
-mark, so it survives later turns, compaction and resume, and a `/reset` clears
-it. A skill already loaded, through `tool_discovery`, the `skill` tool or the
+mark, so it survives later turns, compaction and resume, and a
+`session_reset` mark clears it. A skill already loaded, through `tool_discovery`, the `skill` tool or the
 user's `/skill`, is not offered. Globs match the path relative to the working directory,
 as in `.gitignore`: a pattern without a `/` matches a name at any depth
 (`*.rs`), a pattern with one is anchored (`src/**/*.ts`), a directory pattern

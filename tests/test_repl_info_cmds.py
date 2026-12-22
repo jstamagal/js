@@ -49,8 +49,8 @@ def _printed(monkeypatch, tmp_path, capsys, line: str, *, system: str = "SYSTEM"
     return printed[0]
 
 
-def test_turns_command_prints_message_count(tmp_path, monkeypatch, capsys):
-    # /turns prints len(state.messages).
+def test_stats_ends_with_the_message_count(tmp_path, monkeypatch, capsys):
+    # /stats prints len(state.messages) after the summary and the cost.
     cfg = make_cfg(tmp_path)
     for message in (
         {"role": "user", "content": "one"},
@@ -59,35 +59,42 @@ def test_turns_command_prints_message_count(tmp_path, monkeypatch, capsys):
     ):
         append_message(cfg.session_file, message)
 
-    out = _printed(monkeypatch, tmp_path, capsys, "/turns")
+    out = _printed(monkeypatch, tmp_path, capsys, "/stats")
 
-    assert re.search(r"(?<!\d)3(?!\d)", out)
+    assert re.search(r"(?<!\d)3(?!\d)", out.splitlines()[-1])
 
 
-def test_persona_command_prints_system_prompt(tmp_path, monkeypatch, capsys):
-    # /persona prints state.system[:2048].
-    out = _printed(monkeypatch, tmp_path, capsys, "/persona", system="YOU ARE A HELPFUL APE")
+def test_agent_prompt_takes_nothing_after_it(tmp_path, monkeypatch, capsys):
+    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt now", system="YOU ARE A HELPFUL APE")
+
+    assert "HELPFUL APE" not in out
+    assert "/agent [NAME | prompt]" in out
+
+
+def test_agent_prompt_prints_system_prompt(tmp_path, monkeypatch, capsys):
+    # /agent prompt prints state.system[:2048].
+    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system="YOU ARE A HELPFUL APE")
 
     # short prompt -> the prompt and nothing after it.
     assert out == "YOU ARE A HELPFUL APE\n"
 
 
-def test_persona_command_truncates_at_2048_bytes_with_note(tmp_path, monkeypatch, capsys):
+def test_agent_prompt_truncates_at_2048_bytes_with_note(tmp_path, monkeypatch, capsys):
     # state.system longer than 2048 -> only first 2048 printed + a note that
     # carries the FULL byte length.
     full = "A" * 2048 + "TAIL_THAT_MUST_NOT_PRINT"
 
-    out = _printed(monkeypatch, tmp_path, capsys, "/persona", system=full)
+    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system=full)
 
     assert "A" * 2048 in out
     assert "TAIL_THAT_MUST_NOT_PRINT" not in out
     assert str(len(full)) in out  # the note names the full length
 
 
-def test_persona_command_keeps_exactly_2048_without_truncation_note(tmp_path, monkeypatch, capsys):
+def test_agent_prompt_keeps_exactly_2048_without_truncation_note(tmp_path, monkeypatch, capsys):
     # boundary: len == 2048 is not > 2048, so no note is printed.
     full = "B" * 2048
 
-    out = _printed(monkeypatch, tmp_path, capsys, "/persona", system=full)
+    out = _printed(monkeypatch, tmp_path, capsys, "/agent prompt", system=full)
 
     assert out == "B" * 2048 + "\n"

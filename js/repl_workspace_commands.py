@@ -1,5 +1,5 @@
-"""The REPL's workspace commands: /cd, /add and /drop, where the session
-works. Each change queues one reminder for the next user message and records
+"""The REPL's workspace commands: /cd, /jail add and /jail drop, where the
+session works. Each change queues one reminder for the next user message and records
 a `workspace:` mark, so a resumed session works in the same place
 (`restore_workspace`)."""
 
@@ -10,12 +10,14 @@ from pathlib import Path
 
 from . import (
     jail as _jail,
+    jsrc_line,
     memory as M,
     messages as msgs,
     repl_state,
     runtime,
     settings,
     snippets,
+    supervisor,
 )
 from .config import Config
 from .repl_state import Command, ReplState
@@ -56,8 +58,8 @@ def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:
     if jail is not None:
         if not jail.bound(target, settings.knob(state.settings, "JAIL_BIND")):
             return msgs.CD_OUTSIDE_JAIL.said(path=target, root=jail.root)
-        # A JAIL_HIDE path is an empty tmpfs in the jail, whatever an /add
-        # bind over it says: there is nothing to work in.
+        # A JAIL_HIDE path is an empty tmpfs in the jail, whatever a
+        # /jail add bind over it says: there is nothing to work in.
         if jail.hidden(_jail.real_path(target), settings.knob(state.settings, "JAIL_HIDE")):
             return msgs.CD_HIDDEN_IN_JAIL.said(path=target)
     set_working_dir(target)
@@ -67,10 +69,10 @@ def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _cmd_add(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _jail_add(arg: str, state: ReplState, cfg: Config) -> str | None:
     jail = _jail.active()
     if jail is None:
-        return msgs.NO_JAIL.said(verb="add")
+        return msgs.NO_JAIL.said(verb="jail add")
     spec = arg.strip()
     if spec and not spec.startswith(("/", "~")):
         spec = str(runtime.T.STOCK_CONTEXT.cwd / spec)
@@ -87,10 +89,10 @@ def _cmd_add(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
-def _cmd_drop(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _jail_drop(arg: str, state: ReplState, cfg: Config) -> str | None:
     jail = _jail.active()
     if jail is None:
-        return msgs.NO_JAIL.said(verb="drop")
+        return msgs.NO_JAIL.said(verb="jail drop")
     raw = arg.strip()
     path = Path(os.path.abspath(runtime.T.STOCK_CONTEXT.cwd / os.path.expanduser(raw)))
     if path.resolve() == jail.root:
@@ -108,10 +110,24 @@ def _cmd_drop(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
+def _cmd_jail(arg: str, state: ReplState, cfg: Config) -> str | None:
+    """`/jail add PATH[:ro|:rw]` and `/jail drop PATH`. A path can be added
+    while a turn runs; dropping one waits for the turn to end."""
+    verb, rest = jsrc_line.first_word(arg)
+    if verb == "add":
+        return _jail_add(rest, state, cfg)
+    if verb != "drop":
+        return msgs.USAGE.said(usage="/jail add <path>[:ro|:rw] | drop <path>")
+    sup = supervisor.get_current()
+    if repl_state.repl_assembly(state).guard_turn_state and sup is not None and sup.turn_active():
+        return repl_state.repl_hint(msgs.TURN_RUNNING, state).said(command="/jail drop")
+    return _jail_drop(rest, state, cfg)
+
+
 def restore_workspace(cfg: Config) -> None:
-    """Put a resumed session back where its last /cd, /add or /drop left it.
-    The /add binds come back only under a jail with the same -C root; the
-    working directory only where the jail shows it."""
+    """Put a resumed session back where its last /cd, /jail add or /jail drop
+    left it. The /jail add binds come back only under a jail with the same -C
+    root; the working directory only where the jail shows it."""
     mark = M.last_workspace(cfg.session_file)
     if mark is None:
         return
@@ -132,6 +148,5 @@ def restore_workspace(cfg: Config) -> None:
 
 COMMANDS: dict[str, Command] = {
     "cd": Command(_cmd_cd, "cd [dir]", msgs.CMD_CD, complete="path", turn_state=True),
-    "add": Command(_cmd_add, "add <path>[:ro|:rw]", msgs.CMD_ADD, complete="path"),
-    "drop": Command(_cmd_drop, "drop <path>", msgs.CMD_DROP, complete="path", turn_state=True),
+    "jail": Command(_cmd_jail, "jail add <path>[:ro|:rw] | drop <path>", msgs.CMD_JAIL, complete="path"),
 }

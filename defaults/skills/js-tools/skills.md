@@ -15,7 +15,7 @@ The roots are listed from the lowest layer to the highest. A higher layer replac
 **When the same name appears twice in one root**, the second is reported as a duplicate and skipped.
 
 **Turning skills off**
-- `SKILLS_DISABLED` (a JSON list) removes skills from the catalog. The REPL `/skills` picker edits it.
+- `SKILLS_DISABLED` (a JSON list) removes skills from the catalog. The REPL's skill picker, bare `/skill`, edits it.
 - `--no-skills`, `--no-tools`, `--chat` and `--pi-strict` skip discovery.
 
 ## Frontmatter keys js honours
