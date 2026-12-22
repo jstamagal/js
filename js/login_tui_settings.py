@@ -105,7 +105,13 @@ class Entry:
 
     @property
     def help(self) -> str:
-        return self.text.get("help") or (self.spec.doc if self.spec is not None else "")
+        """What the label does not say; empty when the label is enough."""
+        return self.text.get("help", self.spec.doc if self.spec is not None else "")
+
+    @property
+    def details(self) -> str:
+        """The long version, shown when asked for."""
+        return self.text.get("details", "")
 
     @property
     def example(self) -> str:
@@ -121,7 +127,7 @@ class Entry:
 
     @property
     def search(self) -> str:
-        return " ".join((self.label, self.name, self.help, self.example))
+        return " ".join((self.label, self.name, self.help, self.example, self.details))
 
 
 @functools.cache
@@ -338,6 +344,7 @@ class RowsView(View):
         self.cursor = 0
         self.editing: LineEdit | None = None
         self.error = ""
+        self.detailed = ""  # the setting whose details show
 
     # -- what the subclass says ------------------------------------------------
 
@@ -390,6 +397,11 @@ class RowsView(View):
     def move(self, step: int) -> None:
         rows = self.rows()
         self.cursor = Cursor.step(self.cursor, step, len(rows), lambda i: isinstance(rows[i], str))
+        self.detailed = ""
+
+    def toggle_details(self) -> None:
+        entry = self.current()
+        self.detailed = "" if entry is None or self.detailed == entry.name else entry.name
 
     def row_lines(self, room: int) -> tuple[list[Line], dict[int, Callable[[int], None]]]:
         rows = self.rows()
@@ -427,7 +439,9 @@ class RowsView(View):
         lines: list[Line] = []
         if self.error:
             lines += [[("bad", line)] for line in wrap(self.error, room)]
-        lines += [[("plain", line)] for line in wrap(entry.help, room)]
+        text = entry.details if self.detailed == entry.name and entry.details else entry.help
+        if text:
+            lines += [[("plain", line)] for line in wrap(text, room)]
         if entry.example:
             for index, line in enumerate(wrap(msgs.LOGIN_EXAMPLE.text(example=entry.example), room)):
                 lines.append([("quiet", line)] if index else [("quiet", line[:4]), ("plain", line[4:])])
@@ -614,7 +628,8 @@ class JsonEditor(View):
 
     def body(self, room: int, height: int) -> Body:
         foot_lines: list[Line] = [[("bad", line)] for line in wrap(self.error, room)] if self.error else []
-        foot_lines += [[("plain", line)] for line in wrap(self.entry.help, room)]
+        if self.entry.help:
+            foot_lines += [[("plain", line)] for line in wrap(self.entry.help, room)]
         if self.entry.example:
             foot_lines += [[("quiet", line)] for line in wrap(msgs.LOGIN_EXAMPLE.text(example=self.entry.example), room)]
         foot_rows = min(len(foot_lines), max(2, height // 3))
@@ -862,6 +877,9 @@ class SettingsView(RowsView):
         if key == "r":
             self.reset()
             return True
+        if key == "?":
+            self.toggle_details()
+            return True
         if key == "/":
             self.search = LineEdit()
             self.cursors[self.tab] = self.cursor
@@ -959,6 +977,9 @@ class DefaultsView(RowsView):
             return True
         if key in ("r", "d", "delete"):
             self.reset()
+            return True
+        if key == "?":
+            self.toggle_details()
             return True
         if key == "escape":
             self.app.pop()

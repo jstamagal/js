@@ -1649,7 +1649,7 @@ AUTH_OPT_REMOVE_MODEL = Message("Drop this model from the cache. Repeatable.", b
 AUTH_OPT_DEFAULT_MODEL = Message("Make ID js's default model. A bare id means NAME/ID.", banner=False)
 AUTH_OPT_NO_FETCH = Message("Save without contacting the endpoint.", banner=False)
 AUTH_OPT_NON_INTERACTIVE = Message("Never ask; pick a default model when none is given.", banner=False)
-AUTH_OPT_TEST = Message("Send one request to check that the key works.", banner=False)
+AUTH_OPT_TEST = Message("Test the key with one request.", banner=False)
 AUTH_OPT_STRICT = Message("Save nothing when listing the models or --test fails.", banner=False)
 AUTH_OPT_JSON = Message("Print one JSON object, for agents. Never asks.", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("The saved login to remove.", banner=False)
@@ -1765,14 +1765,9 @@ LOGIN_HINT_PROVIDERS = Message("⏎ open · a add · t test · m models · u upd
 LOGIN_HINT_PROVIDERS_ADD = Message("⏎ choose · a add provider · c custom endpoint", banner=False)
 LOGIN_NO_PROVIDERS = Message("No saved providers yet: add one below.", banner=False)
 LOGIN_ADD_PROVIDER = Message("+ Add provider…", banner=False)
-LOGIN_ADD_PROVIDER_HELP = Message(
-    "Log in to any provider js knows: Anthropic, OpenAI, OpenRouter, DeepSeek, a local llama.cpp or Ollama and "
-    "dozens more. Type a few letters to find it; js fills in its usual address and asks for the key.", banner=False)
+LOGIN_ADD_PROVIDER_HELP = Message("Log in to a provider js knows, e.g. OpenAI, OpenRouter, DeepSeek or Ollama.", banner=False)
 LOGIN_ADD_ENDPOINT = Message("+ Custom endpoint…", banner=False)
-LOGIN_ADD_ENDPOINT_HELP = Message(
-    "A server js has no entry for, under a name you choose: a vLLM or llama-server on your network, a proxy such as "
-    "CLIProxyAPI, or a gateway. You pick the API it speaks, give its address and key, and pick its models.",
-    banner=False)
+LOGIN_ADD_ENDPOINT_HELP = Message("Log in to any other server, e.g. your own vLLM or llama-server.", banner=False)
 LOGIN_FACT_SHAPE = Message("speaks {shape}", banner=False)
 LOGIN_FACT_KEY = Message("key {key}", banner=False)
 LOGIN_FACT_HEADERS = Message("headers: {headers}", banner=False)
@@ -1782,9 +1777,7 @@ LOGIN_NEEDS_KEY = Message("No API key saved, and this provider needs one: press 
 LOGIN_MAIN_MODEL_HERE = Message("Your main model, {model}, runs here.", banner=False)
 LOGIN_CONFIRM_REMOVE = Message("Remove {provider} and its {models}?", banner=False)
 LOGIN_FRAME_RENAME = Message("rename {provider}", banner=False)
-LOGIN_RENAME_HELP = Message(
-    "The new name of this login: letters, digits, '.', '_' and '-'. Models are then written new-name/model, so update "
-    "MODEL or a role that names the old one.", banner=False)
+LOGIN_RENAME_HELP = Message("New name for this login. Update Chat Model and any roles that use the old one.", banner=False)
 LOGIN_RENAMED = Message("Renamed {old} to {new}", banner=False)
 LOGIN_PROVIDER_UPDATED = Message("{provider} saved", banner=False)
 LOGIN_NOTHING_CHANGED = Message("Nothing changed", banner=False)
@@ -1799,43 +1792,27 @@ LOGIN_LABEL_MODELS = Message("models", banner=False)
 LOGIN_LABEL_HEADERS = Message("headers", banner=False)
 LOGIN_LABEL_DEFAULTS = Message("defaults", banner=False)
 LOGIN_ACTION_UPDATE = Message("Update connection", banner=False)
-LOGIN_ACTION_UPDATE_HELP = Message(
-    "Change {provider}'s address, API key or headers. Save keeps its models as they are; Save and fetch models lists "
-    "them again from the server so you can pick new ones.", banner=False)
+LOGIN_ACTION_UPDATE_HELP = Message("Change {provider}'s address, key or headers.", banner=False)
 LOGIN_ACTION_MODELS = Message("Models", banner=False)
-LOGIN_ACTION_MODELS_HELP = Message(
-    "Choose which of {provider}'s models js keeps: they are the ones /model, the Roles tab and --list-models offer. "
-    "Re-fetch to see what the server serves now, add an id it does not list, or give a model its own defaults.",
-    banner=False)
+LOGIN_ACTION_MODELS_HELP = Message("Choose which of {provider}'s models js lists.", banner=False)
 LOGIN_ACTION_DEFAULTS = Message("Defaults", banner=False)
-LOGIN_ACTION_DEFAULTS_HELP = Message(
-    "Settings every run on {provider} takes, such as its context size, effort or temperature. They beat your settings "
-    "files but not an environment variable, a flag or a /set.", banner=False)
+LOGIN_ACTION_DEFAULTS_HELP = Message("Settings for every run on {provider}, e.g. effort or temperature.", banner=False)
 LOGIN_ACTION_TEST = Message("Test", banner=False)
-LOGIN_ACTION_TEST_HELP = Message(
-    "Send 1+1= to one of {provider}'s models and show the answer as it arrives: proof the address, key and model work "
-    "together.", banner=False)
+LOGIN_ACTION_TEST_HELP = Message("Send 1+1= to one of {provider}'s models.", banner=False)
 LOGIN_ACTION_RENAME = Message("Rename", banner=False)
 LOGIN_ACTION_RENAME_HELP = Message("Give {provider} another name; its key, models and defaults go with it.",
                                    banner=False)
 LOGIN_ACTION_REMOVE = Message("Remove", banner=False)
-LOGIN_ACTION_REMOVE_HELP = Message(
-    "Log out of {provider}: its saved login and its kept models are deleted. js asks first.", banner=False)
+LOGIN_ACTION_REMOVE_HELP = Message("Delete {provider}'s login and its models.", banner=False)
 LOGIN_FRAME_DEFAULTS = Message("defaults for {provider}", banner=False)
-LOGIN_DEFAULTS_SERVER_HELP = Message(
-    "Applies to every model on {provider}; a model's own default beats it. Empty falls back to your settings.",
-    banner=False)
+LOGIN_DEFAULTS_SERVER_HELP = Message("For every model on {provider}. Empty uses your settings.", banner=False)
 LOGIN_FRAME_MODEL_DEFAULTS = Message("defaults for {model}", banner=False)
-LOGIN_DEFAULTS_MODEL_HELP = Message(
-    "Applies only when {model} runs on {provider}, over the server's defaults. Empty falls back to them.",
-    banner=False)
-LOGIN_DEFAULTS_MODEL_PENDING_HELP = Message(
-    "Applies only when {model} runs on {provider}; saved with the login. Empty falls back to the server's defaults.",
-    banner=False)
+LOGIN_DEFAULTS_MODEL_HELP = Message("Only for {model} on {provider}. Empty uses the server's defaults.", banner=False)
+LOGIN_DEFAULTS_MODEL_PENDING_HELP = Message("Only for {model} on {provider}. Empty uses the server's defaults.", banner=False)
 LOGIN_DEFAULT_IS = Message("set here: {value}", banner=False)
 LOGIN_DEFAULT_SAVED = Message("{setting}: {value}", banner=False)
 LOGIN_VALUE_FALLS_BACK = Message("not set here", banner=False)
-LOGIN_HINT_DEFAULTS = Message("⏎ change · ←→ cycle · r clear · esc back", banner=False)
+LOGIN_HINT_DEFAULTS = Message("⏎ change · ←→ cycle · ? details · r clear · esc back", banner=False)
 
 # Adding a provider
 LOGIN_FRAME_ADD = Message("add a provider", banner=False)
@@ -1844,23 +1821,16 @@ LOGIN_PICK_SECTION_SAVED = Message("Saved logins", banner=False)
 LOGIN_PICK_SECTION_ENV = Message("Set up in your environment", banner=False)
 LOGIN_PICK_SECTION_REGISTRY = Message("Providers js knows", banner=False)
 LOGIN_PICK_SAVED_HELP = Message("{provider} is saved already: this logs in to it again, at {url}.", banner=False)
-LOGIN_PICK_ENV_HELP = Message(
-    "{provider}: its key or address is set in your environment, and js can offer to save it. Usual address: {url}.",
-    banner=False)
+LOGIN_PICK_ENV_HELP = Message("{provider}: found in your environment. Usual address: {url}.", banner=False)
 LOGIN_PICK_REGISTRY_HELP = Message("{provider}. Usual address: {url}.", banner=False)
 LOGIN_NO_DEFAULT_URL = Message("none, you give it", banner=False)
 LOGIN_FRAME_NEW = Message("log in to {provider}", banner=False)
 LOGIN_FRAME_CUSTOM = Message("custom endpoint", banner=False)
 LOGIN_FRAME_UPDATE = Message("update {provider}", banner=False)
 LOGIN_FIELD_NAME = Message("Name", banner=False)
-LOGIN_FIELD_NAME_HELP = Message(
-    "What js calls this login: models on it are written name/model, e.g. box/qwen3-32b. Letters, digits, '.', '_' "
-    "and '-'.", banner=False)
+LOGIN_FIELD_NAME_HELP = Message("What to call this login. Its models become name/model, e.g. box/qwen3-32b.", banner=False)
 LOGIN_FIELD_SHAPE = Message("API", banner=False)
-LOGIN_FIELD_SHAPE_HELP = Message(
-    "The protocol the server speaks. Most local servers and gateways speak OpenAI chat completions; pick Anthropic for "
-    "a Claude-style /v1/messages server, and cliproxyapi for a CLIProxyAPI proxy. ←→ or space to change.",
-    banner=False)
+LOGIN_FIELD_SHAPE_HELP = Message("API the server speaks. Most local servers use OpenAI chat completions. ←→ or space to change.", banner=False)
 LOGIN_FIELD_URL = Message("Address", banner=False)
 LOGIN_FIELD_URL_HELP = Message("The server's base URL, usually ending in /v1, e.g. http://box:8000/v1.", banner=False)
 LOGIN_FIELD_URL_FROM_ENV = Message("Filled in from {names} in your environment.", banner=False)
@@ -1879,21 +1849,15 @@ LOGIN_FIELD_KEY_NONE = Message("none needed", banner=False)
 LOGIN_FIELD_KEY_FROM_ENV = Message("the key in ${name}", banner=False)
 LOGIN_FIELD_ENV_KEY = Message("use ${name} from the environment: {key}", banner=False)
 LOGIN_FIELD_ENV_KEY_TITLE = Message("Key from the environment", banner=False)
-LOGIN_FIELD_ENV_KEY_HELP = Message(
-    "${name} is set where js started. Space saves that key with the login instead of the one typed above; js never "
-    "takes it unasked.", banner=False)
+LOGIN_FIELD_ENV_KEY_HELP = Message("Space saves ${name} from your environment as the key.", banner=False)
 LOGIN_FIELD_HEADERS = Message("Headers", banner=False)
-LOGIN_FIELD_HEADERS_HELP = Message(
-    "Extra HTTP headers every request to it carries, as Name=value pairs split by commas, e.g. X-Pool=fofa, "
-    "X-Team=me. Most servers need none.", banner=False)
+LOGIN_FIELD_HEADERS_HELP = Message("Extra HTTP headers, e.g. X-Pool=fofa, X-Team=me. Most servers need none.", banner=False)
 LOGIN_FIELD_HEADERS_NONE = Message("none", banner=False)
 LOGIN_BUTTON_FETCH = Message("Fetch models", banner=False)
 LOGIN_BUTTON_FETCH_HELP = Message(
     "Ask the server for its models, then pick the ones to keep and save the login.", banner=False)
 LOGIN_BUTTON_SAVE_ONLY = Message("Save without models", banner=False)
-LOGIN_BUTTON_SAVE_ONLY_HELP = Message(
-    "Save the login now without asking the server, e.g. while it is down. Fetch its models later from Models.",
-    banner=False)
+LOGIN_BUTTON_SAVE_ONLY_HELP = Message("Save without fetching models, e.g. when the server is down.", banner=False)
 LOGIN_BUTTON_SAVE = Message("Save", banner=False)
 LOGIN_BUTTON_SAVE_HELP = Message("Save the address, key and headers; its models stay as they are.", banner=False)
 LOGIN_BUTTON_SAVE_FETCH = Message("Save and fetch models", banner=False)
@@ -1915,9 +1879,7 @@ LOGIN_FETCHING_FROM = Message("Asking {url} for its models", banner=False)
 LOGIN_FETCH_HELP = Message("A server that is slow to wake can take a while; esc gives up.", banner=False)
 LOGIN_FETCH_FAILED = Message("{url} did not list its models", banner=False)
 LOGIN_FETCH_FAILED_TITLE = Message("fetch failed", banner=False)
-LOGIN_FETCH_FAILED_HELP = Message(
-    "Check the address and key, or that the server is up. r tries again, e goes back to edit the connection, and s "
-    "saves the login without models, to fetch them later.", banner=False)
+LOGIN_FETCH_FAILED_HELP = Message("Check the address and key. r tries again, e edits, s saves without models.", banner=False)
 LOGIN_HINT_FETCHING = Message("esc give up", banner=False)
 LOGIN_HINT_FETCH_FAILED = Message("r try again · e edit · s save without models · esc back", banner=False)
 
@@ -1933,9 +1895,7 @@ LOGIN_TAG_NEW = Message("new", banner=False)
 LOGIN_TAG_GONE = Message("not listed", banner=False)
 LOGIN_TAG_ADDED = Message("added", banner=False)
 LOGIN_ADD_MODEL_ID = Message("+ Add a model id…", banner=False)
-LOGIN_ADD_MODEL_ID_HELP = Message(
-    "A model the server serves but does not list, e.g. a model loaded after it started. Several ids can be split by "
-    "commas.", banner=False)
+LOGIN_ADD_MODEL_ID_HELP = Message("Add models the server doesn't list, separated by commas.", banner=False)
 LOGIN_FRAME_ADD_MODEL = Message("add a model to {provider}", banner=False)
 LOGIN_FIELD_MODEL_ID = Message("Model id", banner=False)
 LOGIN_MODEL_IS_NEW = Message("New since the models were last kept.", banner=False)
@@ -1956,9 +1916,7 @@ LOGIN_TEST_REPLY = Message("reply", banner=False)
 LOGIN_TEST_WAITING = Message("waiting for the answer… {seconds}s", banner=False)
 LOGIN_TEST_ANSWERED = Message("answered in {seconds}s: the address, key and model work", banner=False)
 LOGIN_TEST_FAILED_SHORT = Message("failed after {seconds}s", banner=False)
-LOGIN_TEST_HELP = Message(
-    "One short request, as a turn sends it: your extra headers and the scrub header go with it. It costs a few tokens.",
-    banner=False)
+LOGIN_TEST_HELP = Message("Sends one short request. It costs a few tokens.", banner=False)
 LOGIN_TEST_NEEDS_MODEL = Message("{provider} has no models kept to test with: fetch them from Models first",
                                  banner=False)
 LOGIN_HINT_TEST = Message("⏎ send again · m other model · esc back", banner=False)
@@ -1979,9 +1937,7 @@ LOGIN_KEY_IN_FILE = Message(".env", banner=False)
 LOGIN_KEY_IN_ENVIRONMENT = Message("environment", banner=False)
 LOGIN_KEY_MISSING = Message("missing", banner=False)
 LOGIN_ADD_KEY = Message("+ Add key…", banner=False)
-LOGIN_ADD_KEY_HELP = Message(
-    "Any other variable js and the programs its tools run should have, such as a key a skill or an MCP server reads. "
-    "It is saved in the .env, which js reads as it starts.", banner=False)
+LOGIN_ADD_KEY_HELP = Message("Any other variable to save in the .env, e.g. a key an MCP server needs.", banner=False)
 LOGIN_FRAME_ADD_KEY = Message("add a key", banner=False)
 LOGIN_FIELD_KEY_NAME = Message("Name", banner=False)
 LOGIN_FRAME_KEY = Message("{name}", banner=False)
@@ -1994,8 +1950,7 @@ LOGIN_KEY_WHERE_FILE = Message("Saved in {path}.", banner=False)
 LOGIN_KEY_WHERE_ENV = Message(
     "Set in the environment js started from, which wins over the .env.", banner=False)
 LOGIN_KEY_WHERE_MISSING = Message("Not set anywhere: ⏎ to add it.", banner=False)
-LOGIN_KEY_SHADOWED = Message("The .env has another value for it, which js does not use while the environment sets one.",
-                             banner=False)
+LOGIN_KEY_SHADOWED = Message("Your environment sets this too, and that value wins over the .env.", banner=False)
 LOGIN_KEY_RESTART = Message("js reads keys as it starts: restart a running js to use a change.", banner=False)
 LOGIN_BAD_KEY_NAME = Message("{name}: a name is letters, digits and _, and does not start with a digit", banner=False)
 LOGIN_CONFIRM_CLEAR_KEY = Message("Clear {name} from the .env?", banner=False)
@@ -2014,29 +1969,19 @@ LOGIN_ROLE_AUTO = Message("auto → {model}", banner=False)
 LOGIN_ROLE_UNSET = Message("—", banner=False)
 LOGIN_ROLE_CUSTOM = Message("a role of your own", banner=False)
 LOGIN_NEW_ROLE = Message("+ New role…", banner=False)
-LOGIN_NEW_ROLE_HELP = Message(
-    "A role of your own, named in lowercase letters, digits and '-', such as review. Give it a model and an effort; "
-    "code and skills that ask for it by name get them.", banner=False)
+LOGIN_NEW_ROLE_HELP = Message("Name for a new role: lowercase letters, digits and -, e.g. review.", banner=False)
 LOGIN_FRAME_NEW_ROLE = Message("new role", banner=False)
 LOGIN_FIELD_ROLE_NAME = Message("Role name", banner=False)
-LOGIN_ROLE_DEFAULT_HELP = Message(
-    "js's main model and how hard it thinks: the MODEL and EFFORT settings, what a chat runs on when you pass no -m.",
-    banner=False)
-LOGIN_ROLE_ABOUT_SMOL = Message(
-    "Small, cheap jobs beside your chat. Naming untitled chats (Name Chats Automatically) is the job that uses it "
-    "today; a fast, inexpensive model fits.", banner=False)
-LOGIN_ROLE_ABOUT_VISION = Message(
-    "Looks at pictures when the main model cannot see them. Pick a model that reads images.", banner=False)
-LOGIN_ROLE_ABOUT_FAST = Message(
-    "Quick answers where speed matters more than depth. smol and task-fast fall back to it.", banner=False)
+LOGIN_ROLE_DEFAULT_HELP = Message("The model js uses when you don't pass -m.", banner=False)
+LOGIN_ROLE_ABOUT_SMOL = Message("Small jobs, like naming chats. Pick a cheap model.", banner=False)
+LOGIN_ROLE_ABOUT_VISION = Message("Looks at pictures when the main model can't.", banner=False)
+LOGIN_ROLE_ABOUT_FAST = Message("Quick answers. smol and task-fast use it when they're empty.", banner=False)
 LOGIN_ROLE_ABOUT_SLOW = Message(
     "The hardest thinking, when time and cost are no object. task-high falls back to it.", banner=False)
 LOGIN_ROLE_ABOUT_TASK_FAST = Message("Subagent work that wants speed more than depth.", banner=False)
 LOGIN_ROLE_ABOUT_TASK_MEDIUM = Message("Everyday subagent work.", banner=False)
 LOGIN_ROLE_ABOUT_TASK_HIGH = Message("Subagent work that needs the best model you have.", banner=False)
-LOGIN_ROLE_ABOUT_VISUAL_DESIGN = Message(
-    "UI, layout, CSS and image-aware design work. It falls back to vision, so it can see screenshots.",
-    banner=False)
+LOGIN_ROLE_ABOUT_VISUAL_DESIGN = Message("UI and design work. Uses vision when it's empty.", banner=False)
 LOGIN_ROLE_CUSTOM_HELP = Message("{role} is a role of your own; d removes it.", banner=False)
 LOGIN_ROLE_FALLS_BACK = Message("With no model of its own it runs on: {chain}", banner=False)
 LOGIN_ROLE_NOT_WIRED = Message("Nothing in js asks for this role yet: setting it is ready for when something does.",
@@ -2053,9 +1998,7 @@ LOGIN_PICK_PROVIDER_PILLS = Message("from", banner=False)
 LOGIN_PICK_ALL = Message("all", banner=False)
 LOGIN_MODELS_OF = Message("models kept for {provider}", banner=False)
 LOGIN_PICK_TYPED = Message("use {model} as typed", banner=False)
-LOGIN_PICK_TYPED_HELP = Message(
-    "No saved login lists {model}. Use it as written: provider/model, or a model name the main provider serves.",
-    banner=False)
+LOGIN_PICK_TYPED_HELP = Message("No saved login lists {model}. Use it anyway.", banner=False)
 LOGIN_PICK_TYPED_WORD = Message("{word} is not one of the known values; it is used as typed.", banner=False)
 LOGIN_PICK_NO_MODELS = Message("No kept model matches. Type a model id to use it as typed.", banner=False)
 LOGIN_PICK_OPEN = Message("Known values; type any other to use it", banner=False)
@@ -2068,8 +2011,7 @@ LOGIN_EFFORT_STOCK = Message("stock", banner=False)
 LOGIN_EFFORT_STOCK_HELP = Message(
     "No effort of your own: js's stock EFFORT applies, {effort}.", banner=False)
 LOGIN_EFFORT_NONE = Message("none", banner=False)
-LOGIN_EFFORT_MEANS_INHERIT = Message(
-    "No effort of its own: requests carry none, and the model thinks as hard as its provider decides.", banner=False)
+LOGIN_EFFORT_MEANS_INHERIT = Message("Leave it to the provider.", banner=False)
 LOGIN_EFFORT_MEANS_OFF = Message("No thinking: the fastest and cheapest answers.", banner=False)
 LOGIN_EFFORT_MEANS_MINIMAL = Message("The least thinking that still thinks.", banner=False)
 LOGIN_EFFORT_MEANS_LOW = Message("A little thinking: quick answers to plain questions.", banner=False)
@@ -2095,7 +2037,7 @@ LOGIN_CONFIRM_CLEAR_DEFAULT = Message("Take {role} back to js's stock model and 
 
 # Settings
 LOGIN_FRAME_SETTINGS = Message("settings", banner=False)
-LOGIN_HINT_SETTINGS = Message("⏎/space change · ←→ tab · / search · r reset", banner=False)
+LOGIN_HINT_SETTINGS = Message("⏎/space change · ←→ tab · / search · ? details · r reset", banner=False)
 LOGIN_HINT_SETTINGS_SEARCH = Message("type to search · ↑↓ move · ⏎ change · ^R reset · esc done", banner=False)
 LOGIN_HINT_SETTING_EDIT = Message("⏎ save · esc cancel · ^U clear", banner=False)
 LOGIN_HINT_JSON = Message("^S save · esc cancel · ⏎ new line", banner=False)
@@ -2116,12 +2058,11 @@ LOGIN_VALUE_EMPTY_TEXT = Message("empty", banner=False)
 LOGIN_META_STOCK = Message("stock: {value}", banner=False)
 LOGIN_META_SET_IN = Message("set in {path}", banner=False)
 LOGIN_META_FROM_ENV = Message("set by ${variable}", banner=False)
-LOGIN_WHEN_NOW = Message("a running js takes it at once", banner=False)
-LOGIN_WHEN_NEXT_TURN = Message("a running js takes it from its next turn", banner=False)
-LOGIN_WHEN_NEW_AGENTS = Message("a running js takes it from its next turn; running subagents keep theirs",
-                                banner=False)
-LOGIN_WHEN_RESTART = Message("read as js starts: restart a running js, or /set it there", banner=False)
-LOGIN_WHEN_NEXT_COMMAND = Message("used the next time that command runs", banner=False)
+LOGIN_WHEN_NOW = Message("applies now", banner=False)
+LOGIN_WHEN_NEXT_TURN = Message("applies next turn", banner=False)
+LOGIN_WHEN_NEW_AGENTS = Message("applies next turn; running subagents keep theirs", banner=False)
+LOGIN_WHEN_RESTART = Message("applies after a restart, or with /set", banner=False)
+LOGIN_WHEN_NEXT_COMMAND = Message("applies next time the command runs", banner=False)
 LOGIN_SETTING_IS_A_KEY = Message("Keys live in the Keys tab: ⏎ opens it on ${variable}.", banner=False)
 LOGIN_SETTING_SAVED = Message("{setting}: {value}", banner=False)
 LOGIN_SETTING_RESET = Message("{setting} is back to stock: {value}", banner=False)

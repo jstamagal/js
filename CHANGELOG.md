@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The login screen says it short.** A setting shows only what its name does not say, such as the unit or what empty means, and an example; `?` shows the long version. The Providers, Keys and Roles tabs are one line a row too.
+
 - **`js auth --help` is short.** Each command says what it does, its flags take a line each, and the examples are three generic ones.
 
 - **The login screen no longer freezes when a model list opens.** The description under the list looked its model up in the catalog on the screen's own loop, which loads the whole catalog the first time: about half a second in which keys piled up. It is looked up in a thread and drawn when known. Escape from a settings search that found nothing goes back to the row it was opened from.
