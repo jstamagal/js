@@ -6,6 +6,7 @@ owner follows every board in one log and reaches any seat with `js say`."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import io
 import os
 import shutil
@@ -178,11 +179,17 @@ def test_a_burst_of_20000_writes_posts_only_the_final_changes_quickly(tmp_path):
 
     start = time.monotonic()
     # This thread's CPU time: threads other tests left running in this
-    # process, and other processes on a loaded box, do not count.
-    cpu = time.thread_time()
-    assert board_watch._take(watched, start)
-    board_watch.post_changes(watched)
-    elapsed = time.thread_time() - cpu
+    # process, and other processes on a loaded box, do not count. Nor does a
+    # garbage collection of what earlier tests in this process left behind.
+    gc.collect()
+    gc.disable()
+    try:
+        cpu = time.thread_time()
+        assert board_watch._take(watched, start)
+        board_watch.post_changes(watched)
+        elapsed = time.thread_time() - cpu
+    finally:
+        gc.enable()
     assert [msg.body for msg in _logged(main, worker, board.CHANGED)] == [
         "outside its folder: wrote ~/outside", "in its own places: wrote ~/own/mine"]
     assert elapsed < 0.2
