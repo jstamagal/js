@@ -24,7 +24,6 @@ import sys
 from dataclasses import dataclass, field
 from getpass import getpass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 from . import messages as msgs, paths, providers
@@ -32,6 +31,7 @@ from . import messages as msgs, paths, providers
 # The API shapes a login of your own takes: the custom endpoints of
 # `providers` (their ids are the shape ids the login screen offers).
 SHAPES = ("openai-completions", "openai-responses", "anthropic-custom", "cliproxyapi")
+# What the test request asks.
 TEST_PROMPT = "1+1="
 _NAME = re.compile(r"[A-Za-z0-9_.-]+")
 # Words in a model id that make it something other than a chat model.
@@ -665,40 +665,18 @@ def _choose_models(args: argparse.Namespace, ask: _Asker, name: str, fetched: li
     return [model for model in models if model not in removed], how
 
 
-def _run_test(login: Any, provider: Any, model_id: str, out: _Out) -> tuple[bool, str]:
+def _run_test(login: Any, model_id: str, out: _Out) -> tuple[bool, str]:
     """One tiny request to ``model_id`` with the login's endpoint, key and
     headers: (answered, its answer or the failure)."""
-    import ai
+    from . import login_cli
 
-    from . import config, model_client, retry, turn_settings
-
-    out.say(msgs.LOGIN_TEST_USER, prompt=TEST_PROMPT)
-    chunks: list[str] = []
+    out.say(msgs.LOGIN_TEST_USER, prompt=login_cli.TEST_PROMPT)
     try:
-        settings = config.run_settings()
-        run = SimpleNamespace(**turn_settings.project(settings))
-        result = model_client.stream_model(
-            model_id=model_id,
-            # Not saved yet: the shape (or the provider itself) picks the wire,
-            # as it will once the login is saved.
-            provider_id=login.shape_provider_id or login.provider_id,
-            provider_base_url=login.provider_base_url,
-            provider_api_key=login.provider_api_key,
-            provider_headers=model_client.turn_headers(login.provider_headers, run),
-            messages=[ai.user_message(TEST_PROMPT)],
-            tools=None,
-            max_output_tokens=None,
-            reasoning_effort=provider.default_effort(settings),
-            on_text=chunks.append,
-            retry_budget=retry.Budget.from_settings(None),
-            stream_limits=retry.StreamLimits.from_settings(None),
-            settings=settings,
-        )
+        answer = login_cli.test_call(login, model_id)
     except Exception as exc:  # noqa: BLE001 - the failure is the test's answer
         error = f"{type(exc).__name__}: {exc}"
         out.warn(msgs.LOGIN_TEST_FAILED, model=model_id, error=error)
         return False, error
-    answer = (result.text or "").strip() or "".join(chunks).strip()
     out.say(msgs.LOGIN_TEST_ANSWER, answer=answer)
     return True, answer
 
@@ -786,7 +764,7 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
         model_id = own_default or (found[0][len(name) + 1:] if found else None)
         if model_id is None:
             raise _Usage(msgs.AUTH_TEST_NEEDS_MODEL.said(name=name))
-        ok, answer = _run_test(login, provider, model_id, out)
+        ok, answer = _run_test(login, model_id, out)
         tested = {"model": f"{name}/{model_id}", "ok": ok, ("answer" if ok else "error"): answer}
         out.result["test"] = tested
         if not ok:

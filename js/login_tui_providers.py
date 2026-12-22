@@ -1062,7 +1062,8 @@ class ModelChecklist(View):
             return described(msgs.LOGIN_ADD_MODEL_ID_HELP.text(), room)
         model = rows[self.cursor]
         facts: list[str] = []
-        context, output, price, images = self.app.facts.of(f"{self.pid}/{model}")
+        choice = f"{self.pid}/{model}"
+        context, output, price, images = self.app.facts.peek(choice)
         meta = self.metadata.get(model)
         context = getattr(meta, "context_window", None) or context
         if context:
@@ -1073,7 +1074,7 @@ class ModelChecklist(View):
             facts.append(msgs.LOGIN_FACT_PRICE.text(input=f"{price[0]:g}", output=f"{price[1]:g}"))
         if images:
             facts.append(msgs.LOGIN_FACT_IMAGES.text())
-        lines: list[Line] = [[("plain", cut(" · ".join(facts) or msgs.LOGIN_FACT_UNKNOWN.text(), room))]]
+        lines: list[Line] = [[("plain", cut(" · ".join(facts) or self.app.facts.unknown(choice), room))]]
         if model in self.new:
             lines.append([("good", msgs.LOGIN_MODEL_IS_NEW.text())])
         if model in self.gone:

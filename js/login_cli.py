@@ -1,10 +1,5 @@
-"""`js --login`, `js --logout` and `js --models-edit`, and the pieces of a
-login that are not on the screen.
-
-`main` reads the command line: `--logout NAME` removes a login right here;
-`--login`, `--login NAME` and `--models-edit NAME` open the login screen
-(`js.login_tui.run`), which needs a terminal. What the screen and other
-callers share lives here: masking a key for the screen (`mask`), the API
+"""The pieces of a login the login screen (`js.login_tui`) and `js auth`
+(`js.auth_cli`) share: masking a key for the screen (`mask`), the API
 shapes a custom endpoint can speak (`API_SHAPES`), every provider one can
 log in to (`provider_choices`), the wire dialect of each model a gateway
 lists (`dialect_map`), and the one-line test request that proves a key can
@@ -28,6 +23,7 @@ from . import (
     retry,
     turn_settings,
 )
+from .auth_cli import TEST_PROMPT
 from .logins import Login, load_logins, mask_key
 
 
@@ -48,8 +44,6 @@ API_SHAPES: tuple[ApiShape, ...] = (
     ApiShape("cliproxyapi", "openai", msgs.LOGIN_SHAPE_PROXY),
 )
 API_SHAPE_IDS = frozenset(shape.id for shape in API_SHAPES)
-# What the test request asks.
-TEST_PROMPT = "1+1="
 
 
 def mask(value: str) -> str:
@@ -90,13 +84,6 @@ def provider_choices() -> list[ProviderChoice]:
     env_rows.sort(key=lambda row: row.name.lower())
     registry_rows.sort(key=lambda row: row.name.lower())
     return rows + env_rows + registry_rows
-
-
-def _login_provider_rows() -> list[tuple[str, str, str]]:
-    """`provider_choices` as (id, name, source word) rows."""
-    words = {"saved": msgs.LOGIN_SOURCE_SAVED, "environment": msgs.LOGIN_SOURCE_ENVIRONMENT,
-             "registry": msgs.LOGIN_SOURCE_REGISTRY}
-    return [(row.id, row.name, words[row.source].words()) for row in provider_choices()]
 
 
 def env_key(provider: providers.ProviderDef, env=None) -> tuple[str, str] | None:
@@ -156,11 +143,11 @@ def test_call(login: Login, model_id: str, on_text: Callable[[str], None] = lamb
     Provider errors raise."""
     settings = config.run_settings()
     run = SimpleNamespace(**turn_settings.project(settings))
-    # A custom endpoint not saved yet is no provider js knows: its API shape
-    # says how to talk to it.
-    provider_id = login.provider_id
+    # The login may not be saved yet, or be saved with another shape: its API
+    # shape says how to talk to it, as it will once it is saved.
+    provider_id = login.shape_provider_id or login.provider_id
     if providers.get_provider(provider_id) is None:
-        provider_id = login.shape_provider_id or login.sdk_provider_id or provider_id
+        provider_id = login.sdk_provider_id or provider_id
     provider = providers.provider_for_login(provider_id)
     chunks: list[str] = []
 

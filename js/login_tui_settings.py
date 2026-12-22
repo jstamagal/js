@@ -40,6 +40,7 @@ from . import (
     setting_values,
     settings as _s,
     settings_file,
+    status_bar,
 )
 from .login_tui_kit import (
     Body,
@@ -61,6 +62,7 @@ from .login_tui_kit import (
 )
 
 REMOVE = settings_file.REMOVE
+short = status_bar.home_short
 UI_FILE = "settings_ui.json"
 # The settings a turn takes from layers built when js starts
 # (`js.login_defaults`): a running REPL sees a file's change of one only
@@ -151,10 +153,6 @@ def section_label(tab: str, section: str) -> str:
     return ui()["sections"].get(f"{tab}/{section}", {}).get("label") or section.title()
 
 
-def section_help(tab: str, section: str) -> str:
-    return ui()["sections"].get(f"{tab}/{section}", {}).get("help", "")
-
-
 # ---------------------------------------------------------------------------
 # What each setting is here, and where it comes from
 # ---------------------------------------------------------------------------
@@ -235,13 +233,6 @@ def where(source: Path | str | None) -> str:
     if home in path.parents:
         return msgs.LOGIN_SOURCE_HOME.text()
     return msgs.LOGIN_SOURCE_PROJECT.text()
-
-
-def short(path: Path | str) -> str:
-    """``path`` with the home directory as ~."""
-    text = str(path)
-    home = str(Path.home())
-    return "~" + text[len(home):] if home not in ("", "/") and text.startswith(home + "/") else text
 
 
 def shown_value(entry: Entry, value: Any, hidden: bool) -> tuple[str, bool]:
@@ -846,8 +837,10 @@ class SettingsView(RowsView):
             if key == "escape":
                 found = self.current()
                 self.search = None
-                if found is not None and self.search is None and self.cursor:
+                if found is not None:
                     self.show(found.name)
+                else:
+                    self.cursor = self.cursors.get(self.tab, 0)
                 return True
             if key == "enter":
                 self.activate("enter")
@@ -875,8 +868,6 @@ class SettingsView(RowsView):
             self.cursor = 0
             self.top = 0
             return True
-        if key == "escape":
-            return False
         return False
 
 

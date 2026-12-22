@@ -47,8 +47,8 @@ EFFORT_MEANINGS: dict[str | None, msgs.Message] = {
 
 
 class ModelFacts:
-    """What the catalog knows of each `provider/model`, looked up once. A
-    long list asks with `peek`, which never waits: what is not known yet is
+    """What the catalog knows of each `provider/model`, looked up once. The
+    screen asks with `peek`, which never waits: what is not known yet is
     looked up in a thread, and ``ready`` is called when it is."""
 
     def __init__(self, ready: Callable[[], None] = lambda: None) -> None:
@@ -70,6 +70,11 @@ class ModelFacts:
                 self._worker = threading.Thread(target=self._work, daemon=True)
                 self._worker.start()
         return (None, None, None, None)
+
+    def unknown(self, choice: str) -> str:
+        """What a description says with no facts to show: nothing while the
+        lookup runs, then that the catalog has none."""
+        return msgs.LOGIN_FACT_UNKNOWN.text() if choice in self._found else ""
 
     def _work(self) -> None:
         while True:
@@ -195,7 +200,7 @@ class ModelPicker(View):
         choice = self.rows[self.cursor]
         if self._is_typed(choice):
             return described(msgs.LOGIN_PICK_TYPED_HELP.text(model=choice), room)
-        context, output, price, images = self.facts.of(choice)
+        context, output, price, images = self.facts.peek(choice)
         facts: list[str] = []
         if context:
             facts.append(msgs.LOGIN_FACT_CONTEXT.text(tokens=humanize_tokens(context)))
@@ -205,7 +210,7 @@ class ModelPicker(View):
             facts.append(msgs.LOGIN_FACT_PRICE.text(input=money(price[0]), output=money(price[1])))
         if images:
             facts.append(msgs.LOGIN_FACT_IMAGES.text())
-        lines: list[Line] = [[("plain", cut(" · ".join(facts) or msgs.LOGIN_FACT_UNKNOWN.text(), room))]]
+        lines: list[Line] = [[("plain", cut(" · ".join(facts) or self.facts.unknown(choice), room))]]
         held = self.roles(choice)
         lines.append([("quiet", cut(msgs.LOGIN_FACT_ROLES.text(roles=", ".join(held)) if held
                                     else msgs.LOGIN_FACT_NO_ROLES.text(), room))])

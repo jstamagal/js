@@ -280,13 +280,17 @@ def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: 
                                   "stamp": dict(stamp), "previous": dict(previous)})
 
 
-def _records(path: Path):
+def _records(path: Path, holding: str = ""):
+    """Each record of the session with its line; with ``holding``, only the
+    lines that contain that text are parsed."""
     try:
         with archive.open_read(path, shared_lock=True) as stream:
             lines = stream.readlines()
     except (OSError, EOFError):
         return
     for line in lines:
+        if holding not in line:
+            continue
         try:
             record = json.loads(line)
         except json.JSONDecodeError:
@@ -296,9 +300,10 @@ def _records(path: Path):
 
 
 def session_title(session_file: Path) -> str | None:
-    """The newest `/name` title of a session, or None."""
+    """The newest `/name` title of a session, or None. The top bar asks each
+    time the file grows, so only lines that can be a title are parsed."""
     title = None
-    for _, record in _records(Path(session_file)):
+    for _, record in _records(Path(session_file), holding=f'"{_TITLE_KIND}"'):
         if record.get("kind") == _TITLE_KIND and isinstance(record.get("title"), str):
             title = record["title"]
     return title

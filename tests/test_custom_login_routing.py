@@ -310,7 +310,7 @@ def test_openrouter_lists_models_using_its_env_key(monkeypatch, tmp_path, capsys
     monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-env-key")
     monkeypatch.delenv("OPENROUTER_BASE_URL", raising=False)
     model = "google/gemini-4-neon:batch"
-    assert [row[0] for row in login_cli._login_provider_rows()].count("openrouter") == 1
+    assert [row.id for row in login_cli.provider_choices()].count("openrouter") == 1
 
     def list_models(login):
         assert login.effective_provider_id == "openai"
@@ -356,7 +356,7 @@ def test_openrouter_saved_login_uses_builtin_and_appears_once(monkeypatch, tmp_p
     rows = json.loads(capsys.readouterr().out)
     [provider] = [row for row in rows if row["id"] == "openrouter"]
     assert provider["source"] == "login"
-    assert [row[0] for row in login_cli._login_provider_rows()].count("openrouter") == 1
+    assert [row.id for row in login_cli.provider_choices()].count("openrouter") == 1
 
     assert js(monkeypatch, "--list-models", "openrouter", "--json") == 0
     assert json.loads(capsys.readouterr().out)["models"] == [f"openrouter/{model}"]

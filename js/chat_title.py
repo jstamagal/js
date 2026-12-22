@@ -321,8 +321,7 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - a title is a nicety; never break the REPL
-            if session_file is not None:
-                _BUSY.discard(session_file)
+            pass
 
     task = asyncio.get_running_loop().create_task(run())
     _TASKS.add(task)

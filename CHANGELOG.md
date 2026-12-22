@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`js auth --help` is short.** Each command says what it does, its flags take a line each, and the examples are three generic ones.
+
+- **The login screen no longer freezes when a model list opens.** The description under the list looked its model up in the catalog on the screen's own loop, which loads the whole catalog the first time: about half a second in which keys piled up. It is looked up in a thread and drawn when known. Escape from a settings search that found nothing goes back to the row it was opened from.
+
+- **The top bar reads a long chat's title faster.** The title was found by parsing every record each time the chat's file grew; now only lines that can hold one are parsed (28 MB chat: 71 ms to 19 ms). `on EVENT name auto` outside the REPL says it needs the REPL instead of titling the chat "auto".
+
 - **`/cancel queued` works wherever a command runs, and `/flush` is gone.** `/cancel queued` drops the prompts queued behind the running turn and the lines typed to steer it, and leaves the turn running. It did that only when typed at the prompt: from an alias, a `/load` file or an `on` handler it printed `No queued prompts.` and dropped nothing. It is now one command everywhere, so `on error cancel queued` stops the prompts queued behind a turn that failed, and `on cancel cancel queued` makes `/cancel` take them with it. With nothing queued it says `No queued prompts.` `/flush` was the same command under a second name and is removed, with `ReplAssembly.flush_lines`; a jsrc line or alias that names `flush` is now an unknown command.
 
 - **`remove` deletes.** It no longer moves paths to the trash: a file is unlinked, a directory is deleted with everything in it, a symlink is deleted as a symlink. The `permanent` parameter, the `trash`/`trash-put` lookup and the `REMOVE_TRASH` and `TRASH_BYTES_MAX` settings are gone. `undo` still restores a removed path: remove snapshots it first when it is at most `UNDO_SNAPSHOT_BYTES_MAX` (default 512 MiB). A larger path is deleted with no snapshot, and the result says so: `removed X (over UNDO_SNAPSHOT_BYTES_MAX, so undo cannot restore it)`. `just install` and `scripts/prune-releases.py` delete old release directories instead of trashing them.
