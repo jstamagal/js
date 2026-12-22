@@ -62,7 +62,7 @@ def load_suite(path: Path) -> dict:
 
 
 def resolve_base_url(url: str) -> str:
-    """Containers cannot resolve Tailscale or /etc/hosts names; ship the IP."""
+    """Containers cannot resolve names only this machine knows; ship the IP."""
     parts = urlsplit(url)
     host = parts.hostname or ""
     try:

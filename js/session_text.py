@@ -3,7 +3,7 @@
 The `.jsonl` is the record; the `.txt` is rebuilt from it after every write, so
 the two stay in step while SESSION_TEXT_AUTO_REFRESH is on (the default). Its shape is fixed so ripgrep and head work on it:
 
-    agent: defaultagent   dir: /home/ronald_rump/js   mode: repl
+    agent: defaultagent   dir: /home/op/js   mode: repl
     models: deepseek-v4-flash → xiaomi/mimo-v2.6-pro (#0031)
     started: 2026-09-29 08:02   last: 2026-09-29 11:40   turns: 41
     branched-from: -

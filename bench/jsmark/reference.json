@@ -4,11 +4,9 @@
   "sha": "884e7da0212b5a0ff85f143d142a65eba7a13e25",
   "short": "884e7da021",
   "subject": "JS Mark: a fold mark is read off its own block's heading",
-  "dirty": false,
-  "root": "/home/ronald_rump/js"
+  "dirty": false
  },
  "machine": {
-  "host": "yoda",
   "cpu": "AMD Ryzen 9 9950X 16-Core Processor",
   "cores": 32,
   "memory_mb": 95441,
@@ -32,8 +30,7 @@
   "sha": "884e7da0212b5a0ff85f143d142a65eba7a13e25",
   "short": "884e7da021",
   "subject": "JS Mark: a fold mark is read off its own block's heading",
-  "dirty": false,
-  "root": "/home/ronald_rump/js"
+  "dirty": false
  },
  "from_runs": [
   "20261219-004037-884e7da0-full-grwmzd1q",

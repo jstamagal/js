@@ -53,7 +53,7 @@ uv run python bench/swarm/repl_lag.py --js-root ~/js/.wt/<branch>   # another ch
 ```
 
 Baseline, subagents in-process (`c6af3cdb`, before `SUBAGENT_PROCESS`), on
-yoda (Ryzen 9 9950X, 32 threads), 200 keystrokes per row, two runs on a quiet
+a Ryzen 9 9950X (32 threads), 200 keystrokes per row, two runs on a quiet
 machine (1-minute load under 2.2):
 
 | N | p50 ms | p95 ms | max ms |

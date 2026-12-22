@@ -27,7 +27,7 @@ from js import display, screen
 from js.control_sequences import SGR
 
 # The answer whose last block showed "reseat607:00scaed if width stays
-# x4.glips smack" on yoda, 2026-09-29 (session
+# x4.glips smack", 2026-09-29 (session
 # 20260929T101208214271Z-acc53bcfc3ea7213).
 ANSWER = """Log itself restricted (`dmesg_restrict=1`) — pulled via `journalctl -k`. Here's what kernel says about them:
 
@@ -185,7 +185,7 @@ async def _stream_to_terminal(pieces: list[str], rows: int, cols: int) -> tuple[
     return terminal.lines(), live.width()
 
 
-def _yoda_burst() -> list[str]:
+def _two_frames() -> list[str]:
     # One frame while the VF BAR bullet's second line streams; the rest of the
     # answer arrives before the next frame.
     cut = ANSWER.index("SR-IOV VF BARs")
@@ -199,7 +199,7 @@ def _chunks(size: int) -> list[str]:
 @pytest.mark.parametrize(
     ("pieces", "rows", "cols"),
     [
-        pytest.param(_yoda_burst(), 46, 100, id="yoda-burst-100-columns"),
+        pytest.param(_two_frames(), 46, 100, id="two-frames-100-columns"),
         pytest.param(_chunks(12), 46, 92, id="chunks-92-columns"),
     ],
 )

@@ -62,7 +62,7 @@ def test_a_url_that_does_not_parse_is_treated_as_foreign():
 
 def test_cliproxyapi_takes_the_key_wherever_it_runs():
     # CLIProxyAPI reads the key as the conversation's session, on any address.
-    assert _accepts("cliproxyapi", "http://vader:8999/v1")
+    assert _accepts("cliproxyapi", "http://box:8999/v1")
     assert _accepts("cliproxyapi", "http://127.0.0.1:8317/v1")
 
 
@@ -71,5 +71,5 @@ def test_a_cliproxyapi_shaped_login_takes_the_key():
     # cliproxyapi transport.
     assert accepts_prompt_cache_key(
         provider_name="cpa", sdk_provider_name="openai",
-        base_url="http://vader:8999/v1", transport="cliproxyapi",
+        base_url="http://box:8999/v1", transport="cliproxyapi",
     )

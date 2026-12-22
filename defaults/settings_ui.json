@@ -868,7 +868,7 @@
     "MCP_SERVERS": {
       "label": "MCP Servers",
       "help": "External tool servers js connects to, as JSON: a name, then {command, args, env} for a program js starts, or {url, headers} for an HTTP server. Each may add \"load\": lazy (the stock value; agents load its tools when needed), eager (tools ready from the first turn) or off (never started).",
-      "example": "{\"docs\": {\"url\": \"http://yoda:8811/mcp\"}} — add an HTTP server called docs, loaded on demand",
+      "example": "{\"docs\": {\"url\": \"http://box:8811/mcp\"}} — add an HTTP server called docs, loaded on demand",
       "when": "restart"
     },
     "MCP_TIMEOUT": {

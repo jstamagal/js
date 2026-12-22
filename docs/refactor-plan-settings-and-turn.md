@@ -21,8 +21,8 @@ Right now every bead branch is 0 commits ahead and has a clean worktree, so all 
 
 Re-baseline commands (all read-only):
 ```
-git -C /home/ronald_rump/js log --oneline -1
-cd /home/ronald_rump/js
+git -C /home/op/js log --oneline -1
+cd /home/op/js
 grep -n "_LIVE_[A-Z_]* *:\|^def _cfg_for_live_state\|^def _live_" js/cli.py
 grep -n "_int_knob(\|_jsrc_field(\|_numeric_setting(\|^class Config\|^def from_env" js/config.py
 grep -n "active_context\.[a-z_]* = getattr(cfg\|_settings.knob(live_settings" js/runtime.py

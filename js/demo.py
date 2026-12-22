@@ -444,8 +444,8 @@ def _states(stage: Stage, context: Any, level: int) -> None:
     stage.item(msgs.DEMO_STATE_TIMED_OUT)
     _exchange(stage, context, "fetch", {"url": "https://example.com/slow"}, "ERROR: fetch timed out after 30 seconds")
     stage.item(msgs.DEMO_STATE_HANDLE)
-    _exchange(stage, context, "shell", {"command": "just test-on vader"},
-              'syncing to vader\n[still running after 120s: handle 3, pid 4242. action="poll" or "wait" '
+    _exchange(stage, context, "shell", {"command": "just test"},
+              'bringing up nodes...\n[still running after 120s: handle 3, pid 4242. action="poll" or "wait" '
               'with handle="3" gets more, action="kill" stops it]')
     stage.item(msgs.DEMO_STATE_MALFORMED)
     try:
@@ -545,7 +545,7 @@ def draw_notices(stage: Stage) -> None:
     stage.notice(msgs.FAILED_WARN, error="SPELLCHECK_TIMEOUT: aspell did not answer in 2s")
     stage.notice(msgs.FAILED, error="ValueError: unknown theme 'papre'")
     stage.section(msgs.DEMO_RUN_LINE)
-    stage.emit("run_line", fields=["host=yoda", "model=claude-sonnet-4-5", "key=set", "wire=anthropic",
+    stage.emit("run_line", fields=["host=box", "model=claude-sonnet-4-5", "key=set", "wire=anthropic",
                                    "provider=anthropic", "base=provider-default", "ctx=200000", "max_out=32000",
                                    "effort=high", "connect_timeout=10s", "first_byte_timeout=120s",
                                    "vision=on", "tools=44"])

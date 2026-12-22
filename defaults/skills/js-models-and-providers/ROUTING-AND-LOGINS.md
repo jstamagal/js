@@ -237,7 +237,7 @@ after setup, so those options apply. Every word after one is `js auth`'s.
 ### `js auth login` with flags
 
 ```bash
-js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
+js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
   --name cpa-openai --all-models --default-model deepseek-v4.1-1214 --test --json
 ```
 

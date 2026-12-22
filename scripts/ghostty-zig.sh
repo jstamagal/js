@@ -3,7 +3,7 @@
 #   js's terminal tools (terminal_session, terminal_snapshot) run on ptyd's
 #   engine, which is Ghostty's terminal core. js compiles that engine itself
 #   as rust/term (the js-term binary), and Ghostty's core only compiles with
-#   Zig 0.15.2: the system Zig (0.17.x on yoda) refuses it. js does not use
+#   Zig 0.15.2: a newer system Zig (0.17.x) refuses it. js does not use
 #   Zig for anything else.
 #
 # Who runs this: `just rust-build`, `just rust-test`, `just rust-lint` (so

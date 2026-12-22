@@ -34,7 +34,6 @@ Things agents turned up on 2026-11-29 that are not part of any spec above. None 
 
 ## The machine
 
-- **Touch over Moonlight (darkstar, the Yoga, to Sunshine on yoda).** The Yoga's touchscreen works (darkstar sees the taps). Nothing arrives on yoda: no touch, no mouse events, while the keyboard does. Moonlight (`moonlight-qt 6.2.0` on Hyprland, native Wayland, `abstouchmode=true`) is dropping them. Its code ignores any touch its input library does not report as a direct touchscreen (`app/streaming/input/input.cpp`, `handleTouchFingerEvent`); that is the suspect, not proven. One harmless change was made on yoda: `touch { map-to-output "Virtual-1" }` in `~/.config/niri/yoda/headless.kdl`.
 - **Web links** opened in the ChatGPT app; the default browser is now Google Chrome.
 - **`~/.js/JS.md`** was a link to `~/.forge/AGENTS.md`; it is now its own file with the same text.
 - Installed while looking for a paint program: `rnote`, `kolourpaint`; cloned `~/Repos/jspaint`.

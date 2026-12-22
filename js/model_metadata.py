@@ -560,7 +560,7 @@ def _probe_target(
 def _self_hosted(provider: providers.ProviderDef, base_url: str) -> bool:
     """Whether the route goes to a server of the user's own: a local server
     provider, an endpoint he named, or a loopback, private or bare host name
-    (`localhost`, `192.168.x.x`, `vader`)."""
+    (`localhost`, `192.168.x.x`, `box`)."""
     if provider.local or provider.transport in {"ollama", "llama.cpp"}:
         return True
     if providers.is_custom_base_url(provider, base_url):

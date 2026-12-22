@@ -154,11 +154,11 @@ def test_openai_custom_endpoint_is_probed(monkeypatch):
     # from the route's provider: the server's own n_ctx beats catalog guesses.
     assert (
         context_window.resolve_context_window(
-            "Alibaba/Qwen3.8-27B", "openai", "http://yoda.test:8080/v1"
+            "Alibaba/Qwen3.8-27B", "openai", "http://box.test:8080/v1"
         )
         == 262144
     )
-    assert calls == [("GET", "http://yoda.test:8080/v1/models", None)]
+    assert calls == [("GET", "http://box.test:8080/v1/models", None)]
 
 
 @pytest.mark.parametrize("detail", [False, True])

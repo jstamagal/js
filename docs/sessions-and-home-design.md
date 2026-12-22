@@ -20,7 +20,7 @@ layout before it is read by nothing and gets one line saying so at start.
 ### Agent prompts
 
 Prompts that name the old locations are updated to the new ones, on each
-host. On vader:
+host. On the first:
 
 | where | change |
 |---|---|
@@ -30,7 +30,7 @@ host. On vader:
 | `xlate`…`xlate3` (`/tmp/prompt-XXX.md`), `spec-*` and `pre-build` (`/tmp/specpipe`), `findholes` (`/tmp/fork.html`) | `~/.js/tmp/...` |
 | `bench69/01-benchmark.md` (`/tmp/01.html`) | unchanged: it is a benchmark task |
 
-yoda's and darkstar's lists are gathered and shown before editing.
+The other hosts' lists are gathered and shown before editing.
 
 ## 2. Sessions
 
@@ -64,7 +64,7 @@ it:
 **The `.txt` transcript**, rewritten whenever the session changes:
 
 ```
-agent: defaultagent   dir: /home/ronald_rump/js   mode: repl
+agent: defaultagent   dir: /home/op/js   mode: repl
 models: deepseek-v4-flash → xiaomi/mimo-v2.6-pro (#0031)
 started: 2026-09-29 08:02   last: 2026-09-29 11:40   turns: 41
 branched-from: -
@@ -232,7 +232,7 @@ own: how a turn ends belongs in the operator's prompt files.
 - The per-turn `run model=… provider=…` header stays.
 - `NET_DISPLAY` default stays 2; `set NET_DISPLAY 1` in jsrc shows failures only.
 - Bug (js-1g1.9, fixed): the last block of a streamed answer showed garbled
-  ("reseat607:00scaed if width stays x4.glips smack", yoda, 2026-09-29,
+  ("reseat607:00scaed if width stays x4.glips smack", 2026-09-29,
   session `20260929T101208214271Z-acc53bcfc3ea7213`). The stray characters
   came from an earlier row with a `⚠️` in it. prompt_toolkit counts U+26A0
   U+FE0F as one column and the terminal draws it two wide, so that row sat

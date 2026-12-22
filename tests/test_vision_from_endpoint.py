@@ -152,10 +152,10 @@ def test_ollama_show_reports_vision(monkeypatch, listing, model, show, expected)
 
 
 def test_ollama_behind_a_plain_url_is_known_by_owned_by(monkeypatch):
-    base = "http://yoda:11434/v1"
+    base = "http://box:11434/v1"
     body = json.dumps({"model": "moondream"}, sort_keys=True)
     serve(monkeypatch, {("GET", f"{base}/models"): fixture("ollama-v1-models.json"),
-                        ("POST", "http://yoda:11434/api/show", body): fixture("ollama-show-moondream.json")})
+                        ("POST", "http://box:11434/api/show", body): fixture("ollama-show-moondream.json")})
 
     assert model_metadata.served_model("moondream", "openai-completions", base_url=base).image_input is True
 
@@ -163,7 +163,7 @@ def test_ollama_behind_a_plain_url_is_known_by_owned_by(monkeypatch):
 def test_vllm_reports_no_modalities_and_its_root_names_the_model(monkeypatch):
     # vllm/entrypoints/serve/engine/protocol.py ModelCard, filled in
     # vllm/entrypoints/openai/models/serving.py show_available_models.
-    base = "http://vader:8000/v1"
+    base = "http://box:8000/v1"
     listing = {"object": "list", "data": [{
         "id": "my-finetune", "object": "model", "created": 1796980000, "owned_by": "vllm",
         "root": "Qwen/Qwen3.6-35B-A3B", "parent": None, "max_model_len": 262144,

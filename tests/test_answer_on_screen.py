@@ -36,7 +36,7 @@ LAST_ITEM = "Idle connection silently dropped by a middlebox"
 # What cpa streams when its upstream connection dies after it answered 200.
 UPSTREAM_DROPPED = (
     b'event: error\ndata: {"type":"error","error":{"type":"timeout_error","message":'
-    b'"read tcp 10.158.243.173:41446->160.79.104.10:443: read: connection timed out"}}\n\n'
+    b'"read tcp 10.0.0.2:41446->203.0.113.10:443: read: connection timed out"}}\n\n'
 )
 UPSTREAM_FAILED = (
     b'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"model crashed"}}\n\n'
@@ -166,7 +166,7 @@ def _screen(drawn: bytes) -> str:
 CONTINUE = msgs.CONTINUE_HINT.words(command="").strip()
 NO_ANSWER = msgs.NO_ANSWER.words()
 INTERRUPTED = msgs.TURN_INTERRUPTED.words()
-DROPPED_MESSAGE = "read tcp 10.158.243.173:41446->160.79.104.10:443: read: connection timed out"
+DROPPED_MESSAGE = "read tcp 10.0.0.2:41446->203.0.113.10:443: read: connection timed out"
 
 
 def _retry_line(n: int, of: int, seconds: float) -> str:

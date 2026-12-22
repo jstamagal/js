@@ -390,7 +390,7 @@ before the reference is recorded. Changing the reference's REPL backend
 requires a full run. `JSMARK_REFERENCE` names another file, for a trial
 reference that is not the recorded one.
 
-The checked-in reference is from `884e7da0` on yoda, profile `full`, backend
+The checked-in reference is from `884e7da0` on a Ryzen 9 9950X, profile `full`, backend
 `pty`. It combines three saved runs, not five runs of `--record-reference`.
 Each case uses the mean of its one or two clean runs; the `how` field in
 `reference.json` gives the breakdown.

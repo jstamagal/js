@@ -40,7 +40,7 @@ from js.swarm import Inbox, Room  # noqa: E402
 
 EXAMPLES = """examples:
   jswarm -n 8 -C ~/sysv -p "rebuild System V unix from first principles"
-  jswarm -n 12 -u http://qwen4-35b-a3b@yoda:8317/v1 -C ~/foo -p "port it to rust"
+  jswarm -n 12 -u http://qwen4-35b-a3b@box:8317/v1 -C ~/foo -p "port it to rust"
   jswarm -m cpa/deepseek-v4.1-flash -m cpa/glm-5.3 -n 6 -r low -d -C ~/foo -f task.md
   jswarm --resume ~/.js/var/sessions/-home-me-foo/swarm-2026-12-17-10-01 -p "now the tests"
   jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"

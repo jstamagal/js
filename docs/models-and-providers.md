@@ -127,11 +127,11 @@ js --login mimo            # Xiaomi MiMo API endpoint
 js --login mimo-token-plan # Xiaomi MiMo Token Plan endpoint (SGP)
 js --models-edit deepseek      # curate only DeepSeek's already-cached model list
 js --logout deepseek           # remove saved DeepSeek login and cached models
-js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
+js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
   --name cpa-openai --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-5
-js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
+js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
   --name cpa-openai --all-models --default-model deepseek-v4.1-1214
-js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
+js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY --provider openai-completions \
   --name cpa-openai --all-models --non-interactive
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test   # one 1+1= request proves the key
 js auth login cpa-openai --no-fetch --add-model gpt-6.2-sol    # edit a saved login offline

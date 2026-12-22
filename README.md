@@ -47,7 +47,7 @@ js's flags plus `-n`:
 
 ```bash
 jswarm -n 8 -C ~/sysv -p "rebuild System V unix from first principles"
-jswarm -n 12 -u http://qwen4-35b-a3b@yoda:8317/v1 -m cpa/glm-5.3 -d -C ~/foo -f task.md
+jswarm -n 12 -u http://qwen4-35b-a3b@box:8317/v1 -m cpa/glm-5.3 -d -C ~/foo -f task.md
 jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"
 ```
 
@@ -314,7 +314,7 @@ set the default model and can prove the key with one request. `js --login`,
 `js --login [NAME]` opens the screen. `js auth list` shows the saved logins.
 
 ```bash
-js auth login --base-url http://vader:8099/v1 --api-key-env CPA_KEY \
+js auth login --base-url http://box:8099/v1 --api-key-env CPA_KEY \
   --provider openai-completions --name cpa-openai --all-models --non-interactive
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test --json
 js auth logout cpa-openai

@@ -81,7 +81,7 @@ def _dir(tmp_path: Path, name: str) -> Path:
 
 
 def test_the_folder_is_the_start_path_with_slashes_and_underscores_as_dashes():
-    assert session_store.slug("/home/ronald_rump/js") == "-home-ronald-rump-js"
+    assert session_store.slug("/home/some_user/js") == "-home-some-user-js"
     assert session_store.slug("/") == "-"
 
 

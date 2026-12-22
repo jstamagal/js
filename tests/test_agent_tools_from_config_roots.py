@@ -131,7 +131,7 @@ def test_every_directory_in_a_root_is_an_agent(tmp_path):
 def test_unreachable_agent_dir_is_skipped_not_fatal(tmp_path, monkeypatch, capsys):
     """A symlinked agent on a sleeping automount host stats as ENODEV.
 
-    Seen live: ~/.config/js/agents/research -> ~/darkstar/... with darkstar's lid
+    Seen live: ~/.config/js/agents/research -> a mount of a laptop with its lid
     closed killed every `js -p` run with OSError before the model was called.
     """
     import errno
@@ -159,7 +159,7 @@ def test_symlinked_agent_is_found_before_its_target_is_checked(tmp_path, monkeyp
     """A top-level agent symlink is found before its target is touched,
     so an unreachable target costs only the agents nested beneath it.
 
-    Seen live: sheape lists `research` (-> ~/darkstar/..., lid closed).
+    Seen live: sheape lists `research` (-> a sleeping laptop's mount).
     """
     root = tmp_path / "agents"
     target = _agent_dir(tmp_path / "elsewhere", "research")

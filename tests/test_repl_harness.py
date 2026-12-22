@@ -657,7 +657,7 @@ def test_provider_commands_mutate_runtime_state(tmp_path, monkeypatch, capsys):
 def test_first_class_provider_shortcuts_use_defaults(tmp_path, capsys, monkeypatch):
     # /provider <name> must resolve provider DEFAULTS — isolate from the operator's
     # real saved logins + provider env overrides, or a saved ollama login (e.g. a
-    # Tailscale URL) leaks in and the test snaps on the real box.
+    # URL on the LAN) leaks in and the test snaps on the real box.
     for var in (
         "OLLAMA_BASE_URL", "OLLAMA_LOCAL_BASE_URL", "OLLAMA_API_KEY", "OLLAMA_LOCAL_API_KEY",
         "LLAMACPP_BASE_URL", "LLAMA_CPP_BASE_URL", "LLAMACPP_API_KEY", "LLAMA_CPP_API_KEY",

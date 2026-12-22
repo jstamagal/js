@@ -24,7 +24,7 @@ DELAY = 270  # 90% of TTL
 def _request(*, model="claude-opus-5-5", provider_id="cliproxyapi", thinking_budget=None,
              settings_=None, sent_at=1000.0) -> CachedRequest:
     return CachedRequest(
-        model=model, provider_id=provider_id, base_url="http://vader:8999/v1", api_key=None, effort="high",
+        model=model, provider_id=provider_id, base_url="http://box:8999/v1", api_key=None, effort="high",
         thinking_budget=thinking_budget, headers=None, extra=None, sampling=None, cache_key=None,
         settings=settings_, stream_limits=None, messages=(ai.user_message("hi"),), tools=None, sent_at=sent_at,
     )
@@ -44,7 +44,7 @@ class _Idle:
     def __init__(self, replies=None, *, request=None, **live):
         self.now = 1000.0
         self.busy = False
-        self.route = ("claude-opus-5-5", "cliproxyapi", "http://vader:8999/v1", None, {})
+        self.route = ("claude-opus-5-5", "cliproxyapi", "http://box:8999/v1", None, {})
         self.sent: list[CachedRequest] = []
         self.said: list[str] = []
         self.compactions = 0

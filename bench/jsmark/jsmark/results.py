@@ -156,6 +156,10 @@ def write_reference(results: dict[str, score.MarkResult], meta: dict, path: Path
             for case in result.cases(test):
                 if not case.wrong and math.isfinite(case.time) and case.time > 0:
                     cases[score.reference_key(case.id, case.condition)] = float(f"{case.time:.6g}")
+    # The file is checked in: it says what hardware ran, not whose machine or where.
+    for key in ("commit", "bench", "machine"):
+        if isinstance(meta.get(key), dict):
+            meta = {**meta, key: {k: v for k, v in meta[key].items() if k not in ("root", "host")}}
     out = {"format": FORMAT, **meta, "cases": dict(sorted(cases.items()))}
     path.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
     return out

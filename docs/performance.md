@@ -92,7 +92,7 @@ time came out of typing and every agent's stream. Measured with eight
 subagent windows on a 60x200 screen, each fed
 reasoning, a Markdown answer, tool exchanges and printed rows every 10 ms
 through the screen's own writers, a key typed at the prompt every 100 ms,
-for 6 s; window 1 idle, then streaming too. On yoda (Ryzen 9 9950X),
+for 6 s; window 1 idle, then streaming too. On a Ryzen 9 9950X,
 2026-11-29, the mean of two runs; "before" is c66e9146.
 
 | window 1 idle | before | after |
@@ -160,8 +160,8 @@ to keep a window's cells between frames. Keys and the throbber pay it.
 What each interactive action costs on a REPL screen holding a long chat,
 at one chat's worth of scrollback and at ten. Window 1 and window 2 each
 hold the chat, drawn through the events a live turn emits; an action is
-timed from its key or write to the end of the frame that shows it. On yoda
-(Ryzen 9 9950X), 2026-11-29, a 60x200 screen; "main" is 90b58261 (the js
+timed from its key or write to the end of the frame that shows it. On a
+Ryzen 9 9950X, 2026-11-29, a 60x200 screen; "main" is 90b58261 (the js
 on PATH that day), "before" is 13ec5bc0 (the redraw work above), "after" is
 the scrollback rewrite described below.
 

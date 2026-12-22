@@ -14,9 +14,9 @@ cpus = 2
 memory = "4g"
 
 [model]
-# Resolved to an IP before it reaches the container (Tailscale names do not
-# resolve in there). Override with TOOLBENCH_BASE_URL / TOOLBENCH_MODEL.
-base_url = "http://yoda:42069/v1"
+# Your model server: set TOOLBENCH_BASE_URL (and TOOLBENCH_MODEL). A name is
+# resolved to an IP before it reaches the container, which cannot resolve it.
+base_url = "http://box:8080/v1"
 model = "qwen27B"
 api_key = "x"
 reasoning_effort = "high"

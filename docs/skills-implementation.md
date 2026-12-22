@@ -1,7 +1,7 @@
 # Skills: implementation guide
 
 Sources: the Agent Skills client guide (`agentskills.io/client-implementation/adding-skills-support`)
-and Claude Code's source (`~/vader/Repos/agents/claude-code`, `tools/SkillTool/`,
+and Claude Code's source (`tools/SkillTool/`,
 `skills/loadSkillsDir.ts`, `utils/attachments.ts`). Claude Code is cited as the
 reference implementation, not as the target.
 

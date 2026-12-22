@@ -38,7 +38,7 @@ def scorecard(card: dict, *, cases: int = 3) -> str:
                f"{machine.get('memory_mb', 0) // 1024} GB")
     out.append(f"profile    {profile.get('name', '?')}: {profile.get('description', '')}")
     if ref.get("commit"):
-        out.append(f"reference  {(ref.get('commit') or {}).get('short', '?')} on {(ref.get('machine') or {}).get('host', '?')}, "
+        out.append(f"reference  {(ref.get('commit') or {}).get('short', '?')} on {(ref.get('machine') or {}).get('cpu', '?')}, "
                    f"profile {(ref.get('profile') or {}).get('name', '?')}, backend {ref.get('backend') or '?'}, "
                    f"recorded {ref.get('recorded', '?')}")
     else:

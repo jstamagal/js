@@ -215,7 +215,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
 
 **S0. Lag benchmark.** Can run in parallel with everything.
 - Files: `bench/swarm/fake_llm.py` gets a `--fan-out N` mode: when it is offered `task` in a main-agent request, it answers with one `task` call of N tasks, and subagent requests stream long replies with tool rounds. New `bench/swarm/repl_lag.py` drives a real `js` REPL in a pty (pattern: `defaults/skills/js-repl-screen/examples/drive_repl_pty.py`) pointed at the fake endpoint, types a character every 100 ms, and reports p50/p95/max keystroke-to-echo latency for N = 0, 8, 16.
-- Done: run it on yoda with `SUBAGENT_PROCESS` off and record the baseline in `bench/swarm/README.md`. No GPU.
+- Done: run it with `SUBAGENT_PROCESS` off and record the baseline in `bench/swarm/README.md`. No GPU.
 
 **S1. Split the worker body behind seams, no behaviour change.** Parallel with S2 and S3.
 - Files: `js/toolkit/subagents.py`: `ChildPlan` (JSON-able dataclass), `plan_child`, `run_child`, `ParentLink`/`LocalParent`, `WindowLink`/`LocalWindow`; `_run_one_task_async` becomes `plan_child` followed by `run_child(..., LocalParent, LocalWindow)`. `js/toolkit/subagent_gate.py`: `lend_slot` delegates to a slot object that has its own `lend`.
@@ -279,7 +279,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
 
 **S8. Turn it on.** Needs S5, S6 and S7.
 - Change: `SUBAGENT_PROCESS` defaults to on. Update `docs/subagents.md`, the one-loop statements in `docs/technical-guide.md`, and the skills `js-runtime-loop` and `js-repl-screen` ("that loop also runs … every subagent").
-- Done: the S0 benchmark on yoda shows p95 echo latency with 16 workers at or near the N=0 baseline; `just test` is green.
+- Done: the S0 benchmark shows p95 echo latency with 16 workers at or near the N=0 baseline; `just test` is green.
 
 **S9. Reload.** Needs S8. Three sub-steps, in order.
 - **9a.** Worker reconnect loop, held results, re-sent pending RPCs with ids, hub adoption from `hello`s. Test: a `Hub` object is torn down and recreated in-process; real workers reconnect, the tree keeps its handles, a result produced in the gap is delivered.

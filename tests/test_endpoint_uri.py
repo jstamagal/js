@@ -92,7 +92,7 @@ def test_a_tag_after_the_last_colon_stays_in_the_model(tag):
 
 
 def test_slashes_in_the_model_are_fine():
-    assert parse("http://antigravity/gemini-3.8-flash@vader:8317/v1").model == "antigravity/gemini-3.8-flash"
+    assert parse("http://antigravity/gemini-3.8-flash@box:8317/v1").model == "antigravity/gemini-3.8-flash"
 
 
 def test_the_last_at_splits_model_from_host():
