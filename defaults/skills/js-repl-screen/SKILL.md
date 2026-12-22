@@ -111,7 +111,7 @@ only REPL screen is `js/screen.py`. `js/colors.py` is gone; colour is `js/fset.p
 3. **`repl_commands.handle_command`** runs on an executor thread, under
    `LIVE_STATE_LOCK`. If it handled the line, that is the end of it. Quit words
    (`exit`, `quit`, `:q`) are handled here. An unknown `/word` is refused with
-   "Invalid command" and is NOT sent to the model; `/usr/bin/x …` and `//x` are
+   "Unknown command" and is NOT sent to the model; `/usr/bin/x …` and `//x` are
    prose and are sent. `/cancel queued` is a table command like the rest: it
    drops the queue and the steer inbox on the loop (`ReplState.drop_pending`)
    and leaves the running turn alone, typed, through an alias or `/load`, or

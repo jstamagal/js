@@ -13,7 +13,7 @@
   1. A quit word (`exit`, `quit`, `:q`, written without a slash) sets `state.running = False`.
   2. A line that does not start with `/`, or is `/skill <name> …`, returns False, so the line becomes a turn.
   3. Otherwise `run_command` runs under `LIVE_STATE_LOCK`. `jsrc_line.split_command` strips one `/` and lowercases the verb. The command table is checked first, then aliases.
-  4. If nothing handled it and the first word looks like a command (`/[A-Za-z][A-Za-z0-9_-]*`) but is not a markdown command, js prints "Invalid command" and does not send the line.
+  4. If nothing handled it and the first word looks like a command (`/[A-Za-z][A-Za-z0-9_-]*`) but is not a markdown command, js prints "Unknown command" and does not send the line.
 - **One dispatcher for every source.** The same path runs typed lines, jsrc lines at startup (`run_rc_commands`), `/load` files, `on` handlers (`repl._event_dispatcher`) and ex-line commands.
 - **The order of precedence** is: `/skill <name>`, then table commands, then aliases, then markdown commands. A markdown command that has the name of a table command can never run, and /help hides it. An alias cannot take a command's name.
 - **Echo.** A line the table takes is not echoed into the scrollback (`repl._echoes`). Prose, `/skill` and markdown commands are echoed.

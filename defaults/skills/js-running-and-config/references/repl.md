@@ -13,7 +13,7 @@ blocked (the old `--blocking` REPL is gone).
 3. `exit`, `quit`, `:q` (no slash) quit.
 4. `/verb …` → the command table: exact verb, case-insensitive, no prefix
    matching (Tab completion does prefixes). Built-in > alias > markdown
-   command. An unknown `/word` → `Invalid command`; `/usr/bin/x …`,
+   command. An unknown `/word` → `Unknown command`; `/usr/bin/x …`,
    `/README.md`, `//text` go to the model as prose.
 5. Prose during a turn with `STEER_MODE now` (stock) → steer inbox: it
    reaches the model at the next tool boundary. `batch` joins everything

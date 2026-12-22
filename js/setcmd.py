@@ -499,7 +499,7 @@ def _strip_load_comment(raw: str) -> str:
     return raw
 
 
-LOAD_VERBS = ("load", "source")
+LOAD_VERBS = ("load",)
 MAX_LOAD_DEPTH = 16
 
 
