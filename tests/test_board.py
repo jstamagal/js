@@ -177,10 +177,12 @@ def test_a_burst_of_20000_writes_posts_only_the_final_changes_quickly(tmp_path):
     board_watch.log_of(worker).write_text("".join(lines))
 
     start = time.monotonic()
-    cpu = time.process_time()
+    # This thread's CPU time: threads other tests left running in this
+    # process, and other processes on a loaded box, do not count.
+    cpu = time.thread_time()
     assert board_watch._take(watched, start)
     board_watch.post_changes(watched)
-    elapsed = time.process_time() - cpu
+    elapsed = time.thread_time() - cpu
     assert [msg.body for msg in _logged(main, worker, board.CHANGED)] == [
         "outside its folder: wrote ~/outside", "in its own places: wrote ~/own/mine"]
     assert elapsed < 0.2
