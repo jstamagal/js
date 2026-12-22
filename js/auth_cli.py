@@ -243,8 +243,6 @@ def list_main(argv: list[str], *, prog: str = "js auth list") -> int:
         rows = listings.logins_json()
         for row in rows:
             row["api_key_link"] = row.pop("provider_api_key_link")
-            if row["api_key_link"]:
-                row["provider_api_key"] = row["api_key_link"]
             row["cached_models"] = len(cache.get(row["provider_id"], []))
             row["default"] = model.split("/", 1)[0] == row["provider_id"]
         return listings.print_json(rows)

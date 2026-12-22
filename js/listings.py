@@ -178,6 +178,8 @@ def logins_json() -> list[dict]:
         if masked:
             item["provider_api_key"] = None
             item["provider_headers"] = {}
+        if item.get("provider_api_key_link"):
+            item["provider_api_key"] = item["provider_api_key_link"]
         rows.append(item)
     return rows
 

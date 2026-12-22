@@ -94,6 +94,19 @@ def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, 
     ))
 
 
+def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir):
+    path = tmp_logins_dir / "keys"
+    path.write_text("FOO=sk-real\n")
+    link = f"file:{path}:FOO"
+    logins.save_login(logins.Login("box", provider_api_key_link=link))
+
+    rows = listings.logins_json()
+
+    assert rows[0]["provider_api_key"] == link
+    assert rows[0]["has_api_key"] is True
+    assert "sk-real" not in json.dumps(rows)
+
+
 def test_json_flags_print_their_payload_as_one_json_line(monkeypatch, capsys):
     monkeypatch.setattr(listings, "providers_json", lambda: [{"id": "p"}])
     monkeypatch.setattr(listings, "logins_json", lambda: [{"provider_id": "l"}])
