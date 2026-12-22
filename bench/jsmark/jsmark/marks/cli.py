@@ -292,10 +292,10 @@ def command_cases() -> list[CliCase]:
                                           "--add-model", "m1", "--default-model", "m1", "--all-models", "--test",
                                           "--non-interactive"), exits=(1,), copy_home=True),
         CliCase(T, "auth-login-env", P("auth", "login", "jsmark-box", "--provider", "deepseek",
-                                       "--base-url", "http://127.0.0.1:9/v1", "--api-key-env", "JS_API_KEY",
+                                       "--base-url", "http://127.0.0.1:9/v1", "--api-key-env", "JSMARK_KEY",
                                        "--header", "X-Jsmark=1", "--add-model", "m1", "--remove-model", "m1",
                                        "--offline", "--non-interactive", "--json"),
-                contains="jsmark-box", copy_home=True),
+                contains="jsmark-box", copy_home=True, env={"JSMARK_KEY": "jsmark-key"}),
         CliCase(T, "refresh-model-catalog", P("--refresh-model-catalog"), exits=(0, 1), copy_home=True),
         CliCase(T, "migrate-config", P("--migrate-config"), home="empty", copy_home=True, exits=(0, 1, 2),
                 prepare=lambda s, slot, home, cwd: (home / "config.toml").write_text('model = "fake"\n')),
@@ -731,7 +731,7 @@ def _sample(s: Setup, case: CliCase, slot: Slot) -> tuple[float, str]:
         case.prepare(s, slot, home, cwd)
     words = case.argv(s, slot, home)
     argv = [s.bench.python, "-m", "jsmark.launch", *(["--home", str(home)] if case.named_home else []), *words]
-    env = _env(s, slot, home)
+    env = {**_env(s, slot, home), **case.env}
     if case.pty:
         return _sample_pty(s, case, argv, env, cwd, slot)
     started = time.monotonic_ns()
