@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Saved logins can link to API keys.** Enter `file:PATH:VAR` or `file:PATH` in `js --login` or with `--api-key` to read the key from the file each time js loads logins.
+
 - **`js auth login` takes the login name in place of `--name`.** Use `--provider ID` for a known provider, `--api SHAPE` for your own server and `--offline` instead of `--no-fetch`. `--strict` is gone: a failed model listing or `--test` still saves the login and exits 1.
 
 - **`js --login` renames Defaults to Parameters.** Press `p` to edit inference parameters for a server or a model. The model list and filter have shorter key bars.

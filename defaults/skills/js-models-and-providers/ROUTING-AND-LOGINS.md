@@ -249,6 +249,8 @@ js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 
    provider, whose default only seeds the prompt). A shape or local provider without one is an error.
 3. Key: `--api-key`, `--api-key -` (stdin), `--api-key-env VAR`, else the saved key, else the
    provider's default key. A keyless-allowed provider stores `LOCAL_API_KEY_PLACEHOLDER` (`x`).
+   `--api-key` and the login form accept `file:PATH:VAR` (a variable) or `file:PATH` (the whole file).
+   js stores the link, reads the key each time it loads logins and never writes to the linked file.
 4. `--header K=V` merges into the saved headers; `K=` removes one.
 5. Unless `--offline`: `list_models()` and the served limits. **If listing or `--test` fails, the
    login is still saved and the exit is 1.** `--offline` rules out `--all-models` and `--test`.

@@ -233,11 +233,17 @@ class ProvidersView(View):
             self.cursor = self.ids().index(pid)
 
 
+def shown_key(login: logins.Login) -> str:
+    if login.provider_api_key_link:
+        return login.provider_api_key_link
+    return mask(login.provider_api_key) if login.provider_api_key else msgs.NONE_VALUE.text()
+
+
 def login_summary(app: Any, login: logins.Login, room: int) -> list[Line]:
     """What the description area says about a saved login."""
     count = len(app.cache.get(login.provider_id, []))
     shape = login.shape_provider_id or login.sdk_provider_id or providers.provider_for_login(login.provider_id).transport
-    key = mask(login.provider_api_key) if login.provider_api_key else msgs.NONE_VALUE.text()
+    key = shown_key(login)
     facts = [msgs.LOGIN_FACT_SHAPE.text(shape=shape), msgs.LOGIN_FACT_KEY.text(key=key),
              msgs.LOGIN_FACT_HEADERS.text(headers=shown_headers(login.provider_headers) or msgs.NONE_VALUE.text())]
     lines: list[Line] = [[("plain", line)] for line in wrap(" · ".join(facts), room)]
@@ -328,7 +334,7 @@ class ProviderDetail(View):
         shape = login.shape_provider_id or login.sdk_provider_id or providers.provider_for_login(self.pid).transport
         facts = [
             (msgs.LOGIN_LABEL_URL, login.provider_base_url or msgs.BUILTIN_VALUE.text(), "value"),
-            (msgs.LOGIN_LABEL_KEY, mask(login.provider_api_key) if login.provider_api_key else msgs.NONE_VALUE.text(),
+            (msgs.LOGIN_LABEL_KEY, shown_key(login),
              "value" if login.provider_api_key else "quiet"),
             (msgs.LOGIN_LABEL_SHAPE, shape, "value"),
             (msgs.LOGIN_LABEL_MODELS, msgs.plural(count, "cached model"), "value" if count else "money"),
@@ -535,7 +541,8 @@ class ProviderForm(View):
         self.env_url = providers.first_env(provider.base_url_env, environ) if draft.mode != "custom" else None
         self.env_model = providers.first_env(provider.model_env, environ) if draft.mode != "custom" else None
         url = (existing.provider_base_url if existing else None) or self.env_url or provider.default_base_url or ""
-        key = (existing.provider_api_key if existing else None) or provider.default_api_key or ""
+        saved_key = (existing.provider_api_key_link or existing.provider_api_key) if existing else None
+        key = saved_key or provider.default_api_key or ""
         headers = headers_text(existing.provider_headers) if existing else ""
         self.use_env_key = False
         self.fields: list[FormField] = []
@@ -598,12 +605,11 @@ class ProviderForm(View):
 
     def _key_help(self) -> str:
         parts = [msgs.LOGIN_FIELD_KEY_HELP.text()]
-        if self.draft.existing is not None and self.draft.existing.provider_api_key:
+        existing = self.draft.existing
+        if existing and existing.provider_api_key and not existing.provider_api_key_link:
             parts.append(msgs.LOGIN_FIELD_KEY_SAVED.text())
         if self._keyless():
             parts.append(msgs.LOGIN_FIELD_KEY_OPTIONAL.text())
-        if self.app.hidden:
-            parts.append(msgs.LOGIN_FIELD_KEY_HIDDEN.text())
         return " ".join(parts)
 
     def field(self, key: str) -> FormField | None:
@@ -643,7 +649,7 @@ class ProviderForm(View):
                 button_lines.append(index)
                 continue
             if f.kind == "text":
-                hide = f.key == "key" and self.app.hidden
+                hide = f.key == "key" and self.app.hidden and not logins.is_key_link(f.edit.text)
                 placeholder = ""
                 if f.key == "key" and self.use_env_key and self.env_key is not None:
                     cell: Line = fit([("quiet", msgs.LOGIN_FIELD_KEY_FROM_ENV.text(name=self.env_key[0]))], value_w)
@@ -656,7 +662,7 @@ class ProviderForm(View):
                         placeholder = (msgs.LOGIN_FIELD_URL_NONE if self.draft.provider().default_base_url
                                        and self.draft.known() else msgs.LOGIN_FIELD_URL_NEEDED).text()
                     if f.key == "key" and not focused and f.edit.text:
-                        cell = fit([("value", mask(f.edit.text) if self.app.hidden else f.edit.text)], value_w)
+                        cell = fit([("value", mask(f.edit.text) if hide else f.edit.text)], value_w)
                     else:
                         cell = f.edit.render(value_w, focused=focused, hide=hide, placeholder=placeholder)
                 lines.append([("label" if not f.error else "bad", pad(f.label, label_w)), *cell])
@@ -683,6 +689,8 @@ class ProviderForm(View):
             lines += [[], *[[("bad", line)] for line in wrap(self.error, room)]]
         f = self.fields[self.cursor]
         help_text = f.help
+        if f.key == "key" and self.app.hidden and not logins.is_key_link(f.edit.text):
+            help_text += " " + msgs.LOGIN_FIELD_KEY_HIDDEN.text()
         if f.kind == "toggle" and self.env_key is not None:
             help_text = msgs.LOGIN_FIELD_ENV_KEY_HELP.text(name=self.env_key[0])
         return Body(lines=lines, cursor=cursor_line, clicks=clicks, foot=described(help_text, room),
@@ -778,8 +786,21 @@ class ProviderForm(View):
         url = self.field("url").edit.text.strip()
         if url and not url.startswith(("http://", "https://")):
             self.field("url").error = msgs.LOGIN_BAD_URL.text()
-        key = self.env_key[1] if self.use_env_key and self.env_key else self.field("key").edit.text.strip()
-        if not key and provider.requires_api_key:
+        env_key = self.env_key if self.use_env_key else None
+        text = self.field("key").edit.text
+        link = None
+        if env_key:
+            key = env_key[1]
+        elif logins.is_key_link(text):
+            link = text
+            try:
+                key = logins.read_key_link(link)
+            except logins.KeyLinkError as exc:
+                self.field("key").error = str(exc)
+                key = None
+        else:
+            key = text.strip()
+        if not key and not link and provider.requires_api_key:
             if self._keyless():
                 key = str(config.run_settings()["LOCAL_API_KEY_PLACEHOLDER"])
             else:
@@ -801,12 +822,9 @@ class ProviderForm(View):
                    else provider.effective_sdk_provider_id)
             shape_id = (existing.shape_provider_id if existing and existing.shape_provider_id
                         else (provider.id if provider.id in API_SHAPE_IDS else None))
-        login = logins.Login(provider_id=_canonical(pid), sdk_provider_id=sdk, shape_provider_id=shape_id,
-                             provider_base_url=url or None, provider_api_key=key or None, provider_headers=headers)
-        if existing is not None:
-            login = replace(existing, sdk_provider_id=sdk, shape_provider_id=shape_id, provider_base_url=url or None,
-                            provider_api_key=key or None, provider_headers=headers)
-        return login
+        return replace(existing or logins.Login(provider_id=_canonical(pid)),
+                       sdk_provider_id=sdk, shape_provider_id=shape_id, provider_base_url=url or None,
+                       provider_api_key=key or None, provider_api_key_link=link, provider_headers=headers)
 
     def submit(self, action: str) -> None:
         login = self.build()

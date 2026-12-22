@@ -11,6 +11,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -32,6 +33,46 @@ _CACHE_FILE = "models-cache.json"
 # How long a caller waits for the store lock.
 _LOCK_TIMEOUT_S = 30.0
 _LOCK_POLL_S = 0.05
+_broken_links: set[tuple[str, str]] = set()
+
+
+class KeyLinkError(ValueError):
+    """A linked file could not supply a key."""
+
+
+def is_key_link(text: str | None) -> bool:
+    return text is not None and text.startswith("file:")
+
+
+def read_key_link(text: str) -> str:
+    """Read file:PATH or the last assignment to VAR in file:PATH:VAR."""
+    target = text.removeprefix("file:")
+    filename, sep, var = target.rpartition(":")
+    if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var):
+        filename, var = target, ""
+    path = Path(filename)
+    try:
+        path = path.expanduser()
+        contents = path.read_text(encoding="utf-8")
+    except (OSError, ValueError, RuntimeError) as exc:
+        error = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        raise KeyLinkError(msgs.KEY_LINK_UNREADABLE.said(path=path, error=error)) from exc
+    if not var:
+        key = contents.strip()
+        if not key:
+            raise KeyLinkError(msgs.KEY_LINK_EMPTY.said(path=path))
+        return key
+
+    assignment = re.compile(rf"\s*(?:export\s+)?{var}\s*=\s*(.*?)\s*")
+    for line in reversed(contents.splitlines()):
+        if match := assignment.fullmatch(line):
+            key = match[1]
+            if len(key) >= 2 and key[0] in "'\"" and key[-1] == key[0]:
+                key = key[1:-1]
+            if key:
+                return key
+            break
+    raise KeyLinkError(msgs.KEY_LINK_NO_VAR.said(var=var, path=path))
 
 
 class LoginStoreBusyError(RuntimeError):
@@ -204,6 +245,8 @@ class Login:
     # login flow) keeps what the saved login has; {} clears it.
     defaults: dict[str, Any] | None = None
     model_defaults: dict[str, dict[str, Any]] | None = None
+    # Stored instead of provider_api_key; resolved only on load.
+    provider_api_key_link: str | None = None
 
     @property
     def effective_provider_id(self) -> str:
@@ -298,6 +341,7 @@ _STR_FIELDS = (
     "shape_provider_id",
     "provider_base_url",
     "provider_api_key",
+    "provider_api_key_link",
 )
 _KNOWN_FIELDS = frozenset(f.name for f in fields(Login))
 
@@ -446,9 +490,28 @@ def _current_store() -> _Store:
     return _read_store()
 
 
+def _resolved_logins(store: _Store) -> dict[str, Login]:
+    """Read key files on every load, never keeping their values in the store."""
+    loaded = dict(store.logins)
+    for name, login in store.logins.items():
+        link = login.provider_api_key_link
+        if not link:
+            continue
+        try:
+            key = read_key_link(link)
+        except KeyLinkError as exc:
+            key = None
+            problem = (name, str(exc))
+            if problem not in _broken_links:
+                _broken_links.add(problem)
+                output.notice(msgs.KEY_LINK_BROKEN, name=name, link=link, error=str(exc))
+        loaded[name] = replace(login, provider_api_key=key)
+    return loaded
+
+
 def load_logins_fresh() -> dict[str, Login]:
     """load_logins() that always re-reads the file."""
-    return dict(_read_store().logins)
+    return _resolved_logins(_read_store())
 
 
 def load_logins() -> dict[str, Login]:
@@ -467,10 +530,17 @@ def load_logins() -> dict[str, Login]:
     as a copy, while the file is unchanged. A write from this process or
     another one changes that identity and the next call parses again.
     """
-    return dict(_current_store().logins)
+    return _resolved_logins(_current_store())
 
 
 _loaded: _Store = _EMPTY_STORE
+
+
+def _login_row(login: Login) -> dict[str, Any]:
+    row = {k: v for k, v in asdict(login).items() if v not in (None, {}, [])}
+    if login.provider_api_key_link:
+        row.pop("provider_api_key", None)
+    return row
 
 
 def _serialize(store: _Store, loaded: dict[str, Login]) -> dict[str, dict[str, Any]]:
@@ -479,7 +549,7 @@ def _serialize(store: _Store, loaded: dict[str, Login]) -> dict[str, dict[str, A
     quarantined sections."""
     data: dict[str, dict[str, Any]] = {}
     for lid, item in loaded.items():
-        row = {k: v for k, v in asdict(item).items() if v not in (None, {}, [])}
+        row = _login_row(item)
         for k, v in store.extra_fields.get(lid, {}).items():
             row.setdefault(k, v)
         data[lid] = row
@@ -553,8 +623,6 @@ def _normalize_provider_id(provider_id: str) -> str:
 
 def rename_login(provider_id: str, new_provider_id: str) -> bool:
     """Move a saved login and its cache under the store lock, refusing collisions."""
-    import re
-
     provider_id = _normalize_provider_id(provider_id)
     new_provider_id = new_provider_id.strip()
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", new_provider_id):
@@ -581,7 +649,7 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
                           shape_provider_id=login.shape_provider_id or (provider.id if provider else None),
                           provider_base_url=login.provider_base_url or (provider.default_base_url if provider else None))
         row = data.pop(provider_id)
-        row.update({k: v for k, v in asdict(renamed).items() if v not in (None, {}, [])})
+        row.update(_login_row(renamed))
         data[new_provider_id] = row
         # Publish credentials before moving cache: a failed cache write can roll
         # back the login file without removing the source cache.

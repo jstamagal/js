@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import io
+import json
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -82,6 +85,65 @@ def test_login_uses_the_provider_id_as_the_name(args):
     assert list(saved) == ["deepseek"]
     assert saved["deepseek"].sdk_provider_id == "deepseek"
     assert saved["deepseek"].shape_provider_id is None
+
+
+def test_auth_login_key_link_tracks_file_and_survives_model_edits(tmp_path, capsys):
+    keys = tmp_path / "keys"
+    keys.write_text('export BOX_KEY="sk-one"\n')
+    link = f"file:{keys}:BOX_KEY"
+    assert cli.main(["auth", "login", "box", "--api", "openai-completions", "--base-url", "http://127.0.0.1:9/v1",
+                     "--api-key", link, "--offline", "--add-model", "m1"]) == 0
+    saved = capsys.readouterr().out
+    assert link in saved and "sk-one" not in saved
+    path = logins.login_path()
+    before = path.read_text()
+    row = tomllib.loads(before)["box"]
+    assert row["provider_api_key_link"] == link and "provider_api_key" not in row
+    assert logins.load_logins()["box"].provider_api_key == "sk-one"
+    keys.write_text("BOX_KEY=sk-two\n")
+    assert logins.load_logins()["box"].provider_api_key == "sk-two"
+    assert path.read_text() == before
+
+    assert auth_cli.main(["login", "box", "--add-model", "m2", "--offline", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["api_key"] == link
+    assert logins.load_model_cache()["box"] == ["m1", "m2"]
+    assert path.read_text() == before
+    assert auth_cli.main(["list"]) == 0
+    assert link in capsys.readouterr().out
+    assert auth_cli.main(["list", "--json"]) == 0
+    [listed] = json.loads(capsys.readouterr().out)
+    assert listed["provider_api_key"] == listed["api_key_link"] == link
+
+    assert auth_cli.main(["login", "box", "--api-key", "k", "--offline"]) == 0
+    row = tomllib.loads(path.read_text())["box"]
+    assert row["provider_api_key"] == "k" and "provider_api_key_link" not in row
+    assert keys.read_text() == "BOX_KEY=sk-two\n"
+    capsys.readouterr()
+    assert auth_cli.main(["list", "--json"]) == 0
+    [listed] = json.loads(capsys.readouterr().out)
+    assert listed["api_key_link"] is None
+
+
+def test_auth_login_broken_key_link_saves_nothing(tmp_path):
+    assert auth_cli.main(["login", "deepseek", "--api-key", f"file:{tmp_path}/missing:X", "--offline"]) == 2
+    assert not logins.login_path().exists()
+
+
+def test_auth_login_stdin_and_prompt_accept_links_but_env_is_literal(monkeypatch, tmp_path):
+    (tmp_path / "key").write_text("secret")
+    link = "file:~/key"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(link + "\n"))
+    assert auth_cli.main(["login", "deepseek", "--api-key", "-", "--offline"]) == 0
+    monkeypatch.setattr(auth_cli, "_can_ask", lambda args: True)
+    monkeypatch.setattr(auth_cli._Asker, "ask", lambda *args, **kwargs: link)
+    assert auth_cli.main(["login", "openai", "--offline"]) == 0
+    for name in ("openai", "deepseek"):
+        login = logins.load_logins()[name]
+        assert (login.provider_api_key, login.provider_api_key_link) == ("secret", link)
+    monkeypatch.setenv("BOX_KEY", link)
+    assert auth_cli.main(["login", "deepseek", "--api-key-env", "BOX_KEY", "--offline"]) == 0
+    login = logins.load_logins()["deepseek"]
+    assert (login.provider_api_key, login.provider_api_key_link) == (link, None)
 
 
 def test_login_shape_changes_only_when_explicit(monkeypatch):

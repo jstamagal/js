@@ -149,6 +149,9 @@ js auth logout cpa-openai                                      # the login and i
   `--api-key-env VAR` (the environment and the `.env` files js loads), so it
   can stay out of shell history. An environment key is never taken without
   `--api-key-env`. A keyless local endpoint gets `LOCAL_API_KEY_PLACEHOLDER`.
+- With `--api-key` or in the login form, enter `file:PATH:VAR` for the last
+  assignment to `VAR` or `file:PATH` for the whole file. js saves only the
+  link, reads the key each time it loads logins and never writes to the file.
 - Models: `--all-models` caches every model the endpoint lists;
   `--add-model ID` alone caches only the named ones (listed or not);
   `--remove-model ID` drops one; with neither, a new login caches the whole

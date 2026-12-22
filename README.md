@@ -275,6 +275,10 @@ tests one, `r` re-fetches, Enter saves. A server that is down can be saved
 without models. Update is the same form, filled in: Save keeps the models,
 Save and fetch models lists them again.
 
+In the API key field or with `--api-key`, enter `file:PATH:VAR` for a variable
+in a file or `file:PATH` for the whole file. js saves the link instead of the
+key and reads the file each time it loads logins. It never writes to that file.
+
 Keys lists the keys js asks for at install (`TYPESAFE_API_KEY`,
 `TAVILY_API_KEY`, `EXA_API_KEY`, `SERPER_API_KEY`, `CONTEXT7_API_KEY`) and
 every other name in `~/.js/etc/auth/.env`: whether js gets each from that

@@ -300,6 +300,42 @@ def test_update_is_offline_and_keeps_the_defaults(monkeypatch):
     assert saved.defaults == {"EFFORT": "low"}
 
 
+def test_connection_form_saves_and_prefills_a_key_link(monkeypatch, tmp_path):
+    (tmp_path / "keys").write_text("BOX_KEY=sk-from-file")
+    link = "file:~/keys:BOX_KEY"
+    frames = drive(monkeypatch, "c" + DRAW + "box" + DOWN * 2 + "http://box/v1" + DOWN + link
+                   + DOWN * 3 + ENTER + DRAW + ESC + DRAW + "q")
+    assert cli.main(["--login"]) == 0
+    login = logins.load_logins()["box"]
+    assert (login.provider_api_key_link, login.provider_api_key) == (link, "sk-from-file")
+    assert all("sk-from-file" not in frame for frame in frames)
+    monkeypatch.setenv("JS_PARANOID_MODE", "on")
+    screen = login_tui.LoginScreen()
+    assert link in screen.text(100, 25)
+    screen.key("enter")
+    assert link in screen.text(100, 25)
+    screen.key("u")
+    assert link in screen.text(100, 25)
+    form = screen.top()
+    assert form.field("key").edit.text == link
+    form.field("key").edit.set("plain")
+    form.submit("save")
+    assert logins.load_logins()["box"].provider_api_key_link is None
+
+
+def test_connection_form_rejects_a_broken_key_link():
+    logins.save_login(logins.Login("box", provider_api_key="old"))
+    screen = login_tui.LoginScreen()
+    screen.key("u")
+    form = screen.top()
+    form.field("key").edit.set("file:~/missing:BOX_KEY")
+    form.submit("save")
+    assert screen.top() is form
+    assert form.field("key").error
+    assert form.fields[form.cursor] is form.field("key")
+    assert logins.load_logins()["box"].provider_api_key == "old"
+
+
 def test_leaving_the_update_form_leaves_the_store_untouched(monkeypatch):
     logins.save_login(logins.Login("box", provider_api_key="old"))
     before = logins.login_path().read_bytes()

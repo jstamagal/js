@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from js import context_window, logins, model_metadata, paths
+from js import context_window, logins, messages as msgs, model_metadata, output, paths
 
 
 @pytest.fixture
@@ -53,6 +55,68 @@ def test_save_and_load_login(tmp_logins_dir):
     loaded = logins.load_logins()
     assert "openai" in loaded
     assert loaded["openai"].provider_api_key == "sk-test"
+
+
+@pytest.mark.parametrize("contents", [
+    "BOX_KEY=secret",
+    "export BOX_KEY=secret",
+    "  export  BOX_KEY = 'secret'  ",
+    'BOX_KEY=old\nBOX_KEY="secret"\nOTHER_BOX_KEY=wrong',
+])
+def test_key_link_reads_the_last_assignment(tmp_path, contents):
+    (tmp_path / "my:keys").write_text(contents)
+    assert logins.read_key_link("file:~/my:keys:BOX_KEY") == "secret"
+
+
+def test_key_link_whole_file(tmp_path):
+    path = tmp_path / "key:2"
+    path.write_text("  first\nsecond\n")
+    assert logins.read_key_link(f"file:{path}") == "first\nsecond"
+
+
+@pytest.mark.parametrize("contents, suffix, error", [
+    (None, ":BOX_KEY", msgs.KEY_LINK_UNREADABLE),
+    ("OTHER=wrong", ":BOX_KEY", msgs.KEY_LINK_NO_VAR),
+    ('BOX_KEY=old\nBOX_KEY=""', ":BOX_KEY", msgs.KEY_LINK_NO_VAR),
+    ("  \n", "", msgs.KEY_LINK_EMPTY),
+])
+def test_key_link_rejects_missing_or_empty_keys(tmp_path, contents, suffix, error):
+    path = tmp_path / "keys"
+    if contents is not None:
+        path.write_text(contents)
+    with pytest.raises(logins.KeyLinkError) as caught:
+        logins.read_key_link(f"file:{path}{suffix}")
+    assert msgs.of_error(caught.value).message is error
+
+
+def test_key_link_survives_store_edits_and_reports_each_failure_once(tmp_logins_dir, monkeypatch):
+    path = tmp_logins_dir / "key"
+    path.write_text("secret")
+    link = f"file:{path}"
+    logins.save_login(logins.Login("box", provider_api_key_link=link))
+    logins.save_login(logins.Login("other", provider_api_key="plain"))
+    logins.update_login("box", lambda login: replace(login, provider_base_url="http://box/v1"))
+    assert logins.rename_login("box", "mine")
+    assert logins.load_logins_fresh()["mine"].provider_api_key == "secret"
+    path.unlink()
+    notices = []
+    monkeypatch.setattr(output, "notice", lambda message, **fields: notices.append((message, fields)))
+    for load in (logins.load_logins, logins.load_logins_fresh):
+        saved = load()
+        assert saved["other"].provider_api_key == "plain"
+        assert saved["mine"].provider_api_key is None
+        assert saved["mine"].provider_api_key_link == link
+    assert len(notices) == 1
+    assert notices[0][0] is msgs.KEY_LINK_BROKEN
+    assert notices[0][1]["name"] == "mine"
+    path.write_text("")
+    assert logins.load_logins()["mine"].provider_api_key is None
+    assert len(notices) == 2
+    path.write_text("restored")
+    assert logins.load_logins()["mine"].provider_api_key == "restored"
+    assert logins.remove_login("other")
+    row = tomllib.loads(logins.login_path().read_text())["mine"]
+    assert row["provider_api_key_link"] == link and "provider_api_key" not in row
 
 
 def test_save_login_writes_private_file_mode(tmp_logins_dir):

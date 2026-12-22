@@ -237,15 +237,18 @@ def list_main(argv: list[str], *, prog: str = "js auth list") -> int:
     from . import listings, logins
 
     args = list_parser(prog).parse_args(argv)
-    saved = logins.load_logins()
     cache = logins.load_model_cache()
     model = _home_model() or ""
     if args.json:
         rows = listings.logins_json()
         for row in rows:
+            row["api_key_link"] = row.pop("provider_api_key_link")
+            if row["api_key_link"]:
+                row["provider_api_key"] = row["api_key_link"]
             row["cached_models"] = len(cache.get(row["provider_id"], []))
             row["default"] = model.split("/", 1)[0] == row["provider_id"]
         return listings.print_json(rows)
+    saved = logins.load_logins()
     if not saved:
         msgs.say(msgs.AUTH_LIST_EMPTY)
         return 0
@@ -254,8 +257,7 @@ def list_main(argv: list[str], *, prog: str = "js auth list") -> int:
     for name, login in sorted(saved.items()):
         rows.append((name + (msgs.AUTH_LIST_DEFAULT_MARK.words() if model.split("/", 1)[0] == name else ""),
                      _shape_of(login), login.provider_base_url or msgs.BUILTIN_VALUE.words(),
-                     logins.mask_key(login.provider_api_key, always=True) if login.provider_api_key
-                     else msgs.NONE_VALUE.words(), str(len(cache.get(name, [])))))
+                     _key_shown(login, always=True), str(len(cache.get(name, [])))))
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
     for row in rows:
         print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
@@ -330,10 +332,13 @@ def _shown(path: Path) -> str:
     return settings_file.shown(path)
 
 
-def _key_shown(key: str | None) -> str:
+def _key_shown(login: Any, *, always: bool = False) -> str:
     from . import logins
 
-    return logins.mask_key(key) if key else msgs.NONE_VALUE.words()
+    if login.provider_api_key_link:
+        return login.provider_api_key_link
+    key = login.provider_api_key
+    return logins.mask_key(key, always=always) if key else msgs.NONE_VALUE.words()
 
 
 def _shape_of(login: Any) -> str:
@@ -374,7 +379,7 @@ class _Asker:
         except (EOFError, KeyboardInterrupt):
             print()
             raise _Cancelled() from None
-        return value.strip() or default
+        return (_key_input(value) if secret else value.strip()) or default
 
 
 def _can_ask(args: argparse.Namespace) -> bool:
@@ -446,15 +451,21 @@ def _headers(raw: list[str], current: dict[str, str]) -> dict[str, str]:
     return headers
 
 
+def _key_input(text: str) -> str:
+    from . import logins
+
+    return text if logins.is_key_link(text) else text.strip()
+
+
 def _flag_key(args: argparse.Namespace) -> str | None:
     """The key --api-key or --api-key-env gives, or None for neither."""
     if args.api_key == "-":
-        key = sys.stdin.readline().strip()
+        key = _key_input(sys.stdin.readline().rstrip("\r\n"))
         if not key:
             raise _Usage(msgs.AUTH_KEY_STDIN_EMPTY.said())
         return key
     if args.api_key is not None:
-        return args.api_key.strip() or None
+        return _key_input(args.api_key) or None
     if args.api_key_env is not None:
         key = os.environ.get(args.api_key_env, "").strip()
         if not key:
@@ -497,11 +508,14 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
             raise _Usage(msgs.AUTH_BAD_URL.said(url=base_url))
 
     key = _flag_key(args)
+    entered = key if args.api_key_env is None else None
+    link = None
     if key is None and existing is not None:
         key = existing.provider_api_key
-    if key is None:
+        link = existing.provider_api_key_link
+    if key is None and not link:
         key = provider.default_api_key
-    if key is None and provider.requires_api_key:
+    if key is None and not link and provider.requires_api_key:
         keyless_ok = provider.local or not provider.established
         env_name = next((name for name in provider.api_key_env if os.environ.get(name)), None)
         hint = msgs.AUTH_ENV_KEY_HINT.said(name=env_name) if env_name else ""
@@ -510,13 +524,21 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
         else:
             why = msgs.AUTH_WHY_KEY.said(provider=provider.id, hint=hint)
             prompt = (msgs.LOGIN_ASK_KEY_OPTIONAL if keyless_ok else msgs.LOGIN_ASK_KEY).words()
-            key = ask.need("--api-key or --api-key-env", why, prompt, secret=True) or None
+            entered = ask.need("--api-key or --api-key-env", why, prompt, secret=True)
+            key = entered or None
             if key is None and not keyless_ok:
                 raise _Usage(msgs.AUTH_MISSING.said(flag="--api-key or --api-key-env", why=why))
         if key is None:
             # The openai wire still sends some token; a local endpoint ignores it.
             key = config.run_settings()["LOCAL_API_KEY_PLACEHOLDER"]
             out.warn(msgs.LOGIN_PLACEHOLDER_KEY, key=key)
+
+    if logins.is_key_link(entered):
+        link = entered
+        try:
+            key = logins.read_key_link(link)
+        except logins.KeyLinkError as exc:
+            raise _Usage(msgs.of_error(exc)) from exc
 
     headers = _headers(args.headers, existing.provider_headers if existing is not None else {})
     login = logins.Login(
@@ -525,6 +547,7 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
         shape_provider_id=shape,
         provider_base_url=base_url or None,
         provider_api_key=key or None,
+        provider_api_key_link=link,
         provider_headers=headers,
     )
     return login, provider
@@ -686,7 +709,7 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
     login, provider = _build_login(args, target, ask, out)
     name = login.provider_id
     out.result.update(name=name, provider=_shape_of(login), base_url=login.provider_base_url,
-                      api_key=_key_shown(login.provider_api_key), headers=sorted(login.provider_headers))
+                      api_key=_key_shown(login), headers=sorted(login.provider_headers))
     if name == "cpa":
         problem = logins.cliproxyapi_problem(login.provider_base_url)
         if problem:
@@ -766,7 +789,7 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
         raise _Failed(msgs.LOGIN_NOT_SAVED.said(error=exc)) from exc
     out.result.update(saved=True, saved_to=str(logins.login_path()))
     out.say(msgs.AUTH_SAVED, name=name, path=_shown(logins.login_path()), shape=_shape_of(login),
-            url=login.provider_base_url or msgs.BUILTIN_VALUE.words(), key=_key_shown(login.provider_api_key))
+            url=login.provider_base_url or msgs.BUILTIN_VALUE.words(), key=_key_shown(login))
     if login.provider_headers:
         out.say(msgs.AUTH_HEADERS, headers=", ".join(login.provider_headers))
     if out.result["fetch"].get("ok") is False:
