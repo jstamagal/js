@@ -920,6 +920,20 @@ def _echoes(line: str, state: ReplState) -> bool:
     return not repl_commands.is_unknown_command(line)
 
 
+def _quits(line: str, state: ReplState) -> bool:
+    """Whether a typed line ends the session: a quit word, or /quit or an
+    alias of it. The screen hands it over without waiting for the lines sent
+    before it: a second `exit` is what stops the first one's wait on a tool
+    call nothing can interrupt."""
+    if line in repl_state.repl_assembly(state).quit_words:
+        return True
+    parsed = jsrc_line.split_command(line) if line.startswith("/") else None
+    table = repl_commands.commands(state)
+    if parsed is not None and parsed[0] not in table and parsed[0] in state.aliases:
+        parsed = jsrc_line.split_command(state.aliases[parsed[0]])
+    return parsed is not None and table.get(parsed[0]) is repl_session_commands.COMMANDS["quit"]
+
+
 def _is_turn_state_command(line: str, state: ReplState | None = None) -> bool:
     """Commands that rotate or compact the live message list. Running one while
     a turn appends to state.messages races the single-writer discipline the turn
@@ -1467,6 +1481,8 @@ class Repl:
                 topbar=self.topbar,
                 editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
                 echo=lambda line: _echoes(line, state),
+                quits=lambda line: _quits(line, state),
+                running=lambda: state.running,
                 on_ex=on_ex,
                 key_bindings=merge_key_bindings([
                     *(repl_state.repl_assembly(state).input_bindings or _repl_input_bindings)(lambda: state.settings),

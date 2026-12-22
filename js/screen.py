@@ -886,6 +886,8 @@ def build_app(
     key_bindings: KeyBindingsBase | None = None,
     keymap: keys.Keymap | None = None,
     echo: Callable[[str], bool] = lambda line: True,
+    quits: Callable[[str], bool] = lambda line: False,
+    running: Callable[[], bool] = lambda: True,
     user_line: Callable[[str], str] | None = None,
     layout_factory: Callable[[Layout], Layout] | None = None,
     application_factory: Callable | None = None,
@@ -915,6 +917,11 @@ def build_app(
     same window. While an exit is armed a row under the input says so. A
     sent line's paste markers (`js.pastes`) are expanded before ``on_line`` gets it; the
     scrollback echoes the line as typed when ``echo`` of the expanded line is true.
+    Sent lines are handled one at a time, in the order typed: a line waits,
+    not yet echoed, until ``on_line`` has returned for the one before it, so
+    what follows `/window 2` goes to window 2. A line ``quits`` is true of
+    does not wait, and a line whose turn comes while that one is handled, or
+    once ``running()`` is false, is dropped.
     ``windows`` holds the scrollback region's windows (`Windows`); the
     returned scrollback is the original conversation's. The window_N keys show window N, and
     the scroll keys, the fold keys and echo act on the window on screen;
@@ -946,12 +953,35 @@ def build_app(
     # The focusable panes that put their keys on the status bar.
     panes: list[KeysPane] = []
 
-    async def submit() -> None:
+    # Held while a sent line is handled; the lines after it wait here in order.
+    handling = asyncio.Lock()
+    # The quitting lines being handled: `/quit` takes a while to end the
+    # session when it saves a note or a command still runs.
+    quitting: list[str] = []
+
+    def take_line() -> str:
         line = input_buffer.text
         input_buffer.append_to_history()
         input_buffer.reset()
-        windows.scrollback().line_sent()
+        return line
+
+    async def send(line: str) -> None:
         sent = pastes.expand(line).strip()
+        if not sent:
+            await handle(line, sent)
+        elif quits(sent):
+            quitting.append(sent)
+            try:
+                await handle(line, sent)
+            finally:
+                quitting.remove(sent)
+        else:
+            async with handling:
+                if running() and not quitting:
+                    await handle(line, sent)
+
+    async def handle(line: str, sent: str) -> None:
+        windows.scrollback().line_sent()
         if sent and echo(sent):
             windows.scrollback().append((display.user_line if user_line is None else user_line)(line))
         for pane in panes:
@@ -965,10 +995,12 @@ def build_app(
                 get_app().layout.focus(pane.window)
                 get_app().invalidate()
 
-    editor = InputEditor(input_buffer, submit)
+    editor = InputEditor(input_buffer, lambda: send(take_line()))
 
-    async def _enter(event) -> None:
-        await submit()
+    def _enter(event) -> Coroutine:
+        # The line is taken as the key is read: the keys after it may already
+        # be in, and the coroutine runs only once they have been.
+        return send(take_line())
 
     def _ex_open(event) -> None:
         event.app.layout.focus(ex_buffer)

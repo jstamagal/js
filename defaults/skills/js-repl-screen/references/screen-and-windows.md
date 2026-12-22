@@ -9,6 +9,8 @@ from `Repl.run` with these arguments:
 - `turn_active=sup.turn_active`, `status=Repl.status`;
 - `editing_mode` (read from `EDITING_MODE` on every render);
 - `echo=_echoes`;
+- `quits=_quits`: the lines that skip the wait. Every other sent line waits until `on_line` has returned for the one before it;
+- `running=lambda: state.running`: once it is false, or while a quitting line is handled, a line whose turn comes is dropped;
 - `key_bindings`: paste and clipboard image, merged after the screen's own;
 - `keymap=state.keymap`, `windows`.
 

@@ -607,6 +607,13 @@ anything or saving edits to the conversation. `/view`, `:e`, and `:n` use
 `EDITOR_PROGRAM` (`JS_EDITOR_PROGRAM`), then `$VISUAL`, then `$EDITOR`, or
 look for `nvim`, `vim`, `vi`, and `nano` on PATH in that order.
 
+Lines are handled in the order you send them. A line sent while a command
+still runs (`/compact`, say) waits for it and shows once its turn comes, so a
+line right after `/window 2` goes to window 2. `exit` does not wait: the
+screen closes at once and the lines still waiting are not handled, though a
+command that is running finishes before js returns to the shell. `/quit` drops
+those lines too, but the running command finishes before the screen closes.
+
 A line typed while a turn runs is handled by `STEER_MODE`:
 
 - `now` (default): the line joins the running turn. It reaches the model as a
