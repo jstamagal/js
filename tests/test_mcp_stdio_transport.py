@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from js.mcp.client import MCPClient
-from js.mcp.transports import StdioTransport, StdioTransportError
+from js.mcp.client import MCPClient, MCPClientError, TransportError
+from js.mcp.transports import StdioTransport
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fake_mcp_stdio_server.py"
 SECRET = "STDIO_SENTINEL_CREDENTIAL"
@@ -39,15 +39,15 @@ def test_initialize_paginated_tools_call_and_notification_over_real_pipes():
     async def scenario():
         changed = asyncio.Event()
         create, transports = factory()
-        client = MCPClient(create, on_tools_changed=lambda _params: changed.set())
-        result = await client.initialize()
-        assert result.server_info.name == "fake-stdio"
+        client = MCPClient(create, on_notification=lambda method, _params: (
+            method == "notifications/tools/list_changed" and changed.set()))
+        await client.initialize()
         await asyncio.wait_for(changed.wait(), 1)
         tools = await client.list_tools()
         assert [tool["name"] for tool in tools] == ["alpha", "beta"]
         call = await client.call_tool("alpha", {"text": "hello"})
-        assert call.content[0]["text"] == "hello"
-        assert call.structured_content == {"called": "alpha"}
+        assert call["content"][0]["text"] == "hello"
+        assert call["structuredContent"] == {"called": "alpha"}
         await client.close()
         process = transports[0].process
         assert process is not None and process.returncode == 0
@@ -79,11 +79,11 @@ def test_cancellation_reaches_subprocess_and_connection_remains_usable():
         create, transports = factory()
         client = MCPClient(
             create,
-            log_sink=lambda params: cancelled.set() if params.get("data") == "cancelled" else None,
+            on_notification=lambda _method, params: params.get("data") == "cancelled" and cancelled.set(),
         )
         await client.initialize()
-        with pytest.raises(TimeoutError, match="timed out"):
-            await client.peer.request("test/slow", timeout=0.05)
+        with pytest.raises(MCPClientError, match="timed out"):
+            await client.connection.request("test/slow", {}, timeout=0.05)
         await asyncio.wait_for(cancelled.wait(), 1)
         assert [tool["name"] for tool in await client.list_tools()] == ["alpha", "beta"]
         await client.close()
@@ -96,7 +96,7 @@ def test_cancellation_reaches_subprocess_and_connection_remains_usable():
 def test_stderr_is_drained_without_leaking_credentials(caplog):
     async def scenario():
         create, transports = factory("--mode", "stderr", env={"MCP_SENTINEL": SECRET})
-        client = MCPClient(create, redactor=lambda text: text.replace(SECRET, "[REDACTED]"))
+        client = MCPClient(create)
         await asyncio.wait_for(client.initialize(), 2)
         assert [tool["name"] for tool in await client.list_tools()] == ["alpha", "beta"]
         await client.close()
@@ -115,7 +115,7 @@ def test_large_json_rpc_message_exceeds_asyncio_default_line_limit():
         await client.initialize()
         text = "x" * (128 * 1024)
         call = await client.call_tool("alpha", {"text": text})
-        assert call.content[0]["text"] == text
+        assert call["content"][0]["text"] == text
         await client.close()
         assert transports[0].process is not None
         assert transports[0].process.returncode == 0
@@ -206,7 +206,7 @@ def test_spawn_failure_does_not_expose_arguments_or_environment():
             env={"TOKEN": SECRET},
             name="configured server",
         )
-        with pytest.raises(StdioTransportError) as caught:
+        with pytest.raises(TransportError) as caught:
             await transport.start()
         text = str(caught.value)
         assert "configured server" in text

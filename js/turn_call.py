@@ -217,7 +217,7 @@ class ModelCaller:
             self._sink.clear()
             try:
                 if self._mcp_host is not None:
-                    await self._mcp_host.before_model_call()
+                    await self._mcp_host.refresh()
                 self._tell_definitions()
                 specs = self._alias(self._request_specs())
                 if self._on_first_specs is not None:

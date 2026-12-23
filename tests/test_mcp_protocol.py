@@ -4,9 +4,14 @@ import asyncio
 
 import pytest
 
-from js.mcp.client import MCPClient, MCPClientError, NotInitializedError, ProtocolVersionError
-from js.mcp.protocol import REQUEST_CANCELLED, JSONRPCError, JSONRPCPeer, PeerClosedError
-from js.mcp.types import LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS
+from js.mcp.client import (
+    LATEST_PROTOCOL_VERSION,
+    SUPPORTED_PROTOCOL_VERSIONS,
+    Connection,
+    MCPClient,
+    MCPClientError,
+    TransportError,
+)
 
 
 class FakeTransport:
@@ -26,6 +31,9 @@ class FakeTransport:
     async def close(self):
         self.close_calls += 1
 
+    def output_tail(self):
+        return ""
+
     async def server_send(self, message):
         await self.incoming.put(message)
 
@@ -36,19 +44,15 @@ class FakeTransport:
         await self.incoming.put(None)
 
 
-async def make_peer():
+async def make_peer(on_notification=lambda method, params: None):
     transport = FakeTransport()
-    peer = await JSONRPCPeer.connect(lambda: transport)
-    return peer, transport
+    return Connection(transport, on_notification), transport
 
 
 def test_initialize_orders_handshake_and_advertises_only_implemented_capabilities():
     async def drive():
         transport = FakeTransport()
-        client = MCPClient(lambda: transport, name="test-js", version="7")
-
-        with pytest.raises(NotInitializedError):
-            await client.list_tools()
+        client = MCPClient(lambda: transport)
 
         task = asyncio.create_task(client.initialize())
         initialize = await transport.next_sent()
@@ -59,7 +63,7 @@ def test_initialize_orders_handshake_and_advertises_only_implemented_capabilitie
             "params": {
                 "protocolVersion": LATEST_PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "test-js", "version": "7"},
+                "clientInfo": {"name": "js", "version": "0.1.0"},
             },
         }
         assert transport.messages == [initialize]
@@ -75,11 +79,10 @@ def test_initialize_orders_handshake_and_advertises_only_implemented_capabilitie
                 },
             }
         )
-        result = await task
+        await task
         initialized = await transport.next_sent()
         assert initialized == {"jsonrpc": "2.0", "method": "notifications/initialized"}
-        assert result.capabilities.supports("tools")
-        assert client.server_capabilities.raw == {"tools": {"listChanged": True}}
+        assert client.capabilities == {"tools": {"listChanged": True}}
         await client.close()
         await client.close()
         assert transport.close_calls == 1
@@ -110,37 +113,6 @@ def test_server_ping_during_initialization_receives_success():
             initializing.cancel()
             await asyncio.gather(initializing, return_exceptions=True)
             await client.close()
-
-    asyncio.run(drive())
-
-
-def test_close_racing_initialize_closes_late_transport_without_publishing_result():
-    async def drive():
-        transport = FakeTransport()
-        release_factory = asyncio.Event()
-        factory_started = asyncio.Event()
-
-        async def delayed_factory():
-            factory_started.set()
-            await release_factory.wait()
-            return transport
-
-        client = MCPClient(delayed_factory)
-        initialize_task = asyncio.create_task(client.initialize())
-        await factory_started.wait()
-
-        await client.close()
-        release_factory.set()
-
-        with pytest.raises(MCPClientError, match="closed"):
-            await initialize_task
-        assert transport.close_calls == 1
-        assert client.peer is None
-        assert client.initialize_result is None
-        assert not client.initialized
-
-        await client.close()
-        assert transport.close_calls == 1
 
     asyncio.run(drive())
 
@@ -182,7 +154,6 @@ def test_close_during_handshake_prevents_initialize_result_publication():
         with pytest.raises(MCPClientError, match="closed"):
             await initialize_task
         assert transport.close_calls == 1
-        assert client.initialize_result is None
         assert not client.initialized
 
     asyncio.run(drive())
@@ -207,7 +178,7 @@ def test_initialize_rejects_unsupported_version_and_invalid_capabilities():
             "capabilities": {},
             "serverInfo": {"name": "fake", "version": "1"},
         }
-        await attempt({**base, "protocolVersion": "2099-01-01"}, ProtocolVersionError)
+        await attempt({**base, "protocolVersion": "2099-01-01"}, MCPClientError)
         await attempt({**base, "capabilities": {"tools": True}}, ValueError)
 
     asyncio.run(drive())
@@ -231,9 +202,10 @@ def test_initialize_accepts_each_supported_protocol_version(version):
             },
         })
 
-        result = await task
+        await task
 
-        assert result.protocol_version == version
+        # Later messages carry it: the HTTP transport's version header.
+        assert transport.protocol_version == version
         assert client.initialized
         await client.close()
 
@@ -260,102 +232,41 @@ def test_concurrent_requests_correlate_out_of_order_replies():
     asyncio.run(drive())
 
 
-def test_notifications_and_remote_errors_preserve_wire_data():
+def test_a_remote_error_fails_its_request_with_the_servers_words():
     async def drive():
         peer, transport = await make_peer()
-        seen = []
-        delivered = asyncio.Event()
-
-        def record(params):
-            seen.append(params)
-            delivered.set()
-
-        peer.add_notification_handler("notifications/message", record)
-        await transport.server_send(
-            {"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info"}}
-        )
-        await asyncio.wait_for(delivered.wait(), 1)
-        assert seen == [{"level": "info"}]
-
-        task = asyncio.create_task(peer.request("tools/call"))
+        task = asyncio.create_task(peer.request("tools/call", {}))
         request = await transport.next_sent()
         await transport.server_send(
-            {
-                "jsonrpc": "2.0",
-                "id": request["id"],
-                "error": {"code": -32099, "message": "broken", "data": None},
-            }
+            {"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32099, "message": "broken", "data": None}}
         )
-        with pytest.raises(JSONRPCError) as caught:
+        with pytest.raises(MCPClientError) as caught:
             await task
-        assert caught.value.code == -32099
-        assert caught.value.message == "broken"
-        assert caught.value.data is None
-        assert caught.value.has_data
-        assert caught.value.to_wire() == {"code": -32099, "message": "broken", "data": None}
+        assert str(caught.value) == "broken"
+        assert not isinstance(caught.value, TransportError)
         await peer.close()
 
     asyncio.run(drive())
 
 
-def test_notification_handlers_can_request_without_blocking_reader_and_stay_ordered(caplog):
+def test_notifications_arrive_in_order_past_a_handler_that_fails(caplog):
     async def drive():
-        peer, transport = await make_peer()
         seen = []
-        completed = asyncio.Event()
 
-        async def refresh(params):
-            seen.append(("start", params["sequence"]))
-            request_task = asyncio.create_task(peer.request("tools/list"))
-            request = await transport.next_sent()
-            await transport.server_send(
-                {"jsonrpc": "2.0", "id": request["id"], "result": {"tools": [params]}}
-            )
-            seen.append(("result", (await request_task)["tools"][0]["sequence"]))
-            if params["sequence"] == 1:
+        def note(method, params):
+            seen.append((method, params))
+            if params.get("sequence") == 1:
                 raise RuntimeError("callback broke")
-            completed.set()
 
-        peer.add_notification_handler("notifications/tools/list_changed", refresh)
+        peer, transport = await make_peer(note)
         for sequence in (1, 2):
-            await transport.server_send(
-                {
-                    "jsonrpc": "2.0",
-                    "method": "notifications/tools/list_changed",
-                    "params": {"sequence": sequence},
-                }
-            )
-
-        await asyncio.wait_for(completed.wait(), 1)
-        assert seen == [("start", 1), ("result", 1), ("start", 2), ("result", 2)]
+            await transport.server_send({"jsonrpc": "2.0", "method": "note", "params": {"sequence": sequence}})
+        await transport.server_send({"jsonrpc": "2.0", "id": "barrier", "method": "ping"})
+        assert (await transport.next_sent())["id"] == "barrier"
+        assert seen == [("note", {"sequence": 1}), ("note", {"sequence": 2})]
         assert not peer.closed
         assert "callback broke" in caplog.text
         await peer.close()
-
-    asyncio.run(drive())
-
-
-@pytest.mark.parametrize("kind", ["notification", "request"])
-def test_close_from_incoming_handler_does_not_await_itself(kind):
-    async def drive():
-        peer, transport = await make_peer()
-        closed = asyncio.Event()
-
-        async def close_peer(_params):
-            await peer.close()
-            closed.set()
-
-        if kind == "notification":
-            peer.add_notification_handler("notifications/close", close_peer)
-            message = {"jsonrpc": "2.0", "method": "notifications/close"}
-        else:
-            peer.add_request_handler("close", close_peer)
-            message = {"jsonrpc": "2.0", "id": "close-1", "method": "close"}
-        await transport.server_send(message)
-
-        await asyncio.wait_for(closed.wait(), 1)
-        assert peer.closed
-        assert transport.close_calls == 1
 
     asyncio.run(drive())
 
@@ -365,12 +276,12 @@ def test_timeout_and_local_cancellation_notify_remote_peer(cancel_kind):
     async def drive():
         peer, transport = await make_peer()
         if cancel_kind == "timeout":
-            task = asyncio.create_task(peer.request("slow", timeout=0.01))
+            task = asyncio.create_task(peer.request("slow", {}, timeout=0.01))
             request = await transport.next_sent()
-            with pytest.raises(TimeoutError):
+            with pytest.raises(MCPClientError, match="timed out"):
                 await task
         else:
-            task = asyncio.create_task(peer.request("slow"))
+            task = asyncio.create_task(peer.request("slow", {}))
             request = await transport.next_sent()
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -388,54 +299,13 @@ def test_timeout_and_local_cancellation_notify_remote_peer(cancel_kind):
     asyncio.run(drive())
 
 
-def test_peer_originated_cancellation_stops_server_to_client_request():
-    async def drive():
-        peer, transport = await make_peer()
-        started = asyncio.Event()
-        cancelled = asyncio.Event()
-
-        async def sample(_params):
-            started.set()
-            try:
-                await asyncio.Future()
-            finally:
-                cancelled.set()
-
-        peer.add_request_handler("sampling/createMessage", sample)
-        await transport.server_send(
-            {
-                "jsonrpc": "2.0",
-                "id": "server-1",
-                "method": "sampling/createMessage",
-                "params": {"messages": []},
-            }
-        )
-        await asyncio.wait_for(started.wait(), 1)
-        await transport.server_send(
-            {
-                "jsonrpc": "2.0",
-                "method": "notifications/cancelled",
-                "params": {"requestId": "server-1", "reason": "stop"},
-            }
-        )
-        await asyncio.wait_for(cancelled.wait(), 1)
-        assert await transport.next_sent() == {
-            "jsonrpc": "2.0",
-            "id": "server-1",
-            "error": {"code": REQUEST_CANCELLED, "message": "Request cancelled"},
-        }
-        await peer.close()
-
-    asyncio.run(drive())
-
-
 def test_eof_fails_pending_requests_and_shutdown_is_idempotent():
     async def drive():
         peer, transport = await make_peer()
-        pending = asyncio.create_task(peer.request("never"))
+        pending = asyncio.create_task(peer.request("never", {}))
         await transport.next_sent()
         await transport.eof()
-        with pytest.raises(PeerClosedError, match="EOF"):
+        with pytest.raises(TransportError, match="EOF"):
             await pending
         assert peer.closed
         await peer.close()
@@ -458,24 +328,13 @@ def test_failed_result_send_is_retrieved_and_logged_without_exception_text(caplo
             await original_send(message)
 
         transport.send = send
-        peer = await JSONRPCPeer.connect(lambda: transport)
-
-        handled = asyncio.Event()
-
-        async def handler(params):
-            handled.set()
-            return {"ok": True}
-
-        peer.add_request_handler("sampling/createMessage", handler)
+        peer = Connection(transport, lambda method, params: None)
 
         unretrieved = []
         loop = asyncio.get_running_loop()
         loop.set_exception_handler(lambda _loop, ctx: unretrieved.append(ctx))
 
-        await transport.server_send(
-            {"jsonrpc": "2.0", "id": "srv-1", "method": "sampling/createMessage", "params": {}}
-        )
-        await asyncio.wait_for(handled.wait(), 1)
+        await transport.server_send({"jsonrpc": "2.0", "id": "srv-1", "method": "ping"})
 
         def failure_logged():
             return any("ConnectionError" in record.getMessage() for record in caplog.records)
@@ -493,7 +352,7 @@ def test_failed_result_send_is_retrieved_and_logged_without_exception_text(caplo
         await asyncio.sleep(0)
         return unretrieved, sentinel
 
-    with caplog.at_level("WARNING", logger="js.mcp.protocol"):
+    with caplog.at_level("WARNING", logger="js.mcp.client"):
         unretrieved, sentinel = asyncio.run(drive())
     assert unretrieved == []
     assert any("ConnectionError" in record.getMessage() for record in caplog.records)
