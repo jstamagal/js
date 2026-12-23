@@ -44,7 +44,7 @@ set MCP_TIMEOUT 20
 - The server is spawned directly, with no shell, in its own session. Its environment is js's environment plus `env`.
 - Messages are newline-delimited JSON. stderr is drained; its last 4 KiB is kept, redacted, and put in every error the server causes (exit, start failure, timeout).
 - Lines on stdout that are not JSON-RPC (banners, log lines) are skipped and kept the same way.
-- On close: stdin is closed, then SIGTERM, then SIGKILL.
+- On close: stdin is closed, then SIGTERM. Whatever is left of its session a second later is killed, the processes it started included; one that made a session of its own stays.
 
 **streamable HTTP**
 - Uses `httpx2`, the HTTP client the `ai` SDK brings, with a new connection for each request.

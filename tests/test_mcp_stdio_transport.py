@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from js.mcp.client import MCPClient, MCPClientError
-from js.mcp.transports import StdioTransport, StdioTransportError
+from js.mcp.client import MCPClient, MCPClientError, TransportError
+from js.mcp.transports import StdioTransport
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fake_mcp_stdio_server.py"
 SECRET = "STDIO_SENTINEL_CREDENTIAL"
@@ -206,7 +206,7 @@ def test_spawn_failure_does_not_expose_arguments_or_environment():
             env={"TOKEN": SECRET},
             name="configured server",
         )
-        with pytest.raises(StdioTransportError) as caught:
+        with pytest.raises(TransportError) as caught:
             await transport.start()
         text = str(caught.value)
         assert "configured server" in text

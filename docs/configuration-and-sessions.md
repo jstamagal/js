@@ -316,9 +316,10 @@ from remote schemas, text/structured results, resources, prompts, errors,
 progress/log notifications, provider tool results, and append-only session
 JSONL. Credential sources include environment
 values, header values and authorization payloads, URL query values, and stdio
-flag values (`--token value` or `--token=value`). Stdio stderr is drained but
-never surfaced. Redaction is a last-resort output boundary, not a reason to put
-secrets in prompts or server-controlled content.
+flag values (`--token value` or `--token=value`). The last few KiB of a stdio
+server's stderr go into its errors, redacted like the rest. Redaction is a
+last-resort output boundary, not a reason to put secrets in prompts or
+server-controlled content.
 
 ## Environment Variables
 

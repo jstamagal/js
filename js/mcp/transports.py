@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx2
 
+from ..capped_process import _session_members, _signal_tree
 from .client import LATEST_PROTOCOL_VERSION, TransportError
 
 # Takes a server's command line and its configured environment values and
@@ -21,22 +22,23 @@ from .client import LATEST_PROTOCOL_VERSION, TransportError
 Launch = Callable[[list[str], dict[str, str]], tuple[list[str], dict[str, str], str | None]]
 
 
+_TAIL_BYTES = 4096
+# The longest line js reads from a stdio server; asyncio's own limit is 64 KiB.
+_LINE_MAX = 256 * 1024 * 1024
+
+
 def _encoded(message: dict[str, Any]) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-
-class StdioTransportError(TransportError):
-    """A safe-to-display stdio transport failure."""
-
-
-_TAIL_BYTES = 4096
 
 
 def _keep_tail(buffer: bytearray, data: bytes) -> None:
     """Append ``data`` to ``buffer`` and keep only its last _TAIL_BYTES."""
     buffer.extend(data)
-    if len(buffer) > _TAIL_BYTES:
-        del buffer[: len(buffer) - _TAIL_BYTES]
+    del buffer[:-_TAIL_BYTES]
+
+
+def _as_configured(argv: list[str], configured: dict[str, str]) -> tuple[list[str], dict[str, str], str | None]:
+    return argv, {**os.environ, **configured}, None
 
 
 class StdioTransport:
@@ -46,232 +48,135 @@ class StdioTransport:
     ``launch`` (`Launch`) decides instead what runs and with which environment,
     which is how the host puts a server in the `js -C` jail. Its stderr is
     drained; the last few KiB are kept and put in the error the agent sees
-    when the server fails (the client redacts it), so a crash says why. Lines on
+    when the server fails (the host redacts it), so a crash says why. Lines on
     stdout that are not JSON-RPC (banners, log lines) are skipped and kept the
     same way instead of killing the connection.
     """
 
-    def __init__(
-        self,
-        command: str,
-        args: Iterable[str] = (),
-        *,
-        env: Mapping[str, str] | None = None,
-        name: str | None = None,
-        close_timeout: float = 1.0,
-        terminate_timeout: float = 1.0,
-        launch: Launch | None = None,
-    ) -> None:
-        if not isinstance(command, str) or not command:
-            raise ValueError("MCP stdio command must be a non-empty string")
-        self._launch = launch
+    def __init__(self, command: str, args: Iterable[str] = (), *, env: Mapping[str, str] | None = None,
+                 name: str = "stdio server", close_timeout: float = 1.0, terminate_timeout: float = 1.0,
+                 launch: Launch | None = None) -> None:
+        self.name = name
+        self.protocol_version = LATEST_PROTOCOL_VERSION
+        # The server's process, once it is started.
+        self.process: asyncio.subprocess.Process | None = None
         self._command = command
-        self._args = tuple(str(arg) for arg in args)
-        self._configured_env = {str(key): str(value) for key, value in (env or {}).items()}
-        self.name = name or "stdio server"
-        self._close_timeout = max(0.0, close_timeout)
-        self._terminate_timeout = max(0.0, terminate_timeout)
-        self._process: asyncio.subprocess.Process | None = None
+        self._args = tuple(args)
+        self._env = dict(env or {})
+        self._launch = launch or _as_configured
+        self._close_timeout = close_timeout
+        self._terminate_timeout = terminate_timeout
         self._stderr_task: asyncio.Task[None] | None = None
-        self._stdout_buffer = bytearray()
         self._stderr_tail = bytearray()
         self._stdout_noise = bytearray()
-        self._start_lock = asyncio.Lock()
-        self._read_lock = asyncio.Lock()
-        self._write_lock = asyncio.Lock()
-        self._close_lock = asyncio.Lock()
+        # Held while the process starts and while it is stopped.
+        self._process_lock = asyncio.Lock()
         self._closed = False
 
-    @property
-    def process(self) -> asyncio.subprocess.Process | None:
-        """The spawned process, exposed for lifecycle diagnostics and tests."""
-        return self._process
-
-    async def start(self) -> StdioTransport:
-        async with self._start_lock:
+    async def start(self) -> asyncio.subprocess.Process:
+        """The server's process, started by the first call."""
+        async with self._process_lock:
             if self._closed:
-                raise StdioTransportError(self._diagnostic("is closed"))
-            if self._process is not None:
-                return self
-            argv, cwd = [self._command, *self._args], None
-            if self._launch is None:
-                child_env = os.environ.copy()
-                child_env.update(self._configured_env)
-            else:
-                argv, child_env, cwd = self._launch(argv, dict(self._configured_env))
-            try:
-                process = await asyncio.create_subprocess_exec(
-                    *argv,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=child_env,
-                    cwd=cwd,
-                    start_new_session=True,
-                )
-            except asyncio.CancelledError:
-                raise
-            except (OSError, ValueError) as exc:
-                reason = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
-                raise StdioTransportError(self._diagnostic(f"could not be started: {reason}")) from None
-            self._process = process
-            self._stderr_task = asyncio.create_task(
-                self._drain_stderr(process), name="mcp-stdio-stderr"
-            )
-            return self
+                raise self._error("is closed")
+            if self.process is None:
+                argv, env, cwd = self._launch([self._command, *self._args], dict(self._env))
+                try:
+                    self.process = await asyncio.create_subprocess_exec(
+                        *argv, env=env, cwd=cwd, start_new_session=True, limit=_LINE_MAX,
+                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                except (OSError, ValueError) as exc:
+                    reason = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+                    raise self._error(f"could not be started: {reason}") from None
+                self._stderr_task = asyncio.create_task(self._drain(self.process.stderr), name="mcp-stdio-stderr")
+            return self.process
 
     async def send(self, message: dict[str, Any]) -> None:
-        await self.start()
-        process = self._process
-        if process is None or process.stdin is None:
-            raise StdioTransportError(self._diagnostic("has no stdin"))
+        process = await self.start()
         if process.returncode is not None:
             raise await self._death(process)
         try:
-            payload = _encoded(message) + b"\n"
+            line = _encoded(message) + b"\n"
         except (TypeError, ValueError):
-            raise StdioTransportError(self._diagnostic("was given an invalid JSON message")) from None
-        async with self._write_lock:
-            try:
-                process.stdin.write(payload)
-                await process.stdin.drain()
-            except asyncio.CancelledError:
-                raise
-            except (BrokenPipeError, ConnectionError, OSError):
-                await self._refresh_returncode(process)
-                raise await self._death(process) from None
+            raise self._error("was given an invalid JSON message") from None
+        try:
+            process.stdin.write(line)
+            await process.stdin.drain()
+        except OSError:
+            raise await self._death(process) from None
 
     async def receive(self) -> dict[str, Any] | None:
-        await self.start()
-        process = self._process
-        if process is None or process.stdout is None:
-            raise StdioTransportError(self._diagnostic("has no stdout"))
-        while True:
-            try:
-                async with self._read_lock:
-                    line = await self._readline(process.stdout)
-            except asyncio.CancelledError:
-                raise
-            except (ConnectionError, OSError):
-                error = StdioTransportError(self._diagnostic("stdout failed"))
-                await self._shut_down(0)
-                raise error from None
-            if not line:
-                if self._closed:
-                    return None
-                await self._refresh_returncode(process)
-                error = await self._death(process)
-                await self._shut_down(0)
-                raise error
+        process = await self.start()
+        while line := await process.stdout.readline():
             try:
                 message = json.loads(line)
-            except (UnicodeDecodeError, json.JSONDecodeError):
+            except ValueError:
                 message = None
             if isinstance(message, dict) and message.get("jsonrpc") == "2.0":
                 return message
             if line.strip():
                 # A banner or log line on stdout: skip it, keep it for errors.
                 _keep_tail(self._stdout_noise, line)
+        if self._closed:
+            return None
+        raise await self._death(process)
 
     async def close(self) -> None:
-        await self._shut_down(self._close_timeout)
-
-    async def _shut_down(self, grace: float) -> None:
-        """Reap the child, giving it ``grace`` seconds to exit by itself once
-        its stdin closes."""
-        # Wait for an in-flight spawn before deciding that there is no child to reap.
-        async with self._start_lock, self._close_lock:
+        """Stop the server: its stdin closes and it has ``close_timeout``
+        seconds to exit, then SIGTERM and ``terminate_timeout`` more. Then
+        what is left of its session, helpers it started included, is killed."""
+        async with self._process_lock:
             self._closed = True
-            process = self._process
+            process = self.process
             if process is None:
                 return
-            if process.stdin is not None:
-                # Do not await wait_closed() before reaping the process. It waits for
-                # buffered writes to drain and can hang forever when the child does
-                # not read stdin. Process exit closes the pipe for us.
-                process.stdin.close()
-            if process.returncode is None and not await self._wait(process, grace):
+            # Not wait_closed(): it waits for buffered writes to drain, and can
+            # hang forever when the child does not read stdin.
+            process.stdin.close()
+            # A server that closed its stdout is not waited for: it cannot answer.
+            if not await self._exits(process, 0 if process.stdout.at_eof() else self._close_timeout):
                 with contextlib.suppress(ProcessLookupError):
                     process.terminate()
-                if not await self._wait(process, self._terminate_timeout):
-                    with contextlib.suppress(ProcessLookupError):
-                        process.kill()
-            await self._finish_process(process)
+                await self._exits(process, self._terminate_timeout)
+            if process.returncode is None or _session_members(process.pid):
+                _signal_tree(process._transport.get_extra_info("subprocess"))
+            # A helper that left the session can still hold the pipes.
+            process._transport.close()
+            await process.wait()
+            self._stderr_task.cancel()
 
-    async def _finish_process(self, process: asyncio.subprocess.Process) -> None:
-        # Helpers can retain the pipes after the immediate child exits.
-        process._transport.close()
-        await process.wait()
-        stderr_task, self._stderr_task = self._stderr_task, None
-        if stderr_task is not None:
-            stderr_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await stderr_task
-
-    async def _readline(self, stream: asyncio.StreamReader) -> bytes:
-        """Read one line without StreamReader's default 64 KiB readline limit."""
-        while True:
-            newline = self._stdout_buffer.find(b"\n")
-            if newline >= 0:
-                line = bytes(self._stdout_buffer[: newline + 1])
-                del self._stdout_buffer[: newline + 1]
-                return line
-            chunk = await stream.read(65536)
-            if chunk:
-                self._stdout_buffer.extend(chunk)
-                continue
-            line = bytes(self._stdout_buffer)
-            self._stdout_buffer.clear()
-            return line
-
-    async def _drain_stderr(self, process: asyncio.subprocess.Process) -> None:
-        stream = process.stderr
-        if stream is None:
-            return
-        try:
-            while chunk := await stream.read(65536):
+    async def _drain(self, stderr: asyncio.StreamReader) -> None:
+        with contextlib.suppress(OSError):
+            while chunk := await stderr.read(65536):
                 _keep_tail(self._stderr_tail, chunk)
-        except (ConnectionError, OSError):
-            pass
 
-    async def _refresh_returncode(self, process: asyncio.subprocess.Process) -> None:
-        if process.returncode is None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(process.wait(), 0.05)
+    @staticmethod
+    async def _exits(process: asyncio.subprocess.Process, timeout: float) -> bool:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(process.wait(), timeout)
+        return process.returncode is not None
 
-    async def _wait(self, process: asyncio.subprocess.Process, timeout: float) -> bool:
-        try:
-            await asyncio.wait_for(asyncio.shield(process.wait()), timeout)
-        except TimeoutError:
-            return False
-        return True
-
-    async def _death(self, process: asyncio.subprocess.Process) -> StdioTransportError:
-        if process.returncode is None:
-            detail = "connection closed unexpectedly"
-        else:
-            detail = f"exited with status {process.returncode}"
-            # The child is gone: let the drain read what it wrote last.
-            task = self._stderr_task
-            if task is not None and not task.done():
-                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                    await asyncio.wait_for(asyncio.shield(task), 0.5)
-        return StdioTransportError(self._diagnostic(detail))
+    async def _death(self, process: asyncio.subprocess.Process) -> TransportError:
+        # The pipes close a moment before the exit status is there.
+        if not await self._exits(process, 0.05):
+            return self._error("connection closed unexpectedly")
+        # The child is gone: let the drain read what it wrote last.
+        await asyncio.wait([self._stderr_task], timeout=0.5)
+        return self._error(f"exited with status {process.returncode}")
 
     def output_tail(self) -> str:
         """What the server last wrote to stderr and, outside the protocol, to
         stdout: a few KiB at most, empty when it wrote nothing."""
         parts = []
         for label, tail in (("stderr", self._stderr_tail), ("stdout (not JSON-RPC)", self._stdout_noise)):
-            text = bytes(tail).decode("utf-8", errors="replace").strip()
+            text = tail.decode("utf-8", errors="replace").strip()
             if text:
                 parts.append(f"--- server {label}, last lines ---\n{text}")
         return "\n".join(parts)
 
-    def _diagnostic(self, detail: str) -> str:
+    def _error(self, detail: str) -> TransportError:
         message = f"MCP stdio server {self.name!r} (executable {self._command!r}) {detail}"
         tail = self.output_tail()
-        return f"{message}\n{tail}" if tail else message
+        return TransportError(f"{message}\n{tail}" if tail else message)
 
 
 async def _sse_events(response: httpx2.Response, max_bytes: int) -> AsyncIterator[dict[str, str]]:
