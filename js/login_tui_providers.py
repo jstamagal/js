@@ -34,6 +34,7 @@ from . import (
     messages as msgs,
     paths,
     providers,
+    settings_file,
 )
 from .login_cli import API_SHAPE_IDS, API_SHAPES, mask
 from .login_tui_kit import (
@@ -110,10 +111,6 @@ def shown_headers(headers: dict[str, str]) -> str:
 class ProvidersView(View):
     """The saved logins, and the rows that add one."""
 
-    def __init__(self, app: Any) -> None:
-        super().__init__(app)
-        self.cursor = 0
-
     def ids(self) -> list[str]:
         return sorted(self.app.saved)
 
@@ -122,7 +119,7 @@ class ProvidersView(View):
 
     def title(self) -> Line:
         return [("title", msgs.LOGIN_FRAME_PROVIDERS.text()), ("quiet", " · "),
-                ("label", self.app.short(paths.login_store_dir() / "logins.toml"))]
+                ("label", settings_file.shown(paths.login_store_dir() / "logins.toml"))]
 
     def body(self, room: int, height: int) -> Body:
         ids = self.ids()
@@ -143,15 +140,15 @@ class ProvidersView(View):
                               ("plain", pad(names[pid], name_w)), ("", "  "),
                               ("money" if not count else "quiet", rpad(msgs.plural(count, "model"), count_w)),
                               ("", "  "), ("quiet", url)])
-                clicks[index] = lambda _x, index=index: self._click(index)
+                clicks[index] = self.click(index)
         else:
             lines.append([("quiet", msgs.LOGIN_NO_PROVIDERS.text())])
         lines.append([])
         add_at = len(lines)
         lines.append([("label", msgs.LOGIN_ADD_PROVIDER.text())])
         lines.append([("label", msgs.LOGIN_ADD_ENDPOINT.text())])
-        clicks[add_at] = lambda _x: self._click(len(ids))
-        clicks[add_at + 1] = lambda _x: self._click(len(ids) + 1)
+        clicks[add_at] = self.click(len(ids))
+        clicks[add_at + 1] = self.click(len(ids) + 1)
         at = self.cursor if self.cursor < len(ids) else add_at + self.cursor - len(ids)
         title, foot = self._describe(room)
         return Body(lines=lines, cursor=at, clicks=clicks, foot=foot, foot_title=title)
@@ -174,12 +171,6 @@ class ProvidersView(View):
         pid = ids[self.cursor]
         return [("value", pid)], login_summary(self.app, self.app.saved[pid], room)
 
-    def _click(self, row: int) -> None:
-        if row == self.cursor:
-            self.key("enter")
-        else:
-            self.cursor = row
-
     def hints(self) -> str:
         if self.cursor >= len(self.ids()):
             return msgs.LOGIN_HINT_PROVIDERS_ADD.text()
@@ -190,12 +181,9 @@ class ProvidersView(View):
         return ids[self.cursor] if self.cursor < len(ids) else None
 
     def key(self, key: str, data: str = "") -> bool:
-        step = page_keys(key)
+        step = page_keys(key, letters=True)
         if step is not None:
             self.cursor = Cursor.step(self.cursor, step, self.count())
-            return True
-        if key in ("j", "k"):
-            self.cursor = Cursor.step(self.cursor, 1 if key == "j" else -1, self.count())
             return True
         pid = self.chosen()
         if key == "enter":
@@ -357,7 +345,7 @@ class ProviderDetail(View):
         for index, action in enumerate(self.ACTIONS):
             lines.append([("bad" if action == "remove" else "value", pad(names[action].text(), 24)),
                           ("quiet", keys[action])])
-            clicks[start + index] = lambda _x, index=index: self._click(index)
+            clicks[start + index] = self.click(index)
         helps = {"update": msgs.LOGIN_ACTION_UPDATE_HELP, "models": msgs.LOGIN_ACTION_MODELS_HELP,
                  "defaults": msgs.LOGIN_ACTION_DEFAULTS_HELP, "test": msgs.LOGIN_ACTION_TEST_HELP,
                  "rename": msgs.LOGIN_ACTION_RENAME_HELP, "remove": msgs.LOGIN_ACTION_REMOVE_HELP}
@@ -366,22 +354,13 @@ class ProviderDetail(View):
                     foot=described(helps[action].text(provider=self.pid), room),
                     foot_title=[("value", names[action].text())])
 
-    def _click(self, index: int) -> None:
-        if index == self.cursor:
-            self.key("enter")
-        else:
-            self.cursor = index
-
     def hints(self) -> str:
         return msgs.LOGIN_HINT_DETAIL.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        step = page_keys(key)
+        step = page_keys(key, letters=True)
         if step is not None:
             self.cursor = max(0, min(len(self.ACTIONS) - 1, self.cursor + step))
-            return True
-        if key in ("j", "k"):
-            self.cursor = max(0, min(len(self.ACTIONS) - 1, self.cursor + (1 if key == "j" else -1)))
             return True
         if key == "escape":
             self.app.pop()
@@ -1067,10 +1046,10 @@ class ModelChecklist(View):
             lines.append([(box[1], box[0] + " "), ("value" if model in self.kept else "plain", pad(model, name_w)),
                           ("", " "), ("quiet", rpad(humanize_tokens(context), ctx_w)), ("", "  "),
                           (tag_style, pad(tag, 10)), ("", " "), ("label", cut(defaults, defaults_w))])
-            clicks[index] = lambda _x, index=index: self._click(index)
+            clicks[index] = self.click(index)
         lines.append([])
         lines.append([("label", msgs.LOGIN_ADD_MODEL_ID.text())])
-        clicks[len(rows) + 1] = lambda _x: self._click(len(rows))
+        clicks[len(rows) + 1] = self.click(len(rows))
         at = self.cursor if self.cursor < len(rows) else len(rows) + 1
         return Body(lines=lines, cursor=at, head=head, clicks=clicks, foot=self._describe(rows, room),
                     foot_title=[("value", rows[self.cursor] if self.cursor < len(rows) else msgs.LOGIN_ADD_MODEL_ID.text())])
@@ -1079,20 +1058,8 @@ class ModelChecklist(View):
         if self.cursor >= len(rows):
             return described(msgs.LOGIN_ADD_MODEL_ID_HELP.text(), room)
         model = rows[self.cursor]
-        facts: list[str] = []
-        choice = f"{self.pid}/{model}"
-        context, output, price, images = self.app.facts.peek(choice)
-        meta = self.metadata.get(model)
-        context = getattr(meta, "context_window", None) or context
-        if context:
-            facts.append(msgs.LOGIN_FACT_CONTEXT.text(tokens=humanize_tokens(context)))
-        if output:
-            facts.append(msgs.LOGIN_FACT_OUTPUT.text(tokens=humanize_tokens(output)))
-        if price:
-            facts.append(msgs.LOGIN_FACT_PRICE.text(input=f"{price[0]:g}", output=f"{price[1]:g}"))
-        if images:
-            facts.append(msgs.LOGIN_FACT_IMAGES.text())
-        lines: list[Line] = [[("plain", cut(" · ".join(facts) or self.app.facts.unknown(choice), room))]]
+        lines: list[Line] = [self.app.facts.line(f"{self.pid}/{model}", room,
+                                                 context=getattr(self.metadata.get(model), "context_window", None))]
         if model in self.new:
             lines.append([("good", msgs.LOGIN_MODEL_IS_NEW.text())])
         if model in self.gone:
@@ -1106,11 +1073,8 @@ class ModelChecklist(View):
             lines.append([("money", cut(msgs.LOGIN_LISTING_NOT_PROOF.text(), room))])
         return lines
 
-    def _click(self, index: int) -> None:
-        if index == self.cursor:
-            self.key(" ") if index < len(self.rows()) else self.key("enter")
-        else:
-            self.cursor = index
+    def press(self) -> None:
+        self.key(" " if self.cursor < len(self.rows()) else "enter")
 
     def hints(self) -> str:
         if self.filter is not None:
@@ -1119,7 +1083,7 @@ class ModelChecklist(View):
 
     def key(self, key: str, data: str = "") -> bool:
         rows = self.rows()
-        step = page_keys(key)
+        step = page_keys(key, letters=self.filter is None)
         if step is not None:
             self.cursor = max(0, min(len(rows), self.cursor + step))
             return True
@@ -1139,9 +1103,6 @@ class ModelChecklist(View):
                 self.cursor = 0
                 return True
             return False
-        if key in ("j", "k"):
-            self.cursor = max(0, min(len(rows), self.cursor + (1 if key == "j" else -1)))
-            return True
         if key == "escape":
             if self.query:
                 self._requery("", rows)

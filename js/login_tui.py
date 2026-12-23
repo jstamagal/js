@@ -54,6 +54,7 @@ from . import (
     paranoid,
     paths,
     providers,
+    settings_file,
 )
 from .login_cli import mask
 from .login_tui_kit import (
@@ -92,7 +93,7 @@ from .login_tui_providers import (
     ProvidersView,
     open_models,
 )
-from .login_tui_settings import Collected, SettingsView, collect, entries, short
+from .login_tui_settings import Collected, SettingsView, collect, entries
 
 TABS = ("providers", "keys", "roles", "settings")
 _TAB_NAMES = (msgs.LOGIN_TAB_PROVIDERS, msgs.LOGIN_TAB_KEYS, msgs.LOGIN_TAB_ROLES, msgs.LOGIN_TAB_SETTINGS)
@@ -164,15 +165,11 @@ def _key_setting_help(name: str) -> str:
 class KeysView(View):
     """The keys in ~/.js/etc/auth/.env and the ones js asks for."""
 
-    def __init__(self, app: LoginScreen) -> None:
-        super().__init__(app)
-        self.cursor = 0
-
     def rows(self) -> list[KeyRow]:
         return key_rows(self.app.file_values, self.app.environ)
 
     def title(self) -> Line:
-        return [("title", msgs.LOGIN_FRAME_KEYS.text()), ("quiet", " · "), ("label", short(self.app.env_file))]
+        return [("title", msgs.LOGIN_FRAME_KEYS.text()), ("quiet", " · "), ("label", settings_file.shown(self.app.env_file))]
 
     def body(self, room: int, height: int) -> Body:
         rows = self.rows()
@@ -193,10 +190,10 @@ class KeysView(View):
                           ("", "  "), ("label", pad(row.use, use_w)), ("", "  "),
                           ("money" if row.source == "environment" else "quiet", pad(source, source_w)), ("", "  "),
                           ("plain", mask(row.value) if row.value else "")])
-            clicks[index] = lambda _x, index=index: self._click(index)
+            clicks[index] = self.click(index)
         lines.append([])
         lines.append([("label", msgs.LOGIN_ADD_KEY.text())])
-        clicks[len(rows) + 1] = lambda _x: self._click(len(rows))
+        clicks[len(rows) + 1] = self.click(len(rows))
         at = self.cursor if self.cursor < len(rows) else len(rows) + 1
         title, foot = self._describe(rows, room)
         return Body(lines=lines, cursor=at, clicks=clicks, foot=foot, foot_title=title)
@@ -208,7 +205,7 @@ class KeysView(View):
         text = _key_setting_help(row.name) or (msgs.LOGIN_KEY_USED_BY.text(use=row.use) if row.use
                                                   else msgs.LOGIN_KEY_EXTRA_HELP.text())
         extra: list[Line] = []
-        where = {"file": msgs.LOGIN_KEY_WHERE_FILE.text(path=short(self.app.env_file)),
+        where = {"file": msgs.LOGIN_KEY_WHERE_FILE.text(path=settings_file.shown(self.app.env_file)),
                  "environment": msgs.LOGIN_KEY_WHERE_ENV.text(),
                  "missing": msgs.LOGIN_KEY_WHERE_MISSING.text()}[row.source]
         extra += [[("quiet", line)] for line in wrap(where, room)]
@@ -217,23 +214,14 @@ class KeysView(View):
         extra += [[("quiet", line)] for line in wrap(msgs.LOGIN_KEY_RESTART.text(), room)]
         return [("value", row.name)], described(text, room, extra)
 
-    def _click(self, index: int) -> None:
-        if index == self.cursor:
-            self.key("enter")
-        else:
-            self.cursor = index
-
     def hints(self) -> str:
         return msgs.LOGIN_HINT_KEYS.text()
 
     def key(self, key: str, data: str = "") -> bool:
         rows = self.rows()
-        step = page_keys(key)
+        step = page_keys(key, letters=True)
         if step is not None:
             self.cursor = Cursor.step(self.cursor, step, len(rows) + 1)
-            return True
-        if key in ("j", "k"):
-            self.cursor = Cursor.step(self.cursor, 1 if key == "j" else -1, len(rows) + 1)
             return True
         if key == "enter":
             if self.cursor < len(rows):
@@ -346,15 +334,11 @@ def role_cell(row: RoleRow) -> Line:
 class RolesView(View):
     """Each role's model and effort; DEFAULT first, as js's main model."""
 
-    def __init__(self, app: LoginScreen) -> None:
-        super().__init__(app)
-        self.cursor = 0
-
     def rows(self) -> list[RoleRow]:
         return role_rows(self.app.collected.settings)
 
     def title(self) -> Line:
-        return [("title", msgs.LOGIN_FRAME_ROLES.text()), ("quiet", " · "), ("label", short(self.app.settings_file))]
+        return [("title", msgs.LOGIN_FRAME_ROLES.text()), ("quiet", " · "), ("label", settings_file.shown(self.app.settings_file))]
 
     def body(self, room: int, height: int) -> Body:
         rows = self.rows()
@@ -374,10 +358,10 @@ class RolesView(View):
             lines.append([(dot[0], dot[1] + " "), ("title" if row.name == model_roles.DEFAULT else "label",
                                                    pad(row.name.upper(), name_w)), ("", "  "), *cell, ("", "  "),
                           ("quiet", use)])
-            clicks[index] = lambda _x, index=index: self._click(index)
+            clicks[index] = self.click(index)
         lines.append([])
         lines.append([("label", msgs.LOGIN_NEW_ROLE.text())])
-        clicks[len(rows) + 1] = lambda _x: self._click(len(rows))
+        clicks[len(rows) + 1] = self.click(len(rows))
         at = self.cursor if self.cursor < len(rows) else len(rows) + 1
         title, foot = self._describe(rows, room)
         return Body(lines=lines, cursor=at, head=head, clicks=clicks, foot=foot, foot_title=title)
@@ -403,27 +387,18 @@ class RolesView(View):
             for key in ("MODEL", "EFFORT"):
                 source = self.app.collected.sources.get(key)
                 if source is not None and source != self.app.settings_file:
-                    extra.append([("money", cut(msgs.LOGIN_ROLE_DEFAULT_FROM.text(setting=key, path=short(source)),
+                    extra.append([("money", cut(msgs.LOGIN_ROLE_DEFAULT_FROM.text(setting=key, path=settings_file.shown(source)),
                                                 room))])
         return [("value", row.name.upper())], described(text, room, extra)
-
-    def _click(self, index: int) -> None:
-        if index == self.cursor:
-            self.key("enter")
-        else:
-            self.cursor = index
 
     def hints(self) -> str:
         return msgs.LOGIN_HINT_ROLES.text()
 
     def key(self, key: str, data: str = "") -> bool:
         rows = self.rows()
-        step = page_keys(key)
+        step = page_keys(key, letters=True)
         if step is not None:
             self.cursor = Cursor.step(self.cursor, step, len(rows) + 1)
-            return True
-        if key in ("j", "k"):
-            self.cursor = Cursor.step(self.cursor, 1 if key == "j" else -1, len(rows) + 1)
             return True
         if key == "enter":
             if self.cursor < len(rows):
@@ -591,10 +566,6 @@ class LoginScreen:
         self.saved = logins.load_logins()
         self.cache = logins.load_model_cache()
         self.file_values = _read_env(self.env_file)
-
-    @staticmethod
-    def short(path: Path | str) -> str:
-        return short(path)
 
     # -- views ----------------------------------------------------------------------
 
