@@ -865,7 +865,7 @@ async def run_child(
                     if not notes and not board.wake_due(seat) and parent.waited_on():
                         async with parent.lend_slot():
                             while parent.waited_on() and not parent.unread() and not board.wake_due(seat):
-                                await asyncio.sleep(swarm.POLL_S)
+                                await swarm.next_look()
                         continue
                     sent = parent.take_inbox(last=not notes)
                     if sent is None and not notes:

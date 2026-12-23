@@ -3161,8 +3161,6 @@ SWARM_POSTED = Message("posted #{id}", banner=False)
 
 SWARM_ROSTER_YOU = '(you)'
 
-SWARM_ROSTER_SILENT = 'no answer at rollcall since {value}'
-
 SWARM_ROSTER_ASLEEP = Message('asleep', banner=False)
 
 SWARM_ROSTER_WORKING = Message('working', banner=False)

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **An agent is on a swarm's bus while it runs, and no longer.** `who`, `js.swarm members`, `quiet` and `*` leave out an agent that ended or was killed, and a name that was only written to; such an agent showed as working, or as `no answer at rollcall`, and kept `quiet` from ever coming true. A recruit no longer starts with its recruiter's seat file, which told it that it was its recruiter, and an alarm that comes due while messages are held is part of their wake. `js.swarm send`, `members`, `quiet`, `cells` and `post` start without loading all of js.
+
 - **`undo`, the wiki tools, `tavily_search` and `exa_search` are gone**, with the `wiki` command, `UNDO_SNAPSHOT_BYTES_MAX`, `TAVILY_API_KEY` and `EXA_API_KEY`. js no longer copies a file before it changes or removes it, so what `remove` deletes is gone. An agent that still lists one of these tools runs without it and says so in one line.
 
 - **`read` shows a PDF when `TOOL_RESULT_MAX` is 0 (no cap).** It said the PDF had no text.

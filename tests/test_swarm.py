@@ -56,29 +56,54 @@ def test_a_message_waits_for_an_agent_that_has_not_joined_yet(tmp_path):
     assert [m.body for m in room.join("late").drain()] == ["opener"]
 
 
-def test_a_rollcall_is_answered_by_the_process_and_touches_no_inbox_or_log(tmp_path, monkeypatch):
-    monkeypatch.setattr(swarm, "PULSE_S", 0.01)
+def test_an_agent_answers_every_rollcall_while_it_is_there_and_none_once_it_retired(tmp_path):
     agent = swarm.Agent(tmp_path / "bus" / "a")
-    answers = agent.room.rollcall(wait=5)
-    assert answers["a"]["pid"] == os.getpid() and answers["a"]["state"] == "working"
-    assert not agent.inbox.pending() and not agent.room.log.exists()
-
-
-def test_a_member_with_no_process_is_silent_at_rollcall_and_who_says_so(tmp_path, monkeypatch):
-    monkeypatch.setattr(swarm, "PULSE_S", 0.01)
-    monkeypatch.setattr(swarm, "ROLLCALL_WAIT_S", 0.0)
-    here = swarm.Agent(tmp_path / "bus" / "here")
-    here.room.join("gone")
-    assert here.room.rollcall(wait=0.5)["gone"] is None
-    lines = dict(line.split(" ", 1) for line in swarm.roster(here.room).splitlines())
-    assert "no answer" in lines["gone"] and "no answer" not in lines["here"]
-
-
-def test_a_retired_agent_is_not_called_at_rollcall(tmp_path, monkeypatch):
-    monkeypatch.setattr(swarm, "PULSE_S", 0.01)
-    agent = swarm.Agent(tmp_path / "bus" / "a")
+    room = agent.room
+    # Two at once, as two programs that look at one bus call them.
+    first, second = room.ping(), room.ping()
+    for stamp in (second, first):
+        answer = room.answered("a", stamp)
+        assert (answer["ping"], answer["pid"], answer["state"]) == (stamp, os.getpid(), "working")
+    assert not agent.inbox.pending() and not room.log.exists()
     agent.retire("done")
-    assert agent.room.rollcall(wait=0.1) == {}
+    assert room.answered("a", first) is None
+
+
+def test_a_message_to_a_name_with_no_agent_makes_no_member(tmp_path):
+    agent = swarm.Agent(tmp_path / "bus" / "a")
+    (tmp_path / "bus" / "a" / "asleep").touch()
+    agent.room.send("steer", "typo", "hello")
+    assert agent.room.members() == ["a"] and swarm.roster(agent.room) == "a asleep"
+    assert agent.room.quiet() is True
+
+
+_KILLED = """
+import os, sys
+from js import swarm
+agent = swarm.Agent(sys.argv[1])
+(agent.room.root / agent.name / "asleep").touch()
+print("up", flush=True)
+sys.stdin.read()
+"""
+
+
+def test_a_killed_agent_is_no_member_and_the_next_of_its_name_is_not_asleep(tmp_path):
+    import subprocess
+
+    room = swarm.Room(tmp_path / "bus")
+    child = subprocess.Popen([sys.executable, "-c", _KILLED, str(room.root / "a")], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE)
+    try:
+        assert child.stdout.readline() == b"up\n"
+        assert room.members() == ["a"] and room.quiet() is True
+        with pytest.raises(ValueError, match="already on the bus"):
+            swarm.Agent(room.root / "a")
+    finally:
+        child.kill()
+        child.communicate()
+    assert room.members() == [] and room.quiet() is False
+    again = swarm.Agent(room.root / "a")
+    assert room.asleep(again.name) is False
 
 
 def test_drain_hands_each_message_over_once_in_seq_order(tmp_path):
@@ -163,14 +188,13 @@ def test_inbox_messages_reach_the_model_at_the_tool_boundary(monkeypatch, tmp_pa
 # --------------------------------------------------------------------------
 
 def test_send_tool_posts_from_the_agent_on_the_context(tmp_path):
-    agent = swarm.Agent(tmp_path / "bus" / "a")
-    agent.room.join("b")
+    agent, other = swarm.Agent(tmp_path / "bus" / "a"), swarm.Agent(tmp_path / "bus" / "b")
     registry = bus_tools.with_bus_tools(ToolRegistry(tools=(), aliases={}))
     send, who = registry.resolve("send"), registry.resolve("who")
     on_bus = ToolContext(cwd=tmp_path, seat=agent)
 
     assert send.handler(to="b", text="hi b", context=on_bus) == "sent #1 to b"
-    assert [m.body for m in agent.room.join("b").drain()] == ["hi b"]
+    assert [m.body for m in other.inbox.drain()] == ["hi b"]
     roster = who.handler(context=on_bus).splitlines()
     assert [line.split()[0] for line in roster] == ["a", "b"] and "(you)" in roster[0]
     assert send.handler(to="b", text="x", context=ToolContext(cwd=tmp_path)).startswith("ERROR")
@@ -252,6 +276,16 @@ def test_wake_me_wakes_the_agent_with_a_tick_when_nothing_lands(tmp_path):
     assert agent.alarm is None
 
 
+def test_an_alarm_that_comes_due_while_messages_are_held_is_part_of_their_wake(tmp_path):
+    agent = swarm.Agent(tmp_path / "bus" / "a")
+    agent.room.set_hold(1.0)
+    agent.wake_me(0.4)
+    agent.room.send("b", "*", "one")
+    assert [m.kind for m in asyncio.run(agent.sleep_async())] == ["say", swarm.TICK]
+    # Nothing is left of it to wake the next sleep.
+    assert agent.alarm is None
+
+
 def test_quiet_means_every_member_asleep_with_an_empty_inbox(tmp_path):
     room = swarm.Room(tmp_path / "bus")
     assert room.quiet() is False  # nobody on the bus
@@ -273,14 +307,13 @@ def test_quiet_means_every_member_asleep_with_an_empty_inbox(tmp_path):
 
 
 def test_retire_posts_the_handoff_and_leaves_the_bus(tmp_path):
-    a = swarm.Agent(tmp_path / "bus" / "a")
-    a.room.join("b")
+    a, b = swarm.Agent(tmp_path / "bus" / "a"), swarm.Agent(tmp_path / "bus" / "b")
     retire = bus_tools.with_bus_tools(ToolRegistry(tools=(), aliases={})).resolve("retire")
     out = retire.handler(handoff="parser done; lexer left; branch feat/x", context=ToolContext(cwd=tmp_path, seat=a))
     assert not out.startswith("ERROR")
     assert a.stop_seen is True
     assert a.room.members() == ["b"]
-    assert [(m.kind, m.body) for m in a.room.join("b").drain()] == [(swarm.RETIRE, "parser done; lexer left; branch feat/x")]
+    assert [(m.kind, m.body) for m in b.inbox.drain()] == [(swarm.RETIRE, "parser done; lexer left; branch feat/x")]
 
 
 def test_a_posted_cell_tells_everyone_and_sits_open_on_the_board(tmp_path):
@@ -950,6 +983,38 @@ def test_a_second_agent_on_a_running_agents_session_fails_without_writing(tmp_pa
     assert len(turns) == 1
 
 
+@pytest.mark.parametrize("how", ["stopped", "error"])
+def test_an_agent_that_ended_is_off_the_bus_and_broadcasts_do_not_pile_up_for_it(tmp_path, monkeypatch, how):
+    _agent_dir(tmp_path, monkeypatch)
+    room = swarm.Room(tmp_path / "bus")
+    out = io.StringIO()
+    seen: dict[str, object] = {}
+
+    async def stream(**kwargs):
+        if "a-opener" in _user_texts(kwargs)[0]:
+            if how == "error":
+                raise RuntimeError("the model is gone")
+            room.send("steer", "a", "done", kind=swarm.STOP)
+        else:
+            while not any(e["type"] == "agent_end" for e in _events(out)):
+                await asyncio.sleep(0.05)
+            seen["roster"] = swarm.roster(room)
+            room.send("b", "*", "anyone?")
+            seen["waiting"] = swarm.Inbox(room, "a").pending()
+            room.send("steer", "b", "done", kind=swarm.STOP)
+        kwargs["on_text"]("ok")
+        return _text("ok")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    spec = _spec(tmp_path, [{"name": n, "agent": "voice", "opener": f"{n}-opener", "session": f"s-{n}",
+                             "cwd": str(tmp_path)} for n in ("a", "b")])
+
+    swarm_run.run(spec, out=out)
+
+    assert [e["reason"] for e in _events(out) if e["type"] == "agent_end"] == [how, "stopped"]
+    assert seen == {"roster": "b working", "waiting": False}
+
+
 def test_what_an_agent_writes_to_stderr_is_tagged_and_kept_in_its_own_file(tmp_path, monkeypatch, capsys):
     _agent_dir(tmp_path, monkeypatch)
     room = swarm.Room(tmp_path / "bus")
@@ -1030,6 +1095,32 @@ def test_two_runners_recruiting_one_name_at_once_start_one_agent(tmp_path, monke
 
     assert sorted(type(o).__name__ for o in outcomes) == ["NoneType", "ValueError"]
     assert added == ["twig"]
+
+
+def test_a_recruit_that_never_came_up_holds_neither_its_name_nor_a_place_under_the_cap(tmp_path, monkeypatch):
+    root = tmp_path / "bus"
+    # What a runner killed as it recruited leaves.
+    (root / "twig").mkdir(parents=True)
+    (root / "twig" / "spawned").write_text('{"by": "a"}')
+    added: list[swarm_run.AgentSpec] = []
+    monkeypatch.setattr(swarm_run.Runner, "add", lambda self, spec: added.append(spec))
+    monkeypatch.setenv("JS_SWARM_SPAWN_MAX", "1")
+    parent = swarm_run.AgentSpec.from_dict({"name": "a", "opener": "go", "seat_file": "/seats/a.md"})
+
+    async def recruit(name: str) -> None:
+        await asyncio.to_thread(swarm_run.Runner(root, [], None, io.StringIO()).recruiter(parent, agent), name, "hello")
+        await asyncio.sleep(0)
+
+    agent = swarm.Agent(root / "a")
+    asyncio.run(recruit("twig"))
+    [twig] = added
+    # Its seat file would tell the recruit that it is its parent.
+    assert (twig.name, twig.opener, twig.seat_file) == ("twig", "hello", "")
+    assert agent.room.members() == ["a", "twig"]
+    with pytest.raises(ValueError, match="already on the bus"):
+        asyncio.run(recruit("twig"))
+    with pytest.raises(ValueError, match="the cap is 1"):
+        asyncio.run(recruit("leaf"))
 
 
 def test_a_sharded_swarm_runs_under_the_one_cap_its_first_agent_has(tmp_path, monkeypatch):
@@ -1152,7 +1243,7 @@ def test_a_recruit_cannot_take_a_spec_agents_name_before_its_runner_starts_it(tm
 
     async def recruit() -> None:
         runner = swarm_run.Runner(root, [parent], None, io.StringIO())
-        await asyncio.to_thread(runner.recruiter(parent, swarm.Agent(root / "a0")), "a1", "hello")
+        await asyncio.to_thread(runner.recruiter(parent, swarm.Agent(root / "b")), "a1", "hello")
 
     def popen(_args, **_kwargs):
         # No runner has started yet: a0's runner recruits a1, the spec agent
