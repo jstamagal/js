@@ -393,3 +393,20 @@ def test_one_call_can_need_every_recovery_and_still_ends_in_its_reply(tmp_path, 
     assert turn.call().result.text == "whole"
     assert len(turn.calls) == len(failures) + 1
     assert turn.budget.fits == ["preflight"]
+
+
+def test_a_definition_a_compaction_summarized_away_is_sent_again(tmp_path, monkeypatch):
+    turn = _Turn(tmp_path, monkeypatch, [_done()])
+
+    async def compacting(*, phase, specs):
+        turn.messages[:] = [{"role": "user", "content": "summary"}]
+        turn.convo.rebuild()
+        return True
+
+    turn.budget.fit = compacting
+    turn.caller._registry = SimpleNamespace(
+        openai_specs=lambda: [],
+        definitions_note=lambda messages: "" if any("DEFINED" in m["content"] for m in messages) else "DEFINED")
+    turn.call()
+    assert [m.parts[0].text for m in turn.calls[0]["messages"]] == ["SYSTEM", "summary", "DEFINED"]
+    assert turn.kinds().count("tool_definitions_sent") == 2

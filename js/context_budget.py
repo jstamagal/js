@@ -242,15 +242,18 @@ class TokenState:
                 + estimate_tools_tokens(tools, chars_per_token=self.chars_per_token))
 
     def record_provider_usage(self, usage: Any, *, messages: list[dict], system: str = "",
-                              tools: list[dict] | None = None) -> None:
+                              tools: list[dict] | None = None) -> int:
         """Take the provider's count of the request that sent ``system``,
-        ``tools`` and ``messages`` up to its reply, the last of them."""
+        ``tools`` and ``messages`` up to its reply, the last of them. Returns
+        the tokens all of it holds: that count, or the estimate when the
+        provider gave none."""
         normalized = usage_from_provider(usage)
+        overhead = self._overhead(system, tools)
         if normalized.prompt_tokens <= 0:
             self._anchor = None
-            return
-        self._anchor = _UsageAnchor(usage=normalized, messages=list(messages),
-                                    overhead_tokens=self._overhead(system, tools))
+            return overhead + self.estimate(messages)
+        self._anchor = _UsageAnchor(usage=normalized, messages=list(messages), overhead_tokens=overhead)
+        return normalized.total_tokens
 
     @property
     def anchor(self) -> _UsageAnchor | None:

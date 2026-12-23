@@ -300,8 +300,7 @@ class ModelCaller:
         if self._on_first_specs is not None:
             on_first_specs, self._on_first_specs = self._on_first_specs, None
             on_first_specs(specs)
-        if phase is not None:
-            await self._budget.fit(phase=phase, specs=specs)
+        if phase is not None and await self._budget.fit(phase=phase, specs=specs):
             # A compaction in the fit can summarize a definition away.
             self._tell_definitions()
         return specs

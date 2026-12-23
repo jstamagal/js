@@ -378,8 +378,8 @@ async def _stream_async(
     loop = asyncio.get_running_loop()
     # Two clocks share one deadline. From the request being sent to the first
     # response body byte it is FIRST_BYTE_TIMEOUT (the prefill runs here);
-    # from that byte on, STREAM_IDLE_TIMEOUT, moved forward on every byte and
-    # every event. The SDK's own setup before the request (its first request
+    # from that byte on, STREAM_IDLE_TIMEOUT, moved forward on every byte (on
+    # every event where js sees no bytes). The SDK's own setup before the request (its first request
     # in a process imports the SDK) is on neither. For a provider whose
     # requests js does not see, the first clock starts at once and the first
     # event is the first byte.
@@ -412,10 +412,10 @@ async def _stream_async(
                                     on_request=sent, on_bytes=alive, connect_timeout=limits.connect,
                                     call=call) as stream:
                 async for event in stream:
-                    # A transport js sees marks the first byte itself; an
-                    # event before it (a stream start on the headers) is not one.
+                    # A transport js sees marks each byte itself; an event
+                    # before the first (a stream start on the headers) is not one.
                     output_event = isinstance(event, _OUTPUT_EVENTS)
-                    if first_byte or not sees_request or output_event:
+                    if not sees_request or (output_event and not first_byte):
                         alive()
                     if output_event and call is not None:
                         # For a transport that cannot report its handshake.

@@ -157,3 +157,13 @@ def test_each_distinct_text_is_counted_once_however_many_histories_are_estimated
     assert again == first
     assert len(counted) == contents
     assert contents >= 16 * 100
+
+
+def test_a_reply_leaves_the_context_at_the_providers_count_or_else_the_estimate():
+    state = context_budget.TokenState()
+    messages = [{"role": "user", "content": "one two"}, {"role": "assistant", "content": "three"}]
+    request = {"messages": messages, "system": "be brief", "tools": None}
+    for usage in (SimpleNamespace(input_tokens=700, output_tokens=30), None):
+        held = state.record_provider_usage(usage, **request)
+        assert (held, usage is not None) == state.current_context_tokens(**request)
+        assert held == (730 if usage else state.estimate(messages) + context_budget.estimate_system_tokens("be brief"))

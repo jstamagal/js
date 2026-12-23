@@ -358,18 +358,12 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
     convo.append(message_times.note_time(record))
     # Recorded in full now; a later ^C in this turn must not re-append it.
     sink.clear()
-    token_state.record_provider_usage(
+    context.context_tokens = token_state.record_provider_usage(
         None if reply.usage_stale else result.usage,
         messages=messages,
         system=system,
         tools=reply.specs,
     )
-    current_tokens, _used_provider = token_state.current_context_tokens(
-        system=system,
-        messages=messages,
-        tools=reply.specs,
-    )
-    context.context_tokens = current_tokens
     if text:
         payload = {"text": text, "finish_reason": result.finish_reason}
         if incomplete_reason:

@@ -71,10 +71,19 @@ def test_reasoning_then_answer_open_one_display_each_and_close_together():
     assert log == [
         ("think", 2), ("reason", "thinking"), ("answer_started",),
         ("open", False), ("text", "hel"),
-        ("answer_started",), ("text", "lo"),
+        ("text", "lo"),
         ("finish",), ("reason_finish", 7),
     ]
     assert sink.shown
+
+
+def test_an_answer_that_resumes_after_more_reasoning_closes_it_again():
+    log = []
+    sink = _sink(log)
+    for chunk, take in (("a", sink.reasoning), ("b", sink.text), ("c", sink.reasoning), ("d", sink.text)):
+        take(chunk)
+    assert log == [("think", 2), ("reason", "a"), ("answer_started",), ("open", False), ("text", "b"),
+                   ("reason", "c"), ("answer_started",), ("text", "d")]
 
 
 def test_suppressed_output_shows_nothing_but_still_streams_the_event():
