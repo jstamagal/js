@@ -4,7 +4,7 @@
 
 What would bring this plan back: `bench/swarm/repl_lag.py` showing lag again under a real load, with the time going to the agents' own work and not to something that can be skipped; or wanting a REPL that reloads while its workers run (S9).
 
-S0 to S3 are built: the lag benchmark, the split of a worker's run into `plan_child` and `run_child`, the child bootstrap and codecs, and the wire, hub and worker entry. Nothing uses the hub: every subagent runs in the REPL's process. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
+S0 to S2 are built: the lag benchmark, the split of a worker's run into `plan_child` and `run_child`, and the child bootstrap and codecs. S3, the wire, hub and worker entry, was built and never used, and is deleted: `git show 44e39c70:js/worker_hub.py` (and `worker_main.py`, `worker_wire.py`, with their tests) has it. Every subagent runs in the REPL's process. S4 to S9 are not built, and the names that only they mention (`SUBAGENT_PROCESS`, `RemoteParent`, `screen_ops.py`, ...) do not exist.
 
 Measured before S0, on 2026-12-19:
 - Importing `js.runtime`, `conversation`, `subagents`, `registry` and `run_assembly` takes 0.59 s and 73 MB max RSS.
@@ -48,7 +48,6 @@ A py-spy profile of the owner's REPL, with only 45 samples, so the shares are ro
 - `js/board.py` and `js/swarm.py`: seats, inboxes and the log are files, so `send`, `post` and `ask` already work across processes. `open_main` names the room with the pid. `swarm.Agent()` joins and starts a pulse thread, so a second `Agent` object for the same seat in another process is fine; swarm runners do exactly that.
 - `js/swarm_run.py`: swarm agents do run as processes, but up to 16 share one runner process (`AGENTS_PER_PROCESS`), events are JSON lines on stdout (`AgentEvents`), there is a control pipe, and the REPL never shows them. Reusable patterns: `Runner.run_agent`, turn cancel (`act`), `_end_runners`.
 - `js/repl_benchmark.py`: runs a child process for a window through `child_run.payload` and `rebuild`; `_stop` sends SIGINT to the group, then SIGKILL to the group and its descendants.
-- `js/worker_wire.py`, `js/worker_hub.py`, `js/worker_main.py`: S3, described below.
 - `js/usage.py`: `charge` adds to in-memory `_TOTALS` and appends a `usage` record to every session in the chain, including the parent's `session.jsonl`.
 - `js/jail.py`: the jail is per Python process, not an OS namespace. `enter` makes a new private /tmp for each pid, runs a bwrap self-test and registers an atexit cleanup; `adopt` takes the parent's over instead.
 
@@ -202,7 +201,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
   - New `tests/test_config_wire.py`: field-by-field equality, `compare=False` fields included, for a `from_env` config with a `/set` layer, a routed model with headers, `prompt_roots` and a devnull session.
   - `tests/test_jail.py::test_adopt_shares_private_tmp` (skip without bwrap): a file the parent jail writes to `/tmp` is visible to a shell run by a child process that adopted the jail; no self-test or cleanup runs in the child.
 
-**S3. Wire protocol, hub and worker entry skeleton (built).** Needs S2; parallel with S1.
+**S3. Wire protocol, hub and worker entry skeleton (built, then deleted unused; `44e39c70` is the last commit that has it).** Needs S2; parallel with S1.
 - Files: new `js/worker_wire.py` (framing, version, `Channel` with request ids, size cap); new `js/worker_hub.py` (`Hub`: unix server, spawn with injectable `argv`, token map, per-worker reader, cancel, TERM and KILL with descendants, log file, path fallback); new `js/worker_main.py` (payload → bootstrap → connect → mode dispatch); new `tests/fake_worker_entry.py` (patches `model_client.stream_model_async` from a script file named in the payload, then calls `worker_main.main`).
 - Tests:
   - `tests/test_worker_wire.py`: partial lines, oversized line refused, unknown type ignored.

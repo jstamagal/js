@@ -66,7 +66,7 @@ Read a large file (`--read-path`) for a load like real work: with small
 ones the drawing of results costs nothing. "later" leaves out the first
 seconds (`--launch`), when the subagents start.
 
-Baseline, subagents in-process (`c6af3cdb`, before `SUBAGENT_PROCESS`), on
+Baseline (`c6af3cdb`), on
 a Ryzen 9 9950X (32 threads), 200 keystrokes per row, two runs on a quiet
 machine (1-minute load under 2.2):
 
