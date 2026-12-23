@@ -88,7 +88,7 @@ def _snapshot_worktree(repo_dir: Path) -> Path | None:
 def run_commit(target: str | None,
                 model: str | None = None, debug: bool = False, debug_file: str | None = None,
                 session: str | None = None, save: bool = True,
-                reasoning: str | None = None, maxout: int | None = None,
+                reasoning: str | None = None,
                 extra_context: str | None = None,
                 sources: InvocationSources = InvocationSources()) -> int:
     target_dir = Path(target).expanduser() if target else Path.cwd()
@@ -150,7 +150,6 @@ def run_commit(target: str | None,
         save=save,
         resume_prefix=f"js --commit {target_dir}",
         reasoning=reasoning,
-        maxout=maxout,
         sources=sources,
         mode=run_assembly.COMMIT,
         tool_context=ToolContext(cwd=target_dir),

@@ -756,28 +756,28 @@ def test_cli_refresh_model_catalog_flag_exits_after_forced_refresh(monkeypatch):
     assert seen == ["forced"]
 
 
-def test_prompt_mode_reasoning_off_and_maxout_forward_explicit_overrides(monkeypatch, tmp_path, capsys):
+def test_prompt_mode_reasoning_and_max_out_flags_beat_the_agent_and_the_environment(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("JS_REASONING", "high")
-    prompts = tmp_path / "prompts"
-    prompts.mkdir()
-    (prompts / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
-    cfg = replace(_prompt_cfg(tmp_path, prompts, "knobs"), reasoning_effort="high", max_output_tokens=99)
+    monkeypatch.setenv("JS_OUTPUT_TOKENS_MAX", "98")
+    agent = tmp_path / ".js" / "etc" / "agents" / "knobs"
+    agent.mkdir(parents=True)
+    (agent / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
+    (agent / "agent.yaml").write_text("reasoning: high\nmax_tokens: 99\ntools: []\n", encoding="utf-8")
     seen: dict[str, object] = {}
 
     def completion_stub(**kwargs):
-        seen["reasoning_effort_present"] = "reasoning_effort" in kwargs
+        seen["reasoning_effort"] = kwargs["reasoning_effort"]
         seen["max_output_tokens"] = kwargs["max_output_tokens"]
         return reply(text="KNOBS_OK")
 
-    monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
 
-    actual = js(monkeypatch, "--reasoning", "off", "--max-out", "321", "-p", "hi")
+    actual = js(monkeypatch, "-a", "knobs", "--reasoning", "off", "--max-out", "321", "-p", "hi")
 
     assert actual == 0
     assert capsys.readouterr().out.splitlines()[0] == "KNOBS_OK"
-    assert seen == {"reasoning_effort_present": True, "max_output_tokens": 321}
+    assert seen == {"reasoning_effort": "off", "max_output_tokens": 321}
 
 
 def test_warn_missing_binaries_once_per_binary(monkeypatch, capsys):

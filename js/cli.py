@@ -290,8 +290,7 @@ def _commit(args: argparse.Namespace, setup: Setup) -> int:
 
     return commit_cli.run_commit(args.target, model=args.model, debug=args.debug, debug_file=args.debug_file,
                        session=args.session, save=not args.no_save,
-                       reasoning=args.reasoning, maxout=args.max_out,
-                       extra_context=extra_context, sources=setup.sources)
+                       reasoning=args.reasoning, extra_context=extra_context, sources=setup.sources)
 
 
 def _agent_bench(args: argparse.Namespace, setup: Setup) -> int | None:
@@ -918,7 +917,7 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
     result = prompt_run.run(prompt, model=args.model, debug=args.debug, debug_file=args.debug_file,
                             agent=args.agent, session=args.session, save=not args.no_save,
                             caller_key=args.session_key,
-                            reasoning=args.reasoning, maxout=args.max_out,
+                            reasoning=args.reasoning,
                             show_continue=not args.quiet,
                             sources=setup.sources,
                             files=files,

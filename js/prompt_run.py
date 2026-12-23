@@ -95,7 +95,6 @@ class PromptInputs:
     # The words the Continue line starts with in place of `js`.
     resume_prefix: str | None = None
     reasoning: str | None = None
-    maxout: int | None = None
     show_continue: bool = True
     sources: InvocationSources = InvocationSources()
     tool_context: ToolContext = field(default_factory=lambda: runtime.T.STOCK_CONTEXT)
@@ -199,8 +198,6 @@ class _Run:
         self.turn_kwargs = settled.turn_kwargs(
             call_stats=self.call_stats, event_hooks=self.state.events, steer=self._finished_tasks,
             trace_override=inputs.debug or bool(inputs.debug_file) or cfg.trace)
-        if inputs.maxout is not None:
-            self.turn_kwargs["max_output_override"] = inputs.maxout
         if inputs.events is not None:
             self.turn_kwargs["event_sink"] = inputs.events.runtime_event
             self.telemetry.sink = output.Fanout(output.sink_of(self.telemetry), headless.OutputEvents(inputs.events))
@@ -482,7 +479,7 @@ class _Run:
         ended = bool(answer) or self.control is not None
         error = None if ended else msgs.NO_ANSWER.words()
         row = {"name": "prompt", "prompt": inputs.prompt or "",
-               "max_tokens": cfg.max_output_tokens if inputs.maxout is None else inputs.maxout,
+               "max_tokens": cfg.max_output_tokens,
                "ok": ended, "error": error,
                **stats.summarize_calls(self.call_stats, wall_s=time.time() - self.started_at)}
         payload = {"agent": cfg.agent_id, "model": cfg.model, "provider": cfg.provider_id, "turns": [row]}

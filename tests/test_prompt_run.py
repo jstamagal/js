@@ -5,7 +5,9 @@ nothing or is interrupted."""
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -94,6 +96,25 @@ def test_a_quiet_or_unsaved_run_prints_no_continue_line(tmp_path, monkeypatch, c
     captured = capsys.readouterr()
     assert captured.out == "done\n"
     assert CONTINUE not in captured.err
+
+
+def test_a_run_whose_reader_has_gone_finishes_and_saves_its_chat(tmp_path, monkeypatch):
+    """`js -p | head -1`: the pipe closes before the answer is out."""
+    _agent(tmp_path, monkeypatch, {})
+    _model(monkeypatch, ["one\ntwo"])
+
+    class Gone(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr(sys, "stdout", Gone())
+    monkeypatch.setattr(sys, "stderr", Gone())
+    assert js(monkeypatch, "--session", "kept", "-p", "look") == 0
+
+    assert [m["content"] for m in load_messages(_session(tmp_path, "kept"))] == ["look", "one\ntwo"]
 
 
 def test_a_resumed_run_after_the_agent_prompt_changed_is_told_once(tmp_path, monkeypatch):
