@@ -394,7 +394,6 @@ AUTO_COMPACT_PAUSED = Message(
 AUTO_COMPACT_BREAKER = Message(
     "Auto-compaction paused after {failures} failed summaries in a row. /compact retries it.")
 SUMMARY_SPLIT = Message("Summary too large. Summarizing both halves, depth {depth}.")
-CLEARING_FLIGHT_FAILED = Message("Tool-result clearing not run: its flight log could not be opened: {error}")
 
 # --- Model and provider ------------------------------------------------------
 
@@ -1094,12 +1093,11 @@ OPT_CD = Message(
     "bound paths. Needs bwrap.")
 OPT_DEBUG = Message(
     "In prompt mode, stream the concise per-turn diagnostics and the answer live to the terminal: "
-    "run header, tool-call lines, per-call timing. The full request trace still goes only to the "
-    "chat's debug.log.")
+    "run header, tool-call lines, per-call timing.")
 OPT_DEBUG_FILE = Message(
     "Also write the full byte-honest request trace to PATH: unclipped system prompt, full tool-schema JSON "
     "with descriptions, the messages sent each call, and per-call timings. The clean final answer still "
-    "prints to stdout. REQUEST_LOG always writes the same trace to the chat's debug.log.")
+    "prints to stdout.")
 OPT_SESSION = Message(
     "Resume session NAME, looking in this directory's sessions first, then in all of them; "
     "start it when none is found. With no NAME, open the session picker.")
@@ -1474,7 +1472,6 @@ SUBAGENT_OUTCOME_OK = Message("ok", banner=False)
 SUBAGENT_OUTCOME_ERROR = Message("error", banner=False)
 SUBAGENT_OUTCOME_CANCELLED = Message("cancelled", banner=False)
 SUBAGENT_TOKENS = Message("  {prompt_tokens:,} tok in  {output_tokens:,} tok out", banner=False)
-FLIGHT_LOG_FAILED = Message("Compaction flight log not written; the compaction goes on without it: {error}")
 COMPACTION_FAILED = Message("Compaction failed: {error}")
 
 # --- The network channel -----------------------------------------------------
@@ -2243,8 +2240,7 @@ DIRECTIVE_TIMED_OUT = Message("{label}: timed out after {seconds}s")
 DIRECTIVE_EXITED = Message("{label}: exited {code}: {stderr}")
 DIRECTIVE_EXITED_SILENT = Message("{label}: exited {code}. No stderr")
 DIRECTIVE_EXITED_OUTPUT_USED = Message("{label}: exited {code}. Its output was used")
-FLIGHT_AUTOLOG_FAILED = Message("Compaction not noted in the chat's debug.log: {error}. Its flight log: {path}")
-FLIGHT_NOTICE = Message("Compaction {stage} {id}: operation={operation} {detail} Flight log: {path}")
+COMPACTION_NOTICE = Message("Compaction {stage} {id}: operation={operation} {detail}")
 
 # --- Settings verbs ----------------------------------------------------------
 
@@ -2751,7 +2747,7 @@ SUMMARY_RESPONSE_INCOMPLETE = Message("summary response incomplete: {value}", ba
 
 SUMMARY_RESPONSE_NO_TEXT = Message("summary response did not contain a completed text summary", banner=False)
 
-COMPACTION_FLIGHT_START = Message("model={compact_model} trigger={value} messages={original_len}", banner=False)
+COMPACTION_START = Message("model={compact_model} trigger={value} messages={original_len}", banner=False)
 
 STREAM_IDLE_NO_BYTES = "no response bytes for {seconds:g}s after the first (STREAM_IDLE_TIMEOUT)"
 FIRST_BYTE_NONE = "no response byte {seconds:g}s after the request was sent (FIRST_BYTE_TIMEOUT)"

@@ -197,7 +197,7 @@ def test_a_prompt_run_waits_for_its_observers_and_only_a_flag_is_a_turn(tmp_path
     chat = Conversation(cfg, "sys", context=ctx, messages=[])
     observer.observe(worker, ctx.task_owner, worker_chat, {})
     prepared = types.SimpleNamespace(cfg=cfg, inputs=types.SimpleNamespace(save=False))
-    prompt_run._background_turns(prepared, chat, None, None, False, {})
+    prompt_run._background_turns(prepared, chat, None, False, {})
     assert not observer.pending(ctx.task_owner)
     assert len(turns) == (1 if wakes else 0)
     if wakes:

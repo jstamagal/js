@@ -2,7 +2,7 @@
 
 ## From stream event to terminal
 
-`js/output.py` defines the single output shape, `OutputEvent(name, source, args, fields, text)`. Only `fields` is filled in practice: `source` is `""` and `args` is empty. The module docstring lists every event name and its fields. `sink_of(telemetry)` builds `Fanout(TranscriptSink, ConsoleSink)`: the transcript first, then the console.
+`js/output.py` defines the single output shape, `OutputEvent(name, source, args, fields, text)`. Only `fields` is filled in practice: `source` is `""` and `args` is empty. The module docstring lists every event name and its fields. `sink_of(telemetry)` gives the telemetry's own `sink`, else a `Fanout` holding one `ConsoleSink`.
 
 | What happens | Who emits it | Event |
 |---|---|---|
@@ -22,8 +22,6 @@
 - **`_on_tool_call` / `_on_tool_result`** go to `ToolTrace`.
 - **`_on_call_stats`** prints `CALL_STATS`. **`_on_run_line`** prints `RUN_LINE`.
 - The rest: notices, network and retry lines, `subagent_start` / `subagent_end`, kernel events (`kernel_display`), and `user_echo` (`display.user_line`).
-
-Console writes run inside `_muted_tee`, so the transcript's stdout tee does not record them a second time. `TranscriptSink` records the same events itself.
 
 ### The answer (`js/display.py`)
 
@@ -50,7 +48,7 @@ Console writes run inside `_muted_tee`, so the transcript's stdout tee does not 
   - With `TRACE` on, tool exchanges and stats go to stderr.
   - Reasoning goes to stderr through `StderrReasoning`.
   - At the end, `display.print_answer` prints the answer once. On a tty it renders through `TtyLive`, which redraws by moving the cursor up and erasing below.
-- **`-p -d`** (`_turns_on_the_terminal`): everything streams live to the terminal and is teed to the debug log.
+- **`-p -d`**: the user lines, the trace and the answer stream live to stdout, reasoning to stderr.
 - **Colour off a terminal.** `msgs.for_stream()` strips colour from anything that is not written to a colour terminal.
 
 ## Tool exchanges (`js/tool_display.py`)
@@ -137,7 +135,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 
 - **Colour:** the body is `COLOR_REASONING` (`reasoning_display.grey`).
 - **Formats:** `REASONING_HEADING`, `REASONING_COUNT`, and `FOLD_HINT_EXPAND` for the key hint.
-- **Not on screen** means not recorded either: reasoning is display-only and does not go into `screen.log`.
+- **In the chat:** `session.txt` has no reasoning at any level; `session.jsonl` keeps it on the assistant message.
 - **What arrives at all** is decided upstream: `ANTHROPIC_THINKING_DISPLAY` and `CLAUDE_PROXY_INCLUDE_REASONING`.
 
 ## Usage, stats and the status bar

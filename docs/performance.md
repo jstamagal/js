@@ -24,7 +24,7 @@ swarm work in `docs/swarm-performance.md`.
 
 One call of a tool through the dispatcher a turn uses (the handler, plus
 argument repair, the trace, the result cap, and drawing it for the console and
-the transcript log):
+for the plain-text screen log js wrote when this was measured):
 
 | call | handler before | handler after | whole call before | whole call after |
 |---|---|---|---|---|
@@ -45,12 +45,10 @@ records, each synced to disk.
 
 ## What repeated
 
-- **A tool result was drawn two or three times.** The console drew it at the
-  TOOLS_DISPLAY level, drew it again whole for the unfold key, and the
-  transcript log drew it a third time whole, syntax-highlighted, then stripped
-  the colour. Now the whole form of a long result is drawn only when it is unfolded,
-  the log's copy is rendered as plain text, and a folded `read` highlights
-  only the rows it shows. A block is printed in one call, not one a row.
+- **A tool result was drawn more than once.** The console drew it at the
+  TOOLS_DISPLAY level and drew it again whole for the unfold key.
+  Now the whole form of a long result is drawn only when it is unfolded,
+  and a folded `read` highlights only the rows it shows. A block is printed in one call, not one a row.
 - **Every captured command polled.** `capped_process` read its pipes
   non-blocking with a 10 ms sleep and waited for exit through `Popen.wait`'s
   backoff loop, so `true` took 11 ms and each running command woke 200 times
@@ -79,8 +77,7 @@ records, each synced to disk.
 - **Smaller ones.** The `skill` tool re-parsed every skill's YAML front matter
   on each call (now by file size and modification time). The lexer for a file
   name walked every pygments lexer on each result. Telemetry events were
-  JSON-encoded with no trace sink or debug log to write them to. The
-  transcript log wrote and flushed a line at a time.
+  JSON-encoded with nowhere to write them.
 
 ## Redraws while subagents stream
 

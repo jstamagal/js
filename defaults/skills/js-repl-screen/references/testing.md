@@ -6,7 +6,8 @@ There are three levels:
 2. **The real `screen.build_app`** fed raw bytes through `prompt_toolkit.input.create_pipe_input()`, for keys, paste and Ctrl-W. When rendering matters, add a `Vt100_Output` into a VT100 cell model.
 3. **A real `js` process in a pty** (`examples/drive_repl_pty.py`), for "does it look right on a real terminal".
 
-On every level, `screen.log` is the plain-text record of what was drawn.
+On every level, the chat's `session.txt` is the plain-text record of the conversation.
+What was drawn is in `capsys` (level 1) or the terminal bytes (levels 2 and 3).
 
 ## `tests/repl_driver.py`
 
@@ -16,7 +17,7 @@ It fakes **only the screen**:
 
 The model is **not** faked. Stub it yourself:
 - the whole turn: `runtime.run_turn_async` (`record_turns`, `turn_stub`);
-- or just the network call: `runtime.model_client.stream_model_async`. Then the real runtime, display, transcript and store all run.
+- or just the network call: `runtime.model_client.stream_model_async`. Then the real runtime, display and store all run.
 
 | Helper | What it does |
 |---|---|
@@ -67,8 +68,8 @@ def test_a_typed_line_gets_a_streamed_answer_on_screen(monkeypatch, tmp_path, ca
     assert ANSWER in capsys.readouterr().out
     [session] = (tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl")
     assert [m["role"] for m in load_messages(session)] == ["user", "assistant"]
-    log = (session.parent / "screen.log").read_text(encoding="utf-8")
-    assert "say hi" in log and ANSWER in log
+    text = (session.parent / "session.txt").read_text(encoding="utf-8")
+    assert "say hi" in text and ANSWER in text
 ```
 
 Ways to run it:
@@ -108,43 +109,26 @@ just test-cli                 # -p mode + REPL harness
 - starts a local HTTP server that replays `tests/fixtures/cpa_sonnet_stream.sse`;
 - runs `python -m js --home <tmp>/.js -m claude-sonnet-5-5` with `JS_PROVIDER=anthropic`, `JS_BASE_URL=<server>`, `JS_API_KEY=fixture`, `JS_MODEL_CATALOG_AUTO_REFRESH=off` on a pty of a given size;
 - waits for `Model:`, types each argument line, waits for the recorded answer, types `exit`;
-- prints the exit code and `screen.log`.
+- prints the exit code and the chat's `session.txt`, and saves the raw terminal bytes as `screen.raw` in the temporary home.
 
 ```bash
 uv run --extra test python defaults/skills/js-repl-screen/examples/drive_repl_pty.py
 uv run --extra test python defaults/skills/js-repl-screen/examples/drive_repl_pty.py --rows 30 --cols 100 "/set TOOLS_DISPLAY 2" hello
 ```
 
-It takes about 2-3 s and needs no network or credentials. The raw terminal bytes
-are in `drawn` inside the script, if you need to feed them to a terminal
-emulator such as `pyte` to check cell positions.
+It takes about 2-3 s and needs no network or credentials. To check cell
+positions, feed `screen.raw` to a terminal emulator such as `pyte`.
 
-## `screen.log`
+## What a chat keeps
 
-| Case | Path (`transcript.sync_transcript_sink`) |
-|---|---|
-| default | `~/.js/var/sessions/<project>/<chat>/screen.log` |
-| `TRANSCRIPT_LOG_DIR` set | `DIR/<chat>.log` |
-| no saved chat | `~/.js/var/log/transcript/<agent>/<agent>-<pid>.log` |
-| `TRANSCRIPT_LOG off` | none |
+js saves the conversation, not the screen. In
+`~/.js/var/sessions/<project>/<chat>/`:
 
-Who writes it:
-- `TranscriptLogSink` appends under a shared flock.
-- `TranscriptTee` tees every print.
-- `TranscriptSink` records the answer, whole tool calls (level 3, plain, each header mark turned into `> `), call stats and notices from the output events.
-- The user line is logged when its turn *starts*, so a queued line appears where the model saw it. Steered lines are logged as they go in.
+- `session.txt` is the readable form: one `#NNNN HH:MM speaker text` entry per
+  message, one line per tool call, no tool output.
+- `session.jsonl` is the record: what the model saw, tool results included, and
+  `event:` marks for failures and compaction attempts.
 
-Format: plain text, escapes stripped, each line with a `TRANSCRIPT_TIMESTAMP_FORMAT` (`[%H:%M] `) timestamp and `TRANSCRIPT_SPEAKER_FORMAT` (`<{speaker}> `) tags, using `TRANSCRIPT_USER_LABEL` / `TRANSCRIPT_ASSISTANT_LABEL`:
-
-```
-[11:56] Model:  claude-sonnet-5-5
-[11:56] *** Value of TOOLS_DISPLAY changed to: 2
-[11:56] <USER> hello
-[11:56] *** run  host=devbox  model=claude-sonnet-5-5  key=set  wire=anthropic ...
-[11:56] <APE> 1. **Body buffered because streaming was never enabled**
-```
-
-Reasoning is display-only and is not in it. The REPL attaches the sink in
-`repl._sync_telemetry_from_live_settings`, so a `/set TRANSCRIPT_LOG …` takes
-effect at once. When someone reports what they saw on screen, read the chat's
-`screen.log` first. `session.jsonl` beside it is what the model saw.
+js's notices, the banner, slash-command output and folds are in neither. When
+someone reports what they saw on screen, read `session.txt` first, then ask for
+a screenshot or reproduce it with the pty driver.

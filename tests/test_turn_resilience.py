@@ -58,7 +58,6 @@ def _run(cfg, messages, telemetry=None):
 
 class _Events:
     trace_sink = None
-    transcript_log = None
     reasoning_factory = None
     display_factory = None
 

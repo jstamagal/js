@@ -60,7 +60,7 @@ def _context(*, main: bool = True) -> ToolContext:
 
 
 def _rows(name: str, args: dict, result, level: int = 1, width: int = 120) -> list[str]:
-    shown = tool_display.render_exchange(name, args, result, level=level, plain=True, width=width)
+    shown = tool_display.render_exchange(name, args, result, level=level, width=width)
     return [row for row in SGR.sub("", shown).split("\n") if row.strip()]
 
 
