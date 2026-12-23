@@ -117,21 +117,17 @@ each window keeping its own text.
 What it was:
 
 - **Every write asked for a redraw of the whole screen**, whichever window
-  it went to. The writers (`_ScreenStdout`, `ScreenLive`,
-  `ScreenReasoningDisplay`, `ScreenExchange`) each called
-  `app.invalidate()`, so any hidden window streaming kept the screen at
+  it went to. Each writer called `app.invalidate()`, so any hidden window streaming kept the screen at
   `SCREEN_REDRAWS_MAX` frames a second. Now the window asks
   (`Windows._changed`): on screen it asks for a redraw, hidden it asks once,
   to show the activity mark.
 - **Each chunk rebuilt the scrollback's prompt_toolkit Document**: the
   whole text split into lines and joined again to trim it, then a new
   Document, whose cache lookup hashes the whole text. The scrollback is now
-  a list of blocks its own control reads row by row (see "Long chats"
-  below); its control has no redraw events of its own.
+  a list of blocks its own window reads row by row (see "Long chats"
+  below); the window has no redraw events of its own.
 - **Every frame re-parsed the colour escapes of every row it drew**, changed
-  or not; `ScrollbackControl` keeps each row's fragments by its text. It
-  also skips the search, selection and cursor highlighting an input
-  buffer has.
+  or not; now a row is laid out once, when it comes on screen.
 - **A hidden window's live answer block was rendered as Markdown ten times a
   second.** `Display` holds it back while its surface is not shown and
   draws it at the first interval that finds it shown; finished blocks are
@@ -147,10 +143,10 @@ What it was:
   on the event loop. Estimates are now kept for 65536 texts by hash and
   length, holding no reference to the text: 1 ms once warm.
 
-Left alone: a render of an unchanged screen still costs about 4 ms on a
-60x200 terminal, most of it prompt_toolkit copying every cell of the
-scrollback window into its screen (`copy_line`); prompt_toolkit has no way
-to keep a window's cells between frames. Keys and the throbber pay it.
+A render of an unchanged screen still cost about 4 ms on a 60x200
+terminal, most of it prompt_toolkit copying every cell of the scrollback
+window into its screen and comparing it with the last one; see "Frames"
+below for what took that away.
 
 ## Long chats
 
@@ -212,19 +208,16 @@ What it was:
 
 What it is now (`js/screen_scrollback.py`):
 
-- The scrollback is a list of blocks: runs of printed text (a run takes
-  appended text until it holds 64 rows), reasoning blocks, tool exchanges
-  and the live answer block. For each block it keeps the newlines in it and
+- The scrollback is a list of blocks: runs of printed text, answers,
+  reasoning blocks and tool exchanges. For each block it keeps the newlines in it and
   in all the blocks before it, so a row number finds its block by
   bisection. A change to a block redraws that block and re-indexes the
   blocks after it, which for streamed output is the last one or two.
 - Each foldable block keeps the forms it has been drawn in, folded and
   open, with what each was drawn from; a fold shows the kept form when it
   still stands. The rows unfolded blocks add to the cap are a running total.
-- `ScrollbackControl` is a prompt_toolkit control of its own: it hands its
-  window a row at a time, so a frame reads the rows it shows and no more,
-  and an unchanged scrollback gives the same content, whose row heights
-  prompt_toolkit has measured already.
+- `ScrollbackWindow` lays out the rows it shows and no more, and keeps them
+  while they are on screen (see "Frames" below).
 
 `tests/test_scrollback_scaling.py` pins it by counting, not timing: a frame
 reads the same rows of a scrollback of 20 rounds and of 2000; a streamed
