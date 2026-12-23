@@ -87,7 +87,7 @@ def _run_compact_route(monkeypatch, cfg, route):
 
 @pytest.mark.parametrize("route", ["manual", "offline"])
 def test_real_empty_compaction_publishes_skip_once(monkeypatch, tmp_path, capsys, route):
-    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights")})
+    cfg = config(tmp_path, {})
     details = []
     printing = cli.compaction.printing
 
@@ -112,7 +112,6 @@ def test_missing_compact_session_does_not_create_file_or_run_work(monkeypatch, t
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg: pytest.fail("loaded prompt for missing session"))
     monkeypatch.setattr(cli.compaction, "compact_now_sync", lambda *a, **k: pytest.fail("compacted missing session"))
-    monkeypatch.setattr(cli.compaction, "flight_log_dir", lambda cfg: pytest.fail("opened flight for missing session"))
 
     assert cli.main(["--compact", "never-existed"]) != 0
     captured = capsys.readouterr()

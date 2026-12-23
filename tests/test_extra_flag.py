@@ -52,7 +52,7 @@ def test_parse_extra_arg_coerces_registered_values():
     # Exact registered keys use registry coercion, including string/null semantics.
     assert setting_layers.parse_extra_arg("COMPACTION_CHARS_PER_TOKEN=4.5")[1] == 4.5
     assert setting_layers.parse_extra_arg("TRACE=off")[1] is False
-    assert setting_layers.parse_extra_arg("DEBUG_LOG=on")[1] is True
+    assert setting_layers.parse_extra_arg("TRACE=on")[1] is True
     assert setting_layers.parse_extra_arg("COMPACTION_HINT_COMMAND=null")[1] == "null"
     assert setting_layers.parse_extra_arg("MODEL=some-model")[1] == "some-model"
 

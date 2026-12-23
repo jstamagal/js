@@ -67,10 +67,10 @@ def no_chafa(monkeypatch):
     monkeypatch.setattr(media_preview.subprocess, "run", run)
 
 
-def _exchange(path, way, *, pictures=True, plain=False, width=60):
+def _exchange(path, way, *, pictures=True, width=60):
     return tool_display.render_exchange(
         "generate", {"operation": "t2i", "prompt": "owl"}, f"{path}\ncost $0.07", level=1, width=width,
-        settings={"GENERATE_PREVIEW": way, "GENERATE_PREVIEW_ROWS_MAX": 4}, pictures=pictures, plain=plain)
+        settings={"GENERATE_PREVIEW": way, "GENERATE_PREVIEW_ROWS_MAX": 4}, pictures=pictures)
 
 
 @pytest.mark.parametrize(("environ", "way"), [
@@ -128,12 +128,10 @@ def test_without_chafa_there_is_no_picture(picture, no_chafa, way):
     assert _exchange(picture, way) == _exchange(picture, way, pictures=False)
 
 
-def test_no_picture_when_off_off_screen_or_in_the_transcript(picture, sent, chafa):
+def test_no_picture_when_off_or_off_screen(picture, sent, chafa):
     plain_text = _exchange(picture, "kitty", pictures=False)
     assert _exchange(picture, "off") == plain_text
     assert media_preview.PLACEHOLDER not in plain_text and "\x1b[8;" not in plain_text
-    transcript = _exchange(picture, "kitty", plain=True)
-    assert "\x1b" not in transcript and media_preview.PLACEHOLDER not in transcript
     assert not sent and not chafa
 
 

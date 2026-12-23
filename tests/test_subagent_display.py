@@ -1,6 +1,6 @@
 """What window 1 shows while subagents work: a subagent's kernel cells land in
-its own window, or nowhere when it has none; the chat's screen.log is window
-1's and records each subagent line once; a subagent's line waits for a reply
+its own window, or nowhere when it has none; window 1 has each subagent line
+once; a subagent's line waits for a reply
 streaming in its window to end."""
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ from js import (
     screen_scrollback,
     settings,
     tool_errors,
-    transcript,
     turn_dispatch,
 )
 from js.config import from_env
@@ -78,7 +77,7 @@ def test_a_tool_call_draws_in_the_window_of_the_turn_that_made_it(monkeypatch):
         main_sb, child = screen_scrollback.Scrollback(), screen_scrollback.Scrollback()
         monkeypatch.setattr("sys.stderr", screen._ScreenStdout(loop, main_sb, None))
         with screen.writing(child):
-            await _run_cell(runtime.Telemetry(debug_log=None), ToolContext())
+            await _run_cell(runtime.Telemetry(), ToolContext())
         await _settle()
         return _text(main_sb), _text(child)
 
@@ -136,12 +135,9 @@ def test_a_subagents_kernel_cell_never_draws_in_window_1(monkeypatch, tmp_path, 
         assert CELL_CODE in seen["child"]
     else:
         assert seen["child"] is None
-    chat = seen["child_session"].parent.parent.parent
-    log = (chat / "screen.log").read_text(encoding="utf-8")
-    assert CELL_CODE not in log
     # The subagent's start and end lines, each once.
     handle = seen["child_session"].parent.name
-    assert len([line for line in log.splitlines() if handle in line]) == 2
+    assert len([line for line in seen["main"].splitlines() if handle in line]) == 2
 
 
 def _reply(markdown: bool, notice_at: int, chunks: list[str]) -> str:
@@ -151,7 +147,7 @@ def _reply(markdown: bool, notice_at: int, chunks: list[str]) -> str:
         loop = asyncio.get_running_loop()
         sb = screen_scrollback.Scrollback()
         out = screen._ScreenStdout(loop, sb, None)
-        telemetry = runtime.Telemetry(debug_log=None)
+        telemetry = runtime.Telemetry()
         telemetry.display_factory = lambda md: screen.reply_display(loop, sb, _App(), md, out.write, out.flush)
         sink = console.ConsoleSink(telemetry)
         stream = output.Key()
@@ -201,13 +197,7 @@ def test_the_tee_passes_the_screens_folds_on_so_a_kernel_cell_folds(monkeypatch)
         def isatty(self) -> bool:
             return True
 
-    logged: list[str] = []
-
-    class Log:
-        def emit(self, event):
-            logged.append(dict(event.fields)["text"])
-
-    monkeypatch.setattr("sys.stderr", transcript.TranscriptTee(Screen(), lambda: Log()))
+    monkeypatch.setattr("sys.stderr", Screen())
     # KERNEL_LINES_MAX is a display setting, read from the operator's store.
     settings.bind_screen_settings({"KERNEL_LINES_MAX": 2})
     context = ToolContext()
@@ -217,36 +207,3 @@ def test_the_tee_passes_the_screens_folds_on_so_a_kernel_cell_folds(monkeypatch)
 
     (folded, whole), = folds
     assert "19" in whole and "19" not in folded
-    assert logged == [whole]
-
-
-def test_writes_made_while_the_log_is_off_are_not_logged(tmp_path, monkeypatch):
-    sink = transcript.open_log_sink(transcript.TranscriptLogSink, [tmp_path / "screen.log"])
-    telemetry = runtime.Telemetry(debug_log=None, transcript_log=sink)
-    logging = {"on": True}
-    monkeypatch.setattr("sys.stdout", io.StringIO())
-
-    with transcript.transcript_stdio(telemetry, logged=lambda: logging["on"]):
-        print("in window 1")
-        logging["on"] = False
-        print("in a subagent's window")
-    sink.close()
-
-    log = (tmp_path / "screen.log").read_text(encoding="utf-8")
-    assert "in window 1" in log
-    assert "subagent's window" not in log
-
-
-def test_a_line_logged_inside_a_streaming_reply_gets_its_own_row(tmp_path):
-    sink = transcript.open_log_sink(transcript.TranscriptLogSink, [tmp_path / "screen.log"])
-
-    sink.write_assistant_chunk("The reply starts ")
-    sink.write_plain("*** a notice\n")
-    sink.write_assistant_chunk("and goes on.\n")
-    sink.end_assistant_stream()
-    sink.close()
-
-    rows = (tmp_path / "screen.log").read_text(encoding="utf-8").splitlines()
-    assert [row for row in rows if "notice" in row] == [row for row in rows if "notice" in row and "reply" not in row]
-    assert any("and goes on." in row for row in rows)
-    assert len(rows) == 3

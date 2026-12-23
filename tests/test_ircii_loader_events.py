@@ -35,14 +35,14 @@ def _type(monkeypatch, tmp_path, lines) -> tuple[ReplState, list]:
 def test_load_applies_slashless_script_lines(tmp_path, monkeypatch):
     script = tmp_path / "boot.irc"
     script.write_text(
-        "set TRANSCRIPT_LOG off\n"
+        "set SESSION_TEXT_AUTO_REFRESH off\n"
         "set EXTRA_PARAMS.organization ./wiki\n",
         encoding="utf-8",
     )
 
     _state, turn = _type(monkeypatch, tmp_path, ["/load boot.irc"])
 
-    assert settings.get_dotted(turn.settings, ("TRANSCRIPT_LOG",)) is False
+    assert settings.get_dotted(turn.settings, ("SESSION_TEXT_AUTO_REFRESH",)) is False
     assert settings.get_dotted(turn.settings, ("EXTRA_PARAMS", "organization")) == "./wiki"
 
 
@@ -132,7 +132,7 @@ def test_load_runs_every_command_in_the_table(tmp_path, monkeypatch):
         "model deepseek-chat\n"
         "alias ca compact auto $*\n"
         "ca off\n"
-        "on turn_start set TRANSCRIPT_LOG on\n",
+        "on turn_start set SESSION_TEXT_AUTO_REFRESH on\n",
         encoding="utf-8",
     )
 
@@ -142,7 +142,7 @@ def test_load_runs_every_command_in_the_table(tmp_path, monkeypatch):
     assert turn.cfg.model == "deepseek-chat"
     assert state.aliases == {"ca": "compact auto $*"}
     assert settings.get_dotted(turn.settings, ("COMPACTION_AUTO",)) is False
-    assert [hook.handler for hook in state.events.handlers_for("turn_start")] == ["set TRANSCRIPT_LOG on"]
+    assert [hook.handler for hook in state.events.handlers_for("turn_start")] == ["set SESSION_TEXT_AUTO_REFRESH on"]
 
 
 def test_on_registers_handlers_against_typed_event_names():
