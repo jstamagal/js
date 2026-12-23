@@ -164,7 +164,6 @@ class Config(_turn_settings.ConfigSettings):
     provider_base_url: str | None = None # explicit provider base URL
     provider_api_key: str | None = None   # explicit provider API key
     reasoning_effort: str | None = None   # deepseek/o1 thinking: low|medium|high|minimal (None = provider default)
-    debug_log: Path | None = None
     history_file: Path = field(default_factory=lambda: _paths.prompt_history_file())
     # Where this run's chats are filed and its session names looked up first:
     # the project's directory, a swarm run's, or a parent chat's agents/.
@@ -245,15 +244,6 @@ def chat_kind_for(mode: str | None) -> str:
     """The kind a new chat started in ``mode`` is named for; `prompt` when
     the mode is not known."""
     return _MODE_KINDS.get(mode or "", "prompt")
-
-
-def events_log(session_file: Path, agent_id: str) -> Path:
-    """Where DEBUG_LOG records every internal event: the chat's
-    `events.jsonl`, or for a run that saves no chat
-    `var/log/<agent>/events.jsonl`."""
-    if Path(session_file) == Path(os.devnull):
-        return _paths.logs_root() / _paths.agent_slug(agent_id) / _paths.EVENTS_LOG
-    return _session_store.chat_of(Path(session_file)) / _paths.EVENTS_LOG
 
 
 def _reserve_session(agent_dir: Path, sessions_dir: Path, kind: str) -> Path:
@@ -640,8 +630,6 @@ def from_env(
 
     reasoning_effort = _settings.get_dotted(js_root_settings, ("EFFORT",))
 
-    runtime_debug = bool(_settings.knob(js_root_settings, "DEBUG_LOG"))
-
     options = current()
     mcp = None if options.skips_mcp else mcp_config.resolve(js_root_settings)
 
@@ -669,8 +657,6 @@ def from_env(
         session_file = _reserve_session(state_dir, sessions_dir, chat_kind)
     else:
         session_file = Path(os.devnull)
-    log_session = session_file if save_session else Path(os.devnull)
-    debug = events_log(log_session, agent_id) if runtime_debug else None
 
     instruction_files = (() if options.skips_agents_md else instruction_files_for(
         project_dir,
@@ -690,7 +676,6 @@ def from_env(
         provider_api_key=provider_api_key,
         provider_headers=provider_headers,
         reasoning_effort=_norm_effort(reasoning_effort),
-        debug_log=debug,
         jsrc_warnings=tuple(jsrc_warnings),
         sessions_dir=sessions_dir,
         session_file=session_file,

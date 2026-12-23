@@ -110,7 +110,7 @@ def _cfg(tmp_path):
         agent_id="a", agent_dir=base, model="offline-test-model", provider_id=None,
         provider_base_url=None, provider_api_key=None, reasoning_effort=None, max_output_tokens=None,
         max_bash_output_bytes=65536, max_tool_result_bytes=65536,
-        fetch_timeout_s=5, debug_log=None, trace=False, history_file=base / ".history",
+        fetch_timeout_s=5, trace=False, history_file=base / ".history",
         sessions_dir=base, session_file=base / "auto" / "session.jsonl", prompts_dir=tmp_path / "p" / "a",
     )
 
@@ -149,7 +149,7 @@ def test_inbox_messages_reach_the_model_at_the_tool_boundary(monkeypatch, tmp_pa
     registry = ToolRegistry(tools=(Tool("probe", "Probe.", probe, {}),), aliases={})
     messages = [{"role": "user", "content": "go"}]
 
-    one_turn(_cfg(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+    one_turn(_cfg(tmp_path), "SYS", messages, runtime.Telemetry(),
                      tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
                      steer=agent.steer)
 

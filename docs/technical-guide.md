@@ -88,7 +88,7 @@ persists each completed turn.
 | `js/stream_transport.py` | the request's HTTP layer: response ownership, the network channel (`NetCall`), the first-byte wait |
 | `js/network_display.py` | the network channel's notices and failures, and its installed sink (`NetSink`, `install_sink`) |
 | `js/owning_loop.py` | a coroutine run to its end on a loop of its own (`run_owning_loop`), for sync callers |
-| `js/debug_trace.py` | the request-trace autolog (`DebugTraceSink`), its path, the request trace (`emit_request_trace`) and the stdout tee `-d` writes through |
+| `js/debug_trace.py` | `--debug-file`: the open file (`DebugTraceSink`), the request trace written to it (`emit_request_trace`), and its copy of the concise trace on stderr (`StderrTee`) |
 | `js/runtime.py` | the turn loop (`run_turn_async`), recording replies and tool results |
 | `js/turn_dispatch.py` | a turn's tool batch run: reads beside reads, writes alone, fan-out on the loop, cancellation (`dispatch_batch`) |
 | `js/tool_calls.py` | the tool calls a model made, made fit to run and to record: aliases, argument repair (`tool_args.repair_jsonish`), the assistant message |
@@ -100,11 +100,10 @@ persists each completed turn.
 | `js/turn_stream.py` | a turn's events (`TurnEvents`) and its streamed reply as output events (`StreamSink`) |
 | `js/output.py` | output events (`OutputEvent`), the `Sink` a turn emits them to (`Telemetry.sink`), the list of the loop's events and their fields |
 | `js/display.py` | answer text on its way to the terminal: the speakers' marks, Markdown rendering (`render_markdown`), the answer stream (`Display`), the colours (`Theme`) |
-| `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`, `render_fold`), and as the transcript records it (`for_transcript`) |
+| `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`, `render_fold`) |
 | `js/resume_view.py` | a resumed session's last exchanges, in the order a turn drew them (`resume_parts`) |
 | `js/text_layout.py` | text in terminal columns: `cells`, `cut_points`, wrapping, the terminal's width |
 | `js/control_sequences.py` | model and tool text kept from acting as terminal control sequences (`StreamCleaner`, `clean`) |
-| `js/transcript.py` | the transcript log (`TranscriptLogSink`), its stdout tee, and its record of output events (`TranscriptSink`) |
 | `js/turn_surface.py` | the session file's record of the lazy tool surface, restored per agent in any directory |
 | `js/turn_budget.py` | the turn's SDK conversation (`TurnConvo`) and the context budget it is held to (`TurnBudget`) |
 | `js/turn_call.py` | one model call with its retries, overflow recovery, escalated resend and signed-reasoning resend (`ModelCaller`) |
@@ -118,7 +117,7 @@ persists each completed turn.
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
 | `js/microcompact.py` | old tool results cleared in place, for overflow recovery (`recover_overflow`) or a turn's budget (`clear_for_budget`) |
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
-| `js/compaction_flight.py` | the flight record of every compaction attempt (`flight_log_dir`, `printing`) |
+| `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`printing`) and its record in the chat's `session.jsonl` |
 | `js/usage.py` | per-session token and cost totals, the `usage` records, the meter a turn charges its calls to |
 | `js/run_cap.py` | `--cap`: the run's time and token budget, what each call spends of it, the stop it takes at zero, exit 124 |
 | `js/session_summary.py` | the run's summary from the chat's records, subagents' included: the box `/stats` and the REPL's exit print, the `-:-` lines of `js -p -d` |
@@ -485,11 +484,7 @@ The loop writes nothing to the screen itself. Every visible thing it produces
 (tool calls and results, the run line, call stats, the answer and the
 reasoning, notices) is an `OutputEvent` with structured fields, sent to
 `Telemetry.sink`; `js/output.py` lists the events. Without a sink of its own a
-telemetry uses js's: the transcript record (`transcript.TranscriptSink`), which
-writes each tool call whole and the answer to the transcript log, then the
-console (`js/console.py`), which draws them as js always has. The run line,
-call stats and notices are recorded from events while transcript stdio capture
-is active; command output continues through its tee on stdout and stderr.
+telemetry uses js's console (`js/console.py`).
 A program that sets `Telemetry(None, sink=...)` gets the events and js
 prints nothing. Beside the text the model gets, read, patch, write, remove and
 shell hand the screen their result as fields with `toolkit.core.view` (path,
@@ -626,7 +621,7 @@ Unknown tool calls return an `ERROR` result naming available tools. A name a
 proxy cloaked (`promote_shell`, `mcp__exile_poem__fs_search_placeholder`) is
 repaired first: without its `mcp__<server>__` prefix, `_placeholder` suffix
 and, if need be, its first `<word>_`, it dispatches when it names exactly one
-published tool, and the flight log records `tool_name_repaired`.
+published tool, and the telemetry records `tool_name_repaired`.
 
 Tool errors are tracked per tool, as a count of the same error in a row
 (numbers, paths and quoted text do not make two errors different). When one
@@ -803,35 +798,32 @@ prints its reason and budget before summarizing; automatic compaction marks
 retain phase, context-token count, window and effective input limit.
 
 
-### Compaction flight records
+### Compaction records
 
-Every compaction js runs writes a unique attempt under the chat's
-`compactions/<YYYY-MM-DD-HH-MM-SS>.jsonl` (for a run that saves no chat,
-`var/log/<agent>/compactions/<agent>-<pid>-<attempt>.jsonl`). `COMPACTION_LOG_DIR`
-changes that directory. The directory is the `log_dir` argument of
-`compact_now`, `recover_overflow` and `clear_for_budget`; js's callers pass
-`compaction.flight_log_dir(cfg)`, and None writes no record. Records contain caller stack/PIDs, active model and
-settings (secret settings and credential fields always masked), exact system/messages before and after,
-content hashes, retention decision, summary input/output and provider trace,
-plus success, skip, failure or cancellation. Runtime-triggered records also
-include the tool schemas, request budget and usage anchor. Files are created
-with mode 0600; records are flushed and fsynced before summarization starts.
+Every compaction attempt js runs in a saved chat adds one mark to the chat's
+`session.jsonl` when it ends: `event:{"kind":"compaction",...}`
+(`compaction_attempt.attempt`, written by `memory.append_event`). It holds the
+attempt's `id`, `operation` (`summary` or `tool-result-clearing`), model,
+trigger, `stage` (`success`, `skipped`, `failure` or `cancelled`), a `detail`
+line (the error, when it failed) and `elapsed_s`. A summary's mark also holds
+what was kept (`keep_from`, `tail_tokens` and the size estimates), the hint
+command's `guidance`, and the summarizer's `reply` with its finish reason, so a
+reply that was refused can still be read. Replay skips the mark, and credentials in
+URLs are masked. An automatic check that finds nothing to compact leaves none.
 
-Terminal START and outcome notices include attempt ID and file path. They
+START and outcome notices carry the attempt ID. They
 reach the caller's `emit` as `compaction_notice` events; `compaction.printing()`
 is the `emit` js passes, which prints them as `*** Compaction ...` lines on
-stderr and hands every other event on. Session
-compaction marks carry that same ID. Budget telemetry also goes to the existing
-request autolog as `FLIGHT` JSON records even when optional runtime debug is off.
+stderr and hands every other event on. The `compaction:` mark of a summary that
+replaced the history carries that same ID as `trigger.attempt_id`.
 `/set CONTEXT_SIZE N` immediately displays the effective next-request
 window, and between-turn compaction reads the same live settings.
 
-Overflow recovery also records `operation=tool-result-clearing` attempts before
-replacing old tool-result bodies. START/outcome notices go to stderr even when
-answer stdout is redirected. Flight data includes the provider rejection,
-retry round, retained-result count, changed message indexes and tool-call IDs,
-character savings, and complete before/after context. No eligible results is
-recorded as SKIPPED; any following summarization has its own attempt ID.
+Overflow recovery and the turn's budget record `tool-result-clearing` attempts
+too. After an overflow the trigger holds the provider's rejection and the retry
+round, and the detail says how many results were cleared and how many characters
+that saved. No eligible results is recorded as `skipped`; any following
+summarization has its own attempt ID.
 
 ### Compaction commit and replay
 

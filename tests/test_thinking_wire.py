@@ -416,8 +416,6 @@ def claude(monkeypatch, tmp_path):
             "VISION=off",
             "CONTEXT_SIZE=200000",
             "OUTPUT_TOKENS_MAX=32000",
-            "REQUEST_LOG=off",
-            "TRANSCRIPT_LOG=off",
         )),
     )
     prompts = tmp_path / ".js" / "etc" / "agents" / "thinking"
@@ -597,7 +595,7 @@ def test_a_keep_tail_compaction_drops_the_signed_thinking_it_keeps(monkeypatch, 
 
     from js import compaction
 
-    cfg = config(tmp_path, {"COMPACTION_LOG_DIR": str(tmp_path / "flights"), "COMPACTION_KEEP_RECENT_TOKENS": 1})
+    cfg = config(tmp_path, {"COMPACTION_KEEP_RECENT_TOKENS": 1})
 
     async def summarize(*_a, **_kw):
         return "summary"

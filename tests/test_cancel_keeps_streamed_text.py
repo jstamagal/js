@@ -20,7 +20,7 @@ def _cancel_midstream(tmp_path, monkeypatch, stream):
         task = asyncio.get_running_loop().create_task(
             runtime.run_turn_async(
                 _cfg(tmp_path), "SYS", messages,
-                runtime.Telemetry(debug_log=None),
+                runtime.Telemetry(),
                 suppress_output=True, event_hooks=_Recorder(),
             )
         )

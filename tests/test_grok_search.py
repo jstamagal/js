@@ -120,7 +120,7 @@ def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypa
     async def drive() -> float:
         task = asyncio.create_task(turn_dispatch.dispatch_batch(
             [tool_calls.PendingToolCall("1", "grok_search", [json.dumps({"question": "anything"})])],
-            runtime.Telemetry(debug_log=None), 0, False, tool_errors.ToolErrorTracker(),
+            runtime.Telemetry(), 0, False, tool_errors.ToolErrorTracker(),
             _registry_from_tools(web_search.tools()), context, asyncio.get_running_loop(), progress,
         ))
         assert await asyncio.to_thread(asked.wait, 10), "grok_search never reached the server"

@@ -6,12 +6,11 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
 from types import SimpleNamespace
 
 import ai
 import pytest
-from turn_driver import config, one_turn, reply
+from turn_driver import config, one_turn, reply, watched_telemetry
 
 from js import debug_trace, history_record, model_client as MC, result_caps, runtime, turn_call
 from js.model_client import ModelStreamResult
@@ -75,7 +74,7 @@ def test_turn_end_cancelled_emitted_on_cancel(tmp_path, monkeypatch):
         task = asyncio.get_running_loop().create_task(
             runtime.run_turn_async(
                 cfg, "SYS", [{"role": "user", "content": "hi"}],
-                runtime.Telemetry(debug_log=None),
+                runtime.Telemetry(),
                 tool_registry=registry, tool_context=ctx,
                 suppress_output=True, event_hooks=rec,
             )
@@ -107,7 +106,7 @@ def test_turn_end_error_emitted_on_unexpected_exception(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="unexpected fixture bug"):
         asyncio.run(runtime.run_turn_async(
             cfg, "SYS", [{"role": "user", "content": "hi"}],
-            runtime.Telemetry(debug_log=None),
+            runtime.Telemetry(),
             tool_registry=build_default_registry(prompts_root=None),
             tool_context=ToolContext(cwd=tmp_path),
             suppress_output=True, event_hooks=rec,
@@ -135,7 +134,7 @@ def test_exception_after_turn_end_adds_no_second_end(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         asyncio.run(runtime.run_turn_async(
             _cfg(tmp_path), "SYS", [{"role": "user", "content": "hi"}],
-            runtime.Telemetry(debug_log=None),
+            runtime.Telemetry(),
             tool_registry=build_default_registry(prompts_root=None),
             tool_context=ToolContext(cwd=tmp_path),
             suppress_output=True, event_hooks=rec,
@@ -167,7 +166,7 @@ def test_partial_text_closed_before_retry(tmp_path, monkeypatch, capsys):
 
     one_turn(
         cfg, "SYS", [{"role": "user", "content": "hi"}],
-        runtime.Telemetry(debug_log=None),
+        runtime.Telemetry(),
         tool_registry=registry, tool_context=ctx, suppress_output=False,
     )
 
@@ -249,14 +248,13 @@ def test_incomplete_provider_metadata_reaches_history_events_and_finish(tmp_path
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stub)
     cfg = _cfg(tmp_path)
     messages = [{"role": "user", "content": "hi"}]
-    telemetry_log = tmp_path / "telemetry-incomplete.jsonl"
+    telemetry, telemetry_events = watched_telemetry()
     one_turn(
-        cfg, "SYS", messages, runtime.Telemetry(debug_log=telemetry_log),
+        cfg, "SYS", messages, telemetry,
         tool_registry=build_default_registry(prompts_root=None), tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True, event_hooks=rec, call_stats=calls,
     )
 
-    telemetry_events = [json.loads(line) for line in telemetry_log.read_text(encoding="utf-8").splitlines()]
     assistant = messages[-1]
     assert assistant["role"] == "assistant"
     assert assistant["content"] == "partial"
@@ -289,14 +287,13 @@ def test_normal_stop_stays_normal_with_no_incomplete_metadata(tmp_path, monkeypa
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stub)
     cfg = _cfg(tmp_path)
     messages = [{"role": "user", "content": "hi"}]
-    telemetry_log = tmp_path / "telemetry-normal.jsonl"
+    telemetry, telemetry_events = watched_telemetry()
     one_turn(
-        cfg, "SYS", messages, runtime.Telemetry(debug_log=telemetry_log),
+        cfg, "SYS", messages, telemetry,
         tool_registry=build_default_registry(prompts_root=None), tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True, event_hooks=rec, call_stats=calls,
     )
 
-    telemetry_events = [json.loads(line) for line in telemetry_log.read_text(encoding="utf-8").splitlines()]
     assistant = messages[-1]
     assert assistant == {"role": "assistant", "content": "done"}
     response = next(payload for event, payload in rec.events if event == "response")

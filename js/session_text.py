@@ -262,7 +262,7 @@ class _Transcript:
     last_stamp: dict | None = None
     models: list[tuple[str, int]] = field(default_factory=list)
     # The first start record, and the marks js keeps notes in, in file order
-    # (`js.memory` reads them): all but the rollbacks and compactions.
+    # (`js.memory` reads them): all but the rollbacks, compactions and events.
     first_start: dict | None = None
     marks: list[str] = field(default_factory=list)
     # What the last start record says, as `--list-sessions` reports it, and
@@ -292,7 +292,7 @@ class _Transcript:
         for light in memory.rewrite_history(self.replay, marker) or ():
             self.entries.pop(light.get("_entry"), None)
             self.taken_out.add(light.get("_entry"))
-        if not marker.startswith(memory.REWRITING_MARKS):
+        if not marker.startswith((*memory.REWRITING_MARKS, memory.EVENT_MARK)):
             self.marks.append(marker)
 
     def reply_stamp(self) -> dict | None:

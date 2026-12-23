@@ -15,6 +15,7 @@ transcript keeps, so no lookup reads the file again."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from . import (
+    endpoint_uri,
     history_record,
     media,
     message_times,
@@ -593,6 +595,20 @@ def append_mark(memory_file: Path, marker: str, *, sync: bool = True) -> None:
     _append(memory_file, [_mark_record(marker)], sync=sync)
     if sync:
         session_text.refresh(memory_file)
+
+
+EVENT_MARK = "event:"
+
+
+def append_event(memory_file: Path, kind: str, **fields: Any) -> None:
+    """Note in the chat's record something js did outside the conversation: a
+    failed call, a compaction attempt. Replay skips it. Credentials in URLs
+    are masked. A record that cannot be written is let go: noting a failure
+    must not add one."""
+    payload = json.dumps({"kind": kind, **fields}, separators=(",", ":"), default=str)
+    with contextlib.suppress(OSError):
+        if memory_file.is_file():
+            _append(memory_file, [_mark_record(EVENT_MARK + endpoint_uri.mask_credentials(payload))], sync=False)
 
 
 def _rollback_marker(keep: int) -> str:

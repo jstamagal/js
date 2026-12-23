@@ -95,12 +95,8 @@ SECRET_SAMPLES = {
 }
 
 
-def test_every_secret_setting_is_masked_everywhere_settings_are_shown(tmp_path):
-    from dataclasses import replace
-
-    from turn_driver import config
-
-    from js import compaction_flight, setcmd, settings
+def test_every_secret_setting_is_masked_everywhere_settings_are_shown():
+    from js import setcmd, settings
 
     secret_keys = {spec.key for spec in settings.REGISTRY if spec.secret}
     assert set(SECRET_SAMPLES) == secret_keys  # a new secret setting needs a sample here
@@ -112,15 +108,6 @@ def test_every_secret_setting_is_masked_everywhere_settings_are_shown(tmp_path):
         assert changed.error is None, (key, changed.error)
         printed = [*changed.lines, *setcmd.show_lines(store, key).lines, *setcmd.show_lines(store).lines]
         assert not any(SENTINEL in line for line in printed), key
-
-        cfg = replace(config(tmp_path / key, {"COMPACTION_LOG_DIR": str(tmp_path / key / "f")}),
-                      paranoid_mode="on")
-        cfg.settings.update(store)
-        flight = compaction_flight.CompactionFlight(
-            cfg, "sys", [], trigger="test", forced=True, focus="", preserve_from=0, details={},
-            directory=compaction_flight.flight_log_dir(cfg))
-        flight.close()
-        assert SENTINEL not in flight.path.read_text(), key
 
 
 def test_an_extra_on_the_login_command_line_masks_the_login_screens(monkeypatch, tmp_path: Path):

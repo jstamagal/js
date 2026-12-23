@@ -31,8 +31,6 @@ def replay(monkeypatch, tmp_path):
             "VISION=off",
             "CONTEXT_SIZE=262144",
             "OUTPUT_TOKENS_MAX=64",
-            "REQUEST_LOG=off",
-            "TRANSCRIPT_LOG=off",
         )),
     )
     prompts = tmp_path / ".js" / "etc" / "agents" / "replay"

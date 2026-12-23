@@ -355,15 +355,12 @@ def _agent_cfg(parent_cfg: Any, agent: str, session_id: str | None) -> Any:
         sessions_dir = parent_chat / paths.AGENTS_DIR
         session_file = (_session_file_for_id(agent_dir, sessions_dir, session_id) if session_id
                         else _reserve_worker_session(agent_dir, parent_chat, agent))
-    debug_enabled = _settings.live_bool_setting(
-        parent_cfg.settings, ("DEBUG_LOG",), parent_cfg.debug_log is not None)
     return replace(
         parent_cfg,
         agent_id=agent,
         agent_dir=agent_dir,
         sessions_dir=sessions_dir,
         session_file=session_file,
-        debug_log=config.events_log(session_file, agent) if debug_enabled else None,
         prompts_dir=paths.agent_dirs(agent, P.config_roots(parent_cfg)),
         # --no-mcp is the whole run's: no subagent of it has a server either.
         mcp=None if current().no_mcp else resolve_mcp(parent_cfg.settings),
@@ -621,7 +618,7 @@ class WindowLink(Protocol):
     def writing(self) -> Any:
         """A context in which its prints land in its window (none with no window)."""
 
-    def telemetry(self, debug_log: Any) -> Any:
+    def telemetry(self, session_file: Path) -> Any:
         """The telemetry whose events its window draws."""
 
     def running(self, context: ToolContext, prompt: str) -> None:
@@ -659,8 +656,8 @@ class LocalWindow:
     def writing(self) -> Any:
         return self._window.writing() if self._window is not None else nullcontext()
 
-    def telemetry(self, debug_log: Any) -> Any:
-        return self._window.telemetry(debug_log)
+    def telemetry(self, session_file: Path) -> Any:
+        return self._window.telemetry(session_file)
 
     def running(self, context: ToolContext, prompt: str) -> None:
         self._window.running(context, prompt)
@@ -776,7 +773,7 @@ async def run_child(
                                  subagent={**why, "parent_agent": parent_context.agent_id,
                                            "effort": _sent_effort(cfg, reasoning)})
             system = kept_system_prompt(Path(cfg.session_file), system, prompt_spec.source)
-        telemetry = Telemetry(debug_log=cfg.debug_log)
+        telemetry = Telemetry(session_file=cfg.session_file)
         chat = Conversation(cfg, system, registry=registry, context=child_context, telemetry=telemetry)
         parent_hooks = parent_context.tool_call_hooks
         parent_approval = parent_context.tool_approval
@@ -800,7 +797,7 @@ async def run_child(
             board.first_worker(seat)
         if window.shown:
             # Its window shows what it streams, as window 1 shows a REPL turn.
-            telemetry = chat.telemetry = window.telemetry(cfg.debug_log)
+            telemetry = chat.telemetry = window.telemetry(cfg.session_file)
             window.running(child_context, prompt)
             window.notice(telemetry, start)
         started = time.monotonic()

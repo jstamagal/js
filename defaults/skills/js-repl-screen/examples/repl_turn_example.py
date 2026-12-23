@@ -1,8 +1,8 @@
 """End-to-end REPL test: type a line, a fake model answers, check the screen,
-the session file and screen.log.
+the session file and session.txt.
 
 Only the model boundary is stubbed, so the real REPL loop, turn queue,
-runtime, display, transcript and session store all run.
+runtime, display and session store all run.
 
 The file name does not start with `test_`, so the suite never collects it
 from here. Copy it into tests/ as `tests/test_<topic>.py` and run
@@ -40,5 +40,5 @@ def test_a_typed_line_gets_a_streamed_answer_on_screen(monkeypatch, tmp_path, ca
     assert ANSWER in capsys.readouterr().out  # the stub screen mirrors the scrollback to stdout
     [session] = (tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl")
     assert [m["role"] for m in load_replay_messages(session)] == ["user", "assistant"]
-    log = (session.parent / "screen.log").read_text(encoding="utf-8")
-    assert "say hi" in log and ANSWER in log
+    text = (session.parent / "session.txt").read_text(encoding="utf-8")
+    assert "say hi" in text and ANSWER in text

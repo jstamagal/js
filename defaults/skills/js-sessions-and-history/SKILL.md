@@ -1,11 +1,10 @@
 ---
 name: js-sessions-and-history
-description: js chats and history: where a chat lives (session.jsonl, session.txt, screen.log), what a past chat said or did, resuming and naming chats, compaction, context accounting, rotation, locks and logs. Load when asked about a past chat or session, a resume that went wrong, or context running out.
+description: js chats and history: where a chat lives (session.jsonl, session.txt), what a past chat said or did, resuming and naming chats, compaction, context accounting, rotation, locks and logs. Load when asked about a past chat or session, a resume that went wrong, or context running out.
 paths:
   - session.jsonl
   - session.txt
-  - screen.log
-  - js/{memory,conversation,transcript,attach,pastes,clipimage,prompt_history,history_record,context_budget,context_window,turn_budget,microcompact}.py
+  - js/{memory,conversation,attach,pastes,clipimage,prompt_history,history_record,context_budget,context_window,turn_budget,microcompact}.py
   - js/session_*.py
   - js/compaction*.py
 ---
@@ -25,11 +24,8 @@ Paths below are relative to the js home: `--home DIR`, else `$JS_HOME`, else
 var/sessions/<project-slug>/<chat>/
   session.jsonl     the record: append-only JSONL (record-format.md)
   session.txt       readable transcript, regenerated from the record; no tool output
-  screen.log        what the screen showed (REPL, -p, --bench chats only)
-  debug.log         full request trace: system prompt, tool schemas, messages (same)
   images/<sha256>   hard links of var/cache/images/<sha256>
   tool-results/     tool output spilled past TOOL_RESULT_INLINE_MAX (51200 bytes)
-  compactions/      one flight log per compaction attempt that ran
   workspace         names the chat's $JS_WORK: home/<agent>/<chat>/
   agents/<name>-NN/ each subagent run, the same shape, nesting further agents/
 ```
@@ -40,9 +36,9 @@ var/sessions/<project-slug>/<chat>/
   `/home/me/my_proj` → `-home-me-my-proj`. Under `-C DIR` it is DIR's project.
 - **Chat name**: `<kind>-YYYY-MM-DD-HH-MM[-N]` (local time; kinds `prompt repl
   pipe task swarm bench`), or the name given to `--session NAME`.
-- Subagent runs and swarm members have **no** `screen.log` and no request
-  trace (their `debug.log`, if any, holds only compaction `FLIGHT` lines); read
-  their `session.jsonl`/`session.txt`.
+- js writes no log of the screen and none of its requests. `session.jsonl`
+  holds what happened, failures and compaction attempts included (`event:`
+  marks); `--debug-file PATH` writes a run's requests to PATH.
 - A home that still has top-level `sessions/`, `logs/`, `cache/` … is in the
   previous layout, in which current js does not start (`HOME_PREVIOUS_LAYOUT`,
   exit 2). Its old chats stay in
@@ -90,8 +86,9 @@ var/sessions/<project-slug>/<chat>/
    interrupts and errors. Stdlib only; reads `.xz`/`.gz` rotated files.
 3. Detail when needed: `session.txt` for a quick skim (`#NNNN` numbers match the
    picker), the record itself for full tool output (see the jq lines in
-   `reference/record-format.md`), spilled outputs in `tool-results/`, the exact
-   requests in `debug.log`, the screen in `screen.log`.
+   `reference/record-format.md`), spilled outputs in `tool-results/`, failed
+   calls and compaction attempts in the `event:` marks:
+   `jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | fromjson' session.jsonl`.
 
 A naive `jq` over `session.jsonl` that ignores marks shows rolled-back turns
 (user message → `rollback_to:N` → `error:` mark) as if they happened. The script
@@ -105,7 +102,7 @@ Every line: `{"id":<8 hex>,"parent":<id|null>,"kind":…,"ts":<epoch float>,…}
 |---|---|
 | `session_metadata` | one per launch/resume: `version` 3, `cwd`, `home`, `agent`, `model`, `provider`, `mode` (`repl -p pipe commit subagent swarm bench`), `command`, `caller_key`, `parent_session`, `branched_from` |
 | `message` | `version` 1, `message` (OpenAI-shaped: `role`, `content`, `tool_calls[].function.arguments` as a JSON string, `tool_call_id`, `name`, `media`, `steered`, `resume_nudge`, reasoning keys), `stamp` `{model,provider,reasoning}` on assistant messages |
-| `mark` | `version` 1, `marker`: `session_reset`, `rollback_to:N`, `compaction:{json}` change history; `system:{…}`, `prompt_seen:…`, `turn_mode:…`, `workspace:{…}`, `tool_surface:{…}`, `tool_list:{…}`, `session_start`, `turn_interrupted`, `turn_aborted`, `error: …` are notes |
+| `mark` | `version` 1, `marker`: `session_reset`, `rollback_to:N`, `compaction:{json}` change history; `system:{…}`, `prompt_seen:…`, `turn_mode:…`, `workspace:{…}`, `tool_surface:{…}`, `tool_list:{…}`, `session_start`, `turn_interrupted`, `turn_aborted`, `error: …`, `event:{…}` are notes |
 | `usage` | per model call: `call` tokens/cost, `totals` running (the last one is the session total; subagent calls are also charged to every parent) |
 | `title`, `model_switch` | `/name`, `/model` |
 
@@ -137,7 +134,7 @@ lines: `reference/record-format.md`.
   not restored (`/save` writes them to settings.json), except `/set MODEL`, which records
   a `model_switch` like `/model`.
 - `-n`/`--no-save` skips saving a resumable chat. With `--session` it reads
-  existing history. Enabled logs can still record prompts and replies.
+  existing history.
 
 There is no "diverged session" in js. A **branch** is a fork made from the
 picker (`branched_from` in its start record). `[Errno 116] session changed;
@@ -161,8 +158,8 @@ reloads. Details: `reference/finding-and-resuming.md`.
   keepalive gives up. `/compact [-m MODEL] [focus]`, `js --compact SESSION`
   (offline; uses `--agent`/`DEFAULT_AGENT`'s configured model, not the session's,
   so pass `-m`). Summary model: `-m`, else `COMPACTION_EXTERNAL_MODEL` (`same`).
-- Every attempt that runs leaves a flight log (`COMPACTION_LOG_DIR` if set, else
-  `<chat>/compactions/`) with the exact before and after; silent automatic skips
+- Every attempt that runs leaves an `event:{"kind":"compaction",…}` mark with its
+  trigger, outcome, error and the summarizer's reply; silent automatic skips
   leave none.
 
 Details, all settings, cache keys, keepalive: `reference/compaction-and-context.md`.
@@ -197,7 +194,7 @@ Details: `reference/attachments-and-reminders.md`.
   `/compact`, or a branch; js appends marks. An edited record breaks replay of
   every later mark index.
 - Summing `usage` across a chat and its `agents/` runs (double counts).
-- Expecting `session.txt` to hold tool output, or `screen.log` in a subagent run.
+- Expecting `session.txt` to hold tool output.
 - Trusting `docs/` over code for this area; several pages lag (the code is what
   runs).
 - Running two js processes on one chat: allowed, but turns interleave and one of
@@ -207,9 +204,8 @@ Details: `reference/attachments-and-reminders.md`.
 
 Locks are `flock` on the chat directory (shared per run) and `session.jsonl`
 (exclusive per append); a chat has no lock files. A chat is
-"in flight" while any process holds its directory. Logs of a saved chat live in
-the chat (`debug.log` gated by `REQUEST_LOG`, `screen.log` by `TRANSCRIPT_LOG`,
-`events.jsonl` by `DEBUG_LOG`); `var/log/` is only for unsaved runs and js itself.
+"in flight" while any process holds its directory. A chat's only log is its
+`session.jsonl`; `var/log/` holds js's own (`kill.log`, `board.log`, `schedule/`).
 `js rotate [AGE]` compresses old chats to `var/archive/`; they are restored
 automatically when opened. Details: `reference/disk-layout.md`.
 
@@ -224,7 +220,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
   its search grammar, the SQLite index, `--list-sessions` fields, what a resume
   restores, slash commands, prompt history, branches.
 - `reference/compaction-and-context.md`: triggers, window math, what is kept, the
-  summary request, breakers, flight logs, cache keys and keepalive, all settings.
+  summary request, breakers, compaction records, cache keys and keepalive, all settings.
 - `reference/attachments-and-reminders.md`: `@path`, `-f`, pastes, images, every
   `<js-reminder>` kind, "memory", `js/messages.py`.
 - `scripts/js-session-mine.py`: the session reader used in the recipe.
@@ -247,10 +243,10 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /new /compact /stats /copy /view /quit`, `/cd /jail` |
 | `js/run_assembly.py` | what a resume restores (model, effort, prompt, chat mode) |
 | `js/prompt_run.py`, `js/repl.py`, `js/cli.py`, `js/config.py`, `js/command_line.py` | `-p` run and Continue line; REPL resume; picker launch; `locate_session_file`; flags |
-| `js/compaction.py`, `compaction_summary.py`, `compaction_settings.py`, `compaction_flight.py`, `microcompact.py` | compaction |
+| `js/compaction.py`, `compaction_summary.py`, `compaction_settings.py`, `compaction_attempt.py`, `microcompact.py` | compaction |
 | `js/turn_budget.py`, `context_budget.py`, `context_window.py`, `cache_keepalive.py`, `usage.py` | in-turn budget, token tracking, window sizes, keepalive, usage records |
 | `js/attach.py`, `pastes.py`, `clipimage.py`, `imagefit.py`, `media.py` | `@path`/`-f`, pastes, clipboard images, image fitting, image store |
-| `js/transcript.py`, `debug_trace.py` | `screen.log`, `debug.log` |
+| `js/debug_trace.py` | the `--debug-file` request trace |
 | `js/oslock.py`, `agent_lock.py` | flock helpers; `--lock` |
 | `js/prompt_history.py` | `history.jsonl` |
 | `js/archive.py`, `rotate.py`, `rotate_cli.py`, `home.py` | rotation, restore, tmp sweep, old-layout detection |

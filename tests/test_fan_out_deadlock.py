@@ -112,7 +112,7 @@ def test_nested_fan_out_does_not_deadlock_bounded_pool(monkeypatch, tmp_path):
                 parent_cfg,
                 "SYS",
                 messages,
-                runtime.Telemetry(debug_log=None),
+                runtime.Telemetry(),
                 tool_registry=registry,
                 tool_context=parent_ctx,
                 suppress_output=True,

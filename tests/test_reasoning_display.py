@@ -16,13 +16,11 @@ from js import (
     history_record,
     memory,
     model_client,
-    paths,
     run_assembly,
     runtime,
     screen,
     screen_scrollback,
     text_layout,
-    transcript,
 )
 from js.toolkit import ToolContext
 
@@ -65,16 +63,15 @@ def test_provider_stream_delivers_reasoning_before_answer(monkeypatch):
 
 @pytest.mark.parametrize("level", [0, 1, 2, 3])
 @pytest.mark.parametrize("suppressed", [False, True])
-def test_display_is_separate_from_answer_transcript_and_session(monkeypatch, tmp_path, level, suppressed):
+def test_display_is_separate_from_answer_and_session(monkeypatch, tmp_path, level, suppressed):
     cfg = config.from_env(sources=config.InvocationSources(extras=(
         "MODEL=qwen-test", "PROVIDER=openai", "BASE_URL=http://local.test/v1",
         "API_KEY=fixture", "OUTPUT_TOKENS_MAX=64", "CONTEXT_SIZE=262144",
         "VISION=off", f"REASONING_DISPLAY={level}",
     )))
-    out, err, log = io.StringIO(), io.StringIO(), io.StringIO()
-    sink = transcript.TranscriptLogSink([log], [])
-    monkeypatch.setattr(runtime.sys, "stdout", transcript.TranscriptTee(out, lambda: sink))
-    monkeypatch.setattr(runtime.sys, "stderr", transcript.TranscriptTee(err, lambda: sink))
+    out, err = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(runtime.sys, "stdout", out)
+    monkeypatch.setattr(runtime.sys, "stderr", err)
 
     def before_answer():
         assert (THOUGHT in control_sequences.clean(err.getvalue())) is (level > 0 and not suppressed)
@@ -83,11 +80,10 @@ def test_display_is_separate_from_answer_transcript_and_session(monkeypatch, tmp
     scripted(monkeypatch, before_answer=before_answer)
     messages = [{"role": "user", "content": "first"}]
     one_turn(
-        cfg, "system", messages, runtime.Telemetry(None, transcript_log=sink),
+        cfg, "system", messages, runtime.Telemetry(),
         trace_override=False, suppress_output=suppressed, tool_context=ToolContext(cwd=tmp_path),
     )
     assert THOUGHT not in out.getvalue()
-    assert THOUGHT not in log.getvalue()
     assert messages[-1]["reasoning_content"] == THOUGHT
     memory.persist_messages(cfg.session_file, messages)
     saved = cfg.session_file.read_bytes()
@@ -235,22 +231,6 @@ def test_scrollback_eviction_discards_fold_handles_not_recent_output(monkeypatch
     assert scroll.line_count <= 8
 
 
-def test_unlogged_reasoning_bypasses_nested_and_replaced_transcript_sinks():
-    from js.reasoning_display import StderrReasoning
-
-    visible, first, second = io.StringIO(), io.StringIO(), io.StringIO()
-    sink = transcript.TranscriptLogSink([first], [])
-    inner = transcript.TranscriptTee(visible, lambda: sink)
-    outer = transcript.TranscriptTee(inner, lambda: sink)
-    display = StderrReasoning(2, outer)
-    display.append("first thought")
-    sink = transcript.TranscriptLogSink([second], [])
-    display.append("second thought")
-    display.finish()
-    assert "first thoughtsecond thought" in control_sequences.clean(visible.getvalue())
-    assert first.getvalue() == second.getvalue() == ""
-
-
 @pytest.mark.parametrize("level", [2, 3])
 def test_reasoning_to_stderr_that_is_not_a_terminal_is_plain_text(level):
     from js.reasoning_display import StderrReasoning
@@ -339,7 +319,7 @@ def test_prompt_mode_displays_reasoning_separately_and_persists_it(monkeypatch, 
     cfg = config.from_env(agent_id="reason-ui", sources=config.InvocationSources(extras=(
         "MODEL=qwen-test", "PROVIDER=openai", "BASE_URL=http://local.test/v1",
         "API_KEY=fixture", "OUTPUT_TOKENS_MAX=64", "CONTEXT_SIZE=262144",
-        "VISION=off", "REQUEST_LOG=off", f"REASONING_DISPLAY={level}",
+        "VISION=off", f"REASONING_DISPLAY={level}",
     )))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run_assembly, "from_env", lambda *a, **kw: cfg)
@@ -355,9 +335,6 @@ def test_prompt_mode_displays_reasoning_separately_and_persists_it(monkeypatch, 
     else:
         assert messages[-1]["content"] == "answer"
         assert "answer" in displayed.out
-    log_path = cfg.session_file.parent / paths.SCREEN_LOG
-    assert log_path.is_file()
-    assert THOUGHT not in log_path.read_text()
 
 
 # --- a broken stderr -------------------------------------
