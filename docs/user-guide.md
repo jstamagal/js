@@ -1107,10 +1107,12 @@ see `<dir>`, and it puts the tools in a jail:
   `pkexec` and every setuid program. TCP listeners on the host stay
   reachable, since the network is shared.
 - The file tools (`read`, `write`, `patch`, `remove`, `fs_search`,
-  `fetch file://` and `save=`, `browse` screenshots)
+  `fetch file://` and `save=`, `browse` of a `file://` page and its screenshots)
   refuse a path outside `<dir>` and the bound paths with one `ERROR` line. A
   path under `/tmp` or `~/.js/tmp` names the file the jailed commands see there.
-- Subagents run in the same jail.
+- Subagents run in the same jail. So do the browsers of `browse` and
+  `browser_probe`; the latter also gets the GPU (`/dev/dri`, and `/sys`
+  read-only), which WebGL draws on.
 - An MCP stdio server is started inside the jail, like any other command a
   tool starts: its tools act in `<dir>` and the bound paths, with the
   environment a jailed command gets and the server's own `env` on top. One
@@ -1129,18 +1131,28 @@ see `<dir>`, and it puts the tools in a jail:
   only runs jailed at the same `<dir>` load: a jailed save never changes a
   tool another session loads.
 - What configures the run from inside `<dir>` is not the jailed agent's to
-  change. A project `.js/` that is there when js starts (its `settings.json`, `jsrc`, `on`
-  handlers, agents, `tools.yaml`) is read as ever and is read-only in the
+  change. A project `.js/` that is there when js starts (its `settings.json`, `jsrc`,
+  agents, `tools.yaml`) is read-only in the
   jail, for commands and file tools alike; a `JAIL_BIND` or `/jail add` entry
-  that names it (`"<dir>/.js:rw"`) opens it. `<dir>/.env` fills only the
+  that names it (`"<dir>/.js:rw"`) opens it.
+- An agent of an earlier run could have made that `.js/`, so its files neither
+  shape the jail nor start a program: the `JAIL_*` settings, `PARANOID_MODE`,
+  `SHELL_ENV_KEEP`, `MCP_SERVERS` and the settings that name a program
+  (`SHELL_PROGRAM`, `EDITOR_PROGRAM`, `COPY_COMMAND`, …) are ignored there, and
+  so is every `jsrc` line that is not a setting (`exec`, `on`, `alias`,
+  `/jail add`). js prints one line per file saying what it ignored. Put them in
+  `~/.js`, in a `.js/` above `<dir>`, or on the command line (`--extra`).
+- `<dir>/.env` fills only the
   environment of the commands the tools start, never js's own: no setting
   (`JS_JAIL_BIND`), and nothing a program js starts on the host reads, comes
   from it. A `.env` above `<dir>` and `~/.js/etc/auth/.env` fill js's
   environment as before.
 - The `JAIL_BIND` setting shows more paths: a JSON list of `"path"`
   (read-only) or `"path:rw"` entries. The default binds `~/.gitconfig`,
-  `~/.config/git`, `~/.local/share/uv` and `~/.cache/uv:rw`, so git and uv
-  work in the jail. Tools installed as symlinks into another tree (Homebrew,
+  `~/.config/git` and `~/.local/share/uv`, so git and uv
+  work in the jail. uv's cache there is one of this js process's own
+  (`UV_CACHE_DIR`), so no command changes what your own environments install;
+  `~/.cache/uv:rw` in `JAIL_BIND` shares yours instead. Tools installed as symlinks into another tree (Homebrew,
   `uv tool`) need that tree bound: `set JAIL_BIND [..., "/home/linuxbrew"]`.
 - The `JAIL_HIDE` setting lists paths that are always empty in the jail,
   whatever DIR and `JAIL_BIND` show, and that the file tools refuse. The

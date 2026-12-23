@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import board, jail, paranoid as _paranoid, paths, session_store, settings as _settings
+from .. import board, paranoid as _paranoid, paths, session_store, settings as _settings
 from ..capped_process import (
     CappedProcess,
     CappedProcessResult,
@@ -353,10 +353,10 @@ def shell(
     job_id = _next_job_id()
     try:
         path_first = str(TOOLS_DIR) if _managed_path(context, allowed) else ""
-        argv = jail.wrap(_shell_argv(shell_path, command, path_first), context, cwd=workdir,
-                         env=safe_env, extra_ro=(Path(shell_path),))
         process = start_capped(
-            argv,
+            _shell_argv(shell_path, command, path_first),
+            context,
+            extra_ro=(Path(shell_path),),
             cwd=str(workdir),
             env=safe_env,
             cap=cap,

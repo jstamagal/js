@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import (
     fset as _fset,
+    jail,
     jsrc_line,
     messages as msgs,
     prompt_commands,
@@ -349,9 +350,10 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
         for path in paths:
             if not path.exists():
                 continue
-            if settings_file.is_settings_file(path):
-                # A settings file holds no commands: its settings lie under the jsrc beside it.
-                settings_file.apply_file(path, state.settings, errors)
+            if settings_file.is_settings_file(path) or jail.agents_own(path):
+                # No commands to run: a settings file holds none, and those of a
+                # jsrc in the DIR of `js -C DIR` do not count.
+                errors.extend(setting_layers.load_config_files([path], state.settings))
                 continue
             try:
                 lines = path.read_text(encoding="utf-8-sig").splitlines()

@@ -38,7 +38,16 @@ from js import (
     turn_dispatch,
     turn_settings,
 )
-from js.toolkit import ToolContext, call_tool, outcome, python_kernel, shell, terminal
+from js.toolkit import (
+    ToolContext,
+    browser,
+    call_tool,
+    outcome,
+    python_kernel,
+    shell,
+    terminal,
+    web_search,
+)
 from js.toolkit.registry import build_default_registry
 
 needs_kernel = pytest.mark.skipif(
@@ -1317,3 +1326,107 @@ def test_a_preloaded_library_the_jail_shows_is_kept(tmp_path, monkeypatch):
     env = {"PATH": "/usr/bin", "LD_PRELOAD": str(hidden)}
     jail.wrap(["true"], context, cwd=root, env=env)
     assert "LD_PRELOAD" not in env
+
+
+@needs_bwrap
+def test_a_path_directory_that_is_a_symlink_shows_in_the_jail(jailed, tmp_path, monkeypatch):
+    real = tmp_path / "elsewhere" / "bin"
+    real.mkdir(parents=True)
+    (real / "linked-tool").write_text("#!/bin/sh\necho found\n")
+    (real / "linked-tool").chmod(0o755)
+    linked, inside = Path(os.environ["HOME"]) / "linkbin", real / "again"
+    linked.symlink_to(real)
+    # A link in a directory the jail shows anyway is not mounted on.
+    inside.symlink_to(real)
+    monkeypatch.setenv("PATH", f"{linked}:{inside}:{real}:{os.environ['PATH']}")
+
+    assert run_shell(f"ls {linked}; linked-tool", jailed) == (0, "again\nlinked-tool\nfound\n")
+
+
+@needs_bwrap
+@pytest.mark.parametrize("rw", [False, True])
+def test_an_added_symlink_inside_dir_shows_what_it_names(jailed, tmp_path, rw):
+    target = tmp_path / "data"
+    target.mkdir()
+    (target / "file").write_text("shown\n")
+    link = jailed.cwd / "link"
+    link.symlink_to(target)
+    jail.active().add(jail.Bind(link, rw))
+
+    assert run_shell("cat link/file; { echo new > link/new; } 2>/dev/null || echo refused", jailed) == (
+        0, "shown\n" if rw else "shown\nrefused\n")
+    assert (target / "new").exists() is rw
+    assert jailed.resolve_path("link/file") == target / "file"
+
+
+@needs_bwrap
+def test_browse_shows_the_jails_file_not_the_hosts(jailed, tmp_path, monkeypatch):
+    program = tmp_path / "tools" / "obscura"
+    program.parent.mkdir()
+    program.write_text('#!/bin/sh\nfor url; do :; done\n[ "$url" = 5 ] || exec cat "${url#file://}"\n')
+    program.chmod(0o755)
+    monkeypatch.setattr(web_search, "resolve_binary", lambda _name: str(program))
+    with tempfile.NamedTemporaryFile("w", dir="/tmp", prefix="js-host-page-") as page:
+        page.write(SECRET)
+        page.flush()
+        run_shell(f"echo the jail\\'s page > {page.name}", jailed)
+
+        assert tool("browse", jailed, url=f"file://{page.name}", dump="text") == "the jail's page"
+        # What the page itself loads is no wider.
+        program.write_text(f"#!/bin/sh\ncat {tmp_path}/notes.txt {Path(os.environ['HOME'])}/notes.txt\n")
+        assert SECRET not in tool("browse", jailed, url="https://example.test/", dump="text")
+
+
+@needs_bwrap
+def test_browser_probe_starts_its_browser_in_the_jail(jailed, tmp_path):
+    program = tmp_path / "browsers" / "chrome"
+    program.parent.mkdir()
+    program.write_text('#!/bin/sh\necho "$1"\ncat "$HOME/notes.txt" ~/.zshrc\n')
+    program.chmod(0o755)
+    scripts = []
+
+    def launch(executable_path, args, env):
+        scripts.append(Path(executable_path))
+        return subprocess.run([executable_path, "a b", *args], env=env, capture_output=True, text=True)
+
+    ran = browser._launch_browser(
+        SimpleNamespace(chromium=SimpleNamespace(executable_path=str(program), launch=launch)), jailed)
+
+    assert ran.stdout == "a b\n"
+    assert "No such file" in ran.stderr
+    assert not scripts[0].exists()
+
+
+@needs_bwrap
+def test_uv_in_the_jail_has_a_cache_of_its_own(jailed):
+    """The host's cache holds the code the operator's own environments link."""
+    host = Path(os.environ["HOME"]) / ".cache" / "uv"
+    host.mkdir(parents=True)
+    jailed.jail_bind = settings.default_value("JAIL_BIND")
+    run_shell('mkdir -p "$UV_CACHE_DIR" ~/.cache/uv && echo kept > "$UV_CACHE_DIR/wheel" && touch ~/.cache/uv/wheel', jailed)
+
+    assert run_shell('cat "$UV_CACHE_DIR/wheel"', jailed) == (0, "kept\n")
+    assert list(host.iterdir()) == []
+
+    # The operator can still open the host's.
+    jailed.jail_bind = ["~/.cache/uv:rw"]
+    run_shell('touch "${UV_CACHE_DIR:-$HOME/.cache/uv}/shared"', jailed)
+    assert [path.name for path in host.iterdir()] == ["shared"]
+
+
+@needs_bwrap
+@pytest.mark.skipif(not terminal.engine_path().is_file(), reason="the terminal engine is not built")
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_path, saved):
+    if saved:
+        chat = paths.home() / "var" / "sessions" / "p" / "chat"
+        chat.mkdir(parents=True)
+        jailed.attach_chat(chat / "session.jsonl")
+    try:
+        terminal.terminal_session(action="start", command="echo drawn; sleep 30", wait_for="drawn", context=jailed)
+        drawn = tool("terminal_snapshot", jailed)
+    finally:
+        terminal.close_terminal_sessions(jailed)
+
+    assert "main-01.png" in str(drawn)
+    assert "outside the jail" not in str(drawn)

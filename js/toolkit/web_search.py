@@ -17,6 +17,7 @@ import json
 import re
 import socket
 import subprocess
+import tempfile
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import logins as _logins, settings as _settings
-from ..capped_process import run_capped
+from ..capped_process import CappedProcessResult, run_capped
 from ..tool_binaries import resolve_binary
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
@@ -522,7 +523,14 @@ def absolutize(markdown: str, base_url: str) -> str:
     return _MD_LINKED_IMAGE.sub(_fix, _MD_LINK.sub(_fix, markdown))
 
 
-def _obscura_status(binary: str, url: str, timeout: float, context: ToolContext | None = None) -> int | None:
+def _obscura(argv: list[str], context: ToolContext, **options: Any) -> CappedProcessResult:
+    """Run obscura as every tool's command runs: under `js -C` in the jail,
+    so a file:// page, and what it reads, is what the jail shows. Its worker
+    program is beside it."""
+    return run_capped(argv, context, cwd=str(context.cwd), extra_ro=(Path(argv[0]).parent,), **options)
+
+
+def _obscura_status(binary: str, url: str, timeout: float, context: ToolContext) -> int | None:
     """The HTTP status browse is about to render, asked with the same identity
     that will render it.
 
@@ -557,12 +565,13 @@ def _obscura_status(binary: str, url: str, timeout: float, context: ToolContext 
         argv.append("--allow-private-network")
     argv += ["fetch", "--file", "-", "--timeout", str(max(1, int(timeout)))]
     try:
-        proc = subprocess.run(
-            argv, input=f"{url}\n", capture_output=True, text=True, timeout=timeout + 5
-        )
+        with tempfile.TemporaryFile() as urls:
+            urls.write(f"{url}\n".encode())
+            urls.seek(0)
+            done = _obscura(argv, context, timeout=timeout + 5, cap=65536, stdin=urls)
     except Exception:  # noqa: BLE001 -- missing binary, timeout, anything
         return None
-    for line in reversed(proc.stdout.splitlines()):
+    for line in reversed(done.stdout.decode("utf-8", errors="replace").splitlines()):
         stripped = line.strip()
         if not stripped.startswith("{"):
             continue
@@ -636,13 +645,7 @@ def browse(
             # Success is `shot_path.exists()`, which a stale file would
             # otherwise answer for obscura.
             shot_path.unlink(missing_ok=True)
-        result = run_capped(
-            argv,
-            timeout=process_timeout,
-            cwd=str(context.cwd),
-            cap=context.max_tool_result_bytes,
-            stoppable=context.stoppable,
-        )
+        result = _obscura(argv, context, timeout=process_timeout, cap=context.max_tool_result_bytes)
     except subprocess.TimeoutExpired:
         return f"ERROR: browse timed out after {process_timeout} seconds fetching {_redacted_url(url)}"
     except Exception as exc:  # noqa: BLE001

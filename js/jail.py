@@ -3,7 +3,7 @@
 The jail keeps the agent's tools, and the model driving them, inside DIR.
 Under `-C`:
 
-- every command a tool starts (shell, kernel, terminal) runs
+- every command a tool starts (shell, kernel, terminal, a browser) runs
   under bubblewrap. The system is read-only: the host's whole / in the `full`
   root view, only the `JAIL_SYSTEM_DIRS` entries of / (with a fresh /proc) in
   the `system` view (`JAIL_ROOT`, by default the model's `MODEL_POLICY`
@@ -34,6 +34,8 @@ Under `-C`:
   settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
   (`Jail.guarded`), unless a `JAIL_BIND` or `/jail add` entry opens it.
+  One an earlier run's agent made could say anything, so no file in DIR
+  shapes the jail or starts a program (`agents_own`).
 
 The stock jail is process-wide; assemblies can scope their own jail state.
 The operator's `exec` commands (js/hookexec.py) are not tools and run on the
@@ -49,6 +51,7 @@ import itertools
 import os
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -56,7 +59,7 @@ import sys
 import tempfile
 import time
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -248,8 +251,8 @@ def _under(path: Path, root: Path) -> bool:
 
 def reach(path: Path) -> list[Path]:
     """The paths to bind so ``path`` resolves in the jail as it does on the
-    host: each symlinked directory met on the way, where it is met, and the
-    path it finally resolves to."""
+    host: each symlink met on the way, where it is met, and the path it
+    finally resolves to."""
     out: list[Path] = []
     current = os.path.abspath(path)
     for _ in range(40):
@@ -259,8 +262,7 @@ def reach(path: Path) -> list[Path]:
             walked = f"{walked}/{part}"
             if os.path.islink(walked):
                 rest = parts[index:]
-                if rest:
-                    out.append(Path(walked))
+                out.append(Path(walked))
                 current = os.path.normpath(os.path.join(os.path.dirname(walked), os.readlink(walked), *rest))
                 break
         else:
@@ -795,7 +797,7 @@ class Jail:
     def argv(self, argv: list[str], *, cwd: Path | str | None = None, env_path: str = "",
              setting: object = (), extra_ro: tuple[Path, ...] = (),
              extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-             tty: bool = False, hide: object = None, view: str = "full") -> list[str]:
+             tty: bool = False, gpu: bool = False, hide: object = None, view: str = "full") -> list[str]:
         """``argv`` wrapped to run in the jail, whose / is ``view``
         (`JAIL_ROOT`: `full` or `system`, `_root_args`).
 
@@ -806,7 +808,8 @@ class Jail:
         over it; what js binds inside one is bound again on top. The command
         runs under `_SOCKET_GUARD`, on js's own interpreter. With ``tty`` it
         runs on a terminal: ^C and ^\\ are the command's, not the jail's
-        (`_TTY_SIGNALS_TO_COMMAND`)."""
+        (`_TTY_SIGNALS_TO_COMMAND`). With ``gpu`` it may draw on the host's
+        GPU: /dev/dri, and read-only the /sys its driver finds it in."""
         layout = _Layout(self, setting, hide)
         hidden, network, js_tmp = layout.hidden_roots, layout.network, layout.js_tmp
         js_tmp.mkdir(parents=True, exist_ok=True)
@@ -816,6 +819,8 @@ class Jail:
         private = ["--bind", str(self.js_tmp), str(js_tmp), "--bind", str(self.private), str(self.private)]
         out = [self.bwrap, "--die-with-parent", "--unshare-ipc", "--unshare-uts",
                "--unshare-cgroup-try", *_root_args(network, view), "--dev", "/dev"]
+        if gpu:
+            out += ["--dev-bind-try", "/dev/dri", "/dev/dri", "--ro-bind-try", "/sys", "/sys"]
         out += ["--bind", str(self.tmp), "/tmp"]
         # The host /tmp is replaced whole by the private one: a network mount
         # under it is already out of the jail.
@@ -869,6 +874,12 @@ class Jail:
         self.tmp_covered = bool(over_tmp) and not max(over_tmp, key=lambda over: over[0])[1]
         if self.tmp_covered:
             out += ["--setenv", "TMPDIR", str(self.tmp)]
+        # The host's uv cache holds the code the operator's own uv environments
+        # link: a command writes one of this process's instead, unless a :rw
+        # bind shows the host's.
+        cache = Path(os.environ.get("UV_CACHE_DIR") or paths.user_home() / ".cache" / "uv")
+        if not any(bind.rw and _under(real_path(cache), at) for bind, at in explicit.items()):
+            out += ["--setenv", "UV_CACHE_DIR", str(js_tmp / "uv-cache")]
         if view == "system" or not _binds_whole_root(network):
             out += ["--remount-ro", "/"]
         if cwd is not None:
@@ -922,18 +933,37 @@ class Jail:
         Returns the arguments and the jail paths of the covered parents."""
         hides, network = layout.hides, layout.network
         ops: list[tuple[int, int, list[str]]] = []
-        for bind, real in binds.items():
-            # A bind inside a hidden path would show it again, DIR included
-            # (`enter` refuses a DIR inside one).
-            if any(_under(real, h) for h in hides):
-                continue
-            src = str(bind.path)
-            ops.append((len(bind.path.parts), 1, ["--bind-try" if bind.rw else "--ro-bind-try", src, src]))
 
         def area(path: Path) -> Bind | None:
             """The innermost bind showing host path ``path``, or None."""
             holders = [(bind, at) for bind, at in binds.items() if _under(path, at)]
             return max(holders, key=lambda holder: len(holder[1].parts))[0] if holders else None
+
+        def spot(path: Path, gone: list[Path] = replaced, among: dict[Bind, Path] = binds) -> Path:
+            """Where a bind of ``path`` is mounted. Nothing mounts on a symlink:
+            where the jail shows the link itself (outside the trees ``gone``, or
+            in another bind ``among``), that is what the link names."""
+            if not path.is_symlink():
+                return path
+            holder = real_path(path.parent)
+            shown = not any(_under(path, tree) for tree in gone) or any(
+                other.path != path and (_under(path, other.path) or other.path == at and _under(holder, at))
+                for other, at in among.items())
+            return real_path(path) if shown else path
+
+        for bind, real in binds.items():
+            # A bind inside a hidden path would show it again, DIR included
+            # (`enter` refuses a DIR inside one).
+            if any(_under(real, h) for h in hides):
+                continue
+            at = spot(bind.path)
+            if at != bind.path and any(_under(at, other.path) and (other.rw or not bind.rw)
+                                       for other, own_real in binds.items() if other.path == own_real):
+                continue  # another bind shows what the link names
+            ops.append((len(at.parts), 1, ["--bind-try" if bind.rw else "--ro-bind-try", str(at), str(at)]))
+
+        # The binds mounted at a path reached through a symlink.
+        linked = {bind: at for bind, at in binds.items() if bind.path != at and spot(bind.path) == bind.path}
 
         def views(real: Path) -> list[tuple[Path, bool]]:
             """Where in the jail host path ``real`` shows, and whether it is
@@ -943,8 +973,8 @@ class Jail:
             holder = area(real)
             if holder is not None or not any(_under(real, tree) for tree in replaced):
                 out_views[real] = holder is not None and holder.rw
-            for bind, real_at in binds.items():
-                if bind.path != real_at and _under(real, real_at):
+            for bind, real_at in linked.items():
+                if _under(real, real_at):
                     out_views.setdefault(bind.path / real.relative_to(real_at), bind.rw)
             return list(out_views.items())
 
@@ -975,11 +1005,10 @@ class Jail:
                     continue
                 placeholders.setdefault(at, parent)
             # A bind of the hidden path itself, through a symlink, is blanked at the link.
-            direct += [bind.path for bind, real_at in binds.items()
-                       if bind.path != real_at and _under(real_at, hidden) and exists]
+            direct += [bind.path for bind, real_at in linked.items() if exists and _under(real_at, hidden)]
         hidden_set = set(hides)
 
-        writable_roots = [bind.path for bind in binds if bind.rw]
+        writable_roots = [spot(bind.path) for bind in binds if bind.rw]
 
         def rebuild(parent: Path, at: Path) -> None:
             """Bind ``parent``'s entries back at ``at`` (under a tmpfs): a
@@ -1040,7 +1069,7 @@ class Jail:
         for bind, real_bind in sorted(own.items(), key=lambda item: len(item[0].path.parts)):
             if any(real_bind != b and _under(real_bind, b) for b in blanked) or any(
                     _under(real_bind, p) for p in placeholders.values()):
-                src = str(bind.path)
+                src = str(spot(bind.path, blanked, own))
                 out += ["--bind-try" if bind.rw else "--ro-bind-try", src, src]
         return out, list(placeholders)
 
@@ -1189,7 +1218,7 @@ def scratch_dir() -> Path:
 def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
          env: dict[str, str] | None = None, extra_ro: tuple[Path, ...] = (),
          extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-         tty: bool = False, map_env: bool = True) -> list[str]:
+         tty: bool = False, gpu: bool = False, map_env: bool = True) -> list[str]:
     """``argv`` to run in the jail when there is one, else ``argv`` itself.
     ``env`` is the environment the command gets; its PATH decides which PATH
     directories are bound back, and under a jail it is given the context's
@@ -1197,7 +1226,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     `JAIL_HIDE` and `JAIL_ENV` apply, and whose `JAIL_ROOT` and model decide
     the root view (`root_view`). Callers with a resolved environment
     snapshot pass ``map_env=False``; a command on a terminal passes
-    ``tty=True`` (`Jail.argv`)."""
+    ``tty=True``, a browser ``gpu=True`` (`Jail.argv`)."""
     jail = active()
     if jail is None:
         return list(argv)
@@ -1209,8 +1238,27 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     path_value = (env if env is not None else os.environ).get("PATH", "")
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),
-                     extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint, tty=tty,
+                     extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint, tty=tty, gpu=gpu,
                      hide=getattr(context, "jail_hide", None), view=root_view(context))
+
+
+@contextlib.contextmanager
+def browser_launcher(program: Path, context: object, env: dict[str, str]) -> Iterator[str]:
+    """A script that runs the browser ``program`` in the jail with the
+    arguments it is given: Playwright starts it itself, in ``env``. It is gone
+    afterwards, and lies in the host's ~/.js/tmp, where no jailed command
+    can change it."""
+    argv = wrap([str(program)], context, cwd=getattr(context, "cwd", None), env=env, extra_ro=(program.parent,),
+                gpu=True)
+    fd, name = tempfile.mkstemp(prefix="jail-run-", dir=paths.tmp_dir())
+    script = Path(name)
+    try:
+        with open(fd, "w", encoding="utf-8") as file:
+            file.write(f'#!/bin/sh\nexec {shlex.join(argv)} "$@"\n')
+        script.chmod(0o700)
+        yield str(script)
+    finally:
+        script.unlink(missing_ok=True)
 
 
 def drop_hidden_preloads(env: dict[str, str], context: object) -> None:
@@ -1324,6 +1372,34 @@ def adopt(workspace: Mapping) -> Jail:
     jail.guard()
     _activate(jail)
     return jail
+
+
+# The settings that say what the jail shows and what js starts, beside the
+# JAIL_ ones: under `js -C DIR` only the operator's files set them (`agents_own`).
+_OPERATOR_SETTINGS = frozenset({
+    "PARANOID_MODE", "SHELL_ENV_KEEP", "MCP_SERVERS", "SHELL_PROGRAM", "TERMINAL_SHELL_PROGRAM",
+    "HOOK_SHELL_PROGRAM", "COMPACTION_HINT_COMMAND", "COMPACTION_HINT_SHELL_PROGRAM", "EDITOR_PROGRAM",
+    "COPY_COMMAND", "PASTE_IMAGE_COMMAND", "BROWSER_FALLBACK_FILE",
+})
+
+
+def operator_setting(key: str) -> bool:
+    return key.startswith("JAIL_") or key in _OPERATOR_SETTINGS
+
+
+def confine_run(directory: Path | str) -> None:
+    """This run is one of `js -C directory`: said before its config is read,
+    which decides how the jail is made."""
+    os.environ["JS_JAIL"] = str(real_path(Path(directory).expanduser()))
+
+
+def agents_own(path: Path) -> bool:
+    """Whether config file ``path`` lies in the DIR of a `js -C DIR` run,
+    where a jailed agent could have written it: it neither widens the jail nor
+    starts a program (`setting_layers.load_config_files`). The js home is the
+    operator's wherever it is."""
+    root = os.environ.get("JS_JAIL")
+    return bool(root) and _under(path, Path(root)) and not _under(path, paths.home())
 
 
 def _activate(jail: Jail) -> None:

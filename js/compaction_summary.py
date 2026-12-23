@@ -77,6 +77,7 @@ def run_pre_hook(cfg: Config) -> str:
     try:
         result = run_capped(
             [shell_path, "-c", hook],
+            None,
             timeout=compaction_settings.get_int(cfg, "COMPACTION_HINT_TIMEOUT"),
             cwd=str(cfg.project_dir),
             env=None,

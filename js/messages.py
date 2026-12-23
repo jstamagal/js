@@ -428,6 +428,8 @@ LOAD_NOT_FOUND = Message("load: no script at {path}")
 LOAD_UNREADABLE = Message("load: {path} not read: {error}")
 LOAD_NEEDS_ONE_PATH = Message("load needs exactly one path.")
 SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
+JAILED_LAYER_IGNORED = Message(
+    "ignored {names} from {path}: under js -C a file inside DIR does not shape the jail or start programs")
 LOADED = Message("Loaded {path}")
 WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
 WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
@@ -773,6 +775,7 @@ CD_HIDDEN_IN_JAIL = Message("/cd: hidden in the jail, nothing to see there: {pat
 NO_JAIL = Message("There is no jail; /{verb} works under js -C DIR.")
 ADD_BAD = Message("/jail add: {error}")
 ADD_MISSING = Message("/jail add: no such path: {path}")
+ADD_HIDDEN = Message("/jail add: hidden in the jail (JAIL_HIDE), an add does not show it: {path}")
 ADD_DONE = Message(
     "{path} is visible in the jail, {access}, from the next tool call. A running kernel or "
     "terminal session sees it after a restart.")

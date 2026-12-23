@@ -11,12 +11,12 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from . import jail, paths, settings as _settings
+from . import jail, paranoid, paths, settings as _settings
 
 # After the process exits, how long its reader goes on draining pipes a
 # grandchild still holds open.
@@ -454,15 +454,23 @@ class CappedProcess:
 
 def start_capped(
     argv: list[str],
+    context: Any,
     *,
     cwd: str | None,
     env: dict[str, str] | None = None,
     cap: int,
+    extra_ro: tuple[Path, ...] = (),
+    stdin: Any = subprocess.DEVNULL,
     spill_prefix: Path | None = None,
     merge_stderr: bool = False,
     pipe_idle: float | None = None,
 ) -> CappedProcess:
     """Start ``argv`` with both streams captured to at most ``cap`` bytes each.
+
+    Under `js -C` it runs in the jail that ``context``, a tool call's
+    ToolContext, gives (`jail.wrap`, with ``extra_ro``), in ``env`` or else in
+    what a jailed command gets of js's. A ``context`` of None is a command of
+    the operator's or one wrapped already: it runs as it is.
 
     With ``spill_prefix``, each stream keeps its head and tail in memory and
     goes whole to ``<spill_prefix>-stdout.log`` / ``-stderr.log`` once it
@@ -470,13 +478,17 @@ def start_capped(
     descendants still print after it exits (see ``CappedProcess``).
     Intentionally-spawned daemons are not killed.
 
-    The child's stdin is /dev/null. js's own stdin is the terminal the input
+    The child's stdin is /dev/null, or the open file ``stdin``. js's own stdin is the terminal the input
     line reads; a child holding it (ssh, an interactive shell) would consume
     the operator's keystrokes for as long as it runs.
     """
+    if context is not None and jail.active() is not None:
+        if env is None:
+            env = paranoid.tool_environment(context, context.shell_env_allow)
+        argv = jail.wrap(argv, context, cwd=cwd, env=env, extra_ro=extra_ro)
     proc = jail.start(
         subprocess.Popen, argv,
-        stdin=subprocess.DEVNULL,
+        stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
         bufsize=0,
@@ -494,20 +506,22 @@ def start_capped(
 
 def run_capped(
     argv: list[str],
+    context: Any,
     *,
-    timeout: int,
+    timeout: float,
     cwd: str | None,
     env: dict[str, str] | None = None,
     cap: int,
-    stoppable: Callable[[Callable[[], None]], AbstractContextManager] = contextlib.nullcontext,
+    extra_ro: tuple[Path, ...] = (),
+    stdin: Any = subprocess.DEVNULL,
 ) -> CappedProcessResult:
-    """Run ``argv`` to completion. Raises ``CappedProcessTimeout`` like
-    ``subprocess.run``, with the whole process tree killed and whatever was
-    captured attached. ``stoppable`` is a tool call's `ToolContext.stoppable`:
-    a cancelled turn then kills the command."""
-    job = start_capped(argv, cwd=cwd, env=env, cap=cap)
+    """Run ``argv`` (`start_capped`) to completion. Raises
+    ``CappedProcessTimeout`` like ``subprocess.run``, with the whole process
+    tree killed and whatever was captured attached. With a ``context`` a
+    cancelled turn kills it too."""
+    job = start_capped(argv, context, cwd=cwd, env=env, cap=cap, extra_ro=extra_ro, stdin=stdin)
     try:
-        with stoppable(job.send_kill):
+        with contextlib.nullcontext() if context is None else context.stoppable(job.send_kill):
             result = job.wait(timeout)
     except BaseException:
         job.kill()

@@ -44,7 +44,13 @@ def _responses(monkeypatch: pytest.MonkeyPatch, *bodies: bytes) -> list[tuple[An
 
 def _browse_stub(monkeypatch: pytest.MonkeyPatch, run: Callable[..., CappedProcessResult]) -> None:
     monkeypatch.setattr(web_search, "resolve_binary", lambda _name: "/test/bin/obscura")
-    monkeypatch.setattr(web_search, "run_capped", run)
+    """obscura's page is what ``run`` returns; it knows no status."""
+    def obscura(argv: list[str], context: ToolContext, **options: object) -> CappedProcessResult:
+        if "--file" in argv:
+            return CappedProcessResult(1, b"", b"")
+        return run(argv, **options)
+
+    monkeypatch.setattr(web_search, "run_capped", obscura)
 
 
 @pytest.mark.parametrize(
@@ -384,7 +390,7 @@ def test_browse_sets_obscura_timeout_below_process_backstop(monkeypatch: pytest.
         "timeout": 15,
         "cwd": str(tmp_path),
         "cap": 256 * 1024,
-        "stoppable": context.stoppable,
+        "extra_ro": (Path("/test/bin"),),
     }
 
 

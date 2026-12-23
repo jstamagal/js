@@ -82,6 +82,8 @@ def _jail_add(arg: str, state: ReplState, cfg: Config) -> str | None:
         return msgs.ADD_BAD.said(error=exc)
     if not bind.path.exists():
         return msgs.ADD_MISSING.said(path=bind.path)
+    if jail.hidden_test(settings.knob(state.settings, "JAIL_HIDE"))(_jail.real_path(bind.path)):
+        return msgs.ADD_HIDDEN.said(path=bind.path)
     jail.add(bind)
     repl_state.queue_note(state, snippets.render("jail-path-added", PATH=bind.path, ACCESS=_access(bind)))
     _record_workspace(cfg)

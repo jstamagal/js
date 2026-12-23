@@ -200,8 +200,8 @@ def _read_pdf_text(path: Path, context: ToolContext) -> tuple[str, bytes]:
     # A TOOL_RESULT_MAX of 0 is no cap; run_capped keeps nothing at 0.
     cap = context.max_tool_result_bytes or sys.maxsize
     try:
-        done = run_capped(jail.wrap(["pdftotext", str(path), "-"], context, cwd=context.cwd, env=env),
-                          timeout=_PDF_TIMEOUT, cwd=None, env=env, cap=cap)
+        done = run_capped(["pdftotext", str(path), "-"], context, timeout=_PDF_TIMEOUT, cwd=str(context.cwd),
+                          env=env, cap=cap)
     except FileNotFoundError:
         detail = "command not found: pdftotext"
     except subprocess.TimeoutExpired:

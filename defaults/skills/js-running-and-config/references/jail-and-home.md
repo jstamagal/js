@@ -5,8 +5,9 @@
 `-C DIR` works in every mode (`-p`, REPL, `--commit`, `--bench`, …). js
 has no plain "chdir" flag: for an unjailed start directory, `cd DIR && js`.
 
-Order in `cli._setup`: settings are read for DIR (so `-u`, `JAIL_BIND`,
-`JAIL_HIDE` and the agent come from **DIR's** project chain), `.env` is
+Order in `cli._setup`: settings are read for DIR (so the model and the agent
+come from **DIR's** project chain; what shapes the jail or starts a program
+does not, see below), `.env` is
 loaded from DIR upward, the jail is entered and self-tested
 (`bwrap … -- true`, 30 s), then js `chdir`s to DIR's real path and sets
 `JS_JAIL=DIR` in its own environment.
@@ -23,6 +24,8 @@ jail).
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
   Python kernel (and the toolbox on it), `terminal`, `pi_bash`,
+  the browsers of `browse` and `browser_probe` (the latter with the GPU:
+  `/dev/dri`, and `/sys` read-only),
   MCP stdio servers (one that cannot start in the jail is off
   for the run, and its `tool_discovery` entry says why in one line).
 - **Path-checked** (no bwrap; a path outside is one `ERROR: … is outside the
@@ -32,10 +35,27 @@ jail).
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
   reaches one over the shared network), `exec` and `on` hooks, inline prompt
   directives and envctx (they run while the prompt is built), the commit
-  helper's git, `browser_probe`'s Chromium.
+  helper's git.
 - File tools see less than the shell: DIR, binds, the private tmp, spilled
   tool results and PATH dirs. `read /etc/passwd` is refused while
   `shell cat /etc/passwd` works (the system is read-only, not hidden).
+
+### What DIR's own files may not set
+
+A jailed agent can write DIR, so a config file in DIR (`DIR/.js/settings.json`,
+`jsrc`, their `.local` and preset forms, and those of directories below DIR)
+neither shapes the jail nor starts a program. Ignored there, with one line per
+file (`ignored JAIL_BIND, exec from DIR/.js/jsrc: under js -C …`):
+
+- every `JAIL_*` setting, `PARANOID_MODE`, `SHELL_ENV_KEEP`, `MCP_SERVERS`,
+  `SHELL_PROGRAM`, `TERMINAL_SHELL_PROGRAM`, `HOOK_SHELL_PROGRAM`,
+  `COMPACTION_HINT_COMMAND`, `COMPACTION_HINT_SHELL_PROGRAM`,
+  `EDITOR_PROGRAM`, `COPY_COMMAND`, `PASTE_IMAGE_COMMAND`,
+  `BROWSER_FALLBACK_FILE` (`jail.operator_setting`);
+- every `jsrc` line that is not a setting: `exec`, `on`, `alias`, `/jail add`.
+
+They count from `~/.js`, a `.js/` above DIR, the environment, `/set` and
+`--extra`. Without `-C` a project's files count in full.
 
 ### The root view: `JAIL_ROOT`
 
@@ -94,7 +114,8 @@ passes a host variable in under another name; with it on, `JAIL_ENV` adds
 nothing. An unset or empty source
 removes the destination from the child environment. `TMPDIR` is unset unless a
 `JAIL_BIND` entry covers `/tmp` read-only, in which case it points at the
-private tmp.
+private tmp. `UV_CACHE_DIR` is `~/.js/tmp/uv-cache` in the jail (this js
+process's own), unless a `:rw` bind shows the host's uv cache.
 
 ### The js home inside the jail
 
@@ -110,14 +131,14 @@ skipped.
 
 A JSON list of `"path"`, `"path:ro"` or `"path:rw"`; `~` expands; the path
 must be absolute; missing paths are skipped. Stock:
-`["~/.gitconfig", "~/.config/git", "~/.local/share/uv", "~/.cache/uv:rw"]`.
+`["~/.gitconfig", "~/.config/git", "~/.local/share/uv"]`.
 Errors at `/set`/`--extra`: `bind path must be absolute or start with ~`,
 `JAIL_BIND is a JSON list of "path[:rw]" strings`. Setting it **replaces**
 the stock list, so carry the stock entries along:
 
 ```bash
 js -C ~/bench/run1 \
-  --extra 'JAIL_BIND=["~/.gitconfig","~/.config/git","~/.local/share/uv","~/.cache/uv:rw","~/inbox:rw","/srv/models:ro"]' \
+  --extra 'JAIL_BIND=["~/.gitconfig","~/.config/git","~/.local/share/uv","~/inbox:rw","/srv/models:ro"]' \
   -p "…"
 ```
 
@@ -139,7 +160,7 @@ prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.
 - **Resume re-jails only through the picker** (bare `js --session`, or a
   REPL `/session` switch). `--session NAME`, `--last` and the printed
   `Continue:` line carry no `-C`: add `-C DIR` again. `JAIL_BIND` is re-read
-  from DIR's settings; `/jail add` binds return only under the same jail root.
+  from the settings; `/jail add` binds return only under the same jail root.
 - Sessions are filed under DIR's project: `var/sessions/<slug of DIR's root>/`.
 - The jail tests (`tests/test_jail.py`) cannot run inside a jail: nested
   bwrap is skipped.

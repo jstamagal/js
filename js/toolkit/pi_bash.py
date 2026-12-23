@@ -72,11 +72,10 @@ def bash(command: str, timeout: float | None = None, *, context: ToolContext) ->
             if value:
                 env[key] = value
     context.invalidate_search_cache()
-    argv = jail.wrap([executable, "-c", command], context, cwd=context.cwd, env=env,
-                     extra_ro=(Path(executable),))
     try:
         process = start_capped(
-            argv, cwd=str(context.cwd), env=env, merge_stderr=True, cap=2 * (_MAX_BYTES + 5),
+            [executable, "-c", command], context, extra_ro=(Path(executable),),
+            cwd=str(context.cwd), env=env, merge_stderr=True, cap=2 * (_MAX_BYTES + 5),
             spill_prefix=context.tool_results_dir / f"pi-bash-{secrets.token_hex(8)}", pipe_idle=0.1,
         )
     except OSError as exc:

@@ -582,6 +582,7 @@ def run_capture(
     try:
         proc = run_capped(
             argv,
+            None,
             cwd=cwd,
             env=env,
             timeout=timeout_s,
