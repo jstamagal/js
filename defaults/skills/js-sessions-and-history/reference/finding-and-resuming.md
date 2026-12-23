@@ -80,7 +80,8 @@ every saved claim, every saved `--session` resolve, by `/new`, and by every
 subagent run of that agent, so it is the most recently **used** session of that
 agent across every project, and it can name a nested worker run
 (`…/agents/defaultagent-11/agents/defaultagent-06`). No record →
-`No previous session for agent: X`, exit 2. `--last` with `--session` exits 2.
+`No previous session for agent: X`, exit 2. `--last` with `--session` or
+`--session-key` exits 2. A chat that was opened and left empty is passed over for the newest one with messages.
 
 ### `-n` with `--session NAME`
 

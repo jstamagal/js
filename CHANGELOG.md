@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A short `js -p` reply costs a quarter fewer CPU instructions**, about 1.4 billion: on Python 3.15 the provider SDKs load the modules a run uses, not all of them, and YAML is read by the C parser.
+
+- **A user file that hands `%%PROMPT%%` to a command takes the `-p` text**, whether or not the command prints it. js used to guess that from the command's text, and guessed wrong for a here-document or a shell variable.
+
+- **`js --commit` keeps its snapshot of your uncommitted work in the repository**, as a commit under `refs/js/snapshots/`: `git restore -s REF -- FILE` takes a file back. The last ten are kept. It used to be a patch and file copies in `~/.js/var/lib/commit-backups/`; the ones there stay.
+
+- **`-u` reads `JS_MODEL` and `JS_API_KEY` from `.env`.** They were read after it.
+
+- **Piped text that is not UTF-8 reaches the model**, its bad bytes as U+FFFD. The whole text was dropped without a word.
+
+- **`--last` passes over a chat that was opened and left empty**, and refuses `--session-key` beside it.
+
+- **`--verify` reports a `--tools` entry the run would refuse**, an empty `-f -` with no prompt is an empty prompt, and a failure inside `--loop` is no longer shown as wrong usage.
+
 - **A chat has one log, its `session.jsonl`.** js no longer writes `screen.log`, `debug.log`, `events.jsonl` or `compactions/` in a chat, or their counterparts under `var/log/` for a run that saves none; files already there are left alone. `session.jsonl` now also notes failed and retried calls and each compaction attempt, as `event:` marks that a resume skips, with credentials in URLs masked; `session.txt` is still its readable form. For the full request trace, run with `--debug-file FILE`; `-d` shows the concise trace and the answer on the terminal and writes no file. The settings `TRANSCRIPT_*`, `REQUEST_LOG`, `REQUEST_LOG_DIR`, `DEBUG_LOG` and `COMPACTION_LOG_DIR` are gone, and with them the `logs` tab of `settings.json`.
 
 - **`undo`, the wiki tools, `tavily_search` and `exa_search` are gone**, with the `wiki` command, `UNDO_SNAPSHOT_BYTES_MAX`, `TAVILY_API_KEY` and `EXA_API_KEY`. js no longer copies a file before it changes or removes it, so what `remove` deletes is gone. An agent that still lists one of these tools runs without it and says so in one line.

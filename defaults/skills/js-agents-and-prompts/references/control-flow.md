@@ -281,7 +281,7 @@ the scratch files stay for the repair.
 
 **P9. Fail into the prompt.** Every block catches its own errors, prints
 `FAILED: <step>: <last lines>` and exits 0, so the model is told exactly
-what broke (`promptexpand.run_capture` would otherwise drop the output of a
+what broke (`promptexpand` would otherwise drop the output of a
 silent non-zero exit).
 
 **P10. A repair map.** The prompts tell the model how to recover: finish
