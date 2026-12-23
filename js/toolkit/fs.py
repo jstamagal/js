@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import difflib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -39,11 +38,6 @@ _IMAGE_MIME_BY_EXT = {
 }
 
 
-def _resolve_path_no_follow(context: ToolContext, raw: str | os.PathLike[str], *,
-                            write: bool = False) -> Path:
-    return context.resolve_path(raw, write=write, follow=False)
-
-
 def _result_page_bytes(context: ToolContext) -> int:
     """Bytes of text one tool result can carry to the model whole: half the
     tighter of the inline spill cap and the hard result cap, leaving room for
@@ -57,10 +51,6 @@ def _result_page_bytes(context: ToolContext) -> int:
         if cap > 0
     ]
     return min(caps) // 2 if caps else 0
-
-
-def _render_line_spans(spans: list[tuple[int, int]]) -> str:
-    return ", ".join(str(start) if start == end else f"{start}-{end}" for start, end in spans)
 
 
 def changed_since_read(
@@ -133,7 +123,8 @@ def changed_since_read(
     )
     if delivered:
         return f'{head} Diff from what you read to what is there now:\n{diff}Retry to {action} against the current text.'
-    spans = _render_line_spans(changed) or 'none (lines were only removed)'
+    spans = ", ".join(
+        str(start) if start == end else f"{start}-{end}" for start, end in changed) or 'none (lines were only removed)'
     if not edits_lines:
         return (
             f'{head} The diff is too large to show; the changed lines are now {spans}. A retry will {action} and discard them; read them first if you need what changed.'
@@ -158,10 +149,6 @@ def detect_visual_mime(path: Path, header: bytes) -> str | None:
     if header.startswith(b"%PDF-") or path.suffix.lower() == ".pdf":
         return "application/pdf"
     return None
-
-
-def _visual_fallback(path: Path, mime: str, size: int) -> str:
-    return f"VISUAL_FILE {path} mime={mime} size={size} bytes (vision disabled; no image bytes returned)"
 
 
 def image_marker(path: Path, mime: str, size: int, data: bytes) -> str:
@@ -473,7 +460,7 @@ def fs_read(
         content_hash = file_bytes.hash_bytes(data)
         context.reads.remember(target, content_hash)
         if not context.vision_enabled:
-            return _visual_fallback(target, mime, size)
+            return f"VISUAL_FILE {target} mime={mime} size={size} bytes (vision disabled; no image bytes returned)"
         return image_marker(target, mime, size, data)
 
     if mime == "application/pdf":
@@ -735,7 +722,7 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
 
 def remove(path: str, context: ToolContext | None = None) -> str:
     assert context is not None
-    target = _resolve_path_no_follow(context, path, write=True)
+    target = context.resolve_path(path, write=True, follow=False)
     if not target.exists() and not target.is_symlink():
         return f"ERROR: no such path: {target}"
     context.changed(target)
