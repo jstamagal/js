@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
 import inspect
 import os
@@ -150,6 +151,9 @@ def _secret_values(server: MCPServer) -> tuple[str, ...]:
     return tuple(sorted(secrets, key=len, reverse=True))
 
 
+_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}")
+
+
 def _decode_percent_layer(value: str, spans: list[tuple[int, int]], *, plus: bool) -> tuple[str, list[tuple[int, int]]]:
     """Decode one URL-escape layer while retaining each character's source span."""
     output: list[str] = []
@@ -195,23 +199,33 @@ def _normalized_candidates(value: str) -> tuple[tuple[str, list[tuple[int, int]]
     return tuple(candidates.items())
 
 
+@functools.lru_cache(maxsize=64)
+def _secret_forms(secrets: tuple[str, ...]) -> frozenset[str]:
+    """Every percent-decoded form of each secret, itself included."""
+    return frozenset(form for secret in secrets for form, _spans in _normalized_candidates(secret) if form)
+
+
 def _redact_text(value: str, secrets: tuple[str, ...]) -> str:
     if not secrets:
         return value
-    normalized_secrets = {
-        candidate
-        for secret in secrets
-        for candidate, _spans in _normalized_candidates(secret)
-        if candidate
-    }
+    candidates: Iterable[tuple[str, list[tuple[int, int]] | None]]
+    if _ESCAPE.search(value) is None:
+        # With no %XX in it, all that decodes is "+" for a space, one
+        # character for one: every match is at its own place in ``value``.
+        candidates = ((form, None) for form in {value, value.replace("+", " ")})
+    else:
+        candidates = _normalized_candidates(value)
     redactions: list[tuple[int, int]] = []
-    for candidate, spans in _normalized_candidates(value):
-        for secret in normalized_secrets:
+    for candidate, spans in candidates:
+        for secret in _secret_forms(secrets):
             start = 0
             while (match := candidate.find(secret, start)) >= 0:
-                covered = spans[match:match + len(secret)]
-                redactions.append((min(span[0] for span in covered), max(span[1] for span in covered)))
                 start = match + len(secret)
+                if spans is None:
+                    redactions.append((match, start))
+                else:
+                    covered = spans[match:start]
+                    redactions.append((min(span[0] for span in covered), max(span[1] for span in covered)))
     merged: list[tuple[int, int]] = []
     for start, end in sorted(set(redactions)):
         if merged and start <= merged[-1][1]:
