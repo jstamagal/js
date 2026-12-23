@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import (
+    endpoint_uri,
     history_record,
     media,
     message_times,
@@ -900,6 +901,21 @@ def _remember_saved(key: str, revision: tuple[int, int, int], messages: list[dic
 def append_mark(memory_file: Path, marker: str, *, sync: bool = True) -> None:
     """Append a mark. ``sync`` as `session_store.append` has it."""
     _append(memory_file, Record(kind="mark", ts=time.time(), marker=marker), sync=sync)
+
+
+_EVENT_MARK = "event:"
+
+
+def append_event(memory_file: Path, kind: str, **fields: Any) -> None:
+    """Note in the chat's record something js did outside the conversation: a
+    failed call, a compaction attempt. Replay skips it. Credentials in URLs
+    are masked. A record that cannot be written is let go: noting a failure
+    must not add one."""
+    payload = json.dumps({"kind": kind, **fields}, separators=(",", ":"), default=str)
+    with contextlib.suppress(OSError):
+        if memory_file.is_file():
+            marker = _EVENT_MARK + endpoint_uri.mask_credentials(payload)
+            _append(memory_file, Record(kind="mark", ts=time.time(), marker=marker), refresh=False, sync=False)
 
 
 def _rollback_marker(keep: int) -> str:

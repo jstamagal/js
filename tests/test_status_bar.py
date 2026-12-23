@@ -53,7 +53,6 @@ def _cfg(tmp_path, *, session_name: str = "s", model: str = "test-model") -> Con
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        debug_log=None,
         trace=False,
         history_file=tmp_path / "history",
         sessions_dir=tmp_path,
@@ -174,7 +173,7 @@ def test_turn_status_climbs_during_a_turn_and_ends_zeroed(monkeypatch, tmp_path)
     cfg = _cfg(tmp_path)
     messages = [{"role": "user", "content": "go"}]
     asyncio.run(runtime.run_turn_async(
-        cfg, "sys", messages, runtime.Telemetry(debug_log=None),
+        cfg, "sys", messages, runtime.Telemetry(),
         tool_context=context, suppress_output=True,
     ))
 

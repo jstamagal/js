@@ -54,8 +54,8 @@ async def run_turn_async(cfg, system, messages, telemetry,
 - `messages`: the history as js records (`{"role", "content", ...}`). It is
   mutated in place. The turn appends assistant records, tool records, nudges
   and steers.
-- `telemetry`: `runtime.Telemetry(debug_log, trace_sink=None, transcript_log=None, sink=None, ...)`.
-  `Telemetry(None)` logs nothing.
+- `telemetry`: `runtime.Telemetry(session_file=None, trace_sink=None, sink=None, ...)`.
+  `Telemetry()` records nothing.
 - `tool_context`: defaults to `toolkit.STOCK_CONTEXT`, the shared one the REPL
   uses. Pass your own for isolation.
 - `suppress_output`: answer and reasoning output events are marked
@@ -90,7 +90,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 7. A turn creates and owns an `MCPHost` only when no host was passed, there is
    no ceiling, and `cfg.mcp.servers` is non-empty. It closes the host in
    `finally`. Then comes the rest of the narrowing, which needs the host:
-   - `runnable(context)`: tools that cannot run here are left off. Each one emits a `tool_unpublished` flight record with the reason, for example a missing API key.
+   - `runnable(context)`: tools that cannot run here are left off. Each one emits a `tool_unpublished` telemetry record with the reason, for example a missing API key.
    - `lazy_surface(cwd, mcp_host=, disabled_skills=, skill_catalog=)`: the surface the model sees, which grows through `tool_discovery`.
 8. `SurfaceJournal(...)` is built here. Its `restore()` runs later, as the
    first statement inside the `try`, after `turn_start`: it reloads the lazy
@@ -103,7 +103,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
    - `context.tool_call_hooks = event_hooks` (subagents answer to these)
    - `context.tool_approval = Approval(approve, running_loop)`
 10. `TurnEvents(...).start(len(messages))` emits `turn_start`.
-11. With `trace`, `_trace_banner` prints the run line: `host= model= key=set|none wire= provider= base= ctx= max_out= [effort=] connect_timeout= first_byte_timeout= vision= tools=`. The console (`ConsoleSink._on_run_line`) draws it only when its fields differ from the last it drew for that telemetry, so the REPL shows it once and again after a change; `screen.log` gets it every turn.
+11. With `trace`, `_trace_banner` prints the run line: `host= model= key=set|none wire= provider= base= ctx= max_out= [effort=] connect_timeout= first_byte_timeout= vision= tools=`. The console (`ConsoleSink._on_run_line`) draws it only when its fields differ from the last it drew for that telemetry, so the REPL shows it once and again after a change.
 12. Next come `StreamSink`, `TurnBudget`, `CallLimits.from_settings`, `ModelCaller`,
     and `ToolErrorTracker.from_settings`. Context vars are set for the output
     sink, the network role/label, network notices and the usage meter
@@ -147,7 +147,7 @@ Each attempt:
    - takes `incomplete_reason` from the result or the provider metadata
    - records usage (`usage_mod.record`) and sets `context.last_prompt_tokens`, `last_cached_tokens` and `last_output_tokens`
    - runs prompt-cache break detection (`compaction.note_response`)
-   - writes the `turn_complete` flight record (this record is per call, despite its name)
+   - writes the `turn_complete` telemetry record (this record is per call, despite its name)
    - appends to `call_stats` and emits the `call_stats` output event
 6. Recovery, checked in this order:
    - **Silent overflow** (`silent_overflow`: prompt tokens > window, or a cap-cut empty reply at ≥99% of the window). With `SILENT_OVERFLOW_RECOVERY on` and overflow rounds left, js sheds history (`budget.recover_overflow`) and resends. If text was already shown, the reply is kept and marked `usage_stale`.
@@ -200,7 +200,7 @@ compaction is not done here. That is `Conversation.maybe_compact` /
    incomplete (REASON); dropped truncated tool call arguments for TOOLS. Send
    large content across several smaller calls."). A truncated `write` has its
    content held (`held.hold_failed_call`), so the model can finish it with
-   `from_held`. Flight record: `tool_call_dropped`.
+   `from_held`. Telemetry record: `tool_call_dropped`.
 3. `dispatch_registry = registry.dispatch_registry()` freezes what may run.
 4. `tool_calls.normalize_tool_call_batch(...)` (see tool-dispatch.md): every
    distinct call is kept; an exact duplicate in the same reply is dropped.
@@ -245,10 +245,10 @@ transcript, it is the loop, not the operator.
 - `RepeatedCalls` (in `_record_tool_results`, after the batch cap): a call with
   the tool and arguments of the one before it (key order aside), across
   replies, extends a run. At 3, 5 and 8 in a row its result ends with the
-  `repeated-tool-call` reminder and a `tool_call_repeated` flight record. The
+  `repeated-tool-call` reminder and a `tool_call_repeated` telemetry record. The
   call always runs.
 - `steer`: a returned dict is appended with a timestamp, plus a `steered`
-  flight record and the `Steered.` notice; a dict js built from task results
+  telemetry record and the `Steered.` notice; a dict js built from task results
   or the board (`board.handover`, key `handover`, dropped here) gets no notice.
 
 ## Exit paths

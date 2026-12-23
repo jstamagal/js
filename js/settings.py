@@ -323,7 +323,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SILENT_OVERFLOW_RECOVERY", "bool"),
     SettingSpec("SIGNED_REASONING_RECOVERY", "bool"),
     # --- runtime ---
-    SettingSpec("DEBUG_LOG", "bool", empty=EMPTY_OFF),
     SettingSpec("PARALLEL_TOOLS_MAX", "int"),
     SettingSpec("RETRY_COUNT_MAX", "int"),
     SettingSpec("RETRY_WAIT_MAX", "float"),
@@ -333,15 +332,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("OUTPUT_TOKENS_RETRY_MAX", "int"),
     SettingSpec("OUTPUT_RESUMES_MAX", "int"),
     SettingSpec("STEER_MODE", "str"),
-    SettingSpec("REQUEST_LOG", "bool", empty=EMPTY_OFF),
-    SettingSpec("REQUEST_LOG_DIR", "str", empty=EMPTY_NONE),
-    SettingSpec("TRANSCRIPT_USER_LABEL", "str"),
-    SettingSpec("TRANSCRIPT_ASSISTANT_LABEL", "str"),
-    SettingSpec("TRANSCRIPT_SPEAKER_FORMAT", "str"),
-    SettingSpec("TRANSCRIPT_TIMESTAMP_FORMAT", "str"),
-    SettingSpec("TRANSCRIPT_DISABLE_ALL_ON_ERROR", "bool"),
-    SettingSpec("TRANSCRIPT_LOG", "bool", empty=EMPTY_OFF),
-    SettingSpec("TRANSCRIPT_LOG_DIR", "str", empty=EMPTY_NONE),
     SettingSpec("INLINE_CODE", "bool", empty=EMPTY_OFF),
     SettingSpec("BENCH_FRESH_DIR", "str"),
     # --- events ---
@@ -349,7 +339,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("EXEC_OUTPUT_MAX", "int"),
     # --- compact ---
     SettingSpec("COMPACTION_AUTO", "bool", empty=EMPTY_OFF),
-    SettingSpec("COMPACTION_LOG_DIR", "str", empty=EMPTY_NONE),
     SettingSpec("CONTEXT_SIZE_PER_MODEL", "map", empty=EMPTY_NONE),
     SettingSpec("CONTEXT_SIZE_UNKNOWN", "int",
                 empty=EMPTY_NONE),

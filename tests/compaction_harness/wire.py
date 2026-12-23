@@ -182,7 +182,7 @@ async def wire(mode):
                 cfg,
                 "",
                 messages,
-                R.Telemetry(cfg.agent_dir / "events.jsonl"),
+                R.Telemetry(cfg.session_file),
                 tool_registry=registry,
                 tool_context=context,
                 suppress_output=True,

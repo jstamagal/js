@@ -248,8 +248,7 @@ def _run_compact_offline(session: str, *, agent: str | None = None, focus: str =
         messages = M.load_replay_messages(cfg.session_file)
         emit, skipped = compaction.track_compact_skips(compaction.printing())
         result = compaction.compact_now_sync(cfg, prompt_spec.system, messages, focus=focus, forced=True,
-                                             model=model, emit=emit,
-                                             log_dir=compaction.flight_log_dir(cfg))
+                                             model=model, emit=emit)
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001

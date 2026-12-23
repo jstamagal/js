@@ -51,7 +51,7 @@ def test_steered_message_follows_the_tool_results_and_precedes_the_next_call(mon
     messages = [{"role": "user", "content": "go"}]
 
     one_turn(
-        config(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+        config(tmp_path), "SYS", messages, runtime.Telemetry(),
         tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         steer=lambda: offered.pop() if offered else None,
     )

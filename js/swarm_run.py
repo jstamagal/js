@@ -533,7 +533,7 @@ class Runner:
             if self.gate is None:
                 slots = _slots(cfg, self.spec_slots)
                 self.gate = asyncio.Semaphore(slots) if slots > 0 else contextlib.nullcontext()
-            telemetry = runtime.Telemetry(debug_log=cfg.debug_log)
+            telemetry = runtime.Telemetry(session_file=cfg.session_file)
 
             async def gated(*args: Any, **kwargs: Any) -> None:
                 async with self.gate:
@@ -562,7 +562,7 @@ class Runner:
             await self.turn(spec.name, events, chat.turn({"role": "user", "content": spec.opener}, **turn_kwargs))
             while not agent.stop_seen:
                 with contextlib.suppress(Exception):
-                    await chat.maybe_compact(emit=compaction.printing(), log_dir=compaction.flight_log_dir(cfg))
+                    await chat.maybe_compact(emit=compaction.printing())
                 events.emit("sleep")
                 landed = await agent.sleep_async()
                 events.emit("wake", count=len(landed), seqs=[m.seq for m in landed if m.seq],
