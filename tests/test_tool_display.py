@@ -219,8 +219,12 @@ def _traced_on_screen(calls) -> list[str]:
 
 
 def test_a_shell_command_is_quiet_only_when_all_of_it_looks_around():
-    quiet = ("ls -la", "cd /tmp && git status | head -3", "cat a.txt; wc -l a.txt")
-    loud = ("just test", "ls > listing.txt", "git status && git commit -m x", "ls\nrm -rf build")
+    quiet = ("ls -la", "cd /tmp && git status | head -3", "cat a.txt; wc -l a.txt",
+             "find . -name '*.py' | sort -rn", "git branch -a", "git branch")
+    loud = ("just test", "ls > listing.txt", "git status && git commit -m x", "ls\nrm -rf build",
+            "ls & rm -rf build", "echo $(rm -rf x)", "echo `rm -rf x`", "cat <(rm -rf x)",
+            "find . -name '*.o' -delete", "find . -exec rm {} +", "fd -x rm", "sort -o a a",
+            "git branch -D main", "git branch --delete main", "git branch new")
 
     assert [tool_screen.call_kind("shell", {"command": command}) for command in quiet] == ["quiet"] * len(quiet)
     assert [tool_screen.call_kind("shell", {"command": command}) for command in loud] == ["command"] * len(loud)

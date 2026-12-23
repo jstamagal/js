@@ -89,7 +89,7 @@
 **`call_kind`** decides the shape:
 - `quiet` when the tool is in `TOOLS_QUIET`;
 - `agent` when the call has a `tasks` list;
-- `quiet` when `Presentation.quiet_when` is true (for shell: every command is in `SHELL_QUIET`, the command is one line, and it has no `>`);
+- `quiet` when `Presentation.quiet_when` is true (for shell: every command is in `SHELL_QUIET`, the command is one line, writes nowhere (`>`), runs nothing else (`&`, `$(...)`, backticks) and no argument makes it change something, as `find -delete` or `git branch -D`);
 - otherwise `Presentation.kind` (`loud`, `command` or `diff`).
 
 ### Folding (`console.ToolTrace`)
