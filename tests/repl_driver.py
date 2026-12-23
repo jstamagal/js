@@ -19,6 +19,7 @@ import inspect
 import sys
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.application.current import get_app_session
@@ -175,9 +176,10 @@ def stub_screen(monkeypatch, lines, *, wait: bool = False, screen_parts: dict | 
 
 
 def run_async(monkeypatch, cfg, lines, *, wait: bool = False, screen_parts: dict | None = None,
-              **state_kwargs) -> dict:
+              trace_to: Path | None = None, **state_kwargs) -> dict:
     """Run the REPL over `lines` (see `stub_screen`) and return its state."""
     state, prompt_spec = repl_state(cfg, **state_kwargs)
+    state.debug_file = trace_to
     session = repl.Repl(cfg, state, prompt_spec)
     return owning_loop.run_owning_loop(session.run(_screen(lines, wait, screen_parts, session.idle)))
 

@@ -13,12 +13,10 @@ exported as `JS_HOME`). Every file name below is a constant in `js/paths.py`.
     -<project-slug>/                  one directory per project
       <chat>/                         one directory per chat
       swarm-YYYY-MM-DD-HH-MM[-N]/<member>/   a swarm run, one chat per member
-  var/log/                            logs that belong to no chat (unsaved runs, js's own)
-    <agent>/<agent>-<pid>.log         request trace of an unsaved run
-    <agent>/events.jsonl              DEBUG_LOG events of an unsaved run
-    <agent>/compactions/              compaction flights of an unsaved run
-    transcript/<agent>/<agent>-<pid>.log   screen log of an unsaved run
+  var/log/                            logs that belong to no chat
     kill.log                          killed command trees (KILL_LOG_FILE unset)
+    board.log                         every board message
+    schedule/<name>.log               a scheduled job's output
   var/cache/
     images/<sha256>                   one copy of every image any chat sent
     sessions.sqlite                   picker catalog + FTS5 search index (derived, rebuildable)
@@ -62,21 +60,12 @@ and makes a fresh one (`-a` also tars it).
 |---|---|---|
 | `session.jsonl` | the record: append-only JSONL, never rewritten. See `record-format.md` | `session_store.append` (exclusive flock + fsync); start records from `session_catalog`, messages and marks from `memory`, usage from `usage.charge` |
 | `session.txt` | readable transcript: 4 header lines, a blank, then one `#NNNN HH:MM speaker text` row per message. Derived; never holds tool output | `session_text.refresh` after each write (while `SESSION_TEXT_AUTO_REFRESH` is on), atomic temp + `os.replace` |
-| `screen.log` | what the screen showed, ANSI stripped, `[%H:%M] ` timestamps, `<USER> `/`<APE> ` speaker prefixes, every tool call whole | `transcript.TranscriptLogSink` (gate `TRANSCRIPT_LOG`) |
-| `debug.log` | request trace: `━━ REQUEST (model_client) ━━` + JSON header, the system prompt and tool schemas once per turn, `── MESSAGES (+n) ──`, compaction `FLIGHT {json}` lines; with `-d`, the concise trace and answer too | `debug_trace.DebugTraceSink` (gate `REQUEST_LOG`) |
-| `events.jsonl` | every internal event | only with `DEBUG_LOG on` |
 | `reads.json` | the read ledger behind read-before-write; also what compaction re-attaches | `toolkit/reads` |
 | `images/<sha256>` | hard links of `var/cache/images/<sha256>` (a copy across filesystems). Linked **before** the record naming it is appended | `media.link_into` |
 | `tool-results/` | spilled tool results (below) | `toolkit/results`, shell, task jobs |
-| `compactions/` | one JSONL flight log per compaction attempt, `YYYY-MM-DD-HH-MM-SS[-N].jsonl` | `compaction_flight.CompactionFlight` |
 | `workspace` | one line: the workspace path relative to the home, e.g. `home/defaultagent/repl-…` | `session_store.work_dir` |
 | `kernel/`, `probes/` | python kernel output and `kernel.log`; browser/terminal captures | the respective tools |
 | `agents/<name>-NN/` | each subagent run, the same shape | `session_store.claim_subagent` |
-
-**`screen.log` and the request trace exist only for the REPL, `-p` and
-`--bench` chats.** Subagent runs and swarm members never get them; their
-`debug.log`, if one exists, holds only the compaction `FLIGHT {…}` lines. To see
-what a subagent did, read its `session.jsonl`/`session.txt`.
 
 `$JS_CHAT`: inside tool messages, an absolute path under the chat directory is
 stored as `$JS_CHAT/…` (e.g. `$JS_CHAT/tool-results/result-….txt`) and expanded
@@ -151,7 +140,6 @@ has no lock files. Holding is per open file description.
 | worker hold | a subagent run / swarm member directory | exclusive, non-blocking | `ValueError("worker session is already running: …")` |
 | journal | `session.jsonl` | exclusive per append (readers shared) | blocks; reopens up to 3× if a rotation swapped the inode |
 | home hold | `var/sessions/` directory | shared, whole process | `js init -b/-a` takes it exclusive: "Not moving the home: a js process holds it." |
-| logs | `screen.log`, `debug.log` | shared while open | rotation skips them as "in use" |
 | index rebuild | `var/cache/` directory | exclusive | blocks |
 | prompt history | `history.jsonl` | exclusive per append | blocks |
 
@@ -172,24 +160,17 @@ treat None as live). There is no liveness record and no pid file.
 
 ## Logs
 
-| log | saved chat | unsaved run | gate (default) | override |
-|---|---|---|---|---|
-| request trace | `<chat>/debug.log` | `var/log/<agent>/<agent>-<pid>.log` | `REQUEST_LOG` (on) | `REQUEST_LOG_DIR` → `<dir>/<chat name>.log` |
-| screen log | `<chat>/screen.log` | `var/log/transcript/<agent>/<agent>-<pid>.log` | `TRANSCRIPT_LOG` (on) | `TRANSCRIPT_LOG_DIR` → `<dir>/<chat name>.log` |
-| events | `<chat>/events.jsonl` | `var/log/<agent>/events.jsonl` | `DEBUG_LOG` (off) | — |
-| compaction flights | `<chat>/compactions/…jsonl` | `var/log/<agent>/compactions/<agent>-<pid>-<id>.jsonl` | always | `COMPACTION_LOG_DIR` |
-| killed processes | — | `var/log/kill.log` | — | `KILL_LOG_FILE` |
+A chat has one log, its `session.jsonl`: messages, usage, and `event:` marks for
+failures and compaction attempts (`record-format.md`). A run with `-n` keeps
+none.
 
-- The `*_DIR` overrides name files by the chat directory's bare name, so two
-  same-named chats in different projects share one file there.
-- `-d`/`--debug` streams the concise per-turn diagnostics and the answer live to
-  the terminal as well as the debug sink; the full request trace still goes only
-  to the file. `--debug-file PATH` adds a second sink. The two are mutually
-  exclusive.
-- `/set REQUEST_LOG|TRANSCRIPT_LOG|DEBUG_LOG …` takes effect live in the REPL.
-- Screen-log format settings: `TRANSCRIPT_USER_LABEL` (`USER`),
-  `TRANSCRIPT_ASSISTANT_LABEL`, `TRANSCRIPT_SPEAKER_FORMAT` (`<{speaker}> `),
-  `TRANSCRIPT_TIMESTAMP_FORMAT` (`[%H:%M] `), `TRANSCRIPT_DISABLE_ALL_ON_ERROR`.
+- `var/log/kill.log` (`KILL_LOG_FILE`): every process tree js killed.
+- `--debug-file PATH` appends the full request trace to PATH: system prompt, tool
+  schemas, each call's messages, and telemetry as `FLIGHT {json}` lines; under
+  `-p` also the concise trace and the answer. Nothing writes this trace without
+  the flag.
+- `-d`/`--debug` (`-p`) streams the concise trace and the answer live to stdout
+  and writes no file. The two flags are mutually exclusive.
 - A failing log write never breaks a turn.
 
 ## Tool-result spills (`tool-results/`)

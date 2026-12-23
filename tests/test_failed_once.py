@@ -1,15 +1,16 @@
-"""A place that fails reports its error the first time only, and a log file
+"""A place that fails reports its error the first time only, and a trace
 that fails a write is dropped without breaking the writer."""
 
 from __future__ import annotations
 
 import pytest
 
-from js import debug_trace, output, transcript
+from js import debug_trace, output
 
 
 class _Broken:
     name = "/broken.log"
+    closed = False
 
     def write(self, text):
         raise OSError(28, "No space left on device")
@@ -18,7 +19,7 @@ class _Broken:
         raise OSError(28, "No space left on device")
 
     def close(self):
-        pass
+        self.closed = True
 
 
 class _Notices:
@@ -46,22 +47,19 @@ def test_failed_once_reports_each_place_once(notices):
     assert "ValueError" in notices[0] and "a" in notices[0]
 
 
-def test_transcript_log_drops_failed_file_and_reports_once(notices, tmp_path):
-    good = open(tmp_path / "good.log", "a", encoding="utf-8")
-    sink = transcript.TranscriptLogSink([_Broken(), good], [], settings={"TRANSCRIPT_DISABLE_ALL_ON_ERROR": False})
-    sink.write_plain("one\n")
-    sink.write_plain("two\n")
-    sink.close()
-    assert len(notices) == 1 and "/broken.log" in notices[0]
-    text = (tmp_path / "good.log").read_text()
-    assert "one" in text and "two" in text
-
-
-def test_debug_trace_drops_failed_file_and_reports_once(notices, tmp_path):
-    good = open(tmp_path / "good.log", "a", encoding="utf-8")
-    sink = debug_trace.DebugTraceSink([_Broken(), good], [])
+def test_debug_trace_that_fails_a_write_stops_and_reports_once(notices, tmp_path):
+    sink = debug_trace.DebugTraceSink(tmp_path / "trace.log")
     sink.write("one\n")
+    good, sink._file = sink._file, _Broken()
     sink.write("two\n")
+    sink.write("three\n")
     sink.close()
+    good.close()
     assert len(notices) == 1 and "/broken.log" in notices[0]
-    assert (tmp_path / "good.log").read_text() == "one\ntwo\n"
+    assert (tmp_path / "trace.log").read_text() == "one\n"
+
+
+def test_debug_trace_that_does_not_open_is_reported_and_left_out(notices, tmp_path):
+    assert debug_trace.open_trace(tmp_path) is None
+    assert debug_trace.open_trace(None) is None
+    assert len(notices) == 1
