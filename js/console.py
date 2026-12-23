@@ -1,6 +1,5 @@
-"""js's console: the sink that draws a turn's output events on stdout, or on
-the screen when the telemetry's factories are set (`Telemetry.display_factory`,
-`reasoning_factory`, `exchange_factory`)."""
+"""js's console: the sink that draws a turn's output events on stdout, or in
+the window the telemetry has a pane of (`Telemetry.pane`, `screen.Pane`)."""
 
 from __future__ import annotations
 
@@ -103,8 +102,8 @@ class ToolTrace:
     """What one turn shows of its tool calls.
 
     At TOOLS_DISPLAY 1 the quiet calls between two things that are not quiet are
-    a run: each tool's calls in it share one row. On a screen that can redraw
-    (`Telemetry.exchange_factory`) a row is drawn when its first call starts
+    a run: each tool's calls in it share one row. In a window
+    (`Telemetry.pane`) a row is drawn when its first call starts
     and redrawn as calls join it; on plain stdout the run is written when it
     ends."""
 
@@ -113,8 +112,9 @@ class ToolTrace:
         self._folds: dict[str, _Fold] = {}
         self._held: list[str] = []  # failed quiet calls of a run not yet written
 
-    def _factory(self) -> Callable[[], Any] | None:
-        return getattr(self._telemetry, "exchange_factory", None)
+    @property
+    def _pane(self) -> Any:
+        return getattr(self._telemetry, "pane", None)
 
     def _fold_text(self, fold: _Fold) -> str:
         if not fold.calls:
@@ -123,12 +123,11 @@ class ToolTrace:
                                         answered=[id(key) in fold.answered for key, _args in fold.calls])
 
     def _draw(self, fold: _Fold) -> None:
-        factory = self._factory()
-        if factory is None:
+        if self._pane is None:
             return
         text = self._fold_text(fold)
         if fold.exchange is None:
-            fold.exchange = factory()
+            fold.exchange = self._pane.exchange()
             fold.exchange.open(text)
             if (whole := self._fold_whole(fold)) is not None:
                 # A call that reaches the trace with its result unfolds at once too.
@@ -151,7 +150,7 @@ class ToolTrace:
         """End the run: the next quiet call starts a new row. Caller holds its `output.lock_of`."""
         folds, held = self._folds, self._held
         self._folds, self._held = {}, []
-        if self._factory() is not None:
+        if self._pane is not None:
             for fold in folds.values():
                 if fold.exchange is not None and not fold.running:
                     fold.exchange.close(self._fold_text(fold), self._fold_whole(fold))
@@ -168,7 +167,7 @@ class ToolTrace:
         opened = _OpenCall(name, args, malformed)
         with output.lock_of(self._telemetry):
             # Quiet calls fold only on the screen, where the fold keys unfold them.
-            if (level == 1 and not malformed and self._factory() is not None
+            if (level == 1 and not malformed and self._pane is not None
                     and call_kind(name, args, settings) == "quiet"):
                 fold = self._folds.get(name)
                 if fold is None:
@@ -179,9 +178,8 @@ class ToolTrace:
                 self._draw(fold)
                 return opened
             self.settle()
-            factory = self._factory()
-            if factory is not None:
-                opened.exchange = factory()
+            if self._pane is not None:
+                opened.exchange = self._pane.exchange()
                 opened.exchange.open(tool_display.render_exchange(
                     name, args, None, level=level, preview=tool_display.preview_lines(settings),
                     malformed=malformed, settings=settings))
@@ -233,7 +231,7 @@ class ToolTrace:
                 return
             # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
             level = 1
-        can_unfold = self._factory() is not None
+        can_unfold = self._pane is not None
         # Pictures of the media a call wrote are drawn only on the screen:
         # plain stdout is `js -p`'s output.
         finished = tool_display.render_exchange(
@@ -257,7 +255,7 @@ class ToolTrace:
             # A call shown as it started stays where it was shown: in its
             # fold row, or in a row of its own.
             quiet = (fold is not None if opened is not None
-                     else level == 1 and not malformed and self._factory() is not None
+                     else level == 1 and not malformed and self._pane is not None
                      and call_kind(name, args, settings) == "quiet")
             screen = tool_output(name, result, args)
             failed = screen.failed
@@ -291,11 +289,10 @@ class ToolTrace:
                 tight = tool_display.render_exchange(
                     name, args, result, level=level, preview=tool_display.preview_lines(settings),
                     malformed=malformed, settings=settings)
-                factory = self._factory()
-                if factory is None:
+                if self._pane is None:
                     self._held.append(tight)
                 else:
-                    row = factory()
+                    row = self._pane.exchange()
                     row.open(tight)
                     row.close(tight, whole)
                 return
@@ -510,19 +507,10 @@ class ConsoleSink:
         network_display.always(network_display.LabelledLine(label, line) if label else line)
 
     def _on_subagent_start(self, **fields: Any) -> None:
-        self._agent_notice(msgs.SUBAGENT_STARTED, subagent_started_fields(fields))
+        msgs.say(msgs.SUBAGENT_STARTED, file=sys.stderr, flush=True, **subagent_started_fields(fields))
 
     def _on_subagent_end(self, **fields: Any) -> None:
-        self._agent_notice(msgs.SUBAGENT_FINISHED, subagent_finished_fields(fields))
-
-    def _agent_notice(self, message: msgs.Message, fields: dict) -> None:
-        """A subagent's line on stderr: on the screen a notice, which waits
-        for a reply streaming in its window to end (`Scrollback.notice`)."""
-        notice = getattr(sys.stderr, "write_notice", None)
-        if callable(notice):
-            notice(msgs.line_for(message, file=sys.stderr, **fields) + "\n")
-        else:
-            msgs.say(message, file=sys.stderr, flush=True, **fields)
+        msgs.say(msgs.SUBAGENT_FINISHED, file=sys.stderr, flush=True, **subagent_finished_fields(fields))
 
     def _on_kernel_execution(self, *, context: Any, **fields: Any) -> None:
         kernel_display.render_execution(context, **fields)
@@ -559,10 +547,10 @@ class ConsoleSink:
         shown = self._shown(stream)
         if shown.answer is None:
             self._on_tools_settle()
-            factory = self._telemetry.display_factory
+            pane = self._telemetry.pane
             shown.answer = (
-                factory(markdown) if factory is not None
-                else display.Display.for_stream(sys.stdout, markdown=markdown)
+                pane.reply(markdown) if pane is not None
+                else display.Display.for_stream(self._telemetry.answer_stream or sys.stdout, markdown=markdown)
             )
             shown.answer.speaker(*display.agent_speaker())
         shown.answer.chunk("text", text)
@@ -581,9 +569,9 @@ class ConsoleSink:
         shown = self._shown(stream)
         if shown.thinking is None:
             self._on_tools_settle()
-            factory = self._telemetry.reasoning_factory
+            pane = self._telemetry.pane
             shown.thinking = (
-                factory(level) if factory is not None
+                pane.reasoning(level) if pane is not None
                 else StderrReasoning(level, sys.stderr)
             )
         shown.thinking.append(text)

@@ -718,10 +718,12 @@ class Display:
 
     def end(self) -> None:
         """Finish the stream for good: `finish`, then tell ``on_end`` once."""
-        self.finish()
-        on_end, self._on_end = self._on_end, None
-        if on_end is not None:
-            on_end()
+        try:
+            self.finish()
+        finally:
+            on_end, self._on_end = self._on_end, None
+            if on_end is not None:
+                on_end()
 
 
 def blocking_stdio() -> None:

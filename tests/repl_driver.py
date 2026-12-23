@@ -31,6 +31,7 @@ from prompt_toolkit.output import DummyOutput
 
 from js import (
     cli,
+    demo,
     fset,
     keys,
     owning_loop,
@@ -132,9 +133,16 @@ def _screen(lines, wait, screen_parts, idle):
             self._out.write(text)
             super().append(text)
 
-        def answer_commit(self, rendered: str) -> None:
-            self._out.write(rendered)
-            super().answer_commit(rendered)
+        def reply(self) -> screen_scrollback.Reply:
+            reply = super().reply()
+            commit = reply.commit
+
+            def shown(text: str) -> None:
+                self._out.write(text)
+                commit(text)
+
+            reply.commit = shown
+            return reply
 
     def build_screen(*, on_line, on_eof, on_ex, **kwargs):
         if screen_parts is not None:
@@ -145,6 +153,12 @@ def _screen(lines, wait, screen_parts, idle):
 
 
 _run = repl.Repl.run
+
+
+def pane_on(scrollback: screen_scrollback.Scrollback, columns: int = 80) -> screen.Pane:
+    """The pane of ``scrollback`` in a window ``columns`` wide; what it is
+    sent is drawn at once, on this thread."""
+    return screen.Pane(demo.Now(), scrollback, demo.Unseen(columns))
 
 
 def stub_screen(monkeypatch, lines, *, wait: bool = False, screen_parts: dict | None = None) -> None:

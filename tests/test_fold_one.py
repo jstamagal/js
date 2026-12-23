@@ -22,8 +22,8 @@ def _fold(scrollback, name: str, lines: int = 60):
     """A folded tool row whose whole form is ``lines`` lines long."""
     folded = f"read {name}\n"
     whole = folded + "".join(f"{name} line {n}\n" for n in range(lines))
-    span = scrollback.exchange_open(folded)
-    scrollback.exchange_close(span, folded, whole)
+    span = scrollback.exchange(folded)
+    span.close(folded, whole)
     return span
 
 
@@ -214,8 +214,8 @@ def test_fold_round_trip_preserves_retained_scrollback(monkeypatch, level):
         _text(scrollback, 120, "prior")
         if level is None:
             folded = "read x\n"
-            span = scrollback.exchange_open(folded)
-            scrollback.exchange_close(span, folded, "x" * 40 + "\n" + "body\n" * 60)
+            span = scrollback.exchange(folded)
+            span.close(folded, "x" * 40 + "\n" + "body\n" * 60)
         else:
             span = scrollback.reasoning(level)
             span.append("body\n" * 60)

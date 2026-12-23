@@ -67,11 +67,11 @@ def _show(draw: Callable[[Any, int | None], None], limit: int) -> None:
     """Print a kernel render. KERNEL_LINES_MAX caps it only on the screen,
     as a fold the fold keys unfold to the whole render; anywhere
     else nothing can unfold it, so it prints whole."""
-    folded = getattr(sys.stderr, "write_folded", None)
-    if callable(folded):
+    pane = getattr(sys.stderr, "pane", None)
+    if pane is not None:
         capped, whole = _drawn(draw, limit), _drawn(draw, None)
         if capped != whole:
-            folded(capped, whole)
+            pane.folded(capped, whole)
             return
     draw(_console(), None)
 

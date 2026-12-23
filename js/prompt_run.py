@@ -618,17 +618,14 @@ def _turns_captured(prepared: _PreparedRun, trace_sink, turns: Callable[[], None
     telemetry = prepared.telemetry
     capture = trace_sink if trace_sink is not None else io.StringIO()
     trace = bool(getattr(prepared.cfg, "trace", False))
-    visible_display = telemetry.display_factory
     if trace:
-        answer_sink = capture
-        telemetry.display_factory = (
-            lambda markdown: display_mod.Display.for_stream(answer_sink, markdown=markdown))
+        telemetry.answer_stream = capture
         capture = debug_trace.StderrTee(trace_sink) if trace_sink is not None else sys.stderr
     try:
         with contextlib.redirect_stdout(capture):
             turns()
     finally:
-        telemetry.display_factory = visible_display
+        telemetry.answer_stream = None
 
 
 def _finish(prepared: _PreparedRun) -> int:

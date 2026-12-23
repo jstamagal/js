@@ -41,8 +41,8 @@ A py-spy profile of the owner's REPL, with only 45 samples, so the shares are ro
 **Scheduling and screen**
 - `js/supervisor.py`: one asyncio loop and a registry of tasks.
 - `js/repl.py` (`Repl.run`): a thread pool of 32; the `OwnerSeat` of window contexts; the `AgentsView`; `wake` and `task_settled` (SUBAGENT_WAKE); `board.open_main`; `wind_down` and the backstop that cancels every job on exit; `task_records.adopt` at start. `_status_bar_line` reads the shown window's `context.turn_status`, `last_prompt_tokens` and `context_tokens`.
-- `js/subagent_windows.py`, `SubagentWindow`: `telemetry` (`screen.drawing_into`), `writing` (aims prints at the window), `steer` (lines typed there), `finished` (keeps the in-process resume closure and `chat`), `chat_config`, `set_model_config` (mutates `chat.cfg`), `start_compact` (in-process compaction), `send`, `_launch` (`/window new`), `_turns`, `cancel` (cancels the task). `SubagentWindows` has `open` and `window_of`.
-- `js/screen.py`: the writer seam is `ScreenReasoningDisplay`, `ScreenLive`, `reply_display`, `ScreenExchange`, `_ScreenStdout`, `drawing_into`. Each method marshals a call with string arguments onto the loop, and that is all a window ever receives. `Display._refresh` already skips when its window is hidden.
+- `js/subagent_windows.py`, `SubagentWindow`: `telemetry` (its turns draw in the window's `screen.Pane`), `writing` (aims prints at the window), `steer` (lines typed there), `finished` (keeps the in-process resume closure and `chat`), `chat_config`, `set_model_config` (mutates `chat.cfg`), `start_compact` (in-process compaction), `send`, `_launch` (`/window new`), `_turns`, `cancel` (cancels the task). `SubagentWindows` has `open` and `window_of`.
+- `js/screen.py`: the writer seam is `Pane` (`print`, `reply`, `reasoning`, `exchange`), which `_ScreenStdout` writes to as well. Each method marshals a call with string arguments onto the loop, and that is all a window ever receives. `Display._refresh` already skips when its window is hidden.
 
 **Cross-process pieces**
 - `js/board.py` and `js/swarm.py`: seats, inboxes and the log are files, so `send`, `post` and `ask` already work across processes. `open_main` names the room with the pid. `swarm.Agent()` joins and starts a pulse thread, so a second `Agent` object for the same seat in another process is fine; swarm runners do exactly that.
@@ -122,8 +122,8 @@ Why a socket and not the alternatives:
 
 | View | Source |
 |---|---|
-| Subagent window scrollback | The worker renders with today's Display, ToolTrace and fset code, then sends the exact `ScreenLive`, `ScreenExchange`, `ScreenReasoningDisplay` and `_ScreenStdout` calls as ops. The hub applies them to the same `Scrollback` methods. Width-dependent wrapping of spans stays in the hub (`AnswerSpan.render(width)`). Committed ops are also appended by the worker to `<chat>/screen-ops.jsonl` for replay after a reload. Ephemeral ops (`answer_update`, `exchange_update`) are sent but not logged. |
-| Hidden windows | The worker is told `shown=false`, so `Display._refresh` does not run and no `answer_update` is sent. Commits, exchanges and reasoning still go, merged per 50 ms batch. |
+| Subagent window scrollback | The worker renders with today's Display, ToolTrace and fset code, then sends the exact `Pane` calls as ops. The hub applies them to the same `Scrollback` methods. Width-dependent wrapping of spans stays in the hub (`Exchange.render(width)`). Committed ops are also appended by the worker to `<chat>/screen-ops.jsonl` for replay after a reload. Ephemeral ops (`Reply.update`, `Exchange.update`) are sent but not logged. |
+| Hidden windows | The worker is told `shown=false`, so `Display._refresh` does not run and no `Reply.update` is sent. Commits, exchanges and reasoning still go, merged per 50 ms batch. |
 | Status bar in a subagent window | A hub-side `RemoteContext` (a `TurnStatus` updated from `status`, plus token fields and the worker's `config` from `started`) is set as `Worker.context` and `SubagentWindow.context`. `time.monotonic` values are shipped raw: same host, CLOCK_MONOTONIC. A one-line test should assert this. |
 | Window list, labels, `/window closed` | Hub objects, unchanged. |
 | Agents pane | `task_jobs` in the hub, `board.Recent` (board log file), `window_of`, all unchanged. |
@@ -230,7 +230,7 @@ Each step lands on its own worktree branch. Each ends with `just lint`, the focu
 - Files: new `js/screen_ops.py` (worker adapters that serialize, a merging 50 ms flusher, the hub applier, the `screen-ops.jsonl` writer for committed ops); `js/subagent_windows.py` remote mode (`RemoteWindow` link, `finished` without an in-process chat, `set_model_config` via `set_route`, `start_compact` via a compact process, `send` via a turn process); `js/repl.py` sends `size` on resize and `shown` on window switch; the status bar reads `RemoteContext`.
 - Tests:
   - golden test: the same scripted subagent turn gives identical `Scrollback.text()` in both modes;
-  - a hidden window receives no `answer_update` ops;
+  - a hidden window receives no `Reply.update` ops;
   - the status bar in a process window shows the worker's model and phase;
   - the core cases of `tests/test_subagent_windows.py`, `test_window_lifecycle.py`, `test_window_model.py` and `test_window_compaction.py`, run in process mode through a fixture parameter.
 

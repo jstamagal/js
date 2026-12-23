@@ -11,7 +11,6 @@ import contextlib
 import functools
 import subprocess
 import sys
-import threading
 from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -92,16 +91,85 @@ def _write_changed_rows(app, output, screen, cursor, color_depth, previous, *arg
 
 renderer._output_screen_diff = _write_changed_rows
 
-# The scrollback that ``sys.stdout`` writes made in this context land in; None
-# is the original conversation's. A subagent's window sets it for that
-# subagent's task, so what it prints lands in its window.
-writing_to: ContextVar[screen_scrollback.Scrollback | None] = ContextVar("js_screen_writing_to", default=None)
+
+
+class _Drawn:
+    """One block of a window as its writer holds it, on any thread: each call
+    is queued on the loop, in order with whatever else the window is sent,
+    and the first one puts the block there (``make``)."""
+
+    def __init__(self, loop, make: Callable[[], object]) -> None:
+        self._loop, self._make = loop, make
+        self._block: object = None
+
+    def __getattr__(self, method: str) -> Callable[..., None]:
+        return functools.partial(self._loop.call_soon_threadsafe, self._call, method)
+
+    def _call(self, method: str, *args) -> None:
+        if self._block is None:
+            self._block = self._make()
+        getattr(self._block, method)(*args)
+
+
+class _Answer(_Drawn):
+    """`display.LiveSurface` over an open reply (`screen_scrollback.Reply`)."""
+
+    def __init__(self, pane: Pane) -> None:
+        super().__init__(pane.loop, pane.scrollback.reply)
+        self.width, self.shown = pane.width, pane.scrollback.on_screen
+
+
+class Pane:
+    """Where one window's turns and commands draw, from any thread. Each call
+    is queued on the loop and asks for no redraw: the scrollback's window does
+    when it is on screen (`Windows`). While a reply streams it is the last
+    thing in the window, and what else is drawn goes above it
+    (`Scrollback._end`)."""
+
+    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application) -> None:
+        self.loop, self.scrollback, self._app = loop, scrollback, app
+
+    def width(self) -> int:
+        """The columns a line drawn in it may fill."""
+        return max(20, self._app.output.get_size().columns - 1)
+
+    def print(self, text: str) -> None:
+        self.loop.call_soon_threadsafe(self.scrollback.append, text)
+
+    def flush(self) -> None:
+        self.loop.call_soon_threadsafe(self.scrollback.flush)
+
+    def folded(self, folded: str, whole: str) -> None:
+        """A block shown as ``folded`` that the fold keys unfold to ``whole``,
+        as a folded tool row is."""
+        self.exchange().close(folded, whole)
+
+    def reply(self, markdown: bool) -> display.Display:
+        """What one streamed answer draws with: rendered Markdown, else its
+        text as it comes. `Display.end` closes the reply."""
+        answer = _Answer(self)
+        return display.Display(answer.commit, live=answer if markdown else None, on_end=answer.end)
+
+    def reasoning(self, level: int) -> _Drawn:
+        """One stretch of reasoning (`screen_scrollback.ReasoningBlock`)."""
+        return _Drawn(self.loop, lambda: self.scrollback.reasoning(level))
+
+    def exchange(self) -> _Drawn:
+        """One tool exchange (`screen_scrollback.Exchange`): opened when the
+        call starts, redrawn in place while it runs, closed when it ends."""
+        return _Drawn(self.loop, self.scrollback.exchange)
+
+
+# The pane that ``sys.stdout`` writes made in this context land in; None is
+# the original conversation's. A subagent's window sets it for that subagent's
+# task, so what it prints lands in its window.
+writing_to: ContextVar[Pane | None] = ContextVar("js_screen_writing_to", default=None)
 
 
 @contextlib.contextmanager
-def writing(scrollback: screen_scrollback.Scrollback):
-    """Send this context's ``sys.stdout`` writes to ``scrollback``."""
-    token = writing_to.set(scrollback)
+def writing(pane: Pane):
+    """Send this context's ``sys.stdout`` writes to ``pane``."""
+    token = writing_to.set(pane)
     try:
         yield
     finally:
@@ -109,7 +177,8 @@ def writing(scrollback: screen_scrollback.Scrollback):
 
 
 class View:
-    """One window: its number, its name ("" for none), its scrollback, what it
+    """One window: its number, its name ("" for none), its scrollback and the
+    pane that draws there (`Windows.attach`), what it
     shows (``owner``: None for the original conversation, else the object that opened it),
     whether it has output not yet seen (``active``), and the rows it asks for
     on a split screen (``height``; None shares the rows left over)."""
@@ -121,6 +190,7 @@ class View:
         self.owner = owner
         self.active = False
         self.height: int | None = None
+        self.pane: Pane | None = None
         self.window = screen_scrollback.ScrollbackWindow(scrollback)
         self.label_window: Window | None = None
         self.layout_pending = False
@@ -141,7 +211,8 @@ class Windows:
     ``WINDOW_MAX`` caps how many windows are open at once. ``parent_of``
     names the window of whatever started a window's owner, for `up`;
     ``left`` hears of each window that leaves the screen and stays open,
-    ``closed`` of each window closed."""
+    ``closed`` of each window closed. Once `attach` has told it the loop and
+    the application, each window has its `Pane`."""
 
     # Ctrl-W then a digit reaches windows 1 to 9; `/window N` and Ctrl-W g
     # reach any number.
@@ -150,6 +221,7 @@ class Windows:
     def __init__(self) -> None:
         self._views: dict[int, View] = {}
         self.main: View | None = None
+        self._screen: tuple | None = None
         self.visible: list[int] = []
         self.current = 1
         # The window that was current before this one, for `back`.
@@ -177,10 +249,23 @@ class Windows:
     def set_main(self, scrollback: screen_scrollback.Scrollback) -> None:
         """Window 1 shows ``scrollback``."""
         if self.main is None:
-            self.main = self._views[1] = View(1, scrollback)
+            self.main = self._new(1, scrollback)
             self.visible = [1]
-            scrollback.changed = functools.partial(self._changed, self._views[1])
-            scrollback.on_screen = functools.partial(self._on_screen, self._views[1])
+
+    def _new(self, number: int, scrollback: screen_scrollback.Scrollback, owner=None) -> View:
+        view = self._views[number] = View(number, scrollback, owner)
+        scrollback.changed = functools.partial(self._changed, view)
+        scrollback.on_screen = functools.partial(self._on_screen, view)
+        if self._screen is not None:
+            view.pane = Pane(self._screen[0], scrollback, self._screen[1])
+        return view
+
+    def attach(self, loop, app: Application) -> None:
+        """The windows are on ``app``'s screen, which runs on ``loop``."""
+        self._screen = loop, app
+        self.invalidate = app.invalidate
+        for view in self._views.values():
+            view.pane = Pane(loop, view.scrollback, app)
 
     def view(self, number: int | None = None) -> View | None:
         return self._views.get(self.current if number is None else number)
@@ -203,13 +288,10 @@ class Windows:
         its output marking it active; None when `WINDOW_MAX` are open."""
         if len(self._views) >= self.limit():
             return None
-        view = View(self._free(), screen_scrollback.Scrollback(), owner)
+        view = self._new(self._free(), screen_scrollback.Scrollback(), owner)
         main = self.main
         view.scrollback.toggle_key = main.scrollback.toggle_key if main is not None else ""
         view.scrollback.choose_keys = main.scrollback.choose_keys if main is not None else ""
-        view.scrollback.changed = functools.partial(self._changed, view)
-        view.scrollback.on_screen = functools.partial(self._on_screen, view)
-        self._views[view.number] = view
         self.invalidate()
         return view
 
@@ -636,158 +718,31 @@ class Windows:
         return DynamicContainer(current)
 
 
-# The writers below change a scrollback on the loop and ask for no redraw:
-# the scrollback's window does that when it is on screen (`Windows`).
-
-
-class ScreenReasoningDisplay:
-    """Schedule reasoning and ordinary stdout writes on the same loop queue."""
-
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, level: int) -> None:
-        self._loop, self._scrollback = loop, scrollback
-        self._level = level
-        self._block: screen_scrollback.ReasoningBlock | None = None
-
-    def _apply(self, method: str, *args) -> None:
-        if self._block is None:
-            self._block = self._scrollback.reasoning(self._level)
-        getattr(self._block, method)(*args)
-
-    def append(self, text: str) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "append", text)
-
-    def answer_started(self) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "answer_started")
-
-    def finish(self, tokens: int | None = None) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "finish", tokens)
-
-
-class ScreenLive:
-    """`display.LiveSurface` over the scrollback. Calls are queued on the loop
-    in the same order as ordinary stdout writes."""
-
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback, app: Application) -> None:
-        self._loop, self._scrollback, self._app = loop, scrollback, app
-
-    def width(self) -> int:
-        try:
-            return max(20, self._app.output.get_size().columns - 1)
-        except Exception:  # noqa: BLE001 - output not attached yet
-            return 79
-
-    def _apply(self, method: str, rendered: str) -> None:
-        getattr(self._scrollback, method)(rendered)
-
-    def shown(self) -> bool:
-        return self._scrollback.on_screen()
-
-    def update(self, rendered: str) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "answer_update", rendered)
-
-    def commit(self, rendered: str) -> None:
-        self._loop.call_soon_threadsafe(self._apply, "answer_commit", rendered)
-
-
-def reply_display(loop, scrollback: screen_scrollback.Scrollback, app: Application, markdown: bool,
-                  write: Callable[[str], object], flush: Callable[[], None]) -> display.Display:
-    """The Display one streamed reply draws in ``scrollback`` with: rendered
-    Markdown on a `ScreenLive` when ``markdown``, else the text through
-    ``write``. From now until its `end`, notices for ``scrollback`` wait
-    (`Scrollback.notice`). Its calls are queued on the loop in the same order
-    as ordinary stdout writes; the notices a reply's end lets through ask for
-    their own redraw (`Scrollback.changed`)."""
-    loop.call_soon_threadsafe(scrollback.reply_open)
-    return display.Display(write, live=ScreenLive(loop, scrollback, app) if markdown else None, flush=flush,
-                           on_end=lambda: loop.call_soon_threadsafe(scrollback.reply_close))
-
-
-class ScreenExchange:
-    """One tool exchange on the scrollback: drawn when the call starts,
-    redrawn in place while it runs, and replaced by the finished exchange when
-    it ends. Calls are queued on the loop in the same order as ordinary stdout
-    writes."""
-
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback) -> None:
-        self._loop, self._scrollback = loop, scrollback
-        self._span: screen_scrollback.AnswerSpan | None = None
-
-    def _open(self, rendered: str) -> None:
-        self._span = self._scrollback.exchange_open(rendered)
-
-    def _close(self, rendered: str, expanded: str | screen_scrollback.Whole | None) -> None:
-        if self._span is None:
-            self._span = self._scrollback.exchange_open(rendered)
-        self._scrollback.exchange_close(self._span, rendered, expanded)
-
-    def _update(self, rendered: str, expanded: str | screen_scrollback.Whole | None) -> None:
-        if self._span is not None:
-            self._scrollback.exchange_update(self._span, rendered, expanded)
-
-    def open(self, rendered: str) -> None:
-        self._loop.call_soon_threadsafe(self._open, rendered)
-
-    def update(self, rendered: str, expanded: str | screen_scrollback.Whole | None = None) -> None:
-        """Redraw the running exchange; ``expanded`` is the whole form of the
-        calls in it that have returned."""
-        self._loop.call_soon_threadsafe(self._update, rendered, expanded)
-
-    def close(self, rendered: str, expanded: str | screen_scrollback.Whole | None = None) -> None:
-        """Finish the exchange; ``expanded`` is its whole form when ``rendered``
-        is folded."""
-        self._loop.call_soon_threadsafe(self._close, rendered, expanded)
-
-
 class _ScreenStdout:
-    """`sys.stdout` for the life of the app. Writes from executor threads are
-    marshalled onto the loop; the app repaints on its own schedule."""
+    """`sys.stdout` for the life of the app: what is written lands in the pane
+    of the context it is written in, else in ``pane``."""
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, scrollback: screen_scrollback.Scrollback, real) -> None:
-        self._loop = loop
-        self._scrollback = scrollback
+    def __init__(self, pane: Pane, real) -> None:
+        self._pane = pane
         self._real = real
         self.encoding = getattr(real, "encoding", "utf-8")
 
-    def _target(self) -> screen_scrollback.Scrollback:
-        return writing_to.get() or self._scrollback
+    @property
+    def pane(self) -> Pane:
+        return writing_to.get() or self._pane
 
     def write(self, s: str) -> int:
-        self._loop.call_soon_threadsafe(self._target().append, s)
+        self.pane.print(s)
         return len(s)
 
     def flush(self) -> None:
-        self._loop.call_soon_threadsafe(self._target().flush)
+        self.pane.flush()
 
     def isatty(self) -> bool:
         return True
 
     def fileno(self) -> int:
         return self._real.fileno()
-
-    def write_folded(self, folded: str, whole: str) -> None:
-        """A block shown as ``folded`` that the fold keys unfold to
-        ``whole``, as a folded tool row is."""
-        self._loop.call_soon_threadsafe(self._fold, self._target(), folded, whole)
-
-    def _fold(self, scrollback: screen_scrollback.Scrollback, folded: str, whole: str) -> None:
-        span = scrollback.exchange_open(folded)
-        scrollback.exchange_close(span, folded, whole)
-
-    def write_notice(self, text: str) -> None:
-        """A notice line, held while a reply streams in its window
-        (`Scrollback.notice`)."""
-        self._loop.call_soon_threadsafe(self._target().notice, text)
-
-
-def drawing_into(telemetry, loop, scrollback: screen_scrollback.Scrollback, app):
-    """``telemetry`` with its answer, reasoning and tool exchanges drawn in
-    ``scrollback``, as a window other than the main one draws them."""
-    out = _ScreenStdout(loop, scrollback, sys.__stdout__)
-    telemetry.reasoning_factory = lambda level: ScreenReasoningDisplay(loop, scrollback, level)
-    telemetry.display_factory = lambda markdown: reply_display(loop, scrollback, app, markdown, out.write, out.flush)
-    telemetry.exchange_factory = lambda: ScreenExchange(loop, scrollback)
-    telemetry.lock = threading.RLock()
-    return telemetry
 
 
 class InputEditor:
@@ -1510,10 +1465,10 @@ def snapshot(app: Application) -> str:
 
 
 class capture_stdio:
-    """Route sys.stdout/sys.stderr into the scrollback while the app runs."""
+    """Route sys.stdout/sys.stderr into ``pane`` while the app runs."""
 
-    def __init__(self, loop, scrollback: screen_scrollback.Scrollback) -> None:
-        self._proxy = _ScreenStdout(loop, scrollback, sys.__stdout__)
+    def __init__(self, pane: Pane) -> None:
+        self._proxy = _ScreenStdout(pane, sys.__stdout__)
 
     def __enter__(self):
         self._saved = (sys.stdout, sys.stderr)

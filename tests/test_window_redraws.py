@@ -16,17 +16,10 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output.vt100 import Vt100_Output
-from repl_driver import live_screen
+from repl_driver import live_screen, pane_on
 
 from js import display, fset, repl, screen, screen_scrollback
 from js.control_sequences import SGR
-
-
-class _Loop:
-    """A writer's loop: every scheduled call runs at once, in order."""
-
-    def call_soon_threadsafe(self, fn, *args) -> None:
-        fn(*args)
 
 
 def _windows() -> tuple[screen.Windows, list[int]]:
@@ -39,16 +32,16 @@ def _windows() -> tuple[screen.Windows, list[int]]:
 
 def _write_everything(scrollback: screen_scrollback.Scrollback) -> None:
     """A tool round as a subagent draws it, through each of the screen's writers."""
-    loop = _Loop()
-    out = screen._ScreenStdout(loop, scrollback, io.StringIO())
-    thinking = screen.ScreenReasoningDisplay(loop, scrollback, 2)
-    exchange = screen.ScreenExchange(loop, scrollback)
-    live = screen.ScreenLive(loop, scrollback, SimpleNamespace())
+    pane = pane_on(scrollback)
+    out = screen._ScreenStdout(pane, io.StringIO())
+    thinking, exchange = pane.reasoning(2), pane.exchange()
+    reply = scrollback.reply()
     for n in range(20):
         thinking.append(f"thought {n} ")
     thinking.finish(40)
-    live.update("an answer so far\n")
-    live.commit("an answer\n")
+    reply.update("an answer so far\n")
+    reply.commit("an answer\n")
+    reply.end()
     exchange.open("● read a.py\n")
     exchange.update("● read a.py\n  │ line\n")
     exchange.close("● read a.py (1 line)\n", "● read a.py\n  │ line\n")
@@ -120,9 +113,9 @@ def test_the_scrollback_keeps_its_line_cap_as_blocks_change_size():
         scrollback.toggle_key = ""
         for n in range(40):
             scrollback.append(f"row {n}\n")
-            span = scrollback.exchange_open("● call\n" + "  │ out\n" * (n % 4))
-            scrollback.exchange_update(span, "● call\n" + "  │ out\n" * (n % 7))
-            scrollback.exchange_close(span, "● call done\n")
+            span = scrollback.exchange("● call\n" + "  │ out\n" * (n % 4))
+            span.update("● call\n" + "  │ out\n" * (n % 7))
+            span.close("● call done\n")
             assert scrollback.line_count <= 30
         for n in range(40, 70):
             scrollback.append(f"row {n}\n")
@@ -151,10 +144,10 @@ def _painted(window: screen_scrollback.ScrollbackWindow, columns: int, rows: int
 def test_the_window_draws_each_row_as_it_reads_now():
     scrollback = screen_scrollback.Scrollback()
     window = screen_scrollback.ScrollbackWindow(scrollback)
-    span = scrollback.exchange_open("\x1b[38;2;1;2;3mcolour\x1b[39m\n")
+    span = scrollback.exchange("\x1b[38;2;1;2;3mcolour\x1b[39m\n")
     scrollback.append("plain\n")
     assert _painted(window, 20, 3) == ["<#010203>colour<>", "plain", ""]
-    scrollback.exchange_close(span, "\x1b[3mchanged\x1b[0m\n")
+    span.close("\x1b[3mchanged\x1b[0m\n")
     assert _painted(window, 20, 3) == ["<italic>changed<>", "plain", ""]
 
 

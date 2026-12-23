@@ -32,13 +32,13 @@ def test_replacing_telemetry_builds_sinks_for_the_replacement():
 
     old, new = [], []
 
-    def factory(chunks):
-        return lambda markdown: SimpleNamespace(
-            speaker=lambda *args: None, chunk=lambda kind, text: chunks.append(text))
+    def pane(chunks):
+        return SimpleNamespace(reply=lambda markdown: SimpleNamespace(
+            speaker=lambda *args: None, chunk=lambda kind, text: chunks.append(text)))
 
-    original = runtime.Telemetry(None, display_factory=factory(old))
+    original = runtime.Telemetry(None, pane=pane(old))
     output.sink_of(original)
-    copied = replace(original, display_factory=factory(new))
+    copied = replace(original, pane=pane(new))
     stream = output.Key()
     sink = output.sink_of(copied)
     sink.emit(output.event("stream_open", stream=stream))

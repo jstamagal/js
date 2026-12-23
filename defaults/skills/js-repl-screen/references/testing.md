@@ -13,7 +13,7 @@ What was drawn is in `capsys` (level 1) or the terminal bytes (levels 2 and 3).
 
 It fakes **only the screen**:
 - `stub_screen` replaces `screen.build_app` with an `AppStub` (`run_async`, `exit`, `invalidate`). The stub feeds your lines to the REPL's real `on_line`, then sends EOF.
-- It also substitutes a `VisibleScrollback` (a real `Scrollback` whose `append` and `answer_commit` also write to `sys.stdout`), so `capsys` sees the screen.
+- It also substitutes a `VisibleScrollback` (a real `Scrollback` whose `append` and `Reply.commit` also write to `sys.stdout`), so `capsys` sees the screen.
 
 The model is **not** faked. Stub it yourself:
 - the whole turn: `runtime.run_turn_async` (`record_turns`, `turn_stub`);

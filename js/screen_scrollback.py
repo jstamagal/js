@@ -1,6 +1,6 @@
 """The screen's scrollback: the blocks it holds, each drawn once and kept;
-the answer and tool spans redrawn in place, the reasoning blocks and tool
-exchanges that fold, and the window that lays out only the rows on screen.
+the answer as it streams, the reasoning blocks and tool exchanges that are
+redrawn in place and fold, and the window that lays out only the rows on screen.
 
 One block that folds is marked (`Scrollback.marked`): the one the fold_toggle
 key unfolds or folds. Its first row names that key; every other block that
@@ -21,6 +21,7 @@ its block by bisection (`Scrollback.line`)."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import re
 import time
@@ -115,9 +116,10 @@ def _rows_of(text: str, columns: int, style: str) -> list[Row]:
 
 
 class ScrollbackWindow(Container):
-    """Draws a scrollback over the whole width of the screen: ``top`` is the
-    first line it shows, moved as little as keeps the scrollback's cursor on
-    screen and no row empty under the last line. A line's rows are laid out
+    """Draws a scrollback over the whole width of the screen. The first line
+    it shows is held as a block and a line of it, so what lands above the view
+    moves nothing on screen; it moves as little as keeps the scrollback's
+    cursor on screen and no row empty under the last line. A line's rows are laid out
     when it comes on screen and dropped when it leaves; a frame in between
     gets the same ones. It asks for no redraw of its own when the scrollback
     changes; `Windows` asks for it (`Scrollback.changed`), only while it is
@@ -127,7 +129,7 @@ class ScrollbackWindow(Container):
         self.scrollback = scrollback
         # The rows it asks for on a split screen; None shares the rows left over.
         self.height: int | None = None
-        self.top = 0
+        self._top: tuple[_Block, int] | None = None
         # Where the last frame drew it: its first screen row and its size.
         self.y = self.columns = self.rows = 0
         # Each row of the window as laid out last, and the line it is of.
@@ -175,27 +177,29 @@ class ScrollbackWindow(Container):
         """Lay out the rows it shows for the scrollback as it is now."""
         scrollback = self.scrollback
         cursor = scrollback.cursor_row()
-        placed = (scrollback.generation, cursor, self.top, self.columns, self.rows, self._style)
+        placed = (scrollback.generation, cursor, self._top, self.columns, self.rows, self._style)
         if placed == self._placed:
             return
         last = scrollback.line_count - 1
         if len(self._rows(cursor)) > self.rows:
-            self.top = cursor
+            top = cursor
         else:
+            top = scrollback.anchored_line(self._top) if self._top is not None else 0
             tail = self._page_to(last)
-            self.top = min(max(self.top, tail if cursor == last else self._page_to(cursor)), cursor, tail)
+            top = min(max(top, tail if cursor == last else self._page_to(cursor)), cursor, tail)
         shown: list[Row] = []
         lines: list[int] = []
-        line = self.top
+        line = top
         while line <= last and len(shown) < self.rows:
             rows = self._rows(line)
             shown += rows
             lines += [line] * len(rows)
             line += 1
-        self._read = {line: self._read[line] for line in range(self.top, line)}
+        self._read = {line: self._read[line] for line in range(top, line)}
         self._laid = dict(self._read.values())
         self.shown, self.lines = shown[:self.rows], lines[:self.rows]
-        self._placed = (*placed[:2], self.top, *placed[3:])
+        self._top = scrollback.line_anchor(top)
+        self._placed = (*placed[:2], self._top, *placed[3:])
 
     def leave(self) -> None:
         """It is off the screen: the rows laid out for it go. ``lines`` stays,
@@ -206,7 +210,8 @@ class ScrollbackWindow(Container):
         """Show a page from line ``top``, with the cursor on its last full line;
         ``rows`` is the window's height when the next frame gives it another."""
         room = self.rows if rows is None else rows
-        self.top = line = top
+        self._top = self.scrollback.line_anchor(top)
+        line = top
         last = self.scrollback.line_count - 1
         while line <= last and (room := room - len(self._rows(line))) >= 0:
             line += 1
@@ -278,18 +283,64 @@ class _Block:
         self.lines[-1] += first
         self.lines += rest
 
+    def cut(self, rows: int) -> None:
+        """Drop its first ``rows`` lines."""
+        del self.lines[:rows]
+
+
+class Reply(_Block):
+    """An answer as it streams: its finished text, and after that the live
+    part, redrawn until it is committed. It stays the last block until `end`:
+    what else is printed meanwhile goes above it."""
+
+    def __init__(self, owner: Scrollback) -> None:
+        super().__init__()
+        self._owner = owner
+        self.empty()
+
+    def empty(self) -> None:
+        self.lines = [""]
+        # Where the live part starts: a line, and the finished text before it there.
+        self._live, self._before = 0, ""
+
+    def cut(self, rows: int) -> None:
+        super().cut(rows)
+        self._live -= rows
+        if self._live < 0:
+            self._live, self._before = 0, ""
+
+    def _show(self, text: str) -> None:
+        first, *rest = _drawable(text).split("\n")
+        self.lines[self._live:] = [self._before + first, *rest]
+
+    def _commit(self, text: str) -> None:
+        self._show(text)
+        self._live, self._before = len(self.lines) - 1, self.lines[-1]
+
+    def update(self, text: str) -> None:
+        """Show ``text`` as the live part, replacing the previous one."""
+        self._owner._change(self, functools.partial(self._show, text))
+
+    def commit(self, text: str) -> None:
+        """Replace the live part with ``text``, finished; more goes after it."""
+        self._owner._change(self, functools.partial(self._commit, text))
+
+    def end(self) -> None:
+        """Nothing more streams into it."""
+        self._owner._reply_ended(self)
+
 
 class Scrollback:
     """A read-only text that follows its own tail. `append` is loop-thread only;
-    `_ScreenStdout` is what gets it there from anywhere.
+    `screen.Pane` is what gets it there from anywhere.
 
-    The text is a list of blocks (`_Block`): runs of appended text, and the
-    spans that are redrawn in place (reasoning blocks, tool exchanges, the
-    live answer block). ``_ends[k]`` is the newlines that came up to the end
+    The text is a list of blocks (`_Block`): runs of appended text, answers
+    (`Reply`), and the spans that are redrawn in place (reasoning blocks, tool
+    exchanges). An open reply is the last block, and whatever else comes goes
+    above it. ``_ends[k]`` is the newlines that came up to the end
     of block k, those trimmed off the front (``_gone``) with them; it is kept
     for the first blocks, and the rest are added when a row is read. A
-    block's index is its ``seq`` less ``_first``: blocks are added at the end
-    and trimmed from the front, never inserted."""
+    block's index is its ``seq`` less ``_first``."""
 
     def __init__(self) -> None:
         self._blocks: list[_Block] = []
@@ -300,12 +351,11 @@ class Scrollback:
         self._newlines = 0
         self._extra = 0
         self._pending = ""
-        # The last block, while it is a run that more text may join.
-        self._run: _Block | None = None
-        # Replaceable regions (reasoning blocks, exchanges, the live answer
-        # block), in order.
+        # Replaceable regions (reasoning blocks, exchanges), in order.
         self._spans: dict[_Span, None] = {}
-        self._answer: AnswerSpan | None = None
+        # The replies still streaming, in order: more than one only when two
+        # turns draw here at once.
+        self._replies: list[Reply] = []
         # The cursor the scroll keys move: a block and a line of it, or None
         # to follow the tail.
         self._anchor: tuple[_Block, int] | None = None
@@ -338,9 +388,6 @@ class Scrollback:
         self.changed: Callable[[], None] | None = None
         # Whether its window is on screen now (`Windows` sets it for its own).
         self.on_screen: Callable[[], bool] = lambda: True
-        # The replies streaming here, and the notices waiting for them to end.
-        self._replies = 0
-        self._held: list[str] = []
         # The lines it keeps; None is SCROLLBACK_LINES_MAX, 0 or less keeps every line.
         self.lines_max: int | None = None
 
@@ -423,8 +470,8 @@ class Scrollback:
         self._anchor = None
         self._fold_held = self.below = False
 
-    def _arriving(self, block: _Block | None = None) -> None:
-        """Output lands at the tail, or in span ``block``: a view following
+    def _arriving(self, index: int) -> None:
+        """Output lands in block ``index`` or right after it: a view following
         the tail while it is output the owner did not ask for is held, as a
         fold holds it (`hold`), on the last line the text ended, so nothing
         on screen moves (the open line after it may fill, and wrap, under
@@ -434,11 +481,9 @@ class Scrollback:
                 return
             self._place(self._newlines - 1)
             self._fold_held = True
-        if block is not None:
-            index, held = self._index(block), self._index(self._anchor[0])
-            if index is None or held is None or index < held:
-                return
-        self.below = True
+        held = self._index(self._anchor[0])
+        if held is not None and index >= held:
+            self.below = True
 
     def scroll(self, rows: int, top: int | None = None, bottom: int | None = None) -> None:
         """Move the cursor ``rows`` lines down (up when negative); at the last
@@ -472,7 +517,7 @@ class Scrollback:
         if row >= self._newlines or not self._blocks:
             self._follow()
         else:
-            self._anchor = self._locate(max(0, row))
+            self._anchor = self.line_anchor(max(0, row))
 
     def hold(self, row: int | None) -> None:
         """Keep the cursor on line ``row``, or follow the tail with None or a
@@ -595,52 +640,57 @@ class Scrollback:
 
     # --- changing ------------------------------------------------------
 
-    def _add(self, block: _Block) -> None:
-        block.seq = self._first + len(self._blocks)
-        self._blocks.append(block)
+    def _end(self) -> int:
+        """Where what comes now goes in the blocks: last, or above the first
+        reply that is open."""
+        return self._replies[0].seq - self._first if self._replies else len(self._blocks)
+
+    def _add(self, block: _Block, index: int) -> None:
+        """Put ``block`` in as block ``index``."""
+        self._arriving(index - 1)
+        block.seq = self._first + index
+        self._blocks.insert(index, block)
+        for later in self._blocks[index + 1:]:
+            later.seq += 1
+        del self._ends[index:]
         self._newlines += block.rows
         self._extra += block.extra
 
-    def notice(self, text: str) -> None:
-        """A notice: appended now, or, while a reply streams here, held and
-        appended when the reply ends, so the reply stays in one piece."""
-        if self._replies:
-            self._held.append(text)
-        else:
-            self.append(text)
+    def _change(self, block: _Block, draw: Callable[[], None]) -> None:
+        """Run ``draw``, which changes what ``block`` shows, and keep the
+        rows, the cursor and the window in step."""
+        self._arriving(block.seq - self._first)
+        self._draw(block, draw)
+        self._done()
 
-    def reply_open(self) -> None:
-        """A reply has started streaming here."""
-        self._replies += 1
-
-    def reply_close(self) -> None:
-        """A reply that streamed here has ended; once none streams, the notices
-        held while it did follow it."""
-        self._replies = max(0, self._replies - 1)
-        if not self._replies and self._held:
-            held, self._held = "".join(self._held), []
-            self.append(held)
-            self.flush()
+    def _draw(self, block: _Block, draw: Callable[[], None]) -> None:
+        rows, extra = block.rows, block.extra
+        draw()
+        self._grew(block.seq - self._first, block.rows - rows, block.extra - extra)
+        if self._anchor is not None and self._anchor[0] is block and self._anchor[1] > block.rows:
+            self._anchor = (block, block.rows)
 
     def append(self, text: str) -> None:
         self._pending += _drawable(text)
-        if "\n" not in self._pending and len(self._pending) < 200:
-            return
-        self._commit()
+        if "\n" in self._pending or len(self._pending) >= 200:
+            self.flush()
 
-    def _commit(self) -> None:
-        if not self._pending:
-            return
-        self._arriving()
+    def flush(self) -> None:
+        """Show what `append` still holds; above an open reply, its whole
+        lines only: the reply starts on a line of its own."""
         text, self._pending = self._pending, ""
-        if self._run is None:
-            self._run = _Block(text)
-            self._add(self._run)
+        if self._replies:
+            whole, newline, self._pending = text.rpartition("\n")
+            text = whole + newline
+        if not text:
+            return
+        index = self._end()
+        last = self._blocks[index - 1] if index else None
+        if type(last) is _Block:
+            self._change(last, functools.partial(last.extend, text))
         else:
-            rows = self._run.rows
-            self._run.extend(text)
-            self._grew(len(self._blocks) - 1, self._run.rows - rows)
-        self._done()
+            self._add(_Block(text), index)
+            self._done()
 
     def _done(self) -> None:
         """After a change: trim, and tell the window."""
@@ -654,7 +704,8 @@ class Scrollback:
         rows unfolded blocks add (none when the cap is 0): an unfolded block
         never pushes earlier text, or its own top, out of the scrollback, and
         folding it back gives the rows back. A span still replaceable is
-        dropped whole or kept whole; other blocks are cut at a line."""
+        dropped whole or kept whole; other blocks are cut at a line, and an
+        open reply is never dropped."""
         cap = int(fset.setting_value("SCROLLBACK_LINES_MAX")) if self.lines_max is None else self.lines_max
         if cap <= 0:
             return
@@ -665,13 +716,14 @@ class Scrollback:
         dropped = 0
         while excess > 0 and dropped < len(blocks):
             block = blocks[dropped]
-            if block.full_rows - block.extra > excess:
+            if block.full_rows - block.extra > excess or block in self._replies:
                 if block not in self._spans:
-                    del block.lines[:excess]
-                    self._newlines -= excess
-                    self._gone += excess
+                    rows = min(excess, block.rows)
+                    block.cut(rows)
+                    self._newlines -= rows
+                    self._gone += rows
                     if self._anchor is not None and self._anchor[0] is block:
-                        self._anchor = (block, max(0, self._anchor[1] - excess))
+                        self._anchor = (block, max(0, self._anchor[1] - rows))
                 break
             excess -= block.rows - block.extra
             dropped += 1
@@ -683,8 +735,6 @@ class Scrollback:
             self._extra -= block.extra
             block.seq = -1
             self._spans.pop(block, None)
-            if block is self._run:
-                self._run = None
             if block is self.marked:
                 self.marked, self._pinned = None, False
         del blocks[:dropped], self._ends[:dropped]
@@ -695,11 +745,9 @@ class Scrollback:
             else:
                 self._follow()
 
-    def flush(self) -> None:
-        self._commit()
-
     def clear(self) -> None:
-        """Drop every line and every block it holds; it follows its tail again."""
+        """Drop every line and every block it holds; it follows its tail
+        again, and a reply that is open goes on from nothing."""
         for block in self._blocks:
             block.seq = -1
         self._first += len(self._blocks)
@@ -709,73 +757,48 @@ class Scrollback:
         self._newlines = 0
         self._extra = 0
         self._pending = ""
-        self._run = None
         self._spans.clear()
-        self._answer = None
         self._follow()
+        for reply in self._replies:
+            reply.empty()
+            self._add(reply, len(self._blocks))
         self.marked = self._chooser = None
         self._pinned = False
-        self._held.clear()
         self._done()
 
     def reasoning(self, level: int) -> ReasoningBlock:
         self.flush()
-        block = ReasoningBlock(self, level)
-        self._open(block)
-        return block
+        return self._open(ReasoningBlock(self, level))
 
-    def _open(self, block: _Span) -> None:
-        """Put ``block`` at the end as a span; text appended later starts a run after it."""
-        self._arriving()
-        self._run = None
-        self._add(block)
-        self._spans[block] = None
-
-    def answer_update(self, rendered: str) -> None:
-        """Show `rendered` as the live answer block, replacing the previous one."""
-        if self._answer is None:
-            self.flush()
-            self._answer = AnswerSpan(self)
-            self._open(self._answer)
-        self._answer.text = rendered
-        self._render_span(self._answer, new_text=True)
-
-    def answer_commit(self, rendered: str) -> None:
-        """Replace the live answer block with its final text and close it."""
-        self.answer_update(rendered)
-        self._settle(self._answer)
-        self._answer = None
-
-    def exchange_open(self, rendered: str) -> AnswerSpan:
-        """Show `rendered` at the tail as a block `exchange_close` can replace
-        after later text has been appended."""
+    def exchange(self, rendered: str = "") -> Exchange:
+        """A tool exchange, shown as ``rendered`` until it is redrawn."""
         self.flush()
-        span = AnswerSpan(self)
+        span = Exchange(self)
         span.text = rendered
         self._open(span)
-        self._render_span(span)
+        if rendered:
+            self._render_span(span)
         return span
 
-    def exchange_update(self, span: AnswerSpan, rendered: str, expanded: str | Whole | None = None) -> None:
-        """Redraw an open exchange where it stands; it stays open. With
-        ``expanded``, the whole form of what it holds so far, the
-        fold keys unfold it already."""
-        span.text = rendered
-        if expanded is not None:
-            span.expanded = expanded
-        self._render_span(span)
+    def reply(self) -> Reply:
+        """An answer that starts streaming: the last block until it ends."""
+        self.flush()
+        reply = Reply(self)
+        self._add(reply, len(self._blocks))
+        self._replies.append(reply)
+        return reply
 
-    def exchange_close(self, span: AnswerSpan, rendered: str, expanded: str | Whole | None = None) -> None:
-        """Replace an open exchange with its final text, where it stands.
-        With ``expanded``, its whole form, the exchange stays folded with the
-        fold hint, and the fold keys unfold and fold it."""
-        span.text = rendered
-        span.expanded = expanded
-        self._render_span(span)
-        if expanded is None:
-            self._settle(span)
+    def _reply_ended(self, reply: Reply) -> None:
+        if reply in self._replies:
+            self._replies.remove(reply)
+        self.flush()
 
-    def _settle(self, span: AnswerSpan) -> None:
+    def _open(self, block: _Span) -> _Span:
+        self._add(block, self._end())
+        self._spans[block] = None
+        return block
+
+    def _settle(self, span: Exchange) -> None:
         """``span`` is not redrawn again: it keeps only the lines it shows."""
         self._spans.pop(span, None)
         span.text = ""
@@ -788,21 +811,11 @@ class Scrollback:
                 return
             # Trimmed away while it was still growing: it starts again at the end.
             self._open(block)
-        else:
-            self._arriving(block)
-        self._redraw(block, text_layout.block_width())
-        self._done()
+        self._change(block, functools.partial(block.draw, text_layout.block_width()))
 
     def _redraw(self, block: _Span, width: int) -> None:
-        """Show ``block`` as it renders now at ``width``, where it stands."""
-        index = self._index(block)
-        if index is None:
-            return
-        rows, extra = block.rows, block.extra
-        block.draw(width)
-        self._grew(index, block.rows - rows, block.extra - extra)
-        if self._anchor is not None and self._anchor[0] is block and self._anchor[1] > block.rows:
-            self._anchor = (block, block.rows)
+        """Show ``block``, one of the spans, as it renders now at ``width``."""
+        self._draw(block, functools.partial(block.draw, width))
 
     def fold_hints(self, block: _Span, collapsed: bool) -> tuple[list[fset.Run], list[list[fset.Run]], tuple]:
         """The hint ``block`` shows on its first row in its ``collapsed`` form,
@@ -835,7 +848,7 @@ class Scrollback:
             collapse = bool(self._unfolding) or not any(block.collapsed for block in blocks)
         self._unfolding = []
         if not collapse:
-            self._unfolding = [block for block in blocks if block.collapsed and isinstance(block, AnswerSpan)
+            self._unfolding = [block for block in blocks if block.collapsed and isinstance(block, Exchange)
                                and isinstance(block.expanded, Whole) and not block.expanded.drawn]
         later = set(self._unfolding)
         self._fold([block for block in blocks if block not in later], collapse)
@@ -937,14 +950,35 @@ class _Span(_Block):
         raise NotImplementedError
 
 
-class AnswerSpan(_Span):
-    """The live answer block, or a tool exchange: rendered text that is
-    replaced until committed. A folded exchange keeps its whole form in
-    `expanded` and shows `text` while `collapsed`."""
+class Exchange(_Span):
+    """A tool exchange: rendered text, replaced where it stands until it is
+    closed. A folded exchange keeps its whole form in `expanded` and shows
+    `text` while `collapsed`."""
 
     def __init__(self, owner: Scrollback) -> None:
         super().__init__(owner)
         self.expanded: str | Whole | None = None
+
+    def open(self, rendered: str) -> None:
+        """Show ``rendered``, the call as it starts."""
+        self.update(rendered)
+
+    def update(self, rendered: str, expanded: str | Whole | None = None) -> None:
+        """Redraw it; it stays open. With ``expanded``, the whole form of what
+        it holds so far, the fold keys unfold it already."""
+        self.text = rendered
+        if expanded is not None:
+            self.expanded = expanded
+        self.owner._render_span(self)
+
+    def close(self, rendered: str, expanded: str | Whole | None = None) -> None:
+        """Show its final text. With ``expanded``, its whole form, it stays
+        folded with the fold hint, and the fold keys unfold and fold it."""
+        self.text = rendered
+        self.expanded = expanded
+        self.owner._render_span(self)
+        if expanded is None:
+            self.owner._settle(self)
 
     @property
     def foldable(self) -> bool:
