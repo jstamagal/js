@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import messages as msgs, oslock, paths as _paths
+from . import atomic, messages as msgs, oslock, paths as _paths
 from .session_store import slug
 
 INDEX = "INDEX.md"
@@ -361,10 +361,7 @@ class Cleanup:
         if self.dry:
             return
         path = self._inside(self.area / RECORDS / f"{piece}.json")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        staged = path.with_name(f".{path.name}.tmp")
-        staged.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(staged, path)
+        atomic.write(path, (json.dumps(record, indent=1, sort_keys=True) + "\n").encode("utf-8"))
 
     @staticmethod
     def _tracked(directory: Path) -> set[Path]:
@@ -918,9 +915,7 @@ class Cleanup:
         with _quiet():
             if path.read_text(encoding="utf-8") == text:
                 return
-        staged = path.with_name(f".{path.name}.tmp")
-        staged.write_text(text, encoding="utf-8")
-        os.replace(staged, path)
+        atomic.write(path, text.encode("utf-8"))
 
     def asked(self, pieces: list[Path]) -> None:
         """Note that the agent was asked about ``pieces`` as they are now."""

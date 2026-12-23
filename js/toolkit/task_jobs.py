@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import (
+    atomic,
     board,
     board_watch,
     control_sequences,
@@ -730,10 +731,7 @@ def forget(owner: str) -> None:
 
 def _save(job: TaskJob, text: str) -> None:
     try:
-        job.result_path.parent.mkdir(parents=True, exist_ok=True)
-        partial = job.result_path.with_name(f".{job.result_path.name}.tmp")
-        partial.write_text(text, encoding="utf-8")
-        os.replace(partial, job.result_path)
+        atomic.write(job.result_path, text.encode("utf-8"))
         job.saved = True
     except OSError:
         job.saved = False

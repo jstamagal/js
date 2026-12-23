@@ -28,9 +28,9 @@ records appended since the last one.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
-import secrets
 import sqlite3
 import threading
 from collections import OrderedDict
@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import archive, memory, session_index, session_store, settings
+from . import archive, atomic, memory, session_index, session_store, settings
 from .text_bytes import well_formed
 from .toolkit import outcome as _outcomes
 
@@ -589,20 +589,11 @@ _parsed: OrderedDict[str, _Parsed] = OrderedDict()
 
 
 def _write(path: Path, text: str) -> None:
-    staging = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    try:
-        # A lone surrogate (surrogateescape tool output, half an emoji pair)
-        # is written as `?`; strict encoding raised out of refresh() and into
-        # every later append on the session.
-        staging.write_bytes(text.encode("utf-8", "replace"))
-        os.replace(staging, path)
-    except OSError:
-        pass
-    finally:
-        try:
-            staging.unlink()
-        except OSError:
-            pass
+    # A lone surrogate (surrogateescape tool output, half an emoji pair) is
+    # written as `?`; strict encoding raised out of refresh() and into every
+    # later append on the session.
+    with contextlib.suppress(OSError):
+        atomic.write(path, text.encode("utf-8", "replace"))
 
 
 def refresh(session_file: Path) -> None:

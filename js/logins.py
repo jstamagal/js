@@ -12,7 +12,6 @@ import fcntl
 import json
 import os
 import re
-import tempfile
 import threading
 import time
 import tomllib
@@ -25,7 +24,7 @@ import ai
 import httpx
 import tomli_w
 
-from . import login_defaults, messages as msgs, output, paths, providers, served_limits
+from . import atomic, login_defaults, messages as msgs, output, paths, providers, served_limits
 
 _CONFIG_DIR_OVERRIDE: Path | None = None
 _LOGINS_FILE = "logins.toml"
@@ -303,19 +302,7 @@ def _write_logins_toml(data: dict[str, dict[str, Any]]) -> None:
     """
     _ensure_config_dir()
     path = _logins_path()
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            tomli_w.dump(data, f)
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, path)
-    except BaseException:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
+    atomic.write(path, tomli_w.dumps(data).encode("utf-8"), mode=0o600)
 
 
 def _refuse_if_corrupt() -> None:
@@ -813,18 +800,7 @@ def _write_model_cache_records(records: dict[str, dict[str, Any]]) -> None:
 def _write_raw_model_cache(payload: dict[str, Any]) -> None:
     _ensure_config_dir()
     path = _cache_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2)
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.remove(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic.write(path, json.dumps(payload, indent=2).encode("utf-8"), mode=0o600)
 
 
 def load_model_cache() -> dict[str, list[str]]:

@@ -38,14 +38,13 @@ import fcntl
 import json
 import os
 import re
-import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import fset, jsrc_line, messages as msgs, settings as _s
+from . import atomic, fset, jsrc_line, messages as msgs, settings as _s
 
 FILE_NAME = "settings.json"
 LOCAL_FILE_NAME = "settings.local.json"
@@ -486,17 +485,7 @@ def locked(path: Path) -> Iterator[None]:
 def write_text(path: Path, text: str) -> None:
     """Replace the file at ``path`` with ``text`` in one step, its mode kept."""
     path = Path(path).resolve(strict=False)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    os.close(fd)
-    staging = Path(name)
-    try:
-        staging.write_text(text, encoding="utf-8")
-        if path.exists():
-            staging.chmod(path.stat().st_mode & 0o7777)
-        os.replace(staging, path)
-    finally:
-        staging.unlink(missing_ok=True)
+    atomic.write(path, text.encode("utf-8"), mode=path.stat().st_mode & 0o7777 if path.exists() else 0o600)
 
 
 def update(path: Path, values: Mapping[str, Any]) -> bool:

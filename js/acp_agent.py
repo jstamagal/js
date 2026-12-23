@@ -21,11 +21,10 @@ from uuid import uuid4
 from acp import RequestError, run_agent, schema as acp
 from acp.stdio import stdio_streams
 
-from . import command_line, headless, logins, paths, session_store, settings
+from . import atomic, command_line, headless, logins, paths, session_store, settings
 from .acp_turn import TurnInput
 from .config import run_settings
 from .mcp_config import MCPConfigError, parse_servers
-from .toolkit.reads import atomic_write
 
 TOOL_PREVIEW_CHARS = 8_192
 MESSAGE_LIMIT = 4 * 1024 * 1024
@@ -95,7 +94,7 @@ def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str]]:
             suffix = mimetypes.guess_extension(block.mime_type or "") or ".png"
             path = marker / "attachments" / f"{uuid4().hex}{suffix}"
             path.parent.mkdir(exist_ok=True)
-            atomic_write(path, data)
+            atomic.write(path, data)
             files.append(str(path))
         elif isinstance(block, acp.EmbeddedResourceContentBlock) and isinstance(
             block.resource, acp.TextResourceContents

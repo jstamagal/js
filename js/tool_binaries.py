@@ -26,7 +26,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import messages as msgs, output, settings as _settings
+from . import atomic, messages as msgs, output, settings as _settings
 
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools" / "bin"
 ARIA2_EXECUTABLE = "aria2c"
@@ -248,17 +248,7 @@ def _download_with_aria2(
     if existing_identity != identity:
         partial.unlink(missing_ok=True)
         control.unlink(missing_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="ascii",
-        prefix=f".{metadata.name}-",
-        dir=destination.parent,
-        delete=False,
-    ) as stream:
-        temporary_metadata = Path(stream.name)
-        stream.write(identity)
-    temporary_metadata.chmod(0o600)
-    os.replace(temporary_metadata, metadata)
+    atomic.write(metadata, identity.encode("ascii"), mode=0o600)
     with tempfile.TemporaryDirectory(prefix="js-aria2-") as private, \
             tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         input_file = None

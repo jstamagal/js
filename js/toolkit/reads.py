@@ -13,12 +13,12 @@ import contextvars
 import hashlib
 import itertools
 import json
-import os
-import secrets
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from .. import atomic
 
 if TYPE_CHECKING:
     from .core import ToolContext
@@ -35,15 +35,6 @@ _anonymous_calls = itertools.count()
 
 # Upper bound on the bytes remember_content keeps; the oldest entries go first.
 _KNOWN_CONTENT_MAX_BYTES = 64 * 1024 * 1024
-
-
-def atomic_write(path: Path, data: bytes) -> None:
-    """Write ``data`` to ``path`` through a temporary file in its directory,
-    so a reader sees the old bytes or the new ones."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp")
-    temporary.write_bytes(data)
-    os.replace(temporary, path)
 
 
 def require_read(context: ToolContext, path: Path, action: str, **kwargs: Any) -> str | None:
@@ -312,7 +303,7 @@ class ReadLedger:
             if path in self._file_hashes
         }
         try:
-            atomic_write(self._file, json.dumps(rows, separators=(",", ":")).encode("utf-8"))
+            atomic.write(self._file, json.dumps(rows, separators=(",", ":")).encode("utf-8"))
         except OSError:
             pass
 

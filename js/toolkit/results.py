@@ -5,13 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import paths, settings as _settings
+from .. import atomic, paths, settings as _settings
 from ..capped_process import truncation_marker
 from ..text_bytes import byte_prefix, byte_size, cap_text
 from .core import Output, ToolResult
@@ -118,16 +116,13 @@ def spill_oversized_result(
         return result
     target_dir = spill_dir or paths.tool_results_dir()
     try:
-        target_dir.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256(result.encode("utf-8", "replace")).hexdigest()[:16]
         path = target_dir / f"result-{digest}.txt"
         if not path.exists():
             # Two parallel calls can spill the same text; neither may see the
             # other's half-written file.
-            partial = target_dir / f".result-{digest}.{threading.get_ident()}.tmp"
             # "replace" as byte_size counts, so the notice's offsets match the file.
-            partial.write_bytes(result.encode("utf-8", "replace"))
-            os.replace(partial, path)
+            atomic.write(path, result.encode("utf-8", "replace"))
     except OSError:
         return result  # cannot spill -> the byte cap downstream still applies
     total_bytes = byte_size(result)
