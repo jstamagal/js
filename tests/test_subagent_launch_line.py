@@ -160,7 +160,7 @@ def test_the_launch_kind_names_how_the_subagent_was_started(monkeypatch, handler
     kinds = []
 
     async def probe(idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model=""):
-        kinds.append(subagents._LAUNCH.get().kind)
+        kinds.append(subagents._CALL.get().kind)
         return "ok"
 
     monkeypatch.setattr(subagents, "_run_one_task_async", probe)

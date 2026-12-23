@@ -43,10 +43,11 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Coroutine
-from contextvars import ContextVar
-from dataclasses import dataclass, field, fields
+from contextvars import Context, ContextVar
+from dataclasses import dataclass, field
+from operator import add
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .. import (
     atomic,
@@ -58,8 +59,10 @@ from .. import (
     settings as _settings,
     snippets,
     supervisor,
+    usage,
 )
 from ..text_bytes import byte_size, cap_text
+from . import subagent_budget, subagent_gate
 from .presentation import BookkeepingText
 
 if TYPE_CHECKING:
@@ -108,8 +111,7 @@ def agent_name(handle: str, path: str) -> str:
     return " ".join(part for part in (handle, path) if part)
 
 
-@dataclass
-class Usage:
+class Usage(NamedTuple):
     """Model calls, tokens and dollars. A subagent's session is charged its
     own calls and those of every subagent beneath it (`usage_chain`)."""
 
@@ -124,10 +126,10 @@ class Usage:
         return self.calls > self.unpriced_calls
 
     def plus(self, other: Usage) -> Usage:
-        return Usage(*(getattr(self, f.name) + getattr(other, f.name) for f in fields(Usage)))
+        return Usage(*map(add, self, other))
 
     def minus(self, other: Usage) -> Usage:
-        return Usage(*(max(0, getattr(self, f.name) - getattr(other, f.name)) for f in fields(Usage)))
+        return Usage(*(max(0, mine - its) for mine, its in zip(self, other)))
 
 
 def _usage_of(tally: Any) -> Usage:
@@ -175,7 +177,7 @@ class Worker:
         self.created = time.monotonic()
         self.started: float | None = None
         self.ended: float | None = None
-        self.ended_event = threading.Event()
+        # Done once its run is over, however it ended.
         self.future: concurrent.futures.Future[None] = concurrent.futures.Future()
         # The jobs its turns started, oldest first.
         self.children: list[TaskJob] = []
@@ -274,24 +276,10 @@ class Worker:
             return None
         return {"role": "user", "content": "\n\n".join(notes)}
 
-    def steer(self) -> dict | None | Coroutine[Any, Any, dict | None]:
-        """Its tool-boundary read: its inbox, or, while it is paused, an
-        awaitable that holds there and then reads it."""
-        if not self.paused:
-            return self.take_inbox()
-
-        async def held() -> dict | None:
-            await self.hold()
-            return self.take_inbox()
-
-        return held()
-
     async def hold(self) -> None:
         """Wait here while it is paused, lending its gate slot meanwhile."""
         if not self.paused:
             return
-        from . import subagent_gate
-
         self.held = True
         try:
             async with subagent_gate.lend_slot():
@@ -321,19 +309,10 @@ class Worker:
                 return False
             return True
 
-    def stop_unstarted(self) -> None:
-        """Settle a worker whose job was cancelled before it could bind."""
-        with self._run_lock:
-            if self._task is None and self.running():
-                self.state = "stopped"
-                self._finish()
-
     # -- what it has done ------------------------------------------------------
 
     def track_usage(self, key: Any) -> None:
         """Count from now what the session ``key`` names is charged."""
-        from .. import usage
-
         live = usage.totals(key)
         self._usage_base = _usage_of(live)
         self._usage_live = live
@@ -345,25 +324,18 @@ class Worker:
                 below = below.plus(child.usage())
         return below
 
-    def _own_usage(self, below: Usage) -> Usage:
-        # _finish publishes the final value before clearing the live tally.
-        live = self._usage_live
-        final = self._usage_final
-        if final is not None:
-            return final
-        if live is None:
-            return Usage()
-        return _usage_of(live).minus(self._usage_base).minus(below)
-
     def own_usage(self) -> Usage:
         """This worker's own model calls, excluding its subagents."""
-        final = self._usage_final
-        return final if final is not None else self._own_usage(self._below_usage())
+        return self.usage_breakdown()[0]
 
     def usage_breakdown(self) -> tuple[Usage, Usage]:
         """Own and subtree usage from one walk of the descendants."""
         below = self._below_usage()
-        own = self._own_usage(below)
+        # _finish publishes the final value before clearing the live tally.
+        live = self._usage_live
+        own = self._usage_final
+        if own is None:
+            own = Usage() if live is None else _usage_of(live).minus(self._usage_base).minus(below)
         return own, own.plus(below)
 
     def usage(self) -> Usage:
@@ -461,9 +433,6 @@ class Worker:
         self._usage_final = self.own_usage()
         self._usage_live = None
         self.context = None
-        with self.job._lock:
-            self.job.workers_done += 1
-        self.ended_event.set()
         self.future.set_result(None)
 
     def queue(self) -> None:
@@ -477,15 +446,6 @@ class Worker:
 
 # The worker of the subagent the current coroutine runs, inside a job.
 CURRENT_WORKER: ContextVar[Worker | None] = ContextVar("js_task_worker", default=None)
-
-
-def claim_worker() -> Worker | None:
-    """The job worker the calling subagent turn is, once: the subagents that
-    turn starts are no worker of the job, and get None."""
-    worker = CURRENT_WORKER.get()
-    if worker is not None:
-        CURRENT_WORKER.set(None)
-    return worker
 
 
 class TaskJob:
@@ -512,15 +472,19 @@ class TaskJob:
         self.started = time.monotonic()
         self.finished_at: float | None = None
         self.future: concurrent.futures.Future[str] = concurrent.futures.Future()
-        self.workers_done = 0
         self.workers: list[Worker] = []
         self.delivered = False   # the model has the result (poll, wait, kill, or the call itself)
         self.noted = False       # a completion note went out
         self.saved = False       # result_path holds the result
         self.adopted = False     # a dead process's job (`adopt_interrupted`): no result comes
-        self._cancel: Callable[[], None] | None = None
-        self._kill_requested = False
-        self._lock = threading.Lock()
+        # A kill was asked for: a worker that has not started never does.
+        self.kill_requested = False
+        # Cancels what runs the job; None before it runs.
+        self.cancel: Callable[[], None] | None = None
+
+    @property
+    def workers_done(self) -> int:
+        return sum(not worker.running() for worker in self.workers)
 
     def running(self) -> bool:
         return not self.future.done()
@@ -578,29 +542,16 @@ class TaskJob:
 
     def stop_unstarted_workers(self) -> None:
         for worker in self.workers:
-            worker.stop_unstarted()
-
-    @property
-    def kill_requested(self) -> bool:
-        with self._lock:
-            return self._kill_requested
-
-    def set_cancel(self, cancel: Callable[[], None]) -> None:
-        with self._lock:
-            self._cancel = cancel
-            kill = self._kill_requested
-        if kill and not self.future.done():
-            cancel()
+            if worker._task is None:
+                worker.stop()
 
     def kill(self) -> None:
-        with self._lock:
-            if self.future.done():
-                return
-            self._kill_requested = True
-            cancel = self._cancel
+        if self.future.done():
+            return
+        self.kill_requested = True
         self.stop_unstarted_workers()
-        if cancel is not None:
-            cancel()
+        if self.cancel is not None:
+            self.cancel()
 
 
 _JOBS: dict[str, TaskJob] = {}
@@ -621,19 +572,17 @@ def _prune() -> None:
             trees.setdefault(job.root(), []).append(job)
         settled: dict[str, list[tuple[float, list[TaskJob]]]] = {}
         for root, tree in trees.items():
-            if any(job.running() for job in tree):
-                continue
             # A failed fan-out can finish before its other workers unwind.
-            if any(worker._task is not None and not worker.ended_event.is_set()
-                   for job in tree for worker in job.workers):
+            if any(job.running() or any(worker._task is not None and not worker.future.done() for worker in job.workers)
+                   for job in tree):
                 continue
             live_jobs = [job for job in tree if job.owner_alive()]
             # A surviving worker can attach new jobs to an expired root.
             # Its ancestry still gives the root owner access to those jobs.
-            if not live_jobs and not root.owner_alive():
+            if not live_jobs:
                 for job in tree:
                     del _JOBS[job.id]
-            elif not any(_unread(job, job.owner) or _waiting_restart(job) for job in live_jobs):
+            elif not any(_result_due(job) or _waiting_restart(job) for job in live_jobs):
                 completed = max(job.finished_at or 0.0 for job in tree)
                 settled.setdefault(root.owner, []).append((completed, tree))
         for kept in settled.values():
@@ -704,10 +653,8 @@ def adopt_interrupted(found: list, owner: str) -> list[Worker]:
                 worker.session_file = item.folder / paths.SESSION_FILE if item.folder is not None else None
                 worker.reading = False
                 worker.ended = time.monotonic()
-                worker.ended_event.set()
                 worker.future.set_result(None)
                 job.workers.append(worker)
-                job.workers_done += 1
                 adopted.append(worker)
             _JOBS[job.id] = job
     return adopted
@@ -737,22 +684,21 @@ def _save(job: TaskJob, text: str) -> None:
         job.saved = False
 
 
-def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future) -> None:
-    """Copy a finished run's outcome onto ``job.future``, saving a result."""
+def settle(job: TaskJob, outcome: asyncio.Future, assemble: Callable[[list[str | None]], str]) -> None:
+    """Settle a background job from ``outcome``, what its workers returned:
+    ``assemble`` makes its result of that, which is saved and noted to its owner."""
     if job.future.done():
         return
     job.finished_at = time.monotonic()
     if outcome.cancelled():
         job.stop_unstarted_workers()
         job.future.cancel()
+    elif isinstance(error := outcome.exception(), snippets.SnippetError):
+        job.future.set_exception(error)
     else:
-        error = outcome.exception()
-        if isinstance(error, snippets.SnippetError):
-            job.future.set_exception(error)
-        else:
-            text = f"ERROR {type(error).__name__}: {error}" if error is not None else str(outcome.result())
-            _save(job, text)
-            job.future.set_result(text)
+        text = f"ERROR {type(error).__name__}: {error}" if error is not None else assemble(outcome.result())
+        _save(job, text)
+        job.future.set_result(text)
     # A worker can change any file the owner has searched.
     context = job._owner_context() if job._owner_context is not None else None
     if context is not None:
@@ -764,77 +710,53 @@ def _settle(job: TaskJob, outcome: concurrent.futures.Future | asyncio.Future) -
     _prune()
 
 
-def open_job(
-    indexed_items: list[tuple[int, Any]],
-    *,
-    agent_id: str,
-    depth: int,
-    owner: str | ToolContext,
-    parent: Worker | None = None,
-    background: bool = True,
-    results_dir: Path | None = None,
-    labels: list[str] | tuple[str, ...] = (),
-    admit: Callable[[], str | None] | None = None,
-    tree_max: int = 0,
-) -> TaskJob:
-    """A new job for ``indexed_items``, in the tree under ``parent``.
-    ``labels`` say what the items are for, in order; an item without one is
-    labelled from its prompt (`task_label`). ``results_dir`` is where a
-    background job's result is kept, the chat's `tool-results/`.
-    An owner context lets pruning reclaim the jobs when the owner is gone.
+def open_job(context: ToolContext, indexed_items: list[tuple[int, Any]], *, agent_id: str, background: bool = True,
+             labels: list[str] | tuple[str, ...] = ()) -> TaskJob:
+    """A new job for ``indexed_items``, started from ``context``: in the tree
+    under the subagent whose turn that is (``context.task_worker``), or the
+    root of a tree of its own. ``labels`` say what the items are for, in
+    order; an item without one is labelled from its prompt (`task_label`).
+    Pruning reclaims the jobs once ``context`` is gone.
 
-    ``admit`` (`subagent_budget.admit`) runs under the jobs' lock with the
-    tree as it stands; its refusal is raised as `Refused` and opens nothing.
+    The budget (`subagent_budget.refusal`) is read under the jobs' lock with
+    the tree as it stands; its refusal is raised as `Refused` and opens nothing.
     Once admitted the new workers are nodes of the tree, so a sibling's
-    check sees them. ``tree_max`` is the cap of a job that is a tree's root."""
+    check sees them."""
     global _SEQ
+    parent = context.task_worker
     with _JOBS_LOCK:
-        refused = admit() if admit is not None else None
+        refused = subagent_budget.refusal(context, len(indexed_items))
         if refused is not None:
             raise Refused(refused)
         _SEQ += 1
         job_id = f"t{_SEQ}"
-        result_path = (paths.tool_results_dir() if results_dir is None else results_dir) / f"task-{job_id}-{secrets.token_hex(4)}.txt"
-        job = TaskJob(job_id, agent_id, len(indexed_items), depth, result_path, owner,
+        results_dir = paths.tool_results_dir() if context.tool_results_dir is None else context.tool_results_dir
+        job = TaskJob(job_id, agent_id, len(indexed_items), context.task_depth,
+                      results_dir / f"task-{job_id}-{secrets.token_hex(4)}.txt", context,
                       parent=parent, background=background)
         job.workers = [Worker(job, idx, str(item), labels[n] if n < len(labels) else "")
                        for n, (idx, item) in enumerate(indexed_items)]
-        if not isinstance(owner, str):
-            # Each sits on the bus from the start, beside the agent that
-            # started it, so a message reaches it even while it is queued.
-            up = board.seat_of(owner)
-            live = _settings.live_bool_setting(
-                getattr(getattr(owner, "config", None), "settings", None) or {}, ("SUBAGENT_BOARD_LIVE",), False)
-            for worker in job.workers:
-                worker.seat = board.join(up, worker.handle, live=live)
-        if parent is None:
-            job.tree_max = tree_max
+        # Each sits on the bus from the start, beside the agent that
+        # started it, so a message reaches it even while it is queued.
+        up = board.seat_of(context)
+        live = _settings.live_bool_setting(
+            getattr(context.config, "settings", None) or {}, ("SUBAGENT_BOARD_LIVE",), False)
+        for worker in job.workers:
+            worker.seat = board.join(up, worker.handle, live=live)
         _JOBS[job.id] = job
-        if parent is not None:
+        if parent is None:
+            job.tree_max = subagent_budget.tree_cap(context)
+        else:
             parent.children.append(job)
     if not background:
         # The call that starts it returns its result.
         job.delivered = True
-        job.set_cancel(lambda: [worker.stop() for worker in list(job.workers)])
+        job.cancel = lambda: [worker.stop() for worker in list(job.workers)]
     return job
 
 
 class Refused(Exception):
     """A job the subagent budget did not admit; its text is the call's answer."""
-
-
-def settle(job: TaskJob, outcome: asyncio.Future, assemble: Callable[[list[str | None]], str]) -> None:
-    """Settle a job its caller stopped waiting on from what its workers
-    returned (``outcome``), as a background job is: saved, and noted to its
-    owner."""
-    assembled: concurrent.futures.Future[str] = concurrent.futures.Future()
-    if outcome.cancelled():
-        assembled.cancel()
-    elif outcome.exception() is not None:
-        assembled.set_exception(outcome.exception())
-    else:
-        assembled.set_result(assemble(outcome.result()))
-    _settle(job, assembled)
 
 
 def finish(job: TaskJob, text: str | None) -> None:
@@ -851,69 +773,61 @@ def finish(job: TaskJob, text: str | None) -> None:
 
 
 def start(
+    context: ToolContext,
     indexed_items: list[tuple[int, Any]],
     coro_factory: Callable[[int, Any], Coroutine[Any, Any, str | WorkerFailure]],
     assemble: Callable[[list[str | None]], str],
     *,
     agent_id: str,
-    depth: int,
-    owner: str | ToolContext,
-    results_dir: Path | None = None,
-    parent: Worker | None = None,
     labels: list[str] | tuple[str, ...] = (),
-    admit: Callable[[], str | None] | None = None,
-    tree_max: int = 0,
 ) -> TaskJob:
-    """Start the fan-out in the background and return its job at once.
+    """Start the fan-out in the background and return its job (`open_job`) at once.
 
     Under a REPL the caller is on the supervisor's loop, and the job runs
-    there; elsewhere it runs on a loop and thread of its own.
-    Passing an owner context lets pruning reclaim its settled trees once
-    that context is gone.
-    """
-    job = open_job(indexed_items, agent_id=agent_id, depth=depth, owner=owner, parent=parent,
-                   results_dir=results_dir, labels=labels, admit=admit, tree_max=tree_max)
+    there; elsewhere it runs on a loop and thread of its own."""
+    job = open_job(context, indexed_items, agent_id=agent_id, labels=labels)
 
-    async def run_all() -> str:
+    async def run_all() -> list[str]:
         results = await asyncio.gather(*(worker.run(coro_factory, idx, item)
                                          for worker, (idx, item) in zip(job.workers, indexed_items)))
         if job.kill_requested:
             raise asyncio.CancelledError
-        return assemble(list(results))
+        return results
 
     sup = supervisor.get_current()
     if sup is not None:
-        tracked = sup.spawn(run_all(), kind="subagent", label=f"task {job.id} (background)")
-        tracked.task.add_done_callback(lambda done: _settle(job, done))
-        job.set_cancel(lambda: sup.loop.call_soon_threadsafe(tracked.task.cancel))
+        loop = sup.loop
+        task = sup.spawn(run_all(), kind="subagent", label=f"task {job.id} (background)").task
     else:
-        def runner() -> None:
-            loop = asyncio.new_event_loop()
-            try:
-                task = loop.create_task(run_all())
-                task.add_done_callback(lambda done: _settle(job, done))
-                def cancel() -> None:
-                    try:
-                        loop.call_soon_threadsafe(task.cancel)
-                    except RuntimeError:
-                        if not (loop.is_closed() and job.future.done()):
-                            raise
+        loop = asyncio.new_event_loop()
+        task = loop.create_task(run_all(), context=Context())
 
-                job.set_cancel(cancel)
-                with contextlib.suppress(BaseException):
-                    loop.run_until_complete(task)
-            finally:
-                # A worker that failed the gather leaves its siblings running;
-                # they end here, so each lets go of what it holds.
-                left = asyncio.all_tasks(loop)
-                for pending in left:
-                    pending.cancel()
-                with contextlib.suppress(BaseException):
-                    loop.run_until_complete(asyncio.gather(*left, return_exceptions=True))
-                loop.close()
+    def cancel() -> None:
+        try:
+            loop.call_soon_threadsafe(task.cancel)
+        except RuntimeError:
+            if not (loop.is_closed() and job.future.done()):
+                raise
 
-        threading.Thread(target=runner, daemon=True, name=f"js-task-{job.id}").start()
+    task.add_done_callback(lambda done: settle(job, done, assemble))
+    job.cancel = cancel
+    if sup is None:
+        threading.Thread(target=_drive, args=(loop, task), daemon=True, name=f"js-task-{job.id}").start()
     return job
+
+
+def _drive(loop: asyncio.AbstractEventLoop, task: asyncio.Task) -> None:
+    """Run ``task`` to its end on ``loop``, this thread's, and close the loop."""
+    with contextlib.suppress(BaseException):
+        loop.run_until_complete(task)
+    # A worker that failed the gather leaves its siblings running; they end
+    # here, so each lets go of what it holds.
+    left = asyncio.all_tasks(loop)
+    for pending in left:
+        pending.cancel()
+    with contextlib.suppress(BaseException):
+        loop.run_until_complete(asyncio.gather(*left, return_exceptions=True))
+    loop.close()
 
 
 # -- control of a subtree ----------------------------------------------------------
@@ -930,11 +844,12 @@ class Kill:
     stopping: list[Worker] = field(default_factory=list)
     finished: list[Worker] = field(default_factory=list)
 
-    def ended(self) -> bool:
-        return all(not worker.running() for worker in self.stopping)
-
     def remaining(self) -> list[Worker]:
         return [worker for worker in self.stopping if worker.running()]
+
+    def awaited(self) -> list[TaskJob | Worker]:
+        """What has to end before the kill is done."""
+        return [*self.stopping, *([self.target] if isinstance(self.target, TaskJob) else [])]
 
 
 def subtree(target: TaskJob | Worker) -> list[Worker]:
@@ -967,18 +882,21 @@ def kill_tree(target: TaskJob | Worker) -> Kill:
 def wait_killed(kill: Kill, timeout: float) -> None:
     """Block up to ``timeout`` seconds for what ``kill`` stopped to end."""
     deadline = time.monotonic() + timeout
-    for worker in kill.stopping:
-        worker.ended_event.wait(max(0.0, deadline - time.monotonic()))
-    if isinstance(kill.target, TaskJob):
-        wait(kill.target, max(0.0, deadline - time.monotonic()))
+    for each in kill.awaited():
+        wait(each, max(0.0, deadline - time.monotonic()))
 
 
 async def wait_killed_async(kill: Kill, timeout: float) -> None:
     """`wait_killed` without blocking the loop."""
-    deadline = time.monotonic() + timeout
-    while (not kill.ended() or (isinstance(kill.target, TaskJob) and kill.target.running())) \
-            and time.monotonic() < deadline:
-        await asyncio.sleep(0.02)
+    if awaited := kill.awaited():
+        await _ended(awaited, timeout)
+
+
+async def _ended(targets: list[TaskJob | Worker], timeout: float | None) -> None:
+    done, _ = await asyncio.wait([asyncio.wrap_future(target.future) for target in targets], timeout=timeout)
+    for each in done:
+        # Read here, so a failed one is not reported as never looked at.
+        _ = each.cancelled() or each.exception()
 
 
 def pause_tree(target: TaskJob | Worker, paused: bool) -> list[Worker]:
@@ -1061,16 +979,7 @@ def wait(target: TaskJob | Worker, timeout: float | None) -> None:
 async def wait_async(target: TaskJob | Worker, timeout: float | None) -> None:
     """Await target completion without blocking its loop. Cancellation of
     the caller leaves the target running and propagates to the caller."""
-    try:
-        await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(target.future)), timeout)
-    except TimeoutError:
-        pass
-    except asyncio.CancelledError:
-        # The job's own end, unless it was not cancelled or the caller has a
-        # cancel asked of it too.
-        caller = asyncio.current_task()
-        if not target.future.cancelled() or (caller is not None and caller.cancelling()):
-            raise
+    await _ended([target], timeout)
 
 
 def jobs(owner: str) -> list[TaskJob]:
@@ -1079,8 +988,9 @@ def jobs(owner: str) -> list[TaskJob]:
         return [job for job in _JOBS.values() if job.owner == owner]
 
 
-def _unread(job: TaskJob, owner: str) -> bool:
-    return job.owner == owner and (job.depth == 0 or job.cut_short) and not job.delivered and not job.noted
+def _result_due(job: TaskJob) -> bool:
+    """Whether ``job``'s result comes back on its own and the model has not had it."""
+    return (job.depth == 0 or job.cut_short) and not job.delivered and not job.noted
 
 
 def outstanding(owner: str) -> list[TaskJob]:
@@ -1089,7 +999,7 @@ def outstanding(owner: str) -> list[TaskJob]:
     the main agent's (depth 0), and a subagent's foreground jobs it stopped
     waiting on to answer a message (``cut_short``)."""
     with _JOBS_LOCK:
-        return [job for job in _JOBS.values() if _unread(job, owner)]
+        return [job for job in _JOBS.values() if job.owner == owner and _result_due(job)]
 
 
 def unread(owner: str) -> bool:
@@ -1125,8 +1035,6 @@ def completion_notes(
     room = room_bytes() if room_bytes is not None and results_left else None
     notes: list[str] = []
     for job in jobs:
-        if job.delivered or job.noted:
-            continue
         job.noted = True
         if not job.cancelled() and isinstance(job.future.exception(), snippets.SnippetError):
             raise job.future.exception()

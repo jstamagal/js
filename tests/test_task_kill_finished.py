@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from js.toolkit import task_jobs
+from js.toolkit import ToolContext, task_jobs
 
 
 def completed_job(monkeypatch):
@@ -30,8 +30,7 @@ def completed_job(monkeypatch):
     async def worker(index, item):
         return f"done {item}"
 
-    job = task_jobs.start([(1, "a")], worker, lambda results: results[0],
-                          agent_id="worker", depth=1, owner="test-owner")
+    job = task_jobs.start(ToolContext(), [(1, "a")], worker, lambda results: results[0], agent_id="worker")
     task_jobs.wait(job, 2)
     assert closed.wait(2)
     assert loops[0].is_closed()
@@ -72,19 +71,14 @@ def test_open_loop_runtime_error_is_not_swallowed(monkeypatch):
 def test_completed_job_does_not_invoke_cancel_hook(tmp_path):
     job = task_jobs.TaskJob("finished", "worker", 1, 1, tmp_path / "result")
     called = []
-    job.set_cancel(lambda: called.append(True))
+    job.cancel = lambda: called.append(True)
     job.future.set_result("kept")
     job.kill()
     assert called == []
     assert job.result() == "kept"
 
 
-def test_kill_before_registration_and_running_cancellation(tmp_path):
-    early = task_jobs.TaskJob("early", "worker", 1, 1, tmp_path / "result")
-    called = []
-    early.kill()
-    early.set_cancel(lambda: called.append(True))
-    assert called == [True]
+def test_kill_cancels_a_running_job():
     entered = threading.Event()
     stopped = threading.Event()
 
@@ -95,8 +89,7 @@ def test_kill_before_registration_and_running_cancellation(tmp_path):
         finally:
             stopped.set()
 
-    job = task_jobs.start([(1, "a")], worker, lambda results: "done",
-                          agent_id="worker", depth=1, owner="test-owner")
+    job = task_jobs.start(ToolContext(), [(1, "a")], worker, lambda results: "done", agent_id="worker")
     assert entered.wait(2)
     try:
         job.kill()

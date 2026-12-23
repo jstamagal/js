@@ -10,14 +10,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 
+@dataclass(eq=False, slots=True)
 class _Waiter:
-    __slots__ = ("loop", "future", "limit", "granted")
-
-    def __init__(self, loop: asyncio.AbstractEventLoop, limit: int) -> None:
-        self.loop = loop
-        self.future: asyncio.Future[None] = loop.create_future()
-        self.limit = limit
-        self.granted = False
+    loop: asyncio.AbstractEventLoop
+    future: asyncio.Future[None]
+    limit: int
+    granted: bool = False
 
 
 class SubagentGate:
@@ -48,7 +46,7 @@ class SubagentGate:
             if not self._waiters and self._running < limit:
                 self._running += 1
                 return
-            waiter = _Waiter(loop, limit)
+            waiter = _Waiter(loop, loop.create_future(), limit)
             self._waiters.append(waiter)
         try:
             await waiter.future
@@ -135,7 +133,6 @@ class Slot:
 
 
 # The slot of the subagent this coroutine runs in; None in the main agent.
-# Any object with Slot's `lend` may stand in for one.
 SLOT: ContextVar[Slot | None] = ContextVar("js_subagent_slot", default=None)
 
 
@@ -144,3 +141,19 @@ def lend_slot():
     the async context of its slot's own `lend`, an empty one in the main agent."""
     slot = SLOT.get()
     return nullcontext() if slot is None else slot.lend()
+
+
+@asynccontextmanager
+async def slot(limit: int):
+    """Wait for a slot of the gate, held to ``limit``, and run the body as the
+    subagent that has it."""
+    await GATE.acquire(limit)
+    mine = Slot(limit)
+    SLOT.set(mine)
+    try:
+        yield
+    finally:
+        mine.active = False
+        if mine.held:
+            mine.held = False
+            GATE.release()

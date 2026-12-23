@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import gc
-import inspect
 import re
 import threading
 import time
@@ -92,7 +91,7 @@ class Model:
             # it, then waits for the asker's result.
             told = await subagents.task_async(tasks=["asker"], agent_id="coder", context=tool_context)
             self.heard.append(f"boss: {told}")
-            asked = steer()
+            asked = await steer()
             self.heard.append(f"boss: {asked['content']}")
             handle = re.search(r"\[#\d+ ask (\S+) -> you", asked["content"])[1]
             await subagents.task_async(action="send", handle=handle, message="postgres", context=tool_context)
@@ -103,10 +102,7 @@ class Model:
                          "tool_calls": [{"function": {"name": "shell", "arguments": '{"command": "just test"}'}}]})
         tool_context.turn_status.tool_begin(["shell"])
         while True:
-            # A steer returns its message, or an awaitable of it.
-            sent = steer() if steer is not None else None
-            if inspect.isawaitable(sent):
-                sent = await sent
+            sent = await steer() if steer is not None else None
             if sent is not None:
                 self.heard.append(f"{prompt}: {_plain(sent['content'])}")
                 if "finish" in sent["content"]:
@@ -167,10 +163,8 @@ def _by_title(job: task_jobs.TaskJob) -> dict[str, task_jobs.Worker]:
 
 
 def _open(owner, *, parent=None, depth=0, background=False):
-    return task_jobs.open_job(
-        [(1, "synthetic worker")], agent_id="coder", depth=depth,
-        owner=owner, parent=parent, background=background, results_dir=owner.cwd,
-    )
+    owner.task_depth, owner.task_worker = depth, parent
+    return task_jobs.open_job(owner, [(1, "synthetic worker")], agent_id="coder", background=background)
 
 
 def _complete(owner, **kwargs):
@@ -423,15 +417,15 @@ def test_kill_worker_before_it_binds_leaves_sibling_running(tmp_path, monkeypatc
             executed.append(prompt)
             return prompt
 
-        job = task_jobs.start([(1, "stop"), (2, "keep")], run, str, agent_id="coder",
-                              depth=0, owner="early-worker-kill", results_dir=tmp_path)
+        context = ToolContext(cwd=tmp_path)
+        job = task_jobs.start(context, [(1, "stop"), (2, "keep")], run, str, agent_id="coder")
         stopped, sibling = job.workers
         kill = task_jobs.kill_tree(stopped)
         await task_jobs.wait_async(job, 2)
 
         assert executed == ["keep"]
-        assert kill.ended()
-        assert stopped.state == "stopped" and stopped.ended_event.is_set()
+        assert kill.remaining() == []
+        assert stopped.state == "stopped" and stopped.future.done()
         assert stopped.started is None
         assert sibling.state == "done"
         assert job.workers_done == 2
@@ -450,8 +444,8 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
             executed.append(prompt)
             return prompt
 
-        job = task_jobs.start([(1, "one"), (2, "two")], run, str, agent_id="coder",
-                              depth=0, owner="early-job-kill", results_dir=tmp_path)
+        context = ToolContext(cwd=tmp_path)
+        job = task_jobs.start(context, [(1, "one"), (2, "two")], run, str, agent_id="coder")
         if cancel_at == "supervisor":
             assert sup.cancel_kind("subagent") == 1
         elif cancel_at == "before_workers":
@@ -461,7 +455,7 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
                 # Simulate the killing thread being delayed after it records
                 # the request, before it stops workers and queues cancellation.
                 monkeypatch.setattr(job, "stop_unstarted_workers", lambda: None)
-                job.set_cancel(lambda: None)
+                job.cancel = lambda: None
             task_jobs.kill_tree(job)
         await task_jobs.wait_async(job, 2)
 
@@ -470,7 +464,7 @@ def test_cancel_job_before_first_worker_tick_settles_every_worker(tmp_path, monk
         assert job.workers_done == 2
         for worker in job.workers:
             assert worker.state == "stopped"
-            assert worker.ended_event.is_set()
+            assert worker.future.done()
             assert worker.started is None
 
     asyncio.run(scenario())
@@ -525,7 +519,7 @@ def test_cancel_waited_job_before_workers_bind(main, monkeypatch, cancel_parent)
         assert job.workers_done == 2
         for worker in job.workers:
             assert worker.state == "stopped"
-            assert worker.ended_event.is_set()
+            assert worker.future.done()
             assert worker.started is None
 
     asyncio.run(scenario())

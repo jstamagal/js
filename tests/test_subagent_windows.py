@@ -105,7 +105,7 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
                 steered = None
                 while steered is None:
                     await asyncio.sleep(0.01)
-                    steered = steer()
+                    steered = await steer()
                 messages.append(steered)
             child_turns.append([str(m.get("content")) for m in messages if m.get("role") == "user"])
             messages.append({"role": "assistant", "content": f"child reply {len(child_turns)}"})

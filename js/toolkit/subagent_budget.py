@@ -11,27 +11,26 @@ it: its workers count, and what they leave is what all of them may start
 between them. SUBAGENT_DEPTH_MAX (how deep) and SUBAGENT_WORKERS_MAX (how many
 run at once, `subagent_gate`) are separate.
 
-A start is admitted as its job opens (`admit`, run by `task_jobs.open_job`
+A start is admitted as its job opens (`refusal`, read by `task_jobs.open_job`
 under the jobs' lock), so siblings starting at once never take more than
 the tree has: the new nodes count from that moment.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from .. import settings as _settings
 from .sanitize import int_or_default
 
 if TYPE_CHECKING:
+    from .core import ToolContext
     from .task_jobs import Worker
 
 
-def tree_cap(context) -> int:
+def tree_cap(context: ToolContext) -> int:
     """SUBAGENT_TREE_MAX as ``context`` has it."""
-    return int_or_default(getattr(context, "subagent_tree_max", None),
-                          _settings.default_value("SUBAGENT_TREE_MAX"), minimum=0)
+    return int_or_default(context.subagent_tree_max, _settings.default_value("SUBAGENT_TREE_MAX"), minimum=0)
 
 
 def held(starter: Worker | None, tree_max: int) -> tuple[int, int]:
@@ -43,39 +42,28 @@ def held(starter: Worker | None, tree_max: int) -> tuple[int, int]:
     return len(root.nodes()), root.tree_max
 
 
-def left(starter: Worker | None, tree_max: int) -> int | None:
-    """How many more subagents ``starter`` may start now; None when nothing
-    caps it. ``tree_max`` is the cap of a starter outside any tree."""
-    return room(*held(starter, tree_max))
-
-
 def room(count: int, cap: int) -> int | None:
     """How many more subagents a tree holding ``count`` under ``cap`` (0 is
     none) may start; None when nothing caps it."""
     return None if cap <= 0 else max(0, cap - count)
 
 
-def admit(context, n: int) -> Callable[[], str | None] | None:
-    """The check a job of ``n`` subagents started from ``context`` must pass
-    as it opens: the refusal when the tree has room for fewer than ``n``, else None.
-    None for the main agent's call, which starts a tree and is never refused."""
-    if getattr(context, "task_depth", 0) == 0:
+def left(context: ToolContext) -> int | None:
+    """How many more subagents ``context`` may start now; None when nothing
+    caps it: the main agent's call starts a tree of its own."""
+    if context.task_depth == 0:
         return None
-    starter = getattr(context, "task_worker", None)
-    tree_max = tree_cap(context)
-
-    def check() -> str | None:
-        room = left(starter, tree_max)
-        return refusal(starter, n, tree_max) if room is not None and n > room else None
-
-    return check
+    return room(*held(context.task_worker, tree_cap(context)))
 
 
-def refusal(starter: Worker | None, n: int, tree_max: int) -> str:
-    """The task call's answer when ``n`` starts are more than ``starter`` has."""
-    room = left(starter, tree_max) or 0
-    count, cap = held(starter, tree_max)
-    more = "none" if room == 0 else f"at most {room}"
-    return (f"ERROR: subagent budget: this call would start {n} and you may start {more}: "
-            f"your tree has {max(0, cap - count)} of {cap} starts left (SUBAGENT_TREE_MAX). "
+def refusal(context: ToolContext, n: int) -> str | None:
+    """The task call's answer when ``n`` starts are more than ``context``
+    has; None when they fit."""
+    more = left(context)
+    if more is None or n <= more:
+        return None
+    _count, cap = held(context.task_worker, tree_cap(context))
+    return (f"ERROR: subagent budget: this call would start {n} and you may start "
+            f"{'none' if more == 0 else f'at most {more}'}: "
+            f"your tree has {more} of {cap} starts left (SUBAGENT_TREE_MAX). "
             "Do the work yourself, or start fewer.")

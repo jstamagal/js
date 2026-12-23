@@ -283,16 +283,15 @@ def test_json_stream_preserves_snippet_exit_status(capsys):
 
 def test_background_worker_preserves_snippet_error(tmp_path):
 
-    from js.toolkit import task_jobs
+    from js.toolkit import ToolContext, task_jobs
 
     async def worker(_index, _item):
         raise snippets.SnippetError("missing background instruction")
 
-    owner = f"owner-{tmp_path.name}"
-    job = task_jobs.start([(1, "item")], worker, lambda results: "", agent_id="coder", depth=0,
-                          owner=owner)
+    context = ToolContext(cwd=tmp_path)
+    job = task_jobs.start(context, [(1, "item")], worker, lambda results: "", agent_id="coder")
     assert job.future.exception(timeout=5) is not None
     with pytest.raises(snippets.SnippetError, match="background instruction"):
         job.result()
     with pytest.raises(snippets.SnippetError, match="background instruction"):
-        task_jobs.completion_notes(owner)
+        task_jobs.completion_notes(context.task_owner)

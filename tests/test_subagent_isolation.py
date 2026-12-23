@@ -162,12 +162,12 @@ def test_a_task_that_names_no_agent_is_refused_with_the_agents_it_may_name(monke
 
 @pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
 def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, outcome):
-    from js.toolkit.subagents import _run_one_task_async
     from js.toolkit.terminal import close_terminal_sessions, terminal_session
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
     parent = ToolContext(cwd=tmp_path)
+    parent.config = cfg
     children = []
     processes = []
 
@@ -185,17 +185,10 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     try:
-        call = _run_one_task_async(1, 1, "work", parent, cfg, build_default_registry(), "subagents/worker", None)
-        if outcome == "cancel":
-            with pytest.raises(asyncio.CancelledError):
-                asyncio.run(call)
-        else:
-            result = asyncio.run(call)
-            if outcome == "success":
-                assert result == "done"
-            else:
-                assert isinstance(result, task_jobs.WorkerFailure)
-                assert "failed turn" in result.text
+        result = task(["work"], agent_id="worker", context=parent)
+        assert {"success": "done", "error": "failed turn", "cancel": "CancelledError"}[outcome] in result
+        [job] = task_jobs.jobs(parent.task_owner)
+        assert job.workers[0].state == {"success": "done", "error": "error", "cancel": "stopped"}[outcome]
         assert len(processes) == 1
         assert processes[0].process.poll() is not None
         assert processes[0].process.stdin.closed
@@ -207,7 +200,6 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
 
 
 def test_child_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
-    from js.toolkit.subagents import _run_one_task_async
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
@@ -223,8 +215,9 @@ def test_child_turn_is_on_disk_before_it_ends(monkeypatch, tmp_path):
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    result = asyncio.run(_run_one_task_async(
-        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "subagents/worker", None))
+    context = ToolContext(cwd=tmp_path)
+    context.config = cfg
+    result = task(["work"], agent_id="worker", context=context)
     assert "done" in result
     assert on_disk == [["user", "assistant", "tool"]]
 
@@ -794,7 +787,6 @@ def test_registered_setting_can_disable_child_reply_share(monkeypatch, tmp_path)
 def test_child_debug_events_go_to_its_own_log(monkeypatch, tmp_path, saved):
     from js import paths
     from js.config import events_log
-    from js.toolkit.subagents import _run_one_task_async
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
@@ -806,8 +798,9 @@ def test_child_debug_events_go_to_its_own_log(monkeypatch, tmp_path, saved):
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    result = asyncio.run(_run_one_task_async(
-        1, 1, "work", ToolContext(cwd=tmp_path), cfg, build_default_registry(), "subagents/worker", None))
+    context = ToolContext(cwd=tmp_path)
+    context.config = cfg
+    result = task(["work"], agent_id="worker", context=context)
 
     assert "done" in result
     if saved:
@@ -870,3 +863,14 @@ def test_a_task_runs_an_agent_under_subagents_by_its_name_or_its_full_id(monkeyp
 
     assert without_digest(task(["work"], agent_id=agent_id, context=context)) == "ran"
     assert f"{system} SYSTEM" in seen[0]
+
+
+def test_an_agent_that_does_not_load_starts_nothing_and_leaves_no_chat(tmp_path):
+    prompts = prompt_dir(tmp_path, "worker", "tools: 3\n")
+    context = ToolContext(cwd=tmp_path)
+    context.config = cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
+
+    result = task(["work", "more work"], agent_id="worker", context=context)
+
+    assert result.count("ERROR could not load agent 'subagents/worker'") == 2
+    assert not (cfg.session_file.parent / "agents").exists()

@@ -26,8 +26,7 @@ subagent whose turn called the task tool, found through `_running_in`, which
 a subagent's run sets in its own context. `rows` gives the windows as that
 tree for `/window list`.
 
-A subagent's run (`subagents.run_child`, through `subagents.LocalWindow`)
-calls `window_opener` (set here for the REPL's tasks) with the subagent_start
+A subagent's run (`subagents._run_one_task_async`) calls `window_opener` (set here for the REPL's tasks) with the subagent_start
 fields; the `SubagentWindow` it gets back supplies the child's telemetry, its
 steer, and where its prints land.
 """

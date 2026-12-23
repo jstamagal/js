@@ -884,7 +884,7 @@ def test_a_resumed_subagent_keeps_the_model_and_effort_it_ran_on(chatty, ctx, mo
     async def run(idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model="",
                   reasoning=""):
         if session_id:
-            seen.update(model=model, reasoning=reasoning, resumed=subagents._LAUNCH.get().resumed)
+            seen.update(model=model, reasoning=reasoning, resumed=subagents._CALL.get().resumed)
         return await first(idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model)
 
     monkeypatch.setattr(subagents, "_run_one_task_async", run)
@@ -1074,22 +1074,6 @@ def test_failed_followup_after_empty_reply_keeps_its_status(monkeypatch, tmp_pat
         [note] = task_jobs.completion_notes(job.owner, result_max=budget)
         assert "ERROR RuntimeError" in note
         assert "ERROR in sibling data" in note
-
-
-def test_a_job_worker_is_claimed_once_and_not_by_what_that_turn_starts():
-    seen: list = []
-
-    async def main() -> None:
-        worker = object()
-        task_jobs.CURRENT_WORKER.set(worker)
-        seen.append(task_jobs.claim_worker() is worker)
-        seen.append(await asyncio.ensure_future(_claims()))
-
-    async def _claims():
-        return task_jobs.claim_worker()
-
-    asyncio.run(main())
-    assert seen == [True, None]
 
 
 def test_a_result_due_with_a_typed_line_that_cannot_be_sent_still_reaches_the_model(workers, ctx, monkeypatch, tmp_path):

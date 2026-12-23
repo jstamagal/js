@@ -15,8 +15,7 @@ def test_wait_limit_only_omitted_is_indefinite(monkeypatch, value, expected):
     async def worker(index, item):
         return "done"
 
-    job = task_jobs.start([(1, "work")], worker, lambda results: results[0],
-                          agent_id="worker", depth=0, owner=context.task_owner)
+    job = task_jobs.start(context, [(1, "work")], worker, lambda results: results[0], agent_id="worker")
     task_jobs.wait(job, 2)
     limits = []
 
@@ -43,8 +42,7 @@ def test_zero_wait_returns_live_background_handle(monkeypatch, asynchronous, tim
         await asyncio.to_thread(release.wait)
         return "completed worker"
 
-    job = task_jobs.start([(1, "work")], worker, lambda results: results[0],
-                          agent_id="worker", depth=0, owner=context.task_owner)
+    job = task_jobs.start(context, [(1, "work")], worker, lambda results: results[0], agent_id="worker")
     assert started.wait(2)
 
     def wait_once():

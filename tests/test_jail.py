@@ -3,7 +3,6 @@ the home hidden, file tools refuse paths outside DIR and the bound paths."""
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import http.server
 import importlib.util
@@ -686,7 +685,7 @@ def test_jail_bind_setting_refuses_a_relative_path():
 
 @needs_bwrap
 def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
-    from js.toolkit.subagents import _run_one_task_async
+    from js.toolkit import subagents
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
@@ -700,7 +699,8 @@ def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
         messages.append({"role": "assistant", "content": "done"})
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
-    asyncio.run(_run_one_task_async(1, 1, "work", jailed, cfg, build_default_registry(), "subagents/worker", None))
+    jailed.config = cfg
+    subagents.task(["work"], agent_id="worker", context=jailed)
 
     assert seen["bind"] == ("/opt/some-bind",)
     assert ".zshrc" not in seen["ls"]
