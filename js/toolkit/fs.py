@@ -228,10 +228,7 @@ def _read_text(path: Path, context: ToolContext) -> tuple[str, bytes]:
 
 
 def format_numbered_lines(lines: list[str], start_line: int) -> str:
-    out: list[str] = []
-    for idx, line in enumerate(lines, start=start_line):
-        out.append(f"{idx}|{line}")
-    return "\n".join(out)
+    return "\n".join([f"{number}|{line}" for number, line in enumerate(lines, start=start_line)])
 
 
 def _encode_preserving_existing_newlines(path: Path, content: str) -> bytes:
@@ -570,7 +567,7 @@ def fs_read(
     content_hash = file_bytes.hash_bytes(data)
 
     # File lines end at LF, CRLF or CR; Unicode separators remain content.
-    all_lines = re.split(r"\r\n|\r|\n", text)
+    all_lines = file_bytes.normalize_line_endings(text, "\n").split("\n")
     if not all_lines[-1]:
         all_lines.pop()
     total = len(all_lines)

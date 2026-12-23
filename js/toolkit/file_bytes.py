@@ -47,4 +47,4 @@ def detect_line_ending(text: str) -> str:
 
 def normalize_line_endings(text: str, target: str) -> str:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    return normalized.replace("\n", target)
+    return normalized if target == "\n" else normalized.replace("\n", target)
