@@ -11,6 +11,7 @@ import os
 import pty
 import re
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -360,3 +361,18 @@ def test_bare_session_enters_the_jail_of_a_session_started_under_c(tmp_path, mon
     monkeypatch.setattr(jail, "enter", enter)
     assert cli.main(["--session"]) == 2
     assert entered["root"] == session_dir.resolve()
+
+
+def test_session_stays_when_the_jail_of_the_chosen_chat_is_gone(tmp_path, monkeypatch, capsys):
+    session_dir = tmp_path / "proj"
+    path = _write_session(session_dir)
+    monkeypatch.setattr(session_picker, "pick_session", lambda cwd, query="": _choice(path, session_dir, jailed=True))
+    shutil.rmtree(session_dir)
+    monkeypatch.chdir(tmp_path)
+    turns = record_turns(monkeypatch)
+
+    state = run_async(monkeypatch, _repl_cfg(tmp_path, monkeypatch), ["/session", "still here"])
+
+    assert state.switch_session is None
+    assert msgs.SESSIONS_JAIL_GONE.words(dir=session_dir) in capsys.readouterr().out
+    assert [turn.messages[-1]["content"] for turn in turns] == ["still here"]

@@ -84,6 +84,9 @@ async def _cmd_session(arg: str, state: ReplState, cfg: Config) -> str | None:
             and Path(choice.path) == cfg.session_file.resolve(strict=False)):
         msgs.say(msgs.SESSIONS_ALREADY_HERE)
         return None
+    if choice.jailed and choice.cwd and not Path(choice.cwd).is_dir():
+        # js would start again with -C on a directory that is not there, and exit.
+        return msgs.SESSIONS_JAIL_GONE.said(dir=choice.cwd)
     target = session_picker.session_target(choice)
     state.switch_session = target
     state.running = False

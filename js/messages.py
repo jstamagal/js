@@ -2548,6 +2548,7 @@ SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. Name a s
 SESSIONS_ALREADY_HERE = Message("Already in that session.")
 SESSIONS_SWITCHING = Message("Switching to session {name} in {dir}")
 SESSIONS_DIR_GONE = Message("The session's directory is gone: {dir} Resuming in: {cwd}")
+SESSIONS_JAIL_GONE = Message("The session is jailed in a directory that is gone: {dir}")
 SESSIONS_BRANCHED = Message("Branched {parent} at {point} into {name}")
 
 # --- The demo (/demo, js demo) --------------------------------------
