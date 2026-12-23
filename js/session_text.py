@@ -212,7 +212,8 @@ class Row:
     id: str | None = None
     # A tool row's call's assistant message: its number and its lines.
     said: tuple[int, list[str]] | None = None
-    # A message of the user's that opened a turn.
+    # The user wrote it, not js or another agent, and it opened a turn.
+    typed: bool = False
     turn: bool = False
 
     def first(self) -> str:
@@ -431,10 +432,12 @@ class _Transcript:
             self.replay.append(light)
         if role == "user":
             lines = _lines(_content_text(message.get("content")))
-            # js's own reminder alone is not a turn; a prompt with no text (an image) is.
-            turn = history_record.opens_turn(message) and (not lines or bool(_operator_lines(lines)))
+            # Before js named an author, its own message was a reminder alone. A
+            # prompt with no text (an image) is the user's.
+            typed = history_record.author(message) is None and (not lines or bool(_operator_lines(lines)))
+            turn = typed and history_record.opens_turn(message)
             self.user_records += turn
-            self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, turn=turn)
+            self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, typed=typed, turn=turn)
         elif role == "assistant":
             lines = _lines(_content_text(message.get("content")))
             if not calls:
@@ -539,7 +542,7 @@ class _Transcript:
         `_HEADING_WIDTH`; "" when there is none."""
         user = ""
         for row in reversed(rows):
-            if row.role == "user" and (kept := _operator_lines(row.lines)):
+            if row.typed and (kept := _operator_lines(row.lines)):
                 user = " ".join(" ".join(kept).split())[:_HEADING_WIDTH]
                 break
         # Each assistant message's lines once, in order: its own row, or

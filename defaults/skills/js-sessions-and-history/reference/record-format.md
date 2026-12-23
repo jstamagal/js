@@ -119,6 +119,9 @@ OpenAI-shaped, plus js's own keys. Roles: `user`, `assistant`, `tool`, `system`.
   `\n\n<js-reminder>…</js-reminder>`.
 - `media`: `[{"type":"media","sha256","mime","size"}]`; bytes in the chat's
   `images/<sha256>`.
+- `author`: who wrote it when the user did not: `js`, or an agent's name
+  (`history_record.js_message`). Absent on the user's own messages, and on
+  everything written before the field existed. Never sent to a provider.
 - `steered: true`: injected into a running turn (typed while it ran,
   background-task completions, swarm messages).
 - `resume_nudge: true`: js's "Output token limit hit. Resume directly…" after a
@@ -228,7 +231,7 @@ branched-from: <parent display name> #NNNN | -
 - **Not** filtered: `<js-reminder>` user messages (shown as `you` rows), steered
   messages, inlined attachments and expanded pastes. Compaction removes nothing.
 - `turns:` counts the messages that opened a turn: not steered ones, resume
-  nudges or js's own reminders.
+  nudges, js's own reminders or any other message with an `author`.
 
 ## Real lines (shortened)
 
