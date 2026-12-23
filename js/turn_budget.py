@@ -76,17 +76,13 @@ class TurnConvo:
         self._vision = False
         self.rebuild()
 
-    def append(self, *records: dict, message: Any = None) -> None:
-        """Append ``records`` to the history, and their SDK form to ``ai``:
-        the messages `history_record.history_to_ai_messages` builds from them,
-        or ``message`` for one record whose SDK message the turn already has.
+    def append(self, *records: dict) -> None:
+        """Append ``records`` to the history, and the messages
+        `history_record.history_to_ai_messages` builds from them to ``ai``.
         A batch of tool records goes in one call, so their media follow all of
         the batch's tool messages."""
         self.messages.extend(records)
-        if message is not None:
-            self.ai.append(self._public_tool_names(message))
-            return
-        self.ai.extend(self._render_history("", list(records)))
+        self.ai.extend(self.render(list(records)))
 
     def render(self, records: list[dict]) -> list[Any]:
         """The SDK messages ``records`` add after this convo's system prompt,

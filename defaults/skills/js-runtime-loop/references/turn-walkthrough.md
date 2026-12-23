@@ -144,7 +144,6 @@ Each attempt:
    It returns a `ModelStreamResult` (text, tool_calls, reasoning, usage,
    finish_reason, assistant_message, first_token_s, elapsed_s).
 5. `_reply(...)`:
-   - takes `incomplete_reason` from the result or the provider metadata
    - records usage (`usage_mod.record`) and sets `context.last_prompt_tokens`, `last_cached_tokens` and `last_output_tokens`
    - runs prompt-cache break detection (`compaction.note_response`)
    - writes the `turn_complete` telemetry record (this record is per call, despite its name)
@@ -204,12 +203,13 @@ compaction is not done here. That is `Conversation.maybe_compact` /
 3. `dispatch_registry = registry.dispatch_registry()` freezes what may run.
 4. `tool_calls.normalize_tool_call_batch(...)` (see tool-dispatch.md): every
    distinct call is kept; an exact duplicate in the same reply is dropped.
-5. `assistant_message_with_tool_calls` rewrites the SDK message to the
-   normalized calls. A signed reasoning part after a dropped or renamed call is
-   left out, because its signature no longer matches.
-6. `history_record.assistant_record(...)` builds the record: text, tool_calls,
+5. `history_record.assistant_record(...)` builds the record: text, tool_calls,
    reasoning, reasoning blocks, provider metadata, incomplete_reason, model and
-   provider. `convo.append(record, message=sanitized)` adds it.
+   provider. A signed reasoning part after a dropped or renamed call is left
+   out, because its signature no longer matches.
+6. `convo.append(record)` adds it. Every later request sends what
+   `history_record.history_to_ai_messages` builds from the record, in this turn
+   as in a resumed session.
 7. `sink.clear()`. The reply is now recorded, so a later ^C does not append it again.
 8. Token accounting (`record_provider_usage`, `current_context_tokens`) and
    `context.context_tokens`.

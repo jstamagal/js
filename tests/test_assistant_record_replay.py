@@ -1,10 +1,9 @@
-"""A model reply as a live turn keeps it, and as a resumed session rebuilds it.
+"""A model reply as a turn records it, and as every later request sends it.
 
 Each case runs one turn against a mock endpoint, so the provider's SDK
-parses a real stream body. The turn appends the reply twice: as an SDK
-message to its convo, which the next model call of the same turn sends, and
-as a history record. A resumed session saves and loads that record and sends
-what `history_to_ai_messages` builds from it.
+parses a real stream body. The turn appends the reply as a history record,
+and its next model call sends what `history_to_ai_messages` builds from it. A
+resumed session saves and loads the record and sends the same.
 
 `fixtures/assistant_record_replay/<case>.json` pins, for every case, the
 record, the live SDK message, the rebuilt SDK message and, when the turn made a
@@ -26,7 +25,7 @@ import pytest
 from turn_driver import one_turn
 
 from js import history_record, memory, model_client, runtime
-from js.config import InvocationSources, from_env
+from js.config import Config, InvocationSources, from_env
 from js.toolkit import ToolContext
 
 SNAPSHOTS = Path(__file__).parent / "fixtures" / "assistant_record_replay"
@@ -276,7 +275,7 @@ CASES: dict[str, Case] = {
 class _Endpoint:
     """A mock provider endpoint: records each request body, answers from a script."""
 
-    def __init__(self, replies: tuple[bytes, ...], fallback: bytes):
+    def __init__(self, replies: tuple[bytes | httpx2.Response, ...], fallback: bytes):
         self.replies = list(replies)
         self.fallback = fallback
         self.bodies: list[dict] = []
@@ -284,6 +283,8 @@ class _Endpoint:
     def respond(self, request: httpx2.Request) -> httpx2.Response:
         self.bodies.append(json.loads(request.content))
         body = self.replies.pop(0) if self.replies else self.fallback
+        if isinstance(body, httpx2.Response):
+            return body
         return httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, content=body)
 
 
@@ -319,11 +320,23 @@ class Observed:
     resumed_body: list | None
 
 
+def _config(case: Case, endpoint: _Endpoint, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Config:
+    """A config whose calls go to ``endpoint`` as ``case``'s provider and model."""
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(endpoint.respond))
+    monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
+    extras = [f"MODEL={case.model}", f"PROVIDER={case.provider}", "API_KEY=fixture",
+              "EFFORT=high", "VISION=off", "CONTEXT_SIZE=200000", "OUTPUT_TOKENS_MAX=32000",
+              "OUTPUT_TOKENS_RETRY_MAX=0", *case.extras]
+    if case.base:
+        extras.append(f"BASE_URL={case.base}")
+    cfg = from_env(agent_id="replay", session="replay", sources=InvocationSources(extras=tuple(extras)))
+    return replace(cfg, session_file=tmp_path / "session.jsonl", project_dir=tmp_path)
+
+
 def _observe(name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Observed:
     case = CASES[name]
     endpoint = _Endpoint(case.replies, _fallback(case))
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(endpoint.respond))
-    monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
+    cfg = _config(case, endpoint, monkeypatch, tmp_path)
     convos: list = []
 
     class KeptConvo(runtime.TurnConvo):
@@ -332,13 +345,6 @@ def _observe(name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Obse
             convos.append(self)
 
     monkeypatch.setattr(runtime, "TurnConvo", KeptConvo)
-    extras = [f"MODEL={case.model}", f"PROVIDER={case.provider}", "API_KEY=fixture",
-              "EFFORT=high", "VISION=off", "CONTEXT_SIZE=200000", "OUTPUT_TOKENS_MAX=32000",
-              "OUTPUT_TOKENS_RETRY_MAX=0", *case.extras]
-    if case.base:
-        extras.append(f"BASE_URL={case.base}")
-    cfg = from_env(agent_id="replay", session="replay", sources=InvocationSources(extras=tuple(extras)))
-    cfg = replace(cfg, session_file=tmp_path / "session.jsonl", project_dir=tmp_path)
     context = ToolContext(cwd=tmp_path)
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", context)
 
@@ -392,29 +398,32 @@ def test_a_reply_is_kept_and_rebuilt_as_the_snapshot_shows(name, monkeypatch, tm
     assert observed == json.loads(snapshot.read_text())
 
 
-# Where the message a live turn sends differs today from the one a resumed
-# session rebuilds from the record, beyond the usage a live message carries.
-KNOWN_DIFFERENCES = {
-    "deepseek_cut_off_text": (
-        "The live message keeps the reasoning of a reply without tool calls, so the resume nudge's "
-        "request sends it; the record rebuilds without it on a route off the OpenAI SDK."),
-    "responses_encrypted_reasoning_tool_call": (
-        "The live text and function-call parts keep their Responses item ids, so the live request "
-        "names them as item references; the record keeps item metadata on reasoning parts only, so a "
-        "resumed request sends the text and the call inline."),
-    "responses_image_part_tool_call": (
-        "The live message keeps the image generation call, its result and the image as parts, and the "
-        "live request names the call by item reference; the record keeps none of them."),
-}
-
-
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_a_live_turn_sends_the_message_a_resumed_session_rebuilds(name, monkeypatch, tmp_path):
     observed = _observe(name, monkeypatch, tmp_path)
-    # The live message carries the reply's usage unless js rewrote the reply;
-    # a rebuilt one carries none. No request body carries it.
-    assert not any(message["usage"] for message in observed.resumed)
+    assert observed.live == observed.resumed
+    assert observed.live_body == observed.resumed_body
 
-    live = [{**message, "usage": None} for message in observed.live]
-    same = live == observed.resumed and observed.live_body == observed.resumed_body
-    assert same is (name not in KNOWN_DIFFERENCES), KNOWN_DIFFERENCES.get(name, "a new difference")
+
+def test_a_reply_item_openai_no_longer_holds_is_sent_again_in_full(monkeypatch, tmp_path):
+    """OpenAI keeps the items of a reply for 30 days; a chat resumed later names items that are gone."""
+    case = CASES["responses_encrypted_reasoning_tool_call"]
+    gone = httpx2.Response(404, json={"error": {
+        "message": "Item with id 'rs_1' not found. Items are not persisted when `store` is set to false. "
+                   "Try again with `store` set to true, or remove this item from your input.",
+        "type": "invalid_request_error", "param": "input", "code": None}})
+    endpoint = _Endpoint((*case.replies, gone), _fallback(case))
+    cfg = _config(case, endpoint, monkeypatch, tmp_path)
+    context = ToolContext(cwd=tmp_path)
+    messages: list[dict] = [{"role": "user", "content": "go"}]
+    one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=context, suppress_output=True)
+    messages.append({"role": "user", "content": "a month later"})
+    one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=context, suppress_output=True)
+
+    assert len(endpoint.bodies) == 4
+    refused, resent = (_assistant_entries(body, "input") for body in endpoint.bodies[2:])
+    assert {"type": "item_reference", "id": "fc_1"} in refused
+    assert not any(entry.get("type") == "item_reference" for entry in resent)
+    assert {"type": "function_call", "call_id": "call_1", "name": "no_such_tool",
+            "arguments": '{"path": "a"}'} in resent
+    assert messages[-1]["content"] == "ok"

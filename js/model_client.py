@@ -43,9 +43,6 @@ from . import (
     stream_transport,
     tool_result_messages,
 )
-from .history_record import (
-    with_reasoning_blocks,
-)
 from .loading import load
 from .sampling import Sampling
 
@@ -668,8 +665,7 @@ async def _stream_with_model(
         blocks = collected.blocks()
         if blocks is None:
             return result
-        return replace(result, reasoning_blocks=blocks,
-                       assistant_message=with_reasoning_blocks(result.assistant_message, blocks))
+        return replace(result, reasoning_blocks=blocks)
     except routing.ProviderNotLoggedInError:
         raise
     except Exception as exc:

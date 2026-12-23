@@ -522,8 +522,9 @@ def test_replay_puts_each_signed_part_back_between_its_tool_calls():
         "reasoning_content": "ab",
         "reasoning_parts": [
             {"text": "a", "provider_metadata": {"anthropic": {"signature": "S1"}}},
-            {"text": "b", "provider_metadata": {"anthropic": {"signature": "S2"}}, "after_calls": 1},
+            {"text": "b", "provider_metadata": {"anthropic": {"signature": "S2"}}},
         ],
+        "reasoning_layout": ["reasoning", "tool_call", "reasoning", "tool_call"],
         "reasoning_from": {"provider": "anthropic", "model": "claude-opus-5-5"},
     }
     message = history_record.history_to_ai_messages(
@@ -562,6 +563,7 @@ def _signed_call(n: int) -> dict:
         "tool_calls": [{"id": f"call_{n}", "type": "function", "function": {"name": "read", "arguments": "{}"}}],
         "reasoning_content": f"t{n}",
         "reasoning_parts": [{"text": f"t{n}", "provider_metadata": {"anthropic": {"signature": f"S{n}"}}}],
+        "reasoning_layout": ["reasoning", "tool_call"],
         "reasoning_from": {"provider": "anthropic", "model": "claude-opus-5-5"},
     }
 
@@ -757,25 +759,26 @@ def _call(call_id: str) -> ai.types.messages.ToolCallPart:
     return ai.types.messages.ToolCallPart(tool_call_id=call_id, tool_name="read", tool_args="{}")
 
 
+def _sent(message, calls) -> list[str]:
+    """The signature or call id of each part the reply ``message`` is sent back as."""
+    record = history_record.assistant_record(
+        message, calls, reasoning_content="", reasoning_blocks=None, provider_metadata=None,
+        incomplete_reason=None, provider_id="anthropic", model_id="m")
+    [sent] = history_record.history_to_ai_messages("", [record], provider_id="anthropic", model_id="m")
+    return [p.provider_metadata["anthropic"]["signature"] if p.kind == "reasoning" else p.tool_call_id
+            for p in sent.parts]
+
+
 def test_a_normalized_batch_keeps_each_signed_part_between_its_calls():
     message = ai.assistant_message(_signed("a", "S1"), _call("c1"), _signed("b", "S2"), _call("c2"))
-    calls = [tool_calls.PendingToolCall(id=c, name="read", arg_chunks=["{}"]) for c in ("c1", "c2")]
-    normalized = tool_calls.assistant_message_with_tool_calls(message, calls)
-
-    shape = [p.provider_metadata["anthropic"]["signature"] if p.kind == "reasoning" else p.tool_call_id
-             for p in normalized.parts]
-    assert shape == ["S1", "c1", "S2", "c2"]
-    assert [p.get("after_calls") for p in history_record.signed_reasoning_parts(normalized)] == [None, 1]
+    calls = [tool_calls.PendingToolCall(id=c, name="read", arg_chunks=["{}"], source_index=n) for n, c in enumerate(("c1", "c2"))]
+    assert _sent(message, calls) == ["S1", "c1", "S2", "c2"]
 
 
 def test_a_signed_part_after_a_dropped_call_is_left_out():
     message = ai.assistant_message(_signed("a", "S1"), _call("c1"), _call("dup"), _signed("b", "S2"), _call("c2"))
-    calls = [tool_calls.PendingToolCall(id=c, name="read", arg_chunks=["{}"]) for c in ("c1", "c2")]
-    normalized = tool_calls.assistant_message_with_tool_calls(message, calls)
-
-    shape = [p.provider_metadata["anthropic"]["signature"] if p.kind == "reasoning" else p.tool_call_id
-             for p in normalized.parts]
-    assert shape == ["S1", "c1", "c2"]
+    calls = [tool_calls.PendingToolCall(id=c, name="read", arg_chunks=["{}"], source_index=n) for n, c in ((0, "c1"), (2, "c2"))]
+    assert _sent(message, calls) == ["S1", "c1", "c2"]
 
 
 def test_text_between_signed_thinking_blocks_replays_in_the_order_it_came(monkeypatch):
@@ -785,7 +788,10 @@ def test_text_between_signed_thinking_blocks_replays_in_the_order_it_came(monkey
         ai.thinking("b", provider_metadata={"anthropic": {"signature": "S2"}}),
         ai.types.messages.ToolCallPart(tool_call_id="call_1", tool_name="read", tool_args="{}"),
     )
-    record = {**_signed_call(1), "content": "checking", "reasoning_parts": history_record.signed_reasoning_parts(live)}
+    call = tool_calls.PendingToolCall(id="call_1", name="read", arg_chunks=["{}"], source_index=0)
+    record = history_record.assistant_record(
+        live, [call], reasoning_content="ab", reasoning_blocks=None, provider_metadata=None,
+        incomplete_reason=None, provider_id="anthropic", model_id="claude-opus-5-5")
     wire = _Wire("claude-opus-5-5")
     wire.install(monkeypatch)
     asyncio.run(model_client.stream_model_async(
@@ -905,7 +911,8 @@ def test_a_tool_continuation_whose_earlier_signature_is_refused_recovers_in_one_
     messages = [
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": "earlier", "reasoning_from": origin,
-         "reasoning_parts": [{"text": "t0", "provider_metadata": {"anthropic": {"signature": "S0"}}}]},
+         "reasoning_parts": [{"text": "t0", "provider_metadata": {"anthropic": {"signature": "S0"}}}],
+         "reasoning_layout": ["reasoning", 7]},
         {"role": "user", "content": "go"},
         {**_signed_call(1), "reasoning_from": origin},
         _result(1),

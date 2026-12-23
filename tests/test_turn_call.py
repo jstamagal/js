@@ -151,7 +151,7 @@ def test_a_reply_comes_back_with_what_the_turn_records(tmp_path, monkeypatch):
     turn = _Turn(tmp_path, monkeypatch, [_done("hello")])
     reply = turn.call(phase="midturn")
     assert reply.result.text == "hello"
-    assert (reply.finish, reply.incomplete_reason, reply.usage_stale) == ("stop", None, False)
+    assert (reply.result.finish_reason, reply.result.incomplete_reason, reply.usage_stale) == ("stop", None, False)
     assert turn.budget.fits == ["midturn"]
     assert turn.raised == ["prompt"]
     assert turn.context.last_prompt_tokens == 10
@@ -237,7 +237,7 @@ def test_a_cut_off_reply_is_resent_once_with_a_larger_cap(tmp_path, monkeypatch)
     reply = turn.call()
     assert [c["max_output_tokens"] for c in turn.calls] == [1000, 8000]
     assert reply.result.text == "still half"
-    assert reply.incomplete_reason == "max_output_tokens"
+    assert reply.result.incomplete_reason == "max_output_tokens"
     turn.call()
     assert [c["max_output_tokens"] for c in turn.calls] == [1000, 8000, 1000]
 

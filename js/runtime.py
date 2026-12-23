@@ -317,8 +317,8 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
         tool_calls.PendingToolCall(id=call.id, name=call.name, arg_chunks=[call.arguments])
         for call in result.tool_calls
     ]
-    provider_metadata, incomplete_reason = reply.provider_metadata, reply.incomplete_reason
-    assistant_message_override: ai.messages.Message | None = None
+    incomplete_reason = result.incomplete_reason
+    message, reasoning_blocks = result.assistant_message, result.reasoning_blocks
     if incomplete_reason and pending_calls and dangling_arguments(pc.arguments() for pc in pending_calls):
         notice = tool_calls.truncated_tool_call_notice(incomplete_reason, pending_calls) + "".join(
             held.hold_failed_call(context, pc.arguments(), None) for pc in pending_calls
@@ -335,7 +335,8 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
             sink.close()
         text = f"{text}\n\n{notice}" if text else notice
         pending_calls = []
-        assistant_message_override = ai.assistant_message(text)
+        # A rewritten reply keeps no signed reasoning, so no thinking blocks.
+        message, reasoning_blocks = ai.assistant_message(text), None
 
     # Freeze dispatch authorization to the schemas this model call saw.
     # Discovery may mutate the turn surface while this batch runs, but a
@@ -355,24 +356,13 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
             invalid=batch_stats.invalid,
         )
 
-    assistant_message = assistant_message_override or result.assistant_message
-    if result.tool_calls:
-        assistant_message = tool_calls.assistant_message_with_tool_calls(assistant_message, pending_calls)
-        text = assistant_message.text
-    record, assistant_message = history_record.assistant_record(
-        assistant_message,
-        text=text,
-        tool_calls=[(pc.id, pc.name, pc.arguments()) for pc in pending_calls],
-        reasoning_content=result.reasoning,
-        # A rewritten reply keeps no signed reasoning, so no thinking blocks.
-        reasoning_blocks=(getattr(result, "reasoning_blocks", None)
-                          if assistant_message_override is None else None),
-        provider_metadata=provider_metadata,
-        incomplete_reason=incomplete_reason,
-        provider_id=request.provider_id,
-        model_id=request.model,
+    record = history_record.assistant_record(
+        message, pending_calls, reasoning_content=result.reasoning, reasoning_blocks=reasoning_blocks,
+        provider_metadata=result.provider_metadata, incomplete_reason=incomplete_reason,
+        provider_id=request.provider_id, model_id=request.model,
     )
-    convo.append(message_times.note_time(record), message=tool_calls.sanitize_assistant_message(assistant_message))
+    text = record["content"]
+    convo.append(message_times.note_time(record))
     # Recorded in full now; a later ^C in this turn must not re-append it.
     sink.clear()
     token_state.record_provider_usage(
@@ -389,7 +379,7 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
     )
     context.context_tokens = current_tokens
     if text:
-        payload = {"text": text, "finish_reason": reply.finish}
+        payload = {"text": text, "finish_reason": result.finish_reason}
         if incomplete_reason:
             payload["incomplete_reason"] = incomplete_reason
         events.emit("response", **payload)
@@ -732,7 +722,7 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
                 continue
             if not pending_calls:
                 if incomplete_reason:
-                    events.end("incomplete", finish_reason=reply.finish, incomplete_reason=incomplete_reason)
+                    events.end("incomplete", finish_reason=reply.result.finish_reason, incomplete_reason=incomplete_reason)
                 else:
                     events.end("stop")
                 return

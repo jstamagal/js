@@ -155,9 +155,6 @@ class ModelRequest:
 @dataclass
 class ModelReply:
     result: model_client.ModelStreamResult
-    finish: str | None
-    provider_metadata: Any
-    incomplete_reason: str | None
     # The SDK tools the reply's request carried.
     ai_tools: Any
     # The reply's usage counts history that silent-overflow recovery has
@@ -231,7 +228,7 @@ class ModelCaller:
                 ai_tools = model_client.tool_specs_to_ai_tools(specs) if specs else None
                 result = await self._stream(specs, ai_tools, call_max_out)
                 reply = self._reply(result, ai_tools, call_max_out, t0, usage_stale)
-                cut_by_cap = cut_off_by_cap(reply.incomplete_reason,
+                cut_by_cap = cut_off_by_cap(result.incomplete_reason,
                                             [call.arguments for call in result.tool_calls])
                 # Reply text already on the screen or stdout. Sending the
                 # request again would print a second reply after it.
@@ -395,22 +392,11 @@ class ModelCaller:
                usage_stale: bool) -> ModelReply:
         """Read the reply, and charge and report the call."""
         model, provider_id, context = self._request.model, self._request.provider_id, self._context
-        finish = result.finish_reason
-        provider_metadata = (
-            getattr(result, "provider_metadata", None)
-            or getattr(result.assistant_message, "provider_metadata", None)
-        )
-        incomplete_reason = (
-            getattr(result, "incomplete_reason", None)
-            or provider_errors.incomplete_reason_from_metadata(provider_metadata)
-        )
-        if incomplete_reason:
-            finish = provider_errors.incomplete_finish_reason(incomplete_reason)
         usage = result.usage
         seconds = time.time() - t0
         context.last_prompt_tokens = int(getattr(usage, "input_tokens", 0) or 0) if usage else 0
         context.last_cached_tokens = int(getattr(usage, "cache_read_tokens", 0) or 0) if usage else 0
-        context.last_incomplete_reason = incomplete_reason
+        context.last_incomplete_reason = result.incomplete_reason
         cache_break = compaction.note_response(
             context, model_key=f"{provider_id}/{model}",
             cache_read=context.last_cached_tokens if usage else None, now=time.time(),
@@ -421,8 +407,8 @@ class ModelCaller:
         n_calls = len(result.tool_calls)
         self._telemetry.event("turn_complete", model=model,
                               latency_ms=int((time.time() - t0) * 1000),
-                              finish_reason=finish, n_tool_calls=n_calls,
-                              incomplete_reason=incomplete_reason,
+                              finish_reason=result.finish_reason, n_tool_calls=n_calls,
+                              incomplete_reason=result.incomplete_reason,
                               prompt_tokens=context.last_prompt_tokens,
                               cached_tokens=context.last_cached_tokens)
         out_tokens = 0
@@ -441,18 +427,17 @@ class ModelCaller:
                 "prompt_tokens": context.last_prompt_tokens,
                 "cached_tokens": context.last_cached_tokens,
                 "tok_per_s": (out_tokens / stream_s) if stream_s > 0 else 0.0,
-                "finish_reason": finish,
+                "finish_reason": result.finish_reason,
                 "n_tool_calls": n_calls,
             })
         output.sink_of(self._telemetry).emit(output.event(
-            "call_stats", label=context.net_label, elapsed_s=time.time() - t0, finish=finish, tool_calls=n_calls,
-            tokens=out_tokens, first_token_s=getattr(result, "first_token_s", None),
+            "call_stats", label=context.net_label, elapsed_s=time.time() - t0, finish=result.finish_reason, tool_calls=n_calls,
+            tokens=out_tokens, first_token_s=result.first_token_s,
             prompt_tokens=context.last_prompt_tokens, cached_tokens=context.last_cached_tokens,
             trace=self._trace, suppressed=self._suppress))
         # Charged after its stats line, so a -p run's --cap meter follows it.
         usage_mod.record(usage, model=model, provider_id=provider_id, seconds=seconds)
-        return ModelReply(result=result, finish=finish, provider_metadata=provider_metadata,
-                          incomplete_reason=incomplete_reason, ai_tools=ai_tools, usage_stale=usage_stale)
+        return ModelReply(result=result, ai_tools=ai_tools, usage_stale=usage_stale)
 
     def _escalation(self, usage: Any, max_out: int | None, window: int | None) -> int | None:
         """The cap to resend a reply cut off at ``max_out`` with, or None."""

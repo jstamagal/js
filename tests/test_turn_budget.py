@@ -119,16 +119,6 @@ def test_appended_records_extend_the_history_and_the_convo_without_a_system_mess
     assert (convo.sent, convo.schemas) == (2, False)
 
 
-def test_a_record_appended_with_its_message_keeps_that_message():
-    messages = [{"role": "user", "content": "hi"}]
-    convo = _convo(messages)
-    record = {"role": "assistant", "content": "hello"}
-    live = ai.assistant_message("hello")
-    convo.append(record, message=live)
-    assert messages[-1] is record
-    assert convo.ai[-1] is live
-
-
 # --------------------------------------------------------------------------
 # TurnBudget
 # --------------------------------------------------------------------------
