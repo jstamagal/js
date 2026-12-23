@@ -30,6 +30,7 @@
   - The text builds up as source.
   - `_refresh` commits every finished top-level block once (`render_markdown` → `live.commit`) and redraws only the last, open block (`live.update`).
   - Redraws are capped at one per 0.1 s; a trailing timer draws anything that arrived in between.
+  - In a hidden window it draws once, which marks the window active, then collects the text (`HIDDEN_TEXT_MAX`) until the window is shown or the answer ends.
 - **Plain mode** (`MARKDOWN off`): `_PlainFlow` word-wraps the text under the speaker mark as it arrives.
 - **`render_markdown`** is a rich `Console` that renders to a string, in truecolor, with no colour under `NO_COLOR`.
   - It uses markdown-it with HTML off and tables and strikethrough on.

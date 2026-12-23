@@ -543,6 +543,11 @@ class _PlainFlow:
         return out
 
 
+# The text of an answer nobody sees that is held before its finished blocks are
+# rendered: what a window shown again has to draw at once.
+HIDDEN_TEXT_MAX = 16_000
+
+
 class Display:
     """One stream of answer text.
 
@@ -551,8 +556,9 @@ class Display:
     once; the last block stays live until the next block starts or `finish()`.
     Redraws are at most one per `refresh_s`; text that arrives between two is
     drawn when the interval ends, whether or not more text follows. While the
-    surface is not shown the open block is not rendered; it is drawn at the
-    first interval's end that finds it shown.
+    surface is not shown one redraw tells it there is something to see, and the
+    text after that is only collected, up to `HIDDEN_TEXT_MAX`; it is drawn at
+    the first interval's end that finds the surface shown.
     Without one it writes the text as it arrives, no cursor movement. Either
     way the text comes in through one `StreamCleaner`. `end()` finishes it
     when its stream is over and tells ``on_end``.
@@ -580,6 +586,7 @@ class Display:
         self._wrote = False
         self._refreshed = 0.0
         self._trailing: asyncio.TimerHandle | None = None
+        self._told = False  # drawn once since the surface was hidden
         self._committed_any = False
         self._speaker: tuple[str, int] | None = None
         self._flow: _PlainFlow | None = None
@@ -634,12 +641,15 @@ class Display:
                 self._flush()
             return
         self._source += cleaned
+        if self._told and len(self._source) < HIDDEN_TEXT_MAX and not self.live.shown():
+            self._hold(self.refresh_s)
+            return
         wait = self._refreshed + self.refresh_s - time.monotonic()
         if wait <= 0:
             self._cancel_trailing()
             self._refresh()
             self._refreshed = time.monotonic()
-        elif self._trailing is None:
+        else:
             self._hold(wait)
 
     def _write_plain(self, text: str) -> None:
@@ -647,7 +657,10 @@ class Display:
         self._last_char, self._wrote = text[-1], True
 
     def _hold(self, wait: float) -> None:
-        """Draw the open block in ``wait`` seconds (`_draw_held_back`)."""
+        """Draw the open block in ``wait`` seconds (`_draw_held_back`), unless
+        it is already waiting to be drawn."""
+        if self._trailing is not None:
+            return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -702,10 +715,11 @@ class Display:
         assert self.live is not None
         if not value.strip():
             return
-        if not self.live.shown():
-            if self._trailing is None:
-                self._hold(self.refresh_s)
+        hidden = not self.live.shown()
+        if hidden and self._told:
+            self._hold(self.refresh_s)
             return
+        self._told = hidden
         separator = "\n" if self._committed_any else ""
         self.live.update(separator + self._hung(render_markdown(value, self._width(), tokens), keep=False))
 
@@ -736,10 +750,12 @@ class Display:
 
     def end(self) -> None:
         """Finish the stream for good: `finish`, then tell ``on_end`` once."""
-        self.finish()
-        on_end, self._on_end = self._on_end, None
-        if on_end is not None:
-            on_end()
+        try:
+            self.finish()
+        finally:
+            on_end, self._on_end = self._on_end, None
+            if on_end is not None:
+                on_end()
 
 
 def blocking_stdio() -> None:
