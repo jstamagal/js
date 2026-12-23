@@ -350,18 +350,21 @@ def test_thinking_in_provider_extra_wins(monkeypatch):
     assert body["thinking"] == mine
 
 
-def test_budget_thinking_sends_no_temperature_or_top_k(monkeypatch):
-    sampling = Sampling(temperature=0.2, top_k=40)
+@pytest.mark.parametrize(("budget", "thinking"), [(4000, "enabled"), (None, "adaptive")])
+def test_a_thinking_request_sends_no_temperature_or_top_k(monkeypatch, budget, thinking):
+    sampling = Sampling(temperature=0.2, top_k=40, top_p=0.95)
     body = _send(monkeypatch, provider="anthropic", model="claude-sonnet-5-5", effort="high",
-                 max_out=32000, sampling=sampling, budget=4000)
+                 max_out=32000, sampling=sampling, budget=budget)
 
-    assert body["thinking"]["type"] == "enabled"
+    assert body["thinking"]["type"] == thinking
     assert "temperature" not in body and "top_k" not in body
+    assert body["top_p"] == 0.95
 
 
-def test_without_a_budget_temperature_and_top_k_are_sent(monkeypatch):
+@pytest.mark.parametrize("effort", [None, "off"])
+def test_without_thinking_temperature_and_top_k_are_sent(monkeypatch, effort):
     sampling = Sampling(temperature=0.2, top_k=40)
-    body = _send(monkeypatch, provider="anthropic", model="claude-sonnet-5-5", effort="high",
+    body = _send(monkeypatch, provider="anthropic", model="claude-sonnet-5-5", effort=effort,
                  max_out=32000, sampling=sampling)
 
     assert body["temperature"] == 0.2 and body["top_k"] == 40

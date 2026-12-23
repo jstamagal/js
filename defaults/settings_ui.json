@@ -262,7 +262,7 @@
       "label": "Thinking Token Budget",
       "help": "Anthropic servers only. Claude 4.7 and later reject it.",
       "example": "16000",
-      "details": "A fixed number of tokens the model may spend thinking, sent only to Anthropic-protocol servers in place of adaptive thinking; empty or 0 sends none and Thinking Effort alone decides. Keep it below Reply Length Limit; it does nothing while effort is off. While a budget is on, temperature and top_k are not sent, and Claude 4.7 and later reject a budget.",
+      "details": "A fixed number of tokens the model may spend thinking, sent only to Anthropic-protocol servers in place of adaptive thinking; empty or 0 sends none and Thinking Effort alone decides. Keep it below Reply Length Limit; it does nothing while effort is off. Claude 4.7 and later reject a budget.",
       "when": "new_agents"
     },
     "VISION": {
@@ -324,7 +324,7 @@
       "label": "Temperature",
       "help": "Higher is more random. Empty uses the server's default.",
       "example": "0.2 for code, 1 for writing",
-      "details": "How adventurous the model's word choices are. 0 picks the likeliest words and gives the most repeatable answers, about 0.7 to 1 is typical, and higher gets looser and stranger. Empty sends nothing, so the server's default applies; it is never sent to Anthropic while a Thinking Token Budget is on.",
+      "details": "How adventurous the model's word choices are. 0 picks the likeliest words and gives the most repeatable answers, about 0.7 to 1 is typical, and higher gets looser and stranger. Empty sends nothing, so the server's default applies; it is never sent to an Anthropic-protocol server while the model thinks.",
       "when": "new_agents"
     },
     "TOP_P": {
@@ -338,7 +338,7 @@
       "label": "Top K",
       "help": "Sample from this many of the likeliest tokens.",
       "example": "40",
-      "details": "Picks each word from only the K likeliest candidates, a whole number. Lower is safer and blander, 20 to 40 is common, and 0 means no limit on llama.cpp. Empty sends nothing; it is never sent to Anthropic while a Thinking Token Budget is on.",
+      "details": "Picks each word from only the K likeliest candidates, a whole number. Lower is safer and blander, 20 to 40 is common, and 0 means no limit on llama.cpp. Empty sends nothing; it is never sent to an Anthropic-protocol server while the model thinks.",
       "when": "new_agents"
     },
     "REPETITION_PENALTY": {
