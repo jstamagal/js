@@ -74,6 +74,15 @@ class ToolPolicyError(ValueError):
     """A chain entry, tag or tools.yaml that cannot be resolved."""
 
 
+def load_yaml(text: str) -> Any:
+    """The YAML in ``text``. A text the C parser refuses goes to the Python
+    one, whose errors quote the line."""
+    try:
+        return yaml.load(text, Loader=yaml.CSafeLoader)
+    except yaml.YAMLError:
+        return yaml.safe_load(text)
+
+
 def tools_config_path() -> Path:
     return paths.find("tools.yaml") or (paths.layers()[-1] / "tools.yaml")
 
@@ -95,7 +104,7 @@ def load_tools_config(path: Path | None = None) -> ToolsConfig:
     if not path.is_file():
         return ToolsConfig(path=path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_yaml(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ToolPolicyError(msgs.POLICY_UNREADABLE.said(path=path, error=' '.join(str(exc).split()))) from exc
     if data is None:

@@ -10,6 +10,7 @@ import contextlib
 import os
 import re
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -203,6 +204,12 @@ def _read_stdin_if_piped() -> str:
         return ""
 
 
+def _with_piped(prompt: str) -> str:
+    """``prompt`` with the text piped in after it."""
+    piped = _read_stdin_if_piped().strip()
+    return f"{prompt.rstrip()}\n\n{piped}" if piped else prompt
+
+
 # The command-line flags that set a setting: (args attribute, setting). Each
 # reaches every run path as an --extra, which also records it as a flag value
 # that a saved login's defaults never replace (js.login_defaults).
@@ -266,13 +273,9 @@ def _commit(args: argparse.Namespace, setup: Setup) -> int:
     if args.agent:
         msgs.warn(msgs.COMMIT_WITH_AGENT)
         return 2
-    extra_context = None
+    extra_context = args.prompt
     if args.prompt is not None:
-        if args.prompt == "-":
-            extra_context = _read_stdin_if_piped()
-        else:
-            stdin_text = _read_stdin_if_piped()
-            extra_context = args.prompt if not stdin_text.strip() else f"{args.prompt.rstrip()}\n\n{stdin_text.strip()}"
+        extra_context = _read_stdin_if_piped() if args.prompt == "-" else _with_piped(args.prompt)
     session_catalog.session_leases.start["mode"] = "commit"
     from . import commit_cli
 
@@ -391,7 +394,7 @@ def _main(argv: list[str] | None = None) -> int:
         # options before it.
         prefix = dispatch_argv[:auth[0]]
         auth_argv = auth[2] + (["--json"] if "--json" in prefix else [])
-        dispatch_argv = [word for word in prefix if word != "--json"] + [_AUTH_FLAGS[auth[1]] + "="]
+        dispatch_argv = [word for word in prefix if word != "--json"] + [f"--{auth[1]}="]
 
     parser = command_line.parser()
     try:
@@ -447,9 +450,7 @@ def _main(argv: list[str] | None = None) -> int:
         # is printed, so the result is that of the whole run.
         code = _run_args(args, dispatch_argv)
         return loop_controller.after_run(
-            code, dispatch_argv, bench=args.bench, prompt=args.prompt,
-            settings=lambda: run_settings(Path(args.cd).expanduser() if args.cd else None,
-                                          sources=invocation_sources(args)),
+            code, dispatch_argv, bench=args.bench, prompt=args.prompt, settings=run_settings,
             stdin=_stdin_read, relay=None if headless.active is None else headless.active.relay)
 
     try:
@@ -463,6 +464,11 @@ def _main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def _first_given(args: argparse.Namespace, dests: Iterable[str]) -> str | None:
+    """The first of ``dests`` the command line gave a value, or None."""
+    return next((dest for dest in dests if getattr(args, dest) not in (None, False, [])), None)
+
+
 def _start_cap(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Start the run's --cap; exit 2 on a value it does not take or with a
     mode that is neither the REPL nor a -p run."""
@@ -470,14 +476,12 @@ def _start_cap(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Non
         caps = run_cap.parse(args.cap)
     except ValueError as exc:
         parser.error(str(exc))
-    for name in ("loop", "bench", "commit", "compact", "verify"):
-        if getattr(args, name) not in (None, False):
-            parser.error(msgs.CAP_MODE.text(option=command_line.flag(name)))
+    if mode := _first_given(args, ("loop", "bench", "commit", "compact", "verify")):
+        parser.error(msgs.CAP_MODE.text(option=command_line.flag(mode)))
     run_cap.start(caps)
 
 
-# The short names of `js auth`'s commands, by the command each one is.
-_AUTH_FLAGS = {"login": "--login", "logout": "--logout", "models-edit": "--models-edit"}
+# The options that are `js auth`'s commands, by dest: the command each one is.
 _AUTH_DESTS = {"login": "login", "logout": "logout", "models_edit": "models-edit"}
 
 
@@ -485,7 +489,7 @@ def _auth_short_name(argv: list[str]) -> tuple[int, str, list[str]] | None:
     """Where `argv` names --login, --logout or --models-edit (or, first on
     the line, login, logout or models-edit): (the index of its first word,
     the command, the words that are that command's own), else None."""
-    if argv and argv[0] in ("login", "logout", "models-edit"):
+    if argv and argv[0] in _AUTH_DESTS.values():
         return 0, argv[0], argv[1:]
     try:
         read = command_line.read(argv)
@@ -542,17 +546,15 @@ def _run_acp(dispatch_argv: list[str]) -> int:
                 if exc.code == 0:
                     parser.error(msgs.ACP_HELP_UNSUPPORTED.text())
                 raise
-            for name in (
+            if name := _first_given(args, (
                 "cd", "prompt", "last_prompt", "files", "session", "session_key", "last", "no_save",
                 "json", "json_stream", "quiet", "debug", "debug_file", "stats_json", "stats_csv",
                 "verify", "bench", "loop", "lock", "commit", "compact",
                 "login", "logout", "refresh_model_catalog", "list_sessions", "list_agents",
                 "list_models", "list_providers", "list_logins", "target", "cap",
-            ):
-                value = getattr(args, name)
-                if value not in (None, False, []):
-                    option = command_line.flag(name) if name != "target" else value
-                    parser.error(msgs.ACP_UNSUPPORTED.text(option=option))
+            )):
+                option = command_line.flag(name) if name != "target" else args.target
+                parser.error(msgs.ACP_UNSUPPORTED.text(option=option))
             if args.bare and args.agent is not None:
                 parser.error(msgs.BARE_WITH_AGENT.text())
             if (error := _startup()) is not None:
@@ -596,36 +598,25 @@ def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> N
     if flags & {"--json", "--json-stream"}:
         for command in ("--help", "-h", "--help-full"):
             if command in flags:
-                error = msgs.JSON_UNSUPPORTED.words(mode="--json/--json-stream", command=command)
-                parser.error(error)
+                parser.error(msgs.JSON_UNSUPPORTED.words(mode="--json/--json-stream", command=command))
+
+
+# The modes that print one JSON object or a listing under --json, and refuse
+# --json-stream; and the modes that refuse both.
+_LISTINGS = ("list_sessions", "list_providers", "list_logins", "list_agents", "list_models", "verify")
+_PLAIN_MODES = ("commit", "compact", "login", "logout", "refresh_model_catalog")
 
 
 def _validate_output_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if args.json and args.json_stream:
-        parser.error(msgs.JSON_FLAGS_EXCLUSIVE.words())
-    for name in ("list_sessions", "list_providers", "list_logins"):
-        if getattr(args, name) and not args.json:
-            error = msgs.LIST_REQUIRES_JSON.words(command="--" + name.replace("_", "-"))
-            parser.error(error)
-    listings = ("list_sessions", "list_providers", "list_logins", "list_agents", "list_models", "verify")
-    for name in listings:
-        value = getattr(args, name)
-        if value is not None and value is not False and args.json_stream:
-            error = msgs.JSON_UNSUPPORTED.words(mode="--json-stream", command="--" + name.replace("_", "-"))
-            parser.error(error)
-    if args.json or args.json_stream:
-        for name in ("commit", "compact", "login", "logout", "refresh_model_catalog"):
-            value = getattr(args, name)
-            if value is not None and value is not False:
-                error = msgs.JSON_UNSUPPORTED.words(mode="--json-stream" if args.json_stream else "--json", command="--" + name.replace("_", "-"))
-                parser.error(error)
+    if not args.json and (name := _first_given(args, ("list_sessions", "list_providers", "list_logins"))):
+        parser.error(msgs.LIST_REQUIRES_JSON.words(command=command_line.flag(name)))
+    mode = "--json-stream" if args.json_stream else "--json" if args.json else None
+    if mode and (name := _first_given(args, (*(_LISTINGS if args.json_stream else ()), *_PLAIN_MODES))):
+        parser.error(msgs.JSON_UNSUPPORTED.words(mode=mode, command=command_line.flag(name)))
 
 
 def _json_run_requested(args: argparse.Namespace) -> bool:
-    return (args.json or args.json_stream) and not any(
-        getattr(args, name) is not None and getattr(args, name) is not False
-        for name in ("list_sessions", "list_providers", "list_logins", "list_agents", "list_models", "verify")
-    )
+    return (args.json or args.json_stream) and _first_given(args, _LISTINGS) is None
 
 
 @dataclass(frozen=True)
@@ -734,28 +725,22 @@ def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
     a session was saved with and warns about a --preset nothing matches. An
     exit code when the session cannot be named."""
     sources = setup.sources
-    if args.last:
-        for option, value in (("--session", args.session), ("--session-key", args.session_key)):
-            if value is not None:
-                msgs.warn(msgs.LAST_WITH_SESSION, option=option)
+    if args.last and (name := _first_given(args, ("session", "session_key"))):
+        msgs.warn(msgs.LAST_WITH_SESSION, option=command_line.flag(name))
+        return 2
+    if args.last or args.session_key is not None:
+        try:
+            agent = _invocation_agent(args, sources)
+        except ValueError as e:
+            msgs.warn(msgs.FAILED, error=e)
+            return 2
+        if args.last:
+            args.session = _latest_session_name(agent)
+            if args.session is None:
+                msgs.warn(msgs.NO_PREVIOUS_SESSION, agent=agent)
                 return 2
-        try:
-            last_agent = _invocation_agent(args, sources)
-        except ValueError as e:
-            msgs.warn(msgs.FAILED, error=e)
-            return 2
-        resolved_last = _latest_session_name(last_agent)
-        if resolved_last is None:
-            msgs.warn(msgs.NO_PREVIOUS_SESSION, agent=last_agent)
-            return 2
-        args.session = resolved_last
-    if args.session_key is not None:
-        try:
-            effective_agent = _invocation_agent(args, sources)
-        except ValueError as e:
-            msgs.warn(msgs.FAILED, error=e)
-            return 2
-        args.session = derive_session_name(effective_agent, Path.cwd(), args.session_key)
+        else:
+            args.session = derive_session_name(agent, Path.cwd(), args.session_key)
     session_catalog.session_leases.caller_key = args.session_key
     if not args.bench:
         run_assembly.inherit_session_chat(args.session)
@@ -800,11 +785,10 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
             msgs.warn(msgs.FAILED, error=e)
             return 2
 
-    selected_modes = [name for name, enabled in (("commit", args.commit), ("compact", args.compact)) if enabled]
-    if len(selected_modes) > 1:
+    if args.commit and args.compact:
         msgs.warn(msgs.MODES_EXCLUSIVE)
         return 2
-    if (args.files or getattr(args, "pieces", None)) and selected_modes:
+    if (args.files or args.pieces) and (args.commit or args.compact):
         msgs.warn(msgs.FILE_NEEDS_PROMPT_MODE)
         return 2
     return replace(setup, agent=cli_agent)
@@ -824,10 +808,10 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         return listings.run_list_sessions(args)
     if (code := _settle_session(args, setup)) is not None:
         return code
-    for dest, command in (("login", "login"), ("logout", "logout"), ("models_edit", "models-edit")):
-        if getattr(args, dest) is not None:
-            from . import auth_cli
-            return auth_cli.short_name(command, getattr(args, "auth_argv", []))
+    if auth := _first_given(args, _AUTH_DESTS):
+        from . import auth_cli
+
+        return auth_cli.short_name(_AUTH_DESTS[auth], args.auth_argv)
     if args.list_agents is not None:
         return listings.run_list_agents(args, lambda: run_assembly.from_env(
             args.session, save_session=False, sources=setup.sources, agent_id=args.agent))
@@ -853,10 +837,9 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         return _commit(args, setup)
     if (code := _agent_bench(args, setup)) is not None:
         return code
-    pieces = getattr(args, "pieces", None)
-    exchanges_only = (args.prompt is None and not args.files and not pieces and sys.stdin.isatty()
+    exchanges_only = (args.prompt is None and not args.files and not args.pieces and sys.stdin.isatty()
                       and _exchanges_are_the_prompt(args, setup.agent, setup.sources))
-    if args.prompt is not None or args.files or pieces or not sys.stdin.isatty() or exchanges_only:
+    if args.prompt is not None or args.files or args.pieces or not sys.stdin.isatty() or exchanges_only:
         return _run_headless(args, setup, exchanges_only=exchanges_only)
     if args.json or args.json_stream:
         msgs.warn(msgs.FAILED, error="--json/--json-stream requires -p, -f, a pipe, an agent run, or --bench")
@@ -871,7 +854,7 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
     os.environ["JS_MODE"] = "headless"
     stdin_attachment = None
     files: list = args.files
-    if pieces := getattr(args, "pieces", None):
+    if pieces := args.pieces:
         files, prompt = [], ""
         for piece in pieces:
             if piece.kind == "p":
@@ -906,11 +889,8 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
                 and _exchanges_are_the_prompt(args, setup.agent, setup.sources)):
             # Nothing was piped (cron, nohup, </dev/null): the exchanges are the prompt.
             exchanges_only, prompt = True, None
-    elif sys.stdin.isatty():
-        prompt = args.prompt
     else:
-        stdin_text = _read_stdin_if_piped()
-        prompt = args.prompt if not stdin_text.strip() else f"{args.prompt.rstrip()}\n\n{stdin_text.strip()}"
+        prompt = _with_piped(args.prompt)
     session_catalog.session_leases.start["mode"] = "-p" if args.prompt is not None or pieces or exchanges_only else "pipe"
     result = prompt_run.run(prompt, model=args.model, debug=args.debug, debug_file=args.debug_file,
                             agent=args.agent, session=args.session, save=not args.no_save,

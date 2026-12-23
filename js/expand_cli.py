@@ -22,6 +22,7 @@ from . import (
     agent_files,
     agent_messages,
     cli,
+    command_line,
     config,
     memory as M,
     messages as msgs,
@@ -42,40 +43,16 @@ _SOURCE_WIDTH = 60
 def parser() -> argparse.ArgumentParser:
     p = msgs.ArgumentParser(prog="js expand", allow_abbrev=False, description=msgs.EXPAND_DESCRIPTION.words())
     p.add_argument("files", nargs="*", metavar="FILE", help=msgs.EXPAND_OPT_FILE.words())
-    p.add_argument("-a", "--agent", help=msgs.OPT_AGENT.words())
-    p.add_argument("-m", "--model", help=msgs.OPT_MODEL.words())
-    p.add_argument("-C", dest="cd", metavar="DIR", help=msgs.OPT_CD.words())
+    command_line.borrow(p, "agent", "model", "cd")
     p.add_argument("-s", "--session", metavar="NAME", help=msgs.EXPAND_OPT_SESSION.words())
     p.add_argument("-p", "--prompt", metavar="TEXT", help=msgs.EXPAND_OPT_PROMPT.words())
     p.add_argument("--mode", choices=(run_assembly.REPL, run_assembly.PROMPT), help=msgs.EXPAND_OPT_MODE.words())
     p.add_argument("--messages", action="store_true", help=msgs.EXPAND_OPT_MESSAGES.words())
     p.add_argument("--trace", action="store_true", help=msgs.EXPAND_OPT_TRACE.words())
     p.add_argument("--json", action="store_true", help=msgs.EXPAND_OPT_JSON.words())
-    prompt_group = p.add_mutually_exclusive_group()
-    prompt_group.add_argument("--system-prompt-file", metavar="PATH", help=msgs.OPT_SYSTEM_PROMPT_FILE.words())
-    prompt_group.add_argument("--system-prompt", metavar="TEXT", help=msgs.OPT_SYSTEM_PROMPT.words())
-    prompt_group.add_argument("--you-are", nargs="?", const="", metavar="TEXT", help=msgs.OPT_YOU_ARE.words())
-    p.add_argument("--append-system-prompt", action="append", default=[], metavar="TEXT",
-                   help=msgs.OPT_APPEND_SYSTEM_PROMPT.words())
-    p.add_argument("--no-env", action="store_true", help=msgs.OPT_NO_ENV.words())
-    p.add_argument("--chat", action="store_true", help=msgs.OPT_CHAT.words())
-    p.add_argument("--no-agents-md", action="store_true", help=msgs.OPT_NO_AGENTS_MD.words())
-    p.add_argument("--bare", action="store_true", help=msgs.OPT_BARE.words())
-    tools_group = p.add_mutually_exclusive_group()
-    tools_group.add_argument("--tools", metavar="LIST", help=msgs.OPT_TOOLS.words())
-    tools_group.add_argument("--no-tools", action="store_true", help=msgs.OPT_NO_TOOLS.words())
-    p.add_argument("--im-a-pussy", dest="im_a_pussy", action="store_true", help=msgs.OPT_IM_A_PUSSY.words())
-    p.add_argument("-i", "--no-shell-history", dest="no_shell_history", action="store_true",
-                   help=msgs.OPT_NO_SHELL_HISTORY.words())
-    p.add_argument("--extra", dest="extras", action="append", default=[], metavar="KEY=VALUE",
-                   help=msgs.OPT_EXTRA.words())
-    p.add_argument("--preset", dest="presets", action="append", default=[], metavar="NAME[,NAME...]",
-                   help=msgs.OPT_PRESET.words())
-    p.add_argument("--no-local-config", action="store_true", help=msgs.OPT_NO_LOCAL_CONFIG.words())
-    p.add_argument("--no-global-config", action="store_true", help=msgs.OPT_NO_GLOBAL_CONFIG.words())
-    isolate_group = p.add_mutually_exclusive_group()
-    isolate_group.add_argument("--isolate", action="store_true", help=msgs.OPT_ISOLATE.words())
-    isolate_group.add_argument("--no-isolate", action="store_true", help=msgs.OPT_NO_ISOLATE.words())
+    command_line.borrow(p, "system_prompt_file", "system_prompt", "you_are", "append_system_prompt", "no_env", "chat",
+                        "no_agents_md", "bare", "tools", "no_tools", "im_a_pussy", "no_shell_history", "extras",
+                        "presets", "no_local_config", "no_global_config", "isolate", "no_isolate")
     # The run options `cli.run_options` reads that change nothing a prompt says.
     p.set_defaults(no_skills=False, no_mcp=False, pi=False, pi_strict=False)
     return p

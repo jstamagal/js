@@ -151,7 +151,7 @@ _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 def _load_yaml_manifest(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8-sig")
     try:
-        data = yaml.safe_load(text) if text.strip() else {}
+        data = policy.load_yaml(text) if text.strip() else {}
     except yaml.YAMLError as exc:
         raise ValueError(msgs.AGENT_MANIFEST_INVALID_YAML_MANIFEST_IN.format(path=path, exc=exc)) from exc
     if data is None:
@@ -189,7 +189,7 @@ def split_frontmatter(path: Path, text: str) -> tuple[dict[str, Any] | None, str
         return None, text.rstrip()
     yaml_text, body = _frontmatter_source(path, text)
     try:
-        data = yaml.safe_load(yaml_text) if yaml_text.strip() else {}
+        data = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
     except yaml.YAMLError as exc:
         raise ValueError(msgs.AGENT_MANIFEST_INVALID_YAML_FRONTMATTER_IN.format(path=path, exc=exc)) from exc
     if data is None:
@@ -197,10 +197,6 @@ def split_frontmatter(path: Path, text: str) -> tuple[dict[str, Any] | None, str
     if not isinstance(data, dict):
         raise ValueError(msgs.AGENT_MANIFEST_FRONTMATTER_IN_MUST_BE_A_MAPPING.format(path=path))
     return data, body.rstrip()
-
-
-def _coerce_tool_selectors(path: Path, raw: Any) -> tuple[str, ...]:
-    return policy.parse_entries(raw, str(path))
 
 
 def _coerce_tool_aliases(path: Path, raw: Any) -> dict[str, str]:
@@ -261,8 +257,6 @@ def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
     if isinstance(raw, bool) or not isinstance(raw, int):
         raise ValueError(msgs.AGENT_MANIFEST_MAX_TOKENS_IN_MUST_BE_AN_INTEGER.format(path=path))
     return raw if raw > 0 else None
-
-
 
 
 def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
@@ -342,7 +336,7 @@ def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
         description=coerce_description(manifest_path, manifest.get("description")),
         kind=coerce_kind(manifest_path, manifest.get("kind")),
         subagents=coerce_subagents(manifest_path, manifest.get("subagents")),
-        tool_selectors=_coerce_tool_selectors(manifest_path, manifest.get("tools")),
+        tool_selectors=policy.parse_entries(manifest.get("tools"), str(manifest_path)),
         tool_aliases=_coerce_tool_aliases(manifest_path, manifest.get("aliases")),
         sampling=model_profiles.coerce_sampling(manifest_path, manifest.get("sampling")),
         model=_coerce_model(manifest.get("model")),
