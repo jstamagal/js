@@ -14,6 +14,7 @@ import ai
 import httpx
 import pytest
 from test_lazy_tool_discovery import _cfg
+from turn_driver import reply
 
 from js import (
     compaction_summary,
@@ -399,11 +400,7 @@ def _cut(text: str, calls: list[ModelToolCall] | None = None) -> ModelStreamResu
 
 
 def _done(text: str) -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text, tool_calls=[], reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=10, output_tokens=5),
-        finish_reason="stop", assistant_message=ai.assistant_message(text),
-    )
+    return reply(text=text, usage=ai.types.usage.Usage(input_tokens=10, output_tokens=5))
 
 
 def _scripted_model(monkeypatch, replies):
@@ -563,12 +560,8 @@ def test_sdk_length_finish_marks_the_reply_cut_off(monkeypatch):
 # --------------------------------------------------------------------------
 
 def _answer_with_usage(text: str, input_tokens: int, cache_read: int = 0) -> ModelStreamResult:
-    return ModelStreamResult(
-        text=text, tool_calls=[], reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=input_tokens, output_tokens=5,
-                                   cache_read_tokens=cache_read),
-        finish_reason="stop", assistant_message=ai.assistant_message(text),
-    )
+    return reply(text=text, usage=ai.types.usage.Usage(input_tokens=input_tokens, output_tokens=5,
+                                                      cache_read_tokens=cache_read))
 
 
 def _history_with_old_results() -> list[dict]:

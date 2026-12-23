@@ -9,9 +9,9 @@ import json
 import ai
 import ai.types.usage
 import pytest
+from turn_driver import reply
 
 from js import cli, conversation, request_params, runtime, usage
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit.core import ToolContext
 
 
@@ -28,17 +28,7 @@ def isolated(monkeypatch, tmp_path):
 
 
 def _reply(text="", calls=(), use=(10, 5)):
-    tool_calls = [ModelToolCall(id=call_id, name=name, arguments=args) for call_id, name, args in calls]
-    parts: list = [ai.types.messages.ToolCallPart(tool_call_id=c.id, tool_name=c.name, tool_args=c.arguments)
-                   for c in tool_calls]
-    if text or not parts:
-        parts.append(ai.types.messages.TextPart(text=text))
-    return ModelStreamResult(
-        text=text, tool_calls=tool_calls, reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=use[0], output_tokens=use[1]),
-        finish_reason="tool_calls" if tool_calls else "stop",
-        assistant_message=ai.messages.Message(role="assistant", parts=parts),
-    )
+    return reply(*calls, text=text, usage=ai.types.usage.Usage(input_tokens=use[0], output_tokens=use[1]))
 
 
 def _stub(monkeypatch, replies):

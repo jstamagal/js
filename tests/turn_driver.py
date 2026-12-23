@@ -27,7 +27,9 @@ from js.toolkit.registry import ToolRegistry
 Call = tuple[str, str, str]
 
 
-def reply(*calls: Call, text: str = "") -> ModelStreamResult:
+def reply(*calls: Call, text: str = "",
+          usage: ai.types.usage.Usage | None = ai.types.usage.Usage(input_tokens=100, output_tokens=1),
+          ) -> ModelStreamResult:
     """A model reply making ``calls``, or answering ``text`` when there are none."""
     tool_calls = [ModelToolCall(id=call_id, name=name, arguments=args) for call_id, name, args in calls]
     parts: list = [
@@ -40,7 +42,7 @@ def reply(*calls: Call, text: str = "") -> ModelStreamResult:
         text=text,
         tool_calls=tool_calls,
         reasoning="",
-        usage=ai.types.usage.Usage(input_tokens=100, output_tokens=1),
+        usage=usage,
         finish_reason="tool_calls" if tool_calls else "stop",
         assistant_message=ai.messages.Message(role="assistant", parts=parts),
     )

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from turn_driver import reply
+
 from js import context_budget, context_window
 
 
@@ -102,12 +104,10 @@ def test_a_hosted_provider_context_window_comes_from_the_model_catalog(monkeypat
 def test_concurrent_turns_keep_their_own_overflow_window(tmp_path, monkeypatch):
     import asyncio
 
-    import ai
     from ai.types.usage import Usage
     from test_config_compaction_layers import _compact_test_cfg
 
     from js import model_client, runtime
-    from js.model_client import ModelStreamResult
     from js.toolkit import ToolContext
     from js.toolkit.registry import ToolRegistry
     from js.turn_budget import TurnBudget
@@ -130,11 +130,7 @@ def test_concurrent_turns_keep_their_own_overflow_window(tmp_path, monkeypatch):
             if small:
                 waiting.set()
                 await other_finished.wait()
-            return ModelStreamResult(
-                text="done", tool_calls=[], reasoning="", finish_reason="stop",
-                usage=Usage(input_tokens=1500 if small else 10, output_tokens=1),
-                assistant_message=ai.assistant_message("done"),
-            )
+            return reply(text="done", usage=Usage(input_tokens=1500 if small else 10, output_tokens=1))
 
         monkeypatch.setattr(model_client, "stream_model_async", stream)
 

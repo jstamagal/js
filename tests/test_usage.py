@@ -14,6 +14,7 @@ import ai.types.usage
 import pytest
 from repl_driver import run_async
 from test_lazy_tool_discovery import _cfg
+from turn_driver import reply
 
 from js import (
     compaction,
@@ -22,7 +23,6 @@ from js import (
     status_bar,
     usage,
 )
-from js.model_client import ModelStreamResult, ModelToolCall
 from js.toolkit.core import ToolContext
 from js.toolkit.registry import build_default_registry
 
@@ -39,16 +39,7 @@ def _usage(input_tokens=0, output_tokens=0, cache_read=None, cache_write=None, r
 
 
 def _reply(text="", calls=(), use=None):
-    tool_calls = [ModelToolCall(id=call_id, name=name, arguments=args) for call_id, name, args in calls]
-    parts: list = [ai.types.messages.ToolCallPart(tool_call_id=c.id, tool_name=c.name, tool_args=c.arguments)
-                   for c in tool_calls]
-    if text or not parts:
-        parts.append(ai.types.messages.TextPart(text=text))
-    return ModelStreamResult(
-        text=text, tool_calls=tool_calls, reasoning="", usage=use,
-        finish_reason="tool_calls" if tool_calls else "stop",
-        assistant_message=ai.messages.Message(role="assistant", parts=parts),
-    )
+    return reply(*calls, text=text, usage=use)
 
 
 def _run(cfg, monkeypatch, replies, context=None):
