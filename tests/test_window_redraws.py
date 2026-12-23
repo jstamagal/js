@@ -6,7 +6,9 @@ when it is shown holds everything it was sent, at the row it was left."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import io
+import tracemalloc
 from types import SimpleNamespace
 
 from prompt_toolkit.application import create_app_session
@@ -297,5 +299,28 @@ def test_a_bar_that_fails_to_render_leaves_the_rest_of_the_screen_up():
             live.scrollback.append("still here\n")
             live.paint()
             assert "still here" in painted_rows(live.app)
+
+    asyncio.run(main())
+
+
+def test_frames_of_an_unchanged_screen_leave_nothing_behind():
+    async def main() -> None:
+        async with live_screen() as live:
+            live.scrollback.append("".join(f"row {n}\n" for n in range(100)))
+            live.paint()
+            tracemalloc.start()
+            try:
+                for _ in range(20):
+                    live.app._redraw()
+                gc.collect()
+                held = tracemalloc.get_traced_memory()[0]
+                for _ in range(300):
+                    live.app._redraw()
+                gc.collect()
+                # A UIContent kept over frames left 1.5 MB here: prompt_toolkit
+                # adds what each frame measured to it.
+                assert tracemalloc.get_traced_memory()[0] - held < 100_000
+            finally:
+                tracemalloc.stop()
 
     asyncio.run(main())

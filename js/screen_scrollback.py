@@ -371,7 +371,8 @@ class Scrollback:
         self.unasked: Callable[[], bool] = lambda: False
         # Whether output has landed under the view since it last followed the tail.
         self.below = False
-        # Counts every change to what it shows.
+        # Counts every change to what it shows: its window lays its rows out
+        # again when it has moved.
         self.generation = 0
         # The fold_toggle key the marked block names, and the keys that move
         # the mark, which every other block that folds names; "" names none,

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Nothing is drawn in the middle of an answer any more.** While a reply streams, a command's output, the line you send, "Queued. 1 ahead." and a subagent's lines are drawn above it, not between its paragraphs. A view that is scrolled up stands still when lines above it change or are dropped.
 
-- **An idle REPL computes no frames.** The screen is redrawn when a line on it reads otherwise, not on every tick of the clock, and a frame lays out only the rows that changed.
+- **An idle REPL computes no frames, and a window keeps a quarter of the memory.** The screen is redrawn when a line on it reads otherwise, not on every tick of the clock; a frame for a typed key takes a quarter of the work it did; and only the rows on screen are kept laid out (`docs/performance.md`).
 
 - **A chat has one log, its `session.jsonl`.** js no longer writes `screen.log`, `debug.log`, `events.jsonl` or `compactions/` in a chat, or their counterparts under `var/log/` for a run that saves none; files already there are left alone. `session.jsonl` now also notes failed and retried calls and each compaction attempt, as `event:` marks that a resume skips, with credentials in URLs masked; `session.txt` is still its readable form. For the full request trace, run with `--debug-file FILE`; `-d` shows the concise trace and the answer on the terminal and writes no file. The settings `TRANSCRIPT_*`, `REQUEST_LOG`, `REQUEST_LOG_DIR`, `DEBUG_LOG` and `COMPACTION_LOG_DIR` are gone, and with them the `logs` tab of `settings.json`.
 

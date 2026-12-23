@@ -242,6 +242,42 @@ Still growing with the chat, and left alone:
   whole history, and the session file and history grow with the chat. Those
   are per model call, not per key, and are not in this change.
 
+## Frames, 2026-12-23
+
+What one frame costs on a 50x160 screen over a chat of 20 rounds, in millions
+of CPU instructions (perf_event, so the load of the machine does not show);
+"before" is b4f5c904.
+
+| a frame after | before | after |
+|---|---|---|
+| nothing changed | 55.6 | 14.2 |
+| a typed key | 54.4 | 14.2 |
+| a printed row | 59.7 | 40.7 |
+| a chunk of a streamed answer | 39.9 | 26.7 |
+| a fold of everything and back | 43.1 | 23.2 |
+
+What ten windows of 5,000 lines keep, each shown and paged back 60 pages:
+190.9 MB before, 50.1 MB after; the process at its largest 498 and 119 MB.
+
+- **Every frame laid out and compared every cell of the scrollback.**
+  `ScrollbackWindow` writes the rows it laid out into prompt_toolkit's screen as
+  they are, the same objects in every frame while they stay on screen, and
+  `screen._write_changed_rows` takes the rows two frames share out of the
+  comparison.
+- **An idle screen drew a frame at every tick.** Each line that changes by
+  itself (the bars, the prompt, a window's label, the panes) is read at a tick,
+  and a frame is asked for only when one reads otherwise (`_watched` and
+  `_refresh` in `screen.build_app`).
+- **Rows were kept for as long as js ran**: the text of a block, its lines, and
+  the parsed colours of the last 4,096 rows drawn in each window. A block now
+  keeps its lines alone; rows are laid out when a line comes on screen and
+  dropped when it leaves. A finished answer keeps no other copy; a tool row
+  that folds keeps its folded form, how to draw the whole one, and the whole one
+  once it was unfolded; reasoning keeps its text and the forms it was drawn in.
+- **A view scrolled back laid out two more pages** on every key and every chunk
+  that arrived below it, the page above its cursor and the last one, and threw
+  them away.
+
 ## The models.dev catalog
 
 A start that found the catalog older than `MODEL_CATALOG_AGE_MAX` downloaded
