@@ -1,6 +1,4 @@
 import asyncio
-import threading
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -9,53 +7,44 @@ from js.toolkit import ToolContext, subagents, task_jobs
 
 @pytest.mark.parametrize(("value", "expected"), [(None, [None]), (0, []), (-2, []), (2, [2.0])])
 def test_wait_limit_only_omitted_is_indefinite(monkeypatch, value, expected):
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
     context = ToolContext()
+    limits = []
 
     async def worker(index, item):
         return "done"
 
-    job = task_jobs.start(context, [(1, "work")], worker, lambda results: results[0], agent_id="worker")
-    task_jobs.wait(job, 2)
-    limits = []
-
     async def waited(_job, limit):
         limits.append(limit)
 
-    monkeypatch.setattr(task_jobs, "wait_async", waited)
+    async def scenario():
+        job = task_jobs.start(context, [(1, "work")], worker, lambda results: results[0], agent_id="worker")
+        await task_jobs.wait_async(job, 2)
+        monkeypatch.setattr(task_jobs, "wait_async", waited)
+        await subagents.task_async(action="wait", handle=job.id, timeout=value, context=context)
 
-    subagents.task(action="wait", handle=job.id, timeout=value, context=context)
+    asyncio.run(scenario())
 
     assert limits == expected
 
 
-@pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize("timeout", [0, -1])
-def test_zero_wait_returns_live_background_handle(monkeypatch, asynchronous, timeout):
-    monkeypatch.setattr(task_jobs, "_JOBS", {})
+def test_zero_wait_returns_live_background_handle(timeout):
     context = ToolContext()
-    release = threading.Event()
-    started = threading.Event()
 
-    async def worker(index, item):
-        started.set()
-        await asyncio.to_thread(release.wait)
-        return "completed worker"
+    async def scenario():
+        release = asyncio.Event()
 
-    job = task_jobs.start(context, [(1, "work")], worker, lambda results: results[0], agent_id="worker")
-    assert started.wait(2)
+        async def worker(index, item):
+            await release.wait()
+            return "completed worker"
 
-    def wait_once():
-        args = {"action": "wait", "handle": job.id, "timeout": timeout, "context": context}
-        return asyncio.run(subagents.task_async(**args)) if asynchronous else subagents.task(**args)
+        job = task_jobs.start(context, [(1, "work")], worker, lambda results: results[0], agent_id="worker")
+        report = await asyncio.wait_for(
+            subagents.task_async(action="wait", handle=job.id, timeout=timeout, context=context), 2)
+        assert job.running()
+        assert job.id in report
+        release.set()
+        await task_jobs.wait_async(job, 2)
+        assert job.result() == "completed worker"
 
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        result = executor.submit(wait_once)
-        try:
-            report = result.result(timeout=2)
-            assert job.running()
-            assert job.id in report
-        finally:
-            release.set()
-            task_jobs.wait(job, 2)
-    assert job.future.result(timeout=2) == "completed worker"
+    asyncio.run(scenario())

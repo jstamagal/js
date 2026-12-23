@@ -708,7 +708,7 @@ def test_a_subagent_is_jailed(jailed, monkeypatch, tmp_path):
 
 
 @needs_bwrap
-def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path):
+def test_a_background_subagent_is_jailed(jailed, monkeypatch, tmp_path, loop_sup):
     from js.toolkit import subagents
 
     prompts = prompt_dir(tmp_path, "worker")

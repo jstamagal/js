@@ -282,6 +282,7 @@ def test_json_stream_preserves_snippet_exit_status(capsys):
 
 
 def test_background_worker_preserves_snippet_error(tmp_path):
+    import asyncio
 
     from js.toolkit import ToolContext, task_jobs
 
@@ -289,8 +290,13 @@ def test_background_worker_preserves_snippet_error(tmp_path):
         raise snippets.SnippetError("missing background instruction")
 
     context = ToolContext(cwd=tmp_path)
-    job = task_jobs.start(context, [(1, "item")], worker, lambda results: "", agent_id="coder")
-    assert job.future.exception(timeout=5) is not None
+
+    async def run():
+        job = task_jobs.start(context, [(1, "item")], worker, lambda results: "", agent_id="coder")
+        await task_jobs.wait_async(job, 5)
+        return job
+
+    job = asyncio.run(run())
     with pytest.raises(snippets.SnippetError, match="background instruction"):
         job.result()
     with pytest.raises(snippets.SnippetError, match="background instruction"):

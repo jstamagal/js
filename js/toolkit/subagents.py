@@ -560,12 +560,13 @@ async def _run_one_task_async(
 
         async def steer() -> dict | None:
             """What came for it, read at a tool boundary: the lines typed in
-            its window, its inbox and its tasks' results. A paused one holds here."""
+            its window, its inbox and its tasks' results. It is part of the
+            running turn, not a new one. A paused one holds here."""
             await worker.hold()
             pickups()
             came = [window.steer() if window is not None else None, worker.take_inbox()]
             parts = [message["content"] for message in came if message is not None] + _task_notes(context)
-            return {"role": "user", "content": "\n\n".join(parts)} if parts else None
+            return {"role": "user", "content": "\n\n".join(parts), "steered": True} if parts else None
 
         turn_kwargs = {
             "trace_override": None if window is not None else False,
@@ -1019,7 +1020,7 @@ async def _kill(target: task_jobs.TaskJob | task_jobs.Worker) -> str:
         return task_tree.kill_text(kill, task_jobs.KILL_GRACE_S)
 
     try:
-        await task_jobs.wait_killed_async(kill, task_jobs.KILL_GRACE_S)
+        await task_jobs.wait_killed(kill, task_jobs.KILL_GRACE_S)
     except asyncio.CancelledError as cancelled:
         # The kill is done as it is asked for: a call cancelled while
         # what it stopped winds down still says what it did.

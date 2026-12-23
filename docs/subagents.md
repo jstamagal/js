@@ -328,11 +328,11 @@ the main agent and each subagent act on their own jobs and the trees beneath
 them. `/new` drops the reminder for jobs of the conversation
 it ends.
 
-Under the REPL a background job is one `subagent` job on the REPL's loop
-(`js/toolkit/task_jobs.py`), so it outlives the turn that started it, and
-each worker of a waited-on job is a `subagent` job labelled with its handle.
-Without a supervisor (`-p`) a background job runs on a private loop in a
-daemon thread.
+A job runs on the event loop of the turn that started it: the REPL's, or
+the one loop of a whole `-p` run (`js/toolkit/task_jobs.py`). The loop
+outlives the turn, so a background job does too. Under the REPL a
+background job is one `subagent` job of `/jobs`, and each worker of a
+waited-on job is one, labelled with its handle.
 
 **The operator's view.** `/agents` and Ctrl-W `a` bring up the agents pane
 (`js/agents_view.py`) over the same jobs: one row per worker nested under

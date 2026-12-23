@@ -13,6 +13,7 @@ import time
 import types
 
 import pytest
+from task_loop import result_of
 
 from js import settings
 from js.toolkit import ToolContext, registry as registry_mod, subagent_gate, subagents
@@ -180,30 +181,7 @@ def test_cancelled_waiter_gives_back_nothing_it_did_not_take():
     assert asyncio.run(run()) == (1, 0)
 
 
-def test_a_waiter_on_a_closed_loop_is_not_counted_twice():
-    gate = subagent_gate.SubagentGate()
-    main = asyncio.new_event_loop()
-    other = asyncio.new_event_loop()
-    try:
-        main.run_until_complete(gate.acquire(1))
-        stranded = other.create_task(gate.acquire(1))
-        other.run_until_complete(asyncio.sleep(0))
-        other.close()
-
-        gate.release()  # wakes the waiter, whose loop is gone
-        assert gate.running == 0
-        stranded.get_coro().close()  # its coroutine is finalized later
-        assert gate.running == 0
-
-        main.run_until_complete(gate.acquire(1))
-        assert gate.running == 1
-        gate.release()
-    finally:
-        main.close()
-    assert gate.running == 0
-
-
-def test_a_background_job_that_fails_hands_back_every_slot():
+def test_a_background_job_that_fails_hands_back_every_slot(loop_sup):
     from js import snippets
 
     async def probe(idx, total, item, context, parent_cfg, full_registry, agent_id, session_id, model=""):
@@ -218,7 +196,7 @@ def test_a_background_job_that_fails_hands_back_every_slot():
     handle = started.rsplit("HANDLE ", 1)[1].split()[0]
     job = subagents.task_jobs.find(handle, ctx.task_owner)
     with pytest.raises(snippets.SnippetError):
-        subagents.task_jobs.wait(job, 5)
+        result_of(job, 5)
     deadline = time.monotonic() + 5
     while subagent_gate.GATE.running and time.monotonic() < deadline:
         time.sleep(0.02)

@@ -1,6 +1,7 @@
 """Keep offline tests and their subprocesses out of the invoking user's profile,
 and keep the models.dev catalog local."""
 
+import asyncio
 import contextvars
 import os
 import shutil
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from js import jail, logins, model_metadata, observer, opencode_go_prices, oslock, paths
+from js import jail, logins, model_metadata, observer, opencode_go_prices, oslock, paths, supervisor
 
 
 @pytest.fixture(autouse=True)
@@ -267,3 +268,34 @@ def home_model_catalog(fresh_model_catalog):
         patch.setattr(model_metadata, "_status_file_path", paths.model_catalog_status_path)
         model_metadata.record_refreshed(target, refreshed_at=refreshed_at)
     return target
+
+
+@pytest.fixture
+def loop_sup():
+    """The running loop of a REPL, on a thread of its own, and its supervisor:
+    the test is off it, as a slash command is on its worker thread."""
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    sup = supervisor.Supervisor(loop)
+    supervisor.set_current(sup)
+
+    async def end() -> None:
+        left = asyncio.all_tasks() - {asyncio.current_task()}
+        for task in left:
+            task.cancel()
+        await asyncio.gather(*left, return_exceptions=True)
+
+    try:
+        yield loop, sup
+    finally:
+        supervisor.set_current(None)
+        asyncio.run_coroutine_threadsafe(end(), loop).result(timeout=10)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=2)
+        loop.close()
+
+
+@pytest.fixture
+def repl_loop(loop_sup):
+    return loop_sup[0]

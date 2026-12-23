@@ -434,8 +434,11 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     chat.context.delivers_task_results = settings.live_bool_setting(
         getattr(cfg, "settings", None) or {}, ("SUBAGENT_WAKE",), True)
 
-    def turns() -> None:
-        _turns(prepared, chat, turn_kwargs, cut_off)
+    running: list[asyncio.Task] = []
+
+    async def turns() -> None:
+        running.append(asyncio.current_task())
+        await _turns(prepared, chat, turn_kwargs, cut_off)
 
     previous_sigterm = None
     with contextlib.suppress(ValueError):  # not the main thread: no signal hook
@@ -447,33 +450,37 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     # A --cap that runs out stops the turns as ^C does; once they end it stops nothing.
     cap = run_cap.active()
     try:
-        try:
-            if cap is not None:
-                cap.arm(run_cap.interrupt_main, on_call=run_cap.meter_line)
-            if inputs.debug:
-                # The concise trace and the streamed answer, live on the terminal.
-                turns()
-            else:
-                _turns_captured(prepared, trace_sink, turns)
-            if cap is not None:
-                cap.disarm()
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
-            capped = cap is not None and cap.ran_out is not None
-            if capped:
-                message, fields = cap.ran_out_line()
-                msgs.warn(message, **fields)
-            else:
-                msgs.warn(msgs.TURN_INTERRUPTED)
-            _stop_subagents(chat)
-            return run_cap.EXIT if capped else 130
-        except Exception as e:  # noqa: BLE001
-            msgs.warn(msgs.FAILED, error=network_display.error_text(e))
-            code = 2 if isinstance(e, (attach.AttachmentError, snippets.SnippetError)) else 1
-            events = inputs.events
-            if events is not None and not events.errored:
-                headless.emit_failure(events, network_display.error_text(e), code)
-            return code
+        # The turns and the subagents they start share one loop, so a subagent
+        # left running goes on from turn to turn; it ends with the run.
+        with owning_loop.owned_loop() as loop:
+            try:
+                if cap is not None:
+                    cap.arm(run_cap.interrupt_main, on_call=run_cap.meter_line)
+                if inputs.debug:
+                    # The concise trace and the streamed answer, live on the terminal.
+                    loop.run(turns())
+                else:
+                    _turns_captured(prepared, trace_sink, lambda: loop.run(turns()))
+                if cap is not None:
+                    cap.disarm()
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
+                capped = cap is not None and cap.ran_out is not None
+                if capped:
+                    message, fields = cap.ran_out_line()
+                    msgs.warn(message, **fields)
+                else:
+                    msgs.warn(msgs.TURN_INTERRUPTED)
+                with contextlib.suppress(KeyboardInterrupt):
+                    loop.run(_stop_subagents(chat, running))
+                return run_cap.EXIT if capped else 130
+            except Exception as e:  # noqa: BLE001
+                msgs.warn(msgs.FAILED, error=network_display.error_text(e))
+                code = 2 if isinstance(e, (attach.AttachmentError, snippets.SnippetError)) else 1
+                events = inputs.events
+                if events is not None and not events.errored:
+                    headless.emit_failure(events, network_display.error_text(e), code)
+                return code
     finally:
         if cap is not None:
             cap.disarm()
@@ -494,18 +501,20 @@ def _run_turns(prepared: _PreparedRun, opened: dict, cut_off: bool) -> int | Non
     return None
 
 
-def _stop_subagents(chat: Conversation) -> None:
-    """The subagents a stopped run leaves running stopped too: each running
-    job's tree is killed, and they get KILL_GRACE_S in all to wind down. A
-    second ^C stops the wait."""
+async def _stop_subagents(chat: Conversation, running: list[asyncio.Task]) -> None:
+    """The turn a SIGTERM left ``running`` ended, then the subagents a stopped
+    run leaves running stopped too: each running job's tree is killed, and
+    they get KILL_GRACE_S in all to wind down. A second ^C stops the wait."""
+    for turn in running:
+        turn.cancel()
+        await asyncio.wait([turn])
     kills = [task_jobs.kill_tree(job) for job in task_jobs.jobs(chat.context.task_owner) if job.tree_running()]
     deadline = time.monotonic() + task_jobs.KILL_GRACE_S
-    with contextlib.suppress(KeyboardInterrupt):
-        for kill in kills:
-            task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
+    for kill in kills:
+        await task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
 
 
-def _turns(prepared: _PreparedRun, chat: Conversation, turn_kwargs: dict, cut_off: bool = False) -> None:
+async def _turns(prepared: _PreparedRun, chat: Conversation, turn_kwargs: dict, cut_off: bool = False) -> None:
     """The agent's startup exchanges when the session has no messages, then
     the prompt's turn. Exchanges that end on LOOP or HALT end the run: the
     prompt is not sent."""
@@ -520,12 +529,12 @@ def _turns(prepared: _PreparedRun, chat: Conversation, turn_kwargs: dict, cut_of
     # with attachments still sends its turn: the attachments ride on it.
     taken = False
     if prompt_spec.exchanges and not prepared.messages:
-        initialization = owning_loop.run_owning_loop(agent_messages.initialize(
+        initialization = await agent_messages.initialize(
             cfg, prompt_spec, prepared.messages, telemetry,
             system=prepared.settled.system, save=inputs.save, trace_override=trace_override,
             tool_context=inputs.tool_context, echo_user=echo_user, prompt=prepared.prompt or "",
             **turn_kwargs,
-        ))
+        )
         prepared.control = initialization.control
         taken = (initialization.took_prompt and not prepared.attachments
                  and inputs.stdin_attachment is None)
@@ -538,7 +547,7 @@ def _turns(prepared: _PreparedRun, chat: Conversation, turn_kwargs: dict, cut_of
         return
     if prepared.user_message is None or taken:
         # The exchanges can leave tasks running, as the prompt's turn can.
-        _background_turns(prepared, chat, echo_user, trace_override, turn_kwargs)
+        await _background_turns(prepared, chat, echo_user, trace_override, turn_kwargs)
         return
 
     def started() -> None:
@@ -551,9 +560,8 @@ def _turns(prepared: _PreparedRun, chat: Conversation, turn_kwargs: dict, cut_of
 
     repl_state.emit_repl_event(prepared.state, telemetry, "input", text=prepared.prompt,
                                attachments=[each for each in prepared.attachments if isinstance(each, str)])
-    owning_loop.run_owning_loop(chat.turn(
-        prepared.user_message, started=started, trace_override=trace_override, **turn_kwargs))
-    _background_turns(prepared, chat, echo_user, trace_override, turn_kwargs)
+    await chat.turn(prepared.user_message, started=started, trace_override=trace_override, **turn_kwargs)
+    await _background_turns(prepared, chat, echo_user, trace_override, turn_kwargs)
 
 
 def _finished_task_notes(chat: Conversation) -> list[str]:
@@ -569,8 +577,8 @@ def _say_board(telemetry, root: Path) -> None:
     msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))
 
 
-def _background_turns(prepared: _PreparedRun, chat: Conversation, echo_user,
-                      trace_override: bool, turn_kwargs: dict) -> None:
+async def _background_turns(prepared: _PreparedRun, chat: Conversation, echo_user,
+                            trace_override: bool, turn_kwargs: dict) -> None:
     """With SUBAGENT_WAKE on, the run waits for each background task the
     agent left running and gives it the result in a turn of its own, until
     none is left; the last of those turns' answers is the run's. What comes
@@ -580,14 +588,13 @@ def _background_turns(prepared: _PreparedRun, chat: Conversation, echo_user,
     cfg = prepared.cfg
     owner = chat.context.task_owner
     if not settings.live_bool_setting(getattr(cfg, "settings", None) or {}, ("SUBAGENT_WAKE",), True):
-        observer.wait(owner)
+        await observer.wait(owner)
         return
     seat = chat.context.seat
-    while task_jobs.outstanding(owner) or observer.pending(owner):
-        if task_jobs.outstanding(owner):
-            task_jobs.wait_any(owner, until=lambda: board.wake_due(seat))
-        else:
-            observer.wait(owner, until=lambda: board.wake_due(seat))
+    while (left := task_jobs.outstanding(owner)) or observer.pending(owner):
+        if not task_jobs.unread(owner) and not board.wake_due(seat):
+            # In short steps: an observer and the board call nobody.
+            await task_jobs.wait_any(left, 0.5)
         finished = task_jobs.unread(owner)
         if not finished and not board.wake_due(seat):
             # An observer's quiet `flag: none` starts no turn.
@@ -606,8 +613,7 @@ def _background_turns(prepared: _PreparedRun, chat: Conversation, echo_user,
             if echo_user is not None:
                 echo_user(message["content"])
 
-        owning_loop.run_owning_loop(chat.turn(
-            message, started=started, trace_override=trace_override, **turn_kwargs))
+        await chat.turn(message, started=started, trace_override=trace_override, **turn_kwargs)
 
 
 def _turns_captured(prepared: _PreparedRun, trace_sink, turns: Callable[[], None]) -> None:

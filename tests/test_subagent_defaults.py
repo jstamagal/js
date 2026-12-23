@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from task_loop import result_of
 
 from js import agent_messages, cli, login_defaults, logins, memory, output, paths, persona, runtime
 from js.config import from_env
@@ -380,7 +381,7 @@ def test_the_parent_hears_what_its_workers_started(tmp_path):
     assert "4 of 12" in line
 
 
-def test_a_background_jobs_report_carries_what_its_workers_started():
+def test_a_background_jobs_report_carries_what_its_workers_started(loop_sup):
     async def worker(idx, total, item, context, *args, **kwargs):
         child = _context(context.task_depth + 1, worker=task_jobs.CURRENT_WORKER.get())
         child.subagent_worker = context.subagent_worker
@@ -394,7 +395,7 @@ def test_a_background_jobs_report_carries_what_its_workers_started():
     main.subagent_worker = worker
     started = subagents.task(tasks=["job"], agent_id="coder", background=True, context=main)
     job = task_jobs.find(started.rsplit("HANDLE ", 1)[1].split()[0], main.task_owner)
-    task_jobs.wait(job, 10)
+    result_of(job)
 
     assert len(job.workers[0].descendants()) == 2
     assert task_tree.summary_line(job) in task_jobs.report(job, "wait")
