@@ -15,7 +15,7 @@ from .file_bytes import (
 )
 from .fs import changed_since_read, unified_diff
 from .path_hints import no_such_file
-from .reads import require_read
+from .reads import merge_line_ranges, require_read
 
 
 def _normalize_edit(raw: object, label: str) -> tuple[str, str, bool] | str:
@@ -90,17 +90,9 @@ def _transform_read_ranges(
             transformed.append((seen_start, min(seen_end, start - 1)))
         if seen_end > end:
             transformed.append((max(seen_start, end + 1) + line_delta, seen_end + line_delta))
-    transformed.append((start, max(start, end + line_delta)))
-    transformed.sort()
-    merged: list[tuple[int, int]] = []
-    for seen_start, seen_end in transformed:
-        if seen_end < seen_start:
-            continue
-        if not merged or seen_start > merged[-1][1] + 1:
-            merged.append((seen_start, seen_end))
-        else:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], seen_end))
-    return merged
+    # An edit that deletes its lines leaves none of its own to count as seen.
+    transformed.append((start, end + line_delta))
+    return merge_line_ranges([span for span in transformed if span[0] <= span[1]])
 
 
 # Characters the fuzzy match reads as their ASCII form: smart quotes, Unicode
