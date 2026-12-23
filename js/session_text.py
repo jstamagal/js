@@ -1,7 +1,8 @@
 """The readable `.txt` transcript beside each session `.jsonl`.
 
-The `.jsonl` is the record; the `.txt` is rebuilt from it after every write, so
-the two stay in step while SESSION_TEXT_AUTO_REFRESH is on (the default). Its shape is fixed so ripgrep and head work on it:
+The `.jsonl` is the record; the `.txt` is rebuilt from it when a message, a turn
+or a title is written, so the two stay in step while SESSION_TEXT_AUTO_REFRESH
+is on (the default). Its shape is fixed so ripgrep and head work on it:
 
     agent: defaultagent   dir: /home/op/js   mode: repl
     models: deepseek-v4-flash → xiaomi/mimo-v2.6-pro (#0031)

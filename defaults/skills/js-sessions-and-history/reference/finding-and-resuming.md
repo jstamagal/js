@@ -156,7 +156,7 @@ counts as damage; busy is retried). Deleting it is safe.
   `rowid = sessions.id`: one row per session; the text is the title plus each
   user/assistant row and each tool row's label and call line. **Tool output is
   not indexed.**
-- Updated on each write (with `session.txt`), and before each listing
+- Updated when a turn is saved, on `/name` and `/model`, and before each listing
   (`js-sessions stale` names files whose size or `mtime_ns` changed);
   rows for gone files are forgotten.
 
