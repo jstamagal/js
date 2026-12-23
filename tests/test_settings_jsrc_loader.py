@@ -342,7 +342,7 @@ def test_loading_a_jsrc_with_old_names_leaves_it_as_written(tmp_path):
     assert list(tmp_path.glob("jsrc.*")) == []
 
 
-def test_save_resets_the_first_setting_of_a_bom_prefixed_jsrc_it_moves(tmp_path, monkeypatch):
+def test_save_names_the_first_setting_of_a_bom_prefixed_jsrc_as_set_back(tmp_path, monkeypatch):
     from js import paths
 
     monkeypatch.setattr(paths, "home", lambda: tmp_path)
@@ -352,9 +352,7 @@ def test_save_resets_the_first_setting_of_a_bom_prefixed_jsrc_it_moves(tmp_path,
     saved = tmp_path / "settings.json"
 
     stock = settings.seed_defaults()
-    settings_save.save_settings(saved, path, stock, keys=["FETCH_TIMEOUT"])
+    result = settings_save.save_settings(saved, path, stock, keys=["FETCH_TIMEOUT"])
 
-    loaded = setting_layers.collect_settings([saved, path], env={})
-    assert loaded["FETCH_TIMEOUT"] == stock["FETCH_TIMEOUT"]
-    assert loaded["PARALLEL_RESULTS_MAX"] == 17
-    assert "FETCH_TIMEOUT" not in saved.read_text(encoding="utf-8")
+    assert result.set_back == ("FETCH_TIMEOUT",)
+    assert not saved.exists()  # the stock value is not written

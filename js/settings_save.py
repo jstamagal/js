@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import fset, settings_file
-from .settings import REGISTRY, SPEC_BY_KEY, SettingSpec, knob
+from . import fset, messages as msgs, setting_layers, settings_file
+from .settings import REGISTRY, SPEC_BY_KEY, SettingSpec, knob, seed_defaults
 
 
 def _at_stock(spec: SettingSpec, value: Any) -> bool:
@@ -32,14 +32,26 @@ def changed_fset_names(before: Mapping[str, str]) -> list[str]:
 @dataclass
 class Saved:
     """What one `/save` wrote: how many settings and entries into the
-    settings file, how many lines into the jsrc, the jsrc it moved settings
-    lines out of first, and each setting the layer's jsrc sets back."""
+    settings file, how many lines into the jsrc, and each setting the
+    layer's jsrc sets back."""
 
     settings: int = 0
     lines: int = 0
-    migrated: Any = None  # migrate_config.Moved
-    backup: Path | None = None
     set_back: tuple[str, ...] = ()
+
+
+def _layer_settings(files: list[Path]) -> tuple[dict, dict[str, str]]:
+    """What ``files`` give over the stock settings: the settings and the
+    /fset entries. The live /fset entries and banner are left as they are."""
+    settings = seed_defaults()
+    banner = msgs.BANNER
+    try:
+        with fset.held():
+            setting_layers.load_config_files(files, settings)
+            return settings, fset.overrides()
+    finally:
+        # A BANNER line speaks the banner as it loads; the live one stays.
+        msgs.set_banner(banner)
 
 
 def save_settings(
@@ -55,18 +67,12 @@ def save_settings(
     ``fset_names`` into the settings file at ``settings_path``, editing it
     in place (`settings_file.update`): a setting or entry back at js's own
     default leaves the file. ``extra_lines`` (`on` and `alias` lines) not in
-    the jsrc at ``jsrc_path`` yet are appended to it. A jsrc that still holds
-    settings lines has them moved into the settings file first
-    (`migrate_config.migrate_jsrc`), so none of them sets a saved value back.
+    the jsrc at ``jsrc_path`` yet are appended to it.
     The layer is then loaded the way a start loads it; a setting it gives
-    differently from ``settings`` is named in `Saved.set_back`."""
-    from . import migrate_config  # only a save needs it
-
+    differently from ``settings`` (a jsrc line sets it) is named in
+    `Saved.set_back`."""
     saved = Saved()
     keys, fset_names, extra_lines = list(keys), list(fset_names), list(extra_lines)
-    if (keys or fset_names) and migrate_config.setting_lines(jsrc_path):
-        saved.backup = migrate_config.backup_dir()
-        saved.migrated = migrate_config.migrate_jsrc(jsrc_path, saved.backup)
     values: dict[str, Any] = {}
     for key in keys:
         spec = SPEC_BY_KEY[key]
@@ -87,7 +93,7 @@ def save_settings(
             settings_file.write_text(jsrc_path, body + "\n".join(new) + "\n")
             saved.lines = len(new)
     if keys or fset_names:
-        loaded, loaded_entries, _warnings = migrate_config._layer_settings([settings_path, jsrc_path])
+        loaded, loaded_entries = _layer_settings([settings_path, jsrc_path])
         back = [key for key in keys if knob(loaded, key) != knob(settings, key)
                 and not (_at_stock(SPEC_BY_KEY[key], knob(loaded, key))
                          and _at_stock(SPEC_BY_KEY[key], knob(settings, key)))]

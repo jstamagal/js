@@ -102,7 +102,7 @@ One JSON object per layer (`js/settings_file.py`). Top-level keys are tabs
 sessions logs system`), their keys sections, and the settings sit in the
 sections; `_`-keys are comments (`_comment`, `_NAME`). Values are real
 JSON of the setting's type; `null` clears. js reads a setting in any
-section; `/save` and `--migrate-config` write it where the stock file has
+section; `/save` writes it where the stock file has
 it. `/fset` entries (`THEME`, `COLOR_*`, `PALETTE_nn`, a format name) go in
 the `look` tab. The REPL polls its settings files each second
 (`js/settings_watch.py`) and applies only what an edit changed, as a `/set`;
@@ -121,9 +121,7 @@ a broken edit is one line and nothing changes.
 A jsrc is the commands js runs as it starts, one per line
 (`js/setting_layers.py`, `js/jsrc_line.py`, `js/setcmd.py`). `set`/`fset`
 lines still work there, over the layer's settings.json, but belong in
-settings.json; the REPL names a jsrc that holds them and
-`js --migrate-config` moves them (a copy under `<home>/var/lib/migrate/`
-first). The syntax:
+settings.json. The syntax:
 
 ```
 # Comments are whole lines only. A trailing "# ..." is part of the value:
@@ -187,8 +185,7 @@ alias gs exec git status
   entries, new `on`/`alias` lines; else `Nothing changed this session. Nothing saved.` It edits in place
   (flock, atomic temp file): sets the key where it sits, or adds it to its
   stock tab and section with its help; a value back at stock leaves the
-  file. A jsrc still holding settings lines has them moved first (as
-  `--migrate-config`); one a `load`ed file sets back is named.
+  file. A setting the jsrc or a file it `load`s sets back is named.
   `/save` is the only thing that writes the user's config (plus `js init`
   creating a settings.json and an empty jsrc).
 - `/save server` stores the session's model settings into the saved login's

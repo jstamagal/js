@@ -89,18 +89,19 @@ def test_what_the_operator_wrote_is_left_as_it_is(monkeypatch, tmp_path):
     assert sorted(path.name for path in saved.parent.glob("settings*")) == ["settings.json"]
 
 
-def test_save_moves_the_settings_lines_of_the_jsrc_first(monkeypatch, tmp_path):
+def test_save_leaves_the_jsrc_and_names_what_its_lines_set_back(monkeypatch, tmp_path, capsys):
     saved, project = _home(monkeypatch, tmp_path)
     jsrc = saved.with_name("jsrc")
     jsrc.parent.mkdir(parents=True)
-    jsrc.write_text("set READ_LINES_MAX 33\nset FETCH_TIMEOUT 5\nalias hi echo hi\n", encoding="utf-8")
+    text = "set FETCH_TIMEOUT 5\nalias hi echo hi\n"
+    jsrc.write_text(text, encoding="utf-8")
 
     _type(monkeypatch, project, ["/set FETCH_TIMEOUT 77", "/save"])
 
-    assert _set(saved) == {"READ_LINES_MAX": 33, "FETCH_TIMEOUT": 77}
-    assert jsrc.read_text(encoding="utf-8") == "alias hi echo hi\n"
-    [copy] = (saved.parent / "var" / "lib" / "migrate").glob("*/jsrc")
-    assert copy.read_text(encoding="utf-8") == "set READ_LINES_MAX 33\nset FETCH_TIMEOUT 5\nalias hi echo hi\n"
+    assert _set(saved) == {"FETCH_TIMEOUT": 77}
+    assert jsrc.read_text(encoding="utf-8") == text
+    out = capsys.readouterr()
+    assert "FETCH_TIMEOUT: saved, but" in out.out + out.err
 
 
 def test_save_with_any_word_but_server_writes_nothing(monkeypatch, tmp_path):

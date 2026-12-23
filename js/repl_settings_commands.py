@@ -417,10 +417,6 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
                                              fset_names=fset_names, extra_lines=extra)
     except (OSError, ValueError) as exc:
         return msgs.SAVE_FAILED.said(error=str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}")
-    if result.migrated is not None:
-        from . import migrate_config
-
-        migrate_config.say_moved(result.migrated, result.backup)
     if result.settings:
         msgs.say(msgs.SAVED, lines=msgs.plural(result.settings, "setting"), path=settings_file.shown(settings_path))
     if result.lines:

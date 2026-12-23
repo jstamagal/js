@@ -107,7 +107,6 @@ def test_save_writes_the_registered_name_of_the_operators_colour(tmp_path, monke
     setcmd.fset_command(store, "COLOUR_ERROR 06")
     settings_save.save_settings(saved, jsrc, store, keys=[], fset_names=settings_save.changed_fset_names(before))
     assert json.loads(saved.read_text())["look"]["colours"]["COLOR_ERROR"] == "06"
-    assert "COLOUR_ERROR" not in jsrc.read_text()
 
 
 def test_help_fset_finds_either_spelling():

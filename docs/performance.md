@@ -269,7 +269,7 @@ the database file changes. `--refresh-model-catalog` and
 - `js --help` printed its usage after importing all of js. `js.entry`, where
   the command now starts, prints it from `js.command_line` alone.
 - `js.cli` imported every mode it can run. The REPL, `--bench`, `--commit`,
-  `--verify`, `--loop`, `--migrate-config` and the session picker are imported
+  `--verify`, `--loop` and the session picker are imported
   by the mode that runs them, which takes about 30 ms off every other start.
 
 ## Duplicated code

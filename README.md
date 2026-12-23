@@ -149,8 +149,7 @@ layout. Files layer lowest-to-highest as `defaults/settings.json`, then
 directory; env vars override files and CLI `--extra key=value` overrides env.
 The REPL picks up an edit of a settings file as you save it. A `jsrc` beside
 each settings file holds the commands js runs as it starts (`on`, `alias`,
-`exec`, ...); a `set` line there still works, and `js --migrate-config` moves
-such lines into the settings file. js never writes a config file on its
+`exec`, ...); a `set` line there still works. js never writes a config file on its
 own: one exists once you write it, run `/save`, or run `js init`.
 `defaults/settings.json` sets `MODEL` to `cpa/claude-opus-5-5` and `EFFORT` to `medium`;
 `JS_MODEL` overrides it. Explicit

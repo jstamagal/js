@@ -548,7 +548,7 @@ def _run_acp(dispatch_argv: list[str]) -> int:
             for name in (
                 "cd", "prompt", "last_prompt", "files", "session", "session_key", "last", "no_save",
                 "json", "json_stream", "quiet", "debug", "debug_file", "stats_json", "stats_csv",
-                "verify", "bench", "loop", "lock", "commit", "compact", "migrate_config",
+                "verify", "bench", "loop", "lock", "commit", "compact",
                 "login", "logout", "refresh_model_catalog", "list_sessions", "list_agents",
                 "list_models", "list_providers", "list_logins", "target", "cap",
             ):
@@ -617,7 +617,7 @@ def _validate_output_flags(parser: argparse.ArgumentParser, args: argparse.Names
             error = msgs.JSON_UNSUPPORTED.words(mode="--json-stream", command="--" + name.replace("_", "-"))
             parser.error(error)
     if args.json or args.json_stream:
-        for name in ("commit", "compact", "login", "logout", "migrate_config", "refresh_model_catalog"):
+        for name in ("commit", "compact", "login", "logout", "refresh_model_catalog"):
             value = getattr(args, name)
             if value is not None and value is not False:
                 error = msgs.JSON_UNSUPPORTED.words(mode="--json-stream" if args.json_stream else "--json", command="--" + name.replace("_", "-"))
@@ -852,10 +852,6 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         return bench.run_bench_mode(args, setup.sources)
     if args.compact:
         return _compact(args, setup)
-    if args.migrate_config:
-        from . import migrate_config
-
-        return migrate_config.run_migrate_config()
     if args.commit:
         return _commit(args, setup)
     if (code := _agent_bench(args, setup)) is not None:

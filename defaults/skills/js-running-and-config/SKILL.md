@@ -160,7 +160,7 @@ agent's latest) · bare `js --session` (picker, needs a TTY, re-applies `-C`)
 - Settings live in `settings.json` per layer: JSON in tabs and sections,
   `_`-keys comments, real JSON values. A layer's `jsrc` is the commands js
   runs as it starts (`on`, `alias`, `exec`); a `set` line there still
-  works, over the settings.json, and `js --migrate-config` moves it.
+  works, over the settings.json.
 - **Precedence** (low → high, verified): `defaults/settings.json` <
   `~/.js/settings.json` < `~/.js/jsrc` < each `.js/` from the repo root down
   to the cwd (`settings.json`, `jsrc`, `settings.local.json`, `jsrc.local`)
@@ -274,7 +274,6 @@ references/jail-and-home.md.
 | `js/turn_settings.py` | `TurnSetting` rows → `Config` / `ToolContext` fields, subagent inheritance. |
 | `js/setting_layers.py` | Layer collection: settings files, jsrc files, env, `--extra`; `set -KEY` baselines. |
 | `js/settings_file.py`, `js/settings_watch.py` | settings.json read, checked and edited in place; the REPL's live re-read. |
-| `js/migrate_config.py` | `--migrate-config`: jsrc settings lines into settings.json. |
 | `js/config.py` | `run_settings`, `config_files`, presets, session lookup, instruction files, `Config`. |
 | `js/setcmd.py`, `js/jsrc_line.py`, `js/setting_values.py` | `set`/`fset`/`on`/`load` lines, line syntax, value coercion. |
 | `js/settings_save.py`, `js/repl_settings_commands.py` | `/save` editing; `/set` `/save` commands, a live reload applied. |

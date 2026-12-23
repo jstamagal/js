@@ -83,9 +83,7 @@ def test_save_names_what_a_file_the_jsrc_loads_sets_back(tmp_path, monkeypatch):
     settings.set_dotted(live, ("BANNER",), "-!-")
     fset.set_entry("THEME", "paper")
     result = settings_save.save_settings(saved, path, live, keys=["BANNER"], fset_names=["THEME"])
-    # The jsrc's own settings lines moved into the settings file; its load stays and sets both back.
-    assert path.read_text(encoding="utf-8") == f"load {child}\n"
-    assert result.migrated is not None and result.set_back == ("BANNER", "THEME")
+    assert result.set_back == ("BANNER", "THEME")
     fset.reset()
     loaded = settings.seed_defaults()
     setting_layers.load_config_files([saved, path], loaded)

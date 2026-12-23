@@ -21,7 +21,7 @@ OpenAI-compatible endpoint given with `-u`.
 9. `--verify`, `--list-sessions`, `--last`/`--session-key`, `--login`/
    `--logout`/`--models-edit` after js options (→ `js auth`), `--list-agents|providers|logins|models`,
    `--refresh-model-catalog`.
-10. `--bench`, `--compact`, `--migrate-config`, `--commit`.
+10. `--bench`, `--compact`, `--commit`.
 11. **Agent auto-bench**: the agent has `NN-benchmark.md` files → bench.
 12. **Headless** when any of: `-p` given, `-f` given, **stdin is not a TTY**,
     or (TTY, no `-p`) the agent has `NN-user.md`/`NN-agent.md` exchanges and

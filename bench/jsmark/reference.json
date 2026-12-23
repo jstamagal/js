@@ -218,7 +218,6 @@
   "cli.commands/init-project-full": 453.142,
   "cli.commands/login-list": 416.959,
   "cli.commands/logout": 417.18,
-  "cli.commands/migrate-config": 472.816,
   "cli.commands/refresh-model-catalog": 623.639,
   "cli.commands/rotate": 445.471,
   "cli.commands/rotate-age": 463.167,

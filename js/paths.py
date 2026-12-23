@@ -752,11 +752,6 @@ def save_config_file(cwd: Path | None = None) -> Path:
     return save_layer(cwd) / "jsrc"
 
 
-def migrate_backup_dir() -> Path:
-    """Where `js --migrate-config` keeps a copy of each file before it changes it."""
-    return var_lib_dir() / "migrate"
-
-
 def global_agents_dir() -> Path:
     return home() / AGENTS_REL
 

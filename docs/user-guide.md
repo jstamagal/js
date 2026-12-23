@@ -105,9 +105,7 @@ A project's `.js/settings.json` (and `.js/settings.local.json`, for you
 alone) layers over it. The REPL picks up an edit of a settings file as you
 save it, as if you had `/set` what changed; a file js cannot read is named in
 one line and the settings stay as they were. `~/.js/jsrc` is for the commands
-js runs as it starts: `on` handlers, `alias`, `exec`. `js --migrate-config`
-moves any `set` line still in a jsrc into the settings file beside it, a
-copy of both kept in `~/.js/var/lib/migrate/` first.
+js runs as it starts: `on` handlers, `alias`, `exec`.
 
 Picking a model for every run in a shell:
 
@@ -897,7 +895,6 @@ js -p "prompt" --max-out 64000
 js -p "prompt" --cap 20m --cap 200k
 js -p "prompt" --quiet
 js -p "prompt" --json
-js --migrate-config
 ```
 
 `--cap` is a hard budget for one run, `-p` or the REPL: time as `90s`, `60m`
@@ -1176,10 +1173,7 @@ rule line telling the model it is confined.
 `--no-global-config` ignores `~/.js/settings.json` and `~/.js/jsrc`. The
 defaults in `defaults/settings.json` still apply.
 
-`--migrate-config` moves the `set` and `fset` lines of each jsrc a run here
-reads into the settings.json beside it, a copy of each file kept first, and exits; see
-[Configuration And Sessions](configuration-and-sessions.md) for the file-level
-details.
+
 
 ## Pipe Mode
 

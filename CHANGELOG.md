@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **The one-shot converters for formats js stopped reading are gone.** `just migrate-agents` (`00-tools.yaml` and `00*.md` frontmatter to `agent.yaml`) is removed, and `js --migrate-config` no longer converts a `config.toml` or knows the setting names from before UPPER_SNAKE. It still moves a jsrc's `set` and `fset` lines into the `settings.json` beside it, as `/save` does. An agent with an old manifest still fails to load with a line naming `agent.yaml`.
+- **Everything that migrated an old setup is gone.** `js --migrate-config`, `just migrate-agents`, the table of setting names from before UPPER_SNAKE, and the startup notes about `set` lines in a jsrc and session files of the old layout are removed. A `set` or `fset` line in a jsrc still works. `/save` writes only `settings.json` and leaves the jsrc's settings lines alone: a setting one of them sets back at the next start is named, as before for a `load`ed file. An agent with a `00-tools.yaml` still fails to load with a line naming `agent.yaml`.
 
 - **A line sent right after a command no longer overtakes it.** A prompt sent a moment after `/window 2` could go to the window before the switch, and lines that arrived together (a script, `tmux send-keys`) could be joined into one. Each line is now taken as its Enter is read, and lines are handled one at a time, in order: a prompt sent during `/compact` waits for it. `exit` and `/quit` do not wait behind other lines, and the lines still waiting are dropped.
 

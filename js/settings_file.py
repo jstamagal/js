@@ -52,10 +52,6 @@ LOCAL_FILE_NAME = "settings.local.json"
 # A key holding a comment, and the comment key of a setting or entry NAME: `_NAME`.
 COMMENT = "_"
 SECTION_COMMENT = "_comment"
-# The comment keys `js --migrate-config` keeps a jsrc's commented-out
-# `#set NAME value`, and the comment lines above a line it moves, under.
-COMMENTED_OUT = "_{name}_commented_out"
-NOTE = "_{name}_note"
 # `update`'s value for a key the file is to lose.
 REMOVE = object()
 
@@ -350,15 +346,6 @@ def _insert(container: dict, key: str, entries: list[tuple[str, Any]], rank) -> 
     container.update(items)
 
 
-def _after(container: dict, key: str, name: str, value: Any) -> None:
-    """Comment ``name`` into ``container`` right after ``key``."""
-    items = [(k, v) for k, v in container.items() if k != name]
-    at = next((i + 1 for i, (k, _v) in enumerate(items) if k == key), len(items))
-    items[at:at] = [(name, value)]
-    container.clear()
-    container.update(items)
-
-
 def _tab_rank(name: str) -> int | None:
     return _s.tab_index(name) if name in _s.tabs() else None
 
@@ -409,22 +396,10 @@ def _as_written(key: str, value: Any) -> Any:
     return value
 
 
-def commented_out(key: str) -> str:
-    """The comment key a commented-out value of ``key`` is kept under."""
-    return COMMENTED_OUT.format(name=key)
-
-
-def note_of(key: str) -> str:
-    """The comment key a note the operator wrote about ``key`` is kept under."""
-    return NOTE.format(name=key)
-
-
-def edited(document: dict, values: Mapping[str, Any], notes: Mapping[str, tuple[str, Any]] = {}) -> dict:
+def edited(document: dict, values: Mapping[str, Any]) -> dict:
     """``document`` with each key of ``values`` set to its value, or taken
     out with its comment for `REMOVE`; a key it lacks goes into its stock
-    tab and section (`place`), its help above it. Each entry of ``notes``,
-    a comment key and the setting and value it holds, goes right after that
-    setting, or where it would go (`commented_out`, `note_of`)."""
+    tab and section (`place`), its help above it."""
     document = copy.deepcopy(document)
     bare = {id(section) for section in _sections(document) if _bare(section)}
     for key, value in values.items():
@@ -441,16 +416,6 @@ def edited(document: dict, values: Mapping[str, Any], notes: Mapping[str, tuple[
         help_text = help_of(key)
         entries = ([(COMMENT + key, help_text)] if help_text else []) + [(key, value)]
         _insert(_section(document, *place(key)), key, entries, _order)
-    for name, (key, value) in notes.items():
-        holder = _find(document, key)
-        if holder is None:
-            holder = _section(document, *place(key))
-            help_text = help_of(key)
-            if help_text and COMMENT + key not in holder:
-                _insert(holder, key, [(COMMENT + key, help_text)], _order)
-            holder[name] = _as_written(key, value)
-        else:
-            _after(holder, key, name, _as_written(key, value))
     _prune(document, bare)
     return document
 
@@ -534,12 +499,12 @@ def write_text(path: Path, text: str) -> None:
         staging.unlink(missing_ok=True)
 
 
-def update(path: Path, values: Mapping[str, Any], notes: Mapping[str, tuple[str, Any]] = {}) -> bool:
+def update(path: Path, values: Mapping[str, Any]) -> bool:
     """Edit the settings file at ``path`` in place (`edited`), made when
     there is none and something to write. Whether the file changed."""
     with locked(path):
         document = load_document(path)
-        after = edited(document, values, notes)
+        after = edited(document, values)
         if after == document and Path(path).exists():
             return False
         if not Path(path).exists() and not any(not k.startswith(COMMENT) for k in after):

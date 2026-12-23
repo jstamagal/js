@@ -1004,7 +1004,6 @@ def run_refresh_model_catalog(args: argparse.Namespace) -> int | None:
         and args.compact is None
         and args.target is None
         and args.bench is None
-        and not args.migrate_config
     ):
         return 0
     return None

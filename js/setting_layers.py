@@ -5,8 +5,7 @@ Each layer has a settings file, `settings.json` (`js.settings_file`), and a
 jsrc: a *script* of the commands js runs as it starts (`on`, `alias`,
 `exec`, ...; see `js.setcmd`), in the `rc` lineage (`.ircrc`, `bitchtearc`).
 A `set` or `fset` line in a jsrc still sets what it names, over the
-settings file beside it; `js --migrate-config` moves such lines into that
-file.
+settings file beside it.
 
 Precedence, lowest to highest:
     defaults/settings.json < ~/.js/settings.json < ~/.js/jsrc

@@ -54,7 +54,6 @@ from . import (
     login_defaults,
     memory as M,
     messages as msgs,
-    migrate_config,
     model_client,
     motd,
     network_display,
@@ -85,7 +84,6 @@ from . import (
     setcmd,
     setting_values,
     settings,
-    settings_file,
     settings_watch,
     skills,
     snippets,
@@ -306,22 +304,6 @@ def _default_startup_banner(cfg: Config, state: ReplState, notices: list[str], e
         *notices,
         *(msgs.failure_line(error) for error in errors),
     ])
-
-
-def _jsrc_settings_notices(files: list[Path]) -> list[str]:
-    """One line for each jsrc among ``files`` that still holds settings
-    lines, naming the settings file they belong in and the command that
-    moves them there."""
-    lines = []
-    for path in files:
-        if settings_file.is_settings_file(path):
-            continue
-        count = migrate_config.setting_lines(path)
-        if count:
-            lines.append(msgs.line_for(msgs.JSRC_HAS_SETTINGS, path=settings_file.shown(path),
-                                       count=msgs.plural(count, "settings line"),
-                                       target=settings_file.shown(migrate_config.target_of(path))))
-    return lines
 
 
 def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: list[str]) -> str:
@@ -1721,7 +1703,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     rc_errors = repl_commands.run_rc_commands(state, cfg, files)
     repl_settings_commands.mark_saved(state)
     state.settings_watch = settings_watch.SettingsWatch(files)
-    notices.extend(_jsrc_settings_notices(files))
     session = Repl(cfg, state, prompt_spec, history,
                    _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]), sources=sources,
                    benchmark_overrides=repl_benchmark.Overrides(args.model, args.reasoning, args.max_out),

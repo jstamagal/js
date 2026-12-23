@@ -125,8 +125,8 @@ layer set. The `/fset` entries go in the `look` tab: `THEME`, `HOST_COLOR`,
 format by its name. They are how js looks, so they sit with the display
 settings and the settings screen shows them there; their stock values stay
 in `defaults/fset`. js reads a setting in whichever section it sits;
-`/save` and `js --migrate-config` put one where `defaults/settings.json` has
-it, its help above it, and leave every other key, comment and section as
+`/save` puts one where `defaults/settings.json` has
+it, its help above it, and leaves every other key, comment and section as
 they are.
 
 A file js cannot use (not JSON, a value its setting does not take, an
@@ -150,19 +150,7 @@ setting, js stops at startup with one line naming the file.
 A `jsrc` holds the commands js runs as it starts, one per line, `#` comments
 allowed. A `set NAME value` or `fset NAME value` line still works there, over
 the settings file beside it, and `set -NAME` puts the setting back to what
-the layers below that file set; but settings belong in `settings.json`. The
-REPL says so at start for a jsrc that still holds settings lines, and
-`js --migrate-config` moves them: for each jsrc a run here reads, its
-`set` and `fset` lines go into the layer's settings file (`jsrc` into
-`settings.json`, `jsrc.local` into `settings.local.json`, `jsrc.NAME` into
-`settings.NAME.json`), a commented-out `#set NAME value` is kept as the
-comment `_NAME_commented_out`, the comment lines right above a line that
-moves go with it as `_NAME_note`, and the rest of the jsrc stays as it was.
-Both files are copied into `~/.js/var/lib/migrate/<time>/` first, and the
-layer is loaded again after the move: if anything would come out different,
-both files are put back and nothing moves. A `load` line stays, and so do
-the settings lines of the file it loads, which still run over the settings
-file.
+the layers below that file set; but settings belong in `settings.json`.
 
 ### /save
 
@@ -176,10 +164,8 @@ started (or since the last `/save`): the settings `/set` changed, the model
 `~/.js/settings.json` (the isolation border's under isolation); `on` handlers
 and aliases added go into that layer's `jsrc`. Nothing the environment, a
 login or js's defaults put in is written. A setting back at its stock value
-leaves the file. When that layer's jsrc still holds settings lines, `/save`
-moves them into the settings file first, as `js --migrate-config` does, so
-none of them sets a saved value back; one a `load`ed file still sets back is
-named. With nothing changed, no file is written.
+leaves the file. A setting a
+jsrc line, or a file it `load`s, sets back is named. With nothing changed, no file is written.
 
 `PROVIDER`, `BASE_URL`, and `API_KEY` are unset (`null`) in
 `defaults/settings.json`. A model routes through a saved login (a `provider/model` prefix
@@ -420,7 +406,6 @@ js --max-out 64000
 js --extra SUBAGENT_DEPTH_MAX=3
 js --im-a-pussy
 js -i                  # --no-shell-history
-js --migrate-config
 ```
 
 `--extra KEY=VALUE` sets one registered setting for one run and wins over env and
@@ -458,9 +443,6 @@ event handlers run through it too when an event is emitted. Handler failures
 are recorded on the event emission and in debug telemetry rather than raised
 through the model loop; recursive event dispatch from inside a handler is
 skipped.
-
-`--migrate-config` moves the settings lines of each jsrc a run here reads
-into the `settings.json` beside it, then exits (see [jsrc](#jsrc)).
 
 js never rewrites a `jsrc` it loads at start. A line that still uses an old setting
 name (`model.id`, `limits.max_read_lines`) is an unknown setting at load,
@@ -581,14 +563,12 @@ nothing else in a home. A home in the layout before `etc/` and `var/`
 real `agents/` and `skills/` directories) is neither laid out nor read: js
 names those directories and stops; only `js init -b` and `-a`, which start a
 new home, run in it. A home has the current layout once `var/` holds a record
-(a file outside `var/cache/` and `var/lib/migrate/`; `home.current_layout`).
+(a file outside `var/cache/`; `home.current_layout`).
 In a home of the current layout an old-layout directory that comes back
 (other programs still write to `~/.js/work` and `~/.js/logs`) does not stop
 js: one that holds no file is removed at start, by `rmdir` alone, and the
 ones that hold files are named in one warning and left as they are
-(`home.settle_strays`). A home whose
-`var/sessions/` holds session files of the layout before one directory per
-chat (`<project>/<id>.jsonl`) is noted on stderr.
+(`home.settle_strays`).
 
 A chat's whole footprint is its directory. The exceptions are the files
 that belong to no single chat: the agent's `latest.json`, the shared image

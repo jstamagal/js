@@ -86,12 +86,12 @@ def _saved_then_reloaded(path, change):
     return saved
 
 
-def test_a_cleared_entry_set_twice_stays_cleared_after_save(tmp_path):
-    stock = fset.theme_name()
+def test_a_cleared_entry_the_jsrc_sets_is_named_as_set_back_by_save(tmp_path):
     path = tmp_path / "jsrc"
     path.write_text("fset THEME paper\nfset THEME github\n", encoding="utf-8")
-    _saved_then_reloaded(path, lambda live: setcmd.fset_command(live, "-THEME"))
-    assert fset.theme_name() == stock
+    saved = _saved_then_reloaded(path, lambda live: setcmd.fset_command(live, "-THEME"))
+    assert saved.set_back == ("THEME",)
+    assert path.read_text(encoding="utf-8") == "fset THEME paper\nfset THEME github\n"
 
 
 def test_a_cleared_entry_a_loaded_file_sets_is_named_as_set_back_by_save(tmp_path):

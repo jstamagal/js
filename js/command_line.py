@@ -157,7 +157,6 @@ def parser() -> argparse.ArgumentParser:
     isolate_group = groups['CONFIG'].add_mutually_exclusive_group()
     isolate_group.add_argument("--isolate", action="store_true", help=msgs.OPT_ISOLATE.words())
     isolate_group.add_argument("--no-isolate", action="store_true", help=msgs.OPT_NO_ISOLATE.words())
-    groups['CONFIG'].add_argument("--migrate-config", action="store_true", help=msgs.OPT_MIGRATE_CONFIG.words())
     groups['SESSIONS'].add_argument("--list-sessions", action="store_true", help=msgs.OPT_LIST_SESSIONS.words())
     groups['RUNNING'].add_argument("--list-agents", nargs="?", const="", metavar="FILTER", help=msgs.OPT_LIST_AGENTS.words())
     groups['SESSIONS'].add_argument("--last", action="store_true", help=msgs.OPT_LAST.words())

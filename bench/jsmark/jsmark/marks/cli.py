@@ -297,8 +297,6 @@ def command_cases() -> list[CliCase]:
                                        "--offline", "--non-interactive", "--json"),
                 contains="jsmark-box", copy_home=True, env={"JSMARK_KEY": "jsmark-key"}),
         CliCase(T, "refresh-model-catalog", P("--refresh-model-catalog"), exits=(0, 1), copy_home=True),
-        CliCase(T, "migrate-config", P("--migrate-config"), home="empty", copy_home=True, exits=(0, 1, 2),
-                prepare=lambda s, slot, home, cwd: (home / "jsrc").write_text("set MODEL fake\n")),
         CliCase(T, "compact", P("--compact", "jsmark-standard"), copy_home=True, exits=(0,)),
         CliCase(T, "acp", P("--acp"), stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                                          "params": {"protocolVersion": 1}}) + "\n", exits=(0, 1)),

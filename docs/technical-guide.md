@@ -49,7 +49,6 @@ persists each completed turn.
 | `js/listings.py` | the `--list-*` printers, as text or JSON |
 | `js/shell_completion.py` | `js completions SHELL`: the bash, zsh and fish completion scripts, made by walking every command's argparse parser |
 | `js/complete_values.py` | the values those scripts ask for at Tab (agents, models, logins, sessions, presets): stdlib only, nothing else of js imported, under 20 ms |
-| `js/migrate_config.py` | `--migrate-config`: each jsrc's settings lines moved into the settings.json beside it, a copy kept in `var/lib/migrate/` and the layer checked to load the same (`migrate_jsrc`) |
 | `js/run_assembly.py` | config, agent and model settled into a run (`settle`), the turn `-p`, the REPL, `--bench` and swarm agents start from |
 | `js/routing.py` | the provider and model route a run resolves to, and its credentials |
 | `js/conversation.py` | a session's history across turns (`Conversation.turn`), as `-p` and swarm agents run them |

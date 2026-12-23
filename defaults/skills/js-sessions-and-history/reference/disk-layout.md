@@ -56,9 +56,6 @@ before concluding a session does not exist. `--list-sessions`, the picker and
 outside it. `js init -b` renames the home to `<home>-YYYY-MM-DD`
 and makes a fresh one (`-a` also tars it).
 
-A separate check, `HOME_OLD_LAYOUT`, fires for the older *chat* layout: a
-`.jsonl` lying directly in `var/sessions/<project>/` (one file per chat).
-
 ## Inside a chat directory
 
 | entry | what it holds | written by |

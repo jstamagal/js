@@ -232,4 +232,4 @@ def test_help_alone_does_not_load_the_run_modules():
 
 def test_the_command_line_loads_no_mode_it_does_not_run():
     loaded = _modules_after("import js.cli")
-    assert not loaded & {"js.repl", "js.bench", "js.commit_cli", "js.verify", "js.migrate_config"}
+    assert not loaded & {"js.repl", "js.bench", "js.commit_cli", "js.verify"}

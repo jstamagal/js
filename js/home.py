@@ -1,7 +1,6 @@
 """What js does to its home at startup: sweep `tmp/`, and say when the home,
-or a project `.js/` around the run, is in a layout js no longer reads: the
-one before `etc/` and `var/`, and, for sessions, the one before one directory
-per chat.
+or a project `.js/` around the run, is in the
+layout before `etc/` and `var/`, which js no longer reads.
 
 A home whose `var/` holds records is of the current layout
 (`current_layout`), whatever else is in it: a directory of the layout before
@@ -54,23 +53,6 @@ def sweep_tmp(now: float | None = None, *, settings: dict | None = None) -> list
     return removed
 
 
-def has_old_layout() -> bool:
-    """Whether the sessions directory holds a session file of the old layout:
-    a `.jsonl` directly in one of its directories (`var/sessions/<project>/<id>.jsonl`)."""
-    try:
-        folders = [entry for entry in os.scandir(paths.sessions_root()) if entry.is_dir(follow_symlinks=False)]
-    except OSError:
-        return False
-    for folder in folders:
-        try:
-            with os.scandir(folder.path) as entries:
-                if any(entry.name.endswith(".jsonl") and entry.is_file(follow_symlinks=False) for entry in entries):
-                    return True
-        except OSError:
-            continue
-    return False
-
-
 def old_dirs(home: Path | None = None) -> list[str]:
     """The top-level directories of the layout before `etc/` and `var/`
     (`paths.PREVIOUS_LAYOUT_DIRS`) in ``home`` (default: the home) that are
@@ -81,21 +63,15 @@ def old_dirs(home: Path | None = None) -> list[str]:
             if (home / name).is_dir() and not (home / name).is_symlink()]
 
 
-# What `var/` holds that says nothing of the layout: a cache any run may
-# write, and the journals of a home migration.
-_NOT_RECORDS = ("cache", "lib/migrate")
-
-
 def current_layout(home: Path | None = None) -> bool:
     """Whether ``home`` has the current layout: its `var/` holds a record (a
-    file outside `var/cache/` and `var/lib/migrate/`)."""
+    file outside `var/cache/`, which any run may write)."""
     home = paths.home() if home is None else home
     var = home / "var"
     if not var.is_dir() or var.is_symlink():
         return False
-    skipped = {var / rel for rel in _NOT_RECORDS}
     for root, dirs, files in os.walk(var):
-        dirs[:] = [name for name in dirs if Path(root, name) not in skipped]
+        dirs[:] = [name for name in dirs if Path(root, name) != var / "cache"]
         if files or any(os.path.islink(os.path.join(root, name)) for name in dirs):
             return True
     return False
@@ -149,13 +125,10 @@ def elsewhere_links() -> list[tuple[Path, str]]:
 
 
 def note_old_layout(strays: list[str] | None = None) -> None:
-    """Say on stderr, once each, that the home has sessions js no longer
-    reads, that the home is in the layout before `etc/` and `var/`, that
+    """Say on stderr, once each, that the home is in the layout before `etc/` and `var/`, that
     ``strays`` (`settle_strays`) of that layout hold files in a home of the
     current one, and that a project `.js/` around the run is in the shape
     before `etc/` and `lib/`."""
-    if has_old_layout():
-        msgs.warn(msgs.HOME_OLD_LAYOUT, home=paths.home())
     found = previous_layout()
     if found:
         msgs.warn(msgs.HOME_PREVIOUS_LAYOUT, home=paths.home(), dirs=", ".join(found))

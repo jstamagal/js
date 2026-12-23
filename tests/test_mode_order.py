@@ -14,7 +14,6 @@ from js import (
     commit_cli,
     listings,
     messages as msgs,
-    migrate_config,
     model_metadata,
     prompt_run,
     verify,
@@ -43,7 +42,6 @@ def ran(monkeypatch, tmp_path):
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: calls.append("refresh") or True)
     monkeypatch.setattr(bench, "run_bench", record("bench"))
     monkeypatch.setattr(cli, "_run_compact_offline", record("compact"))
-    monkeypatch.setattr(migrate_config, "run_migrate_config", record("migrate-config"))
     monkeypatch.setattr(commit_cli, "run_commit", record("commit"))
     monkeypatch.setattr(prompt_run, "run", record("prompt"))
     monkeypatch.setattr(msgs, "warn", lambda message, **fields: calls.append(message))
@@ -71,8 +69,6 @@ def ran(monkeypatch, tmp_path):
     (["--bench", "b", "--compact", "s"], msgs.BENCH_EXCLUSIVE, 2),
     (["--bench", "b", "--agent", "other"], msgs.BENCH_EXCLUSIVE, 2),
     (["--bench", "b", "-p", "hi"], "bench", 0),
-    (["--compact", "s", "--migrate-config"], "compact", 0),
-    (["--migrate-config", "--commit"], "migrate-config", 0),
     (["--commit", "--agent", "other"], msgs.COMMIT_WITH_AGENT, 2),
     (["--commit", "-p", "hi"], "commit", 0),
     (["-f", "x"], "prompt", 0),
@@ -84,13 +80,13 @@ def test_the_first_mode_on_the_command_line_wins(ran, argv, first, code):
 
 
 def test_refresh_model_catalog_runs_the_mode_after_it(ran):
-    assert cli.main(["--refresh-model-catalog", "--migrate-config"]) == 0
-    assert ran == ["refresh", "migrate-config"]
+    assert cli.main(["--refresh-model-catalog", "--commit"]) == 0
+    assert ran == ["refresh", "commit"]
 
 
 def test_a_failed_catalog_refresh_exits_one_before_the_next_mode(ran, monkeypatch):
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: ran.append("refresh") or False)
-    assert cli.main(["--refresh-model-catalog", "--migrate-config"]) == 1
+    assert cli.main(["--refresh-model-catalog", "--commit"]) == 1
     assert ran == ["refresh"]
 
 

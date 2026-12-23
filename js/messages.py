@@ -439,14 +439,6 @@ OPENCODE_GO_PRICES_FAILED = Message("opencode-go price list not refreshed: {erro
 
 USAGE = Message("Usage: {usage}")
 
-# --- Config migration --------------------------------------------------------
-
-MIGRATE_MOVED = Message("{path}: moved {count} to {target}. Both files as they were are in {backup}.")
-MIGRATE_LOAD_KEPT = Message("{location}: {line} stays; the settings lines of the file it loads stay there.")
-MIGRATE_WOULD_CHANGE = Message("{path}: not moved: {keys} would come out different. Both files are as they were.", banner=False)
-MIGRATE_FAILED = Message("Not migrated: {error}")
-MIGRATE_NOTHING = Message("Nothing to move: no jsrc read here holds a settings line.")
-JSRC_HAS_SETTINGS = Message("{path} holds {count}; settings belong in {target} now. `js --migrate-config` moves them there, a copy of each file kept first.")
 SAVE_FAILED = Message("Not saved: {error}")
 SAVED = Message("Saved {lines} to {path}")
 SAVE_SET_BACK = Message("{key}: saved, but {path} sets it back as js starts; edit that file.")
@@ -1206,7 +1198,6 @@ OPT_ISOLATE = Message("Use the nearest project .js/ as an isolation border if it
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
 ISOLATE_TRACKED = Message("{marker} is tracked by git, so it is ignored. A .isolate belongs in your "
                           "global gitignore, not in a commit.")
-OPT_MIGRATE_CONFIG = Message("One-shot: move the settings lines of each jsrc read here into the settings.json beside it, then exit.")
 OPT_LAST = Message("Resume the most recently used session for this agent.")
 OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used session for this agent.")
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
@@ -2055,7 +2046,6 @@ URLLIB_FALLBACK = Message(
 
 # --- The home ------------------------------------------------------------------
 
-HOME_OLD_LAYOUT = Message("{home} has sessions in the old layout, which js no longer reads.")
 HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read; js reads {layout}.")
 HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js does not read. "
                                "js init -b starts a new home instead. Old directories: {dirs}")
@@ -2071,19 +2061,6 @@ INIT_HOME_PREVIOUS_LAYOUT = Message("Not laying out {home}: it is in the layout 
 ROTATE_OLD_LAYOUT = Message("Not rotating: {home} is in a layout js no longer reads, which js leaves as it is.")
 CLEANUP_RUNNING = Message("Another js cleanup is still running on {area}")
 CLEANUP_OLD_LAYOUT = Message("Not cleaning {directory}: {home} is in a layout js no longer reads, which js leaves as it is.")
-
-# --- Agent manifests to agent.yaml -------------------------------------------
-
-AGENT_MIGRATE_CONVERTED = Message("{file} -> agent.yaml")
-AGENT_MIGRATE_PRUNED = Message("{file} rewritten")
-AGENT_MIGRATE_BOTH = Message("both agent.yaml and {file} exist; merge by hand")
-AGENT_MIGRATE_ZERO_MD = Message(
-    "{files} were ignored beside {file} and would load as prompt text after migration; move them first")
-AGENT_MIGRATE_BAD_YAML = Message("{file}: invalid YAML: {error}")
-AGENT_MIGRATE_NOT_A_MAPPING = Message("{file} is not a mapping")
-AGENT_MIGRATE_UNKNOWN_KEYS = Message("{file}: unknown keys {keys}")
-AGENT_MIGRATE_RESTORED = Message("restored {file} (agent.yaml did not load: {error})")
-AGENT_MIGRATE_SYMLINK = Message("symlink to {target}; convert it where it lives")
 
 # --- Session files -----------------------------------------------------------
 
