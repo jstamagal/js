@@ -10,7 +10,7 @@ from dataclasses import replace
 
 from repl_driver import run_async
 
-from js import control_sequences, debug_trace, display, screen_scrollback, text_layout, tool_display
+from js import control_sequences, display, screen_scrollback, text_layout, tool_display
 from js.config import from_env
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -179,24 +179,6 @@ class _Log:
 
     def flush(self) -> None:
         pass
-
-
-def test_debug_log_keeps_the_committed_answer_but_not_the_redraws():
-    terminal, log = _Tty(), _Log()
-    sink = display.Display.for_stream(debug_trace.StdoutTee(terminal, log))
-    sink.refresh_s = 0
-    assert sink.pretty
-
-    for piece in ANSWER.split("\n"):
-        sink.chunk("text", piece + "\n")
-    sink.finish()
-
-    logged = ANSI.sub("", log.text)
-    for name in ("alpha_one", "beta_two", "gamma_three", "Done."):
-        assert logged.count(name) == 1, name
-    # Cursor movement for the live region stays on the terminal.
-    assert "\x1b[J" in terminal.getvalue()
-    assert "\x1b[J" not in log.text
 
 
 def test_line_separator_in_a_paragraph_does_not_cut_the_block():

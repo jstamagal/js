@@ -2,15 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
-import traceback
 from collections.abc import Callable
-from contextlib import contextmanager
-from pathlib import Path
 from typing import Any
 
 from . import (
-    compaction_flight,
     compaction_settings,
     history_record,
     media,
@@ -18,7 +13,7 @@ from . import (
     messages as msgs,
     provider_errors,
 )
-from .compaction_flight import ACTIVE_FLIGHT, CompactionFlight
+from .compaction_attempt import CompactionAttempt, attempt
 from .config import Config
 
 # How many rounds of recovery a single turn may attempt after the provider
@@ -87,62 +82,17 @@ def microcompact(
     return cleared, reclaimed
 
 
-def _clearing_flight(messages: list[dict], *, cfg: Config, system: str, trigger: dict,
-                     flight_data: dict, log_dir: Path | None,
-                     emit: Callable[..., Any] | None) -> CompactionFlight:
-    try:
-        return CompactionFlight(
-            cfg, system, messages, trigger=trigger,
-            forced=True, focus="clear old tool-result bodies", preserve_from=None,
-            details=flight_data, directory=log_dir, emit=emit, operation="tool-result-clearing",
-        )
-    except OSError as exc:
-        compaction_flight.notice(msgs.CLEARING_FLIGHT_FAILED, emit=emit, error=exc)
-        raise
+_OPERATION = "tool-result-clearing"
 
 
-@contextmanager
-def flight_recording(flight: CompactionFlight, system: str, messages: list[dict]):
-    token = ACTIVE_FLIGHT.set(flight)
-    failure = None
-    try:
-        yield
-    except BaseException as exc:
-        failure = exc
-        phase = "cancelled" if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt)) else "failure"
-        try:
-            flight.finish(phase, system, messages, error=f"{type(exc).__name__}: {exc}",
-                          traceback=traceback.format_exc())
-        except Exception as recording_error:
-            exc.add_note(f"Compaction flight recording failed: {recording_error}")
-        raise
-    finally:
-        ACTIVE_FLIGHT.reset(token)
-        try:
-            flight.close()
-        except Exception as close_error:
-            if failure is None:
-                raise
-            failure.add_note(f"Compaction flight close failed: {close_error}")
-
-
-def _record_cleared(flight: CompactionFlight, messages: list[dict], *, keep_recent: int) -> tuple[int, int]:
+def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], *, keep_recent: int) -> tuple[int, int]:
     before = messages.copy()
     cleared, reclaimed = microcompact(messages, keep_recent=keep_recent)
-    changed = [
-        {"message_index": index, "tool_call_id": old.get("tool_call_id"),
-         "tool_name": old.get("name"), "original_chars": len(old["content"]),
-         "replacement_chars": len(new["content"])}
-        for index, (old, new) in enumerate(zip(before, messages, strict=True))
-        if old != new and old.get("role") == "tool"
-    ]
-    flight.record("cleared_results", results=changed, cleared=cleared,
-                  reclaimed_chars=reclaimed, keep_recent=keep_recent, min_chars=_MICROCOMPACT_MIN_CHARS)
     if cleared:
-        stamp = M.config_stamp(flight.cfg)
+        stamp = M.config_stamp(attempt.cfg)
         try:
-            M.persist_messages(flight.cfg.session_file, before, stamp=stamp)
-            M.persist_messages(flight.cfg.session_file, messages, stamp=stamp)
+            M.persist_messages(attempt.cfg.session_file, before, stamp=stamp)
+            M.persist_messages(attempt.cfg.session_file, messages, stamp=stamp)
         except BaseException:
             # The session on disk did not take the clearing; neither does the live history.
             messages[:] = before
@@ -152,51 +102,45 @@ def _record_cleared(flight: CompactionFlight, messages: list[dict], *, keep_rece
 
 def recover_overflow(
     messages: list[dict], round_: int, *, cfg: Config, system: str,
-    error: BaseException, flight_data: dict,
-    log_dir: Path | None = None, emit: Callable[..., Any] | None = None,
+    error: BaseException, emit: Callable[..., Any] | None = None,
 ) -> tuple[str, int, int]:
     """Record and announce tool-result clearing after a provider overflow.
-    ``log_dir`` is where the flight log goes (None: no log); notices go to
-    ``emit``."""
+    Notices go to ``emit``."""
     keep_recent = max(0, compaction_settings.get_nonnegative_int(cfg, "COMPACTION_OVERFLOW_KEEP_TOOL_RESULTS") // round_)
-    flight = _clearing_flight(
-        messages, cfg=cfg, system=system,
+    with attempt(
+        cfg, _OPERATION, emit=emit,
         trigger={"phase": "overflow_recovery", "round": round_,
                  "error": f"{type(error).__name__}: {error}",
                  "provider_error": provider_errors.provider_error_fields(error)},
-        flight_data=flight_data, log_dir=log_dir, emit=emit,
-    )
-    with flight_recording(flight, system, messages):
-        flight.notice("start", msgs.CLEARING_OVERFLOW_START.words(round_=round_, keep_recent=keep_recent))
-        cleared, reclaimed = _record_cleared(flight, messages, keep_recent=keep_recent)
+    ) as current:
+        current.notice("start", msgs.CLEARING_OVERFLOW_START.words(round_=round_, keep_recent=keep_recent))
+        cleared, reclaimed = _clear_and_save(current, messages, keep_recent=keep_recent)
         result = (msgs.CLEARING_OVERFLOW_RESULT.words(cleared=cleared, reclaimed=reclaimed)
                   if cleared else msgs.CLEARING_NO_RESULTS.words())
-        flight.finish("success" if cleared else "skipped", system, messages, result=result)
+        current.finish("success" if cleared else "skipped", result)
         return ("cleared", cleared, reclaimed) if cleared else ("summarize", 0, 0)
 
 
 def clear_for_budget(
-    messages: list[dict], *, cfg: Config, system: str, trigger: dict, flight_data: dict,
-    over_budget: Any, log_dir: Path | None = None, emit: Callable[..., Any] | None = None,
+    messages: list[dict], *, cfg: Config, system: str, trigger: dict,
+    over_budget: Any, emit: Callable[..., Any] | None = None,
 ) -> tuple[int, int]:
     """Clear old tool-result bodies until ``over_budget(reclaimed_chars)`` is false.
 
     Starts with ``COMPACTION_KEEP_TOOL_RESULTS`` intact results and halves that
     each round down to one. An explicit zero clears all eligible results.
-    Returns (results_cleared, chars_reclaimed). ``log_dir`` and ``emit`` are
-    as for :func:`recover_overflow`. With nothing to clear even at the last
-    round it returns (0, 0) at once, with no flight log or notice."""
+    Returns (results_cleared, chars_reclaimed). Notices go to ``emit``.
+    With nothing to clear even at the last round it returns (0, 0) at once,
+    with no record or notice."""
     keep_recent = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_KEEP_TOOL_RESULTS")
     if not _candidates(messages, min(keep_recent, 1), _MICROCOMPACT_MIN_CHARS):
         return 0, 0
-    flight = _clearing_flight(messages, cfg=cfg, system=system, trigger=trigger, flight_data=flight_data,
-                              log_dir=log_dir, emit=emit)
-    with flight_recording(flight, system, messages):
-        flight.notice("start", msgs.CLEARING_BUDGET_START.words(value=trigger.get('phase'), keep_recent=keep_recent))
+    with attempt(cfg, _OPERATION, emit=emit, trigger=trigger) as current:
+        current.notice("start", msgs.CLEARING_BUDGET_START.words(value=trigger.get('phase'), keep_recent=keep_recent))
         total = 0
         reclaimed = 0
         while True:
-            cleared, chars = _record_cleared(flight, messages, keep_recent=keep_recent)
+            cleared, chars = _clear_and_save(current, messages, keep_recent=keep_recent)
             total += cleared
             reclaimed += chars
             still_over = over_budget(reclaimed)
@@ -205,7 +149,7 @@ def clear_for_budget(
             keep_recent = max(1, keep_recent // 2)
         result = (msgs.CLEARING_BUDGET_RESULT.words(total=total, reclaimed=reclaimed)
                   + (msgs.CLEARING_STILL_OVER_BUDGET.words() if still_over else ""))
-        flight.finish("success" if total else "skipped", system, messages, result=result)
+        current.finish("success" if total else "skipped", result)
         return total, reclaimed
 
 

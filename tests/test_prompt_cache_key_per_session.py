@@ -24,7 +24,7 @@ def _cache_key_for(tmp_path, monkeypatch, cfg):
         try:
             await runtime.run_turn_async(
                 cfg, "SYS", [{"role": "user", "content": "hi"}],
-                runtime.Telemetry(debug_log=None),
+                runtime.Telemetry(),
                 suppress_output=True, event_hooks=_Recorder(),
             )
         except asyncio.CancelledError:

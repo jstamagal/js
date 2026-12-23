@@ -129,7 +129,7 @@ def test_cancelling_a_turn_kills_the_running_shell_command(monkeypatch, tmp_path
     async def drive() -> float:
         task = asyncio.get_running_loop().create_task(
             runtime.run_turn_async(
-                config(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+                config(tmp_path), "SYS", messages, runtime.Telemetry(),
                 tool_registry=shell_only, tool_context=ctx, suppress_output=True,
             )
         )

@@ -37,7 +37,7 @@ def test_checkpoint_runs_after_each_tool_batch_with_its_results(monkeypatch, tmp
     seen: list[list[str]] = []
 
     one_turn(
-        config(tmp_path), "SYS", messages, runtime.Telemetry(debug_log=None),
+        config(tmp_path), "SYS", messages, runtime.Telemetry(),
         tool_registry=registry, tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         checkpoint=lambda: seen.append([m["role"] for m in messages]),
     )

@@ -180,20 +180,20 @@ def test_set_dash_in_a_user_jsrc_runs_and_shows_the_package_value(monkeypatch, t
     user = tmp_path / "home" / ".js" / "jsrc"
     user.parent.mkdir(parents=True)
     user.write_text(
-        "set TRANSCRIPT_LOG off\nset READ_LINES_MAX 33\nset INLINE_CODE off\n"
-        "set -TRANSCRIPT_LOG\nset -READ_LINES_MAX\nset -INLINE_CODE\n",
+        "set SESSION_TEXT_AUTO_REFRESH off\nset READ_LINES_MAX 33\nset INLINE_CODE off\n"
+        "set -SESSION_TEXT_AUTO_REFRESH\nset -READ_LINES_MAX\nset -INLINE_CODE\n",
         encoding="utf-8",
     )
 
     cfg = from_env(save_session=False, cwd=project)
 
-    assert cfg.transcript_log is settings.default_value("TRANSCRIPT_LOG")
+    assert cfg.session_text_auto_refresh is settings.default_value("SESSION_TEXT_AUTO_REFRESH")
     assert cfg.max_read_lines == settings.default_value("READ_LINES_MAX")
     assert cfg.allow_inline_code is settings.default_value("INLINE_CODE")
     printed = _type(monkeypatch, project, capsys,
-                    ["/set TRANSCRIPT_LOG", "/set READ_LINES_MAX", "/set INLINE_CODE"])
-    assert _show_value(printed["/set TRANSCRIPT_LOG"]) == (
-        "on" if cfg.transcript_log else "off"
+                    ["/set SESSION_TEXT_AUTO_REFRESH", "/set READ_LINES_MAX", "/set INLINE_CODE"])
+    assert _show_value(printed["/set SESSION_TEXT_AUTO_REFRESH"]) == (
+        "on" if cfg.session_text_auto_refresh else "off"
     )
     assert _show_value(printed["/set READ_LINES_MAX"]) == str(cfg.max_read_lines)
     assert _show_value(printed["/set INLINE_CODE"]) == (
@@ -279,7 +279,7 @@ def test_config_and_tool_context_defaults_come_from_package_settings(monkeypatch
         agent_id="a", agent_dir=d, model="m", provider_id=None, provider_base_url=None,
         provider_api_key=None, reasoning_effort=None, max_output_tokens=None,
         max_bash_output_bytes=1, max_tool_result_bytes=1,
-        fetch_timeout_s=1, debug_log=None, trace=False, history_file=d / ".history",
+        fetch_timeout_s=1, trace=False, history_file=d / ".history",
         sessions_dir=d, session_file=d / "s.jsonl", prompts_dir=tmp_path,
     )
     context = ToolContext(cwd=tmp_path)

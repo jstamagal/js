@@ -162,10 +162,10 @@ class SubagentWindow(_Launched):
     def is_open(self) -> bool:
         return self.view.owner is self and self._owner.windows.view(self.number) is self.view
 
-    def telemetry(self, debug_log: Any) -> Any:
+    def telemetry(self, session_file: Path) -> Any:
         """A Telemetry whose answer, reasoning and tool exchanges draw in this window."""
 
-        return screen.drawing_into(runtime.Telemetry(debug_log=debug_log), self._owner.loop, self.scrollback,
+        return screen.drawing_into(runtime.Telemetry(session_file=session_file), self._owner.loop, self.scrollback,
                                    self._owner.app)
 
     @contextlib.contextmanager
@@ -271,7 +271,7 @@ class SubagentWindow(_Launched):
                     emit, skipped = compaction.track_compact_skips(compaction.printing())
                     result = await compaction.compact_now(
                         cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
-                        context=chat.context, emit=emit, log_dir=compaction.flight_log_dir(cfg))
+                        context=chat.context, emit=emit)
                 if result not in skipped:
                     msgs.say(msgs.COMPACTION_DONE, result=result)
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns

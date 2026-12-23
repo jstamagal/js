@@ -336,9 +336,7 @@ def _child_cfg(cfg: Any, parent_file: Path, agent: str, session_id: str | None) 
         session_file = _session_file_for_id(cfg.agent_dir, cfg.sessions_dir, session_id)
     else:
         session_file = _reserve_worker_session(cfg.agent_dir, session_store.chat_of(parent_file), agent)
-    debug_enabled = _settings.live_bool_setting(cfg.settings, ("DEBUG_LOG",), cfg.debug_log is not None)
-    return replace(cfg, session_file=session_file,
-                   debug_log=config.events_log(session_file, agent) if debug_enabled else None)
+    return replace(cfg, session_file=session_file)
 
 
 def agent_prompt_config(cfg: Any, agent: str) -> Any:
@@ -516,7 +514,7 @@ async def _run_one_task_async(
                                  subagent={**why, "parent_agent": parent_context.agent_id,
                                            "effort": cfg.reasoning_effort})
             system = kept_system_prompt(session_file, system, prompt_spec.source)
-        telemetry = Telemetry(debug_log=cfg.debug_log)
+        telemetry = Telemetry(session_file=session_file)
         chat = Conversation(cfg, system, registry=registry, context=context, telemetry=telemetry)
         launch = _launch_fields(idx, total, agent_id, cfg, len(registry.tools), worker, why)
         # The window it shows in: None with no windows, 0 when none was free.
@@ -544,7 +542,7 @@ async def _run_one_task_async(
         board.first_worker(seat)
         if window is not None:
             # Its window shows what it streams, as window 1 shows a REPL turn.
-            telemetry = chat.telemetry = window.telemetry(cfg.debug_log)
+            telemetry = chat.telemetry = window.telemetry(session_file)
             window.running(context, prompt)
             window.notice(telemetry, start)
         else:

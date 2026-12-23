@@ -137,7 +137,7 @@ def test_run_bench_writes_stats_and_resolves_max_tokens(tmp_path, monkeypatch):
         assert chat.parent == run
         assert chat.name == f"jokertest-{row['name']}"
         assert memory.bench_result(chat / "session.jsonl") == json.loads(json.dumps(row))
-        assert {"session.jsonl", "screen.log", "debug.log"} <= {entry.name for entry in chat.iterdir()}
+        assert not {"screen.log", "debug.log"} & {entry.name for entry in chat.iterdir()}
         users = [message["content"] for message in memory.load_replay_messages(chat / "session.jsonl")
                  if message["role"] == "user"]
         assert users == [row["prompt"]]

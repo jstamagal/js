@@ -23,7 +23,7 @@ back in `_record_tool_results` (batch cap, `tool_result` events, history records
 
 Input: `PendingToolCall(id, name, arg_chunks)` for each call in the reply.
 Output: the retained calls plus `_ToolBatchStats(received, retained, duplicate,
-invalid, repaired)`, logged as the `tool_call_batch_normalized` flight
+invalid, repaired)`, logged as the `tool_call_batch_normalized` telemetry
 record. Each repaired name also gets a `tool_name_repaired` record.
 
 For each call, in order:
@@ -80,7 +80,7 @@ except for unavailable calls, and traces it.
 
 In `_record_tool_results`, before anything runs:
 
-1. A `tool_scheduled` flight record for each call.
+1. A `tool_scheduled` telemetry record for each call.
 2. For each call: `events.emit("tool_call", id=, name=<canonical>, arguments=<canonical JSON text>)`.
    - `events.refusal_of(emission)` (the first refusal wins): the call becomes
      `validation_error=refusal, refused=True` and never runs. The model reads

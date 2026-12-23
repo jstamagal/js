@@ -166,7 +166,7 @@ every Continue line.
   lib/skills/           skills                   (link: skills -> lib/skills)
   var/
     sessions/<project>/<chat>/   chats; history.jsonl = prompt history
-    log/                logs that belong to no chat (<agent>/, transcript/, kill.log, schedule/)
+    log/                logs that belong to no chat (kill.log, board.log, schedule/)
     cache/              rebuildable: models-cache.json, modelsdotdev/, images/<sha256>,
                         agents/<agent>/{latest.json,run.lock}, jail/<pid>-…/, sessions.sqlite
     lib/                commit-backups/, notes/, probes/
@@ -213,10 +213,9 @@ when it holds files, and js starts.
 `-`) of the project root (nearest `.git`), else the isolation border, else
 the start directory: `-home-ronald-rump-js`. Files: `session.jsonl`
 (append-only; first line `session_metadata` with cwd, home, agent, model,
-mode, command), `session.txt`, `screen.log`, `debug.log`, `workspace`,
+mode, command), `session.txt`, `workspace`,
 `tool-results/`; when used: `reads.json`, `images/`
-(hard links of `var/cache/images`), `events.jsonl`, `compactions/`,
-`kernel/`, `attachments/` (ACP). Subagents: `<chat>/agents/<agent>-NN/`;
+(hard links of `var/cache/images`), `kernel/`, `attachments/` (ACP). Subagents: `<chat>/agents/<agent>-NN/`;
 swarm runs: a `swarm-…/` chat holding one directory per member. Locks are
 `flock` on the chat dir / `session.jsonl`; there are no lock
 files.

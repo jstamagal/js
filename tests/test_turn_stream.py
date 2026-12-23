@@ -41,28 +41,16 @@ class _Reasoning:
         self.log.append(("reason_finish", tokens))
 
 
-class _Transcript:
-    def __init__(self, log):
-        self.log = log
-
-    def write_assistant_chunk(self, text):
-        self.log.append(("transcript", text))
-
-    def end_assistant_stream(self):
-        self.log.append(("transcript_end",))
-
-
-def _telemetry(log, *, transcript=False):
+def _telemetry(log):
     return SimpleNamespace(
         event=lambda kind, **fields: log.append(("telemetry", kind)),
         display_factory=lambda markdown: _Display(log, markdown),
         reasoning_factory=lambda level: _Reasoning(log, level),
-        transcript_log=_Transcript(log) if transcript else None,
     )
 
 
-def _sink(log, *, suppress=False, reasoning=2, sink=None, transcript=False):
-    telemetry = _telemetry(log, transcript=transcript)
+def _sink(log, *, suppress=False, reasoning=2, sink=None):
+    telemetry = _telemetry(log)
     events = TurnEvents(None, sink, telemetry, model="m", provider_id="p")
     return StreamSink(telemetry, TurnStatus(), events,
                       settings={"REASONING_DISPLAY": reasoning, "MARKDOWN": False},
@@ -75,16 +63,16 @@ def _sink(log, *, suppress=False, reasoning=2, sink=None, transcript=False):
 
 def test_reasoning_then_answer_open_one_display_each_and_close_together():
     log = []
-    sink = _sink(log, transcript=True)
+    sink = _sink(log)
     sink.reasoning("thinking")
     sink.text("hel")
     sink.text("lo")
     sink.close(reasoning_tokens=7)
     assert log == [
         ("think", 2), ("reason", "thinking"), ("answer_started",),
-        ("transcript", "hel"), ("open", False), ("text", "hel"),
-        ("answer_started",), ("transcript", "lo"), ("text", "lo"),
-        ("transcript_end",), ("finish",), ("reason_finish", 7),
+        ("open", False), ("text", "hel"),
+        ("answer_started",), ("text", "lo"),
+        ("finish",), ("reason_finish", 7),
     ]
     assert sink.shown
 
